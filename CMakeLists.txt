@@ -38,6 +38,8 @@ target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlo
 include(cmake/ImageDependencies.cmake)
 add_library(sowilo_film STATIC src/film/film.cpp)
 target_link_libraries(sowilo_film PUBLIC sowilo_core PRIVATE sowilo_exr sowilo_stb)
+add_executable(sowilo_exr_read tools/exr_read.cpp)
+target_link_libraries(sowilo_exr_read PRIVATE sowilo_exr)
 
 add_library(sowilo_gpu_scene STATIC src/scene/gpu_scene.cpp)
 target_link_libraries(sowilo_gpu_scene PUBLIC sowilo_core Runes::Runtime Runes::RayTracing)
