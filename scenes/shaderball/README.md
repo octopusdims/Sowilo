@@ -22,3 +22,19 @@ The asset conversion comment was standardized for this project. Vertex,
 normal, texture-coordinate and face records were preserved by that comment
 change. Asset inputs belong in the repository; rendered images belong in
 ignored `out/`.
+
+## Geometry repair
+
+The source floor mesh contained 128 zero-area triangles with coincident FP32
+positions. `tools/repair_obj.py` removed those face lines: 13,312 triangles
+became 13,184. Vertices, normals, UVs and surviving face indices were preserved.
+Triangle ordinals following removed faces change. The loader rejects remaining
+degenerate faces instead of silently dropping them during rendering.
+
+Reproduce a repair with `python tools/repair_obj.py <source.obj> <new-output.obj>`.
+The paths must differ and the destination must not exist. The tool reports
+source/output hashes, face counts and removed line numbers. Its exact FP32
+geometry checks do not discard small but nonzero triangles.
+
+Current `geometry/shape_4_Mesh000.obj` SHA-256 (including its standardized comment):
+`939a3258dc0bdfe38d8d71289ae289bddd03648c8809848a9a5adb0bbcc30080`.

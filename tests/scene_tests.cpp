@@ -143,6 +143,7 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     check(shaderball.materials[0].checker_index == 0u && shaderball.instances[2].material_index == 1u, "checker and shared material references");
     const auto &v = shaderball.meshes[0].vertices[1];
     check(v.has_normal && v.has_uv && near(v.uv.x, 1.f) && near(v.normal.y, -1.f), "OBJ source normal and UV preserved");
+    check(shaderball.meshes[3].triangles.size() == 13184, "explicitly repaired Shaderball fixture triangle count");
     const auto &env = *shaderball.environment;
     check(env.image.width == 2048 && env.image.height == 1024, "environment extent preserved");
     const Vec3 x{env.rotation[0], env.rotation[3], env.rotation[6]}, y{env.rotation[1], env.rotation[4], env.rotation[7]}, z{env.rotation[2], env.rotation[5], env.rotation[8]};
@@ -166,6 +167,16 @@ void test_assets(const std::filesystem::path &temp) {
     rejects([&] { (void)load_obj(obj); }, "consistently supply");
     write_text(obj, prefix + "usemtl silently-ignored-material\nf 1 2 3\n");
     rejects([&] { (void)load_obj(obj); }, "unsupported OBJ statement");
+    write_text(obj, prefix + "f 1 1 3\n");
+    rejects([&] { (void)load_obj(obj); }, "triangle.obj:8: degenerate OBJ triangle");
+    write_text(obj, "v 0 0 0\nv 1 1 1\nv 2 2 2\nf 1 2 3\n");
+    rejects([&] { (void)load_obj(obj); }, "triangle.obj:4: degenerate OBJ triangle");
+    write_text(obj, "v 16777216 0 0\nv 16777217 0 0\nv 16777216 1 0\nf 1 2 3\n");
+    rejects([&] { (void)load_obj(obj); }, "triangle.obj:4: degenerate OBJ triangle");
+    write_text(obj, "v 0 0 0\nv 1 0 0\nv 1 1e-30 0\nf 1 2 3\n");
+    check(load_obj(obj).triangles.size() == 1, "tiny nonzero source area must not be discarded with an epsilon");
+    write_text(obj, "v 1e30 1e30 0\nv 0 0 0\nv 1 2 0\nf 1 2 3\n");
+    check(load_obj(obj).triangles.size() == 1, "large coordinate cancellation must not misclassify a nonzero source area");
 
     for (bool little : {false, true}) {
         const auto pfm = temp / (little ? "little.pfm" : "big.pfm");

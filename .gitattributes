@@ -1,3 +1,4 @@
 *.pfm binary
 *.exr binary
 *.png binary
+scenes/shaderball/geometry/shape_4_Mesh000.obj -text

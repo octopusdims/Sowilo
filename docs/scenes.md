@@ -82,3 +82,5 @@ unsupported properties, units/transforms, source normals/UVs, negative OBJ
 indices, JSON diagnostics, PFM endianness/scaling and row orientation.
 These tests validate CPU scene loading and asset interpretation independently
 of GPU rendering. Generated test images belong under ignored `out/`.
+
+`python -B tests/obj_repair_tests.py` checks exact OBJ repair and the fixture digest.

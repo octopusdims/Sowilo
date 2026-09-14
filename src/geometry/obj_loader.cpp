@@ -53,6 +53,33 @@ int obj_index(std::string_view token, std::size_t count, const std::string &wher
     return static_cast<int>(resolved);
 }
 
+// Each product of two finite FP32 coordinates is exact and finite in FP64.
+// Error-free TwoSum expansion then preserves cancellation across all six
+// determinant terms, even when subtracting positions would lose small edges.
+bool zero_projected_area(double ax, double ay, double bx, double by, double cx, double cy) {
+    const std::array terms{ax * by, -ay * bx, bx * cy, -by * cx, cx * ay, -cy * ax};
+    std::array<double, 6> expansion{};
+    unsigned count = 0;
+    for (double term : terms) {
+        std::array<double, 6> next{};
+        unsigned size = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const double value = expansion[i];
+            const double sum = term + value;
+            const double virtual_value = sum - term;
+            const double virtual_term = sum - virtual_value;
+            const double error = (term - virtual_term) + (value - virtual_value);
+            if (error != 0.) next[size++] = error;
+            term = sum;
+        }
+        next[size++] = term;
+        expansion = next;
+        count = size;
+    }
+    for (unsigned i = 0; i < count; ++i) if (expansion[i] != 0.) return false;
+    return true;
+}
+
 } // namespace
 
 Mesh load_obj(const std::filesystem::path &path) {
@@ -115,6 +142,13 @@ Mesh load_obj(const std::filesystem::path &path) {
             for (unsigned i = 1; i != 3; ++i)
                 if ((keys[i].normal < 0) != (keys[0].normal < 0) || (keys[i].uv < 0) != (keys[0].uv < 0))
                     fail(where, "each triangle must consistently supply normals and UVs");
+            const auto a = positions[keys[0].position], b = positions[keys[1].position], c = positions[keys[2].position];
+            // No area epsilon: the GPU upload separately requires a positive,
+            // representable FP32 world area after the instance transform.
+            if (zero_projected_area(a.x, a.y, b.x, b.y, c.x, c.y) &&
+                zero_projected_area(a.y, a.z, b.y, b.z, c.y, c.z) &&
+                zero_projected_area(a.z, a.x, b.z, b.x, c.z, c.x))
+                fail(where, "degenerate OBJ triangle has zero area; use an explicit asset repair before loading");
             mesh.triangles.push_back(triangle);
         } else if (command == "s") {
             std::string mode;
