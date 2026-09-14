@@ -1,9 +1,10 @@
 # Validation and current limits
 
-Sowilo implements RGB FP32 surface path tracing through Runes Vulkan hardware
-queries: static triangle instances, a pinhole camera, matte and coated Plastic,
-filtered checkers, area emitters and HDR environments, EXR/PNG and progressive
-preview. GPU resources, builds, dispatch and presentation belong to Runes.
+Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
+ray queries: static triangle instances, a pinhole camera, matte and coated
+Plastic, filtered checkers, area emitters and HDR environments, and EXR/PNG output.
+Progressive window preview currently uses Vulkan and GLFW. GPU resources, builds,
+dispatch and presentation belong to Runes.
 
 ## Repeating checks
 
@@ -46,8 +47,43 @@ ctest --test-dir build-debug --output-on-failure
 python3 -B tests/exr_comparison_tests.py
 ```
 
-Configure `VK_LAYER_PATH` for the installed SDK if needed. Also build without
-Vulkan, Metal and preview, and run the CPU CLI/options and preview-stub checks.
+Configure `VK_LAYER_PATH` for the installed SDK if needed. On macOS, repeat the
+shared native suites with Metal API and GPU validation enabled:
+
+```bash
+cmake -S . -B build-metal-debug -DCMAKE_BUILD_TYPE=Debug \
+  -DSOWILO_ENABLE_METAL=ON -DSOWILO_ENABLE_VULKAN=OFF \
+  -DSOWILO_BUILD_PREVIEW=OFF -DSOWILO_FETCH_DEPENDENCIES=ON
+cmake --build build-metal-debug --parallel 6
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
+  MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING=1 \
+  MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 \
+  MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 \
+  ctest --test-dir build-metal-debug --output-on-failure
+cmake -S . -B build-metal-release -DCMAKE_BUILD_TYPE=Release \
+  -DSOWILO_ENABLE_METAL=ON -DSOWILO_ENABLE_VULKAN=OFF \
+  -DSOWILO_BUILD_PREVIEW=OFF -DSOWILO_FETCH_DEPENDENCIES=ON
+cmake --build build-metal-release --parallel 6
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
+  MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING=1 \
+  MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 \
+  MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 \
+  ctest --test-dir build-metal-release --output-on-failure
+python3 -B tests/exr_comparison_tests.py
+```
+
+Shader diagnostics are explicitly routed to stderr and abort the process on a
+fault so CTest captures them and fails the run; see [Apple’s Shader Validation
+settings](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage).
+
+These commands define the verification procedure; record actual outcomes for
+each revision and device. Treat Metal validation diagnostics and skipped required
+native tests as failures to verify, not as passing coverage. The shared AOV and
+mega-path suites exercise native intersections, ray origins and transport;
+Metal preview is a separate, unimplemented feature.
+
+Also build without Vulkan, Metal and preview, and run the CPU CLI/options and
+preview-stub checks.
 Keep test logs and generated AOVs, PNGs, EXRs and render metadata under ignored
 `out/`. Record the actually tested Sowilo and Runes commits and configurations;
 this document does not transfer historical pass counts onto rewritten commits.
@@ -73,9 +109,11 @@ diagnostic does not retroactively turn an earlier failure into a pass.
 
 ## Remaining limits
 
-Metal rendering math, acceleration resources, queries and native preview remain
-unimplemented and unvalidated. Linux Vulkan execution is unverified. Neither
-counts as a passing backend. Interpreter ray tracing reports unsupported.
+Metal uses the shared renderer and Runes math, acceleration resources and ray
+queries; Cocoa/Metal native preview remains unimplemented. Linux Vulkan
+execution is unverified. Interpreter ray tracing reports unsupported. Backend
+verification requires recorded native runs; enabling a build option is not
+evidence of a passing backend.
 Complete representative-scene agreement with an independent renderer remains
 an open acceptance item; unit checks and a rendered image alone do not establish
 that agreement. Glass, media, motion blur, curves, wavefront scheduling,
@@ -93,11 +131,13 @@ revisions, dirty flags, binary and input hashes, command line, device, driver,
 toolchain, power conditions and process environment for each run. Store raw
 records, logs and generated images under ignored `out/measurements/`.
 
-Disable Vulkan API and synchronization Validation in measurement processes.
-Unset `RUNES_VULKAN_VALIDATION`: setting it to `0` still enables Validation
-because the CLI checks presence. Do not change global driver settings, lock
-clocks, clear driver caches, or reuse correctness-test timings as benchmarks.
-Run one GPU workload at a time and record interruptions or unavailable fields.
+Disable native validation in measurement processes. For Vulkan, unset
+`RUNES_VULKAN_VALIDATION` and `VK_LAYER_VALIDATE_SYNC`: setting the former to `0`
+still enables validation because the CLI checks presence. For Metal, unset
+`MTL_DEBUG_LAYER` and `MTL_SHADER_VALIDATION`. Keep validation enabled for separate
+correctness runs. Do not change global driver settings, lock clocks, clear driver
+caches, or reuse correctness-test timings as benchmarks. Run one GPU workload
+at a time and record interruptions or unavailable fields.
 
 Choose representative scenes and fix their resolution, depth, sampler, seeds and
 sample budget before comparing implementations. Define a warmup interval and

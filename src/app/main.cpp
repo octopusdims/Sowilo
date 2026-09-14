@@ -33,7 +33,7 @@ void help() {
         "       sowilo --validate scene.json\n"
         "Writes linear EXR, displayed PNG and a JSON render record.\n"
         "Close the preview, press Escape or Ctrl+C to save completed samples.\n"
-        "Metal rendering awaits native implementation and validation.\n";
+        "Metal supports headless rendering; native preview requires Vulkan.\n";
 }
 std::expected<runes::Device, runes::Error> create_device(std::string_view backend) {
 #ifdef SOWILO_HAS_VULKAN

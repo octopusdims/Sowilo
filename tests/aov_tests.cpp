@@ -4,10 +4,9 @@
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
 #include "film/film.hpp"
-#include <runes/vulkan.hpp>
+#include "test_device.hpp"
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -267,7 +266,13 @@ void invalid_inputs(const runes::Device &device, const GpuScene &scene, Camera c
 
 int main(int argc, char **argv) {
     try {
-        const auto device = check_gpu(runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
+        std::string_view backend = "vulkan";
+        int output_argument = 1;
+        if (argc > 1 && (std::string_view{argv[1]} == "vulkan" || std::string_view{argv[1]} == "metal")) {
+            backend = argv[1];
+            output_argument = 2;
+        }
+        const auto device = sowilo::test::device(backend);
         check(device.capabilities().ray_tracing, "AOV tests require hardware ray queries");
         const std::filesystem::path source{SOWILO_SOURCE_DIR};
         const auto cornell = load_scene(source / "scenes/cornell.json");
@@ -282,8 +287,8 @@ int main(int argc, char **argv) {
         const auto synthetic_image = render_aovs(device, synthetic_gpu, synthetic.camera, 79, 61);
         compare(synthetic, synthetic_image, "transformed instances");
         offsets(device, synthetic_gpu, synthetic);
-        if (argc > 1) {
-            const std::filesystem::path output{argv[1]};
+        if (argc > output_argument) {
+            const std::filesystem::path output{argv[output_argument]};
             save(render_aovs(device, cornell_gpu, cornell.camera, 384, 384), output, "cornell");
             save(synthetic_image, output, "transforms");
             const auto shaderball = load_scene(source / "scenes/shaderball/scene.json");

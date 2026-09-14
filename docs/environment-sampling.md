@@ -21,6 +21,8 @@ aliases actual pixels. Every bucket therefore has the same number of possible
 2^24 bucket inputs for a 3000×2000 map and compare CPU/GPU sampling probabilities.
 Maps are limited to 2^24 actual pixels; extra table storage is less than 2×.
 
-CPU and Vulkan tests cover normalization, rotations, black and disabled maps,
-boundary draws, radiance/PDF agreement, and both large-map precision cases.
-Metal and Linux execution have not been validated.
+The shared environment suite checks normalization, rotations, black and disabled
+maps, boundary draws, radiance/PDF agreement, and both large-map precision cases.
+Run `sowilo.environment.interpreter` and the corresponding `.vulkan` or `.metal`
+CTest entries for enabled native backends. Record the actual device and revision
+with each result; Linux GPU execution remains unverified.

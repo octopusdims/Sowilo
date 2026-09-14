@@ -3,18 +3,19 @@
 Sowilo is an RGB, FP32 path tracer written with the Runes GPU DSL. It is also
 a practical workload for improving Runes's compiler and GPU runtime.
 
-The Vulkan renderer uses hardware ray queries, a mega-kernel path integrator,
+The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole cameras, matte and dielectric-coated plastic,
 filtered checker textures, triangle emitters and rotated HDR environments.
-Metal ray tracing remains unimplemented and unvalidated; it is a later delivery.
+Metal supports headless rendering through Runes. Native window preview currently
+requires Vulkan and GLFW; Cocoa/Metal preview is not implemented.
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).
 
 ## Build
 
-Runes is pinned as the `src/runes` Git submodule. Start with:
+Runes is pinned as the `src/runes` Git submodule. For a Vulkan build:
 
 ```sh
 git submodule update --init --recursive
@@ -23,10 +24,27 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Use a C++23 compiler and CMake 3.25 or newer. Installed Runes dependencies can
-instead be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
-Check the device with `sowilo --device-info --backend vulkan`. The GPU must support
-Vulkan acceleration structures, ray queries and buffer device addresses.
+On macOS, build and test the headless Metal renderer with:
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build-metal -DCMAKE_BUILD_TYPE=Release \
+  -DSOWILO_ENABLE_METAL=ON -DSOWILO_ENABLE_VULKAN=OFF \
+  -DSOWILO_BUILD_PREVIEW=OFF -DSOWILO_FETCH_DEPENDENCIES=ON
+cmake --build build-metal --parallel 6
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
+  MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING=1 \
+  MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 \
+  MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 \
+  ctest --test-dir build-metal --output-on-failure
+./build-metal/sowilo --device-info --backend metal
+```
+
+Use a C++23 compiler and CMake 3.25 or newer; Metal also requires Xcode, macOS 12
+or newer and a device reporting ray-tracing support. Installed dependencies can
+be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
+For Vulkan, check `sowilo --device-info --backend vulkan`; the GPU must support
+acceleration structures, ray queries and buffer device addresses.
 `--validate scenes/cornell.json` checks a scene without creating GPU resources.
 The Cornell and Shaderball fixtures are included; see [scene contracts](docs/scenes.md)
 and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3.12.0.
@@ -36,6 +54,13 @@ and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3
 ```sh
 sowilo scenes/cornell.json --backend vulkan --size 640 640 --spp 256 --depth 8 --out out/cornell
 sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --out out/shaderball
+```
+
+For Metal, use the same scene and sampling options without `--preview`:
+
+```sh
+./build-metal/sowilo scenes/cornell.json --backend metal --size 640 640 --spp 256 --depth 8 --out out/cornell-metal
+./build-metal/sowilo scenes/shaderball/scene.json --backend metal --size 1280 720 --spp 256 --depth 8 --out out/shaderball-metal
 ```
 
 Each output prefix produces a linear FP32 EXR, a PNG and a JSON render record.

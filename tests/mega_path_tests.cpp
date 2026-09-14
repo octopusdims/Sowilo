@@ -5,10 +5,9 @@
 #include "geometry/interaction.hpp"
 #include "light/environment_sampling.hpp"
 #include "sampler/path_sampler.hpp"
-#include <runes/vulkan.hpp>
+#include "test_device.hpp"
 
 #include <cmath>
-#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -252,9 +251,10 @@ void area_pdf_overflow_failure(runes::Device &device) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     try {
-        auto device = check_gpu(runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
+        check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
         batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
         depth_one_reference(device); finite_failure(device); area_pdf_overflow_failure(device);
         std::cout << "mega path renderer tests passed\n";

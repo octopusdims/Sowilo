@@ -31,7 +31,7 @@ constexpr float gamma(unsigned n) { return (n * 0x1p-24f) / (1.f - n * 0x1p-24f)
 // Track the same error sources as NVIDIA's self-intersection analysis, with
 // conservative whole-triangle bounds for our CPU-flattened shading vertices.
 // The intersection term uses gamma(3) * twice the largest object-space extent;
-// this is validated on the current Vulkan device, not a cross-vendor guarantee.
+// native-device regressions validate this estimate; it is not a cross-vendor guarantee.
 std::pair<Vec3, Vec3> triangle_errors(const Mat4 &m, const Mat4 &inverse,
     Vec3 a, Vec3 b, Vec3 c, Vec3 p, Vec3 q, Vec3 r) {
     const Vec3 object_bound = max_vec(abs_vec(a), max_vec(abs_vec(b), abs_vec(c)));

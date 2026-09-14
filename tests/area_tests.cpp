@@ -366,10 +366,12 @@ int main(int argc, char **argv) {
     try {
         const std::string backend = argc > 1 ? argv[1] : "interpreter";
         auto device = sowilo::test::device(backend);
+        const bool native = device.capabilities().ray_tracing;
+        check(backend == "interpreter" || native, "native area visibility tests require hardware ray queries");
         host_tables(device);
-        sampled_values(device, backend == "vulkan");
+        sampled_values(device, native);
         source_selection(device);
-        if (backend == "vulkan") shadow_segments(device);
+        if (native) shadow_segments(device);
         std::cout << checks << " area-light sampling and visibility checks passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

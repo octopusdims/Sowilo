@@ -31,12 +31,14 @@ use the original surface positions.
 The error sources follow NVIDIA's
 [self-intersection analysis](https://developer.nvidia.com/blog/solving-self-intersection-artifacts-in-directx-raytracing/).
 Hardware intersection constants are not specified uniformly across vendors.
-Validate these coefficients on each native device; they are not a proved
-guarantee for every driver or for the pending Metal backend.
+Validate these coefficients on each native Vulkan or Metal device; they are not
+a proved guarantee for every driver. Backend support does not establish the
+validity of these bounds without native regression results.
 
 ## Regression scenarios
 
-`mega_path_tests` traces 65,536 deterministic samples over a 200-unit plane.
+`mega_path_tests`, run through the `.vulkan` and `.metal` CTest entries, traces
+65,536 deterministic samples over a 200-unit plane.
 The current offset must avoid false self-occlusion and preserve the analytic
 unit-Lambert estimate. The position-only comparison method need not fail on
 every GPU. Tests also cover tiny/large geometry, mirrored nonuniform scale,

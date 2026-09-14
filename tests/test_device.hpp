@@ -3,6 +3,9 @@
 #ifdef SOWILO_TEST_VULKAN
 #include <runes/vulkan.hpp>
 #endif
+#ifdef SOWILO_TEST_METAL
+#include <runes/metal.hpp>
+#endif
 #include <cstdlib>
 #include <stdexcept>
 #include <string_view>
@@ -20,6 +23,9 @@ inline runes::Device device(std::string_view backend) {
 #ifdef SOWILO_TEST_VULKAN
     if (backend == "vulkan") return require(runes::vulkan::create_device({
         .validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
+#endif
+#ifdef SOWILO_TEST_METAL
+    if (backend == "metal") return require(runes::metal::create_device());
 #endif
     throw std::invalid_argument("test backend unavailable");
 }
