@@ -38,6 +38,8 @@ struct AreaSample {
     Float3 position, normal, radiance;
     Pdf pdf;
     Bool double_sided;
+    Float3 position_error = runes::float3{};
+    Float3 traversal_error = runes::float3{};
 };
 inline Float3 triangle_normal(const GpuScene &scene, U triangle) {
     return normalized(cross3(scene.p1->read(triangle) - scene.p0->read(triangle),
@@ -55,6 +57,8 @@ inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene
         result.position = scale(scene.p0->read(triangle), b0) + scale(scene.p1->read(triangle), b1) +
                           scale(scene.p2->read(triangle), b2);
         result.normal = triangle_normal(scene, triangle);
+        result.position_error = triangle_position_error(scene, triangle, result.position);
+        result.traversal_error = scene.traversal_error->read(triangle);
         result.radiance = xyz(emission);
         result.pdf = area_pdf(lights.inverse_area->read(triangle));
         result.double_sided = extract<3>(emission) != 0.f;
@@ -85,9 +89,15 @@ inline Pdf selected_light_pdf(const Pdf &conditional, float source_probability) 
 // The unnormalized direction parameterizes the offset-to-offset segment.
 // Its t range is [0, next_float_down(1)], not [0, world_distance]. These offsets
 // are for visibility only; the PDF Jacobian uses the original surface points.
-inline Ray area_shadow_ray(V3 point, V3 geometric_normal, V3 light_position, V3 light_normal, V3 wi) {
-    const auto origin = offset_ray_origin(point, geometric_normal, wi);
-    const auto endpoint = offset_ray_origin(light_position, light_normal, -wi);
+inline Ray area_shadow_ray(V3 point, V3 geometric_normal, V3 light_position, V3 light_normal, V3 wi,
+    V3 origin_error, V3 endpoint_error, V3 endpoint_traversal_error) {
+    const auto origin = offset_ray_origin(point, geometric_normal, wi, origin_error);
+    const auto delta = light_position - origin;
+    // A connection endpoint is reached as origin + direction*t. Bounding the
+    // absolute origin and direction also covers their traversal transforms.
+    const auto connection_scale = absolute_max(origin) + absolute_max(delta);
+    const auto error = endpoint_error + scale(endpoint_traversal_error, connection_scale);
+    const auto endpoint = offset_ray_origin(light_position, light_normal, -wi, error);
     return Ray{origin, endpoint - origin, Float{0.f}, next_float_down(Float{1.f})};
 }
 } // namespace sowilo::gpu

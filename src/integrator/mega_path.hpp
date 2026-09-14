@@ -1,0 +1,37 @@
+#pragma once
+
+#include "film/film.hpp"
+#include "scene/gpu_scene.hpp"
+#include <memory>
+#include <optional>
+
+namespace sowilo {
+
+struct BatchStatistics {
+    std::uint32_t first_sample{}, sample_count{}, completed_spp{};
+    double cpu_ms{};
+    // Whole submission, including uniform upload and finite-status readback.
+    std::optional<double> gpu_ms;
+};
+
+class MegaPathIntegrator {
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+public:
+    MegaPathIntegrator(const runes::Device &, const HostScene &, const GpuScene &,
+                       std::uint32_t width, std::uint32_t height,
+                       std::uint32_t seed, std::uint32_t max_depth);
+    ~MegaPathIntegrator();
+    MegaPathIntegrator(MegaPathIntegrator &&) noexcept;
+    MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
+    MegaPathIntegrator(const MegaPathIntegrator &) = delete;
+    MegaPathIntegrator &operator=(const MegaPathIntegrator &) = delete;
+    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
+        runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
+    [[nodiscard]] std::uint32_t completed_spp() const noexcept;
+    // Host time in Device::compile; recording and resource uploads are excluded.
+    [[nodiscard]] double compile_ms() const noexcept;
+    [[nodiscard]] Film film() const;
+};
+
+} // namespace sowilo

@@ -1,0 +1,263 @@
+#include "integrator/mega_path.hpp"
+#include "geometry/ray_offset.hpp"
+#include "core/runes.hpp"
+#include "camera/perspective.hpp"
+#include "geometry/interaction.hpp"
+#include "light/environment_sampling.hpp"
+#include "sampler/path_sampler.hpp"
+#include <runes/vulkan.hpp>
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <string>
+
+#ifndef SOWILO_SOURCE_DIR
+#error SOWILO_SOURCE_DIR must identify the Sowilo source directory
+#endif
+
+namespace {
+using namespace sowilo;
+void check(bool value, const std::string &message) { if (!value) throw std::runtime_error(message); }
+template<typename F> void rejects(F &&f, const std::string &message) {
+    bool rejected = false;
+    try { f(); } catch (const std::exception &) { rejected = true; }
+    check(rejected, message);
+}
+void near(Vec3 actual, Vec3 expected, float tolerance, const std::string &message) {
+    check(finite(actual) && std::abs(actual.x - expected.x) <= tolerance * (1.f + expected.x) &&
+        std::abs(actual.y - expected.y) <= tolerance * (1.f + expected.y) &&
+        std::abs(actual.z - expected.z) <= tolerance * (1.f + expected.z), message +
+        ": actual=" + std::to_string(actual.x) + "," + std::to_string(actual.y) + "," + std::to_string(actual.z));
+}
+Vec3 average(const Film &film) {
+    Vec3 sum{};
+    for (std::size_t i = 0; i != film.sums().size(); ++i) sum = sum + film.average(i);
+    return sum / static_cast<float>(film.sums().size());
+}
+void same(const Film &a, const Film &b) {
+    check(a.samples_per_pixel() == b.samples_per_pixel() && a.sums().size() == b.sums().size(), "film metadata differs");
+    for (std::size_t i = 0; i != a.sums().size(); ++i) {
+        const auto x = a.sums()[i], y = b.sums()[i];
+        check(x.x == y.x && x.y == y.y && x.z == y.z,
+              "batch or threadgroup changed FP32 sample order at pixel " + std::to_string(i));
+    }
+}
+HostScene environment_plane() {
+    HostScene scene;
+    scene.camera = {{0, 0, 2}, {0, 0, 0}, {0, 1, 0}, 30.f};
+    scene.meshes.push_back(make_quad_mesh({-100, -100, 0}, {100, -100, 0}, {100, 100, 0}, {-100, 100, 0}));
+    scene.materials.push_back(Material{.name = "matte", .kind = MaterialKind::Matte, .color = {.4f, .6f, .8f}});
+    scene.instances.push_back(Instance{.name = "plane", .mesh_index = 0, .material_index = 0});
+    Environment environment;
+    environment.image = {1, 1, {{1.f, 2.f, .5f}}};
+    scene.environment = std::move(environment);
+    return scene;
+}
+void batch_and_group(runes::Device &device) {
+    const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell.json");
+    const auto gpu = upload_scene(device, host);
+    MegaPathIntegrator whole{device, host, gpu, 24, 24, 541, 6};
+    check(whole.completed_spp() == 0, "new integrator has completed samples");
+    rejects([&] { (void)whole.film(); }, "zero-spp film accepted");
+    rejects([&] { (void)whole.render_batch(0); }, "zero-sized sample batch accepted");
+    const auto stats = whole.render_batch(7);
+    check(stats.first_sample == 0 && stats.sample_count == 7 && stats.completed_spp == 7, "batch statistics sample interval");
+    check(std::isfinite(stats.cpu_ms) && stats.cpu_ms >= 0 && std::isfinite(whole.compile_ms()) && whole.compile_ms() >= 0,
+          "invalid host/compile timings");
+    check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
+    const auto complete = whole.film();
+    const auto mean = average(complete);
+    check(finite(mean) && mean.x > 0 && mean.y > 0 && mean.z > 0, "Cornell area-light image is black or invalid");
+    MegaPathIntegrator split{device, host, gpu, 24, 24, 541, 6};
+    (void)split.render_batch(3, {4, 16, 1});
+    const auto second = split.render_batch(4, {8, 8, 1});
+    check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
+    same(complete, split.film());
+    rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); }, "sample interval overflow accepted");
+    same(complete, whole.film());
+    std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";
+}
+void depth_one_reference(runes::Device &device) {
+    const auto host = environment_plane();
+    const auto gpu = upload_scene(device, host);
+    const Vec3 expected{.4f, 1.2f, .4f};
+    std::optional<Film> first_depth;
+    for (const unsigned depth : {1u, 2u}) {
+        MegaPathIntegrator integrator{device, host, gpu, 16, 16, 23, depth};
+        (void)integrator.render_batch(256);
+        const auto film = integrator.film();
+        const auto result = average(film);
+        // Independent analytic integral of constant environment radiance against
+        // a Lambert BSDF: integral_hemisphere (albedo/pi)*L*cos dOmega = albedo*L.
+        // A depth of one allows one BSDF scatter plus its terminal emission ray.
+        // Both NEE and BSDF-hit MIS competitors must contribute at that depth.
+        near(result, expected, .02f, "constant-environment Lambert integral at depth " + std::to_string(depth));
+        if (first_depth) same(*first_depth, film);
+        else first_depth = film;
+        std::cout << "Lambert environment depth " << depth << ": " << result.x << ',' << result.y << ',' << result.z << '\n';
+    }
+}
+void self_intersection_regression(runes::Device &device) {
+    using namespace runes;
+    using namespace sowilo::gpu;
+    const auto host = environment_plane();
+    const auto scene = upload_scene(device, host);
+    const auto env = upload_environment(device, make_environment_distribution(*host.environment));
+    const auto camera_data = perspective_data(host.camera);
+    const auto camera = check_gpu(device.create_buffer<float4>(std::span{camera_data}));
+    constexpr unsigned count = 256u * 256u;
+    auto output = device.create_buffer<float4>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x, pixel = i / 256u, sample = i % 256u;
+        PathSampler sampler{UInt{23u}, UInt{pixel}, UInt{sample}};
+        const auto jx = sampler.next(), jy = sampler.next();
+        const auto ray = perspective_ray(camera, pixel % 16u, pixel / 16u, UInt{16u}, UInt{16u}, jx, jy).ray;
+        const auto random = sampler.bounce();
+        const auto light = gpu::environment_sample(env, random[1], random[2], random[3]);
+        const auto hit = scene.accel->trace_closest(ray);
+        Float4 ledger = float4{};
+        if_(hit.hit, [&] {
+            const auto surface = surface_interaction(scene, hit, -ray.direction, Float{0.f});
+            const auto cosine = dot3(surface.ng, light.wi);
+            if_(cosine > 0.f, [&] {
+                const auto magnitude = maximum(absolute_max(surface.position), 1.f);
+                const auto distance = magnitude * (32.f * 0x1p-23f);
+                const auto legacy_error = make_float3(distance, distance, distance);
+                const auto old_origin = offset_ray_origin(surface.position, surface.ng, light.wi, legacy_error);
+                const auto new_origin = offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
+                const auto old_hit = scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
+                const auto new_hit = scene.accel->trace_closest(Ray{new_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
+                Float old_t = 0.f;
+                if_(old_hit.hit, [&] { old_t = old_hit.t; });
+                ledger = make_float4(4.f * cosine, cast<float>(old_hit.hit), old_t, cast<float>(new_hit.hit));
+            });
+        });
+        out.write(i, ledger);
+    };
+    const auto pipeline = check_gpu(device.compile(kernel));
+    CommandEncoder commands;
+    check_gpu(commands.dispatch(pipeline(output), count, 64u));
+    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+    const auto values = check_gpu(output.download());
+    double before = 0., after_legacy = 0.;
+    unsigned old_hits = 0, new_hits = 0;
+    float min_t = std::numeric_limits<float>::max(), max_t = 0.f;
+    for (const auto &value : values) {
+        before += value[0];
+        after_legacy += value[1] ? 0. : value[0];
+        old_hits += value[1] != 0.f; new_hits += value[3] != 0.f;
+        if (value[1]) { min_t = std::min(min_t, value[2]); max_t = std::max(max_t, value[2]); }
+    }
+    check(new_hits == 0u, "scale-aware ray offset self-intersects the large plane");
+    check(std::abs(before / count - 1.00420346097) < 1e-5, "diagnostic samples differ from independent PCG Lambert estimate");
+    // The old method need not fail on another GPU; only the new visibility is a contract.
+    std::cout << "large-plane visibility: legacy false hits=" << old_hits << ", t=["
+        << (old_hits ? min_t : 0.f) << ',' << max_t << "], new false hits=" << new_hits
+        << ", unoccluded estimator=" << before / count << ", legacy=" << after_legacy / count << '\n';
+}
+void geometric_scale_regression(runes::Device &device) {
+    using namespace runes;
+    using namespace sowilo::gpu;
+    for (unsigned scenario = 0; scenario != 3; ++scenario) {
+        auto host = environment_plane();
+        if (scenario == 0) for (auto &vertex : host.meshes[0].vertices) vertex.position = vertex.position * 1e-7f;
+        if (scenario == 2) host.instances[0].object_to_world.values =
+            {-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f, .2f, -.1f, 2.f, 17.f, 0, 0, 0, 1};
+        const auto scene = upload_scene(device, host);
+        const auto &m = host.instances[0].object_to_world;
+        const auto &vertices = host.meshes[0].vertices;
+        const auto a = transform_point(m, vertices[0].position), b = transform_point(m, vertices[1].position),
+                   c = transform_point(m, vertices[2].position);
+        const auto center = a * .3f + b * .3f + c * .4f;
+        const auto n = normalize(cross(b - a, c - a));
+        const auto tangent = normalize(b - a);
+        const float separation = length(b - a) * .01f;
+        const auto incoming = to_runes(center + n * separation);
+        auto output = device.create_buffer<float4>(4);
+        Kernel1D kernel = [=](BufferWrite<float4> out) {
+            const auto i = dispatch_id().x;
+            const auto hit = scene.accel->trace_closest(Ray{Float3{incoming}, Float3{to_runes(-n)},
+                Float{0.f}, Float{2.f * separation}});
+            Float4 result = float4{-2, 0, 0, 0};
+            if_(hit.hit, [&] {
+                const auto surface = surface_interaction(scene, hit, Float3{to_runes(n)}, Float{0.f});
+                Float side = 1.f, grazing = 0.f;
+                if_(i >= 2u, [&] { side = -1.f; });
+                if_(i % 2u != 0u, [&] { grazing = 1000.f; });
+                const auto outgoing = normalized(scale(surface.ng, side) + scale(Float3{to_runes(tangent)}, grazing));
+                const auto moved = offset_ray_origin(surface.position, surface.ng, outgoing, surface.position_error);
+                const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
+                const auto distance = dot3(moved - surface.position, scale(surface.ng, side));
+                result = make_float4(cast<float>(blocked), distance,
+                    sqrt(dot3(moved - surface.position, moved - surface.position)), Float{separation});
+            });
+            out.write(i, result);
+        };
+        const auto pipeline = check_gpu(device.compile(kernel));
+        CommandEncoder commands;
+        check_gpu(commands.dispatch(pipeline(output), 4u, 4u));
+        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+        const auto values = check_gpu(output.download());
+        for (const auto &value : values) {
+            check(value[0] == 0.f, "normal/grazing forward/reverse offset self-hit at geometry scale " + std::to_string(scenario));
+            check(value[1] > 0.f, "offset did not move outside oriented triangle");
+            check(value[2] < separation * .01f, "ray offset could skip nearby geometry at scale " + std::to_string(scenario));
+        }
+    }
+    std::cout << "tiny/large/nonuniform mirrored-shear geometry: forward/reverse and grazing offsets passed\n";
+}
+void finite_failure(runes::Device &device) {
+    auto host = environment_plane();
+    host.materials[0].color = {1, 1, 1};
+    const float extreme = std::numeric_limits<float>::max();
+    host.environment->image.pixels[0] = {extreme, extreme, extreme};
+    const auto gpu = upload_scene(device, host);
+    rejects([&] { MegaPathIntegrator bad{device, host, gpu, 8, 8, 11, ~0u}; }, "terminal ray depth overflow accepted");
+    MegaPathIntegrator integrator{device, host, gpu, 8, 8, 11, 1};
+    rejects([&] { (void)integrator.render_batch(4); }, "overflowing path contribution was silently sanitized");
+    rejects([&] { (void)integrator.film(); }, "failed batch produced a usable film");
+    rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
+}
+void area_pdf_overflow_failure(runes::Device &device) {
+    auto host = environment_plane();
+    host.environment.reset();
+    constexpr float radius = 1e-7f, distance = 1e14f;
+    host.meshes.push_back(make_quad_mesh({-radius, -radius, distance}, {radius, -radius, distance},
+        {radius, radius, distance}, {-radius, radius, distance}));
+    host.emitters.push_back({.name = "tiny distant emitter", .radiance = {1, 1, 1}, .double_sided = true});
+    host.instances.push_back({.name = "tiny distant emitter", .mesh_index = 1u, .emitter_index = 0u});
+    const auto &vertices = host.meshes.back().vertices;
+    const float inverse_area = 2.f / length(cross(vertices[1].position - vertices[0].position,
+                                                 vertices[2].position - vertices[0].position));
+    const float distance_squared = distance * distance;
+    check(std::isfinite(inverse_area) && std::isfinite(distance_squared) &&
+          double(inverse_area) * distance_squared > std::numeric_limits<float>::max(),
+          "overflow fixture requires finite area/distance but an unrepresentable directional density");
+    const auto scene = upload_scene(device, host);
+    MegaPathIntegrator integrator{device, host, scene, 8, 8, 11, 1};
+    bool rejected = false;
+    try { (void)integrator.render_batch(1); }
+    catch (const std::runtime_error &error) {
+        check(std::string{error.what()}.find("non-finite path arithmetic at pixel") != std::string::npos,
+              "area PDF overflow failed for an unrelated reason: " + std::string{error.what()});
+        rejected = true;
+    }
+    check(rejected, "overflowing area-to-solid-angle density was silently discarded as a null light event");
+    check(integrator.completed_spp() == 0u, "overflowing area PDF completed a sample batch");
+    rejects([&] { (void)integrator.film(); }, "area PDF overflow produced a usable film");
+    rejects([&] { (void)integrator.render_batch(1); }, "area PDF overflow resumed a partial sum");
+    std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";
+}
+} // namespace
+
+int main() {
+    try {
+        auto device = check_gpu(runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
+        batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
+        depth_one_reference(device); finite_failure(device); area_pdf_overflow_failure(device);
+        std::cout << "mega path renderer tests passed\n";
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}

@@ -27,4 +27,12 @@ inline Scatter sample(const BsdfParameters &m, const Surface &surface, F compone
     return result;
 }
 
+// Recording-time selection avoids unused material branches.
+inline Evaluation evaluate_bsdf(bool plastic, const BsdfParameters &material, const Surface &surface, V3 wi) {
+    return plastic ? evaluate(material, surface, wi) : evaluate_matte(material, surface, wi);
+}
+inline Scatter sample_bsdf(bool plastic, const BsdfParameters &material, const Surface &surface, F component, F u, F v) {
+    return plastic ? sample(material, surface, component, u, v) : sample_matte(material, surface, u, v);
+}
+
 } // namespace sowilo::gpu

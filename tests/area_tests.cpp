@@ -95,6 +95,8 @@ GpuScene shading_only(Device &device, const HostScene &source) {
     scene.p0 = require(device.create_buffer<float3>(a));
     scene.p1 = require(device.create_buffer<float3>(b));
     scene.p2 = require(device.create_buffer<float3>(c));
+    scene.position_error = device.create_buffer<float3>(a.size());
+    scene.traversal_error = device.create_buffer<float3>(a.size());
     scene.triangle_count = static_cast<unsigned>(a.size());
     return scene;
 }
@@ -247,8 +249,15 @@ void shadow_segments(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto x = cast<float>(i) * 2.f;
-        const auto shadow = gpu::area_shadow_ray(make_float3(x, Float{0.f}, Float{0.f}), Float3{float3{0, 0, 1}},
-            make_float3(x, Float{0.f}, Float{2.f}), Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}});
+        UInt first_triangle = 0u;
+        if_(i != 0u, [&] { first_triangle = 3u * i - 1u; });
+        const auto point = make_float3(x, Float{0.f}, Float{0.f});
+        const auto endpoint = make_float3(x, Float{0.f}, Float{2.f});
+        const auto shadow = gpu::area_shadow_ray(point, Float3{float3{0, 0, 1}},
+            endpoint, Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}},
+            gpu::triangle_position_error(scene, first_triangle, point),
+            gpu::triangle_position_error(scene, first_triangle + 1u, endpoint),
+            scene.traversal_error->read(first_triangle + 1u));
         const auto hit = scene.accel->occluded(shadow);
         const auto unbounded = scene.accel->occluded(Ray{shadow.origin, shadow.direction, Float{0.f}, Float{10.f}});
         out.write(i * 3u, make_float4(cast<float>(hit), cast<float>(unbounded), shadow.t_min, shadow.t_max));

@@ -7,6 +7,13 @@ namespace sowilo::gpu {
 inline UInt triangle_index(const GpuScene &scene, const Hit &hit) {
     return scene.instance_offsets->read(hit.instance_index) + hit.primitive_index;
 }
+inline Float absolute_max(V3 value) {
+    return maximum(absolute(extract<0>(value)),
+        maximum(absolute(extract<1>(value)), absolute(extract<2>(value))));
+}
+inline Float3 triangle_position_error(const GpuScene &scene, U triangle, V3 position) {
+    return scene.position_error->read(triangle) + scale(scene.traversal_error->read(triangle), absolute_max(position));
+}
 
 // The cone width is a full world-space diameter at this vertex. UV gradients
 // turn its conservative tangent-plane footprint into the checker box widths.
@@ -37,7 +44,8 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
     const auto grad_v = scale(dual1, v1 - v0) + scale(dual2, v2 - v0);
     const auto width = cone_width / maximum(absolute(dot3(ng, wo)), 1e-6f);
     return {position, ng, ns, Float3{wo}, uv,
-        width * sqrt(dot3(grad_u, grad_u)), width * sqrt(dot3(grad_v, grad_v))};
+        width * sqrt(dot3(grad_u, grad_u)), width * sqrt(dot3(grad_v, grad_v)),
+        triangle_position_error(scene, index, position), scene.traversal_error->read(index)};
 }
 
 

@@ -147,6 +147,10 @@ void device_values(Device &device) {
     scene.p0 = require(device.create_buffer<float3>(p0)); scene.p1 = require(device.create_buffer<float3>(p1)); scene.p2 = require(device.create_buffer<float3>(p2));
     scene.n0 = require(device.create_buffer<float3>(normals)); scene.n1 = scene.n0; scene.n2 = scene.n0;
     scene.uv01 = require(device.create_buffer<float4>(uv01)); scene.uv2 = require(device.create_buffer<float2>(uv2));
+    // This fixture supplies exact world triangles directly; upload_scene's
+    // transform/traversal error bounds are exercised by the native AOV tests.
+    scene.position_error = require(device.create_buffer<float3>(std::vector<float3>(p0.size())));
+    scene.traversal_error = scene.position_error;
     scene.instance_offsets = require(device.create_buffer<std::uint32_t>(offsets));
     struct Case { unsigned instance, material; double b1, b2, cone; D wo; };
     std::vector<Case> cases;

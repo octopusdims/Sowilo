@@ -82,7 +82,7 @@ std::vector<Triangle> triangles(const HostScene &scene) {
 struct CpuRay { D origin, direction; };
 CpuRay camera_ray(const Camera &camera, unsigned x, unsigned y, unsigned width, unsigned height) {
     const auto forward = norm(d(camera.target) - d(camera.position));
-    const auto right = norm(cross(forward, d(camera.up))), up = cross(right, forward);
+    const auto right = norm(cross(d(camera.up), forward)), up = cross(forward, right);
     const double tangent = std::tan(camera.fov_degrees * std::numbers::pi / 360.);
     const double px = (2. * (x + .5) / width - 1.) * double(width) / height * tangent;
     const double py = (1. - 2. * (y + .5) / height) * tangent;
@@ -210,7 +210,7 @@ void offsets(const runes::Device &device, const GpuScene &scene, const HostScene
         Float status = -1.f;
         if_(hit.hit, [&] {
             const auto s = surface_interaction(scene, hit, -ray.direction, Float{0.f});
-            moved = offset_ray_origin(s.position, s.ng, outgoing);
+            moved = offset_ray_origin(s.position, s.ng, outgoing, s.position_error);
             status = cast<float>(scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{.01f}}));
         });
         out.write(i, pack(moved, status));
@@ -238,6 +238,13 @@ void save(const AovImage &image, const std::filesystem::path &directory, const s
     write_png(directory / (name + "-uv.png"), Film{image.width, image.height, std::move(uv), 1u});
 }
 void invalid_inputs(const runes::Device &device, const GpuScene &scene, Camera camera) {
+    const Camera canonical{{0, 0, 2}, {0, 0, 0}, {0, 1, 0}, 60.f};
+    const auto canonical_data = perspective_data(canonical);
+    near(canonical_data[2][0], -1., "camera right is negative world X when looking down -Z");
+    near(canonical_data[3][1], 1., "camera up remains positive world Y");
+    check(camera_ray(canonical, 0, 1, 3, 3).direction.x > 0. &&
+        camera_ray(canonical, 2, 1, 3, 3).direction.x < 0. &&
+        camera_ray(canonical, 1, 0, 3, 3).direction.y > 0., "camera left/right/top orientation");
     auto rejects = [&](auto &&operation, const char *message) {
         try { operation(); }
         catch (const std::invalid_argument &) { ++checks; return; }

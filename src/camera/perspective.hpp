@@ -13,8 +13,9 @@ inline std::array<runes::float4, 4> perspective_data(const Camera &camera) {
         !std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f)
         throw std::invalid_argument("perspective camera requires finite vectors and a field of view in (0, 180)");
     const auto forward = normalize(camera.target - camera.position);
-    const auto right = normalize(cross(forward, camera.up));
-    const auto up = normalize(cross(right, forward));
+    // The camera right axis is cross(up, forward); the basis is part of the scene convention.
+    const auto right = normalize(cross(camera.up, forward));
+    const auto up = normalize(cross(forward, right));
     const auto tangent = std::tan(camera.fov_degrees * std::numbers::pi_v<float> / 360.f);
     return {runes::float4{camera.position.x, camera.position.y, camera.position.z, tangent},
         runes::float4{forward.x, forward.y, forward.z, 0},
