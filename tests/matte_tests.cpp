@@ -7,12 +7,13 @@ namespace {
 Eval evaluate_matte(const Case &c, V wi) {
     const Frame frame{c.ns, c.wo};
     const auto co = dot(c.wo, frame.n), ci = dot(wi, frame.n);
-    if (co <= 0 || ci <= 0) return {};
+    if (co <= 0 || ci <= 0 || !reflection_hemisphere(c, wi)) return {};
     return {c.color * (correction(c, wi) / pi), ci / pi};
 }
 V sample_matte(const Case &c) {
-    return Frame{c.ns, c.wo}.world({std::sqrt(c.u) * std::cos(2. * pi * c.v),
+    const auto wi = Frame{c.ns, c.wo}.world({std::sqrt(c.u) * std::cos(2. * pi * c.v),
         std::sqrt(c.u) * std::sin(2. * pi * c.v), std::sqrt(1. - c.u)});
+    return reflection_hemisphere(c, wi) ? wi : V{};
 }
 void matte_values(Device &device) {
     auto inputs = cases(false);
@@ -48,6 +49,9 @@ void matte_values(Device &device) {
         const auto got = values[k * 5], sampled = values[k * 5 + 1], sampled_f = values[k * 5 + 2];
         const auto extras = values[k * 5 + 3], importance = values[k * 5 + 4];
         const auto label = "matte " + std::to_string(k);
+        if (!reflection_hemisphere(c, c.wi))
+            check(got[0] == 0.f && got[1] == 0.f && got[2] == 0.f && got[3] == 0.f &&
+                  extras[2] == float(gpu::PdfMeasure::None), label + " geometric transmission must have zero f and no PDF");
         for (unsigned channel = 0; channel < 3; ++channel) {
             near(got[channel], expected.f[channel], label + " eval f");
             near(importance[channel], expected.pdf > 0 ? c.color[channel] * correction(c, c.wi, true) / pi : 0.,
@@ -63,7 +67,13 @@ void matte_values(Device &device) {
         for (unsigned channel = 0; channel < 3; ++channel)
             near(sampled[channel], reference_direction[channel], label + " sampled direction", 1e-4, 2e-5);
         const auto direction = unpack(sampled);
-        near(dot(direction, direction), 1., label + " unit sample", 1e-5);
+        if (dot(reference_direction, reference_direction) == 0.)
+            check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
+                  sampled_f[0] == 0.f && sampled_f[1] == 0.f && sampled_f[2] == 0.f &&
+                  sampled_f[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
+        else check(reflection_hemisphere(c, direction), label + " accepted sample must reflect about the geometric surface");
+        near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0.,
+             label + " unit or null sample", 1e-5);
         const auto reference_sample = evaluate_matte(c, direction);
         for (unsigned channel = 0; channel < 3; ++channel)
             near(sampled_f[channel], reference_sample.f[channel], label + " sample/evaluate f");

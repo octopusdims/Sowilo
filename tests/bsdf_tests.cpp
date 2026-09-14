@@ -34,7 +34,7 @@ double substrate_probability(const Case &c, double co) {
     return diffuse + f > 0 ? diffuse / (diffuse + f) : 0.;
 }
 Eval evaluate(const Case &c, V wi) {
-    if (c.kind > 1) return {};
+    if (c.kind > 1 || !reflection_hemisphere(c, wi)) return {};
     const Frame frame{c.ns, c.wo};
     const auto o = frame.local(c.wo), i = frame.local(wi);
     if (o.z <= 1e-8 || i.z <= 1e-8) return {};
@@ -74,7 +74,8 @@ V sample(const Case &c) {
         wi = norm(wm * (2. * dot(o, wm)) - o);
         if (wi.z <= 0.) return {};
     }
-    return frame.world(wi);
+    const auto world = frame.world(wi);
+    return reflection_hemisphere(c, world) ? world : V{};
 }
 
 void bsdf_values(Device &device) {
@@ -123,6 +124,9 @@ void bsdf_values(Device &device) {
         const auto got = values[k * 5], sampled = values[k * 5 + 1], sampled_f = values[k * 5 + 2];
         const auto extras = values[k * 5 + 3], helper = values[k * 5 + 4];
         const auto label = "plastic/dispatch " + std::to_string(k);
+        if (!reflection_hemisphere(c, c.wi))
+            check(got[0] == 0.f && got[1] == 0.f && got[2] == 0.f && got[3] == 0.f &&
+                  extras[2] == float(gpu::PdfMeasure::None), label + " geometric transmission must have zero f and no PDF");
         for (unsigned channel = 0; channel < 3; ++channel) near(got[channel], expected.f[channel], label + " eval f");
         near(got[3], expected.pdf, label + " mixture pdf");
         check(extras[2] == (expected.pdf > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " eval measure");
@@ -140,6 +144,11 @@ void bsdf_values(Device &device) {
         for (unsigned channel = 0; channel < 3; ++channel)
             near(sampled[channel], reference_direction[channel], label + " sampled direction", 1e-4, 2e-5);
         const auto direction = unpack(sampled);
+        if (dot(reference_direction, reference_direction) == 0.)
+            check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
+                  sampled_f[0] == 0.f && sampled_f[1] == 0.f && sampled_f[2] == 0.f &&
+                  sampled_f[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
+        else check(reflection_hemisphere(c, direction), label + " accepted sample must reflect about the geometric surface");
         near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0., label + " unit or null sample", 1e-5);
         // Evaluate the uploaded material at the *actual* GPU direction; narrow
         // alpha=.001 lobes amplify tiny CPU/GPU trigonometric differences.

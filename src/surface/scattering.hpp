@@ -40,6 +40,14 @@ struct Scatter {
 
 enum class TransportMode { Radiance, Importance };
 
+// Reflection must remain on the same side of the actual triangle. A tilted
+// shading normal can otherwise turn a reflection into geometric transmission.
+inline Bool reflection_hemisphere(const Surface &surface, V3 wi) {
+    const auto outgoing = dot3(surface.ng, surface.wo);
+    const auto incoming = dot3(surface.ng, wi);
+    return ((outgoing > 0.f) & (incoming > 0.f)) | ((outgoing < 0.f) & (incoming < 0.f));
+}
+
 // Matte and plastic are isotropic and two-sided. The geometric and shading
 // normals remain unmodified for the transport correction below.
 inline Frame shading_frame(const Surface &surface) {

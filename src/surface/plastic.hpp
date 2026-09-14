@@ -88,7 +88,7 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
     auto ci = extract<2>(wi_l);
     Float3 f = runes::float3{};
     Float pdf = 0.f;
-    if_((co > 1e-8f) & (ci > 1e-8f), [&] {
+    if_((co > 1e-8f) & (ci > 1e-8f) & reflection_hemisphere(surface, wi), [&] {
         auto wm = normalized(wo_l + wi_l);
         auto wo_wm = maximum(absolute(dot3(wo_l, wm)), 1e-8f);
         auto d = ggx_D(wm, m.alpha);
@@ -130,10 +130,12 @@ inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F
         // rather than a renormalized or resampled proposal.
         if_(extract<2>(wi_local) > 0.f, [&] {
             auto wi = normalized(frame.world(wi_local));
-            auto evaluation = evaluate_plastic(m, surface, wi, mode);
-            result.wi = wi;
-            result.f = evaluation.f;
-            result.pdf = evaluation.pdf;
+            if_(reflection_hemisphere(surface, wi), [&] {
+                auto evaluation = evaluate_plastic(m, surface, wi, mode);
+                result.wi = wi;
+                result.f = evaluation.f;
+                result.pdf = evaluation.pdf;
+            });
         });
     });
     return result;

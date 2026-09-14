@@ -63,6 +63,9 @@ struct Case {
     double alpha = .2, eta = 1.5, thickness = 1, component = .5, u = .3, v = .2;
 };
 struct Eval { V f; double pdf = 0; };
+bool reflection_hemisphere(const Case &c, V wi) {
+    return dot(c.ng, c.wo) * dot(c.ng, wi) > 0.;
+}
 double correction(const Case &c, V wi, bool importance = false) {
     const auto a = std::abs(dot(wi, c.ns)), b = std::abs(dot(wi, c.ng));
     const auto d = std::abs(dot(c.wo, c.ns)), e = std::abs(dot(c.wo, c.ng));
@@ -99,6 +102,24 @@ std::vector<Case> cases(bool plastic) {
     c = {}; c.wi = {0, 0, -1}; append(c); // rejected hemisphere
     c = {}; c.wi = {1, 0, 0}; append(c); // exact horizon
     c = {}; c.ns = norm({.35, -.1, 1}); c.wo = norm({.2, .3, 1}); c.wi = norm({-.3, .4, 1}); append(c);
+    for (unsigned orientation = 0; orientation != 3; ++orientation) {
+        c = {}; c.ns = {.8, 0, .6}; c.wi = {.8, 0, -.6};
+        if (orientation != 0) { c.wo = c.wo * -1.; c.wi = c.wi * -1.; }
+        if (orientation == 2) { c.ng = c.ng * -1.; c.ns = c.ns * -1.; }
+        // Same shading hemisphere, opposite geometric hemispheres. Exercise
+        // the front, the back with source normals retained, and a fully
+        // reversed scene. These cosine draws also cross the actual triangle.
+        c.component = 0.; c.u = .9; c.v = Frame{c.ns, c.wo}.n.z > 0. ? .75 : .25;
+        check(dot(c.ns, c.wo) * dot(c.ns, c.wi) > 0. && !reflection_hemisphere(c, c.wi),
+              "tilted-normal fixture must cross only the geometric hemisphere");
+        append(c);
+        if (plastic) {
+            c.component = 1.; c.u = 0.; c.v = 0.;
+            append(c); // The coating proposal can cross the geometric surface too.
+        }
+        c.wi = c.wo; c.component = 0.; c.u = 0.;
+        append(c); // Legitimate reflection on each orientation remains nonzero.
+    }
     c = {}; c.color = {}; c.eta = 1.; append(c); // zero-total proposal
     c = {}; c.alpha = .001; c.u = .01; c.component = .999; append(c); // fixture's narrow coat
     c = {}; c.alpha = .001; c.wo = norm({.8, .1, .2}); c.wi = norm({-.8, -.1, .2}); c.component = .999; append(c);
