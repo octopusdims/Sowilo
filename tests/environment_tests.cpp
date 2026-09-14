@@ -1,0 +1,296 @@
+#include "light/environment_sampling.hpp"
+#include "sampler/pcg.hpp"
+#include "test_device.hpp"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <string>
+
+namespace {
+using sowilo::Vec3;
+using sowilo::test::require;
+constexpr double pi = std::numbers::pi;
+void check(bool value, const std::string &message) { if (!value) throw std::runtime_error(message); }
+void near(double a, double b, const std::string &message, double tolerance = 2e-5) {
+    check(std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= tolerance * (1. + std::abs(b)),
+          message + ": actual=" + std::to_string(a) + ", expected=" + std::to_string(b));
+}
+void near(Vec3 a, Vec3 b, const std::string &message, double tolerance = 2e-5) {
+    near(a.x, b.x, message + " R/X", tolerance); near(a.y, b.y, message + " G/Y", tolerance);
+    near(a.z, b.z, message + " B/Z", tolerance);
+}
+template<typename F> void rejects(F &&f) {
+    bool rejected = false; try { f(); } catch (const std::invalid_argument &) { rejected = true; }
+    check(rejected, "invalid environment accepted");
+}
+Vec3 world(const std::array<float, 9> &r, Vec3 v) {
+    return sowilo::normalize({r[0] * v.x + r[1] * v.y + r[2] * v.z,
+                             r[3] * v.x + r[4] * v.y + r[5] * v.z,
+                             r[6] * v.x + r[7] * v.y + r[8] * v.z});
+}
+Vec3 center(unsigned x, unsigned y, unsigned width, unsigned height) {
+    const double theta = pi * (y + .5) / height, phi = 2. * pi * (x + .5) / width;
+    return {static_cast<float>(std::sin(theta) * std::cos(phi)), static_cast<float>(std::cos(theta)),
+            static_cast<float>(std::sin(theta) * std::sin(phi))};
+}
+double area(unsigned y, unsigned width, unsigned height) {
+    return (2. * pi / width) * (std::cos(pi * y / height) - std::cos(pi * (y + 1.) / height));
+}
+sowilo::Environment fixture() {
+    sowilo::Environment source;
+    source.image.width = 8; source.image.height = 6; source.scale = {2, .5f, 1};
+    for (unsigned i = 0; i != 48; ++i) source.image.pixels.push_back({.1f + i * .02f, .3f + (i % 5), .2f + (i % 3)});
+    return source;
+}
+void host_contracts() {
+    auto source = fixture();
+    auto env = sowilo::make_environment_distribution(source);
+    check(env.alias_count == 64 && env.radiance_pdf.size() == 48 &&
+        env.alias.size() == env.alias_count && env.alias_probability.size() == env.alias_count,
+        "non-power-of-two environment must pad only the alias table");
+    for (std::uint32_t i = 48; i < env.alias_count; ++i)
+        check(env.alias_probability[i] == 0.f && env.alias[i] < 48, "padding bucket must alias a real pixel");
+    double expected_integral = 0., normalization = 0.;
+    for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
+        const auto value = source.image.pixels[y * env.width + x] * source.scale;
+        expected_integral += (.2126 * value.x + .7152 * value.y + .0722 * value.z) * area(y, env.width, env.height);
+        normalization += env.radiance_pdf[y * env.width + x][3] * area(y, env.width, env.height);
+    }
+    near(env.integral, expected_integral, "exact spherical luminance integral", 1e-12);
+    near(normalization, 1., "PDF integral", 1e-7);
+    for (unsigned i = 0; i != env.radiance_pdf.size(); ++i) {
+        const auto p = env.radiance_pdf[i];
+        const double expected = (.2126 * p[0] + .7152 * p[1] + .0722 * p[2]) / expected_integral;
+        near(p[3], expected, "conditional PDF equals luminance over integral", 1e-7);
+    }
+
+    const std::array<std::array<float, 9>, 3> rotations{{
+        {1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 0, 1, 0, 1, 0, -1, 0, 0},
+        // Exact inherited Shaderball metadata, including determinant -1.
+        {-.386527f, -.922278f, 0, 0, 0, 1, .922278f, -.386527f, 0}}};
+    for (const auto &rotation : rotations) {
+        source.rotation = rotation; env = sowilo::make_environment_distribution(source);
+        for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
+            const auto direction = world(rotation, center(x, y, env.width, env.height));
+            near(sowilo::environment_eval(env, direction), source.image.pixels[y * env.width + x] * source.scale,
+                 "rotation/handedness texel lookup");
+            near(sowilo::environment_pdf(env, direction), env.radiance_pdf[y * env.width + x][3], "rotated PDF lookup");
+        }
+    }
+    auto bright = fixture();
+    bright.scale = {1, 1, 1}; bright.image.pixels.assign(48, {}); bright.image.pixels[35] = {7, 7, 7};
+    const auto spot = sowilo::make_environment_distribution(bright);
+    sowilo::sampling::Pcg32 rng{7, 3, 1};
+    double phi_mean = 0., cosine_mean = 0.;
+    for (unsigned i = 0; i != 20000; ++i) {
+        const auto sample = sowilo::environment_sample(spot, rng.next(), rng.next(), rng.next());
+        near(sample.radiance, {7, 7, 7}, "alias selects the only emitting cell");
+        near(sample.pdf, 1. / area(4, 8, 6), "sample uses exact conditional solid-angle PDF");
+        phi_mean += std::atan2(sample.wi.z, sample.wi.x);
+        cosine_mean += sample.wi.y;
+    }
+    near(phi_mean / 20000, 2. * pi * 3.5 / 8, "alias residual uniform azimuth", .004);
+    near(cosine_mean / 20000, .5 * (std::cos(pi * 4 / 6) + std::cos(pi * 5 / 6)), "row uniform cosine", .004);
+
+    for (const bool black : {false, true}) {
+        auto uniform = fixture(); uniform.scale = {1, 1, 1};
+        uniform.image.pixels.assign(48, black ? Vec3{} : Vec3{2, 2, 2});
+        const auto distribution = sowilo::make_environment_distribution(uniform);
+        double y_mean = 0., y_squared = 0.;
+        for (unsigned i = 0; i != 30000; ++i) {
+            const auto sample = sowilo::environment_sample(distribution, rng.next(), rng.next(), rng.next());
+            near(sample.pdf, 1. / (4. * pi), "constant/black uniform sphere PDF", 1e-7);
+            near(sample.radiance, black ? Vec3{} : Vec3{2, 2, 2}, "uniform sphere radiance");
+            y_mean += sample.wi.y; y_squared += sample.wi.y * sample.wi.y;
+        }
+        near(y_mean / 30000, 0., "uniform sphere mean", .01);
+        near(y_squared / 30000, 1. / 3., "uniform sphere second moment", .01);
+    }
+    sowilo::EnvironmentDistribution disabled;
+    near(sowilo::environment_pdf(disabled, {1, 0, 0}), 0., "disabled PDF");
+    near(sowilo::environment_eval(disabled, {1, 0, 0}), {}, "disabled radiance");
+    rejects([&] { auto bad = source; bad.image.width = 0; (void)sowilo::make_environment_distribution(bad); });
+    rejects([&] { auto bad = source; bad.image.pixels[0].x = std::numeric_limits<float>::infinity(); (void)sowilo::make_environment_distribution(bad); });
+    rejects([&] { auto bad = source; bad.scale.x = -1; (void)sowilo::make_environment_distribution(bad); });
+    rejects([&] { auto bad = source; bad.rotation[0] = 2; (void)sowilo::make_environment_distribution(bad); });
+    rejects([&] { (void)sowilo::environment_sample(env, 1.f, 0.f, 0.f); });
+    rejects([&] { (void)sowilo::environment_sample(env, 0.f, 1.f, 0.f); });
+    rejects([&] { (void)sowilo::environment_sample(env, 0.f, 0.f, 1.f); });
+}
+
+void device_contracts(runes::Device &device) {
+    using namespace runes;
+    auto source = fixture();
+    source.rotation = {-.386527f, -.922278f, 0, 0, 0, 1, .922278f, -.386527f, 0};
+    const auto distribution = sowilo::make_environment_distribution(source);
+    const auto env = sowilo::upload_environment(device, distribution);
+    std::vector<float3> randoms;
+    sowilo::sampling::Pcg32 rng{13, 6, 1};
+    for (unsigned i = 0; i != 2048; ++i) randoms.push_back({rng.next(), rng.next(), rng.next()});
+    auto inputs = require(device.create_buffer<float3>(randoms));
+    auto directions = device.create_buffer<float4>(randoms.size()), radiances = device.create_buffer<float4>(randoms.size());
+    Kernel1D sample = [&](BufferRead<float3> input, BufferWrite<float4> wi_pdf, BufferWrite<float4> radiance_measure) {
+        const auto id = dispatch_id().x;
+        const auto uv = input.read(id);
+        const auto value = sowilo::gpu::environment_sample(env, extract<0>(uv), extract<1>(uv), extract<2>(uv));
+        wi_pdf.write(id, sowilo::gpu::pack(value.wi, value.pdf.value));
+        radiance_measure.write(id, sowilo::gpu::pack(value.radiance, cast<float>(value.pdf.measure)));
+    };
+    auto pipeline = require(device.compile(sample));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(inputs, directions, radiances), static_cast<unsigned>(randoms.size()), 64u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto wi_pdf = require(directions.download()), emitted = require(radiances.download());
+    for (unsigned i = 0; i != randoms.size(); ++i) {
+        const auto expected = sowilo::environment_sample(distribution, randoms[i][0], randoms[i][1], randoms[i][2]);
+        near({wi_pdf[i][0], wi_pdf[i][1], wi_pdf[i][2]}, expected.wi, "device environment sample direction", 4e-5);
+        near(wi_pdf[i][3], expected.pdf, "device conditional PDF");
+        near({emitted[i][0], emitted[i][1], emitted[i][2]}, expected.radiance, "device radiance");
+        check(emitted[i][3] == static_cast<float>(sowilo::gpu::PdfMeasure::SolidAngle), "environment PDF lost solid-angle measure");
+    }
+    std::vector<float3> lookup_directions;
+    for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
+        const auto v = world(env.rotation, center(x, y, env.width, env.height));
+        lookup_directions.push_back({v.x, v.y, v.z});
+    }
+    auto lookup_input = require(device.create_buffer<float3>(lookup_directions));
+    auto lookup_output = device.create_buffer<float4>(lookup_directions.size());
+    Kernel1D evaluate = [&](BufferRead<float3> input, BufferWrite<float4> output) {
+        const auto id = dispatch_id().x;
+        const auto wi = input.read(id);
+        output.write(id, sowilo::gpu::pack(sowilo::gpu::environment_eval(env, wi), sowilo::gpu::environment_pdf(env, wi).value));
+    };
+    auto lookup_pipeline = require(device.compile(evaluate)); CommandEncoder lookup;
+    require(lookup.dispatch(lookup_pipeline(lookup_input, lookup_output), static_cast<unsigned>(lookup_directions.size())));
+    require(require(device.submit(std::move(lookup))).wait());
+    const auto evaluated = require(lookup_output.download());
+    for (unsigned i = 0; i != evaluated.size(); ++i)
+        for (unsigned c = 0; c != 4; ++c) near(evaluated[i][c], distribution.radiance_pdf[i][c], "device eval/PDF cell agreement");
+
+    auto dark_source = fixture(); dark_source.image.pixels.assign(48, {});
+    const auto dark = sowilo::upload_environment(device, sowilo::make_environment_distribution(dark_source));
+    const sowilo::GpuEnvironment disabled;
+    auto edge_output = device.create_buffer<float4>(3u);
+    Kernel1D edge_cases = [&](BufferWrite<float4> output) {
+        const auto black = sowilo::gpu::environment_sample(dark, Float{0.f}, Float{0.f}, Float{0.f});
+        output.write(0u, sowilo::gpu::pack(black.radiance, black.pdf.value));
+        const auto end = sowilo::gpu::environment_sample(dark, Float{0x1.fffffep-1f}, Float{0x1.fffffep-1f}, Float{0x1.fffffep-1f});
+        output.write(1u, sowilo::gpu::pack(end.radiance, end.pdf.value));
+        const auto none = sowilo::gpu::environment_sample(disabled, Float{.5f}, Float{.5f}, Float{.5f});
+        output.write(2u, sowilo::gpu::pack(none.radiance, cast<float>(none.pdf.measure)));
+    };
+    auto edge_pipeline = require(device.compile(edge_cases)); CommandEncoder edge_commands;
+    require(edge_commands.dispatch(edge_pipeline(edge_output), 1u));
+    require(require(device.submit(std::move(edge_commands))).wait());
+    const auto edges = require(edge_output.download());
+    for (unsigned i = 0; i != 2; ++i) {
+        near({edges[i][0], edges[i][1], edges[i][2]}, {}, "black environment boundary radiance");
+        near(edges[i][3], 1. / (4. * pi), "black environment boundary density");
+    }
+    check(edges[2] == float4{}, "disabled environment read an unallocated buffer or kept a PDF measure");
+}
+
+void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::uint32_t height) {
+    using namespace runes;
+    // Cover both the Shaderball HDR's power-of-two cell count and a larger
+    // non-power-of-two image. Alternating azimuthal columns have identical
+    // spherical areas, so their exact probability is 0.3/0.7.
+    sowilo::Environment source;
+    source.image.width = width; source.image.height = height;
+    const std::uint32_t count = source.image.width * source.image.height;
+    source.image.pixels.resize(count);
+    for (std::uint32_t i = 0; i != count; ++i) {
+        const float value = (i & 1u) ? .7f : .3f;
+        source.image.pixels[i] = {value, value, value};
+    }
+    const auto distribution = sowilo::make_environment_distribution(source);
+    if (distribution.alias_count != count) {
+        // Exhaust every possible PathSampler uniform. Multiplication by the
+        // padded power of two is exact, so every bucket gets the same number
+        // of inputs even when the real image has six million pixels.
+        constexpr std::uint32_t draws = 1u << 24;
+        std::vector<std::uint8_t> original_counts(count), padded_counts(distribution.alias_count);
+        for (std::uint32_t i = 0; i < draws; ++i) {
+            const float u = static_cast<float>(i) * 0x1p-24f;
+            const auto original = static_cast<std::uint32_t>(u * count);
+            const auto padded = static_cast<std::uint32_t>(u * distribution.alias_count);
+            check(original < count && padded < distribution.alias_count, "24-bit alias bucket exceeds storage");
+            ++original_counts[original]; ++padded_counts[padded];
+        }
+        const auto [minimum, maximum] = std::minmax_element(original_counts.begin(), original_counts.end());
+        check(*minimum != *maximum, "non-power-of-two fixture must expose unequal raw bucket probabilities");
+        for (const auto bucket : padded_counts)
+            check(bucket == draws / distribution.alias_count, "padded alias buckets are not exactly equiprobable");
+        std::cout << count << " real pixels: old bucket multiplicities " << unsigned(*minimum) << ".." << unsigned(*maximum)
+                  << ", padded buckets exactly " << draws / distribution.alias_count << " each\n";
+    }
+    double correct_mass = 0., old_split_mass = 0.;
+    for (std::uint32_t i = 0; i != distribution.alias_count; ++i) {
+        const double q = distribution.alias_probability[i];
+        // Exact enumeration of the residual values available when a 24-bit
+        // PCG uniform is multiplied by the bucket count. This is the old bug's
+        // analytic expectation, without sampling noise or trig roundoff.
+        const double residual_values = (1u << 24) / distribution.alias_count;
+        const double old_q = std::ceil(q * residual_values) / residual_values;
+        check(distribution.alias[i] < count, "alias points outside real image");
+        if (i >= count) check(q == 0., "padding bucket has nonzero mass");
+        if (i < count && (i & 1u) == 0) {
+            correct_mass += q / distribution.alias_count; old_split_mass += old_q / distribution.alias_count;
+        }
+        if ((distribution.alias[i] & 1u) == 0) {
+            correct_mass += (1. - q) / distribution.alias_count; old_split_mass += (1. - old_q) / distribution.alias_count;
+        }
+    }
+    near(correct_mass, .3, "stored alias table low-column probability", 1e-7);
+    check(std::abs(old_split_mass - correct_mass) > .01, "large-map fixture does not expose the old residual split bias");
+    constexpr std::uint32_t samples = 65536;
+    std::vector<float3> randoms;
+    randoms.reserve(samples);
+    sowilo::sampling::Pcg32 rng{91, 19, 7};
+    std::uint32_t host_low = 0;
+    for (std::uint32_t i = 0; i != samples; ++i) {
+        // Real PathSampler precision, with three independent 24-bit draws.
+        const float u_index = rng.next(), u_alias_phi = rng.next(), v_cos = rng.next();
+        randoms.push_back({u_index, u_alias_phi, v_cos});
+        const auto sampled = sowilo::environment_sample(distribution, u_index, u_alias_phi, v_cos);
+        host_low += sampled.radiance.x == .3f;
+    }
+    const auto environment = sowilo::upload_environment(device, distribution);
+    auto input = require(device.create_buffer<float3>(randoms));
+    auto output = device.create_buffer<float>(samples);
+    Kernel1D kernel = [&](BufferRead<float3> uniforms, BufferWrite<float> radiance) {
+        const auto id = dispatch_id().x;
+        const auto u = uniforms.read(id);
+        const auto sampled = sowilo::gpu::environment_sample(environment, extract<0>(u), extract<1>(u), extract<2>(u));
+        radiance.write(id, extract<0>(sampled.radiance));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), samples, 64u));
+    require(require(device.submit(std::move(commands))).wait());
+    std::uint32_t device_low = 0;
+    for (float value : require(output.download())) {
+        check(value == .3f || value == .7f, "large-map sample returned invalid radiance");
+        device_low += value == .3f;
+    }
+    const double host_mass = static_cast<double>(host_low) / samples;
+    const double device_mass = static_cast<double>(device_low) / samples;
+    near(host_mass, correct_mass, "24-bit host alias selection probability", .006);
+    near(device_mass, correct_mass, "24-bit device alias selection probability", .006);
+    std::cout << count << "-cell low-column mass: expected=" << correct_mass << ", old split=" << old_split_mass
+              << ", host=" << host_mass << ", device=" << device_mass << '\n';
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        host_contracts();
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter"); device_contracts(device);
+        large_map_alias_precision(device, 2048, 1024);
+        large_map_alias_precision(device, 3000, 2000);
+        std::cout << "environment normalization, alias sampling, rotations, solid-angle PDFs and CPU/device agreement passed\n";
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}

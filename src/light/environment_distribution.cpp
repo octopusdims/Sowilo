@@ -1,0 +1,136 @@
+#include "light/environment_distribution.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <numbers>
+#include <numeric>
+#include <stdexcept>
+
+namespace sowilo {
+namespace {
+constexpr double pi = std::numbers::pi;
+double solid_angle(std::uint32_t y, std::uint32_t width, std::uint32_t height) {
+    // This sine product avoids cancellation in the polar rows.
+    return (2. * pi / width) * 2. * std::sin(pi * (y + .5) / height) * std::sin(pi * .5 / height);
+}
+void valid(bool condition, const char *message) {
+    if (!condition) throw std::invalid_argument(std::string{"environment distribution: "} + message);
+}
+Vec3 rotate(const std::array<float, 9> &r, Vec3 v, bool transpose) {
+    return transpose ? Vec3{r[0] * v.x + r[3] * v.y + r[6] * v.z,
+                            r[1] * v.x + r[4] * v.y + r[7] * v.z,
+                            r[2] * v.x + r[5] * v.y + r[8] * v.z}
+                     : Vec3{r[0] * v.x + r[1] * v.y + r[2] * v.z,
+                            r[3] * v.x + r[4] * v.y + r[5] * v.z,
+                            r[6] * v.x + r[7] * v.y + r[8] * v.z};
+}
+std::size_t cell(const EnvironmentDistribution &env, Vec3 world) {
+    valid(finite(world) && length(world) > 0.f, "lookup direction must be finite and nonzero");
+    const Vec3 local = normalize(rotate(env.rotation, normalize(world), true));
+    double phi = std::atan2(static_cast<double>(local.z), static_cast<double>(local.x));
+    if (phi < 0.) phi += 2. * pi;
+    const auto x = std::min(static_cast<std::uint32_t>(phi / (2. * pi) * env.width), env.width - 1);
+    const auto y = std::min(static_cast<std::uint32_t>(std::acos(std::clamp(static_cast<double>(local.y), -1., 1.)) / pi * env.height), env.height - 1);
+    return static_cast<std::size_t>(y) * env.width + x;
+}
+template<typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values) {
+    auto result = device.create_buffer<T>(std::span<const T>{values});
+    if (!result) throw std::runtime_error("upload environment: " + result.error().describe());
+    return std::move(*result);
+}
+} // namespace
+
+EnvironmentDistribution make_environment_distribution(const Environment &source) {
+    const std::uint64_t count = static_cast<std::uint64_t>(source.image.width) * source.image.height;
+    valid(source.image.width && source.image.height && count == source.image.pixels.size(), "invalid image dimensions or pixel count");
+    // The renderer's random draws and device arithmetic have 24-bit float precision.
+    valid(count <= (1u << 24), "image exceeds the 24-bit alias sampling address range");
+    valid(finite(source.scale) && source.scale.x >= 0.f && source.scale.y >= 0.f && source.scale.z >= 0.f,
+          "scale must be finite and nonnegative");
+    for (const float value : source.rotation) valid(std::isfinite(value), "rotation must be finite");
+    for (unsigned a = 0; a != 3; ++a) for (unsigned b = 0; b != 3; ++b) {
+        double dot = 0.;
+        for (unsigned k = 0; k != 3; ++k) dot += static_cast<double>(source.rotation[a * 3 + k]) * source.rotation[b * 3 + k];
+        valid(std::abs(dot - (a == b ? 1. : 0.)) <= 1e-4, "rotation must be orthonormal (either handedness)");
+    }
+    EnvironmentDistribution env;
+    env.enabled = true; env.width = source.image.width; env.height = source.image.height; env.rotation = source.rotation;
+    env.alias_count = std::bit_ceil(static_cast<std::uint32_t>(count));
+    env.radiance_pdf.resize(count); env.alias_probability.resize(env.alias_count, 1.f); env.alias.resize(env.alias_count);
+    std::vector<double> weights(env.alias_count);
+    for (std::size_t i = 0; i != count; ++i) {
+        const Vec3 value = source.image.pixels[i] * source.scale;
+        valid(finite(value) && value.x >= 0.f && value.y >= 0.f && value.z >= 0.f,
+              "scaled radiance must be finite and nonnegative");
+        env.radiance_pdf[i] = {value.x, value.y, value.z, 0.f};
+        weights[i] = (.2126 * value.x + .7152 * value.y + .0722 * value.z) * solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height);
+        env.integral += weights[i];
+    }
+    if (env.integral == 0.) {
+        for (std::size_t i = 0; i != count; ++i) weights[i] = solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height);
+    }
+    const double total = env.integral > 0. ? env.integral : 4. * pi;
+    std::vector<double> scaled(env.alias_count);
+    std::vector<std::uint32_t> small, large;
+    for (std::uint32_t i = 0; i != env.alias_count; ++i) {
+        env.alias[i] = i; scaled[i] = weights[i] / total * env.alias_count;
+        (scaled[i] < 1. ? small : large).push_back(i);
+    }
+    while (!small.empty() && !large.empty()) {
+        const auto a = small.back(); small.pop_back();
+        const auto b = large.back(); large.pop_back();
+        env.alias_probability[a] = static_cast<float>(std::clamp(scaled[a], 0., 1.)); env.alias[a] = b;
+        scaled[b] -= 1. - scaled[a];
+        (scaled[b] < 1. ? small : large).push_back(b);
+    }
+    // Recover probabilities from the stored float thresholds so the PDF describes
+    // the actual alias table, including its final floating-point rounding.
+    std::fill(weights.begin(), weights.end(), 0.);
+    for (std::size_t i = 0; i != env.alias_count; ++i) {
+        const double p = env.alias_probability[i];
+        weights[i] += p / env.alias_count; weights[env.alias[i]] += (1. - p) / env.alias_count;
+    }
+    for (std::size_t i = 0; i != count; ++i)
+        env.radiance_pdf[i][3] = static_cast<float>(weights[i] / solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height));
+    return env;
+}
+
+GpuEnvironment upload_environment(const runes::Device &device, const EnvironmentDistribution &env) {
+    GpuEnvironment result;
+    if (!env.enabled) return result;
+    result.enabled = true; result.width = env.width; result.height = env.height; result.rotation = env.rotation;
+    result.alias_count = env.alias_count;
+    result.radiance_pdf = upload(device, env.radiance_pdf);
+    result.alias_probability = upload(device, env.alias_probability);
+    result.alias = upload(device, env.alias);
+    return result;
+}
+Vec3 environment_eval(const EnvironmentDistribution &env, Vec3 world) {
+    if (!env.enabled) return {};
+    const auto &p = env.radiance_pdf[cell(env, world)]; return {p[0], p[1], p[2]};
+}
+float environment_pdf(const EnvironmentDistribution &env, Vec3 world) {
+    return env.enabled ? env.radiance_pdf[cell(env, world)][3] : 0.f;
+}
+EnvironmentSample environment_sample(const EnvironmentDistribution &env,
+    float u_index, float u_alias_phi, float v_cos) {
+    if (!env.enabled) return {};
+    valid(u_index >= 0.f && u_index < 1.f && u_alias_phi >= 0.f && u_alias_phi < 1.f &&
+          v_cos >= 0.f && v_cos < 1.f, "samples must lie in [0,1)");
+    const float position = u_index * static_cast<float>(env.alias_count);
+    auto index = std::min(static_cast<std::uint32_t>(position), env.alias_count - 1);
+    const float threshold = env.alias_probability[index];
+    float jitter;
+    if (u_alias_phi < threshold) jitter = u_alias_phi / threshold;
+    else { jitter = (u_alias_phi - threshold) / (1.f - threshold); index = env.alias[index]; }
+    const auto x = index % env.width, y = index / env.width;
+    const double phi = 2. * pi * (x + static_cast<double>(jitter)) / env.width;
+    const double top = std::cos(pi * y / env.height), bottom = std::cos(pi * (y + 1.) / env.height);
+    const double cosine = top + static_cast<double>(v_cos) * (bottom - top);
+    const double sine = std::sqrt(std::max(0., 1. - cosine * cosine));
+    const Vec3 local{static_cast<float>(sine * std::cos(phi)), static_cast<float>(cosine), static_cast<float>(sine * std::sin(phi))};
+    const Vec3 world = normalize(rotate(env.rotation, local, false));
+    return {world, environment_eval(env, world), environment_pdf(env, world)};
+}
+} // namespace sowilo
