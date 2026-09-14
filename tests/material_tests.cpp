@@ -1,0 +1,225 @@
+#include "surface/gpu_materials.hpp"
+#include "geometry/interaction.hpp"
+#include "test_device.hpp"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <string>
+
+namespace {
+using namespace sowilo;
+using namespace runes;
+using sowilo::test::require;
+namespace gpu = sowilo::gpu;
+unsigned checks = 0;
+void check(bool value, const std::string &message) {
+    ++checks;
+    if (!value) throw std::runtime_error(message);
+}
+void near(double actual, double expected, const std::string &message, double relative = 5e-5, double absolute = 2e-6) {
+    check(std::isfinite(actual) && std::abs(actual - expected) <= absolute + relative * std::abs(expected),
+          message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
+}
+template<typename Function> void rejects(Function &&function, const std::string &expected) {
+    try { function(); }
+    catch (const std::invalid_argument &error) {
+        check(std::string{error.what()}.find(expected) != std::string::npos, "material diagnostic: " + std::string{error.what()});
+        return;
+    }
+    throw std::runtime_error("invalid material accepted: " + expected);
+}
+HostScene materials() {
+    HostScene scene;
+    scene.checkers = {{"negative scale", {.1f, .2f, .3f}, {.8f, .4f, .9f}, {-4, 3}, {.35f, -1.2f}},
+                      {"zero scale", {.2f, .8f, .4f}, {.6f, .1f, .7f}, {0, 5}, {1.1f, .4f}}};
+    Material plain{.name = "plain", .color = {.6f, .7f, .8f}};
+    scene.materials.push_back(plain);
+    Material narrow{.name = "narrow", .kind = MaterialKind::Plastic, .color = {.3f, .5f, .8f},
+        .absorption = {.1f, .2f, .3f}, .thickness = 2.5f, .roughness = .001f, .ior = 1.7f,
+        .remap_roughness = false, .checker_index = 0u};
+    scene.materials.push_back(narrow);
+    narrow.name = "remapped"; narrow.remap_roughness = true; narrow.checker_index = 1u;
+    scene.materials.push_back(narrow);
+    narrow.name = "zero roughness"; narrow.roughness = 0.f; narrow.checker_index.reset();
+    scene.materials.push_back(narrow);
+    narrow.name = "rough"; narrow.roughness = .4f;
+    scene.materials.push_back(narrow);
+    return scene;
+}
+void host_validation(Device &device) {
+    auto source = materials();
+    const auto table = upload_materials(device, source);
+    const auto alpha = require(table.alpha_eta.download());
+    near(alpha[1][0], .001, "unremapped alpha .001", 1e-6, 1e-11);
+    near(alpha[2][0], .000001, "remapped alpha .000001", 1e-6, 1e-11);
+    near(alpha[3][0], .000001, "roughness lower clamp occurs before squaring", 1e-6, 1e-11);
+    near(alpha[4][0], .16, "ordinary remapped roughness");
+    check(table.has_plastic && table.has_checkers, "material shader feature flags");
+    source.materials = {source.materials[0]}; source.checkers.clear();
+    const auto plain = upload_materials(device, source);
+    check(!plain.has_plastic && !plain.has_checkers, "plain material feature flags");
+    check(require(plain.checker_indices.download())[0] == ~0u, "no-checker sentinel");
+    const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    auto bad_material = [&](auto change, const char *message) {
+        auto scene = materials(); change(scene.materials[1]);
+        rejects([&] { (void)upload_materials(device, scene); }, message);
+    };
+    bad_material([](Material &m) { m.kind = static_cast<MaterialKind>(99); }, "unsupported material kind");
+    bad_material([&](Material &m) { m.color.x = nan; }, "color");
+    bad_material([](Material &m) { m.color.y = 1.01f; }, "color");
+    bad_material([](Material &m) { m.color.z = -.01f; }, "color");
+    bad_material([&](Material &m) { m.roughness = nan; }, "roughness");
+    bad_material([](Material &m) { m.roughness = 1.1f; }, "roughness");
+    bad_material([&](Material &m) { m.ior = inf; }, "IOR");
+    bad_material([](Material &m) { m.ior = 0; }, "IOR");
+    bad_material([&](Material &m) { m.absorption.x = inf; }, "absorption");
+    bad_material([](Material &m) { m.absorption.z = -1; }, "absorption");
+    bad_material([&](Material &m) { m.thickness = nan; }, "thickness");
+    bad_material([](Material &m) { m.thickness = -1; }, "thickness");
+    bad_material([](Material &m) { m.checker_index = 2u; }, "checker index");
+    rejects([&] { auto scene = materials(); scene.checkers.clear(); (void)upload_materials(device, scene); }, "checker index");
+    rejects([&] { (void)upload_materials(device, HostScene{}); }, "must not be empty");
+    auto bad_checker = [&](auto change, const char *message) {
+        auto scene = materials(); change(scene.checkers[0]);
+        rejects([&] { (void)upload_materials(device, scene); }, message);
+    };
+    bad_checker([&](Checker &c) { c.even.x = nan; }, "colors");
+    bad_checker([](Checker &c) { c.odd.y = 1.1f; }, "colors");
+    bad_checker([&](Checker &c) { c.uv_scale.x = inf; }, "UV scale and offset");
+    bad_checker([&](Checker &c) { c.uv_offset.y = nan; }, "UV scale and offset");
+}
+
+struct D { double x{}, y{}, z{}; double operator[](unsigned i) const { return i == 0 ? x : i == 1 ? y : z; } };
+D operator+(D a, D b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+D operator-(D a, D b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+D operator*(D a, double b) { return {a.x * b, a.y * b, a.z * b}; }
+double dot(D a, D b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+D cross(D a, D b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+D norm(D a) { return a * (1. / std::sqrt(dot(a, a))); }
+D point(const Mat4 &m, Vec3 p) {
+    return {double(m(0, 0)) * p.x + double(m(0, 1)) * p.y + double(m(0, 2)) * p.z + m(0, 3),
+            double(m(1, 0)) * p.x + double(m(1, 1)) * p.y + double(m(1, 2)) * p.z + m(1, 3),
+            double(m(2, 0)) * p.x + double(m(2, 1)) * p.y + double(m(2, 2)) * p.z + m(2, 3)};
+}
+float3 packed(D value) { return {float(value.x), float(value.y), float(value.z)}; }
+D unpacked(float3 value) { return {value[0], value[1], value[2]}; }
+struct Geometry { D p0, e1, e2, normal, grad_u, grad_v; };
+Geometry geometry(const Mat4 &transform) {
+    const auto p0 = point(transform, {.2f, -.1f, .3f});
+    const auto e1 = point(transform, {1.4f, .2f, .5f}) - p0;
+    const auto e2 = point(transform, {-.3f, 1.5f, -.2f}) - p0;
+    const auto a = dot(e1, e1), b = dot(e1, e2), c = dot(e2, e2), det = a * c - b * b;
+    // Solve the 2x2 metric system in FP64, independently of the shader's
+    // cross-product dual-basis calculation.
+    auto gradient = [&](double d1, double d2) {
+        return (e1 * (c * d1 - b * d2) + e2 * (a * d2 - b * d1)) * (1. / det);
+    };
+    return {p0, e1, e2, norm(cross(e1, e2)), gradient(1.6, -.3), gradient(-.6, 2.1)};
+}
+double coverage(double center, double width) {
+    if (width <= 1e-7) return std::abs(std::fmod(std::floor(center), 2.));
+    const auto low = center - width * .5, high = center + width * .5;
+    double odd = 0;
+    for (int cell = int(std::floor(low)); cell < int(std::ceil(high)); ++cell)
+        if (cell % 2) odd += std::max(0., std::min(high, double(cell + 1)) - std::max(low, double(cell)));
+    return odd / width;
+}
+void device_values(Device &device) {
+    const auto source = materials();
+    const auto table = upload_materials(device, source);
+    std::array<Mat4, 4> transforms{};
+    transforms[1].values = {2, .3f, 0, 1, 0, 3, .2f, -2, .25f, 0, .5f, 4, 0, 0, 0, 1};
+    transforms[2].values = {-1, 0, 0, -3, 0, 2, 0, 1, 0, 0, .4f, 3, 0, 0, 0, 1};
+    transforms[3].values = {0, 0, 2, 0, 0, .5f, 0, 0, -3, 0, 0, 0, 0, 0, 0, 1};
+    std::vector<Geometry> references;
+    std::vector<float3> p0, p1, p2, normals;
+    std::vector<float4> uv01;
+    std::vector<float2> uv2;
+    std::vector<std::uint32_t> offsets;
+    for (unsigned i = 0; i < transforms.size(); ++i) {
+        const auto g = geometry(transforms[i]); references.push_back(g);
+        p0.push_back(packed(g.p0)); p1.push_back(packed(g.p0 + g.e1)); p2.push_back(packed(g.p0 + g.e2));
+        normals.push_back(packed(g.normal)); uv01.push_back({.1f, .2f, 1.7f, -.4f}); uv2.push_back({-.2f, 2.3f}); offsets.push_back(i);
+    }
+    GpuScene scene;
+    scene.p0 = require(device.create_buffer<float3>(p0)); scene.p1 = require(device.create_buffer<float3>(p1)); scene.p2 = require(device.create_buffer<float3>(p2));
+    scene.n0 = require(device.create_buffer<float3>(normals)); scene.n1 = scene.n0; scene.n2 = scene.n0;
+    scene.uv01 = require(device.create_buffer<float4>(uv01)); scene.uv2 = require(device.create_buffer<float2>(uv2));
+    scene.instance_offsets = require(device.create_buffer<std::uint32_t>(offsets));
+    struct Case { unsigned instance, material; double b1, b2, cone; D wo; };
+    std::vector<Case> cases;
+    std::vector<float4> inputs;
+    for (unsigned instance = 0; instance < transforms.size(); ++instance)
+        for (unsigned material = 0; material < source.materials.size(); ++material)
+            for (const auto [cone, cosine] : std::array<std::pair<float, float>, 6>{{
+                     {0, 1}, {.002f, 1}, {.05f, .3f}, {.5f, .3f}, {5, .3f}, {1e-7f, 0}}}) {
+                const auto &g = references[instance];
+                const auto wo = unpacked(packed(g.normal * cosine + norm(g.e1) * std::sqrt(1. - double(cosine) * cosine)));
+                const double b1 = float(.23), b2 = float(.31);
+                cases.push_back({instance, material, b1, b2, cone, wo});
+                inputs.push_back({float(instance), float(material), float(b1), float(b2)});
+                inputs.push_back({float(wo.x), float(wo.y), float(wo.z), cone});
+            }
+    auto input = require(device.create_buffer<float4>(inputs));
+    auto output = device.create_buffer<float4>(cases.size() * 5);
+    Kernel1D kernel = [&](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto record = in.read(i * 2u), direction = in.read(i * 2u + 1u);
+        const Hit hit{Bool{true}, Float{1.f}, cast<std::uint32_t>(extract<0>(record)), UInt{0u},
+            make_float2(extract<2>(record), extract<3>(record))};
+        const auto surface = gpu::surface_interaction(scene, hit, gpu::xyz(direction), extract<3>(direction));
+        const auto material = gpu::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
+        out.write(i * 5u, gpu::pack(surface.position, surface.footprint_u));
+        out.write(i * 5u + 1u, gpu::pack(surface.ng, surface.footprint_v));
+        out.write(i * 5u + 2u, make_float4(extract<0>(surface.uv), extract<1>(surface.uv), material.alpha, material.eta));
+        out.write(i * 5u + 3u, gpu::pack(material.color, cast<float>(material.kind)));
+        out.write(i * 5u + 4u, gpu::pack(material.absorption, material.thickness));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(cases.size()), 32u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    for (unsigned i = 0; i < cases.size(); ++i) {
+        const auto &c = cases[i]; const auto &g = references[c.instance]; const auto &m = source.materials[c.material];
+        const auto position = g.p0 + g.e1 * c.b1 + g.e2 * c.b2;
+        const auto width = c.cone / std::max(std::abs(dot(g.normal, c.wo)), 1e-6);
+        const auto width_u = width * std::sqrt(dot(g.grad_u, g.grad_u));
+        const auto width_v = width * std::sqrt(dot(g.grad_v, g.grad_v));
+        const auto u = .1 + 1.6 * c.b1 - .3 * c.b2, v = .2 - .6 * c.b1 + 2.1 * c.b2;
+        for (unsigned k = 0; k < 3; ++k) {
+            near(actual[i * 5][k], position[k], "transformed barycentric surface position");
+            near(actual[i * 5 + 1][k], g.normal[k], "transformed winding normal");
+        }
+        near(actual[i * 5][3], width_u, "nonzero U footprint from FP64 metric gradients");
+        near(actual[i * 5 + 1][3], width_v, "nonzero V footprint from FP64 metric gradients");
+        near(actual[i * 5 + 2][0], u, "interpolated U"); near(actual[i * 5 + 2][1], v, "interpolated V");
+        const auto roughness = std::max(double(m.roughness), .001);
+        near(actual[i * 5 + 2][2], m.remap_roughness ? roughness * roughness : roughness, "GPU consumes mapped alpha", 1e-6, 1e-11);
+        near(actual[i * 5 + 2][3], m.ior, "GPU consumes IOR");
+        Vec3 color = m.color;
+        if (m.checker_index) {
+            const auto &checker = source.checkers[*m.checker_index];
+            const auto a = coverage(u * checker.uv_scale.x + checker.uv_offset.x, width_u * std::abs(checker.uv_scale.x));
+            const auto b = coverage(v * checker.uv_scale.y + checker.uv_offset.y, width_v * std::abs(checker.uv_scale.y));
+            const auto odd = a * (1. - b) + b * (1. - a);
+            color = checker.even * float(1. - odd) + checker.odd * float(odd);
+        }
+        near(actual[i * 5 + 3][0], color.x, "filtered material color R"); near(actual[i * 5 + 3][1], color.y, "filtered material color G"); near(actual[i * 5 + 3][2], color.z, "filtered material color B");
+        check(actual[i * 5 + 3][3] == (m.kind == MaterialKind::Plastic ? 1 : 0), "GPU consumes material kind");
+        near(actual[i * 5 + 4][0], m.absorption.x, "GPU absorption R"); near(actual[i * 5 + 4][1], m.absorption.y, "GPU absorption G"); near(actual[i * 5 + 4][2], m.absorption.z, "GPU absorption B");
+        near(actual[i * 5 + 4][3], m.thickness, "GPU coating thickness");
+    }
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        host_validation(device); device_values(device);
+        std::cout << checks << " material and UV footprint checks passed\n";
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}
