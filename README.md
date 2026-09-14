@@ -1,5 +1,10 @@
 # Sowilo
 
+The Vulkan build includes Runes hardware ray queries. Check availability with
+`sowilo --device-info --backend vulkan`. Metal ray tracing remains unimplemented.
+During local development, the submodule may reference Runes commits that have not
+been pushed; publish those dependency commits before publishing Sowilo.
+
 Sowilo is an RGB, FP32 path tracer written with the Runes GPU DSL. It is also
 a practical workload for improving Runes's compiler and GPU runtime.
 

@@ -57,6 +57,7 @@ int main(int argc, char **argv) {
             auto device = create_device(argv[3]);
             if (!device) { std::cerr << device.error().describe() << '\n'; return 1; }
             std::cout << "Backend: " << argv[3] << "\nDevice: " << device->name() << '\n';
+            std::cout << "Hardware ray tracing: " << (device->capabilities().ray_tracing ? "available" : "unavailable") << '\n';
             return 0;
         }
         std::cerr << "Invalid arguments. Use sowilo --help.\n";
