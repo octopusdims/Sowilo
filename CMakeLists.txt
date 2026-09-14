@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.25)
+project(Sowilo VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(SOWILO_BUILD_TESTS "Build Sowilo tests" ON)
+option(SOWILO_ENABLE_VULKAN "Build the Vulkan renderer backend" ${WIN32})
+option(SOWILO_ENABLE_METAL "Build the Metal renderer backend" ${APPLE})
+option(SOWILO_BUILD_PREVIEW "Build progressive window presentation" ON)
+option(SOWILO_FETCH_DEPENDENCIES "Download pinned missing dependencies" OFF)
+
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/runes/CMakeLists.txt")
+    message(FATAL_ERROR "Run git submodule update --init --recursive to obtain Runes")
+endif()
+set(RUNES_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(RUNES_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(RUNES_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(RUNES_ENABLE_GRAPHICS OFF CACHE BOOL "" FORCE)
+set(RUNES_ENABLE_VULKAN ${SOWILO_ENABLE_VULKAN} CACHE BOOL "" FORCE)
+set(RUNES_ENABLE_METAL ${SOWILO_ENABLE_METAL} CACHE BOOL "" FORCE)
+set(RUNES_FETCH_DEPENDENCIES ${SOWILO_FETCH_DEPENDENCIES} CACHE BOOL "" FORCE)
+add_subdirectory(src/runes EXCLUDE_FROM_ALL)
+
+find_package(Git REQUIRED)
+execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/runes"
+    OUTPUT_VARIABLE SOWILO_RUNES_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+
+add_executable(sowilo src/app/main.cpp)
+target_link_libraries(sowilo PRIVATE Runes::Runtime)
+target_compile_definitions(sowilo PRIVATE
+    SOWILO_VERSION="${PROJECT_VERSION}"
+    SOWILO_RUNES_REVISION="${SOWILO_RUNES_REVISION}")
+if(SOWILO_ENABLE_VULKAN)
+    target_link_libraries(sowilo PRIVATE Runes::Vulkan)
+    target_compile_definitions(sowilo PRIVATE SOWILO_HAS_VULKAN=1)
+endif()
+if(SOWILO_ENABLE_METAL)
+    target_link_libraries(sowilo PRIVATE Runes::Metal)
+    target_compile_definitions(sowilo PRIVATE SOWILO_HAS_METAL=1)
+endif()
+
+if(SOWILO_BUILD_TESTS)
+    enable_testing()
+    add_test(NAME sowilo.cli.help COMMAND sowilo --help)
+    add_test(NAME sowilo.cli.version COMMAND sowilo --version)
+    add_test(NAME sowilo.cli.invalid COMMAND sowilo --unknown)
+    set_tests_properties(sowilo.cli.invalid PROPERTIES WILL_FAIL TRUE)
+endif()

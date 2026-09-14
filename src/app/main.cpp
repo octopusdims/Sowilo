@@ -1,0 +1,57 @@
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <string_view>
+#include <runes/runtime.hpp>
+#ifdef SOWILO_HAS_VULKAN
+#include <runes/vulkan.hpp>
+#endif
+#ifdef SOWILO_HAS_METAL
+#include <runes/metal.hpp>
+#endif
+
+namespace {
+void help() {
+    std::cout << "Sowilo — a path tracer built with Runes\n"
+                 "Usage: sowilo --help | --version | --device-info --backend vulkan|metal\n"
+                 "Rendering is being implemented.\n";
+}
+
+std::expected<runes::Device, runes::Error> create_device(std::string_view backend) {
+#ifdef SOWILO_HAS_VULKAN
+    if (backend == "vulkan") {
+        return runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr});
+    }
+#endif
+#ifdef SOWILO_HAS_METAL
+    if (backend == "metal") { return runes::metal::create_device(); }
+#endif
+    return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable,
+        .message = "requested backend was not built"});
+}
+}
+
+int main(int argc, char **argv) {
+    try {
+        if (argc == 1 || (argc == 2 && std::string_view{argv[1]} == "--help")) {
+            help();
+            return 0;
+        }
+        if (argc == 2 && std::string_view{argv[1]} == "--version") {
+            std::cout << "Sowilo " << SOWILO_VERSION << " / Runes " << SOWILO_RUNES_REVISION << '\n';
+            return 0;
+        }
+        if (argc == 4 && std::string_view{argv[1]} == "--device-info" &&
+            std::string_view{argv[2]} == "--backend") {
+            auto device = create_device(argv[3]);
+            if (!device) { std::cerr << device.error().describe() << '\n'; return 1; }
+            std::cout << "Backend: " << argv[3] << "\nDevice: " << device->name() << '\n';
+            return 0;
+        }
+        std::cerr << "Invalid arguments. Use sowilo --help.\n";
+        return 2;
+    } catch (const std::exception &error) {
+        std::cerr << "Sowilo: " << error.what() << '\n';
+        return 1;
+    }
+}

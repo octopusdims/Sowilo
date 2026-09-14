@@ -1,0 +1,3 @@
+[submodule "src/runes"]
+	path = src/runes
+	url = https://github.com/octopusdims/Runes.git
