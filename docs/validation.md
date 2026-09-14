@@ -90,6 +90,8 @@ this document does not transfer historical pass counts onto rewritten commits.
 
 ## Covered contracts
 
+### Rendering and application contracts
+
 - Scene syntax, duplicate keys, IDs, references, unsupported features, units,
   invertible transforms, huge numbers, missing assets, OBJ/PFM attributes and
   diagnostics; independent OBJ repair tests preserve nondegenerate geometry.
@@ -144,7 +146,7 @@ sample budget before comparing implementations. Define a warmup interval and
 exclude submissions crossing its boundary. Retain every raw submission, repeat
 fresh processes and alternate implementation order. Keep preview disabled for
 headless measurements. Fresh processes do not imply cold driver caches; record
-thermal, power and cache conditions with the experiment in `out/measurements/`.
+thermal, power and cache conditions with the experiment in `archive/`.
 
 ### Timing scopes
 

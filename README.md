@@ -87,6 +87,10 @@ arithmetic fails the render instead of being cleaned during image output.
 
 ## Development
 
+Keep lasting usage, contracts and validation methods in Git. Store experiment
+records, logs and result images in the independent local `archive/` repository,
+which this repository ignores; generated working outputs may remain in `out/`.
+
 Develop generic GPU capabilities in Runes; implement scene and transport policy
 in Sowilo. Commit and verify Runes changes before updating the submodule pointer.
 Until a referenced Runes commit is published, its Sowilo checkpoint is only
