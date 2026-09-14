@@ -39,6 +39,11 @@ include(cmake/ImageDependencies.cmake)
 add_library(sowilo_film STATIC src/film/film.cpp)
 target_link_libraries(sowilo_film PUBLIC sowilo_core PRIVATE sowilo_exr sowilo_stb)
 
+add_library(sowilo_gpu_scene STATIC src/scene/gpu_scene.cpp)
+target_link_libraries(sowilo_gpu_scene PUBLIC sowilo_core Runes::Runtime Runes::RayTracing)
+add_library(sowilo_aov STATIC src/integrator/aov.cpp)
+target_link_libraries(sowilo_aov PUBLIC sowilo_gpu_scene)
+
 find_package(Git REQUIRED)
 execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/runes"
@@ -89,6 +94,10 @@ if(SOWILO_BUILD_TESTS)
         target_link_libraries(sowilo_bsdf_tests PRIVATE Runes::Vulkan)
         target_compile_definitions(sowilo_bsdf_tests PRIVATE SOWILO_TEST_VULKAN=1)
         add_test(NAME sowilo.bsdf.vulkan COMMAND sowilo_bsdf_tests vulkan)
+        add_executable(sowilo_aov_tests tests/aov_tests.cpp)
+        target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film Runes::Vulkan)
+        target_compile_definitions(sowilo_aov_tests PRIVATE SOWILO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME sowilo.aov.vulkan COMMAND sowilo_aov_tests)
     endif()
     add_test(NAME sowilo.cli.help COMMAND sowilo --help)
     add_test(NAME sowilo.cli.version COMMAND sowilo --version)

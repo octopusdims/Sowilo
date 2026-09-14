@@ -1,0 +1,44 @@
+#pragma once
+#include "scene/gpu_scene.hpp"
+#include "surface/scattering.hpp"
+
+namespace sowilo::gpu {
+
+inline UInt triangle_index(const GpuScene &scene, const Hit &hit) {
+    return scene.instance_offsets->read(hit.instance_index) + hit.primitive_index;
+}
+
+// The cone width is a full world-space diameter at this vertex. UV gradients
+// turn its conservative tangent-plane footprint into the checker box widths.
+inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo, F cone_width) {
+    const auto index = triangle_index(scene, hit);
+    const auto p0 = scene.p0->read(index), p1 = scene.p1->read(index), p2 = scene.p2->read(index);
+    const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
+    const auto b0 = 1.f - b1 - b2;
+    const auto position = scale(p0, b0) + scale(p1, b1) + scale(p2, b2);
+    const auto e1 = p1 - p0, e2 = p2 - p0;
+    const auto area_vector = cross3(e1, e2);
+    const auto area2 = sqrt(dot3(area_vector, area_vector));
+    const auto ng = scale(area_vector, 1.f / area2);
+    Float3 ns = normalized(scale(scene.n0->read(index), b0) + scale(scene.n1->read(index), b1) +
+                           scale(scene.n2->read(index), b2));
+    if_(dot3(ns, ng) < 0.f, [&] { ns = -ns; });
+    // A cancelling authored normal interpolation falls back to the geometric normal.
+    if_(dot3(ns, ns) < .5f, [&] { ns = ng; });
+    const auto uv01 = scene.uv01->read(index);
+    const auto uv2 = scene.uv2->read(index);
+    const auto u0 = extract<0>(uv01), v0 = extract<1>(uv01);
+    const auto u1 = extract<2>(uv01), v1 = extract<3>(uv01);
+    const auto u2 = extract<0>(uv2), v2 = extract<1>(uv2);
+    const auto uv = make_float2(u0 * b0 + u1 * b1 + u2 * b2, v0 * b0 + v1 * b1 + v2 * b2);
+    const auto dual1 = scale(cross3(e2, ng), 1.f / area2);
+    const auto dual2 = scale(cross3(ng, e1), 1.f / area2);
+    const auto grad_u = scale(dual1, u1 - u0) + scale(dual2, u2 - u0);
+    const auto grad_v = scale(dual1, v1 - v0) + scale(dual2, v2 - v0);
+    const auto width = cone_width / maximum(absolute(dot3(ng, wo)), 1e-6f);
+    return {position, ng, ns, Float3{wo}, uv,
+        width * sqrt(dot3(grad_u, grad_u)), width * sqrt(dot3(grad_v, grad_v))};
+}
+
+
+} // namespace sowilo::gpu
