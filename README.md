@@ -19,8 +19,10 @@ ctest --test-dir build -C Release --output-on-failure
 
 Use a C++23 compiler and CMake 3.25 or newer. Installed Runes dependencies can
 instead be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
-The bootstrap CLI supports `--help`, `--version`, and
-`--device-info --backend vulkan`. It does not yet render scenes.
+The CLI supports `--help`, `--version`, `--device-info --backend vulkan`, and
+`--validate scenes/cornell.json`. It does not yet render scenes. Cornell and the
+complete Shaderball fixture are included; see [scene contracts](docs/scenes.md).
+JSON parsing uses nlohmann/json 3.12.0, pinned to an immutable source revision.
 
 ## Development
 

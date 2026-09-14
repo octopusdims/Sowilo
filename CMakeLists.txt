@@ -23,6 +23,17 @@ set(RUNES_ENABLE_METAL ${SOWILO_ENABLE_METAL} CACHE BOOL "" FORCE)
 set(RUNES_FETCH_DEPENDENCIES ${SOWILO_FETCH_DEPENDENCIES} CACHE BOOL "" FORCE)
 add_subdirectory(src/runes EXCLUDE_FROM_ALL)
 
+include(cmake/Dependencies.cmake)
+add_library(sowilo_core INTERFACE)
+target_include_directories(sowilo_core INTERFACE src)
+target_compile_features(sowilo_core INTERFACE cxx_std_23)
+add_library(sowilo_scene STATIC
+    src/scene/scene_file.cpp
+    src/geometry/mesh.cpp
+    src/geometry/obj_loader.cpp
+    src/light/environment_image_loader.cpp)
+target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlohmann_json)
+
 find_package(Git REQUIRED)
 execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/runes"
@@ -30,7 +41,7 @@ execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
     COMMAND_ERROR_IS_FATAL ANY)
 
 add_executable(sowilo src/app/main.cpp)
-target_link_libraries(sowilo PRIVATE Runes::Runtime)
+target_link_libraries(sowilo PRIVATE Runes::Runtime sowilo_scene)
 target_compile_definitions(sowilo PRIVATE
     SOWILO_VERSION="${PROJECT_VERSION}"
     SOWILO_RUNES_REVISION="${SOWILO_RUNES_REVISION}")
@@ -45,8 +56,14 @@ endif()
 
 if(SOWILO_BUILD_TESTS)
     enable_testing()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(sowilo_scene_tests tests/scene_tests.cpp)
+    target_link_libraries(sowilo_scene_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json)
+    target_compile_definitions(sowilo_scene_tests PRIVATE SOWILO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME sowilo.scene COMMAND sowilo_scene_tests)
     add_test(NAME sowilo.cli.help COMMAND sowilo --help)
     add_test(NAME sowilo.cli.version COMMAND sowilo --version)
+    add_test(NAME sowilo.cli.validate COMMAND sowilo --validate ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json)
     add_test(NAME sowilo.cli.invalid COMMAND sowilo --unknown)
     set_tests_properties(sowilo.cli.invalid PROPERTIES WILL_FAIL TRUE)
 endif()

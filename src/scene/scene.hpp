@@ -1,0 +1,46 @@
+#pragma once
+
+#include "camera/camera.hpp"
+#include "core/error.hpp"
+#include "geometry/mesh.hpp"
+#include "geometry/obj_loader.hpp"
+#include "light/area_emitter.hpp"
+#include "light/environment.hpp"
+#include "light/environment_image_loader.hpp"
+#include "surface/material.hpp"
+#include "texture/checker.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sowilo {
+
+struct Instance {
+    std::string name;
+    std::uint32_t mesh_index{};
+    std::uint32_t material_index{};
+    std::optional<std::uint32_t> emitter_index;
+    Mat4 object_to_world{};
+    Mat4 world_to_object{};
+};
+struct HostScene {
+    std::filesystem::path source_path;
+    // The source scale is retained for reporting only. Camera and instance transforms
+    // already produce metre coordinates; mesh object-space values remain untouched.
+    float source_meters_per_unit{1.f};
+    Camera camera;
+    std::vector<Mesh> meshes;
+    std::vector<Instance> instances;
+    std::vector<Material> materials;
+    std::vector<Checker> checkers;
+    std::vector<AreaEmitter> emitters;
+    std::optional<Environment> environment;
+};
+
+// Reads and validates the supported sowilo.scene v1 subset; performs no GPU work.
+[[nodiscard]] HostScene load_scene(const std::filesystem::path &path);
+
+} // namespace sowilo

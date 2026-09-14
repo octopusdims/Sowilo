@@ -1,0 +1,295 @@
+#include "scene/scene.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <fstream>
+#include <limits>
+#include <numbers>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace sowilo {
+namespace {
+using Json = nlohmann::json;
+
+[[noreturn]] void fail(const std::string &where, const std::string &message) {
+    throw SceneError(where + ": " + message);
+}
+std::string location(const std::filesystem::path &path) {
+    const auto utf8 = path.generic_u8string();
+    return {utf8.begin(), utf8.end()};
+}
+void fields(const Json &value, std::initializer_list<std::string_view> allowed, const std::string &where) {
+    if (!value.is_object()) fail(where, "expected object");
+    for (auto it = value.begin(); it != value.end(); ++it)
+        if (std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end())
+            fail(where + "/" + it.key(), "unsupported property");
+}
+const Json &required(const Json &value, std::string_view key, const std::string &where) {
+    auto it = value.find(std::string(key));
+    if (it == value.end()) fail(where + "/" + std::string(key), "required property is missing");
+    return *it;
+}
+float number(const Json &value, const std::string &where) {
+    if (!value.is_number()) fail(where, "expected finite number");
+    const double result = value.get<double>();
+    if (!std::isfinite(result) || std::abs(result) > std::numeric_limits<float>::max())
+        fail(where, "number is outside the finite float range");
+    return static_cast<float>(result);
+}
+float scalar(const Json &value, std::string_view key, float fallback, const std::string &where) {
+    return value.contains(key) ? number(value.at(key), where + "/" + std::string(key)) : fallback;
+}
+std::string text(const Json &value, const std::string &where) {
+    if (!value.is_string() || value.get_ref<const std::string &>().empty()) fail(where, "expected nonempty string");
+    return value.get<std::string>();
+}
+std::string word(const Json &value, std::string_view key, const std::string &where) {
+    return text(required(value, key, where), where + "/" + std::string(key));
+}
+bool flag(const Json &value, std::string_view key, bool fallback, const std::string &where) {
+    if (!value.contains(key)) return fallback;
+    if (!value.at(key).is_boolean()) fail(where + "/" + std::string(key), "expected boolean");
+    return value.at(key).get<bool>();
+}
+template<std::size_t N>
+std::array<float, N> array(const Json &value, const std::string &where) {
+    if (!value.is_array() || value.size() != N) fail(where, "expected array of " + std::to_string(N) + " numbers");
+    std::array<float, N> result;
+    for (std::size_t i = 0; i < N; ++i) result[i] = number(value[i], where + "/" + std::to_string(i));
+    return result;
+}
+Vec3 vec3(const Json &value, const std::string &where) {
+    const auto a = array<3>(value, where); return {a[0], a[1], a[2]};
+}
+Vec2 vec2(const Json &value, const std::string &where) {
+    const auto a = array<2>(value, where); return {a[0], a[1]};
+}
+Vec3 color(const Json &value, const std::string &where, bool reflectance) {
+    const Vec3 v = vec3(value, where);
+    if (v.x < 0 || v.y < 0 || v.z < 0 || (reflectance && (v.x > 1 || v.y > 1 || v.z > 1)))
+        fail(where, reflectance ? "reflectance must be in [0,1]" : "components must be nonnegative");
+    return v;
+}
+const Json &list(const Json &value, std::string_view key, const std::string &where) {
+    static const Json empty = Json::array();
+    if (!value.contains(key)) return empty;
+    const Json &result = value.at(key);
+    if (!result.is_array()) fail(where + "/" + std::string(key), "expected array");
+    return result;
+}
+std::uint32_t index(std::size_t size, const std::string &where) {
+    if (size >= std::numeric_limits<std::uint32_t>::max()) fail(where, "too many records for uint32 indices");
+    return static_cast<std::uint32_t>(size);
+}
+using Names = std::unordered_map<std::string, std::uint32_t>;
+void insert(Names &names, const std::string &name, std::size_t size, const std::string &where) {
+    if (!names.emplace(name, index(size, where)).second) fail(where, "duplicate id '" + name + "'");
+}
+std::uint32_t reference(const Names &names, const std::string &name, const std::string &where) {
+    const auto found = names.find(name);
+    if (found == names.end()) fail(where, "unknown reference '" + name + "'");
+    return found->second;
+}
+std::filesystem::path asset_path(const std::filesystem::path &scene, const Json &value, const std::string &where) {
+    const auto name = text(value, where);
+    std::filesystem::path path{std::u8string{name.begin(), name.end()}};
+    if (path.is_relative()) path = scene.parent_path() / path;
+    path = std::filesystem::absolute(path).lexically_normal();
+    if (!std::filesystem::is_regular_file(path)) fail(where, "asset file does not exist: " + location(path));
+    return path;
+}
+
+Mat4 scale_matrix(Vec3 v) {
+    Mat4 m; m(0, 0) = v.x; m(1, 1) = v.y; m(2, 2) = v.z; return m;
+}
+Mat4 rotation(unsigned axis, float degrees) {
+    const float radians = degrees * (std::numbers::pi_v<float> / 180.f);
+    const float c = std::cos(radians), s = std::sin(radians);
+    const unsigned a = (axis + 1) % 3, b = (axis + 2) % 3;
+    Mat4 result; result(a, a) = c; result(a, b) = -s; result(b, a) = s; result(b, b) = c;
+    return result;
+}
+Mat4 transform(const Json &value, const std::string &where) {
+    Mat4 result;
+    if (value.contains("matrix")) {
+        for (const auto key : {"translate", "scale", "rotate_x", "rotate_y", "rotate_z"})
+            if (value.contains(key)) fail(where, "matrix and TRS cannot be combined");
+        result.values = array<16>(value.at("matrix"), where + "/matrix");
+    } else {
+        if (value.contains("translate")) {
+            const auto v = vec3(value.at("translate"), where + "/translate");
+            result(0, 3) = v.x; result(1, 3) = v.y; result(2, 3) = v.z;
+        }
+        result = result * rotation(2, scalar(value, "rotate_z", 0.f, where)) *
+                 rotation(1, scalar(value, "rotate_y", 0.f, where)) *
+                 rotation(0, scalar(value, "rotate_x", 0.f, where));
+        if (value.contains("scale")) result = result * scale_matrix(vec3(value.at("scale"), where + "/scale"));
+    }
+    try { (void)inverse_affine(result); } catch (const std::exception &error) { fail(where, error.what()); }
+    return result;
+}
+} // namespace
+
+HostScene load_scene(const std::filesystem::path &path) {
+    const auto source = std::filesystem::absolute(path).lexically_normal();
+    const std::string root = location(source);
+    std::ifstream input(source);
+    if (!input) fail(root, "cannot open scene JSON");
+    Json document;
+    // nlohmann's default DOM parser silently overwrites duplicate object keys.
+    // Reject them here so a misspelled or repeated scene declaration cannot disappear.
+    std::vector<std::unordered_set<std::string>> object_keys;
+    auto callback = [&](int, Json::parse_event_t event, Json &value) {
+        if (event == Json::parse_event_t::object_start) object_keys.emplace_back();
+        else if (event == Json::parse_event_t::key && !object_keys.back().insert(value.get<std::string>()).second)
+            fail(root, "duplicate JSON key '" + value.get<std::string>() + "'");
+        else if (event == Json::parse_event_t::object_end) object_keys.pop_back();
+        return true;
+    };
+    try { document = Json::parse(input, callback); }
+    catch (const Json::exception &error) { fail(root, error.what()); }
+    fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
+        "camera", "textures", "surfaces", "media", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
+    if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
+    if (!required(document, "format_version", root).is_number_integer() || document.at("format_version") != 1)
+        fail(root + "/format_version", "only scene version 1 is supported");
+    const auto &integrator = required(document, "integrator", root);
+    fields(integrator, {"type"}, root + "/integrator");
+    if (word(integrator, "type", root + "/integrator") != "path") fail(root + "/integrator", "only path integrator is supported");
+    HostScene scene; scene.source_path = source;
+    scene.source_meters_per_unit = scalar(document, "meters_per_unit", 1.f, root);
+    if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
+    const auto &camera = required(document, "camera", root);
+    const auto camera_where = root + "/camera";
+    fields(camera, {"type", "origin", "target", "up", "fov"}, camera_where);
+    const auto camera_type = word(camera, "type", camera_where);
+    if (camera_type != "pinhole" && camera_type != "perspective") fail(camera_where, "only pinhole perspective camera is supported");
+    scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
+    scene.camera.target = vec3(required(camera, "target", camera_where), camera_where + "/target") * scene.source_meters_per_unit;
+    if (camera.contains("up")) scene.camera.up = vec3(camera.at("up"), camera_where + "/up");
+    scene.camera.fov_degrees = scalar(camera, "fov", 45.f, camera_where);
+    if (!(scene.camera.fov_degrees > 0.f && scene.camera.fov_degrees < 180.f) || !finite(scene.camera.position) || !finite(scene.camera.target))
+        fail(camera_where, "invalid camera field of view or coordinates");
+    try { (void)normalize(cross(normalize(scene.camera.target - scene.camera.position), normalize(scene.camera.up))); }
+    catch (const std::exception &) { fail(camera_where, "camera origin/target/up must define a nondegenerate frame"); }
+
+    Names vacuum_names;
+    for (const auto &medium : list(document, "media", root)) {
+        const auto where = root + "/media";
+        fields(medium, {"id", "type"}, where);
+        if (word(medium, "type", where) != "vacuum") fail(where, "only vacuum medium is supported");
+        insert(vacuum_names, word(medium, "id", where), vacuum_names.size(), where);
+    }
+    if (document.contains("environment_medium"))
+        (void)reference(vacuum_names, word(document, "environment_medium", root), root + "/environment_medium");
+    if (!list(document, "lights", root).empty()) fail(root + "/lights", "only area emitters and image environment are supported");
+
+    Names checker_names, material_names, emitter_names, mesh_names, instance_names;
+    for (const auto &texture : list(document, "textures", root)) {
+        const auto where = root + "/textures";
+        fields(texture, {"id", "type", "dimensions", "even", "odd", "coordinates"}, where);
+        if (word(texture, "type", where) != "checker" || scalar(texture, "dimensions", 2.f, where) != 2.f)
+            fail(where, "only 2D checker texture is supported");
+        Checker checker; checker.name = word(texture, "id", where);
+        auto constant = [&](std::string_view key) {
+            const auto &node = required(texture, key, where);
+            const auto at = where + "/" + std::string(key);
+            fields(node, {"type", "value_type", "value"}, at);
+            if (word(node, "type", at) != "constant" || word(node, "value_type", at) != "color") fail(at, "expected constant color");
+            return color(required(node, "value", at), at + "/value", true);
+        };
+        checker.even = constant("even"); checker.odd = constant("odd");
+        const auto &coordinates = required(texture, "coordinates", where);
+        fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
+        if (word(coordinates, "type", where) != "uv_mapping") fail(where + "/coordinates", "only UV mapping is supported");
+        if (coordinates.contains("scale")) checker.uv_scale = vec2(coordinates.at("scale"), where + "/coordinates/scale");
+        if (coordinates.contains("offset")) checker.uv_offset = vec2(coordinates.at("offset"), where + "/coordinates/offset");
+        insert(checker_names, checker.name, scene.checkers.size(), where); scene.checkers.push_back(checker);
+    }
+    for (const auto &surface : list(document, "surfaces", root)) {
+        const auto where = root + "/surfaces";
+        const auto type = word(surface, "type", where);
+        if (type == "matte") fields(surface, {"id", "type", "color", "color_texture"}, where);
+        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "ior", "remap_roughness", "absorption", "thickness"}, where);
+        else fail(where, "unsupported surface type '" + type + "'");
+        Material material; material.name = word(surface, "id", where);
+        material.kind = type == "matte" ? MaterialKind::Matte : MaterialKind::Plastic;
+        if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
+        if (surface.contains("color_texture")) material.checker_index = reference(checker_names, word(surface, "color_texture", where), where + "/color_texture");
+        if (surface.contains("absorption")) material.absorption = color(surface.at("absorption"), where + "/absorption", false);
+        material.roughness = scalar(surface, "roughness", .5f, where);
+        material.ior = scalar(surface, "ior", 1.5f, where);
+        material.thickness = scalar(surface, "thickness", 1.f, where);
+        material.remap_roughness = flag(surface, "remap_roughness", true, where);
+        if (material.roughness < 0.f || material.roughness > 1.f || material.ior <= 0.f || material.thickness < 0.f)
+            fail(where, "invalid roughness, index of refraction or thickness");
+        insert(material_names, material.name, scene.materials.size(), where); scene.materials.push_back(material);
+    }
+    for (const auto &emitter : list(document, "area_emitters", root)) {
+        const auto where = root + "/area_emitters";
+        fields(emitter, {"id", "type", "radiance", "double_sided"}, where);
+        if (word(emitter, "type", where) != "area") fail(where, "only area emitter is supported");
+        AreaEmitter value{word(emitter, "id", where), color(required(emitter, "radiance", where), where + "/radiance", false), flag(emitter, "double_sided", false, where)};
+        insert(emitter_names, value.name, scene.emitters.size(), where); scene.emitters.push_back(value);
+    }
+    for (const auto &geometry : list(document, "geometry", root)) {
+        const auto where = root + "/geometry";
+        const auto type = word(geometry, "type", where);
+        Mesh mesh;
+        if (type == "obj") {
+            fields(geometry, {"id", "type", "filename", "normal"}, where);
+            if (geometry.contains("normal") && word(geometry, "normal", where) != "source") fail(where, "only source OBJ normals are supported");
+            mesh = load_obj(asset_path(source, required(geometry, "filename", where), where + "/filename"));
+        } else if (type == "quad") {
+            fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
+            try {
+                mesh = make_quad_mesh(vec3(required(geometry, "p0", where), where + "/p0"), vec3(required(geometry, "p1", where), where + "/p1"),
+                    vec3(required(geometry, "p2", where), where + "/p2"), vec3(required(geometry, "p3", where), where + "/p3"));
+            } catch (const SceneError &error) { fail(where, error.what()); }
+        } else if (type == "box") {
+            fields(geometry, {"id", "type", "min", "max"}, where);
+            try {
+                mesh = make_box_mesh(vec3(required(geometry, "min", where), where + "/min"), vec3(required(geometry, "max", where), where + "/max"));
+            } catch (const SceneError &error) { fail(where, error.what()); }
+        } else fail(where, "unsupported geometry type '" + type + "'");
+        mesh.name = word(geometry, "id", where);
+        insert(mesh_names, mesh.name, scene.meshes.size(), where); scene.meshes.push_back(std::move(mesh));
+    }
+    for (const auto &instance : list(document, "instances", root)) {
+        const auto where = root + "/instances";
+        fields(instance, {"id", "geometry", "surface", "area_emitter", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
+        Instance value; value.name = word(instance, "id", where);
+        value.mesh_index = reference(mesh_names, word(instance, "geometry", where), where + "/geometry");
+        value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
+        if (instance.contains("area_emitter")) value.emitter_index = reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");
+        const float unit = scene.source_meters_per_unit;
+        value.object_to_world = scale_matrix({unit, unit, unit}) * transform(instance, where);
+        try { value.world_to_object = inverse_affine(value.object_to_world); }
+        catch (const std::exception &error) { fail(where, error.what()); }
+        insert(instance_names, value.name, scene.instances.size(), where); scene.instances.push_back(value);
+    }
+    if (scene.instances.empty()) fail(root + "/instances", "scene must contain at least one instance");
+    if (document.contains("environment")) {
+        const auto &environment = document.at("environment");
+        const auto where = root + "/environment";
+        fields(environment, {"type", "filename", "scale", "rotation"}, where);
+        if (word(environment, "type", where) != "image") fail(where, "only image environment is supported");
+        Environment value;
+        value.source_path = asset_path(source, required(environment, "filename", where), where + "/filename");
+        value.image = load_pfm(value.source_path);
+        if (environment.contains("scale")) value.scale = color(environment.at("scale"), where + "/scale", false);
+        if (environment.contains("rotation")) value.rotation = array<9>(environment.at("rotation"), where + "/rotation");
+        auto column = [&](unsigned c) { return Vec3{value.rotation[c], value.rotation[c + 3], value.rotation[c + 6]}; };
+        const Vec3 a = column(0), b = column(1), c = column(2);
+        if (std::abs(dot(a, a) - 1.f) > 1e-4f || std::abs(dot(b, b) - 1.f) > 1e-4f || std::abs(dot(c, c) - 1.f) > 1e-4f ||
+            std::abs(dot(a, b)) > 1e-4f || std::abs(dot(b, c)) > 1e-4f || std::abs(dot(c, a)) > 1e-4f)
+            fail(where + "/rotation", "environment basis must be orthonormal");
+        scene.environment = std::move(value);
+    }
+    return scene;
+}
+
+} // namespace sowilo

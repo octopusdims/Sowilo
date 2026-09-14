@@ -1,0 +1,178 @@
+{
+  "format": "sowilo.scene",
+  "format_version": 1,
+  "meters_per_unit": 1.0,
+  "integrator": {
+    "type": "path"
+  },
+  "environment_medium": "medium::vacuum",
+  "meta": [
+    {
+      "name": "source",
+      "value": "PBRT material-testball scene-v4; fixture-local conversion"
+    },
+    {
+      "name": "reference_settings",
+      "value": "--size 1280 720"
+    },
+    {
+      "name": "pbrt_integrator",
+      "value": "path"
+    }
+  ],
+  "camera": {
+    "type": "perspective",
+    "origin": [
+      3.040680162170795,
+      3.1715272831622676,
+      3.204539041119828
+    ],
+    "target": [
+      2.4572343742984915,
+      2.632762379383331,
+      2.596818711181065
+    ],
+    "fov": 20.114292
+  },
+  "textures": [
+    {
+      "id": "texture::Texture01::color",
+      "type": "checker",
+      "dimensions": 2,
+      "even": {
+        "type": "constant",
+        "value_type": "color",
+        "value": [
+          0.725,
+          0.71,
+          0.68
+        ]
+      },
+      "odd": {
+        "type": "constant",
+        "value_type": "color",
+        "value": [
+          0.325,
+          0.31,
+          0.25
+        ]
+      },
+      "coordinates": {
+        "type": "uv_mapping",
+        "scale": [
+          20,
+          20
+        ]
+      }
+    }
+  ],
+  "surfaces": [
+    {
+      "type": "matte",
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color_texture": "texture::Texture01::color",
+      "id": "surface::mat_1_diffuse"
+    },
+    {
+      "type": "plastic",
+      "ior": 1.5,
+      "remap_roughness": false,
+      "color": [
+        0.243117,
+        0.059106,
+        0.000849
+      ],
+      "roughness": 0.001,
+      "id": "surface::mat_2_coateddiffuse"
+    },
+    {
+      "type": "matte",
+      "color": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "id": "surface::mat_3_diffuse"
+    }
+  ],
+  "media": [
+    {
+      "id": "medium::vacuum",
+      "type": "vacuum"
+    }
+  ],
+  "lights": [],
+  "environment": {
+    "type": "image",
+    "filename": "textures/environment_envmap.pfm",
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "rotation": [
+      -0.386527,
+      -0.922278,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.922278,
+      -0.386527,
+      0.0
+    ]
+  },
+  "geometry": [
+    {
+      "type": "obj",
+      "filename": "geometry/shape_1_trianglemesh.obj",
+      "normal": "source",
+      "id": "geometry::mesh_1"
+    },
+    {
+      "type": "obj",
+      "filename": "geometry/shape_2_Mesh001.obj",
+      "normal": "source",
+      "id": "geometry::mesh_2"
+    },
+    {
+      "type": "obj",
+      "filename": "geometry/shape_3_Mesh002.obj",
+      "normal": "source",
+      "id": "geometry::mesh_3"
+    },
+    {
+      "type": "obj",
+      "filename": "geometry/shape_4_Mesh000.obj",
+      "normal": "source",
+      "id": "geometry::mesh_4"
+    }
+  ],
+  "instances": [
+    {
+      "id": "mesh_1",
+      "geometry": "geometry::mesh_1",
+      "surface": "surface::mat_1_diffuse"
+    },
+    {
+      "id": "mesh_2",
+      "geometry": "geometry::mesh_2",
+      "surface": "surface::mat_2_coateddiffuse"
+    },
+    {
+      "id": "mesh_3",
+      "geometry": "geometry::mesh_3",
+      "surface": "surface::mat_2_coateddiffuse"
+    },
+    {
+      "id": "mesh_4",
+      "geometry": "geometry::mesh_4",
+      "surface": "surface::mat_3_diffuse"
+    }
+  ],
+  "area_emitters": []
+}

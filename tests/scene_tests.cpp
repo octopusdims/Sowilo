@@ -1,0 +1,195 @@
+#include "scene/scene.hpp"
+#include "core/math.hpp"
+#include "geometry/obj_loader.hpp"
+#include "light/environment_image_loader.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+#ifndef SOWILO_SOURCE_DIR
+#error SOWILO_SOURCE_DIR must identify the Sowilo source directory
+#endif
+
+namespace {
+using namespace sowilo;
+using Json = nlohmann::json;
+int checks = 0;
+
+void check(bool condition, const std::string &message) {
+    ++checks;
+    if (!condition) throw std::runtime_error(message);
+}
+bool near(float a, float b, float tolerance = 1e-5f) { return std::abs(a - b) <= tolerance; }
+bool near(Vec3 a, Vec3 b, float tolerance = 1e-5f) {
+    return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance) && near(a.z, b.z, tolerance);
+}
+struct TemporaryDirectory {
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
+        ("sowilo-scene-tests-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    TemporaryDirectory() { std::filesystem::create_directories(path); }
+    ~TemporaryDirectory() { std::error_code error; std::filesystem::remove_all(path, error); }
+};
+void write_text(const std::filesystem::path &path, const std::string &text) {
+    std::ofstream stream(path, std::ios::binary); stream << text;
+    if (!stream) throw std::runtime_error("failed to write test fixture");
+}
+template<typename Function>
+void rejects(Function &&function, std::string_view expected) {
+    try { function(); }
+    catch (const SceneError &error) {
+        check(std::string_view(error.what()).find(expected) != std::string_view::npos,
+              "expected error containing '" + std::string(expected) + "', got: " + error.what());
+        return;
+    }
+    throw std::runtime_error("expected rejection containing '" + std::string(expected) + "'");
+}
+Json read_json(const std::filesystem::path &path) {
+    std::ifstream input(path); return Json::parse(input);
+}
+void write_pfm(const std::filesystem::path &path, bool little_endian, float scale) {
+    std::ofstream output(path, std::ios::binary);
+    output << "PF\n# Synthetic row/endian/scale fixture\n1 2\n" << (little_endian ? -scale : scale) << "\n";
+    for (float value : {1.f, 2.f, 3.f, 4.f, 5.f, 6.f}) {
+        const auto bits = std::bit_cast<std::uint32_t>(value);
+        for (unsigned byte = 0; byte != 4; ++byte) {
+            const unsigned shift = (little_endian ? byte : 3u - byte) * 8u;
+            output.put(static_cast<char>((bits >> shift) & 0xffu));
+        }
+    }
+}
+
+void test_scene_contracts(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    const auto cornell = load_scene(source / "scenes/cornell.json");
+    check(cornell.meshes.size() == 8 && cornell.instances.size() == 8, "Cornell geometry/instance count");
+    check(cornell.materials.size() == 3 && cornell.emitters.size() == 1 && !cornell.environment, "Cornell material/light inventory");
+    std::size_t triangles = 0;
+    for (const auto &mesh : cornell.meshes) triangles += mesh.triangles.size();
+    check(triangles == 36, "Cornell quad/box triangle count");
+    check(near(cornell.emitters[0].radiance, {16, 15, 13}) && !cornell.emitters[0].double_sided, "area emission matches the scene input");
+    const auto &light = cornell.instances.back();
+    const auto &mesh = cornell.meshes[light.mesh_index];
+    const auto tri = mesh.triangles[0];
+    const Vec3 a = transform_point(light.object_to_world, mesh.vertices[tri[0]].position);
+    const Vec3 b = transform_point(light.object_to_world, mesh.vertices[tri[1]].position);
+    const Vec3 c = transform_point(light.object_to_world, mesh.vertices[tri[2]].position);
+    check(cross(b - a, c - a).y < 0.f, "Cornell ceiling emitter faces the room");
+    check(near(cornell.camera.position, {0.f, 1.f, 3.35f}), "camera preserved");
+    check(!cornell.meshes[0].vertices[1].has_uv && near(cornell.meshes[0].vertices[1].uv.x, 0.f), "generated Cornell geometry must not invent UV coordinates");
+
+    Json document = read_json(source / "scenes/cornell.json");
+    document["meters_per_unit"] = .01;
+    document["instances"][0]["translate"] = {100, 200, 300};
+    document["instances"][0]["scale"] = {2, 3, 4};
+    const auto path = temp / "units.json";
+    write_text(path, document.dump());
+    const auto units = load_scene(path);
+    check(near(units.camera.position, {0, .01f, .0335f}), "camera units applied once");
+    check(near(transform_point(units.instances[0].object_to_world, {1, 1, 1}), {1.02f, 2.03f, 3.04f}), "instance scale and translation converted to metres once");
+    const Vec3 world = transform_point(units.instances[0].object_to_world, {.2f, .3f, .4f});
+    check(near(transform_point(units.instances[0].world_to_object, world), {.2f, .3f, .4f}, 2e-5f), "affine inverse roundtrip");
+    const Vec3 transformed_normal = transform_normal(units.instances[0].world_to_object, normalize({1, 1, 0}));
+    check(near(transformed_normal, normalize({.5f, 1.f / 3.f, 0})), "normal uses inverse transpose");
+    check(near(units.meshes[0].vertices[0].position, cornell.meshes[0].vertices[0].position), "object-space mesh values remain unchanged by world units");
+
+    auto bad = [&](Json value, std::string_view expected) {
+        write_text(temp / "bad.json", value.dump());
+        rejects([&] { (void)load_scene(temp / "bad.json"); }, expected);
+    };
+    const Json clean = read_json(source / "scenes/cornell.json");
+    document = clean; document["meters_per_unit"] = 1e100; bad(document, "finite float range");
+    auto oversized = clean.dump();
+    const auto number_at = oversized.find("\"meters_per_unit\":");
+    check(number_at != std::string::npos, "numeric overflow fixture has units");
+    const auto value_at = number_at + std::string{"\"meters_per_unit\":"}.size();
+    const auto number_end = oversized.find_first_of(",}", value_at);
+    oversized.replace(value_at, number_end - value_at, "1" + std::string(1000, '0'));
+    write_text(temp / "oversized.json", oversized);
+    rejects([&] { (void)load_scene(temp / "oversized.json"); }, "number overflow");
+    document = clean;
+    const auto geometry_id = document["geometry"][0]["id"];
+    document["geometry"][0] = {{"id", geometry_id}, {"type", "obj"}, {"filename", "missing-relative.obj"}};
+    bad(document, "asset file does not exist");
+    document = clean; document["instances"][0]["surface"] = "missing"; bad(document, "unknown reference");
+    document = clean; document["surfaces"].push_back(document["surfaces"][0]); bad(document, "duplicate id");
+    document = clean; document["surfaces"][0]["type"] = "glass"; bad(document, "unsupported surface");
+    document = clean; document["surfaces"][0]["roughness"] = .2; bad(document, "unsupported property");
+    document = clean; document["media"][0]["type"] = "homogeneous"; bad(document, "only vacuum");
+    document = clean; document["meters_per_unit"] = 0; bad(document, "must be positive");
+    document = clean; document["instances"][0]["scale"] = {1, 0, 1}; bad(document, "invertible");
+    document = clean; document["instances"][0]["matrix"] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    document["instances"][0]["translate"] = {1,2,3}; bad(document, "cannot be combined");
+    document = clean; document["camera"]["target"] = document["camera"]["origin"]; bad(document, "nondegenerate frame");
+    document = clean; document["unknown"] = 1; bad(document, "unsupported property");
+    document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
+    write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
+    rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");
+    write_text(temp / "syntax.json", "{\n  invalid\n}");
+    rejects([&] { (void)load_scene(temp / "syntax.json"); }, "line 2, column");
+    rejects([&] { (void)load_scene(temp / "missing.json"); }, "cannot open");
+
+    const auto shaderball = load_scene(source / "scenes/shaderball/scene.json");
+    check(shaderball.meshes.size() == 4 && shaderball.instances.size() == 4, "Shaderball instance/mesh preservation");
+    check(shaderball.materials.size() == 3 && shaderball.checkers.size() == 1 && shaderball.environment.has_value(), "Shaderball shading inventory");
+    check(shaderball.materials[1].kind == MaterialKind::Plastic && near(shaderball.materials[1].roughness, .001f) &&
+          near(shaderball.materials[1].ior, 1.5f) && !shaderball.materials[1].remap_roughness, "plastic parameters preserved");
+    check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale.x, 20.f), "checker values preserved");
+    check(shaderball.materials[0].checker_index == 0u && shaderball.instances[2].material_index == 1u, "checker and shared material references");
+    const auto &v = shaderball.meshes[0].vertices[1];
+    check(v.has_normal && v.has_uv && near(v.uv.x, 1.f) && near(v.normal.y, -1.f), "OBJ source normal and UV preserved");
+    const auto &env = *shaderball.environment;
+    check(env.image.width == 2048 && env.image.height == 1024, "environment extent preserved");
+    const Vec3 x{env.rotation[0], env.rotation[3], env.rotation[6]}, y{env.rotation[1], env.rotation[4], env.rotation[7]}, z{env.rotation[2], env.rotation[5], env.rotation[8]};
+    check(dot(cross(x, y), z) < -.999f, "inherited environment handedness must not be corrected");
+    check(env.image.pixels.size() == static_cast<std::size_t>(env.image.width) * env.image.height, "environment pixel count");
+}
+
+void test_assets(const std::filesystem::path &temp) {
+    const auto obj = temp / "triangle.obj";
+    const std::string prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 2\n";
+    write_text(obj, prefix + "f -3/-3/-1 -2/-2/-1 -1/-1/-1\n");
+    auto mesh = load_obj(obj);
+    check(mesh.vertices.size() == 3 && mesh.triangles.size() == 1, "negative OBJ indices");
+    check(near(mesh.vertices[1].position, {1, 0, 0}) && near(mesh.vertices[1].uv.x, 1), "OBJ independent attribute streams");
+    check(near(mesh.vertices[0].normal.z, 2.f), "loader preserves source normal values");
+    write_text(obj, prefix + "f 1/1/1 2/2/1 4/3/1\n");
+    rejects([&] { (void)load_obj(obj); }, "out of bounds");
+    write_text(obj, prefix + "f 1 2 3 1\n");
+    rejects([&] { (void)load_obj(obj); }, "unexpected extra data");
+    write_text(obj, prefix + "f 1/1/1 2/2/1 3\n");
+    rejects([&] { (void)load_obj(obj); }, "consistently supply");
+    write_text(obj, prefix + "usemtl silently-ignored-material\nf 1 2 3\n");
+    rejects([&] { (void)load_obj(obj); }, "unsupported OBJ statement");
+
+    for (bool little : {false, true}) {
+        const auto pfm = temp / (little ? "little.pfm" : "big.pfm");
+        write_pfm(pfm, little, 2.f);
+        const auto image = load_pfm(pfm);
+        check(image.width == 1 && image.height == 2, "PFM dimensions");
+        check(near(image.pixels[0], {8, 10, 12}) && near(image.pixels[1], {2, 4, 6}), "PFM endianness, scale and row orientation");
+    }
+    write_text(temp / "truncated.pfm", "PF\n1 1\n-1\n");
+    rejects([&] { (void)load_pfm(temp / "truncated.pfm"); }, "truncated PFM pixels");
+    write_text(temp / "invalid.pfm", "PF\n1 1\n0\n");
+    rejects([&] { (void)load_pfm(temp / "invalid.pfm"); }, "invalid PFM scale");
+}
+} // namespace
+
+int main() {
+    try {
+        TemporaryDirectory temp;
+        test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_assets(temp.path);
+        std::cout << "Scene contracts passed: " << checks << " checks\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "Scene test failed: " << error.what() << '\n';
+        return 1;
+    }
+}

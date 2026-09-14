@@ -1,0 +1,16 @@
+# Converted from PBRT trianglemesh by scene asset conversion
+o shape_1_trianglemesh
+v -0.785994 0 3.11108
+v -4.55196 -4.75246e-07 -0.80933
+v -0.63155 0 -4.57529
+v 3.13441 4.75246e-07 -0.654886
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vn 1.2361e-07 -1 0
+vn 1.2361e-07 -1 0
+vn 1.2361e-07 -1 0
+vn 1.2361e-07 -1 0
+f 1/1/1 2/2/2 3/3/3
+f 1/1/1 3/3/3 4/4/4

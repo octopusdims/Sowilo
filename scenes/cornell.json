@@ -1,0 +1,310 @@
+{
+  "format": "sowilo.scene",
+  "format_version": 1,
+  "meters_per_unit": 1.0,
+  "integrator": {
+    "type": "path"
+  },
+  "environment_medium": "medium::vacuum",
+  "camera": {
+    "type": "pinhole",
+    "origin": [
+      0,
+      1,
+      3.35
+    ],
+    "target": [
+      0,
+      1,
+      0
+    ],
+    "fov": 40
+  },
+  "meta": [
+    {
+      "name": "purpose",
+      "value": "Small Cornell-style regression scene"
+    },
+    {
+      "name": "license",
+      "value": "Project test fixture"
+    },
+    {
+      "name": "source",
+      "value": "Hand-authored Cornell box approximation"
+    },
+    {
+      "name": "expected_features",
+      "value": "quad,box,diffuse,area emitter"
+    },
+    {
+      "name": "reference_settings",
+      "value": "-size 64 64 -spp 16 -depth 4"
+    }
+  ],
+  "textures": [],
+  "surfaces": [
+    {
+      "id": "surface::white",
+      "type": "matte",
+      "color": [
+        0.73,
+        0.73,
+        0.73
+      ]
+    },
+    {
+      "id": "surface::red",
+      "type": "matte",
+      "color": [
+        0.63,
+        0.065,
+        0.05
+      ]
+    },
+    {
+      "id": "surface::green",
+      "type": "matte",
+      "color": [
+        0.14,
+        0.45,
+        0.091
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "medium::vacuum",
+      "type": "vacuum"
+    }
+  ],
+  "geometry": [
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        0,
+        1
+      ],
+      "p1": [
+        1,
+        0,
+        1
+      ],
+      "p2": [
+        1,
+        0,
+        -1
+      ],
+      "p3": [
+        -1,
+        0,
+        -1
+      ],
+      "id": "geometry::floor"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        2,
+        -1
+      ],
+      "p1": [
+        1,
+        2,
+        -1
+      ],
+      "p2": [
+        1,
+        2,
+        1
+      ],
+      "p3": [
+        -1,
+        2,
+        1
+      ],
+      "id": "geometry::ceiling"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        0,
+        -1
+      ],
+      "p1": [
+        1,
+        0,
+        -1
+      ],
+      "p2": [
+        1,
+        2,
+        -1
+      ],
+      "p3": [
+        -1,
+        2,
+        -1
+      ],
+      "id": "geometry::back_wall"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        0,
+        1
+      ],
+      "p1": [
+        -1,
+        0,
+        -1
+      ],
+      "p2": [
+        -1,
+        2,
+        -1
+      ],
+      "p3": [
+        -1,
+        2,
+        1
+      ],
+      "id": "geometry::left_wall"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        1,
+        0,
+        -1
+      ],
+      "p1": [
+        1,
+        0,
+        1
+      ],
+      "p2": [
+        1,
+        2,
+        1
+      ],
+      "p3": [
+        1,
+        2,
+        -1
+      ],
+      "id": "geometry::right_wall"
+    },
+    {
+      "type": "box",
+      "min": [
+        -0.55,
+        0,
+        -0.15
+      ],
+      "max": [
+        -0.15,
+        0.6,
+        0.35
+      ],
+      "id": "geometry::short_box"
+    },
+    {
+      "type": "box",
+      "min": [
+        0.2,
+        0,
+        -0.55
+      ],
+      "max": [
+        0.6,
+        1.2,
+        -0.05
+      ],
+      "id": "geometry::tall_box"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -0.25,
+        1.99,
+        -0.25
+      ],
+      "p1": [
+        0.25,
+        1.99,
+        -0.25
+      ],
+      "p2": [
+        0.25,
+        1.99,
+        0.25
+      ],
+      "p3": [
+        -0.25,
+        1.99,
+        0.25
+      ],
+      "id": "geometry::ceiling_light"
+    }
+  ],
+  "instances": [
+    {
+      "id": "floor",
+      "geometry": "geometry::floor",
+      "surface": "surface::white"
+    },
+    {
+      "id": "ceiling",
+      "geometry": "geometry::ceiling",
+      "surface": "surface::white"
+    },
+    {
+      "id": "back_wall",
+      "geometry": "geometry::back_wall",
+      "surface": "surface::white"
+    },
+    {
+      "id": "left_wall",
+      "geometry": "geometry::left_wall",
+      "surface": "surface::red"
+    },
+    {
+      "id": "right_wall",
+      "geometry": "geometry::right_wall",
+      "surface": "surface::green"
+    },
+    {
+      "id": "short_box",
+      "geometry": "geometry::short_box",
+      "surface": "surface::white"
+    },
+    {
+      "id": "tall_box",
+      "geometry": "geometry::tall_box",
+      "surface": "surface::white"
+    },
+    {
+      "id": "ceiling_light",
+      "geometry": "geometry::ceiling_light",
+      "surface": "surface::white",
+      "area_emitter": "emitter::__shape_7"
+    }
+  ],
+  "area_emitters": [
+    {
+      "id": "emitter::__shape_7",
+      "type": "area",
+      "radiance": [
+        16,
+        15,
+        13
+      ],
+      "double_sided": false
+    }
+  ]
+}

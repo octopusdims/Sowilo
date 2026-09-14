@@ -3,6 +3,7 @@
 #include <iostream>
 #include <string_view>
 #include <runes/runtime.hpp>
+#include "scene/scene.hpp"
 #ifdef SOWILO_HAS_VULKAN
 #include <runes/vulkan.hpp>
 #endif
@@ -14,7 +15,8 @@ namespace {
 void help() {
     std::cout << "Sowilo — a path tracer built with Runes\n"
                  "Usage: sowilo --help | --version | --device-info --backend vulkan|metal\n"
-                 "Rendering is being implemented.\n";
+                 "       sowilo --validate scene.json\n"
+                 "Validate a scene or inspect the selected GPU device.\n";
 }
 
 std::expected<runes::Device, runes::Error> create_device(std::string_view backend) {
@@ -39,6 +41,15 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && std::string_view{argv[1]} == "--version") {
             std::cout << "Sowilo " << SOWILO_VERSION << " / Runes " << SOWILO_RUNES_REVISION << '\n';
+            return 0;
+        }
+        if (argc == 3 && std::string_view{argv[1]} == "--validate") {
+            const auto scene = sowilo::load_scene(argv[2]);
+            std::size_t triangles = 0;
+            for (const auto &mesh : scene.meshes) { triangles += mesh.triangles.size(); }
+            std::cout << "Valid Sowilo scene: " << scene.meshes.size() << " meshes, "
+                      << triangles << " unique triangles, " << scene.instances.size() << " instances, "
+                      << scene.materials.size() << " materials\n";
             return 0;
         }
         if (argc == 4 && std::string_view{argv[1]} == "--device-info" &&
