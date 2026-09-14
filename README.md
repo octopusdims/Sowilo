@@ -9,6 +9,9 @@ static triangle instances, pinhole cameras, matte and dielectric-coated plastic,
 filtered checker textures, triangle emitters and rotated HDR environments.
 Metal ray tracing remains unimplemented and unvalidated; it is a later delivery.
 
+See the [validation methods and current limits](docs/validation.md) and
+[measurement protocol](docs/validation.md#measurement-methods).
+
 ## Build
 
 Runes is pinned as the `src/runes` Git submodule. Start with:
