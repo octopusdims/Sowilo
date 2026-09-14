@@ -34,6 +34,10 @@ add_library(sowilo_scene STATIC
     src/light/environment_image_loader.cpp)
 target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlohmann_json)
 
+include(cmake/ImageDependencies.cmake)
+add_library(sowilo_film STATIC src/film/film.cpp)
+target_link_libraries(sowilo_film PUBLIC sowilo_core PRIVATE sowilo_exr sowilo_stb)
+
 find_package(Git REQUIRED)
 execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/runes"
@@ -61,6 +65,17 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_scene_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json)
     target_compile_definitions(sowilo_scene_tests PRIVATE SOWILO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME sowilo.scene COMMAND sowilo_scene_tests)
+    add_executable(sowilo_film_tests tests/film_tests.cpp tests/image_decode.cpp)
+    target_link_libraries(sowilo_film_tests PRIVATE sowilo_film sowilo_exr sowilo_stb)
+    add_test(NAME sowilo.film COMMAND sowilo_film_tests)
+    add_executable(sowilo_sampling_tests tests/sampling_tests.cpp)
+    target_link_libraries(sowilo_sampling_tests PRIVATE sowilo_core Runes::Runtime Runes::Interpreter)
+    add_test(NAME sowilo.sampling.interpreter COMMAND sowilo_sampling_tests interpreter)
+    if(SOWILO_ENABLE_VULKAN)
+        target_link_libraries(sowilo_sampling_tests PRIVATE Runes::Vulkan)
+        target_compile_definitions(sowilo_sampling_tests PRIVATE SOWILO_TEST_VULKAN=1)
+        add_test(NAME sowilo.sampling.vulkan COMMAND sowilo_sampling_tests vulkan)
+    endif()
     add_test(NAME sowilo.cli.help COMMAND sowilo --help)
     add_test(NAME sowilo.cli.version COMMAND sowilo --version)
     add_test(NAME sowilo.cli.validate COMMAND sowilo --validate ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json)
