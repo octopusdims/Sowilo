@@ -1,0 +1,367 @@
+#include "light/area_sampling.hpp"
+#include "sampler/path_sampler.hpp"
+#include "test_device.hpp"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <random>
+#include <string>
+
+namespace {
+using namespace sowilo;
+using namespace runes;
+using sowilo::test::require;
+namespace gpu = sowilo::gpu;
+std::size_t checks = 0;
+void check(bool value, const std::string &message) {
+    ++checks;
+    if (!value) throw std::runtime_error(message);
+}
+void near(double actual, double expected, const std::string &message, double tolerance = 3e-5) {
+    check(std::isfinite(actual) && std::abs(actual - expected) <= tolerance * (1. + std::abs(expected)),
+          message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
+}
+template<typename Function> void rejects(Function &&function, const std::string &message) {
+    try { function(); } catch (const std::invalid_argument &) { ++checks; return; }
+    throw std::runtime_error(message);
+}
+
+// Independent FP64 geometry; do not call the uploaded sampling helpers or the
+// host area distribution's area calculation to form expected values.
+struct D { double x{}, y{}, z{}; double operator[](unsigned i) const { return i == 0 ? x : i == 1 ? y : z; } };
+D operator+(D a, D b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+D operator-(D a, D b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+D operator*(D a, double b) { return {a.x * b, a.y * b, a.z * b}; }
+double dot(D a, D b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+D cross(D a, D b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+D norm(D a) { return a * (1. / std::sqrt(dot(a, a))); }
+D point(const Mat4 &m, Vec3 p) {
+    return {double(m(0, 0)) * p.x + double(m(0, 1)) * p.y + double(m(0, 2)) * p.z + m(0, 3),
+            double(m(1, 0)) * p.x + double(m(1, 1)) * p.y + double(m(1, 2)) * p.z + m(1, 3),
+            double(m(2, 0)) * p.x + double(m(2, 1)) * p.y + double(m(2, 2)) * p.z + m(2, 3)};
+}
+float3 packed(D value) { return {float(value.x), float(value.y), float(value.z)}; }
+struct Triangle { D a, b, c, normal; double area; Vec3 radiance; bool double_sided; };
+std::vector<Triangle> flatten(const HostScene &scene) {
+    std::vector<Triangle> result;
+    for (const auto &instance : scene.instances) {
+        const auto &mesh = scene.meshes.at(instance.mesh_index);
+        for (const auto &face : mesh.triangles) {
+            const auto a = point(instance.object_to_world, mesh.vertices[face[0]].position);
+            const auto b = point(instance.object_to_world, mesh.vertices[face[1]].position);
+            const auto c = point(instance.object_to_world, mesh.vertices[face[2]].position);
+            const auto vector = cross(b - a, c - a);
+            const auto light = instance.emitter_index ? scene.emitters.at(*instance.emitter_index) : AreaEmitter{};
+            result.push_back({a, b, c, norm(vector), .5 * std::sqrt(dot(vector, vector)), light.radiance, light.double_sided});
+        }
+    }
+    return result;
+}
+HostScene fixture() {
+    HostScene scene;
+    scene.source_meters_per_unit = .01f; // Provenance only; transforms are already metres.
+    scene.materials.push_back(Material{});
+    Mesh mesh;
+    mesh.name = "triangle";
+    mesh.vertices = {{.position = {0, 0, 0}}, {.position = {2, 0, 0}}, {.position = {0, 1, 0}}};
+    mesh.triangles = {{0, 1, 2}};
+    scene.meshes.push_back(mesh);
+    mesh.name = "two triangles"; mesh.triangles.push_back({2, 1, 0});
+    scene.meshes.push_back(mesh);
+    scene.emitters = {{"front", {4, 2, 1}, false}, {"both", {1, 3, 5}, true}, {"black", {}, true}};
+    scene.instances.push_back({.name = "nonemitting"});
+    Instance stretched{.name = "stretched", .emitter_index = 0u};
+    stretched.object_to_world.values = {2, .5f, 0, 1, 0, 3, 0, -2, .25f, 0, 1, 4, 0, 0, 0, 1};
+    scene.instances.push_back(stretched);
+    Instance mirrored{.name = "mirrored", .emitter_index = 0u};
+    mirrored.object_to_world.values = {-1, 0, 0, -3, 0, 2, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1};
+    scene.instances.push_back(mirrored);
+    scene.instances.push_back({.name = "black", .emitter_index = 2u});
+    Instance small{.name = "small two sided", .emitter_index = 1u};
+    small.object_to_world.values = {.5f, 0, 0, 4, 0, .25f, 0, 5, 0, 0, 4, -2, 0, 0, 0, 1};
+    scene.instances.push_back(small);
+    scene.instances.push_back({.name = "two nonemitting", .mesh_index = 1u});
+    return scene;
+}
+GpuScene shading_only(Device &device, const HostScene &source) {
+    // Interpreter has no native RT. The sampling suite needs only positions.
+    GpuScene scene;
+    std::vector<float3> a, b, c;
+    for (const auto &triangle : flatten(source)) {
+        a.push_back(packed(triangle.a)); b.push_back(packed(triangle.b)); c.push_back(packed(triangle.c));
+    }
+    scene.p0 = require(device.create_buffer<float3>(a));
+    scene.p1 = require(device.create_buffer<float3>(b));
+    scene.p2 = require(device.create_buffer<float3>(c));
+    scene.triangle_count = static_cast<unsigned>(a.size());
+    return scene;
+}
+void host_tables(Device &device) {
+    const auto scene = fixture();
+    const auto lights = upload_area_lights(device, scene);
+    const auto reference = flatten(scene);
+    check(lights.count == 3, "only nonblack emitting triangles enter the selection table");
+    check(require(lights.triangles.download()) == std::vector<std::uint32_t>{1, 2, 4}, "light IDs match flattened instance/primitive order");
+    const auto emission = require(lights.emission.download());
+    const auto inverse = require(lights.inverse_area.download());
+    check(emission.size() == reference.size() && inverse.size() == reference.size(), "per-triangle tables include nonemitters");
+    for (unsigned i = 0; i < reference.size(); ++i) {
+        const auto &triangle = reference[i];
+        near(emission[i][0], triangle.radiance.x, "emission R");
+        near(emission[i][1], triangle.radiance.y, "emission G");
+        near(emission[i][2], triangle.radiance.z, "emission B");
+        near(emission[i][3], triangle.double_sided ? 1 : 0, "two-sided metadata");
+        near(inverse[i], i == 0 || i >= 5 ? 0 : 1. / triangle.area, "instance world-area reciprocal");
+    }
+    auto black = scene;
+    for (auto &light : black.emitters) light.radiance = {};
+    const auto disabled = upload_area_lights(device, black);
+    check(disabled.count == 0 && disabled.triangles.empty() && disabled.emission.empty() && disabled.inverse_area.empty(), "all-black area source disabled");
+    for (const auto [area_count, environment] : std::array<std::pair<unsigned, bool>, 4>{{{0u, false}, {0u, true}, {3u, false}, {3u, true}}}) {
+        const auto sources = make_light_source_selection(area_count, environment);
+        check(sources.count == area_count + environment, "one environment source plus every emitting triangle");
+        near(sources.probability, sources.count ? 1. / sources.count : 0., "uniform source PMF", 1e-7);
+    }
+    rejects([] { (void)make_light_source_selection(1u << 24, true); }, "source count precision overflow accepted");
+    rejects([&] { auto bad = scene; bad.emitters[0].radiance.x = -1; (void)upload_area_lights(device, bad); }, "negative emission accepted");
+    rejects([&] { auto bad = scene; bad.emitters[0].radiance.x = std::numeric_limits<float>::infinity(); (void)upload_area_lights(device, bad); }, "infinite emission accepted");
+    rejects([&] { auto bad = scene; bad.instances[1].object_to_world(0, 0) = 0; bad.instances[1].object_to_world(2, 0) = 0; (void)upload_area_lights(device, bad); }, "zero-area emitter accepted");
+}
+
+void sampled_values(Device &device, bool native) {
+    const auto source = fixture();
+    const auto scene = native ? upload_scene(device, source) : shading_only(device, source);
+    const auto lights = upload_area_lights(device, source);
+    const auto reference = flatten(source);
+    const std::array indices{1u, 2u, 4u};
+    constexpr unsigned per_triangle = 4096;
+    std::vector<float4> draws;
+    std::mt19937 random{0x196513u};
+    for (unsigned choice = 0; choice < indices.size(); ++choice) for (unsigned i = 0; i < per_triangle; ++i) {
+        const auto u = float(random() >> 8) / 16777216.f, v = float(random() >> 8) / 16777216.f;
+        draws.push_back({float(choice), u, v, 0});
+    }
+    // Explicit corners and a guarded out-of-range choice supplement random draws.
+    draws.insert(draws.end(), {{0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 1, 0}, {3, .5f, .5f, 0}});
+    auto input = require(device.create_buffer<float4>(draws));
+    auto output = device.create_buffer<float4>(draws.size() * 6);
+    const auto sources = make_light_source_selection(lights.count, true);
+    Kernel1D kernel = [&](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto draw = in.read(i);
+        const auto light = gpu::sample_area(lights, scene, cast<std::uint32_t>(extract<0>(draw)), extract<1>(draw), extract<2>(draw));
+        out.write(i * 6u, gpu::pack(light.position, light.pdf.value));
+        out.write(i * 6u + 1u, gpu::pack(light.normal, cast<float>(light.pdf.measure)));
+        out.write(i * 6u + 2u, gpu::pack(light.radiance, cast<float>(light.double_sided)));
+        // Original endpoints give distance^2=4 and cos_light=1. The selected
+        // density therefore includes the full source mixture factor 1/4.
+        const auto conditional = gpu::area_to_solid_angle(light.pdf, Float{4.f}, Float{1.f});
+        const auto selected = gpu::selected_light_pdf(conditional, sources.probability);
+        const auto wrong_units = gpu::selected_light_pdf(light.pdf, sources.probability);
+        out.write(i * 6u + 3u, make_float4(conditional.value, selected.value,
+            cast<float>(selected.measure), wrong_units.value));
+        const auto empty = gpu::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
+        out.write(i * 6u + 4u, gpu::pack(empty.radiance, empty.pdf.value));
+        out.write(i * 6u + 5u, gpu::pack(gpu::area_emission(GpuAreaLights{}, scene, UInt{0u}, light.normal), Float{0.f}));
+    };
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(draws.size()), 64u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    std::array<std::array<double, 3>, 3> first{}, second{};
+    for (unsigned i = 0; i < draws.size(); ++i) {
+        const auto choice = unsigned(draws[i][0]);
+        const auto position = actual[i * 6], normal = actual[i * 6 + 1], color = actual[i * 6 + 2], pdf = actual[i * 6 + 3];
+        if (choice >= indices.size()) {
+            for (const auto &v : {position, normal, color, pdf}) for (unsigned k = 0; k < 4; ++k)
+                check(v[k] == 0, "out-of-range area choice must produce no sample");
+            continue;
+        }
+        const auto &triangle = reference[indices[choice]];
+        const double root = std::sqrt(double(draws[i][1]));
+        const std::array bary{1. - root, root * (1. - draws[i][2]), root * draws[i][2]};
+        const auto expected = triangle.a * bary[0] + triangle.b * bary[1] + triangle.c * bary[2];
+        for (unsigned k = 0; k < 3; ++k) {
+            near(position[k], expected[k], "uniform triangle position");
+            near(normal[k], triangle.normal[k], "world winding normal");
+            if (i < per_triangle * indices.size()) { first[choice][k] += bary[k]; second[choice][k] += bary[k] * bary[k]; }
+        }
+        near(position[3], 1. / triangle.area, "conditional area PDF");
+        check(normal[3] == float(gpu::PdfMeasure::Area), "surface sampling keeps Area measure");
+        near(color[0], triangle.radiance.x, "sample radiance R"); near(color[1], triangle.radiance.y, "sample radiance G"); near(color[2], triangle.radiance.z, "sample radiance B");
+        near(color[3], triangle.double_sided ? 1 : 0, "sample two-sided flag");
+        near(pdf[0], 4. / triangle.area, "area-to-solid-angle Jacobian");
+        near(pdf[1], 1. / triangle.area, "joint light PDF includes source PMF once");
+        check(pdf[2] == float(gpu::PdfMeasure::SolidAngle) && pdf[3] == 0, "selected light PDF requires SolidAngle");
+        for (const auto &v : {actual[i * 6 + 4], actual[i * 6 + 5]}) for (unsigned k = 0; k < 4; ++k)
+            check(v[k] == 0, "disabled area source must not access empty buffers");
+    }
+    for (unsigned choice = 0; choice < indices.size(); ++choice) for (unsigned k = 0; k < 3; ++k) {
+        near(first[choice][k] / per_triangle, 1. / 3., "uniform area barycentric mean", .012);
+        near(second[choice][k] / per_triangle, 1. / 6., "uniform area barycentric second moment", .012);
+    }
+    auto emission_output = device.create_buffer<float4>(reference.size() * 3);
+    Kernel1D emission_kernel = [&](BufferWrite<float4> out) {
+        const auto triangle = dispatch_id().x;
+        const auto normal = gpu::triangle_normal(scene, triangle);
+        out.write(triangle * 3u, gpu::pack(gpu::area_emission(lights, scene, triangle, normal), Float{0.f}));
+        out.write(triangle * 3u + 1u, gpu::pack(gpu::area_emission(lights, scene, triangle, -normal), Float{0.f}));
+        const auto tangent = gpu::normalized(scene.p1->read(triangle) - scene.p0->read(triangle));
+        out.write(triangle * 3u + 2u, gpu::pack(gpu::area_emission(lights, scene, triangle, tangent), Float{0.f}));
+    };
+    const auto emission_pipeline = require(device.compile(emission_kernel));
+    CommandEncoder emission_commands;
+    require(emission_commands.dispatch(emission_pipeline(emission_output), static_cast<unsigned>(reference.size()), 1u));
+    require(require(device.submit(std::move(emission_commands))).wait());
+    const auto values = require(emission_output.download());
+    for (unsigned i = 0; i < reference.size(); ++i) for (unsigned side = 0; side < 3; ++side) {
+        const auto expected = side == 0 || reference[i].double_sided ? reference[i].radiance : Vec3{};
+        near(values[i * 3 + side][0], expected.x, "one/two-sided emission R");
+        near(values[i * 3 + side][1], expected.y, "one/two-sided emission G");
+        near(values[i * 3 + side][2], expected.z, "one/two-sided emission B");
+    }
+}
+
+void shadow_segments(Device &device) {
+    HostScene source;
+    source.materials.emplace_back();
+    const std::array blockers{0.f, 1.f, 3.f, -1.f, 1.999f, 2.001f, .0005f};
+    for (unsigned i = 0; i < blockers.size(); ++i) {
+        const auto x = float(i * 2);
+        auto plane = [&](float z) {
+            Mesh mesh;
+            mesh.vertices = {{.position = {x - .4f, -.4f, z}}, {.position = {x + .4f, -.4f, z}},
+                             {.position = {x, .4f, z}}};
+            mesh.triangles = {{0, 1, 2}};
+            source.instances.push_back({.name = "shadow fixture", .mesh_index = static_cast<unsigned>(source.meshes.size())});
+            source.meshes.push_back(mesh);
+        };
+        plane(0); plane(2);
+        if (i != 0) plane(blockers[i]);
+    }
+    const auto scene = upload_scene(device, source);
+    auto output = device.create_buffer<float4>(blockers.size() * 3);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto x = cast<float>(i) * 2.f;
+        const auto shadow = gpu::area_shadow_ray(make_float3(x, Float{0.f}, Float{0.f}), Float3{float3{0, 0, 1}},
+            make_float3(x, Float{0.f}, Float{2.f}), Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}});
+        const auto hit = scene.accel->occluded(shadow);
+        const auto unbounded = scene.accel->occluded(Ray{shadow.origin, shadow.direction, Float{0.f}, Float{10.f}});
+        out.write(i * 3u, make_float4(cast<float>(hit), cast<float>(unbounded), shadow.t_min, shadow.t_max));
+        out.write(i * 3u + 1u, gpu::pack(shadow.origin, Float{0.f}));
+        out.write(i * 3u + 2u, gpu::pack(shadow.direction, Float{0.f}));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), static_cast<unsigned>(blockers.size()), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < blockers.size(); ++i) {
+        const auto value = values[i * 3];
+        const auto expected = i == 1 || i == 4 || i == 6;
+        check(value[0] == float(expected), "only blockers between offset endpoints occlude area light");
+        check(value[1] == 1.f, "uncapped control ray must hit endpoint geometry");
+        check(value[2] == 0.f && value[3] == std::nextafter(1.f, 0.f), "shadow ray uses unit-segment t range");
+        const auto origin = values[i * 3 + 1], direction = values[i * 3 + 2];
+        check(origin[2] > 0.f && origin[2] + direction[2] < 2.f, "shadow endpoints move away from both surfaces");
+        near(origin[0], i * 2., "shadow origin X"); near(direction[0], 0., "shadow direction X");
+    }
+}
+
+std::uint32_t reference_select(std::uint32_t count, std::uint32_t word, unsigned *retries = nullptr) {
+    if (!count) return ~std::uint32_t{0};
+    const auto threshold = (std::uint64_t{1} << 32) % count;
+    std::uint32_t state = word ^ 0x85ebca6bu;
+    for (;;) {
+        const auto product = std::uint64_t{word} * count;
+        if (std::uint32_t(product) >= threshold) return std::uint32_t(product >> 32);
+        if (retries) ++*retries;
+        // Independent ordinary integer PCG arithmetic for the retry stream.
+        state = std::uint32_t(std::uint64_t{state} * 747796405u + 2891336453u);
+        const auto permuted = std::uint32_t(std::uint64_t{(state >> ((state >> 28u) + 4u)) ^ state} * 277803737u);
+        word = (permuted >> 22u) ^ permuted;
+    }
+}
+void source_selection(Device &device) {
+    constexpr std::array counts{0u, 1u, 2u, 3u, 5u, 7u, 31u, 10000019u, 1u << 24};
+    std::vector<std::uint32_t> words{0u, 1u, 2u, 0xffffffffu, 0x80000000u, 0xaaaaaaabu, 0x7fffffffu};
+    std::mt19937 random{0x991bc2u};
+    for (unsigned i = 0; i < 32768; ++i) words.push_back(random());
+    auto input = require(device.create_buffer<std::uint32_t>(words));
+    auto output = device.create_buffer<std::uint32_t>(words.size() * counts.size());
+    auto products = device.create_buffer<std::uint32_t>(words.size());
+    Kernel1D kernel = [&](BufferRead<std::uint32_t> in, BufferWrite<std::uint32_t> out, BufferWrite<std::uint32_t> high) {
+        const auto i = dispatch_id().x;
+        const auto word = in.read(i);
+        for (unsigned c = 0; c < counts.size(); ++c) {
+            const auto sources = make_light_source_selection(counts[c], false);
+            out.write(i * unsigned(counts.size()) + c, gpu::select_light_source(sources, word));
+        }
+        high.write(i, gpu::multiply_high(word, UInt{0xffffffffu}));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output, products), static_cast<unsigned>(words.size()), 64u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto selected = require(output.download()), multiplied = require(products.download());
+    unsigned retries = 0;
+    for (unsigned c = 0; c < counts.size(); ++c) {
+        const auto count = counts[c];
+        std::vector<unsigned> histogram(count <= 31 ? count : 0);
+        for (unsigned i = 0; i < words.size(); ++i) {
+            const auto expected = reference_select(count, words[i], &retries);
+            const auto actual = selected[i * counts.size() + c];
+            check(actual == expected, "source selector differs from independent uint64/rejection reference");
+            check(count ? actual < count : actual == ~0u, "source choice range/empty sentinel");
+            if (!histogram.empty() && i >= 7) ++histogram[actual];
+        }
+        if (count > 1 && !histogram.empty()) {
+            const auto expected = 32768. / count;
+            const auto sigma = std::sqrt(expected * (1. - 1. / count));
+            for (const auto observed : histogram)
+                check(std::abs(observed - expected) <= 6. * sigma, "source selection histogram outside six-sigma binomial range");
+        }
+    }
+    for (unsigned i = 0; i < words.size(); ++i)
+        check(multiplied[i] == std::uint32_t((std::uint64_t{words[i]} * 0xffffffffu) >> 32), "portable multiply-high full-width boundary");
+    check(retries > 0, "source selection did not exercise rejection retries");
+
+    // Forcing a rejection on a separate selector stream cannot consume main
+    // BSDF/roulette dimensions or change any later bounce's raw source draw.
+    auto snapshots = device.create_buffer<std::uint32_t>(5);
+    Kernel1D independence = [&](BufferWrite<std::uint32_t> out) {
+        gpu::PathSampler a{UInt{17u}, UInt{31u}, UInt{7u}}, b{UInt{17u}, UInt{31u}, UInt{7u}};
+        const auto first = a.bounce();
+        const auto other_first = b.bounce();
+        const auto selected = gpu::select_light_source(make_light_source_selection(3u, false), UInt{0u});
+        const auto next = a.bounce(), other_next = b.bounce();
+        out.write(0u, first.selection_raw); out.write(1u, other_first.selection_raw);
+        out.write(2u, next.selection_raw); out.write(3u, other_next.selection_raw);
+        out.write(4u, selected);
+    };
+    const auto independence_pipeline = require(device.compile(independence));
+    CommandEncoder independence_commands;
+    require(independence_commands.dispatch(independence_pipeline(snapshots), 1u));
+    require(require(device.submit(std::move(independence_commands))).wait());
+    const auto snapshot = require(snapshots.download());
+    check(snapshot[0] == snapshot[1] && snapshot[2] == snapshot[3], "source rejection advanced the main path sampler");
+    check(snapshot[4] == reference_select(3u, 0u), "forced source rejection did not execute correctly");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        const std::string backend = argc > 1 ? argv[1] : "interpreter";
+        auto device = sowilo::test::device(backend);
+        host_tables(device);
+        sampled_values(device, backend == "vulkan");
+        source_selection(device);
+        if (backend == "vulkan") shadow_segments(device);
+        std::cout << checks << " area-light sampling and visibility checks passed\n";
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}

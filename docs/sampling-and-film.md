@@ -6,9 +6,16 @@ The LCG state advances modulo 2^32 with multiplier 747796405 and increment
 2891336453; the output permutation uses multiplier 277803737. The fixed vectors
 in `tests/sampling_tests.cpp` freeze this choice. Seed, linear pixel index and
 global sample index are mixed in order. Each sample consumes two camera draws
-and seven draws per bounce: light selection, light UV, BSDF component, BSDF UV,
-and Russian roulette. All seven are drawn before material or visibility branches.
+and eight draws per bounce: light selection, light index, light U, light V,
+BSDF component, BSDF U, BSDF V, and Russian roulette. All eight are drawn before
+material or visibility branches. Light-index sampling has its own dimension so
+the light-selection variate does not lose precision when indexing large maps.
 The top 24 output bits produce exactly representable FP32 values in `[0,1)`.
+The light-selection draw also retains its full uint32 value. Discrete source
+selection uses multiply-high with rejection and a local PCG retry stream, so
+float rounding does not distort large non-power-of-two source sets. Retries
+leave the main path dimensions unchanged. The stream is deterministic
+pseudorandomness; it is not an independent-entropy guarantee.
 
 Film stores FP32 sums in top-to-bottom row order. A pixel's samples are added
 in increasing global sample order; dividing by the completed sample count occurs

@@ -33,12 +33,12 @@ public:
     [[nodiscard]] float next() { return static_cast<float>(next_u32() >> 8u) * 0x1p-24f; }
 };
 
-// Every path consumes two camera dimensions. Each bounce reserves all seven
+// Every path consumes two camera dimensions. Each bounce reserves all eight
 // dimensions before branching, including draws unused by a particular scene.
 inline constexpr std::uint32_t camera_dimensions = 2;
-inline constexpr std::uint32_t bounce_dimensions = 7;
+inline constexpr std::uint32_t bounce_dimensions = 8;
 enum class BounceDimension : std::uint32_t {
-    light_selection, light_u, light_v, bsdf_component, bsdf_u, bsdf_v, roulette
+    light_selection, light_index, light_u, light_v, bsdf_component, bsdf_u, bsdf_v, roulette
 };
 
 } // namespace sowilo::sampling
