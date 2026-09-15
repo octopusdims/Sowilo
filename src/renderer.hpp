@@ -22,7 +22,9 @@ public:
     [[nodiscard]] double scene_upload_build_ms() const { return scene_.upload_build_ms; }
     [[nodiscard]] double as_build_ms() const { return scene_.as_build_ms; }
     [[nodiscard]] double compile_ms() const { return integrator_.compile_ms(); }
-    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count) { return integrator_.render_batch(count); }
+    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count, const SampleObserver &on_sample = {}) {
+        return integrator_.render_batch(count, {8, 8, 1}, on_sample);
+    }
     [[nodiscard]] std::uint32_t completed_spp() const { return integrator_.completed_spp(); }
     [[nodiscard]] Film film() const { return integrator_.film(); }
     [[nodiscard]] Film aov(Aov kind) const { return integrator_.aov(kind); }

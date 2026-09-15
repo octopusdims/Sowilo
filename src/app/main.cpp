@@ -48,7 +48,8 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
     std::signal(SIGBREAK, cancel);
 #endif
     RunLog log{std::cerr};
-    Progress progress{std::cerr, interactive_stderr(), progress_disabled()};
+    const auto hide_progress = progress_disabled();
+    Progress progress{std::cerr, interactive_stderr(), hide_progress};
     Json stages = {{"validate_plan", validation_ms}}, batches = Json::array();
     Json preparation_phases = Json::object();
     std::string current = "open log";
@@ -72,7 +73,7 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
             std::cout << "Completed batch CPU: " << cpu << " ms; GPU: ";
             if (gpu_available) std::cout << gpu << " ms\n"; else std::cout << "unavailable\n";
             std::cout << "First completed batch from start: ";
-            if (completed) std::cout << first_image_ms << " ms\n"; else std::cout << "unavailable\n";
+            if (!batches.empty()) std::cout << first_image_ms << " ms\n"; else std::cout << "unavailable\n";
         }
     };
     auto stage = [&](const char *name, auto &&work) {
@@ -135,9 +136,14 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         bool stopped = false;
         stage("sample", [&] {
             progress.start(o.spp);
+            SampleObserver on_sample;
+            if (!hide_progress) on_sample = [&](std::uint32_t samples) {
+                completed = samples;
+                progress.update(completed);
+            };
             while (completed < o.spp) {
                 if (cancelled || (preview && !preview->poll())) { stopped = true; break; }
-                const auto batch = renderer->render_batch(std::min(o.batch_spp, o.spp - completed));
+                const auto batch = renderer->render_batch(std::min(o.batch_spp, o.spp - completed), on_sample);
                 completed = batch.completed_spp;
                 if (batches.empty()) first_image_ms = elapsed(start);
                 Json record{{"first_sample", batch.first_sample}, {"sample_count", batch.sample_count},
@@ -149,7 +155,6 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
                     if (!preview->poll()) { stopped = true; break; }
                     (void)preview->present(renderer->film(), o.exposure);
                 }
-                progress.update(completed);
             }
             progress.finish(completed);
         });
@@ -188,7 +193,7 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         timing.update({{"scene_load_cpu_ms", stages["load_scene"]}, {"first_completed_batch_cpu_ms", first_image_ms},
             {"preparation_phases_cpu_ms", preparation_phases},
             {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"batches", batches},
-            {"gpu_scope", "whole batch submission including uniform transfer and finite-status readback"},
+            {"gpu_scope", "all batch submissions including uniform transfers and finite-status readbacks"},
             {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
         stage("write_record", [&] {

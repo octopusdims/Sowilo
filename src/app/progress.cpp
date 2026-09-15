@@ -28,10 +28,10 @@ ProgressState Progress::state() const {
 }
 void Progress::update(std::uint32_t completed, bool force) {
     if (!active_) return;
-    completed_ = std::max(completed_, std::min(completed, target_));
+    const auto next = std::max(completed_, std::min(completed, target_));
+    if (!force && painted_ && next == completed_) return;
+    completed_ = next;
     if (disabled_) return;
-    const auto now = now_();
-    if (!force && painted_ && std::chrono::duration<double>(now - last_).count() < (interactive_ ? .05 : 1.)) return;
     const auto value = state();
     std::ostringstream line;
     constexpr unsigned width = 32;
@@ -43,11 +43,11 @@ void Progress::update(std::uint32_t completed, bool force) {
     if (value.eta) line << *value.eta << 's'; else line << "--";
     if (interactive_) out_ << '\r' << line.str() << "      ";
     else out_ << line.str() << '\n';
-    out_.flush(); last_ = now; painted_ = true;
+    out_.flush(); painted_ = true;
 }
 void Progress::finish(std::uint32_t completed) {
     if (!active_) return;
-    update(completed, true);
+    update(completed);
     if (!disabled_ && interactive_) out_ << '\n' << std::flush;
     active_ = false;
 }

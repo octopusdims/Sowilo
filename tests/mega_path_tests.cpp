@@ -86,6 +86,21 @@ void batch_and_group(runes::Device &device) {
     const auto second = split.render_batch(4, {8, 8, 1});
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
     same(complete, split.film());
+    auto observed = make_integrator(device, host, gpu, 24, 24, 541, 6);
+    std::vector<std::uint32_t> notifications;
+    const SampleObserver on_sample = [&](std::uint32_t completed) {
+        notifications.push_back(completed);
+        check(observed.completed_spp() == completed && observed.film().samples_per_pixel() == completed,
+              "sample observer ran before sample completion");
+    };
+    (void)observed.render_batch(3, {8, 8, 1}, on_sample);
+    const auto observed_stats = observed.render_batch(4, {8, 8, 1}, on_sample);
+    check(notifications == std::vector<std::uint32_t>{1, 2, 3, 4, 5, 6, 7},
+          "sample observer skipped samples or reset at a batch boundary");
+    check(observed_stats.first_sample == 3 && observed_stats.sample_count == 4 && observed_stats.completed_spp == 7 &&
+          observed_stats.cpu_ms >= 0 && (!observed_stats.gpu_ms || *observed_stats.gpu_ms >= 0),
+          "per-sample observation changed aggregate batch statistics");
+    same(complete, observed.film());
     rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); }, "sample interval overflow accepted");
     same(complete, whole.film());
     std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";

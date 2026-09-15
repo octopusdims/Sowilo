@@ -217,27 +217,36 @@ MegaPathIntegrator::~MegaPathIntegrator() = default;
 MegaPathIntegrator::MegaPathIntegrator(MegaPathIntegrator &&) noexcept = default;
 MegaPathIntegrator &MegaPathIntegrator::operator=(MegaPathIntegrator &&) noexcept = default;
 
-BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
+BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group,
+                                               const SampleObserver &on_sample) {
     if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
     if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
         throw std::invalid_argument("batch samples must be positive and fit the global sample index");
     const auto start = std::chrono::steady_clock::now();
     const auto first = impl_->completed;
     try {
-        runes::CommandEncoder commands;
-        check_gpu(commands.update(impl_->batch, runes::uint2{first, count}));
-        check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->invalid, impl_->batch),
-            runes::DispatchSize::two(impl_->width, impl_->height), group));
-        const auto status = check_gpu(commands.download(impl_->invalid));
-        const auto submission = check_gpu(impl_->device.submit(std::move(commands)));
-        check_gpu(submission.wait());
-        const auto invalid = check_gpu(status.wait());
-        for (std::size_t i = 0; i != invalid.size(); ++i)
-            if (invalid[i]) throw std::runtime_error("non-finite path arithmetic at pixel " + std::to_string(i));
-        const auto profile = check_gpu(submission.profile());
-        impl_->completed += count;
+        std::optional<double> gpu_ms{0.};
+        const auto step = on_sample ? 1u : count;
+        for (std::uint32_t offset = 0; offset < count; offset += step) {
+            runes::CommandEncoder commands;
+            check_gpu(commands.update(impl_->batch, runes::uint2{first + offset, step}));
+            check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->invalid, impl_->batch),
+                runes::DispatchSize::two(impl_->width, impl_->height), group));
+            const auto status = check_gpu(commands.download(impl_->invalid));
+            const auto submission = check_gpu(impl_->device.submit(std::move(commands)));
+            check_gpu(submission.wait());
+            const auto invalid = check_gpu(status.wait());
+            for (std::size_t i = 0; i != invalid.size(); ++i)
+                if (invalid[i]) throw std::runtime_error("non-finite path arithmetic at pixel " + std::to_string(i));
+            const auto profile = check_gpu(submission.profile());
+            if (gpu_ms && profile.gpu_ms) *gpu_ms += *profile.gpu_ms;
+            else gpu_ms.reset();
+            impl_->completed += step;
+            // Notify only after the whole image's sample has completed and passed validation.
+            if (on_sample) on_sample(impl_->completed);
+        }
         return {first, count, impl_->completed,
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), profile.gpu_ms};
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), gpu_ms};
     } catch (...) { impl_->failed = true; throw; }
 }
 

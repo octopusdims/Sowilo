@@ -118,8 +118,11 @@ and compilation separately, retaining elapsed phases on failure. `--time` also
 prints batch CPU/GPU totals and first-batch latency; unavailable GPU timing is
 explicitly labelled.
 
-Progress and ETA are on by default, with no `--time` requirement. ETA uses the
-cumulative completed-sample rate from the start of sampling (including preview,
+Progress and ETA are on by default, with no `--time` requirement, and refresh
+after every completed spp, even within a larger `--batch-spp` group. Progress
+uses one GPU submission per spp; `--batch-spp` still groups log statistics and
+preview updates. Disabling progress keeps the single submission per batch.
+ETA uses the cumulative completed-sample rate from the start of sampling (including preview,
 excluding preparation and output). Redirected progress has no terminal escape
 codes. Set `SOWILO_NO_PROGRESS=1` to disable it. Cancelled progress is not forced to 100%.
 

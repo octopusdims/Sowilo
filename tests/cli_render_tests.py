@@ -59,6 +59,8 @@ def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", l
         assert record["completed_spp"] == completed and record["cpu_ms"] >= 0
         assert record["gpu_ms"] is None or record["gpu_ms"] >= 0
     assert "Stage timings" in result.stdout and "ETA" in result.stderr and "\x1b" not in result.stderr
+    assert re.findall(r"(\d+)/4 SPP", result.stderr) == ["0", "1", "2", "3", "4"], \
+        "progress must refresh after every spp, including inside a larger batch"
     assert "Completed batch CPU:" in result.stdout and "GPU:" in result.stdout and "First completed batch" in result.stdout
     assert set(metadata["timing"]["preparation_phases_cpu_ms"]) == {
         "upload_scene_and_build", "prepare_render_resources", "upload_integrator", "record_kernel", "compile_kernel"}

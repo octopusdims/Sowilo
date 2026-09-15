@@ -24,7 +24,7 @@ private:
     std::ostream &out_;
     bool interactive_, disabled_, active_{}, painted_{};
     Now now_;
-    Clock::time_point start_{}, last_{};
+    Clock::time_point start_{};
     std::uint32_t completed_{}, target_{};
 };
 [[nodiscard]] bool progress_disabled();
