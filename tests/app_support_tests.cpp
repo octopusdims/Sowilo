@@ -1,0 +1,49 @@
+#include "app/progress.hpp"
+#include "app/run_log.hpp"
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+void check(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
+int main() {
+    try {
+        using namespace sowilo;
+        auto now = Progress::Clock::time_point{};
+        std::ostringstream output;
+        Progress p{output, false, false, [&] { return now; }};
+        p.start(100);
+        check(!p.state().eta && output.str().find("ETA --") != std::string::npos, "zero progress");
+        now += std::chrono::seconds(8);
+        p.update(32);
+        check(p.state().eta == 17. && p.state().fraction == .32, "ETA uses completed samples");
+        const auto length = output.str().size();
+        p.update(33);
+        check(output.str().size() == length, "redirected throttling");
+        p.finish(33);
+        check(output.str().find("100.0%") == std::string::npos && output.str().back() == '\n', "cancelled progress");
+        check(output.str().find('\x1b') == std::string::npos, "redirected ANSI");
+        std::ostringstream disabled;
+        Progress quiet{disabled, true, true, [&] { return now; }};
+        quiet.start(3); quiet.finish(3);
+        check(disabled.str().empty(), "disabled progress");
+        std::ostringstream interactive;
+        Progress terminal{interactive, true, false, [&] { return now; }};
+        terminal.start(5); now += std::chrono::milliseconds(50); terminal.update(4); terminal.finish(5);
+        check(interactive.str().find("100.0%") != std::string::npos && interactive.str().back() == '\n', "terminal completion");
+        const auto path = std::filesystem::temp_directory_path() /
+            ("sowilo-log-" + std::to_string(Progress::Clock::now().time_since_epoch().count()) + ".log");
+        { std::ofstream stale(path); stale << "stale"; }
+        { RunLog log{output}; log.open(path); log.record("INFO", "test", "line\nnext\x1b"); }
+        std::ifstream input(path);
+        const std::string text{std::istreambuf_iterator<char>(input), {}};
+        input.close(); std::filesystem::remove(path);
+        check(text.find("stale") == std::string::npos && text.find("[INFO] [test] line\\nnext") != std::string::npos, "log overwrite and escaping");
+        check(text.find('\x1b') == std::string::npos && text.find('Z') != std::string::npos, "log timestamp and controls");
+        bool rejected = false;
+        try { RunLog log{output}; log.open(std::filesystem::temp_directory_path()); }
+        catch (const std::exception &) { rejected = true; }
+        check(rejected, "log directory accepted as file");
+        std::cout << "app progress and log tests passed\n";
+    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+}

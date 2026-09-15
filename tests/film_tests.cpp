@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <array>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -58,6 +60,25 @@ int main() {
         for (std::size_t i = 0; i != expected.size(); ++i) check(rgb[i] == expected[i], "PNG matches preview pixels and row order");
         check(rgb[0] > 0 && rgb[1] == 0 && rgb[6] == 0 && rgb[8] > 0, "PNG top row red, bottom row blue");
         stbi_image_free(rgb);
+        const auto ppm = temp.path / "test.ppm", pfm = temp.path / "test.pfm";
+        write_ppm(ppm, film); write_pfm(pfm, film);
+        std::ifstream ppm_file(ppm, std::ios::binary), pfm_file(pfm, std::ios::binary);
+        std::string line;
+        std::getline(ppm_file, line); check(line == "P6", "PPM magic");
+        std::getline(ppm_file, line); check(line == "2 2", "PPM size");
+        std::getline(ppm_file, line); check(line == "255", "PPM depth");
+        std::vector<unsigned char> ppm_pixels{std::istreambuf_iterator<char>(ppm_file), {}};
+        check(ppm_pixels == expected, "PPM matches PNG and preview");
+        std::getline(pfm_file, line); check(line == "PF", "PFM magic");
+        std::getline(pfm_file, line); check(line == "2 2", "PFM size");
+        std::getline(pfm_file, line);
+        for (unsigned y : {1u, 0u}) for (unsigned x = 0; x < 2; ++x) {
+            std::array<float, 3> pixel{};
+            pfm_file.read(reinterpret_cast<char *>(pixel.data()), sizeof(pixel));
+            const auto value = film.average(y * 2 + x);
+            check(pixel[0] == value.x && pixel[1] == value.y && pixel[2] == value.z, "PFM linear averages and row order");
+        }
+        ppm_file.close(); pfm_file.close();
         rejects([&] { write_png(temp.path / "missing" / "test.png", film); });
         rejects([&] { write_exr(temp.path / "missing" / "test.exr", film); });
         std::cout << "film tests passed\n";

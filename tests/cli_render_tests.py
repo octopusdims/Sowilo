@@ -20,7 +20,8 @@ if extra and not preview_requested:
 def run(prefix, batch, preview=False, scene_path=scene):
     args = [str(exe), str(scene_path), "--backend", backend, "--size", "40", "32",
             "--spp", "4", "--depth", "4", "--seed", "19", "--batch-spp", str(batch),
-            "--exposure", "0.25", "--out", str(prefix)]
+            "--exposure", "0.25", "--path", str(prefix.parent), "--out", prefix.name,
+            "--film", "exr", "--log", str(prefix.parent / (prefix.name + ".log")), "--time"]
     if preview:
         args.append("--preview")
     try:
@@ -53,10 +54,14 @@ def run(prefix, batch, preview=False, scene_path=scene):
         completed += record["sample_count"]
         assert record["completed_spp"] == completed and record["cpu_ms"] >= 0
         assert record["gpu_ms"] is None or record["gpu_ms"] >= 0
-    png, exr = prefix.with_suffix(".png").read_bytes(), prefix.with_suffix(".exr").read_bytes()
-    assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == (40, 32)
+    assert "Stage timings" in result.stdout and "ETA" in result.stderr and "\x1b" not in result.stderr
+    log = prefix.with_suffix(".log").read_text(encoding="utf-8")
+    assert "[INFO] [stage]" in log and "[INFO] [output]" in log and "\x1b" not in log
+    assert metadata["film"] == "exr" and metadata["outputs"]["beauty"] == prefix.with_suffix(".exr").as_posix()
+    exr = prefix.with_suffix(".exr").read_bytes()
     assert exr[:4] == b"\x76\x2f\x31\x01"
-    return png, exr
+    assert not prefix.with_suffix(".png").exists(), "unrequested image format written"
+    return exr
 
 
 with tempfile.TemporaryDirectory(prefix="sowilo-cli-") as directory:

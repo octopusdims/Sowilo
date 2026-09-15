@@ -18,10 +18,10 @@ void rejects(std::initializer_list<std::string_view> args) {
 int main() {
     try {
         const auto defaults = parse({"scenes/cornell.json"});
-        check(defaults.width == 640 && defaults.height == 640 && defaults.spp == 256 && defaults.depth == 8, "defaults");
-        check(defaults.output == std::filesystem::path("out/cornell"), "default output prefix");
+        check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4, "defaults");
+        check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/cornell/cornell.ppm"), "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan", "--size", "1280", "720", "--spp", "24",
-            "--depth", "12", "--seed", "4294967295", "--batch-spp", "3", "--exposure", "-1.5", "--preview", "--out", "test/result"});
+            "--depth", "12", "--seed", "4294967295", "--batch-spp", "3", "--exposure", "-1.5", "--preview", "--path", "test", "--out", "result"});
         check(custom.width == 1280 && custom.height == 720 && custom.spp == 24 && custom.depth == 12 &&
             custom.seed == 0xffffffffu && custom.batch_spp == 3 && custom.exposure == -1.5f && custom.preview, "explicit render options");
         rejects({}); rejects({"--preview"}); rejects({"a.json", "--unknown"});
@@ -31,8 +31,21 @@ int main() {
         rejects({"a.json", "--seed", "4294967296"}); rejects({"a.json", "--depth", "1025"});
         rejects({"a.json", "--exposure", "nan"}); rejects({"a.json", "--exposure", "inf"});
         rejects({"a.json", "--exposure", "1024"}); rejects({"a.json", "--exposure", "-1075"});
-        rejects({"a.json", "--preview", "--preview"}); rejects({"a.json", "--backend", "cuda"});
+        check(parse({"--spp", "1", "a.json", "--spp", "2", "--depth", "0", "--time", "--preview", "--preview"}).spp == 2, "repeated options");
+        check(parse({"--", "--scene.json"}).scene == "--scene.json", "option terminator");
+        rejects({"a.json", "--backend", "cuda"}); rejects({"a.json", "--out", "test/result"});
         rejects({"a.json", "--out", ""}); rejects({"a.json", "--batch-spp", "0"});
+        rejects({"a.json", "--log", "--time"}); rejects({"a.json", "--film", "bmp"});
+        auto output = [](std::initializer_list<std::string_view> args) { return sowilo::plan_outputs(parse(args), "render.log"); };
+        check(output({"scene.json", "--out", "test"}).beauty == "out/test/test.ppm", "named directory");
+        check(output({"scene.json", "--path", "results/demo/"}).beauty == "results/demo/demo.ppm", "directory name");
+        check(output({"scene.json", "--path", "results/unused/../demo", "--out", "test", "--film", "exr"}).beauty == "results/demo/test.exr", "explicit name and normalization");
+        check(output({"scenes/scene.json", "--path", "."}).beauty == "./scene.ppm", "dot directory");
+        check(output({"scene.json", "--out", "test.exr", "--film", "exr"}).beauty == "out/test.exr/test.exr.exr", "extension is appended");
+        bool conflict = false;
+        try { (void)output({"scene.json", "--path", ".", "--log", "./scene.json"}); }
+        catch (const std::invalid_argument &) { conflict = true; }
+        check(conflict, "scene collision");
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -82,6 +82,9 @@ void depth_one_reference(runes::Device &device) {
     const auto host = environment_plane();
     const auto gpu = upload_scene(device, host);
     const Vec3 expected{.4f, 1.2f, .4f};
+    MegaPathIntegrator zero{device, host, gpu, 4, 4, 23, 0};
+    (void)zero.render_batch(1);
+    near(average(zero.film()), {}, 0.f, "depth zero must not scatter off matte");
     std::optional<Film> first_depth;
     for (const unsigned depth : {1u, 2u}) {
         MegaPathIntegrator integrator{device, host, gpu, 16, 16, 23, depth};

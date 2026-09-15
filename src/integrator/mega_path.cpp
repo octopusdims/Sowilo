@@ -107,8 +107,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const HostSc
     if (!width || !height || width > std::numeric_limits<int>::max() / 3 ||
         height > std::numeric_limits<int>::max() || count > std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("path tracing dimensions must be positive and fit image/pixel addressing limits");
-    if (!max_depth || max_depth == std::numeric_limits<std::uint32_t>::max())
-        throw std::invalid_argument("path tracing scattering depth must be positive and leave room for the terminal ray");
+    if (max_depth == std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("path tracing scattering depth must leave room for the terminal ray");
     if (!scene.accel.valid()) throw std::invalid_argument("path tracing requires a built scene acceleration structure");
     const auto camera_data = perspective_data(host.camera);
     const auto camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));

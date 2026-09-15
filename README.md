@@ -52,26 +52,51 @@ and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3
 ## Render
 
 ```sh
-sowilo scenes/cornell.json --backend vulkan --size 640 640 --spp 256 --depth 8 --out out/cornell
-sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --out out/shaderball
+sowilo scenes/cornell.json --backend vulkan --size 640 640 --spp 256 --depth 8 --path out/cornell --film exr --time
+sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --path out/shaderball --film png
 ```
 
 For Metal, use the same scene and sampling options without `--preview`:
 
 ```sh
-./build-metal/sowilo scenes/cornell.json --backend metal --size 640 640 --spp 256 --depth 8 --out out/cornell-metal
-./build-metal/sowilo scenes/shaderball/scene.json --backend metal --size 1280 720 --spp 256 --depth 8 --out out/shaderball-metal
+./build-metal/sowilo scenes/cornell.json --backend metal --size 640 640 --spp 256 --depth 8 --path out/cornell-metal --film exr
+./build-metal/sowilo scenes/shaderball/scene.json --backend metal --size 1280 720 --spp 256 --depth 8 --path out/shaderball-metal --film exr
 ```
 
-Each output prefix produces a linear FP32 EXR, a PNG and a JSON render record.
-The default prefix is `out/<scene-stem>`; `--out` accepts an explicit path.
+Defaults are 256x256, 64 SPP, depth 4 and seed 0. `--film ppm|pfm|exr|png`
+selects one beauty image format (default PPM), accompanied by a JSON render record.
+Without `--path`, write `out/NAME/NAME.FORMAT` relative
+to the working directory. `--path DIR` writes directly inside DIR and defaults
+NAME to DIR's last component, falling back to the scene stem for `.` or a root.
+`--out NAME` overrides only the name; it cannot contain directories. Extensions
+are appended, never inferred. For example `--path results/demo --out test --film exr`
+writes `results/demo/test.exr` and `results/demo/test.json`.
+Migrate old `--out out/name` commands to `--path out --out name` to retain the old
+file location, or `--path out/name` for a per-render directory.
+Output/log paths that would overwrite the scene or each other are rejected.
 Generated outputs under `out/` are not tracked in Git.
-PNG and preview use the same exposure, Reinhard mapping and sRGB encoding.
+PPM, PNG and preview use the same exposure, Reinhard mapping and sRGB encoding;
+PFM and EXR preserve linear FP32 averages.
 Use `--seed N`, `--batch-spp N` and `--exposure EV` to control the run. Samples
 depend on seed, pixel and global sample index; batching and preview preserve
 the sample sequence and FP32 accumulation order.
 `--depth N` permits at most N BSDF scattering events and evaluates emission or
-the environment along the final ray.
+the environment along the final ray. Depth zero evaluates only camera-visible emission/environment.
+
+Options may precede or follow the scene. Repeated scalar options use the last
+value; `--` ends option parsing. Argument errors return 2; runtime errors return 1.
+`--log FILE` overrides the default project-root `render.log` (independent of
+`--path`). Logs are overwritten per run and contain UTC timestamps, settings,
+device/build provenance, stage timings, outputs and errors. Diagnostics do not
+create a render log. `--time` prints detailed stage timings on success or failure;
+timings are always recorded in the log and render JSON. Preparation details are
+nested timings, not additional stages to add to the total. JSON timing excludes
+its own serialization/write; the log and terminal include that final stage.
+
+Progress and ETA are on by default, with no `--time` requirement. ETA uses the
+cumulative completed-sample rate from the start of sampling (including preview,
+excluding preparation and output). Redirected progress has no terminal escape
+codes. Set `SOWILO_NO_PROGRESS=1` to disable it. Cancelled progress is not forced to 100%.
 
 Close the window, press Escape or Ctrl+C to save the completed sample batches.
 The preview closes when rendering completes. Resizing it changes only the

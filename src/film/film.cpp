@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <bit>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -96,6 +98,29 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
     std::string message = error ? error : "unknown encoder error";
     if (error) FreeEXRErrorMessage(error);
     if (result != TINYEXR_SUCCESS) throw std::runtime_error("failed to write EXR: " + path.string() + ": " + message);
+}
+
+void write_ppm(const std::filesystem::path &path, const Film &film, float exposure_ev) {
+    const auto pixels = display_pixels(film, exposure_ev);
+    std::ofstream file;
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.open(path, std::ios::binary);
+    file << "P6\n" << film.width() << ' ' << film.height() << "\n255\n";
+    file.write(reinterpret_cast<const char *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    file.close();
+}
+void write_pfm(const std::filesystem::path &path, const Film &film) {
+    std::ofstream file;
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.open(path, std::ios::binary);
+    file << "PF\n" << film.width() << ' ' << film.height() << '\n'
+         << (std::endian::native == std::endian::little ? "-1.0\n" : "1.0\n");
+    for (auto y = film.height(); y-- > 0;) for (std::uint32_t x = 0; x < film.width(); ++x) {
+        const auto rgb = film.average(static_cast<std::size_t>(y) * film.width() + x);
+        const std::array<float, 3> components{rgb.x, rgb.y, rgb.z};
+        file.write(reinterpret_cast<const char *>(components.data()), sizeof(components));
+    }
+    file.close();
 }
 
 } // namespace sowilo

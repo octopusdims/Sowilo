@@ -1,17 +1,28 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
 namespace sowilo {
+enum class FilmFormat { Ppm, Pfm, Exr, Png };
+enum class Command { Render, Help, Version, Validate, DeviceInfo };
 struct RenderOptions {
-    std::filesystem::path scene, output;
+    std::filesystem::path scene;
+    std::optional<std::filesystem::path> output_name, output_directory, log;
     std::string backend{"vulkan"};
-    std::uint32_t width{640}, height{640}, spp{256}, depth{8}, seed{0}, batch_spp{8};
+    std::uint32_t width{256}, height{256}, spp{64}, depth{4}, seed{0}, batch_spp{8};
+    FilmFormat film{FilmFormat::Ppm};
     float exposure{};
-    bool preview{};
+    bool preview{}, show_timing{};
 };
+struct CliOptions { Command command{Command::Render}; RenderOptions render; };
+struct OutputPlan { std::filesystem::path beauty, record, log; };
+[[nodiscard]] std::string_view film_name(FilmFormat);
+[[nodiscard]] CliOptions parse_cli(std::span<const std::string_view>);
 [[nodiscard]] RenderOptions parse_render_options(std::span<const std::string_view>);
+[[nodiscard]] OutputPlan plan_outputs(const RenderOptions &, const std::filesystem::path &default_log);
+[[nodiscard]] std::string render_usage();
 } // namespace sowilo

@@ -1,65 +1,171 @@
 #include "app/options.hpp"
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <limits>
-#include <set>
+#include <sstream>
 #include <stdexcept>
 
 namespace sowilo {
 namespace {
-std::uint32_t integer(std::string_view text, std::string_view option, bool allow_zero = false) {
+struct Option { std::string_view name, values, description; unsigned arity; };
+constexpr std::array options{
+    Option{"--help", "", "Show this help", 0},
+    Option{"--version", "", "Show build versions", 0},
+    Option{"--validate", "", "Validate the scene without rendering", 0},
+    Option{"--device-info", "", "Query the selected backend without rendering", 0},
+    Option{"--backend", "vulkan|metal", "Backend (default: vulkan)", 1},
+    Option{"--size", "W H", "Dimensions (default: 256 256)", 2},
+    Option{"--spp", "N", "Samples per pixel (default: 64)", 1},
+    Option{"--depth", "N", "BSDF scattering limit (default: 4; range: 0..1024)", 1},
+    Option{"--seed", "N", "Unsigned sampler seed (default: 0)", 1},
+    Option{"--batch-spp", "N", "Samples per batch (default: 8)", 1},
+    Option{"--film", "ppm|pfm|exr|png", "Output format (default: ppm)", 1},
+    Option{"--out", "NAME", "Output base name without directories", 1},
+    Option{"--path", "DIR", "Output directory; otherwise out/NAME", 1},
+    Option{"--log", "FILE", "Run log (default: PROJECT/render.log)", 1},
+    Option{"--time", "", "Print detailed stage timings", 0},
+    Option{"--exposure", "EV", "Beauty display exposure (default: 0)", 1},
+    Option{"--preview", "", "Show a Vulkan preview window", 0}
+};
+std::uint32_t integer(std::string_view text, std::string_view option, bool zero = false) {
     std::uint32_t value{};
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || (!allow_zero && !value))
-        throw std::invalid_argument(std::string(option) + " requires " + (allow_zero ? "a uint32 integer" : "a positive uint32 integer"));
+    const auto r = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || (!zero && !value))
+        throw std::invalid_argument(std::string(option) + " requires " + (zero ? "a uint32 integer" : "a positive uint32 integer"));
     return value;
 }
 float exposure(std::string_view text) {
     float value{};
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !std::isfinite(value))
-        throw std::invalid_argument("--exposure requires a finite number of stops");
+    const auto r = std::from_chars(text.data(), text.data() + text.size(), value);
     const double scale = std::exp2(static_cast<double>(value));
-    if (!std::isfinite(scale) || scale == 0.)
-        throw std::invalid_argument("--exposure must produce a finite positive scale");
+    if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || !std::isfinite(value) ||
+        !std::isfinite(scale) || scale == 0.) throw std::invalid_argument("--exposure requires finite stops producing a finite positive scale");
     return value;
 }
+bool safe_name(const std::filesystem::path &p) {
+    return !p.empty() && !p.has_root_path() && !p.has_parent_path() && !p.filename().empty() && p != "." && p != "..";
+}
+bool alias(const std::filesystem::path &a, const std::filesystem::path &b) {
+    if (std::filesystem::absolute(a).lexically_normal() == std::filesystem::absolute(b).lexically_normal()) return true;
+    std::error_code ec;
+    return std::filesystem::equivalent(a, b, ec) && !ec;
+}
 } // namespace
-RenderOptions parse_render_options(std::span<const std::string_view> args) {
-    if (args.empty() || args[0].starts_with("--")) throw std::invalid_argument("specify a JSON scene first");
-    RenderOptions options;
-    options.scene = args[0];
-    options.output = std::filesystem::path("out") / options.scene.stem();
-    std::set<std::string_view> seen;
-    for (std::size_t i = 1; i < args.size(); ++i) {
-        const auto option = args[i];
-        if (!seen.insert(option).second) throw std::invalid_argument("duplicate option: " + std::string(option));
-        const auto take = [&]() {
-            if (++i >= args.size()) throw std::invalid_argument("missing value for " + std::string(option));
-            return args[i];
-        };
-        if (option == "--backend") {
-            options.backend = take();
-            if (options.backend != "vulkan" && options.backend != "metal")
-                throw std::invalid_argument("--backend must be vulkan or metal");
-        } else if (option == "--size") {
-            options.width = integer(take(), option); options.height = integer(take(), option);
-        } else if (option == "--spp") options.spp = integer(take(), option);
-        else if (option == "--depth") options.depth = integer(take(), option);
-        else if (option == "--seed") options.seed = integer(take(), option, true);
-        else if (option == "--batch-spp") options.batch_spp = integer(take(), option);
-        else if (option == "--out") options.output = take();
-        else if (option == "--exposure") options.exposure = exposure(take());
-        else if (option == "--preview") options.preview = true;
-        else throw std::invalid_argument("unknown render option: " + std::string(option));
+std::string_view film_name(FilmFormat format) {
+    switch (format) {
+        case FilmFormat::Ppm: return "ppm"; case FilmFormat::Pfm: return "pfm";
+        case FilmFormat::Exr: return "exr"; case FilmFormat::Png: return "png";
     }
-    const auto pixels = static_cast<std::uint64_t>(options.width) * options.height;
-    if (pixels > std::numeric_limits<std::uint32_t>::max() || options.width > std::numeric_limits<int>::max() / 3 ||
-        options.height > std::numeric_limits<int>::max())
-        throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
-    if (options.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
-    if (options.output.empty() || options.output.filename().empty())
-        throw std::invalid_argument("--out requires a file prefix");
-    return options;
+    throw std::invalid_argument("invalid film format");
+}
+CliOptions parse_cli(std::span<const std::string_view> args) {
+    CliOptions cli;
+    if (args.empty()) { cli.command = Command::Help; return cli; }
+    auto &o = cli.render;
+    bool enabled = true, scene = false, render_option = false;
+    auto command = [&](Command c) {
+        if (cli.command != Command::Render && cli.command != c) throw std::invalid_argument("conflicting diagnostic commands");
+        cli.command = c;
+    };
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto arg = args[i];
+        if (enabled && arg == "--") { enabled = false; continue; }
+        if (enabled && arg.starts_with('-')) {
+            const Option *spec = nullptr;
+            for (const auto &entry : options) if (entry.name == arg) { spec = &entry; break; }
+            if (!spec) throw std::invalid_argument("unknown option: " + std::string(arg));
+            if (arg == "--help") { cli.command = Command::Help; return cli; }
+            for (unsigned n = 1; n <= spec->arity; ++n)
+                if (i + n >= args.size() || args[i + n].starts_with("--"))
+                    throw std::invalid_argument("missing value for " + std::string(arg));
+            auto take = [&]() { return args[++i]; };
+            auto path = [&]() {
+                const auto value = take();
+                if (value.empty()) throw std::invalid_argument(std::string(arg) + " requires a non-empty path/name");
+                return std::filesystem::path(value);
+            };
+            if (arg == "--version") command(Command::Version);
+            else if (arg == "--validate") command(Command::Validate);
+            else if (arg == "--device-info") command(Command::DeviceInfo);
+            else if (arg == "--backend") {
+                o.backend = take();
+                if (o.backend != "vulkan" && o.backend != "metal") throw std::invalid_argument("--backend must be vulkan or metal");
+            } else {
+                render_option = true;
+                if (arg == "--size") { o.width = integer(take(), arg); o.height = integer(take(), arg); }
+                else if (arg == "--spp") o.spp = integer(take(), arg);
+                else if (arg == "--depth") o.depth = integer(take(), arg, true);
+                else if (arg == "--seed") o.seed = integer(take(), arg, true);
+                else if (arg == "--batch-spp") o.batch_spp = integer(take(), arg);
+                else if (arg == "--out") o.output_name = path();
+                else if (arg == "--path") o.output_directory = path();
+                else if (arg == "--log") o.log = path();
+                else if (arg == "--exposure") o.exposure = exposure(take());
+                else if (arg == "--preview") o.preview = true;
+                else if (arg == "--time") o.show_timing = true;
+                else if (arg == "--film") {
+                    const auto value = take();
+                    if (value == "ppm") o.film = FilmFormat::Ppm;
+                    else if (value == "pfm") o.film = FilmFormat::Pfm;
+                    else if (value == "exr") o.film = FilmFormat::Exr;
+                    else if (value == "png") o.film = FilmFormat::Png;
+                    else throw std::invalid_argument("--film must be ppm, pfm, exr, or png");
+                }
+            }
+        } else {
+            if (scene || arg.empty()) throw std::invalid_argument("specify exactly one non-empty JSON scene");
+            o.scene = arg; scene = true;
+        }
+    }
+    if (cli.command != Command::Render && render_option) throw std::invalid_argument("render options cannot be used with a diagnostic command");
+    if (cli.command == Command::Render || cli.command == Command::Validate) {
+        if (!scene) throw std::invalid_argument("a JSON scene is required");
+    } else if (scene) throw std::invalid_argument("this diagnostic command does not accept a scene");
+    const auto pixels = static_cast<std::uint64_t>(o.width) * o.height;
+    if (pixels > std::numeric_limits<std::uint32_t>::max() || o.width > std::numeric_limits<int>::max() / 3 ||
+        o.height > std::numeric_limits<int>::max()) throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
+    if (o.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
+    if (o.output_name && !safe_name(*o.output_name)) throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
+    return cli;
+}
+RenderOptions parse_render_options(std::span<const std::string_view> args) {
+    auto cli = parse_cli(args);
+    if (cli.command != Command::Render) throw std::invalid_argument("expected a render command");
+    return cli.render;
+}
+OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &default_log) {
+    auto name = o.output_name.value_or(o.scene.stem());
+    if (!safe_name(name)) throw std::invalid_argument("cannot derive a safe output name");
+    std::filesystem::path directory;
+    if (o.output_directory) {
+        if (o.output_directory->empty()) throw std::invalid_argument("--path requires a directory");
+        directory = o.output_directory->lexically_normal();
+        auto tail = directory.filename();
+        if (tail.empty()) tail = directory.parent_path().filename();
+        if (!o.output_name && safe_name(tail)) name = tail;
+    } else directory = std::filesystem::path("out") / name;
+    auto suffix = [&](std::string ext) { auto file = directory / name; file += ext; return file; };
+    OutputPlan plan{suffix("." + std::string(film_name(o.film))), suffix(".json"), o.log.value_or(default_log)};
+    if (plan.log.empty() || plan.log.filename().empty() || plan.log.filename() == "." || plan.log.filename() == "..")
+        throw std::invalid_argument("--log must name a file");
+    const std::array files{plan.beauty, plan.record, plan.log};
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (alias(files[i], o.scene)) throw std::invalid_argument("output/log must not overwrite the scene: " + files[i].string());
+        for (std::size_t j = 0; j < i; ++j)
+            if (alias(files[i], files[j])) throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
+    }
+    return plan;
+}
+std::string render_usage() {
+    std::ostringstream out;
+    out << "Sowilo - a path tracer built with Runes\nUsage: sowilo [options] scene.json [options]\n\n";
+    for (const auto &o : options) out << "  " << o.name << ' ' << o.values << "\n      " << o.description << '\n';
+    out << "  --  End option parsing\n\nWithout --path: out/NAME/NAME.FORMAT. With --path: DIR/NAME.FORMAT.\n"
+        "NAME defaults to the directory's last component with --path, otherwise the scene stem.\n"
+        "Writes one beauty image and NAME.json. Example: sowilo scene.json --path out/test --film exr\n"
+        "Progress and ETA are enabled by default; SOWILO_NO_PROGRESS=1 disables progress.\n"
+        "Close preview, Escape or Ctrl+C saves completed batches. Native preview requires Vulkan.\n";
+    return out.str();
 }
 } // namespace sowilo

@@ -1,6 +1,7 @@
 /build*/
 /out/
 /output/
+/render.log
 /CMakeUserPresets.json
 /.cache/
 __pycache__/
