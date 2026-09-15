@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface/scattering.hpp"
-#include "sampler/warp.hpp"
+#include "sampling/warp.hpp"
 
 namespace sowilo::gpu {
 

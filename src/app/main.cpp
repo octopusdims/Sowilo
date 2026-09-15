@@ -76,7 +76,8 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         Json configuration{{"scene", utf8(std::filesystem::absolute(o.scene))}, {"width", o.width}, {"height", o.height},
             {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed}, {"batch_spp", o.batch_spp},
-            {"exposure_ev", o.exposure}, {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)}};
+            {"exposure_ev", o.exposure}, {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
+            {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)}};
         log.record("INFO", "config", configuration.dump());
         log.record("INFO", "build", std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") +
             "; Runes " + SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
@@ -93,7 +94,8 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
         std::cout << device->name() << " / " << o.backend << '\n';
         std::unique_ptr<Renderer> renderer;
-        stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height, o.seed, o.depth); });
+        stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
+            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler}); });
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
             {"as_build_cpu_ms", renderer->as_build_ms()}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};

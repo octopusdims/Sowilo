@@ -1,0 +1,41 @@
+#pragma once
+
+#include "light/area.hpp"
+#include "light/environment_distribution.hpp"
+#include "scene/scene.hpp"
+
+namespace sowilo {
+inline constexpr std::uint32_t invalid_light_id = ~std::uint32_t{0};
+enum class LightKind : std::uint32_t { Area, Environment };
+
+struct HostLight {
+    LightKind kind{};
+    std::uint32_t index{};
+    Vec3 lower{}, upper{};
+    double power{};
+};
+
+// This is the sole assignment of light IDs. Each nonblack emitting triangle is
+// one area light; an enabled environment has an ID even when its image is black.
+// Selection distributions consume this collection without assigning new IDs.
+struct HostLightSet {
+    std::vector<HostLight> lights;
+    std::vector<std::uint32_t> area_triangles, triangle_lights;
+    std::vector<runes::float4> triangle_emission;
+    std::vector<float> triangle_inverse_area;
+    std::uint32_t environment_id{invalid_light_id};
+    Vec3 scene_lower{}, scene_upper{};
+};
+struct GpuLightSet {
+    std::uint32_t count{}, environment_id{invalid_light_id};
+    GpuAreaLights area;
+    GpuEnvironment environment;
+    // Light ID -> {LightKind, index within that kind}; global triangle -> ID.
+    runes::Buffer<runes::uint2> references;
+    runes::Buffer<std::uint32_t> triangle_lights;
+};
+
+[[nodiscard]] HostLightSet make_light_set(const HostScene &, const EnvironmentDistribution &);
+[[nodiscard]] GpuLightSet upload_light_set(const runes::Device &, const HostLightSet &,
+    const EnvironmentDistribution &);
+} // namespace sowilo

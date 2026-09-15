@@ -1,5 +1,5 @@
 #include "light/environment_sampling.hpp"
-#include "sampler/pcg.hpp"
+#include "sampling/pcg.hpp"
 #include "test_device.hpp"
 
 #include <array>
@@ -208,7 +208,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
     }
     const auto distribution = sowilo::make_environment_distribution(source);
     if (distribution.alias_count != count) {
-        // Exhaust every possible PathSampler uniform. Multiplication by the
+        // Exhaust every possible sampler uniform. Multiplication by the
         // padded power of two is exact, so every bucket gets the same number
         // of inputs even when the real image has six million pixels.
         constexpr std::uint32_t draws = 1u << 24;
@@ -252,7 +252,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
     sowilo::sampling::Pcg32 rng{91, 19, 7};
     std::uint32_t host_low = 0;
     for (std::uint32_t i = 0; i != samples; ++i) {
-        // Real PathSampler precision, with three independent 24-bit draws.
+        // Renderer sampler precision, with three independent 24-bit draws.
         const float u_index = rng.next(), u_alias_phi = rng.next(), v_cos = rng.next();
         randoms.push_back({u_index, u_alias_phi, v_cos});
         const auto sampled = sowilo::environment_sample(distribution, u_index, u_alias_phi, v_cos);

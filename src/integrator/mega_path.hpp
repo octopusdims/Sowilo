@@ -1,11 +1,14 @@
 #pragma once
 
 #include "film/film.hpp"
+#include "core/render_settings.hpp"
 #include "scene/gpu_scene.hpp"
 #include <memory>
 #include <optional>
 
 namespace sowilo {
+
+struct RenderResources;
 
 struct BatchStatistics {
     std::uint32_t first_sample{}, sample_count{}, completed_spp{};
@@ -18,9 +21,8 @@ class MegaPathIntegrator {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 public:
-    MegaPathIntegrator(const runes::Device &, const HostScene &, const GpuScene &,
-                       std::uint32_t width, std::uint32_t height,
-                       std::uint32_t seed, std::uint32_t max_depth);
+    MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &,
+                       std::uint32_t width, std::uint32_t height, const RenderSettings &);
     ~MegaPathIntegrator();
     MegaPathIntegrator(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;

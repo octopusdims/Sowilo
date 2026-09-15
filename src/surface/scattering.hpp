@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/dsl_math.hpp"
-#include "sampler/pdf.hpp"
+#include "sampling/pdf.hpp"
 
 namespace sowilo::gpu {
 

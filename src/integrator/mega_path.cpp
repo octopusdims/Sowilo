@@ -3,9 +3,9 @@
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
-#include "light/area_sampling.hpp"
-#include "light/environment_sampling.hpp"
-#include "sampler/path_sampler.hpp"
+#include "light/light_sampling.hpp"
+#include "integrator/path_samples.hpp"
+#include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
 
 #include <chrono>
@@ -16,22 +16,9 @@
 namespace sowilo {
 namespace {
 using namespace gpu;
-using Dimension = sampling::BounceDimension;
+using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 constexpr float ray_max = 0x1.fffffep127f;
-
-Pdf checked_area_to_solid_angle(const Pdf &area, F distance_squared, F abs_light_cosine, UInt &invalid) {
-    Float density = 0.f;
-    if_(has_measure(area, PdfMeasure::Area) & (distance_squared > 0.f) & isfinite(distance_squared) &
-        (abs_light_cosine > 0.f) & isfinite(abs_light_cosine), [&] {
-        density = area.value * distance_squared / abs_light_cosine;
-        // Pdf construction deliberately represents invalid densities as None.
-        // Preserve arithmetic failure before it can become a null light event.
-        if_(!isfinite(density), [&] { invalid = 1u; });
-    });
-    return solid_angle_pdf(density);
-}
-
 
 void direct_contribution(const GpuScene &scene, const Surface &surface, V3 throughput,
     const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
@@ -54,37 +41,6 @@ void direct_contribution(const GpuScene &scene, const Surface &surface, V3 throu
     }, [&] { invalid = 1u; });
 }
 
-void direct_area(const GpuScene &scene, const GpuAreaLights &lights, bool plastic,
-    const BsdfParameters &material, const Surface &surface, V3 throughput, U choice,
-    F u, F v, float source_probability, Float3 &radiance, UInt &invalid) {
-    const auto light = sample_area(lights, scene, choice, u, v);
-    const auto delta = light.position - surface.position;
-    const auto distance_squared = dot3(delta, delta);
-    if_(!isfinite(distance_squared), [&] { invalid = 1u; });
-    if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
-        const auto wi = scale(delta, 1.f / sqrt(distance_squared));
-        const auto light_cosine = dot3(light.normal, -wi);
-        if_(light.double_sided | (light_cosine > 0.f), [&] {
-            const auto conditional = checked_area_to_solid_angle(light.pdf, distance_squared, absolute(light_cosine), invalid);
-            const auto pdf = selected_light_pdf(conditional, source_probability);
-            const auto bsdf = evaluate_bsdf(plastic, material, surface, wi);
-            direct_contribution(scene, surface, throughput, bsdf, wi, light.radiance, pdf,
-                area_shadow_ray(surface.position, surface.ng, light.position, light.normal, wi,
-                    surface.position_error, light.position_error, light.traversal_error), radiance, invalid);
-        });
-    });
-}
-
-void direct_environment(const GpuScene &scene, const GpuEnvironment &environment, bool plastic,
-    const BsdfParameters &material, const Surface &surface, V3 throughput, F index, F u, F v,
-    float source_probability, Float3 &radiance, UInt &invalid) {
-    const auto light = gpu::environment_sample(environment, index, u, v);
-    const auto pdf = selected_light_pdf(light.pdf, source_probability);
-    const auto bsdf = evaluate_bsdf(plastic, material, surface, light.wi);
-    const auto origin = offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
-    direct_contribution(scene, surface, throughput, bsdf, light.wi, light.radiance, pdf,
-        Ray{origin, light.wi, Float{0.f}, Float{ray_max}}, radiance, invalid);
-}
 } // namespace
 
 struct MegaPathIntegrator::Impl {
@@ -100,9 +56,10 @@ struct MegaPathIntegrator::Impl {
     double compile_ms{};
 };
 
-MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
-    std::uint32_t width, std::uint32_t height, std::uint32_t seed, std::uint32_t max_depth)
+MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuScene &scene, const RenderResources &resources,
+    std::uint32_t width, std::uint32_t height, const RenderSettings &settings)
     : impl_{std::make_unique<Impl>()} {
+    const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || width > std::numeric_limits<int>::max() / 3 ||
         height > std::numeric_limits<int>::max() || count > std::numeric_limits<std::uint32_t>::max())
@@ -110,21 +67,17 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const HostSc
     if (max_depth == std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("path tracing scattering depth must leave room for the terminal ray");
     if (!scene.accel.valid()) throw std::invalid_argument("path tracing requires a built scene acceleration structure");
-    const auto camera_data = perspective_data(host.camera);
-    const auto camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));
-    const auto materials = upload_materials(device, host);
-    const auto lights = upload_area_lights(device, host);
-    const auto environment = host.environment
-        ? upload_environment(device, make_environment_distribution(*host.environment)) : GpuEnvironment{};
-    const auto sources = make_light_source_selection(lights.count, environment.enabled);
+    const auto camera = resources.camera;
+    const auto materials = resources.materials;
+    const auto lights = resources.lights;
+    const auto light_sampler = resources.light_sampler;
+    const auto prepared_sampler = resources.sampler;
     impl_->device = device; impl_->width = width; impl_->height = height;
     impl_->sums = device.create_buffer<runes::float3>(count);
     impl_->invalid = device.create_buffer<std::uint32_t>(count);
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
-
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, materials, lights, environment, width, height, seed, max_depth,
-                       sources](BufferReadWrite<runes::float3> sums,
+    Kernel2D kernel = [scene, camera, materials, lights, light_sampler, prepared_sampler, width, height, max_depth](BufferReadWrite<runes::float3> sums,
                        BufferReadWrite<std::uint32_t> invalid_pixels, Uniform<runes::uint2> batch) {
         const auto x = dispatch_id().x, y = dispatch_id().y;
         const auto pixel = y * width + x;
@@ -134,8 +87,9 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const HostSc
         UInt invalid = invalid_pixels.read(pixel);
         for_(0u, sample_count, 1u, [&](UInt offset) {
             if_(invalid != 0u, [&] { break_(); });
-            PathSampler sampler{UInt{seed}, UInt{pixel}, UInt{first_sample + offset}};
-            const auto jitter_x = sampler.next(), jitter_y = sampler.next();
+            auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
+            const auto jitter = sampler.next_2d();
+            const auto jitter_x = extract<0>(jitter), jitter_y = extract<1>(jitter);
             const auto primary = perspective_ray(camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y);
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
@@ -146,16 +100,16 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const HostSc
             // max_depth counts BSDF scattering events. The additional terminal
             // ray still evaluates emission/environment, completing both MIS strategies.
             for_(0u, max_depth + 1u, 1u, [&](UInt bounce) {
-                const auto random = sampler.bounce();
+                const auto random = path_sampling::sample_bounce(sampler);
                 const auto hit = scene.accel->trace_closest(Ray{origin, direction, Float{0.f}, Float{ray_max}});
                 if_(!hit.hit, [&] {
-                    if (environment.enabled) {
+                    if (lights.count) {
                         Float weight = 1.f;
                         if_(have_previous, [&] {
-                            const auto competing = selected_light_pdf(gpu::environment_pdf(environment, direction), sources.probability);
+                            const auto competing = environment_light_pdf(lights, light_sampler, previous_position, direction);
                             weight = power_heuristic(previous_pdf, competing);
                         });
-                        radiance = radiance + scale(throughput * gpu::environment_eval(environment, direction), weight);
+                        radiance = radiance + scale(throughput * environment_radiance(lights, direction), weight);
                     }
                     break_();
                 });
@@ -164,40 +118,25 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const HostSc
                 const auto material_index = scene.instance_materials->read(hit.instance_index);
                 const auto material = material_parameters(materials, material_index, surface);
                 if (lights.count) {
-                    const auto triangle = triangle_index(scene, hit);
-                    const auto emitted = area_emission(lights, scene, triangle, -direction);
+                    const auto emitted = surface_radiance(lights, scene, hit, -direction);
                     Float weight = 1.f;
                     if_(have_previous & (maximum_component(emitted) > 0.f), [&] {
-                        // MIS geometry uses unoffset surface endpoints. Offsets are
-                        // numerical ray construction details, never PDF distances.
-                        const auto delta = surface.position - previous_position;
-                        const auto distance_squared = dot3(delta, delta);
-                        if_(!isfinite(distance_squared), [&] { invalid = 1u; });
-                        if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
-                            const auto toward_previous = scale(-delta, 1.f / sqrt(distance_squared));
-                            const auto conditional = checked_area_to_solid_angle(area_pdf(lights.inverse_area->read(triangle)),
-                                distance_squared, absolute(dot3(surface.ng, toward_previous)), invalid);
-                            weight = power_heuristic(previous_pdf, selected_light_pdf(conditional, sources.probability));
-                        });
+                        const auto competing = surface_light_pdf(lights, light_sampler, scene, hit,
+                            surface, previous_position, invalid);
+                        weight = power_heuristic(previous_pdf, competing);
                     });
                     radiance = radiance + scale(throughput * emitted, weight);
                 }
                 if_(bounce == max_depth, [&] { break_(); });
-                if (sources.count) {
-                    const auto choice = select_light_source(sources, random.selection_raw);
-                    auto area = [&] {
-                        direct_area(scene, lights, materials.has_plastic, material, surface, throughput, choice,
-                            random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)],
-                            sources.probability, radiance, invalid);
-                    };
-                    auto sky = [&] {
-                        direct_environment(scene, environment, materials.has_plastic, material, surface, throughput,
-                            random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
-                            random[dimension(Dimension::light_v)], sources.probability, radiance, invalid);
-                    };
-                    if (environment.enabled && lights.count) if_else(choice < lights.count, area, sky);
-                    else if (environment.enabled) sky();
-                    else area();
+                if (lights.count) {
+                    const auto light = sample_light(lights, light_sampler, scene, surface, random.selection_raw,
+                        random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
+                        random[dimension(Dimension::light_v)], invalid);
+                    if_(light.valid, [&] {
+                        const auto bsdf = evaluate_bsdf(materials.has_plastic, material, surface, light.wi);
+                        direct_contribution(scene, surface, throughput, bsdf, light.wi, light.radiance,
+                            light.pdf, light.shadow, radiance, invalid);
+                    });
                 }
                 if_(invalid != 0u, [&] { break_(); });
                 const auto scattered = sample_bsdf(materials.has_plastic, material, surface,

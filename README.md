@@ -78,6 +78,11 @@ Generated outputs under `out/` are not tracked in Git.
 PPM, PNG and preview use the same exposure, Reinhard mapping and sRGB encoding;
 PFM and EXR preserve linear FP32 averages.
 Use `--seed N`, `--batch-spp N` and `--exposure EV` to control the run. Samples
+use all 64 seed bits. `--sampler independent|sobol` selects independent PCG
+or scrambled 32-dimensional Sobol sampling with hashed fallback dimensions.
+`--light-sampler power|uniform|bvh` selects power-weighted (default), uniform,
+or spatial BVH light selection; direct lighting and MIS use matching probabilities.
+Sample draws
 depend on seed, pixel and global sample index; batching and preview preserve
 the sample sequence and FP32 accumulation order.
 `--depth N` permits at most N BSDF scattering events and evaluates emission or

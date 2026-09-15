@@ -4,7 +4,8 @@
 #include "camera/perspective.hpp"
 #include "geometry/interaction.hpp"
 #include "light/environment_sampling.hpp"
-#include "sampler/path_sampler.hpp"
+#include "integrator/path_samples.hpp"
+#include "renderer/resources.hpp"
 #include "test_device.hpp"
 
 #include <cmath>
@@ -54,10 +55,19 @@ HostScene environment_plane() {
     scene.environment = std::move(environment);
     return scene;
 }
+MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host,
+    const GpuScene &scene, unsigned width, unsigned height, const RenderSettings &settings) {
+    const auto resources = prepare_render_resources(device, host, settings);
+    return MegaPathIntegrator{device, scene, resources, width, height, settings};
+}
+MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host,
+    const GpuScene &scene, unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
+    return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
+}
 void batch_and_group(runes::Device &device) {
     const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell.json");
     const auto gpu = upload_scene(device, host);
-    MegaPathIntegrator whole{device, host, gpu, 24, 24, 541, 6};
+    auto whole = make_integrator(device, host, gpu, 24, 24, 541, 6);
     check(whole.completed_spp() == 0, "new integrator has completed samples");
     rejects([&] { (void)whole.film(); }, "zero-spp film accepted");
     rejects([&] { (void)whole.render_batch(0); }, "zero-sized sample batch accepted");
@@ -69,7 +79,7 @@ void batch_and_group(runes::Device &device) {
     const auto complete = whole.film();
     const auto mean = average(complete);
     check(finite(mean) && mean.x > 0 && mean.y > 0 && mean.z > 0, "Cornell area-light image is black or invalid");
-    MegaPathIntegrator split{device, host, gpu, 24, 24, 541, 6};
+    auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
     (void)split.render_batch(3, {4, 16, 1});
     const auto second = split.render_batch(4, {8, 8, 1});
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
@@ -82,12 +92,12 @@ void depth_one_reference(runes::Device &device) {
     const auto host = environment_plane();
     const auto gpu = upload_scene(device, host);
     const Vec3 expected{.4f, 1.2f, .4f};
-    MegaPathIntegrator zero{device, host, gpu, 4, 4, 23, 0};
+    auto zero = make_integrator(device, host, gpu, 4, 4, 23, 0);
     (void)zero.render_batch(1);
     near(average(zero.film()), {}, 0.f, "depth zero must not scatter off matte");
     std::optional<Film> first_depth;
     for (const unsigned depth : {1u, 2u}) {
-        MegaPathIntegrator integrator{device, host, gpu, 16, 16, 23, depth};
+        auto integrator = make_integrator(device, host, gpu, 16, 16, 23, depth);
         (void)integrator.render_batch(256);
         const auto film = integrator.film();
         const auto result = average(film);
@@ -111,12 +121,13 @@ void self_intersection_regression(runes::Device &device) {
     const auto camera = check_gpu(device.create_buffer<float4>(std::span{camera_data}));
     constexpr unsigned count = 256u * 256u;
     auto output = device.create_buffer<float4>(count);
+    const auto prepared = prepare_sampler(device, SamplerKind::Independent, 23);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         const auto i = dispatch_id().x, pixel = i / 256u, sample = i % 256u;
-        PathSampler sampler{UInt{23u}, UInt{pixel}, UInt{sample}};
-        const auto jx = sampler.next(), jy = sampler.next();
+        auto sampler = prepared.create(UInt{pixel}, UInt{sample});
+        const auto jx = sampler.next_1d(), jy = sampler.next_1d();
         const auto ray = perspective_ray(camera, pixel % 16u, pixel / 16u, UInt{16u}, UInt{16u}, jx, jy).ray;
-        const auto random = sampler.bounce();
+        const auto random = path_sampling::sample_bounce(sampler);
         const auto light = gpu::environment_sample(env, random[1], random[2], random[3]);
         const auto hit = scene.accel->trace_closest(ray);
         Float4 ledger = float4{};
@@ -216,8 +227,8 @@ void finite_failure(runes::Device &device) {
     const float extreme = std::numeric_limits<float>::max();
     host.environment->image.pixels[0] = {extreme, extreme, extreme};
     const auto gpu = upload_scene(device, host);
-    rejects([&] { MegaPathIntegrator bad{device, host, gpu, 8, 8, 11, ~0u}; }, "terminal ray depth overflow accepted");
-    MegaPathIntegrator integrator{device, host, gpu, 8, 8, 11, 1};
+    rejects([&] { auto bad = make_integrator(device, host, gpu, 8, 8, 11, ~0u); }, "terminal ray depth overflow accepted");
+    auto integrator = make_integrator(device, host, gpu, 8, 8, 11, 1);
     rejects([&] { (void)integrator.render_batch(4); }, "overflowing path contribution was silently sanitized");
     rejects([&] { (void)integrator.film(); }, "failed batch produced a usable film");
     rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
@@ -238,7 +249,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
           double(inverse_area) * distance_squared > std::numeric_limits<float>::max(),
           "overflow fixture requires finite area/distance but an unrepresentable directional density");
     const auto scene = upload_scene(device, host);
-    MegaPathIntegrator integrator{device, host, scene, 8, 8, 11, 1};
+    auto integrator = make_integrator(device, host, scene, 8, 8, 11, 1);
     bool rejected = false;
     try { (void)integrator.render_batch(1); }
     catch (const std::runtime_error &error) {
@@ -252,6 +263,34 @@ void area_pdf_overflow_failure(runes::Device &device) {
     rejects([&] { (void)integrator.render_batch(1); }, "area PDF overflow resumed a partial sum");
     std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";
 }
+void light_strategy_means(runes::Device &device) {
+    for (bool sky : {false,true}) {
+        auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR}/"scenes/cornell.json");
+        if (sky) host.environment = environment_plane().environment;
+        const auto scene = upload_scene(device,host);
+        std::optional<Vec3> reference;
+        for (auto strategy : {LightSamplerKind::Uniform,LightSamplerKind::Power,LightSamplerKind::Bvh}) {
+            auto render = make_integrator(device,host,scene,24,24,RenderSettings{51,4,SamplerKind::Independent,strategy});
+            (void)render.render_batch(256);
+            const auto mean = average(render.film());
+            if (reference) near(mean,*reference,.04f,"light strategies agree within sampling error");
+            else reference = mean;
+        }
+    }
+    auto host = environment_plane();
+    host.environment.reset();
+    host.emitters.push_back({"visible",{.2f,.5f,4.f},true});
+    host.instances[0].emitter_index = 0;
+    auto scene = upload_scene(device,host);
+    auto emission = make_integrator(device,host,scene,2,2,19,0);
+    (void)emission.render_batch(1);
+    near(average(emission.film()),{.2f,.5f,4.f},0,"depth zero visible emission");
+    host = environment_plane(); host.camera.target = {0,0,3};
+    scene = upload_scene(device,host);
+    auto sky = make_integrator(device,host,scene,2,2,19,0);
+    (void)sky.render_batch(1);
+    near(average(sky.film()),{1,2,.5f},0,"depth zero visible environment");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -260,6 +299,7 @@ int main(int argc, char **argv) {
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
         batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
         depth_one_reference(device); finite_failure(device); area_pdf_overflow_failure(device);
+        light_strategy_means(device);
         std::cout << "mega path renderer tests passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

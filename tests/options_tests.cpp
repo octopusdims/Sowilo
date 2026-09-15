@@ -28,7 +28,8 @@ int main() {
         rejects({"a.json", "--spp"}); rejects({"a.json", "--spp", "0"});
         rejects({"a.json", "--spp", "-1"}); rejects({"a.json", "--spp", "1.5"});
         rejects({"a.json", "--size", "1"}); rejects({"a.json", "--size", "4294967295", "2"});
-        rejects({"a.json", "--seed", "4294967296"}); rejects({"a.json", "--depth", "1025"});
+        check(parse({"a.json", "--seed", "18446744073709551615"}).seed == ~std::uint64_t{0}, "64-bit seed");
+        rejects({"a.json", "--seed", "18446744073709551616"}); rejects({"a.json", "--depth", "1025"});
         rejects({"a.json", "--exposure", "nan"}); rejects({"a.json", "--exposure", "inf"});
         rejects({"a.json", "--exposure", "1024"}); rejects({"a.json", "--exposure", "-1075"});
         check(parse({"--spp", "1", "a.json", "--spp", "2", "--depth", "0", "--time", "--preview", "--preview"}).spp == 2, "repeated options");

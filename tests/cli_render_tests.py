@@ -17,9 +17,10 @@ if extra and not preview_requested:
     raise ValueError("usage: cli_render_tests.py BINARY SCENE [vulkan|metal] [preview]")
 
 
-def run(prefix, batch, preview=False, scene_path=scene):
+def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", light="power", seed=19):
     args = [str(exe), str(scene_path), "--backend", backend, "--size", "40", "32",
-            "--spp", "4", "--depth", "4", "--seed", "19", "--batch-spp", str(batch),
+            "--spp", "4", "--depth", "4", "--seed", str(seed), "--batch-spp", str(batch),
+            "--sampler", sampler, "--light-sampler", light,
             "--exposure", "0.25", "--path", str(prefix.parent), "--out", prefix.name,
             "--film", "exr", "--log", str(prefix.parent / (prefix.name + ".log")), "--time"]
     if preview:
@@ -39,7 +40,8 @@ def run(prefix, batch, preview=False, scene_path=scene):
     metadata = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8"))
     assert metadata["scene"] == scene_path.absolute().as_posix()
     assert metadata["format"] == "sowilo.render" and metadata["format_version"] == 1
-    assert metadata["spp"] == metadata["requested_spp"] == 4 and metadata["seed"] == 19
+    assert metadata["spp"] == metadata["requested_spp"] == 4 and metadata["seed"] == seed
+    assert metadata["sampler"] == sampler and metadata["light_sampler"] == light
     assert metadata["width"] == 40 and metadata["height"] == 32 and metadata["depth"] == 4
     assert metadata["preview"] == preview and not metadata["cancelled"]
     assert metadata["device"] and metadata["backend"] == backend
@@ -74,4 +76,10 @@ with tempfile.TemporaryDirectory(prefix="sowilo-cli-") as directory:
     localized_scene = directory / "中文场景.json"
     localized_scene.write_bytes(scene.read_bytes())
     assert run(directory / "localized", 4, scene_path=localized_scene) == one
+    assert run(directory / "high_seed", 4, seed=19 + 2**32) != one, "independent seed high bits ignored"
+    for light in ("power", "uniform", "bvh"):
+        sobol = run(directory / (light + "_sobol"), 4, sampler="sobol", light=light, seed=2**63 + 19)
+        assert run(directory / (light + "_split"), 3, sampler="sobol", light=light, seed=2**63 + 19) == sobol
+        if preview_requested:
+            assert run(directory / (light + "_preview"), 2, True, sampler="sobol", light=light, seed=2**63 + 19) == sobol
 print("CLI output metadata, image formats, batching and requested preview checks passed")

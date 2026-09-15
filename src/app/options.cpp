@@ -19,6 +19,8 @@ constexpr std::array options{
     Option{"--spp", "N", "Samples per pixel (default: 64)", 1},
     Option{"--depth", "N", "BSDF scattering limit (default: 4; range: 0..1024)", 1},
     Option{"--seed", "N", "Unsigned sampler seed (default: 0)", 1},
+    Option{"--sampler", "independent|sobol", "Sampler (default: independent)", 1},
+    Option{"--light-sampler", "power|uniform|bvh", "Light selection (default: power)", 1},
     Option{"--batch-spp", "N", "Samples per batch (default: 8)", 1},
     Option{"--film", "ppm|pfm|exr|png", "Output format (default: ppm)", 1},
     Option{"--out", "NAME", "Output base name without directories", 1},
@@ -28,11 +30,11 @@ constexpr std::array options{
     Option{"--exposure", "EV", "Beauty display exposure (default: 0)", 1},
     Option{"--preview", "", "Show a Vulkan preview window", 0}
 };
-std::uint32_t integer(std::string_view text, std::string_view option, bool zero = false) {
-    std::uint32_t value{};
+template<typename T = std::uint32_t> T integer(std::string_view text, std::string_view option, bool zero = false) {
+    T value{};
     const auto r = std::from_chars(text.data(), text.data() + text.size(), value);
     if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || (!zero && !value))
-        throw std::invalid_argument(std::string(option) + " requires " + (zero ? "a uint32 integer" : "a positive uint32 integer"));
+        throw std::invalid_argument(std::string(option) + " requires " + (zero ? "an unsigned integer" : "a positive unsigned integer") + " within " + std::to_string(sizeof(T) * 8) + " bits");
     return value;
 }
 float exposure(std::string_view text) {
@@ -96,7 +98,20 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 if (arg == "--size") { o.width = integer(take(), arg); o.height = integer(take(), arg); }
                 else if (arg == "--spp") o.spp = integer(take(), arg);
                 else if (arg == "--depth") o.depth = integer(take(), arg, true);
-                else if (arg == "--seed") o.seed = integer(take(), arg, true);
+                else if (arg == "--seed") o.seed = integer<std::uint64_t>(take(), arg, true);
+                else if (arg == "--sampler") {
+                    const auto value = take();
+                    if (value == "independent") o.sampler = SamplerKind::Independent;
+                    else if (value == "sobol") o.sampler = SamplerKind::Sobol;
+                    else throw std::invalid_argument("--sampler must be independent or sobol");
+                }
+                else if (arg == "--light-sampler") {
+                    const auto value = take();
+                    if (value == "power") o.light_sampler = LightSamplerKind::Power;
+                    else if (value == "uniform") o.light_sampler = LightSamplerKind::Uniform;
+                    else if (value == "bvh") o.light_sampler = LightSamplerKind::Bvh;
+                    else throw std::invalid_argument("--light-sampler must be power, uniform, or bvh");
+                }
                 else if (arg == "--batch-spp") o.batch_spp = integer(take(), arg);
                 else if (arg == "--out") o.output_name = path();
                 else if (arg == "--path") o.output_directory = path();

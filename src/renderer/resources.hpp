@@ -1,0 +1,24 @@
+#pragma once
+
+#include "core/render_settings.hpp"
+#include "light/light_set.hpp"
+#include "light/light_sampler.hpp"
+#include "sampler/sampler.hpp"
+#include "surface/gpu_materials.hpp"
+
+namespace sowilo {
+
+// Prepared once by the renderer. Integrators only consume these resources;
+// neither light identities nor sampler tables belong to a transport algorithm.
+struct RenderResources {
+    runes::Buffer<runes::float4> camera;
+    GpuMaterials materials;
+    GpuLightSet lights;
+    GpuLightSampler light_sampler;
+    PreparedSampler sampler;
+};
+
+[[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,
+    const HostScene &, const RenderSettings &);
+
+} // namespace sowilo

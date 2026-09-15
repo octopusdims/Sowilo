@@ -18,7 +18,7 @@ template<typename U>
 
 // Ordered mixing keeps the three domains distinct, including pixel/sample 0.
 template<typename U>
-[[nodiscard]] auto path_seed(U seed, U pixel, U sample) {
+[[nodiscard]] auto sample_seed(U seed, U pixel, U sample) {
     auto mixed = pcg_hash(seed ^ 0xa511e9b3u);
     mixed = pcg_hash(mixed ^ pixel);
     return pcg_hash(mixed ^ sample);
@@ -27,18 +27,12 @@ template<typename U>
 class Pcg32 {
     std::uint32_t _state;
 public:
-    Pcg32(std::uint32_t seed, std::uint32_t pixel, std::uint32_t sample)
-        : _state{path_seed(seed, pixel, sample)} {}
+    Pcg32(std::uint32_t seed, std::uint32_t pixel, std::uint32_t sample, std::uint32_t high = 0)
+        : _state{sample_seed(seed, pixel, sample)} {
+        if (high) _state = pcg_hash(_state ^ high);
+    }
     [[nodiscard]] std::uint32_t next_u32() { return pcg_step(_state); }
     [[nodiscard]] float next() { return static_cast<float>(next_u32() >> 8u) * 0x1p-24f; }
-};
-
-// Every path consumes two camera dimensions. Each bounce reserves all eight
-// dimensions before branching, including draws unused by a particular scene.
-inline constexpr std::uint32_t camera_dimensions = 2;
-inline constexpr std::uint32_t bounce_dimensions = 8;
-enum class BounceDimension : std::uint32_t {
-    light_selection, light_index, light_u, light_v, bsdf_component, bsdf_u, bsdf_v, roulette
 };
 
 } // namespace sowilo::sampling

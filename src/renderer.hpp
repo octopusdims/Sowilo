@@ -1,17 +1,24 @@
 #pragma once
 #include "scene/gpu_scene.hpp"
 #include "integrator/mega_path.hpp"
+#include "renderer/resources.hpp"
 
 namespace sowilo {
 // Owns uploaded scene state and the active integrator. Scene loading and display
 // remain app responsibilities; this facade is also usable by headless tests.
 class Renderer {
     GpuScene scene_;
+    RenderResources resources_;
     MegaPathIntegrator integrator_;
 public:
     Renderer(const runes::Device &device, const HostScene &scene, std::uint32_t width,
-             std::uint32_t height, std::uint32_t seed, std::uint32_t depth)
-        : scene_{upload_scene(device, scene)}, integrator_{device, scene, scene_, width, height, seed, depth} {}
+             std::uint32_t height, std::uint64_t seed, std::uint32_t depth)
+        : Renderer(device, scene, width, height, RenderSettings{seed, depth}) {}
+    Renderer(const runes::Device &device, const HostScene &scene, std::uint32_t width,
+             std::uint32_t height, const RenderSettings &settings)
+        : scene_{upload_scene(device,scene)},
+          resources_{prepare_render_resources(device, scene, settings)},
+          integrator_{device, scene_, resources_, width, height, settings} {}
     [[nodiscard]] double scene_upload_build_ms() const { return scene_.upload_build_ms; }
     [[nodiscard]] double as_build_ms() const { return scene_.as_build_ms; }
     [[nodiscard]] double compile_ms() const { return integrator_.compile_ms(); }

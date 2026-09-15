@@ -1,7 +1,9 @@
-#include "light/area_sampling.hpp"
-#include "sampler/path_sampler.hpp"
+#include "light/light_sampling.hpp"
+#include "light/source_sampling.hpp"
+#include "integrator/path_samples.hpp"
 #include "test_device.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -102,12 +104,22 @@ GpuScene shading_only(Device &device, const HostScene &source) {
 }
 void host_tables(Device &device) {
     const auto scene = fixture();
-    const auto lights = upload_area_lights(device, scene);
+    const auto host = make_light_set(scene, {});
+    const auto uploaded = upload_light_set(device, host, {});
+    const auto &lights = uploaded.area;
     const auto reference = flatten(scene);
     check(lights.count == 3, "only nonblack emitting triangles enter the selection table");
     check(require(lights.triangles.download()) == std::vector<std::uint32_t>{1, 2, 4}, "light IDs match flattened instance/primitive order");
     const auto emission = require(lights.emission.download());
     const auto inverse = require(lights.inverse_area.download());
+    const auto identities = require(uploaded.references.download());
+    const auto mapping = require(uploaded.triangle_lights.download());
+    check(mapping == std::vector<std::uint32_t>{invalid_light_id,0u,1u,invalid_light_id,2u,invalid_light_id,invalid_light_id},
+        "canonical triangle IDs exclude black emitters and nonemitters");
+    for (unsigned id = 0; id < identities.size(); ++id) {
+        check(identities[id][0] == static_cast<unsigned>(LightKind::Area), "light kind is explicit");
+        check(mapping[host.area_triangles[identities[id][1]]] == id, "light ID round-trips through local area and triangle indices");
+    }
     check(emission.size() == reference.size() && inverse.size() == reference.size(), "per-triangle tables include nonemitters");
     for (unsigned i = 0; i < reference.size(); ++i) {
         const auto &triangle = reference[i];
@@ -119,23 +131,29 @@ void host_tables(Device &device) {
     }
     auto black = scene;
     for (auto &light : black.emitters) light.radiance = {};
-    const auto disabled = upload_area_lights(device, black);
+    const auto disabled = upload_light_set(device, make_light_set(black, {}), {}).area;
     check(disabled.count == 0 && disabled.triangles.empty() && disabled.emission.empty() && disabled.inverse_area.empty(), "all-black area source disabled");
-    for (const auto [area_count, environment] : std::array<std::pair<unsigned, bool>, 4>{{{0u, false}, {0u, true}, {3u, false}, {3u, true}}}) {
-        const auto sources = make_light_source_selection(area_count, environment);
-        check(sources.count == area_count + environment, "one environment source plus every emitting triangle");
-        near(sources.probability, sources.count ? 1. / sources.count : 0., "uniform source PMF", 1e-7);
+    for (bool sky : {false,true}) {
+        EnvironmentDistribution environment;
+        environment.enabled = sky;
+        for (const HostScene *input : std::array<const HostScene *,2>{&scene,&black}) {
+            const auto set = make_light_set(*input,environment);
+            check(set.lights.size() == (input == &scene ? 3u : 0u)+sky, "light set includes one enabled black environment");
+            check((set.environment_id != invalid_light_id) == sky, "environment identity is explicit");
+            if (sky) check(set.lights[set.environment_id].kind == LightKind::Environment, "environment ID resolves its type");
+        }
     }
-    rejects([] { (void)make_light_source_selection(1u << 24, true); }, "source count precision overflow accepted");
-    rejects([&] { auto bad = scene; bad.emitters[0].radiance.x = -1; (void)upload_area_lights(device, bad); }, "negative emission accepted");
-    rejects([&] { auto bad = scene; bad.emitters[0].radiance.x = std::numeric_limits<float>::infinity(); (void)upload_area_lights(device, bad); }, "infinite emission accepted");
-    rejects([&] { auto bad = scene; bad.instances[1].object_to_world(0, 0) = 0; bad.instances[1].object_to_world(2, 0) = 0; (void)upload_area_lights(device, bad); }, "zero-area emitter accepted");
+    rejects([&] { EnvironmentDistribution mismatch; mismatch.enabled = true; (void)upload_light_set(device,host,mismatch); },
+        "upload accepted an environment absent from the canonical light set");
+    rejects([&] { auto bad = scene; bad.emitters[0].radiance.x = -1; (void)make_light_set(bad, {}); }, "negative emission accepted");
+    rejects([&] { auto bad = scene; bad.emitters[0].radiance.x = std::numeric_limits<float>::infinity(); (void)make_light_set(bad, {}); }, "infinite emission accepted");
+    rejects([&] { auto bad = scene; bad.instances[1].object_to_world(0, 0) = 0; bad.instances[1].object_to_world(2, 0) = 0; (void)make_light_set(bad, {}); }, "zero-area emitter accepted");
 }
 
 void sampled_values(Device &device, bool native) {
     const auto source = fixture();
     const auto scene = native ? upload_scene(device, source) : shading_only(device, source);
-    const auto lights = upload_area_lights(device, source);
+    const auto lights = upload_light_set(device, make_light_set(source, {}), {}).area;
     const auto reference = flatten(source);
     const std::array indices{1u, 2u, 4u};
     constexpr unsigned per_triangle = 4096;
@@ -149,7 +167,7 @@ void sampled_values(Device &device, bool native) {
     draws.insert(draws.end(), {{0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 1, 0}, {3, .5f, .5f, 0}});
     auto input = require(device.create_buffer<float4>(draws));
     auto output = device.create_buffer<float4>(draws.size() * 6);
-    const auto sources = make_light_source_selection(lights.count, true);
+    const auto probability = 1.f / (lights.count + 1u);
     Kernel1D kernel = [&](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto draw = in.read(i);
@@ -160,8 +178,8 @@ void sampled_values(Device &device, bool native) {
         // Original endpoints give distance^2=4 and cos_light=1. The selected
         // density therefore includes the full source mixture factor 1/4.
         const auto conditional = gpu::area_to_solid_angle(light.pdf, Float{4.f}, Float{1.f});
-        const auto selected = gpu::selected_light_pdf(conditional, sources.probability);
-        const auto wrong_units = gpu::selected_light_pdf(light.pdf, sources.probability);
+        const auto selected = gpu::selected_light_pdf(conditional, probability);
+        const auto wrong_units = gpu::selected_light_pdf(light.pdf, probability);
         out.write(i * 6u + 3u, make_float4(conditional.value, selected.value,
             cast<float>(selected.measure), wrong_units.value));
         const auto empty = gpu::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
@@ -307,10 +325,10 @@ void source_selection(Device &device) {
         const auto i = dispatch_id().x;
         const auto word = in.read(i);
         for (unsigned c = 0; c < counts.size(); ++c) {
-            const auto sources = make_light_source_selection(counts[c], false);
-            out.write(i * unsigned(counts.size()) + c, gpu::select_light_source(sources, word));
+            const auto count = counts[c];
+            out.write(i * unsigned(counts.size()) + c, gpu::select_uniform_light(count, word));
         }
-        high.write(i, gpu::multiply_high(word, UInt{0xffffffffu}));
+        high.write(i, gpu::light_sampler_detail::multiply_high(word, UInt{0xffffffffu}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -343,11 +361,11 @@ void source_selection(Device &device) {
     // BSDF/roulette dimensions or change any later bounce's raw source draw.
     auto snapshots = device.create_buffer<std::uint32_t>(5);
     Kernel1D independence = [&](BufferWrite<std::uint32_t> out) {
-        gpu::PathSampler a{UInt{17u}, UInt{31u}, UInt{7u}}, b{UInt{17u}, UInt{31u}, UInt{7u}};
-        const auto first = a.bounce();
-        const auto other_first = b.bounce();
-        const auto selected = gpu::select_light_source(make_light_source_selection(3u, false), UInt{0u});
-        const auto next = a.bounce(), other_next = b.bounce();
+        gpu::Sampler a{gpu::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}}, b{gpu::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}};
+        const auto first = path_sampling::sample_bounce(a);
+        const auto other_first = path_sampling::sample_bounce(b);
+        const auto selected = gpu::select_uniform_light(3u, UInt{0u});
+        const auto next = path_sampling::sample_bounce(a), other_next = path_sampling::sample_bounce(b);
         out.write(0u, first.selection_raw); out.write(1u, other_first.selection_raw);
         out.write(2u, next.selection_raw); out.write(3u, other_next.selection_raw);
         out.write(4u, selected);
@@ -360,6 +378,136 @@ void source_selection(Device &device) {
     check(snapshot[0] == snapshot[1] && snapshot[2] == snapshot[3], "source rejection advanced the main path sampler");
     check(snapshot[4] == reference_select(3u, 0u), "forced source rejection did not execute correctly");
 }
+void weighted_sources(Device &device) {
+    for (bool sky : {false, true}) {
+        auto host = fixture();
+        EnvironmentDistribution environment{};
+        environment.enabled = sky; environment.integral = 1.;
+        auto light_set = make_light_set(host,environment);
+        if (sky) {
+            // A distribution must preserve explicit IDs even when the
+            // environment does not follow the area lights in the collection.
+            std::rotate(light_set.lights.begin(),light_set.lights.end()-1,light_set.lights.end());
+            light_set.environment_id = 0u;
+            for (auto &id : light_set.triangle_lights) if (id != invalid_light_id) ++id;
+        }
+        for (auto kind : {LightSamplerKind::Uniform, LightSamplerKind::Power, LightSamplerKind::Bvh}) {
+            const auto sources = prepare_light_sampler(device,light_set,kind);
+            if (kind == LightSamplerKind::Uniform)
+                check(std::holds_alternative<GpuUniformLightSampler>(sources.distribution), "uniform selection owns no distribution buffers");
+            if (kind == LightSamplerKind::Power) {
+                const auto &power = std::get<GpuPowerLightSampler>(sources.distribution);
+                check(power.pmf.size() == light_set.lights.size(), "power selection owns a PMF lookup indexed by canonical light ID");
+            }
+            constexpr unsigned count = 8192;
+            auto output = device.create_buffer<float4>(count);
+            auto probabilities = device.create_buffer<float>(sources.count);
+            Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<float> pmfs) {
+                const auto i = dispatch_id().x;
+                const Float3 point = float3{1,2,3};
+                const auto selected = gpu::sample_light_source(sources, point, sampling::pcg_hash(UInt{i}));
+                const auto queried = gpu::light_source_pmf(sources, selected.id, point);
+                out.write(i, make_float4(cast<float>(selected.id), selected.pmf, queried,
+                    gpu::light_source_pmf(sources, UInt{invalid_light_id}, point)));
+                if_(i < sources.count, [&] { pmfs.write(i, gpu::light_source_pmf(sources, i, point)); });
+            };
+            const auto pipeline = require(device.compile(kernel));
+            CommandEncoder commands;
+            require(commands.dispatch(pipeline(output, probabilities), count));
+            require(require(device.submit(std::move(commands))).wait());
+            const auto values = require(output.download());
+            const auto pmfs = require(probabilities.download());
+            std::vector<unsigned> frequency(sources.count);
+            double total = 0.;
+            for (auto p : pmfs) { check(p > 0.f, "source PMF positive"); total += p; }
+            near(total, 1., "source PMF normalization");
+            double total_power = 0.;
+            for (const auto &light : light_set.lights) total_power += light.power;
+            if (kind == LightSamplerKind::Power) for (unsigned id = 0; id < sources.count; ++id)
+                near(pmfs[id],light_set.lights[id].power/total_power,"power PMF follows canonical light power");
+            for (auto v : values) {
+                check(v[0] >= 0 && v[0] < sources.count, "source index in bounds");
+                ++frequency[static_cast<unsigned>(v[0])];
+                near(v[1], v[2], "sampled and queried source probability");
+                near(v[3],0.,"unknown light IDs have zero probability");
+            }
+            for (unsigned i = 0; i < sources.count; ++i)
+                check(std::abs(double(frequency[i])/count-pmfs[i]) < .025, "source sampling frequency matches PMF");
+        }
+    }
+    const auto none = prepare_light_sampler(device, make_light_set({}, {}), LightSamplerKind::Bvh);
+    check(none.count == 0, "empty light distribution");
+    // Uniform preparation must not inspect power or build a weighted tree.
+    auto no_weights = make_light_set(fixture(),{});
+    no_weights.lights.front().power = std::numeric_limits<double>::quiet_NaN();
+    check(prepare_light_sampler(device,no_weights,LightSamplerKind::Uniform).count == 3u,
+        "uniform preparation is independent of power preprocessing");
+    rejects([&] { (void)prepare_light_sampler(device,no_weights,LightSamplerKind::Power); },
+        "power preparation accepted invalid weights");
+}
+
+void reordered_light_dispatch(Device &device) {
+    auto host = fixture();
+    for (auto &emitter : host.emitters) emitter.double_sided = true;
+    Environment sky;
+    sky.image = {1u,1u,{{7.f,11.f,13.f}}};
+    const auto environment = make_environment_distribution(sky);
+    auto set = make_light_set(host,environment);
+    std::rotate(set.lights.begin(),set.lights.end()-1,set.lights.end());
+    set.environment_id = 0u;
+    for (auto &id : set.triangle_lights) if (id != invalid_light_id) ++id;
+    const auto lights = upload_light_set(device,set,environment);
+    const auto sampler = prepare_light_sampler(device,set,LightSamplerKind::Uniform);
+    const auto scene = shading_only(device,host);
+    check(lights.count == 4u && lights.environment_id == 0u, "dispatch fixture puts environment before three area lights");
+    auto output = device.create_buffer<float4>(lights.count*3u);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        const auto id = dispatch_id().x;
+        const Float3 point = float3{1,2,10}, normal = float3{0,0,1};
+        const gpu::Surface reference{point,normal,normal,normal,Float2{float2{}},Float{0.f},Float{0.f}};
+        UInt invalid = 0u;
+        // Four equal-width integer buckets select each explicit light ID.
+        const auto raw = id*0x40000000u+0x20000000u;
+        const auto light = gpu::sample_light(lights,sampler,scene,reference,raw,
+            Float{.2f},Float{.25f},Float{.5f},invalid);
+        out.write(id*3u,gpu::pack(light.radiance,light.pdf.value));
+        out.write(id*3u+1u,gpu::pack(light.wi,cast<float>(light.valid)));
+        out.write(id*3u+2u,make_float4(cast<float>(invalid),
+            gpu::environment_light_pdf(lights,sampler,point,light.wi).value,
+            cast<float>(light.pdf.measure),Float{0.f}));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),lights.count,1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    const auto triangles = flatten(host);
+    const double environment_density = 1./(16.*std::acos(-1.));
+    for (unsigned id = 0; id < lights.count; ++id) {
+        const auto radiance = actual[id*3u], direction = actual[id*3u+1u], metadata = actual[id*3u+2u];
+        D expected_direction;
+        Vec3 expected_radiance;
+        double expected_pdf;
+        if (set.lights[id].kind == LightKind::Environment) {
+            expected_direction = {0,0,1}; expected_radiance = {7,11,13}; expected_pdf = environment_density;
+        } else {
+            const auto &triangle = triangles[set.area_triangles[set.lights[id].index]];
+            const auto position = triangle.a*.5+triangle.b*.25+triangle.c*.25;
+            const auto delta = position-D{1,2,10};
+            expected_direction = norm(delta); expected_radiance = triangle.radiance;
+            expected_pdf = dot(delta,delta)/(4.*triangle.area*std::abs(dot(triangle.normal,expected_direction)));
+        }
+        near(radiance[0],expected_radiance.x,"explicit light reference dispatches radiance R");
+        near(radiance[1],expected_radiance.y,"explicit light reference dispatches radiance G");
+        near(radiance[2],expected_radiance.z,"explicit light reference dispatches radiance B");
+        near(radiance[3],expected_pdf,"reordered light direction PDF includes its selection PMF");
+        for (unsigned axis = 0; axis < 3; ++axis)
+            near(direction[axis],expected_direction[axis],"reordered light direction");
+        check(direction[3] == 1.f && metadata[0] == 0.f,"reordered light produces a valid finite sample");
+        near(metadata[1],environment_density,"environment MIS uses its explicit light ID");
+        check(metadata[2] == static_cast<float>(gpu::PdfMeasure::SolidAngle),"light facade returns solid-angle density");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -371,6 +519,8 @@ int main(int argc, char **argv) {
         host_tables(device);
         sampled_values(device, native);
         source_selection(device);
+        weighted_sources(device);
+        reordered_light_dispatch(device);
         if (native) shadow_segments(device);
         std::cout << checks << " area-light sampling and visibility checks passed\n";
         return 0;

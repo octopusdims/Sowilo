@@ -1,7 +1,7 @@
 #pragma once
 
 #include "light/environment_distribution.hpp"
-#include "sampler/pdf.hpp"
+#include "sampling/pdf.hpp"
 
 namespace sowilo::gpu {
 namespace environment_detail {

@@ -1,39 +1,11 @@
 #pragma once
-#include "light/area_distribution.hpp"
+#include "light/area.hpp"
 #include "geometry/ray_offset.hpp"
 #include "scene/gpu_scene.hpp"
-#include "sampler/pdf.hpp"
+#include "sampling/pdf.hpp"
 #include "geometry/interaction.hpp"
-#include "sampler/pcg.hpp"
 
 namespace sowilo::gpu {
-// Exact high half of a uint32 product using only portable uint32 operations.
-inline UInt multiply_high(U a, U b) {
-    const auto a0 = a & 0xffffu, a1 = a >> 16u;
-    const auto b0 = b & 0xffffu, b1 = b >> 16u;
-    const auto low = a0 * b0;
-    const auto first = a1 * b0 + (low >> 16u);
-    const auto second = a0 * b1 + (first & 0xffffu);
-    return a1 * b1 + (first >> 16u) + (second >> 16u);
-}
-
-// Lemire's multiply-high/rejection mapping. Uniform uint32 draws give a uniform
-// index without float bucket rounding. PCG retries use a dedicated local state
-// seeded from the reserved draw, preserving the main path's eight dimensions.
-// The substream is deterministic pseudorandomness, not independent new entropy.
-inline UInt select_light_source(const LightSourceSelection &sources, U first_raw) {
-    if (!sources.count) return UInt{~std::uint32_t{0}};
-    const auto threshold = (0u - sources.count) % sources.count;
-    UInt word = first_raw;
-    UInt local_state = first_raw ^ 0x85ebca6bu;
-    UInt result = multiply_high(word, UInt{sources.count});
-    while_([&] { return word * sources.count < threshold; }, [&] {
-        word = sampling::pcg_step(local_state);
-        result = multiply_high(word, UInt{sources.count});
-    });
-    return result;
-}
-
 struct AreaSample {
     Float3 position, normal, radiance;
     Pdf pdf;
@@ -74,16 +46,6 @@ inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, 
             [&] { radiance = xyz(value); });
     });
     return radiance;
-}
-
-// Both MIS competitors include the probability of selecting their source.
-// Area densities must first pass through area_to_solid_angle.
-inline Pdf selected_light_pdf(const Pdf &conditional, float source_probability) {
-    Float density = 0.f;
-    if_(has_measure(conditional, PdfMeasure::SolidAngle), [&] {
-        density = conditional.value * source_probability;
-    });
-    return solid_angle_pdf(density);
 }
 
 // The unnormalized direction parameterizes the offset-to-offset segment.
