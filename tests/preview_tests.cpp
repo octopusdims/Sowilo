@@ -4,21 +4,20 @@
 #include <cstdlib>
 #include <iostream>
 #include <thread>
-#if defined(SOWILO_TEST_PREVIEW_METAL)
-#include <runes/metal.hpp>
-#elif defined(SOWILO_TEST_PREVIEW_VULKAN)
-#include <runes/vulkan.hpp>
-#endif
+#include "app/device.hpp"
 
 int main() {
     using namespace sowilo;
     try {
 #if defined(SOWILO_TEST_PREVIEW_METAL) || defined(SOWILO_TEST_PREVIEW_VULKAN)
 #ifdef SOWILO_TEST_PREVIEW_METAL
-        const auto device = check_gpu(runes::metal::create_device());
+        constexpr auto backend = "metal";
 #else
-        const auto device = check_gpu(runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
+        constexpr auto backend = "vulkan";
 #endif
+        runes::Context context;
+        register_native_backends(context);
+        const auto device = check_gpu(create_backend_device(context, backend));
         if (!Preview::available()) throw std::runtime_error("preview-enabled target reported unavailable");
         constexpr unsigned width = 48, height = 32;
         std::vector<Vec3> sums;

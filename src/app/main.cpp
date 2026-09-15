@@ -1,3 +1,4 @@
+#include "app/device.hpp"
 #include "app/options.hpp"
 #include "app/preview.hpp"
 #include "app/progress.hpp"
@@ -13,12 +14,6 @@
 #include <iostream>
 #include <memory>
 #include <vector>
-#ifdef SOWILO_HAS_VULKAN
-#include <runes/vulkan.hpp>
-#endif
-#ifdef SOWILO_HAS_METAL
-#include <runes/metal.hpp>
-#endif
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -32,27 +27,7 @@ std::string utf8(const std::filesystem::path &path) {
     const auto bytes = path.generic_u8string();
     return {bytes.begin(), bytes.end()};
 }
-std::string select_backend(std::string_view requested) {
-    if (requested != "auto") return std::string(requested);
-    // Runes currently provides Metal on macOS and Vulkan on Windows/Linux.
-#ifdef SOWILO_HAS_METAL
-    return "metal";
-#elif defined(SOWILO_HAS_VULKAN)
-    return "vulkan";
-#else
-    throw std::runtime_error("no rendering backend was built; enable Metal or Vulkan");
-#endif
-}
-std::expected<runes::Device, runes::Error> create_device(std::string_view backend) {
-#ifdef SOWILO_HAS_VULKAN
-    if (backend == "vulkan") return runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr});
-#endif
-#ifdef SOWILO_HAS_METAL
-    if (backend == "metal") return runes::metal::create_device();
-#endif
-    return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable, .message = "requested backend was not built: " + std::string(backend)});
-}
-int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock::time_point start, double validation_ms) {
+int render(const runes::Context &context, const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock::time_point start, double validation_ms) {
     using namespace sowilo;
     std::signal(SIGINT, cancel); std::signal(SIGTERM, cancel);
 #ifdef SIGBREAK
@@ -120,8 +95,8 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         std::optional<runes::Device> device;
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {
-            device = check_gpu(create_device(o.backend));
-            if (!device->capabilities().ray_tracing) throw std::runtime_error("backend/device lacks hardware ray tracing");
+            device = check_gpu(create_backend_device(context, o.backend));
+            require_render_capabilities(device->capabilities(), o.preview);
             if (o.preview) preview = std::make_unique<Preview>(*device, o.width, o.height);
         });
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
@@ -252,8 +227,10 @@ int main(int argc, char **argv) {
         if (cli.command == Command::Render) output = plan_outputs(cli.render, std::filesystem::path(SOWILO_PROJECT_ROOT) / "render.log");
     } catch (const std::exception &e) { std::cerr << "Sowilo: " << e.what() << "\nUse --help for usage.\n"; return 2; }
     try {
+        runes::Context context;
+        register_native_backends(context);
         if (cli.command == Command::Render || cli.command == Command::DeviceInfo)
-            cli.render.backend = select_backend(cli.render.backend);
+            cli.render.backend = select_backend(context, cli.render.backend);
         switch (cli.command) {
             case Command::Help: std::cout << render_usage(); return 0;
             case Command::HelpAll: std::cout << render_usage(true); return 0;
@@ -269,11 +246,11 @@ int main(int argc, char **argv) {
                 return 0;
             }
             case Command::DeviceInfo: {
-                const auto device = check_gpu(create_device(cli.render.backend));
+                const auto device = check_gpu(create_backend_device(context, cli.render.backend));
                 std::cout << "Backend: " << cli.render.backend << "\nDevice: " << device.name() << "\nHardware ray tracing: "
                     << (device.capabilities().ray_tracing ? "available" : "unavailable") << '\n'; return 0;
             }
-            case Command::Render: return render(cli.render, *output, start, elapsed(start));
+            case Command::Render: return render(context, cli.render, *output, start, elapsed(start));
         }
     } catch (const std::exception &e) { std::cerr << "Sowilo: " << e.what() << '\n'; return 1; }
     return 1;
