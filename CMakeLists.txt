@@ -103,6 +103,8 @@ endif()
 if(SOWILO_BUILD_TESTS)
     enable_testing()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME sowilo.baseline.contract COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_baseline_tests.py)
     add_executable(sowilo_options_tests tests/options_tests.cpp)
     target_link_libraries(sowilo_options_tests PRIVATE sowilo_options)
     add_test(NAME sowilo.options COMMAND sowilo_options_tests)

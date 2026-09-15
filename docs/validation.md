@@ -94,6 +94,30 @@ this document does not transfer historical pass counts onto rewritten commits.
 
 ## Covered contracts
 
+### Architecture migration baseline
+
+Capture the fixed Cornell Box and Shaderball cases before changing the runtime
+boundary, then compare a rebuilt candidate on the same backend:
+
+```bash
+python3 -B tools/render_baseline.py build-release/sowilo --backend metal \
+  --preview --output out/architecture-baseline
+python3 -B tools/render_baseline.py build-release/sowilo --backend metal \
+  --preview --output out/architecture-candidate \
+  --compare out/architecture-baseline/manifest.json
+```
+
+Use `--backend vulkan` on Windows/Linux and the validation environment above.
+Omit `--preview` in both commands when testing a headless configuration. Each
+capture requires a new directory and retains logs and a failure manifest if a
+render fails. The manifest records source and executable provenance, compiler
+and CMake configuration, scene-directory hashes, exact commands, render metadata
+and timings. PFM and PNG beauty/AOV hashes must agree across progress and optional
+preview variants. Candidate comparisons require the same settings, case set,
+scene inputs and image bytes; timing and version changes are recorded separately.
+This is a compatibility check, not a statistical performance benchmark or an
+independent-renderer reference.
+
 ### Rendering and application contracts
 
 - Scene syntax, duplicate keys, IDs, references, unsupported features, units,
