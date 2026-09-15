@@ -7,8 +7,8 @@ The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole cameras, matte and dielectric-coated plastic,
 filtered checker textures, triangle emitters and rotated HDR environments.
-Native window preview uses Cocoa on macOS with Metal, and GLFW on Windows/Linux
-with Vulkan. Both backends also support headless rendering.
+Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
+Both backends also support headless rendering.
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).
@@ -59,7 +59,7 @@ sowilo scenes/cornell_box/scene.json --backend vulkan --size 640 640 --spp 256 -
 sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --path out/shaderball --film png
 ```
 
-On macOS, Metal is selected automatically; `--preview` opens a Cocoa window:
+On macOS, Metal is selected automatically; `--preview` opens a native window:
 
 ```sh
 ./build-metal/sowilo scenes/cornell_box/scene.json --size 640 640 --spp 256 --depth 8 --path out/cornell-metal --film exr

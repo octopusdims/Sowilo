@@ -3,10 +3,8 @@
 #include <limits>
 #include <stdexcept>
 #include <utility>
-#ifdef SOWILO_PREVIEW_GLFW
-#include "runes/examples/platform/glfw_window.hpp"
-#elif defined(SOWILO_PREVIEW_COCOA)
-#include "app/cocoa_window.hpp"
+#ifdef SOWILO_PREVIEW_WINDOW
+#include <runes/window.hpp>
 #endif
 
 namespace sowilo {
@@ -18,47 +16,18 @@ void valid_size(std::uint32_t width, std::uint32_t height) {
 }
 } // namespace
 
-#if defined(SOWILO_PREVIEW_GLFW) || defined(SOWILO_PREVIEW_COCOA)
-namespace {
-#ifdef SOWILO_PREVIEW_COCOA
-using PreviewWindow = CocoaWindow;
-#else
-class PreviewWindow {
-    runes::examples::GlfwWindow window_;
-public:
-    PreviewWindow(std::uint32_t width, std::uint32_t height)
-        : window_{static_cast<int>(width), static_cast<int>(height), "Sowilo"} {
-        glfwSetKeyCallback(window_.get(), [](GLFWwindow *window, int key, int, int action, int) {
-            if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) glfwSetWindowShouldClose(window, GLFW_TRUE);
-        });
-    }
-    runes::NativeSurface surface() const { return window_.surface(); }
-    bool open() const { return !glfwWindowShouldClose(window_.get()); }
-    bool poll() { glfwPollEvents(); return open(); }
-    std::pair<std::uint32_t, std::uint32_t> framebuffer_size() const {
-        int width{}, height{};
-        glfwGetFramebufferSize(window_.get(), &width, &height);
-        if (width <= 0 || height <= 0) return {0, 0};
-        return {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
-    }
-    void close() { glfwSetWindowShouldClose(window_.get(), GLFW_TRUE); }
-    void resize(std::uint32_t width, std::uint32_t height) {
-        glfwSetWindowSize(window_.get(), static_cast<int>(width), static_cast<int>(height));
-    }
-};
-#endif
-} // namespace
+#ifdef SOWILO_PREVIEW_WINDOW
 struct Preview::Impl {
     // Declaration order keeps the native window alive until every Runes
     // presentation resource has been destroyed.
-    PreviewWindow window;
+    runes::Window window;
     runes::Stream stream;
     runes::Swapchain swapchain;
     runes::Texture2D<runes::float4> image;
     std::uint32_t width, height;
 
     Impl(const runes::Device &device, std::uint32_t w, std::uint32_t h)
-        : window{w, h},
+        : window{{.title = "Sowilo", .size = {w, h}}},
           stream{check_gpu(device.create_stream())},
           swapchain{check_gpu(device.create_swapchain(window.surface(), {.width = w, .height = h}))},
           image{device.create_texture2d<runes::float4>(w, h)}, width{w}, height{h} {}
@@ -72,8 +41,13 @@ Preview::Preview(const runes::Device &device, std::uint32_t width, std::uint32_t
     impl_ = std::make_unique<Impl>(device, width, height);
 }
 Preview::~Preview() = default;
-bool Preview::open() const { return impl_ && impl_->window.open(); }
-bool Preview::poll() { return impl_ && impl_->window.poll(); }
+bool Preview::open() const { return impl_ && !impl_->window.should_close(); }
+bool Preview::poll() {
+    if (!impl_) return false;
+    runes::Window::poll_events();
+    if (impl_->window.key_pressed(runes::WindowKey::escape)) impl_->window.request_close();
+    return open();
+}
 bool Preview::present(const Film &film, float exposure_ev) {
     if (!open()) return false;
     if (film.width() != impl_->width || film.height() != impl_->height)
@@ -96,10 +70,10 @@ bool Preview::present(const Film &film, float exposure_ev) {
     check_gpu(check_gpu(impl_->stream.submit(std::move(commands))).wait());
     return true;
 }
-void Preview::close() { if (impl_) impl_->window.close(); }
+void Preview::close() { if (impl_) impl_->window.request_close(); }
 void Preview::resize(std::uint32_t width, std::uint32_t height) {
     valid_size(width, height);
-    if (open()) impl_->window.resize(width, height);
+    if (open()) impl_->window.resize({width, height});
 }
 #else
 struct Preview::Impl {};

@@ -3,7 +3,7 @@
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte and coated
 Plastic, filtered checkers, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
-Progressive window preview uses Cocoa/Metal on macOS and GLFW/Vulkan on
+Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
 
 ## Repeating checks
@@ -81,9 +81,9 @@ each revision and device. Treat Metal validation diagnostics and skipped require
 native tests as failures to verify, not as passing coverage. The shared AOV and
 mega-path suites exercise native intersections, ray origins and transport.
 The preview suite presents three actual frames, resizes the display twice and
-closes it. Cocoa checks additionally exercise backing-pixel sizes, minimizing
-and restoring, Escape, native close and Quit. CLI preview runs must match the
-headless image bytes. Native window checks require a logged-in desktop session;
+closes it. Runes window checks additionally exercise backing-pixel sizes, minimizing
+and restoring, Escape, native close, Quit and shared multi-window lifetime.
+CLI preview runs must match the headless image bytes. Native window checks require a logged-in desktop session;
 use a separate preview-disabled build for headless environments.
 
 Also build without Vulkan, Metal and preview, and run the CPU CLI/options and
@@ -140,7 +140,7 @@ diagnostic does not retroactively turn an earlier failure into a pass.
 ## Remaining limits
 
 Metal uses the shared renderer and Runes math, acceleration resources and ray
-queries and native Cocoa presentation. Linux Vulkan execution is unverified.
+queries and Runes window presentation. Linux Vulkan execution is unverified.
 Interpreter ray tracing reports unsupported. Backend verification requires
 recorded native runs; enabling a build option is not
 evidence of a passing backend.
