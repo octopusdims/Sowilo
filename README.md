@@ -51,6 +51,9 @@ and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3
 
 ## Render
 
+Use `sowilo --help` for common options and `sowilo --help-all` for the full
+option list, diagnostics and output naming rules.
+
 ```sh
 sowilo scenes/cornell.json --backend vulkan --size 640 640 --spp 256 --depth 8 --path out/cornell --film exr --time
 sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --path out/shaderball --film png

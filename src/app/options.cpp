@@ -2,6 +2,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -9,28 +10,33 @@
 
 namespace sowilo {
 namespace {
-struct Option { std::string_view name, values, description; unsigned arity; };
+struct Option {
+    std::string_view name, values, description;
+    unsigned arity;
+    bool advanced{};
+};
 constexpr std::array options{
-    Option{"--help", "", "Show this help", 0},
-    Option{"--version", "", "Show build versions", 0},
-    Option{"--validate", "", "Validate the scene without rendering", 0},
-    Option{"--device-info", "", "Query the selected backend without rendering", 0},
-    Option{"--backend", "vulkan|metal", "Backend (default: vulkan)", 1},
-    Option{"--size", "W H", "Dimensions (default: 256 256)", 2},
-    Option{"--spp", "N", "Samples per pixel (default: 64)", 1},
-    Option{"--depth", "N", "BSDF scattering limit (default: 4; range: 0..1024)", 1},
-    Option{"--seed", "N", "Unsigned sampler seed (default: 0)", 1},
-    Option{"--sampler", "independent|sobol", "Sampler (default: independent)", 1},
-    Option{"--light-sampler", "power|uniform|bvh", "Light selection (default: power)", 1},
-    Option{"--batch-spp", "N", "Samples per batch (default: 8)", 1},
-    Option{"--film", "ppm|pfm|exr|png", "Output format (default: ppm)", 1},
-    Option{"--aov", "shadow,ng,ns,ns-raw", "Diagnostic outputs (default: none; repeats merge)", 1},
-    Option{"--out", "NAME", "Output base name without directories", 1},
-    Option{"--path", "DIR", "Output directory; otherwise out/NAME", 1},
-    Option{"--log", "FILE", "Run log (default: PROJECT/render.log)", 1},
-    Option{"--time", "", "Print detailed stage timings", 0},
-    Option{"--exposure", "EV", "Beauty display exposure (default: 0)", 1},
-    Option{"--preview", "", "Show a Vulkan preview window", 0}
+    Option{"--backend", "NAME", "vulkan (default) or metal", 1},
+    Option{"--size", "W H", "Image size (256 256)", 2},
+    Option{"--spp", "N", "Samples per pixel (64)", 1},
+    Option{"--depth", "N", "Max BSDF bounces (4; 0..1024)", 1},
+    Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
+    Option{"--path", "DIR", "Output directory (out/NAME)", 1},
+    Option{"--preview", "", "Preview window (Vulkan only)", 0},
+    Option{"--time", "", "Show detailed timings", 0},
+    Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
+    Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
+    Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
+    Option{"--batch-spp", "N", "Samples per batch (8)", 1, true},
+    Option{"--exposure", "EV", "Beauty exposure in stops (0)", 1, true},
+    Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
+    Option{"--out", "NAME", "Output base name (no directories)", 1, true},
+    Option{"--log", "FILE", "Log file (PROJECT/render.log)", 1, true},
+    Option{"--validate", "", "Validate scene without rendering", 0, true},
+    Option{"--device-info", "", "Query selected backend without rendering", 0, true},
+    Option{"--version", "", "Show build versions", 0, true},
+    Option{"--help", "", "Show common options", 0},
+    Option{"--help-all", "", "Show all options and output details", 0}
 };
 template<typename T = std::uint32_t> T integer(std::string_view text, std::string_view option, bool zero = false) {
     T value{};
@@ -100,7 +106,10 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             const Option *spec = nullptr;
             for (const auto &entry : options) if (entry.name == arg) { spec = &entry; break; }
             if (!spec) throw std::invalid_argument("unknown option: " + std::string(arg));
-            if (arg == "--help") { cli.command = Command::Help; return cli; }
+            if (arg == "--help" || arg == "--help-all") {
+                cli.command = arg == "--help-all" ? Command::HelpAll : Command::Help;
+                return cli;
+            }
             for (unsigned n = 1; n <= spec->arity; ++n)
                 if (i + n >= args.size() || args[i + n].starts_with("--"))
                     throw std::invalid_argument("missing value for " + std::string(arg));
@@ -214,15 +223,36 @@ OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &def
     }
     return plan;
 }
-std::string render_usage() {
+std::string render_usage(bool all) {
     std::ostringstream out;
-    out << "Sowilo - a path tracer built with Runes\nUsage: sowilo [options] scene.json [options]\n\n";
-    for (const auto &o : options) out << "  " << o.name << ' ' << o.values << "\n      " << o.description << '\n';
-    out << "  --  End option parsing\n\nWithout --path: out/NAME/NAME.FORMAT. With --path: DIR/NAME.FORMAT.\n"
-        "NAME defaults to the directory's last component with --path, otherwise the scene stem.\n"
-        "Writes one beauty image and NAME.json. Example: sowilo scene.json --path out/test --film exr\n"
-        "Progress and ETA are enabled by default; SOWILO_NO_PROGRESS=1 disables progress.\n"
-        "Close preview, Escape or Ctrl+C saves completed batches. Native preview requires Vulkan.\n";
+    out << "Sowilo - path tracer built with Runes\n"
+           "Usage: sowilo [options] scene.json\n\n"
+           "  sowilo scenes/cornell.json --spp 256 --film exr\n\n"
+           "Options (defaults in parentheses):\n";
+    const auto print = [&](const Option &o) {
+        auto label = std::string(o.name);
+        if (!o.values.empty()) label += " " + std::string(o.values);
+        out << "  " << std::left << std::setw(23) << label << o.description << '\n';
+    };
+    for (const auto &o : options) if (!o.advanced) print(o);
+    if (all) {
+        out << "\nSampling, output and diagnostics:\n";
+        for (const auto &o : options) if (o.advanced) print(o);
+        out << "  " << std::left << std::setw(23) << "--" << "End option parsing\n"
+               "\nOutput:\n"
+               "  Writes NAME.FORMAT and NAME.json inside --path DIR (default: out/NAME).\n"
+               "  NAME defaults to DIR's last component, or the scene stem without --path.\n"
+               "  For '.' or a root directory, NAME falls back to the scene stem.\n"
+               "  --out NAME overrides the name; extensions are always appended.\n"
+               "  Example: --path results --out test --film exr writes results/test.exr\n"
+               "  and results/test.json.\n"
+               "\nOptions can precede or follow the scene; repeated scalars use the last value.\n"
+               "Progress and ETA are on; SOWILO_NO_PROGRESS=1 hides them.\n"
+               "Close preview or press Escape to save completed batches.\n";
+    } else {
+        out << "\nWrites an image + JSON record to out/NAME/ by default.\n";
+    }
+    out << "Ctrl+C saves completed batches.\n";
     return out.str();
 }
 } // namespace sowilo

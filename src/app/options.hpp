@@ -10,7 +10,7 @@
 
 namespace sowilo {
 enum class FilmFormat { Ppm, Pfm, Exr, Png };
-enum class Command { Render, Help, Version, Validate, DeviceInfo };
+enum class Command { Render, Help, HelpAll, Version, Validate, DeviceInfo };
 struct RenderOptions {
     std::filesystem::path scene;
     std::optional<std::filesystem::path> output_name, output_directory, log;
@@ -31,5 +31,5 @@ struct OutputPlan { std::filesystem::path beauty, record, log; std::vector<AovOu
 [[nodiscard]] CliOptions parse_cli(std::span<const std::string_view>);
 [[nodiscard]] RenderOptions parse_render_options(std::span<const std::string_view>);
 [[nodiscard]] OutputPlan plan_outputs(const RenderOptions &, const std::filesystem::path &default_log);
-[[nodiscard]] std::string render_usage();
+[[nodiscard]] std::string render_usage(bool all = false);
 } // namespace sowilo

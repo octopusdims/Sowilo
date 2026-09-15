@@ -243,6 +243,7 @@ int main(int argc, char **argv) {
     try {
         switch (cli.command) {
             case Command::Help: std::cout << render_usage(); return 0;
+            case Command::HelpAll: std::cout << render_usage(true); return 0;
             case Command::Version:
                 std::cout << "Sowilo " << SOWILO_VERSION << " (" << SOWILO_REVISION << (SOWILO_REVISION_DIRTY ? ", dirty" : "")
                     << ") / Runes " << SOWILO_RUNES_REVISION << '\n'; return 0;
