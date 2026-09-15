@@ -59,7 +59,9 @@ and FLOAT channels, preserving finite HDR and negative values. PFM also stores
 linear floats, with bottom-to-top scanlines and explicit endian sign. PPM, PNG and preview
 share exposure in stops, a nonnegative display clamp, Reinhard tone mapping and
 the sRGB transfer function. Invalid sums are errors, including NaN and infinity.
-
+AOVs accumulate alongside primary samples without advancing the sampler. Their
+encoded values bypass exposure and display transfer. The separate pixel-center
+geometry AOV API remains a testing tool.
 
 Dependencies are nlohmann/json 3.12.0, TinyEXR at
 `1b106618644dbf8a0935c2348ba51a2d863dd7c2`, and stb at

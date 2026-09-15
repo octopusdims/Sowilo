@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace sowilo {
 enum class FilmFormat { Ppm, Pfm, Exr, Png };
@@ -18,12 +19,14 @@ struct RenderOptions {
     std::uint64_t seed{};
     SamplerKind sampler{SamplerKind::Independent};
     LightSamplerKind light_sampler{LightSamplerKind::Power};
+    std::uint32_t aovs{};
     FilmFormat film{FilmFormat::Ppm};
     float exposure{};
     bool preview{}, show_timing{};
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
-struct OutputPlan { std::filesystem::path beauty, record, log; };
+struct AovOutput { Aov kind; std::filesystem::path path; };
+struct OutputPlan { std::filesystem::path beauty, record, log; std::vector<AovOutput> aovs; };
 [[nodiscard]] std::string_view film_name(FilmFormat);
 [[nodiscard]] CliOptions parse_cli(std::span<const std::string_view>);
 [[nodiscard]] RenderOptions parse_render_options(std::span<const std::string_view>);

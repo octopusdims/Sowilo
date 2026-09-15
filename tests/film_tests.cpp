@@ -79,6 +79,22 @@ int main() {
             check(pixel[0] == value.x && pixel[1] == value.y && pixel[2] == value.z, "PFM linear averages and row order");
         }
         ppm_file.close(); pfm_file.close();
+        const Film diagnostic{1,1,{{.5f,0,1}},1};
+        write_png(png, diagnostic, 100.f, true);
+        rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
+        check(rgb && rgb[0] == 128 && rgb[1] == 0 && rgb[2] == 255, "diagnostic PNG bypasses exposure and transfer");
+        stbi_image_free(rgb);
+        write_ppm(ppm, diagnostic, -100.f, true);
+        std::ifstream raw_ppm(ppm,std::ios::binary);
+        for (int i = 0; i < 3; ++i) std::getline(raw_ppm,line);
+        check(raw_ppm.get() == 128 && raw_ppm.get() == 0 && raw_ppm.get() == 255, "diagnostic PPM encoding");
+        raw_ppm.close();
+        const auto unicode = temp.path / std::filesystem::path(u8"中文输出");
+        std::filesystem::create_directories(unicode);
+        write_png(unicode/"test.png",film); write_exr(unicode/"test.exr",film);
+        write_ppm(unicode/"test.ppm",film); write_pfm(unicode/"test.pfm",film);
+        check(std::filesystem::file_size(unicode/"test.png") > 0 && std::filesystem::file_size(unicode/"test.exr") > 0,
+            "native Unicode image paths");
         rejects([&] { write_png(temp.path / "missing" / "test.png", film); });
         rejects([&] { write_exr(temp.path / "missing" / "test.exr", film); });
         std::cout << "film tests passed\n";

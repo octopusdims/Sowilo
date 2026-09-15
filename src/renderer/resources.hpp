@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/preparation.hpp"
 #include "core/render_settings.hpp"
 #include "light/light_set.hpp"
 #include "light/light_sampler.hpp"
@@ -16,9 +17,10 @@ struct RenderResources {
     GpuLightSet lights;
     GpuLightSampler light_sampler;
     PreparedSampler sampler;
+    runes::Buffer<std::uint32_t> boundaries;
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,
-    const HostScene &, const RenderSettings &);
+    const HostScene &, const RenderSettings &, const PreparationObserver & = {});
 
 } // namespace sowilo

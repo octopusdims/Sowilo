@@ -29,8 +29,8 @@ private:
 [[nodiscard]] Vec3 display_rgb(Vec3 linear, float exposure_ev = 0.f);
 [[nodiscard]] std::vector<std::uint8_t> display_pixels(const Film &, float exposure_ev = 0.f);
 void write_exr(const std::filesystem::path &, const Film &);
-void write_png(const std::filesystem::path &, const Film &, float exposure_ev = 0.f);
-void write_ppm(const std::filesystem::path &, const Film &, float exposure_ev = 0.f);
+void write_png(const std::filesystem::path &, const Film &, float exposure_ev = 0.f, bool diagnostic = false);
+void write_ppm(const std::filesystem::path &, const Film &, float exposure_ev = 0.f, bool diagnostic = false);
 void write_pfm(const std::filesystem::path &, const Film &);
 
 } // namespace sowilo

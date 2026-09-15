@@ -77,6 +77,22 @@ Output/log paths that would overwrite the scene or each other are rejected.
 Generated outputs under `out/` are not tracked in Git.
 PPM, PNG and preview use the same exposure, Reinhard mapping and sRGB encoding;
 PFM and EXR preserve linear FP32 averages.
+`--aov shadow,ng,ns,ns-raw` adds only the requested diagnostic images, using
+`NAME_AOV.FORMAT` beside beauty. Repeated `--aov` options merge. Normal images
+encode world-space unit normals as `(n+1)/2`: `ng` is geometric, `ns` is the
+corrected shading normal and `ns-raw` retains the authored orientation before
+correction. Background is black; edges average the actual camera samples.
+AOVs bypass exposure, tone mapping and sRGB conversion in every output format.
+All outputs use the same completed sample count, including cancelled renders.
+
+Shadow diagnostics use dark gray for an unobstructed light connection, green
+for another instance blocking it, yellow for a near-origin self-hit, cyan for
+a front-facing hit on the same instance, blue for a back-facing self-hit and
+magenta for such a hit near an open mesh boundary. Red marks a shading/geometric
+normal hemisphere mismatch. These diagnose opaque primary-vertex light
+connections; pixels without a sampled connection remain black. The diagnostic
+performs an additional closest-hit query without changing beauty's random draws.
+
 Use `--seed N`, `--batch-spp N` and `--exposure EV` to control the run. Samples
 use all 64 seed bits. `--sampler independent|sobol` selects independent PCG
 or scrambled 32-dimensional Sobol sampling with hashed fallback dimensions.
@@ -97,6 +113,10 @@ create a render log. `--time` prints detailed stage timings on success or failur
 timings are always recorded in the log and render JSON. Preparation details are
 nested timings, not additional stages to add to the total. JSON timing excludes
 its own serialization/write; the log and terminal include that final stage.
+Preparation reports scene upload/build, integrator uploads, kernel recording
+and compilation separately, retaining elapsed phases on failure. `--time` also
+prints batch CPU/GPU totals and first-batch latency; unavailable GPU timing is
+explicitly labelled.
 
 Progress and ETA are on by default, with no `--time` requirement. ETA uses the
 cumulative completed-sample rate from the start of sampling (including preview,

@@ -1,4 +1,6 @@
 #include "integrator/mega_path.hpp"
+#include "integrator/shadow_diagnostic.hpp"
+#include "geometry/boundary.hpp"
 #include "geometry/ray_offset.hpp"
 #include "core/runes.hpp"
 #include "camera/perspective.hpp"
@@ -291,6 +293,89 @@ void light_strategy_means(runes::Device &device) {
     (void)sky.render_batch(1);
     near(average(sky.film()),{1,2,.5f},0,"depth zero visible environment");
 }
+void sampled_aovs(runes::Device &device) {
+    auto host = environment_plane();
+    host.meshes[0] = make_quad_mesh({-.3f,-.3f,0},{.3f,-.3f,0},{.3f,.3f,0},{-.3f,.3f,0});
+    for (auto &vertex : host.meshes[0].vertices) { vertex.normal = {0,0,-1}; vertex.has_normal = true; }
+    const auto scene = upload_scene(device,host);
+    const auto masks = boundary_masks(host);
+    check(masks.size() == 2 && masks[0] != 7 && masks[1] != 7, "quad diagonal is not a boundary");
+    for (auto sampler : {SamplerKind::Independent,SamplerKind::Sobol}) {
+        RenderSettings settings{19,2,sampler,LightSamplerKind::Bvh,15};
+        auto whole = make_integrator(device,host,scene,16,16,settings);
+        auto split = make_integrator(device,host,scene,16,16,settings);
+        (void)whole.render_batch(11);
+        (void)split.render_batch(3);
+        check(split.aov(Aov::Ng).samples_per_pixel() == 3, "partial AOV sample count");
+        (void)split.render_batch(8);
+        settings.aovs = 0;
+        auto beauty = make_integrator(device,host,scene,16,16,settings);
+        (void)beauty.render_batch(11);
+        same(beauty.film(),whole.film()); same(whole.film(),split.film());
+        for (unsigned i = 0; i < 4; ++i) same(whole.aov(static_cast<Aov>(i)),split.aov(static_cast<Aov>(i)));
+        const auto ng = whole.aov(Aov::Ng), ns = whole.aov(Aov::Ns), raw = whole.aov(Aov::NsRaw);
+        bool edge = false, background = false;
+        for (unsigned p = 0; p < 256; ++p) {
+            const auto n = ng.average(p);
+            near(ns.average(p), n, 0.f, "corrected normal");
+            near(raw.average(p), {n.x,n.y,0}, 1e-6f, "raw normal retains authored orientation");
+            near(n, {n.z*.5f,n.z*.5f,n.z}, 1e-6f, "normal diagnostic encoding");
+            edge |= n.z > 0 && n.z < 1; background |= n.z == 0;
+            if (sampler == SamplerKind::Independent) {
+                unsigned hits = 0;
+                for (unsigned s = 0; s < 11; ++s) {
+                    sampling::Pcg32 rng{19,p,s};
+                    const double x = (2.*((p%16)+rng.next())/16.-1.) * std::tan(std::numbers::pi/12.)*2.;
+                    const double y = (1.-2.*((p/16)+rng.next())/16.) * std::tan(std::numbers::pi/12.)*2.;
+                    hits += std::abs(x) < .3 && std::abs(y) < .3;
+                }
+                near(n,{hits/22.f,hits/22.f,hits/11.f},1e-6f,"AOV actual camera sample coverage");
+            }
+        }
+        check(edge && background, "AOV edge coverage and black background");
+    }
+}
+void shadow_palette(runes::Device &device) {
+    using namespace runes;
+    auto out = device.create_buffer<float3>(7);
+    Kernel1D kernel = [](BufferWrite<float3> out) {
+        const auto i = dispatch_id().x;
+        out.write(i, gpu::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u), i == 5u));
+    };
+    const auto pipeline = check_gpu(device.compile(kernel));
+    CommandEncoder commands; check_gpu(commands.dispatch(pipeline(out),7u));
+    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+    const auto colors = check_gpu(out.download());
+    const std::array<Vec3,7> expected{{{1,0,0},{.03f,.03f,.03f},{0,1,0},{1,1,0},{0,0,1},{1,0,1},{0,1,1}}};
+    for (unsigned i = 0; i < 7; ++i) near(from_runes(colors[i]),expected[i],0,"shadow diagnostic palette");
+    auto host = environment_plane();
+    host.meshes[0] = make_quad_mesh({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0});
+    const auto scene = upload_scene(device,host);
+    const auto boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host)));
+    Kernel1D trace = [=](BufferWrite<float3> out) {
+        const auto i = dispatch_id().x;
+        gpu::Surface surface;
+        surface.position = float3{0,0,0}; surface.ng = float3{0,0,1}; surface.ns = float3{0,0,1};
+        Float3 origin = float3{0,0,1}, direction = float3{0,0,-1};
+        if_(i == 0u, [&] { surface.ns = float3{0,0,-1}; });
+        if_(i == 1u, [&] { direction = float3{0,0,1}; });
+        if_(i == 3u, [&] { origin = float3{0,0,1e-5f}; });
+        if_((i == 4u) | (i == 5u), [&] { origin = float3{0,0,-1}; direction = float3{0,0,1}; });
+        if_(i == 5u, [&] { origin = float3{-.99f,0,-1}; });
+        // Non-near probes originate a tiny offset from their source surface.
+        if_(i != 3u, [&] { surface.position = origin + Float3{float3{0,0,1e-6f}}; });
+        gpu::ShadowDiagnostic debug;
+        debug.enabled = true; debug.boundaries = boundaries;
+        if_(i == 2u, [&] { debug.instance = 1u; });
+        gpu::record_shadow(scene,surface,Ray{origin,direction,Float{0.f},Float{100.f}},debug);
+        out.write(i,debug.color);
+    };
+    const auto trace_pipeline = check_gpu(device.compile(trace));
+    CommandEncoder traced; check_gpu(traced.dispatch(trace_pipeline(out),7u));
+    check_gpu(check_gpu(device.submit(std::move(traced))).wait());
+    const auto actual = check_gpu(out.download());
+    for (unsigned i = 0; i < 7; ++i) near(from_runes(actual[i]),expected[i],0,"actual shadow ray classification");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -299,6 +384,7 @@ int main(int argc, char **argv) {
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
         batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
         depth_one_reference(device); finite_failure(device); area_pdf_overflow_failure(device);
+        sampled_aovs(device); shadow_palette(device);
         light_strategy_means(device);
         std::cout << "mega path renderer tests passed\n";
         return 0;

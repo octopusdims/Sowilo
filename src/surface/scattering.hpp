@@ -17,6 +17,7 @@ struct Surface {
     Float footprint_v;
     Float3 position_error = runes::float3{};
     Float3 traversal_error = runes::float3{};
+    Float3 raw_ns = runes::float3{};
 };
 
 struct BsdfParameters {

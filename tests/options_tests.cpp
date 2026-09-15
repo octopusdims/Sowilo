@@ -47,6 +47,12 @@ int main() {
         try { (void)output({"scene.json", "--path", ".", "--log", "./scene.json"}); }
         catch (const std::invalid_argument &) { conflict = true; }
         check(conflict, "scene collision");
+        check(parse({"a.json", "--aov", "ns,ng", "--aov", "shadow,ns,ns-raw"}).aovs == 15, "AOV repeats merge");
+        const auto diagnostics = output({"scene.json", "--path", "results/demo", "--film", "exr", "--aov", "ng,shadow"});
+        check(diagnostics.aovs.size() == 2 && diagnostics.aovs[0].path == "results/demo/demo_shadow.exr" &&
+            diagnostics.aovs[1].path == "results/demo/demo_ng.exr", "AOV output paths");
+        rejects({"a.json", "--aov", "ng,"}); rejects({"a.json", "--aov", "normal"});
+        rejects({"a.json", "--sampler", "bad"}); rejects({"a.json", "--light-sampler", "bad"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

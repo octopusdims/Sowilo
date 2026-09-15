@@ -50,7 +50,9 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
     RunLog log{std::cerr};
     Progress progress{std::cerr, interactive_stderr(), progress_disabled()};
     Json stages = {{"validate_plan", validation_ms}}, batches = Json::array();
+    Json preparation_phases = Json::object();
     std::string current = "open log";
+    std::string output_target;
     std::uint32_t completed = 0;
     double first_image_ms = 0.;
     std::vector<std::string> written;
@@ -59,6 +61,18 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
             std::cout << "Stage timings (CPU wall time, ms):\n";
             for (auto &[name, value] : stages.items()) std::cout << "  " << name << ": " << value << '\n';
             std::cout << "  total: " << elapsed(start) << '\n';
+            std::cout << "Preparation phases (nested, ms): " << preparation_phases.dump() << '\n';
+            double cpu = 0., gpu = 0.;
+            bool gpu_available = !batches.empty();
+            for (const auto &batch : batches) {
+                cpu += batch["cpu_ms"].get<double>();
+                if (batch["gpu_ms"].is_null()) gpu_available = false;
+                else gpu += batch["gpu_ms"].get<double>();
+            }
+            std::cout << "Completed batch CPU: " << cpu << " ms; GPU: ";
+            if (gpu_available) std::cout << gpu << " ms\n"; else std::cout << "unavailable\n";
+            std::cout << "First completed batch from start: ";
+            if (completed) std::cout << first_image_ms << " ms\n"; else std::cout << "unavailable\n";
         }
     };
     auto stage = [&](const char *name, auto &&work) {
@@ -78,10 +92,17 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
             {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed}, {"batch_spp", o.batch_spp},
             {"exposure_ev", o.exposure}, {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)}};
+        configuration["aov"] = Json::array();
+        Json output_manifest{{"beauty", utf8(plan.beauty)}, {"record", utf8(plan.record)}};
+        for (const auto &aov : plan.aovs) {
+            const auto name = aov_names[static_cast<unsigned>(aov.kind)];
+            configuration["aov"].push_back(name);
+            output_manifest[std::string(name)] = utf8(aov.path);
+        }
         log.record("INFO", "config", configuration.dump());
         log.record("INFO", "build", std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") +
             "; Runes " + SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
-        log.record("INFO", "plan", "beauty=" + utf8(plan.beauty) + " record=" + utf8(plan.record));
+        log.record("INFO", "plan", output_manifest.dump());
         HostScene host;
         stage("load_scene", [&] { host = load_scene(o.scene); });
         std::optional<runes::Device> device;
@@ -94,8 +115,19 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
         std::cout << device->name() << " / " << o.backend << '\n';
         std::unique_ptr<Renderer> renderer;
+        const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds, bool failed) {
+            const auto phase = std::string(name);
+            if (milliseconds) {
+                preparation_phases[phase] = *milliseconds;
+                log.record(failed ? "ERROR" : "INFO", "stage", phase + (failed ? " failed after " : " completed in ") +
+                    std::to_string(*milliseconds) + " ms");
+            } else {
+                std::cout << "  " << phase << "...\n" << std::flush;
+                log.record("INFO","stage",phase + " started");
+            }
+        };
         stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
-            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler}); });
+            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs}, observe); });
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
             {"as_build_cpu_ms", renderer->as_build_ms()}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};
@@ -111,6 +143,7 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
                 Json record{{"first_sample", batch.first_sample}, {"sample_count", batch.sample_count},
                     {"completed_spp", completed}, {"cpu_ms", batch.cpu_ms}, {"gpu_ms", nullptr}};
                 if (batch.gpu_ms) record["gpu_ms"] = *batch.gpu_ms;
+                log.record("INFO", "batch", record.dump());
                 batches.push_back(std::move(record));
                 if (preview) {
                     if (!preview->poll()) { stopped = true; break; }
@@ -128,35 +161,45 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
         }
         const auto film = renderer->film();
         stage("write_images", [&] {
+            output_target = utf8(plan.beauty);
             if (plan.beauty.has_parent_path()) std::filesystem::create_directories(plan.beauty.parent_path());
-            switch (o.film) {
-                case FilmFormat::Ppm: write_ppm(plan.beauty, film, o.exposure); break;
-                case FilmFormat::Pfm: write_pfm(plan.beauty, film); break;
-                case FilmFormat::Exr: write_exr(plan.beauty, film); break;
-                case FilmFormat::Png: write_png(plan.beauty, film, o.exposure); break;
-            }
-            written.push_back(utf8(plan.beauty));
-            log.record("INFO", "output", "wrote " + written.back());
+            auto write_image = [&](const std::filesystem::path &path, const Film &image, bool diagnostic) {
+                output_target = utf8(path);
+                switch (o.film) {
+                    case FilmFormat::Ppm: write_ppm(path, image, o.exposure, diagnostic); break;
+                    case FilmFormat::Pfm: write_pfm(path, image); break;
+                    case FilmFormat::Exr: write_exr(path, image); break;
+                    case FilmFormat::Png: write_png(path, image, o.exposure, diagnostic); break;
+                }
+                written.push_back(output_target);
+                log.record("INFO", "output", "wrote " + written.back());
+            };
+            write_image(plan.beauty, film, false);
+            for (const auto &aov : plan.aovs) write_image(aov.path, renderer->aov(aov.kind), true);
+            output_target.clear();
         });
         Json metadata = configuration;
         metadata.update({{"format", "sowilo.render"}, {"format_version", 1}, {"spp", completed},
             {"device", device->name()}, {"cancelled", stopped || bool(cancelled)},
             {"sowilo", {{"version", SOWILO_VERSION}, {"commit", SOWILO_REVISION}, {"dirty", SOWILO_REVISION_DIRTY}}},
             {"runes", {{"commit", SOWILO_RUNES_REVISION}, {"dirty", SOWILO_RUNES_REVISION_DIRTY}}},
-            {"outputs", {{"beauty", utf8(plan.beauty)}, {"record", utf8(plan.record)}}}});
+            {"outputs", output_manifest}});
         Json timing = preparation;
         timing.update({{"scene_load_cpu_ms", stages["load_scene"]}, {"first_completed_batch_cpu_ms", first_image_ms},
+            {"preparation_phases_cpu_ms", preparation_phases},
             {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"batches", batches},
             {"gpu_scope", "whole batch submission including uniform transfer and finite-status readback"},
             {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
         stage("write_record", [&] {
+            output_target = utf8(plan.record);
             std::ofstream file;
             file.exceptions(std::ios::badbit | std::ios::failbit);
             file.open(plan.record, std::ios::binary);
             file << metadata.dump(2) << '\n'; file.close();
             written.push_back(utf8(plan.record));
             log.record("INFO", "output", "wrote " + written.back());
+            output_target.clear();
         });
         log.record(stopped || cancelled ? "WARN" : "INFO", "run",
             std::string(stopped || cancelled ? "cancelled" : "completed") + " at " + std::to_string(completed) +
@@ -168,8 +211,13 @@ int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock
     } catch (const std::exception &e) {
         progress.finish(completed);
         log.record("ERROR", "stage", current + " failed: " + e.what());
-        log.record("ERROR", "run", "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump());
+        log.record("ERROR", "run", "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump() +
+            "; preparation=" + preparation_phases.dump());
         std::cerr << "Sowilo: " << current << " failed: " << e.what() << '\n';
+        if (!output_target.empty()) {
+            std::cerr << "Failed output: " << output_target << '\n';
+            log.record("ERROR", "output", "failed " + output_target);
+        }
         for (const auto &path : written) std::cerr << "Written before failure: " << path << '\n';
         timing_summary();
         return 1;

@@ -33,20 +33,24 @@ std::string timestamp() {
 }
 }
 RunLog::RunLog(std::ostream &errors) : errors_(errors) {}
+RunLog::RunLog(std::ostream &errors, std::ostream &sink) : errors_(errors), sink_(&sink), path_("<stream>") {}
 void RunLog::open(const std::filesystem::path &path) {
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
     path_ = path; failed_ = false;
     file_.open(path, std::ios::binary | std::ios::trunc);
     if (!file_) throw std::runtime_error("cannot open log: " + path.string());
+    sink_ = &file_;
 }
 void RunLog::record(std::string_view level, std::string_view category, std::string_view message) {
-    if (!file_.is_open() || failed_) return;
-    file_ << timestamp() << " [" << clean(level) << "] [" << clean(category) << "] " << clean(message) << '\n';
-    file_.flush();
-    if (!file_) {
+    if (!sink_ || failed_) return;
+    try {
+        *sink_ << timestamp() << " [" << clean(level) << "] [" << clean(category) << "] " << clean(message) << '\n';
+        sink_->flush();
+    } catch (const std::ios_base::failure &) { failed_ = true; }
+    if (failed_ || !*sink_) {
         failed_ = true;
         errors_ << "\n[ERROR] [log] failed to write " << path_.string() << "; continuing without file logging\n" << std::flush;
-        file_.close();
+        if (file_.is_open()) file_.close();
     }
 }
 } // namespace sowilo

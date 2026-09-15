@@ -5,6 +5,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <cwctype>
 
 namespace sowilo {
 namespace {
@@ -23,6 +24,7 @@ constexpr std::array options{
     Option{"--light-sampler", "power|uniform|bvh", "Light selection (default: power)", 1},
     Option{"--batch-spp", "N", "Samples per batch (default: 8)", 1},
     Option{"--film", "ppm|pfm|exr|png", "Output format (default: ppm)", 1},
+    Option{"--aov", "shadow,ng,ns,ns-raw", "Diagnostic outputs (default: none; repeats merge)", 1},
     Option{"--out", "NAME", "Output base name without directories", 1},
     Option{"--path", "DIR", "Output directory; otherwise out/NAME", 1},
     Option{"--log", "FILE", "Run log (default: PROJECT/render.log)", 1},
@@ -49,9 +51,30 @@ bool safe_name(const std::filesystem::path &p) {
     return !p.empty() && !p.has_root_path() && !p.has_parent_path() && !p.filename().empty() && p != "." && p != "..";
 }
 bool alias(const std::filesystem::path &a, const std::filesystem::path &b) {
-    if (std::filesystem::absolute(a).lexically_normal() == std::filesystem::absolute(b).lexically_normal()) return true;
+    auto normalize = [](const std::filesystem::path &path) {
+        std::error_code error;
+        auto result = std::filesystem::weakly_canonical(std::filesystem::absolute(path), error);
+        if (error) result = std::filesystem::absolute(path).lexically_normal();
+#ifdef _WIN32
+        auto text = result.native();
+        for (auto &c : text) c = static_cast<wchar_t>(std::towlower(c));
+        result = text;
+#endif
+        return result;
+    };
+    if (normalize(a) == normalize(b)) return true;
     std::error_code ec;
     return std::filesystem::equivalent(a, b, ec) && !ec;
+}
+bool file_is_parent(const std::filesystem::path &file, const std::filesystem::path &child) {
+    auto parent = std::filesystem::absolute(child).parent_path();
+    while (!parent.empty()) {
+        if (alias(file,parent)) return true;
+        const auto next = parent.parent_path();
+        if (next == parent) break;
+        parent = next;
+    }
+    return false;
 }
 } // namespace
 std::string_view film_name(FilmFormat format) {
@@ -113,6 +136,20 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     else throw std::invalid_argument("--light-sampler must be power, uniform, or bvh");
                 }
                 else if (arg == "--batch-spp") o.batch_spp = integer(take(), arg);
+                else if (arg == "--aov") {
+                    auto values = take();
+                    for (;;) {
+                        const auto comma = values.find(',');
+                        const auto value = values.substr(0, comma);
+                        bool found = false;
+                        for (unsigned n = 0; n < aov_names.size(); ++n) if (value == aov_names[n]) {
+                            o.aovs |= 1u << n; found = true;
+                        }
+                        if (!found) throw std::invalid_argument("--aov accepts shadow, ng, ns, ns-raw separated by commas");
+                        if (comma == std::string_view::npos) break;
+                        values.remove_prefix(comma + 1);
+                    }
+                }
                 else if (arg == "--out") o.output_name = path();
                 else if (arg == "--path") o.output_directory = path();
                 else if (arg == "--log") o.log = path();
@@ -164,11 +201,16 @@ OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &def
     OutputPlan plan{suffix("." + std::string(film_name(o.film))), suffix(".json"), o.log.value_or(default_log)};
     if (plan.log.empty() || plan.log.filename().empty() || plan.log.filename() == "." || plan.log.filename() == "..")
         throw std::invalid_argument("--log must name a file");
-    const std::array files{plan.beauty, plan.record, plan.log};
+    std::vector files{plan.beauty, plan.record, plan.log};
+    for (unsigned i = 0; i < aov_names.size(); ++i) if (o.aovs & (1u << i)) {
+        auto file = suffix("_" + std::string(aov_names[i]) + "." + std::string(film_name(o.film)));
+        plan.aovs.push_back({static_cast<Aov>(i),file}); files.push_back(file);
+    }
     for (std::size_t i = 0; i < files.size(); ++i) {
         if (alias(files[i], o.scene)) throw std::invalid_argument("output/log must not overwrite the scene: " + files[i].string());
         for (std::size_t j = 0; j < i; ++j)
-            if (alias(files[i], files[j])) throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
+            if (alias(files[i], files[j]) || file_is_parent(files[i],files[j]) || file_is_parent(files[j],files[i]))
+                throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
     }
     return plan;
 }

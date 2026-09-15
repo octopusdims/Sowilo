@@ -15,15 +15,16 @@ public:
              std::uint32_t height, std::uint64_t seed, std::uint32_t depth)
         : Renderer(device, scene, width, height, RenderSettings{seed, depth}) {}
     Renderer(const runes::Device &device, const HostScene &scene, std::uint32_t width,
-             std::uint32_t height, const RenderSettings &settings)
-        : scene_{upload_scene(device,scene)},
-          resources_{prepare_render_resources(device, scene, settings)},
-          integrator_{device, scene_, resources_, width, height, settings} {}
+             std::uint32_t height, const RenderSettings &settings, const PreparationObserver &observer = {})
+        : scene_{[&] { PreparationPhase phase{observer,"upload_scene_and_build"}; return upload_scene(device,scene); }()},
+          resources_{prepare_render_resources(device, scene, settings, observer)},
+          integrator_{device, scene_, resources_, width, height, settings, observer} {}
     [[nodiscard]] double scene_upload_build_ms() const { return scene_.upload_build_ms; }
     [[nodiscard]] double as_build_ms() const { return scene_.as_build_ms; }
     [[nodiscard]] double compile_ms() const { return integrator_.compile_ms(); }
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count) { return integrator_.render_batch(count); }
     [[nodiscard]] std::uint32_t completed_spp() const { return integrator_.completed_spp(); }
     [[nodiscard]] Film film() const { return integrator_.film(); }
+    [[nodiscard]] Film aov(Aov kind) const { return integrator_.aov(kind); }
 };
 } // namespace sowilo

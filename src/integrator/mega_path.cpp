@@ -1,4 +1,5 @@
 #include "integrator/mega_path.hpp"
+#include "integrator/shadow_diagnostic.hpp"
 #include "geometry/ray_offset.hpp"
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"
@@ -22,10 +23,13 @@ constexpr float ray_max = 0x1.fffffep127f;
 
 void direct_contribution(const GpuScene &scene, const Surface &surface, V3 throughput,
     const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
-    Float3 &radiance, UInt &invalid) {
+    Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug) {
     const auto valid = finite3(bsdf.f) & finite3(emitted) & finite3(wi) & finite3(shadow.origin) &
                        finite3(shadow.direction) & (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
+        if_(has_measure(light_pdf, PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f), [&] {
+            record_shadow(scene, surface, shadow, debug);
+        });
         if_(has_measure(light_pdf, PdfMeasure::SolidAngle) &
             (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             const auto blocked = scene.accel->occluded(shadow);
@@ -48,6 +52,8 @@ struct MegaPathIntegrator::Impl {
         runes::BufferReadWrite<std::uint32_t>, runes::Uniform<runes::uint2>>>;
     runes::Device device;
     runes::Buffer<runes::float3> sums;
+    std::array<runes::Buffer<runes::float3>,4> aovs;
+    std::uint32_t aov_mask{};
     runes::Buffer<std::uint32_t> invalid;
     runes::UniformValue<runes::uint2> batch;
     Pipeline pipeline;
@@ -57,7 +63,7 @@ struct MegaPathIntegrator::Impl {
 };
 
 MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuScene &scene, const RenderResources &resources,
-    std::uint32_t width, std::uint32_t height, const RenderSettings &settings)
+    std::uint32_t width, std::uint32_t height, const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
@@ -67,6 +73,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     if (max_depth == std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("path tracing scattering depth must leave room for the terminal ray");
     if (!scene.accel.valid()) throw std::invalid_argument("path tracing requires a built scene acceleration structure");
+    PreparationPhase upload{observer,"upload_integrator"};
     const auto camera = resources.camera;
     const auto materials = resources.materials;
     const auto lights = resources.lights;
@@ -76,8 +83,17 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->sums = device.create_buffer<runes::float3>(count);
     impl_->invalid = device.create_buffer<std::uint32_t>(count);
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
+    impl_->aov_mask = settings.aovs;
+    for (unsigned i = 0; i < 4; ++i) if (settings.aovs & (1u << i))
+        impl_->aovs[i] = device.create_buffer<runes::float3>(count);
+    const auto boundaries = resources.boundaries;
+
+    upload.finish();
+    PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, materials, lights, light_sampler, prepared_sampler, width, height, max_depth](BufferReadWrite<runes::float3> sums,
+    Kernel2D kernel = [scene, camera, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
+                       aovs = impl_->aovs, mask = settings.aovs,
+                       boundaries](BufferReadWrite<runes::float3> sums,
                        BufferReadWrite<std::uint32_t> invalid_pixels, Uniform<runes::uint2> batch) {
         const auto x = dispatch_id().x, y = dispatch_id().y;
         const auto pixel = y * width + x;
@@ -85,6 +101,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds);
         Float3 sum = sums.read(pixel);
         UInt invalid = invalid_pixels.read(pixel);
+        std::array<Float3,4> diagnostic_sums{Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}}};
+        for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) diagnostic_sums[i] = aovs[i]->read(pixel);
         for_(0u, sample_count, 1u, [&](UInt offset) {
             if_(invalid != 0u, [&] { break_(); });
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
@@ -97,6 +115,9 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             Float3 previous_position = runes::float3{};
             Pdf previous_pdf = solid_angle_pdf(Float{0.f});
             Bool have_previous = false;
+            ShadowDiagnostic debug;
+            debug.enabled = (mask & aov_bit(Aov::Shadow)) != 0;
+            debug.boundaries = boundaries;
             // max_depth counts BSDF scattering events. The additional terminal
             // ray still evaluates emission/environment, completing both MIS strategies.
             for_(0u, max_depth + 1u, 1u, [&](UInt bounce) {
@@ -115,6 +136,12 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 });
                 cone_width = cone_width + hit.t * cone_spread;
                 const auto surface = surface_interaction(scene, hit, -direction, cone_width);
+                if (mask) if_(bounce == 0u, [&] {
+                    const std::array normals{surface.ng, surface.ns, surface.raw_ns};
+                    for (unsigned i = 1; i < 4; ++i) if (mask & (1u << i))
+                        diagnostic_sums[i] = diagnostic_sums[i] + scale(normalized(normals[i-1]) + Float3{runes::float3{1,1,1}}, .5f);
+                });
+                if (debug.enabled) { debug.bounce = bounce; debug.instance = hit.instance_index; }
                 const auto material_index = scene.instance_materials->read(hit.instance_index);
                 const auto material = material_parameters(materials, material_index, surface);
                 if (lights.count) {
@@ -135,7 +162,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     if_(light.valid, [&] {
                         const auto bsdf = evaluate_bsdf(materials.has_plastic, material, surface, light.wi);
                         direct_contribution(scene, surface, throughput, bsdf, light.wi, light.radiance,
-                            light.pdf, light.shadow, radiance, invalid);
+                            light.pdf, light.shadow, radiance, invalid, debug);
                     });
                 }
                 if_(invalid != 0u, [&] { break_(); });
@@ -171,14 +198,19 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             });
             if_(!finite3(radiance), [&] { invalid = 1u; });
             sum = sum + radiance; // Preserve sequential FP32 order across batch boundaries.
+            if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + debug.color;
             if_(!finite3(sum), [&] { invalid = 1u; });
         });
         sums.write(pixel, sum);
         invalid_pixels.write(pixel, invalid);
+        for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) aovs[i]->write(pixel, diagnostic_sums[i]);
     };
+    record.finish();
+    PreparationPhase compile{observer,"compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
     impl_->pipeline = check_gpu(device.compile(kernel));
     impl_->compile_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
+    compile.finish();
 }
 
 MegaPathIntegrator::~MegaPathIntegrator() = default;
@@ -218,5 +250,14 @@ Film MegaPathIntegrator::film() const {
     std::vector<Vec3> pixels; pixels.reserve(sum.size());
     for (const auto value : sum) pixels.push_back(from_runes(value));
     return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed};
+}
+Film MegaPathIntegrator::aov(Aov kind) const {
+    if (!impl_ || impl_->failed || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
+    const auto index = static_cast<unsigned>(kind);
+    if (index >= 4 || !(impl_->aov_mask & (1u << index))) throw std::logic_error("AOV was not requested");
+    const auto sum = check_gpu(impl_->aovs[index].download());
+    std::vector<Vec3> pixels; pixels.reserve(sum.size());
+    for (auto value : sum) pixels.push_back(from_runes(value));
+    return Film{impl_->width,impl_->height,std::move(pixels),impl_->completed};
 }
 } // namespace sowilo

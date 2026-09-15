@@ -2,6 +2,7 @@
 
 #include "film/film.hpp"
 #include "core/render_settings.hpp"
+#include "core/preparation.hpp"
 #include "scene/gpu_scene.hpp"
 #include <memory>
 #include <optional>
@@ -22,7 +23,7 @@ class MegaPathIntegrator {
     std::unique_ptr<Impl> impl_;
 public:
     MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &,
-                       std::uint32_t width, std::uint32_t height, const RenderSettings &);
+                       std::uint32_t width, std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
     ~MegaPathIntegrator();
     MegaPathIntegrator(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
@@ -34,6 +35,7 @@ public:
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;
     [[nodiscard]] Film film() const;
+    [[nodiscard]] Film aov(Aov) const;
 };
 
 } // namespace sowilo

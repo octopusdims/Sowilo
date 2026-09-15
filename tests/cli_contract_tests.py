@@ -1,0 +1,81 @@
+"""CLI path, failure, logging and timing contracts using tiny native renders."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+exe, scene = (Path(p).resolve() for p in sys.argv[1:3])
+backend = sys.argv[3]
+with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
+    root = Path(temporary)
+    counter = 0
+
+    def invoke(options, code=0, render=True, quiet=False):
+        global counter
+        counter += 1
+        args = [str(exe)]
+        if render:
+            args += [str(scene), "--backend", backend, "--size", "2", "2", "--spp", "1", "--depth", "0",
+                     "--log", str(root / f"run-{counter}.log")]
+        args += list(map(str, options))
+        environment = os.environ.copy()
+        if quiet:
+            environment["SOWILO_NO_PROGRESS"] = "1"
+        result = subprocess.run(args, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                env=environment, timeout=120)
+        assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
+        assert "Vulkan validation error:" not in result.stderr and "SYNC-HAZARD" not in result.stderr
+        return result
+
+    cases = [([], "out/cornell/cornell.ppm"), (["--out", "test"], "out/test/test.ppm"),
+             (["--path", "results/demo"], "results/demo/demo.ppm"),
+             (["--path", "results/demo/"], "results/demo/demo.ppm"),
+             (["--path", "results/demo", "--out", "test"], "results/demo/test.ppm"),
+             (["--path", "."], "cornell.ppm"),
+             (["--path", "results/old/../normalized"], "results/normalized/normalized.ppm"),
+             (["--path", root / "绝对目录"], "绝对目录/绝对目录.ppm")]
+    for args, target in cases:
+        result = invoke(args)
+        assert (root / target).read_bytes().startswith(b"P6\n2 2\n255\n")
+        record = json.loads((root / target).with_suffix(".json").read_text(encoding="utf-8"))
+        assert "stages_cpu_ms" in record["timing"] and "Stage timings" not in result.stdout
+        assert "Render time:" in result.stdout and "ETA" in result.stderr
+        assert "\x1b" not in result.stderr and "\r" not in result.stderr
+    result = invoke(["--path", "timed", "--time"], quiet=True)
+    assert "Stage timings" in result.stdout and "ETA" not in result.stderr
+    for option in (["--film", "bad"], ["--aov", "ng,"], ["--sampler", "bad"], ["--light-sampler", "bad"],
+                   ["--seed", "18446744073709551616"], ["--out", "a/b"], ["--out", "."], ["--out", ".."],
+                   ["--spp"], ["--size", "0", "1"]):
+        invoke(option, 2)
+    sentinel = root / "shared.log"
+    sentinel.write_text("unchanged", encoding="utf-8")
+    os.link(sentinel, root / "alias.ppm")
+    invoke(["--path", ".", "--out", "alias", "--log", sentinel], 2)
+    assert sentinel.read_text() == "unchanged", "path alias was overwritten before validation"
+    if os.name == "nt":
+        invoke(["--path", "case", "--out", "image", "--log", "CASE/IMAGE.PPM"], 2)
+    invoke(["--path", "new-output", "--log", "new-output"], 2)
+    invoke(["--path", "new-output", "--out", "image", "--log", "new-output/image.ppm/run.log"], 2)
+    log_directory = root / "log-directory"
+    log_directory.mkdir()
+    invoke(["--log", log_directory], 1)
+    bad = root / "bad.json"
+    bad.write_text("not JSON")
+    error_log = root / "load-failure.log"
+    invoke([bad, "--log", error_log, "--time"], 1, render=False)
+    assert "[ERROR]" in error_log.read_text() and "load_scene" in error_log.read_text()
+    destination = root / "failure"
+    destination.mkdir()
+    (destination / "image_ng.ppm").mkdir()
+    result = invoke(["--path", destination, "--out", "image", "--aov", "ng"], 1)
+    assert "Failed output:" in result.stderr and "image_ng.ppm" in result.stderr
+    assert "Written before failure:" in result.stderr and (destination / "image.ppm").exists()
+    assert not (destination / "image.json").exists()
+    default_log = scene.parent.parent / "render.log"
+    before = default_log.read_bytes() if default_log.exists() else None
+    invoke(["--validate", scene], render=False)
+    after = default_log.read_bytes() if default_log.exists() else None
+    assert before == after, "diagnostic command modified the render log"
+print("CLI paths, aliases, exit codes, failure targets, logs and timing passed")

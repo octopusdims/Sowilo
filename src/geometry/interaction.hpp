@@ -29,6 +29,7 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
     const auto ng = scale(area_vector, 1.f / area2);
     Float3 ns = normalized(scale(scene.n0->read(index), b0) + scale(scene.n1->read(index), b1) +
                            scale(scene.n2->read(index), b2));
+    const Float3 raw_ns = ns;
     if_(dot3(ns, ng) < 0.f, [&] { ns = -ns; });
     // A cancelling authored normal interpolation falls back to the geometric normal.
     if_(dot3(ns, ns) < .5f, [&] { ns = ng; });
@@ -45,7 +46,7 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
     const auto width = cone_width / maximum(absolute(dot3(ng, wo)), 1e-6f);
     return {position, ng, ns, Float3{wo}, uv,
         width * sqrt(dot3(grad_u, grad_u)), width * sqrt(dot3(grad_v, grad_v)),
-        triangle_position_error(scene, index, position), scene.traversal_error->read(index)};
+        triangle_position_error(scene, index, position), scene.traversal_error->read(index), raw_ns};
 }
 
 

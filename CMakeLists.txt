@@ -167,6 +167,14 @@ if(SOWILO_BUILD_TESTS)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_render_tests.py $<TARGET_FILE:sowilo>
                 ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json ${sowilo_backend_name} ${sowilo_cli_preview_argument})
             set_tests_properties(sowilo.cli.render.${sowilo_backend_name} PROPERTIES TIMEOUT 400)
+            add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>
+                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json ${sowilo_backend_name})
+            set_tests_properties(sowilo.cli.contract.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
+            add_test(NAME sowilo.cli.cancel.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_cancel_tests.py $<TARGET_FILE:sowilo>
+                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json ${sowilo_backend_name})
+            set_tests_properties(sowilo.cli.cancel.${sowilo_backend_name} PROPERTIES TIMEOUT 240)
         endif()
     endforeach()
     add_test(NAME sowilo.cli.help COMMAND sowilo --help)

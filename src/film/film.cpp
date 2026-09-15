@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <memory>
 
 namespace sowilo {
 namespace {
@@ -67,11 +68,25 @@ std::vector<std::uint8_t> display_pixels(const Film &film, float exposure_ev) {
     return pixels;
 }
 
-void write_png(const std::filesystem::path &path, const Film &film, float exposure_ev) {
-    const auto pixels = display_pixels(film, exposure_ev);
-    if (!stbi_write_png(path.string().c_str(), static_cast<int>(film.width()), static_cast<int>(film.height()),
+std::vector<std::uint8_t> diagnostic_pixels(const Film &film) {
+    std::vector<std::uint8_t> pixels; pixels.reserve(film.sums().size()*3);
+    for (std::size_t i = 0; i < film.sums().size(); ++i) {
+        const auto c = film.average(i);
+        for (float v : {c.x,c.y,c.z}) pixels.push_back(static_cast<std::uint8_t>(std::lround(std::clamp(v,0.f,1.f)*255.f)));
+    }
+    return pixels;
+}
+void write_png(const std::filesystem::path &path, const Film &film, float exposure_ev, bool diagnostic) {
+    const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, exposure_ev);
+    std::ofstream file(path, std::ios::binary);
+    auto write = [](void *context, void *data, int size) {
+        static_cast<std::ofstream *>(context)->write(static_cast<const char *>(data), size);
+    };
+    if (!file || !stbi_write_png_to_func(write, &file, static_cast<int>(film.width()), static_cast<int>(film.height()),
                         3, pixels.data(), static_cast<int>(film.width() * 3)))
         throw std::runtime_error("failed to write PNG: " + path.string());
+    file.close();
+    if (!file) throw std::runtime_error("failed to write PNG: " + path.string());
 }
 
 void write_exr(const std::filesystem::path &path, const Film &film) {
@@ -94,14 +109,20 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
     image.num_channels = 3; image.images = images.data();
     image.width = static_cast<int>(film.width()); image.height = static_cast<int>(film.height());
     const char *error = nullptr;
-    const int result = SaveEXRImageToFile(&image, &header, path.string().c_str(), &error);
+    unsigned char *encoded = nullptr;
+    const auto size = SaveEXRImageToMemory(&image, &header, &encoded, &error);
+    const std::unique_ptr<unsigned char, decltype(&std::free)> memory(encoded, std::free);
     std::string message = error ? error : "unknown encoder error";
     if (error) FreeEXRErrorMessage(error);
-    if (result != TINYEXR_SUCCESS) throw std::runtime_error("failed to write EXR: " + path.string() + ": " + message);
+    if (!size) throw std::runtime_error("failed to encode EXR: " + path.string() + ": " + message);
+    std::ofstream file(path, std::ios::binary);
+    file.write(reinterpret_cast<const char *>(encoded), static_cast<std::streamsize>(size));
+    file.close();
+    if (!file) throw std::runtime_error("failed to write EXR: " + path.string());
 }
 
-void write_ppm(const std::filesystem::path &path, const Film &film, float exposure_ev) {
-    const auto pixels = display_pixels(film, exposure_ev);
+void write_ppm(const std::filesystem::path &path, const Film &film, float exposure_ev, bool diagnostic) {
+    const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, exposure_ev);
     std::ofstream file;
     file.exceptions(std::ios::badbit | std::ios::failbit);
     file.open(path, std::ios::binary);

@@ -1,5 +1,6 @@
 #include "app/progress.hpp"
 #include "app/run_log.hpp"
+#include "core/preparation.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -44,6 +45,26 @@ int main() {
         try { RunLog log{output}; log.open(std::filesystem::temp_directory_path()); }
         catch (const std::exception &) { rejected = true; }
         check(rejected, "log directory accepted as file");
+        struct FailingBuffer : std::streambuf {
+            int_type overflow(int_type) override { return traits_type::eof(); }
+        };
+        FailingBuffer buffer;
+        std::ostream sink(&buffer); sink.exceptions(std::ios::badbit | std::ios::failbit);
+        std::ostringstream errors;
+        RunLog failing{errors,sink};
+        failing.record("INFO","test","first failure");
+        const auto report = errors.str();
+        failing.record("INFO","test","second failure");
+        check(!report.empty() && errors.str() == report, "log failure reports once and continues");
+        unsigned started = 0, ended = 0, failed = 0;
+        PreparationObserver observer = [&](std::string_view, std::optional<double> ms, bool error) {
+            if (ms) { ++ended; check(*ms >= 0., "negative preparation timing"); failed += error; }
+            else ++started;
+        };
+        { PreparationPhase success{observer,"upload"}; success.finish(); }
+        try { PreparationPhase interrupted{observer,"compile"}; throw std::runtime_error("compile failure"); }
+        catch (const std::runtime_error &) {}
+        check(started == 2 && ended == 2 && failed == 1, "preparation failure loses or duplicates timing");
         std::cout << "app progress and log tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
