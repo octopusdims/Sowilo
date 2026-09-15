@@ -3,6 +3,7 @@
 #include "app/preview.hpp"
 #include "app/progress.hpp"
 #include "app/run_log.hpp"
+#include "app/render_session.hpp"
 #include "core/runes.hpp"
 #include "renderer.hpp"
 #include "sowilo_version.hpp"
@@ -36,8 +37,8 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
     RunLog log{std::cerr};
     const auto hide_progress = progress_disabled();
     Progress progress{std::cerr, interactive_stderr(), hide_progress};
-    Json stages = {{"validate_plan", validation_ms}}, batches = Json::array();
-    Json preparation_phases = Json::object();
+    Json stages = {{"validate_plan", validation_ms}}, submissions = Json::array();
+    Json preparation_phases = Json::object(), preview_updates = Json::array();
     std::string current = "open log";
     std::string output_target;
     std::uint32_t completed = 0;
@@ -50,16 +51,16 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
             std::cout << "  total: " << elapsed(start) << '\n';
             std::cout << "Preparation phases (nested, ms): " << preparation_phases.dump() << '\n';
             double cpu = 0., gpu = 0.;
-            bool gpu_available = !batches.empty();
-            for (const auto &batch : batches) {
+            bool gpu_available = !submissions.empty();
+            for (const auto &batch : submissions) {
                 cpu += batch["cpu_ms"].get<double>();
                 if (batch["gpu_ms"].is_null()) gpu_available = false;
                 else gpu += batch["gpu_ms"].get<double>();
             }
-            std::cout << "Completed batch CPU: " << cpu << " ms; GPU: ";
+            std::cout << "Completed submission CPU: " << cpu << " ms; GPU: ";
             if (gpu_available) std::cout << gpu << " ms\n"; else std::cout << "unavailable\n";
-            std::cout << "First completed batch from start: ";
-            if (!batches.empty()) std::cout << first_image_ms << " ms\n"; else std::cout << "unavailable\n";
+            std::cout << "First completed submission from start: ";
+            if (!submissions.empty()) std::cout << first_image_ms << " ms\n"; else std::cout << "unavailable\n";
         }
     };
     auto stage = [&](const char *name, auto &&work) {
@@ -76,9 +77,14 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
         log.open(plan.log);
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         Json configuration{{"scene", utf8(std::filesystem::absolute(o.scene))}, {"width", o.width}, {"height", o.height},
-            {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed}, {"batch_spp", o.batch_spp},
+            {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed},
             {"exposure_ev", o.exposure}, {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)}};
+        configuration["scheduling"] = {
+            {"mode", "automatic"}, {"first_spp", 1}, {"max_spp", AutoBatchPolicy::max_samples},
+            {"target_ms", AutoBatchPolicy::budget(o.preview)}, {"smoothing", AutoBatchPolicy::smoothing},
+            {"max_growth", 2}, {"poll_ms", RenderSession::poll_interval.count()},
+            {"preview_hz", RenderSession::preview_hz}, {"progress_ms", RenderSession::progress_interval.count()}};
         configuration["aov"] = Json::array();
         Json output_manifest{{"beauty", utf8(plan.beauty)}, {"record", utf8(plan.record)}};
         for (const auto &aov : plan.aovs) {
@@ -119,31 +125,40 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
             {"as_build_cpu_ms", renderer->as_build_ms()}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};
         log.record("INFO", "prepare_details", preparation.dump());
-        bool stopped = false;
+        SessionResult session_result;
         stage("sample", [&] {
-            progress.start(o.spp);
-            SampleObserver on_sample;
-            if (!hide_progress) on_sample = [&](std::uint32_t samples) {
-                completed = samples;
-                progress.update(completed);
-            };
-            while (completed < o.spp) {
-                if (cancelled || (preview && !preview->poll())) { stopped = true; break; }
-                const auto batch = renderer->render_batch(std::min(o.batch_spp, o.spp - completed), on_sample);
-                completed = batch.completed_spp;
-                if (batches.empty()) first_image_ms = elapsed(start);
-                Json record{{"first_sample", batch.first_sample}, {"sample_count", batch.sample_count},
-                    {"completed_spp", completed}, {"cpu_ms", batch.cpu_ms}, {"gpu_ms", nullptr}};
-                if (batch.gpu_ms) record["gpu_ms"] = *batch.gpu_ms;
-                log.record("INFO", "batch", record.dump());
-                batches.push_back(std::move(record));
-                if (preview) {
-                    if (!preview->poll()) { stopped = true; break; }
-                    (void)preview->present(renderer->gpu_film(), o.exposure);
+            bool progress_started = false;
+            SessionCallbacks callbacks{
+                .submit = [&](std::uint32_t count) { renderer->submit_batch(count); },
+                .poll = [&] { return renderer->poll_batch(); },
+                .cancelled = [&] { return bool(cancelled); },
+                .poll_events = [&] { return !preview || preview->poll(); },
+                .present = [&] { return preview->present(renderer->gpu_film(), o.exposure); },
+                .completed = [&](const BatchStatistics &batch) {
+                    completed = batch.completed_spp;
+                    if (submissions.empty()) first_image_ms = elapsed(start);
+                    Json record{{"first_sample", batch.first_sample}, {"sample_count", batch.sample_count},
+                        {"completed_spp", completed}, {"cpu_ms", batch.cpu_ms}, {"gpu_ms", nullptr},
+                        {"elapsed_ms", batch.elapsed_ms}};
+                    if (batch.gpu_ms) record["gpu_ms"] = *batch.gpu_ms;
+                    log.record("INFO", "submission", record.dump());
+                    submissions.push_back(std::move(record));
+                },
+                .progress = [&](std::uint32_t samples, bool force) {
+                    if (!progress_started) { progress.start(o.spp); progress_started = true; }
+                    else progress.update(samples, force);
+                },
+                .presented = [&](std::uint32_t samples, double session_ms) {
+                    Json record{{"completed_spp", samples}, {"sample_elapsed_ms", session_ms},
+                        {"from_start_ms", elapsed(start)}};
+                    log.record("INFO", "preview", record.dump());
+                    preview_updates.push_back(std::move(record));
                 }
-            }
+            };
+            session_result = RenderSession{o.spp, bool(preview), std::move(callbacks)}.run();
             progress.finish(completed);
         });
+        const auto stopped = session_result.cancelled;
         std::cout << "Render time: " << stages["sample"] << " ms\n";
         if (!completed) {
             log.record("WARN", "run", "cancelled before any completed samples; no images written");
@@ -170,16 +185,17 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
             output_target.clear();
         });
         Json metadata = configuration;
-        metadata.update({{"format", "sowilo.render"}, {"format_version", 1}, {"spp", completed},
+        metadata.update({{"format", "sowilo.render"}, {"format_version", 2}, {"spp", completed}, {"submitted_spp", session_result.submitted_spp},
+            {"displayed_spp", session_result.displayed_spp},
             {"device", device->name()}, {"cancelled", stopped || bool(cancelled)},
             {"sowilo", {{"version", SOWILO_VERSION}, {"commit", SOWILO_REVISION}, {"dirty", SOWILO_REVISION_DIRTY}}},
             {"runes", {{"commit", SOWILO_RUNES_REVISION}, {"dirty", SOWILO_RUNES_REVISION_DIRTY}}},
             {"outputs", output_manifest}});
         Json timing = preparation;
-        timing.update({{"scene_load_cpu_ms", stages["load_scene"]}, {"first_completed_batch_cpu_ms", first_image_ms},
+        timing.update({{"scene_load_cpu_ms", stages["load_scene"]}, {"first_completed_submission_cpu_ms", first_image_ms},
             {"preparation_phases_cpu_ms", preparation_phases},
-            {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"batches", batches},
-            {"gpu_scope", "all batch submissions including uniform transfers and finite-status readbacks"},
+            {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"submissions", submissions}, {"preview_updates", preview_updates},
+            {"gpu_scope", "sampling submissions including uniform transfers and finite-status readbacks"},
             {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
         stage("write_record", [&] {

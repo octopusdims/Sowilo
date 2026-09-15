@@ -75,7 +75,7 @@ def capture(exe, output, backend, preview):
                     command = [str(exe), str(folder / "scene.json"), "--backend", backend,
                                "--size", "48", "32", "--spp", "4", "--depth", "4",
                                "--seed", "20260915", "--sampler", "sobol", "--light-sampler", "power",
-                               "--batch-spp", "4", "--exposure", "0.25", "--aov", "ng,ns,ns-raw,shadow",
+                               "--exposure", "0.25", "--aov", "ng,ns,ns-raw,shadow",
                                "--film", film, "--path", str(target), "--out", "image",
                                "--log", str(target / "render.log"), "--time"]
                     if window:

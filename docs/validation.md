@@ -137,6 +137,15 @@ Keep reference/candidate images and criteria outside tracked source, record
 hashes and sampling settings, and preserve failed acceptance outcomes. A later
 diagnostic does not retroactively turn an earlier failure into a pass.
 
+Automatic scheduling is covered by `sowilo.render_session` using a fake clock
+and controlled completion profiles: first sample, EWMA counts, caps and tails,
+progress independence, preview throttling and final frame, missing drawables,
+event polling during GPU work, cancellation and failure. Native integrator
+checks reject stale views, pending reads and duplicate submissions, compare
+sequential sums/AOVs across groupings, and reject rendering after numeric failure.
+CLI checks cover JSON v2, removed-option diagnostics and cancellation output
+against an equivalent uninterrupted render, without assuming a fixed group size.
+
 ## Remaining limits
 
 Metal uses the shared renderer and Runes math, acceleration resources and ray
@@ -179,9 +188,25 @@ thermal, power and cache conditions with the experiment in `archive/`.
 ### Timing scopes
 
 Report scene loading, scene upload/build, AS factory CPU time, kernel compile
-CPU time, first completed batch latency, batch CPU/GPU time and image output
+CPU time, first completed submission latency, submission CPU/GPU time and image output
 separately. AS factory time is already included in scene upload/build. GPU
 timestamps cover the whole batch submission, including uniform transfers and
 finite-status readback, rather than an isolated path kernel. Do not add nested
 timings together. Report each process's median, mean and p10/p90 alongside the
 raw series before aggregating repetitions. No speedup target is assumed.
+
+### Scheduling and interaction checks
+
+Compare preview and progress enabled/disabled with identical image settings.
+Record actual submissions and keep final images for strict comparison. Interpret
+each executable's timing schema and scheduling options according to its version.
+
+Use a separate bounded interaction matrix to record first presentation,
+presentation intervals, cancellation signal-to-exit time (including drain and
+saving), and peak process memory. First completed submission latency is not
+first drawable latency. When an older executable has no presentation timestamps,
+mark actual display timing unavailable; its batch log timestamps are only
+presentation-attempt bounds. Do not label these bounds as measured screen updates.
+Run headless measurements separately from native validation, builds and
+interaction tests. Record uncontrolled thermal/power conditions and interruptions;
+do not infer speedups from functional tests or from one short run.

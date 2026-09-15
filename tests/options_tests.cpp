@@ -25,9 +25,19 @@ int main() {
         check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
         check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"), "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan", "--size", "1280", "720", "--spp", "24",
-            "--depth", "12", "--seed", "4294967295", "--batch-spp", "3", "--exposure", "-1.5", "--preview", "--path", "test", "--out", "result"});
+            "--depth", "12", "--seed", "4294967295", "--exposure", "-1.5", "--preview", "--path", "test", "--out", "result"});
         check(custom.width == 1280 && custom.height == 720 && custom.spp == 24 && custom.depth == 12 &&
-            custom.seed == 0xffffffffu && custom.batch_spp == 3 && custom.exposure == -1.5f && custom.preview, "explicit render options");
+            custom.seed == 0xffffffffu && custom.exposure == -1.5f && custom.preview, "explicit render options");
+        for (const auto all : {false, true})
+            check(sowilo::render_usage(all).find("--batch-spp") == std::string::npos, "removed option in help");
+        for (const auto flag : {"--batch-spp", "--batch-spp=8"}) {
+            bool migration = false;
+            try { (void)parse({"a.json", flag, "8"}); }
+            catch (const std::invalid_argument &e) {
+                migration = std::string_view(e.what()).find("delete it") != std::string_view::npos;
+            }
+            check(migration, "removed batch option needs migration instructions");
+        }
         rejects({}); rejects({"--preview"}); rejects({"a.json", "--unknown"});
         rejects({"a.json", "--spp"}); rejects({"a.json", "--spp", "0"});
         rejects({"a.json", "--spp", "-1"}); rejects({"a.json", "--spp", "1.5"});

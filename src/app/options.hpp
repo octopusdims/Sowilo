@@ -15,7 +15,7 @@ struct RenderOptions {
     std::filesystem::path scene;
     std::optional<std::filesystem::path> output_name, output_directory, log;
     std::string backend{"auto"};
-    std::uint32_t width{256}, height{256}, spp{64}, depth{4}, batch_spp{8};
+    std::uint32_t width{256}, height{256}, spp{64}, depth{4};
     std::uint64_t seed{};
     SamplerKind sampler{SamplerKind::Independent};
     LightSamplerKind light_sampler{LightSamplerKind::Power};

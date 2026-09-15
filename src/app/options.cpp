@@ -27,7 +27,6 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--batch-spp", "N", "Samples per batch (8)", 1, true},
     Option{"--exposure", "EV", "Beauty exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
@@ -105,6 +104,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         if (enabled && arg.starts_with('-')) {
             const Option *spec = nullptr;
             for (const auto &entry : options) if (entry.name == arg) { spec = &entry; break; }
+            if (arg == "--batch-spp" || arg.starts_with("--batch-spp="))
+                throw std::invalid_argument("--batch-spp was removed; delete it to use automatic scheduling");
             if (!spec) throw std::invalid_argument("unknown option: " + std::string(arg));
             if (arg == "--help" || arg == "--help-all") {
                 cli.command = arg == "--help-all" ? Command::HelpAll : Command::Help;
@@ -145,7 +146,6 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     else if (value == "bvh") o.light_sampler = LightSamplerKind::Bvh;
                     else throw std::invalid_argument("--light-sampler must be power, uniform, or bvh");
                 }
-                else if (arg == "--batch-spp") o.batch_spp = integer(take(), arg);
                 else if (arg == "--aov") {
                     auto values = take();
                     for (;;) {
@@ -249,11 +249,11 @@ std::string render_usage(bool all) {
                "  and results/test.json.\n"
                "\nOptions can precede or follow the scene; repeated scalars use the last value.\n"
                "Progress and ETA are on; SOWILO_NO_PROGRESS=1 hides them.\n"
-               "Close preview or press Escape to save completed batches.\n";
+               "Close preview or press Escape to save completed samples.\n";
     } else {
         out << "\nWrites an image + JSON record to out/NAME/ by default.\n";
     }
-    out << "Ctrl+C saves completed batches.\n";
+    out << "Ctrl+C saves completed samples.\n";
     return out.str();
 }
 } // namespace sowilo

@@ -101,7 +101,7 @@ normal hemisphere mismatch. These diagnose opaque primary-vertex light
 connections; pixels without a sampled connection remain black. The diagnostic
 performs an additional closest-hit query without changing beauty's random draws.
 
-Use `--seed N`, `--batch-spp N` and `--exposure EV` to control the run. Samples
+Use `--seed N` and `--exposure EV` to control the run. Samples
 use all 64 seed bits. `--sampler independent|sobol` selects independent PCG
 or scrambled 32-dimensional Sobol sampling with hashed fallback dimensions.
 `--light-sampler power|uniform|bvh` selects power-weighted (default), uniform,
@@ -123,26 +123,44 @@ nested timings, not additional stages to add to the total. JSON timing excludes
 its own serialization/write; the log and terminal include that final stage.
 Preparation reports scene upload/build, integrator uploads, kernel recording
 and compilation separately, retaining elapsed phases on failure. `--time` also
-prints batch CPU/GPU totals and first-batch latency; unavailable GPU timing is
+prints submission CPU/GPU totals and first-submission latency; unavailable GPU timing is
 explicitly labelled.
 
-Progress and ETA are on by default, with no `--time` requirement, and refresh
-after every completed spp, even within a larger `--batch-spp` group. Progress
-uses one GPU submission per spp; `--batch-spp` still groups log statistics and
-preview updates. Disabling progress keeps the single submission per batch.
-ETA uses the cumulative completed-sample rate from the start of sampling (including preview,
-excluding preparation and output). Redirected progress has no terminal escape
-codes. Set `SOWILO_NO_PROGRESS=1` to disable it. Cancelled progress is not forced to 100%.
+Sampling is scheduled automatically: the first submission is 1 SPP, then measured
+completion times choose groups of 1–64 SPP, targeting 16 ms with preview or 50 ms
+without it. Growth is limited to twice the previous group; slow samples still
+finish in full. The removed `--batch-spp` option reports a migration error.
 
-Close the window, press Escape or Ctrl+C to save the completed sample batches.
-On macOS, Cmd+Q and the Dock Quit action also save completed batches.
+Progress and ETA are on by default and refresh at most every 100 ms, with forced
+start/end updates. `SOWILO_NO_PROGRESS=1` disables text without changing sampling
+or preview policy. ETA uses the completed-sample rate from the start of sampling
+(including preview, excluding preparation and output). Redirected progress has
+no terminal escape codes. Cancelled progress is not forced to 100%.
+
+Preview attempts to show the first validated 1 SPP result immediately, then
+shows the latest completed result at most 30 times per second. Intermediate
+images may be skipped; normal completion forces a final presentation attempt.
+A minimized window or unavailable drawable does not stop sampling. Window events
+are polled every 5 ms while waiting for a sampling submission.
+These are scheduling targets, not hard latency guarantees.
+
+Close the window, press Escape or Ctrl+C to stop new submissions, finish and
+validate the current submission, then save completed samples. On macOS, Cmd+Q
+and the Dock Quit action do the same. A failed submission invalidates the image;
+cancellation before any completed samples writes no image.
 The preview closes when rendering completes. Resizing it changes only the
 display size, with drawable pixels following the screen backing scale on macOS.
 Set `SOWILO_BUILD_PREVIEW=OFF` to omit native preview window support.
-The JSON record includes dimensions, seed, completed/requested SPP, depth,
-device/backend, both Git revisions and build-time dirty flags, and raw batch
-CPU/GPU timings. Kernel compilation, AS factory calls and first completed batch
-have separate CPU timings; GPU batch times include transfers and status readback.
+
+The JSON record uses `format_version: 2`. It includes dimensions, seed,
+completed/requested/submitted/displayed SPP, depth, device/backend, both Git
+revisions and build-time dirty flags. `scheduling` records the automatic policy;
+`timing.submissions` records actual sample intervals, CPU/GPU times and backend
+enqueue-to-completion `elapsed_ms`. The old `batch_spp` and `timing.batches`
+fields are removed. `timing.preview_updates` records successful presentation
+completion times relative to sampling and process start.
+Kernel compilation, AS factory calls and first completed submission have
+separate CPU timings; GPU submission times include transfers and status readback.
 
 The first version excludes glass, participating media, motion blur, curves,
 denoising, wavefront scheduling and neural rendering. Raw non-finite path

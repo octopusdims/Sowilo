@@ -95,7 +95,7 @@ can discard presentation without discarding sampling. Resizing changes the
 window extent only. The display texture is overwritten on the next conversion;
 consumers must finish using it first. Normal preview conversion downloads zero
 image bytes and uploads only the 8-byte SPP/exposure uniform. Sampling's separate
-finite-status readback is still present, and scheduling is unchanged.
+finite-status readback remains separate from display conversion.
 
 `tests/display_tests.cpp` checks exponent sweeps, subnormals, sRGB/quantization
 boundaries, extreme exposures, and multiple SPP counts on Interpreter, Metal
@@ -112,3 +112,34 @@ completion exactly once. A second submission and all Film/AOV reads are rejected
 while a batch is pending. Destruction drains outstanding work before releasing
 integrator resources. `BatchStatistics::elapsed_ms` is the backend submission's
 enqueue-to-completion time, independent of application polling delay.
+
+## Automatic application scheduling
+
+`RenderSession` owns the sample count, event polling, progress, cancellation
+and preview clocks. The integrator executes explicit ranges; it has no progress
+or per-sample observer. `render_batch(count)` remains a synchronous convenience
+wrapper around submit/wait/poll and always uses one dispatch.
+
+The first submission is 1 SPP. Subsequent counts use backend
+`SubmissionProfile::elapsed_ms / sample_count` with an exponential moving
+average (new observation weight 0.25). Divide the 16 ms preview or 50 ms headless
+budget by this estimate, round down, clamp to 1–64 and remaining samples, and
+limit growth to twice the previous count. Shrinking is immediate; invalid,
+zero or missing timing resets the policy to 1 SPP. The 5 ms polling interval
+is excluded from this estimate. A slow single sample is never interrupted.
+
+While the single submission is pending, the application handles window events
+and polls completion every 5 ms without reading shared sums. After validation,
+it may present the latest Film view. The first successful presentation and
+normal final result bypass the 30 Hz limit. Missing drawables are skipped;
+restoration presents the latest validated result at a safe completion boundary.
+Sampling, display conversion and presentation keep separate encoders.
+
+Cancellation stops new submissions and drains the current one. Valid completion
+counts toward saved output; failure poisons the integrator and prevents output.
+Progress reports only completed counts, at most every 100 ms plus forced
+start/end updates. It has no input into the sampling policy.
+
+The first-sample and measured-cost approach is informed by
+[Cycles' render scheduler](https://github.com/blender/blender/blob/main/intern/cycles/integrator/render_scheduler.cpp).
+The budgets, smoothing weight and count limits above are Sowilo's policy.

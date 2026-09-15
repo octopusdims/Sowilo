@@ -88,6 +88,8 @@ void batch_and_group(runes::Device &device) {
     (void)split.render_batch(3, {4, 16, 1});
     const auto old_view = split.gpu_film();
     split.submit_batch(4, {8, 8, 1});
+    check(!old_view.valid(), "pending write left an old Film view valid");
+    rejects([&] { (void)old_view.download(); }, "old view read pending sums");
     check(split.completed_spp() == 3, "submitted samples were reported completed");
     rejects([&] { split.submit_batch(1); }, "overlapping batch accepted");
     rejects([&] { (void)split.render_batch(1); }, "synchronous batch overlapped pending work");
@@ -103,28 +105,12 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { (void)old_view.download(); }, "stale GPU view downloaded newer sums");
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
     same(complete, split.film());
-    auto observed = make_integrator(device, host, gpu, 24, 24, 541, 6);
-    std::vector<std::uint32_t> notifications;
-    const SampleObserver on_sample = [&](std::uint32_t completed) {
-        notifications.push_back(completed);
-        check(observed.completed_spp() == completed && observed.film().samples_per_pixel() == completed,
-              "sample observer ran before sample completion");
-    };
-    (void)observed.render_batch(3, {8, 8, 1}, on_sample);
-    const auto observed_stats = observed.render_batch(4, {8, 8, 1}, on_sample);
-    check(notifications == std::vector<std::uint32_t>{1, 2, 3, 4, 5, 6, 7},
-          "sample observer skipped samples or reset at a batch boundary");
-    check(observed_stats.first_sample == 3 && observed_stats.sample_count == 4 && observed_stats.completed_spp == 7 &&
-          observed_stats.cpu_ms >= 0 && (!observed_stats.gpu_ms || *observed_stats.gpu_ms >= 0),
-          "per-sample observation changed aggregate batch statistics");
-    same(complete, observed.film());
-    GpuFilmView callback_view;
-    rejects([&] { (void)observed.render_batch(1, {8,8,1}, [&](std::uint32_t) {
-        callback_view = observed.gpu_film();
-        throw std::runtime_error("observer failure");
-    }); }, "observer failure was swallowed");
-    check(!callback_view.valid(), "failed batch retained a valid GPU view");
-    rejects([&] { (void)observed.gpu_film(); }, "failed integrator published a GPU view");
+    auto individual = make_integrator(device, host, gpu, 24, 24, 541, 6);
+    for (unsigned i = 1; i <= 7; ++i) {
+        const auto sample = individual.render_batch(1);
+        check(sample.first_sample == i - 1 && sample.completed_spp == i, "single-sample interval");
+    }
+    same(complete, individual.film());
     const auto retained = [&] {
         auto owner = std::move(split);
         return owner.gpu_film();
@@ -279,6 +265,8 @@ void finite_failure(runes::Device &device) {
     rejects([&] { (void)integrator.render_batch(4); }, "overflowing path contribution was silently sanitized");
     rejects([&] { (void)integrator.film(); }, "failed batch produced a usable film");
     rejects([&] { (void)integrator.gpu_film(); }, "failed batch produced a GPU film");
+    rejects([&] { integrator.submit_batch(1); }, "failed integrator accepted a submission");
+    rejects([&] { (void)integrator.poll_batch(); }, "failed integrator published completion");
     rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
 }
 void area_pdf_overflow_failure(runes::Device &device) {

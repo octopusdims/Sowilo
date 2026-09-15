@@ -24,8 +24,8 @@ public:
     [[nodiscard]] double compile_ms() const { return integrator_.compile_ms(); }
     void submit_batch(std::uint32_t count) { integrator_.submit_batch(count); }
     [[nodiscard]] std::optional<BatchStatistics> poll_batch() { return integrator_.poll_batch(); }
-    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count, const SampleObserver &on_sample = {}) {
-        return integrator_.render_batch(count, {8, 8, 1}, on_sample);
+    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count) {
+        return integrator_.render_batch(count);
     }
     [[nodiscard]] std::uint32_t completed_spp() const { return integrator_.completed_spp(); }
     [[nodiscard]] Film film() const { return integrator_.film(); }

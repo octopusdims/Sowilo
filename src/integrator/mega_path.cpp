@@ -272,34 +272,11 @@ std::optional<BatchStatistics> MegaPathIntegrator::poll_batch() {
     }
 }
 
-BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group,
-                                               const SampleObserver &on_sample) {
-    if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
-    if (impl_->pending) throw std::logic_error("a path tracing batch is already pending");
-    if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
-        throw std::invalid_argument("batch samples must be positive and fit the global sample index");
-    const auto start = std::chrono::steady_clock::now();
-    BatchStatistics total{impl_->completed, count, impl_->completed, 0., 0., 0.};
-    const auto step = on_sample ? 1u : count;
-    try {
-        for (std::uint32_t offset = 0; offset < count; offset += step) {
-            submit_batch(step, group);
-            // poll_batch owns validation and failure state, including a failed wait.
-            (void)impl_->pending->submission.wait();
-            const auto part = *poll_batch();
-            total.completed_spp = part.completed_spp;
-            total.elapsed_ms += part.elapsed_ms;
-            if (total.gpu_ms && part.gpu_ms) *total.gpu_ms += *part.gpu_ms;
-            else total.gpu_ms.reset();
-            if (on_sample) on_sample(part.completed_spp);
-        }
-    } catch (...) {
-        impl_->failed = true;
-        if (impl_->film_validity) impl_->film_validity->valid = false;
-        throw;
-    }
-    total.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
-    return total;
+BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
+    submit_batch(count, group);
+    // poll_batch owns validation and failure state, including a failed wait.
+    (void)impl_->pending->submission.wait();
+    return *poll_batch();
 }
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }

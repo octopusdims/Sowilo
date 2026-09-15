@@ -29,10 +29,10 @@ with tempfile.TemporaryDirectory(prefix="sowilo-cancel-") as temporary:
 
     def args(name, spp):
         return [str(exe), str(scene), "--backend", backend, "--size", "32", "32", "--spp", str(spp),
-                "--batch-spp", "8", "--sampler", "sobol", "--seed", "4294967315", "--film", "pfm",
+                "--sampler", "sobol", "--seed", "4294967315", "--film", "pfm",
                 "--aov", "ng,ns,ns-raw,shadow", "--path", str(root), "--out", name, "--log", str(root / f"{name}.log")]
 
-    for name, marker in (("early", "[stage] prepare_renderer started"), ("cancel", "[INFO] [batch]")):
+    for name, marker in (("early", "[stage] prepare_renderer started"), ("cancel", "[INFO] [submission]")):
         process = subprocess.Popen(args(name, 1000000), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
         try:
@@ -55,7 +55,10 @@ with tempfile.TemporaryDirectory(prefix="sowilo-cancel-") as temporary:
                 assert process.returncode == 0, (process.returncode, stdout, stderr)
                 metadata = json.loads((root / "cancel.json").read_text(encoding="utf-8"))
                 assert metadata["cancelled"] and 0 < metadata["spp"] < 1000000
-                assert metadata["spp"] % 8 == 0 and b"100.0%" not in stderr and stderr.endswith(b"\n")
+                assert b"100.0%" not in stderr and stderr.endswith(b"\n")
+                assert metadata["format_version"] == 2 and metadata["submitted_spp"] == metadata["spp"]
+                records = metadata["timing"]["submissions"]
+                assert records[0]["sample_count"] == 1 and records[-1]["completed_spp"] == metadata["spp"]
                 reference = subprocess.run(args("reference", metadata["spp"]), capture_output=True, timeout=120)
                 assert reference.returncode == 0, reference.stderr
                 for suffix in ("", "_ng", "_ns", "_ns-raw", "_shadow"):

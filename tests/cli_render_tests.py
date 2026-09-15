@@ -1,8 +1,9 @@
-"""Exercise the user-facing render path, output records and batching."""
+"""Exercise the user-facing render path, output records and automatic scheduling."""
 import json
+import math
+import os
 from pathlib import Path
 import re
-import struct
 import subprocess
 import sys
 import tempfile
@@ -17,9 +18,9 @@ if extra and not preview_requested:
     raise ValueError("usage: cli_render_tests.py BINARY SCENE [vulkan|metal] [preview]")
 
 
-def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", light="power", seed=19, aovs=False):
+def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independent", light="power", seed=19, aovs=False):
     args = [str(exe), str(scene_path), "--backend", backend, "--size", "40", "32",
-            "--spp", "4", "--depth", "4", "--seed", str(seed), "--batch-spp", str(batch),
+            "--spp", "4", "--depth", "4", "--seed", str(seed),
             "--sampler", sampler, "--light-sampler", light,
             "--exposure", "0.25", "--path", str(prefix.parent), "--out", prefix.name,
             "--film", "exr", "--log", str(prefix.parent / (prefix.name + ".log")), "--time"]
@@ -27,8 +28,9 @@ def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", l
         args.append("--preview")
     if aovs:
         args += ["--aov", "ng,ns", "--aov", "shadow,ns-raw,ng"]
+    env = dict(os.environ, SOWILO_NO_PROGRESS="1" if quiet else "0")
     try:
-        result = subprocess.run(args, text=True, encoding="utf-8", capture_output=True, timeout=120)
+        result = subprocess.run(args, text=True, encoding="utf-8", capture_output=True, timeout=120, env=env)
     except subprocess.TimeoutExpired as error:
         for captured, stream in ((error.stdout, sys.stdout), (error.stderr, sys.stderr)):
             if isinstance(captured, bytes):
@@ -41,7 +43,7 @@ def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", l
         raise AssertionError(result.stderr or f"renderer exited {result.returncode}")
     metadata = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8"))
     assert metadata["scene"] == scene_path.absolute().as_posix()
-    assert metadata["format"] == "sowilo.render" and metadata["format_version"] == 1
+    assert metadata["format"] == "sowilo.render" and metadata["format_version"] == 2
     assert metadata["spp"] == metadata["requested_spp"] == 4 and metadata["seed"] == seed
     assert metadata["sampler"] == sampler and metadata["light_sampler"] == light
     assert metadata["width"] == 40 and metadata["height"] == 32 and metadata["depth"] == 4
@@ -50,18 +52,39 @@ def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", l
     for component in ("sowilo", "runes"):
         assert re.fullmatch(r"[0-9a-f]{40}", metadata[component]["commit"])
         assert type(metadata[component]["dirty"]) is bool
-    records = metadata["timing"]["batches"]
-    assert len(records) == (4 + batch - 1) // batch
+    assert "batch_spp" not in metadata and "batches" not in metadata["timing"]
+    assert metadata["scheduling"] == {
+        "mode": "automatic", "first_spp": 1, "max_spp": 64, "target_ms": 16 if preview else 50,
+        "smoothing": .25, "max_growth": 2, "poll_ms": 5, "preview_hz": 30, "progress_ms": 100}
+    records = metadata["timing"]["submissions"]
+    assert records[0]["sample_count"] == 1
+    previous = 1
     completed = 0
     for record in records:
-        assert record["first_sample"] == completed and record["sample_count"] > 0
-        completed += record["sample_count"]
+        assert record["first_sample"] == completed and 1 <= record["sample_count"] <= min(64, previous * 2)
+        previous = record["sample_count"]
+        completed += previous
         assert record["completed_spp"] == completed and record["cpu_ms"] >= 0
         assert record["gpu_ms"] is None or record["gpu_ms"] >= 0
-    assert "Stage timings" in result.stdout and "ETA" in result.stderr and "\x1b" not in result.stderr
-    assert re.findall(r"(\d+)/4 SPP", result.stderr) == ["0", "1", "2", "3", "4"], \
-        "progress must refresh after every spp, including inside a larger batch"
-    assert "Completed batch CPU:" in result.stdout and "GPU:" in result.stdout and "First completed batch" in result.stdout
+        assert math.isfinite(record["elapsed_ms"]) and record["elapsed_ms"] >= 0
+    assert completed == 4 == metadata["submitted_spp"]
+    frames = metadata["timing"]["preview_updates"]
+    if preview:
+        assert frames[0]["completed_spp"] == 1 and frames[-1]["completed_spp"] == 4
+        assert metadata["displayed_spp"] == 4
+        for a, b in zip(frames, frames[1:-1]):
+            assert b["sample_elapsed_ms"] - a["sample_elapsed_ms"] >= 1000 / 30 - .001
+    else:
+        assert frames == [] and metadata["displayed_spp"] == 0
+    assert "Stage timings" in result.stdout and "\x1b" not in result.stderr
+    progress = [int(n) for n in re.findall(r"(\d+)/4 SPP", result.stderr)]
+    if quiet:
+        assert progress == [] and "ETA" not in result.stderr
+    else:
+        assert progress[0] == 0 and progress[-1] == 4 and "ETA" in result.stderr
+        assert progress == sorted(progress)
+        assert set(progress) <= {0, *(r["completed_spp"] for r in records)}
+    assert "Completed submission CPU:" in result.stdout and "GPU:" in result.stdout and "First completed submission" in result.stdout
     assert set(metadata["timing"]["preparation_phases_cpu_ms"]) == {
         "upload_scene_and_build", "prepare_render_resources", "upload_integrator", "record_kernel", "compile_kernel"}
     log = prefix.with_suffix(".log").read_text(encoding="utf-8")
@@ -79,20 +102,20 @@ def run(prefix, batch, preview=False, scene_path=scene, sampler="independent", l
 
 with tempfile.TemporaryDirectory(prefix="sowilo-cli-") as directory:
     directory = Path(directory)
-    one = run(directory / "one", 4)
-    assert run(directory / "batches", 1) == one, "batching changed encoded linear or displayed pixels"
+    one = run(directory / "one")
+    assert run(directory / "quiet", quiet=True) == one, "progress changed encoded linear or displayed pixels"
     if preview_requested:
-        assert run(directory / "preview", 2, True) == one, "preview changed rendered samples"
+        assert run(directory / "preview", preview=True) == one, "preview changed rendered samples"
     # Cornell uses built-in geometry, so its exact JSON can be relocated without assets.
     localized_scene = directory / "中文场景.json"
     localized_scene.write_bytes(scene.read_bytes())
-    assert run(directory / "localized", 4, scene_path=localized_scene) == one
-    assert run(directory / "中文输出", 4, aovs=True) == one, "AOV changed beauty"
-    assert run(directory / "high_seed", 4, seed=19 + 2**32) != one, "independent seed high bits ignored"
+    assert run(directory / "localized", scene_path=localized_scene) == one
+    assert run(directory / "中文输出", aovs=True) == one, "AOV changed beauty"
+    assert run(directory / "high_seed", seed=19 + 2**32) != one, "independent seed high bits ignored"
     for light in ("power", "uniform", "bvh"):
-        sobol = run(directory / (light + "_sobol"), 4, sampler="sobol", light=light, seed=2**63 + 19)
-        assert run(directory / (light + "_split"), 3, sampler="sobol", light=light, seed=2**63 + 19) == sobol
-        assert run(directory / (light + "_aovs"), 3, sampler="sobol", light=light, seed=2**63 + 19, aovs=True) == sobol
+        sobol = run(directory / (light + "_sobol"), sampler="sobol", light=light, seed=2**63 + 19)
+        assert run(directory / (light + "_split"), quiet=True, sampler="sobol", light=light, seed=2**63 + 19) == sobol
+        assert run(directory / (light + "_aovs"), quiet=True, sampler="sobol", light=light, seed=2**63 + 19, aovs=True) == sobol
         if preview_requested:
-            assert run(directory / (light + "_preview"), 2, True, sampler="sobol", light=light, seed=2**63 + 19) == sobol
-print("CLI output metadata, image formats, batching and requested preview checks passed")
+            assert run(directory / (light + "_preview"), preview=True, sampler="sobol", light=light, seed=2**63 + 19) == sobol
+print("CLI output metadata, image formats, automatic scheduling and requested preview checks passed")
