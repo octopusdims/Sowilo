@@ -105,3 +105,10 @@ conversion with the previous download/CPU-convert/upload path at 48x32 and
 means, logical image transfer bytes, and GPU time when available. Run it alone
 with validation disabled; it is a conversion measurement, not an end-to-end
 render speedup or a driver-allocation measurement.
+
+`submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
+no result until it has finished, then validates the whole image and publishes
+completion exactly once. A second submission and all Film/AOV reads are rejected
+while a batch is pending. Destruction drains outstanding work before releasing
+integrator resources. `BatchStatistics::elapsed_ms` is the backend submission's
+enqueue-to-completion time, independent of application polling delay.

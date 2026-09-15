@@ -9,6 +9,7 @@
 #include "integrator/path_samples.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
+#include <thread>
 
 #include <cmath>
 #include <iostream>
@@ -86,7 +87,18 @@ void batch_and_group(runes::Device &device) {
     auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
     (void)split.render_batch(3, {4, 16, 1});
     const auto old_view = split.gpu_film();
-    const auto second = split.render_batch(4, {8, 8, 1});
+    split.submit_batch(4, {8, 8, 1});
+    check(split.completed_spp() == 3, "submitted samples were reported completed");
+    rejects([&] { split.submit_batch(1); }, "overlapping batch accepted");
+    rejects([&] { (void)split.render_batch(1); }, "synchronous batch overlapped pending work");
+    rejects([&] { (void)split.film(); }, "pending sums were downloaded");
+    rejects([&] { (void)split.gpu_film(); }, "pending GPU sums were published");
+    rejects([&] { (void)split.aov(Aov::Ng); }, "pending AOV was downloaded");
+    std::optional<BatchStatistics> ready;
+    while (!(ready = split.poll_batch())) std::this_thread::yield();
+    const auto second = *ready;
+    check(second.elapsed_ms >= 0 && std::isfinite(second.elapsed_ms), "invalid completion timing");
+    rejects([&] { (void)split.poll_batch(); }, "completion was published twice");
     check(!old_view.valid(), "later batch left a stale GPU view valid");
     rejects([&] { (void)old_view.download(); }, "stale GPU view downloaded newer sums");
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
@@ -120,6 +132,7 @@ void batch_and_group(runes::Device &device) {
     same(complete, retained.download());
     rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); }, "sample interval overflow accepted");
     same(complete, whole.film());
+    { auto pending_owner = std::move(whole); pending_owner.submit_batch(1); }
     std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";
 }
 void depth_one_reference(runes::Device &device) {

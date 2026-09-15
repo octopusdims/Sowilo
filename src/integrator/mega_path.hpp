@@ -18,6 +18,8 @@ struct BatchStatistics {
     double cpu_ms{};
     // All batch submissions, including uniform uploads and finite-status readbacks.
     std::optional<double> gpu_ms;
+    // Backend enqueue-to-completion time, excluding UI polling and validation.
+    double elapsed_ms{};
 };
 
 class MegaPathIntegrator {
@@ -31,6 +33,9 @@ public:
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator(const MegaPathIntegrator &) = delete;
     MegaPathIntegrator &operator=(const MegaPathIntegrator &) = delete;
+    // One outstanding batch at a time. Completion is published only by poll_batch.
+    void submit_batch(std::uint32_t count, runes::ThreadgroupSize group = {8, 8, 1});
+    [[nodiscard]] std::optional<BatchStatistics> poll_batch();
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
         runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1},
         const SampleObserver &on_sample = {});

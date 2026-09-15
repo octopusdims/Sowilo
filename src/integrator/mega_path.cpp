@@ -61,6 +61,15 @@ struct MegaPathIntegrator::Impl {
     bool failed{};
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
+    struct Pending {
+        runes::Submission submission;
+        runes::Readback<std::uint32_t> status;
+        std::chrono::steady_clock::time_point start;
+        std::uint32_t first{}, count{};
+    };
+    std::optional<Pending> pending;
+    ~Impl() { if (pending) (void)pending->submission.wait(); }
+
 };
 
 MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuScene &scene, const RenderResources &resources,
@@ -218,55 +227,90 @@ MegaPathIntegrator::~MegaPathIntegrator() = default;
 MegaPathIntegrator::MegaPathIntegrator(MegaPathIntegrator &&) noexcept = default;
 MegaPathIntegrator &MegaPathIntegrator::operator=(MegaPathIntegrator &&) noexcept = default;
 
-BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group,
-                                               const SampleObserver &on_sample) {
+void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
+    if (impl_->pending) throw std::logic_error("a path tracing batch is already pending");
     if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
         throw std::invalid_argument("batch samples must be positive and fit the global sample index");
     const auto start = std::chrono::steady_clock::now();
-    const auto first = impl_->completed;
+    if (impl_->film_validity) impl_->film_validity->valid = false;
+    impl_->film_validity.reset();
     try {
-        std::optional<double> gpu_ms{0.};
-        const auto step = on_sample ? 1u : count;
+        runes::CommandEncoder commands;
+        check_gpu(commands.update(impl_->batch, runes::uint2{impl_->completed, count}));
+        check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->invalid, impl_->batch),
+            runes::DispatchSize::two(impl_->width, impl_->height), group));
+        auto status = check_gpu(commands.download(impl_->invalid));
+        auto submission = check_gpu(impl_->device.submit(std::move(commands)));
+        impl_->pending.emplace(std::move(submission), std::move(status), start, impl_->completed, count);
+    } catch (...) { impl_->failed = true; throw; }
+}
+
+std::optional<BatchStatistics> MegaPathIntegrator::poll_batch() {
+    if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
+    if (!impl_->pending) throw std::logic_error("no path tracing batch is pending");
+    auto &pending = *impl_->pending;
+    if (!pending.submission.ready()) return {};
+    try {
+        check_gpu(pending.submission.wait());
+        const auto invalid = check_gpu(pending.status.wait());
+        for (std::size_t i = 0; i != invalid.size(); ++i)
+            if (invalid[i]) throw std::runtime_error("non-finite path arithmetic at pixel " + std::to_string(i));
+        const auto profile = check_gpu(pending.submission.profile());
+        auto validity = std::make_shared<GpuFilmView::Validity>();
+        impl_->completed += pending.count;
+        impl_->film_validity = std::move(validity);
+        const BatchStatistics result{pending.first, pending.count, impl_->completed,
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pending.start).count(),
+            profile.gpu_ms, profile.elapsed_ms};
+        impl_->pending.reset();
+        return result;
+    } catch (...) {
+        impl_->failed = true;
+        impl_->pending.reset();
+        throw;
+    }
+}
+
+BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group,
+                                               const SampleObserver &on_sample) {
+    if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
+    if (impl_->pending) throw std::logic_error("a path tracing batch is already pending");
+    if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
+        throw std::invalid_argument("batch samples must be positive and fit the global sample index");
+    const auto start = std::chrono::steady_clock::now();
+    BatchStatistics total{impl_->completed, count, impl_->completed, 0., 0., 0.};
+    const auto step = on_sample ? 1u : count;
+    try {
         for (std::uint32_t offset = 0; offset < count; offset += step) {
-            if (impl_->film_validity) impl_->film_validity->valid = false;
-            impl_->film_validity.reset();
-            runes::CommandEncoder commands;
-            check_gpu(commands.update(impl_->batch, runes::uint2{first + offset, step}));
-            check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->invalid, impl_->batch),
-                runes::DispatchSize::two(impl_->width, impl_->height), group));
-            const auto status = check_gpu(commands.download(impl_->invalid));
-            const auto submission = check_gpu(impl_->device.submit(std::move(commands)));
-            check_gpu(submission.wait());
-            const auto invalid = check_gpu(status.wait());
-            for (std::size_t i = 0; i != invalid.size(); ++i)
-                if (invalid[i]) throw std::runtime_error("non-finite path arithmetic at pixel " + std::to_string(i));
-            const auto profile = check_gpu(submission.profile());
-            if (gpu_ms && profile.gpu_ms) *gpu_ms += *profile.gpu_ms;
-            else gpu_ms.reset();
-            impl_->completed += step;
-            impl_->film_validity = std::make_shared<GpuFilmView::Validity>();
-            // Notify only after the whole image's sample has completed and passed validation.
-            if (on_sample) on_sample(impl_->completed);
+            submit_batch(step, group);
+            // poll_batch owns validation and failure state, including a failed wait.
+            (void)impl_->pending->submission.wait();
+            const auto part = *poll_batch();
+            total.completed_spp = part.completed_spp;
+            total.elapsed_ms += part.elapsed_ms;
+            if (total.gpu_ms && part.gpu_ms) *total.gpu_ms += *part.gpu_ms;
+            else total.gpu_ms.reset();
+            if (on_sample) on_sample(part.completed_spp);
         }
-        return {first, count, impl_->completed,
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), gpu_ms};
     } catch (...) {
         impl_->failed = true;
         if (impl_->film_validity) impl_->film_validity->valid = false;
         throw;
     }
+    total.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
+    return total;
 }
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
 GpuFilmView MegaPathIntegrator::gpu_film() const {
-    if (!impl_ || impl_->failed) throw std::logic_error("cannot read a failed path integrator");
+    if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
     return {impl_->sums, impl_->film_validity, impl_->width, impl_->height, impl_->completed};
 }
 Film MegaPathIntegrator::film() const {
-    if (!impl_ || impl_->failed) throw std::logic_error("cannot read a failed path integrator");
+    if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
     const auto sum = check_gpu(impl_->sums.download());
     std::vector<Vec3> pixels; pixels.reserve(sum.size());
@@ -274,7 +318,7 @@ Film MegaPathIntegrator::film() const {
     return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed};
 }
 Film MegaPathIntegrator::aov(Aov kind) const {
-    if (!impl_ || impl_->failed || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
+    if (!impl_ || impl_->failed || impl_->pending || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
     const auto index = static_cast<unsigned>(kind);
     if (index >= 4 || !(impl_->aov_mask & (1u << index))) throw std::logic_error("AOV was not requested");
     const auto sum = check_gpu(impl_->aovs[index].download());
