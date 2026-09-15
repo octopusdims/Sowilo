@@ -29,6 +29,21 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert "Vulkan validation error:" not in result.stderr and "SYNC-HAZARD" not in result.stderr
         return result
 
+    # Automatic selection must resolve to the native backend in diagnostics,
+    # render records and logs; an explicit unavailable backend must not fall back.
+    device_info = invoke(["--device-info"], render=False)
+    assert f"Backend: {backend}\n" in device_info.stdout
+    assert invoke(["--device-info", "--backend", "auto"], render=False).stdout == device_info.stdout
+    other_backend = "vulkan" if backend == "metal" else "metal"
+    unavailable = invoke(["--device-info", "--backend", other_backend], 1, render=False)
+    assert "requested backend was not built: " + other_backend in unavailable.stderr
+    for name, selection in (("auto-default", []), ("auto-explicit", ["--backend", "auto"])):
+        invoke([scene, *selection, "--size", "2", "2", "--spp", "1", "--depth", "0",
+                "--path", root / name, "--log", root / f"{name}.log"], render=False)
+        metadata = json.loads((root / name / f"{name}.json").read_text(encoding="utf-8"))
+        assert metadata["backend"] == backend
+        assert f'"backend":"{backend}"' in (root / f"{name}.log").read_text(encoding="utf-8")
+
     cases = [([], f"out/{scene.stem}/{scene.stem}.ppm"), (["--out", "test"], "out/test/test.ppm"),
              (["--path", "results/demo"], "results/demo/demo.ppm"),
              (["--path", "results/demo/"], "results/demo/demo.ppm"),

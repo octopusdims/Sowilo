@@ -16,7 +16,7 @@ struct Option {
     bool advanced{};
 };
 constexpr std::array options{
-    Option{"--backend", "NAME", "vulkan (default) or metal", 1},
+    Option{"--backend", "NAME", "auto (default), vulkan or metal", 1},
     Option{"--size", "W H", "Image size (256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
     Option{"--depth", "N", "Max BSDF bounces (4; 0..1024)", 1},
@@ -124,7 +124,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             else if (arg == "--device-info") command(Command::DeviceInfo);
             else if (arg == "--backend") {
                 o.backend = take();
-                if (o.backend != "vulkan" && o.backend != "metal") throw std::invalid_argument("--backend must be vulkan or metal");
+                if (o.backend != "auto" && o.backend != "vulkan" && o.backend != "metal")
+                    throw std::invalid_argument("--backend must be auto, vulkan or metal");
             } else {
                 render_option = true;
                 if (arg == "--size") { o.width = integer(take(), arg); o.height = integer(take(), arg); }

@@ -19,6 +19,10 @@ int main() {
     try {
         const auto defaults = parse({"scenes/cornell_box/scene.json"});
         check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4, "defaults");
+        check(defaults.backend == "auto", "backend defaults to automatic selection");
+        check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto", "explicit automatic backend");
+        check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
+        check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
         check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"), "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan", "--size", "1280", "720", "--spp", "24",
             "--depth", "12", "--seed", "4294967295", "--batch-spp", "3", "--exposure", "-1.5", "--preview", "--path", "test", "--out", "result"});

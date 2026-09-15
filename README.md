@@ -66,6 +66,11 @@ For Metal, use the same scene and sampling options without `--preview`:
 ./build-metal/sowilo scenes/shaderball/scene.json --backend metal --size 1280 720 --spp 256 --depth 8 --path out/shaderball-metal --film exr
 ```
 
+The backend is selected automatically from the enabled native backend: Metal on
+macOS, Vulkan on Windows/Linux. `--backend metal|vulkan` overrides selection;
+`--backend auto` restores it. An unavailable explicit backend fails without
+switching to another one. Logs and render records identify the selected backend.
+
 Defaults are 256x256, 64 SPP, depth 4 and seed 0. `--film ppm|pfm|exr|png`
 selects one beauty image format (default PPM), accompanied by a JSON render record.
 Without `--path`, write `out/NAME/NAME.FORMAT` relative

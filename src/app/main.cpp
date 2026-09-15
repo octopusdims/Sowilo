@@ -32,6 +32,17 @@ std::string utf8(const std::filesystem::path &path) {
     const auto bytes = path.generic_u8string();
     return {bytes.begin(), bytes.end()};
 }
+std::string select_backend(std::string_view requested) {
+    if (requested != "auto") return std::string(requested);
+    // Runes currently provides Metal on macOS and Vulkan on Windows/Linux.
+#ifdef SOWILO_HAS_METAL
+    return "metal";
+#elif defined(SOWILO_HAS_VULKAN)
+    return "vulkan";
+#else
+    throw std::runtime_error("no rendering backend was built; enable Metal or Vulkan");
+#endif
+}
 std::expected<runes::Device, runes::Error> create_device(std::string_view backend) {
 #ifdef SOWILO_HAS_VULKAN
     if (backend == "vulkan") return runes::vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr});
@@ -39,7 +50,7 @@ std::expected<runes::Device, runes::Error> create_device(std::string_view backen
 #ifdef SOWILO_HAS_METAL
     if (backend == "metal") return runes::metal::create_device();
 #endif
-    return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable, .message = "requested backend was not built"});
+    return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable, .message = "requested backend was not built: " + std::string(backend)});
 }
 int render(const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock::time_point start, double validation_ms) {
     using namespace sowilo;
@@ -241,6 +252,8 @@ int main(int argc, char **argv) {
         if (cli.command == Command::Render) output = plan_outputs(cli.render, std::filesystem::path(SOWILO_PROJECT_ROOT) / "render.log");
     } catch (const std::exception &e) { std::cerr << "Sowilo: " << e.what() << "\nUse --help for usage.\n"; return 2; }
     try {
+        if (cli.command == Command::Render || cli.command == Command::DeviceInfo)
+            cli.render.backend = select_backend(cli.render.backend);
         switch (cli.command) {
             case Command::Help: std::cout << render_usage(); return 0;
             case Command::HelpAll: std::cout << render_usage(true); return 0;
