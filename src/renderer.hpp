@@ -27,6 +27,7 @@ public:
     }
     [[nodiscard]] std::uint32_t completed_spp() const { return integrator_.completed_spp(); }
     [[nodiscard]] Film film() const { return integrator_.film(); }
+    [[nodiscard]] GpuFilmView gpu_film() const { return integrator_.gpu_film(); }
     [[nodiscard]] Film aov(Aov kind) const { return integrator_.aov(kind); }
 };
 } // namespace sowilo

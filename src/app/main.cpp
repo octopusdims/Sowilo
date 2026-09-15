@@ -139,7 +139,7 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
                 batches.push_back(std::move(record));
                 if (preview) {
                     if (!preview->poll()) { stopped = true; break; }
-                    (void)preview->present(renderer->film(), o.exposure);
+                    (void)preview->present(renderer->gpu_film(), o.exposure);
                 }
             }
             progress.finish(completed);

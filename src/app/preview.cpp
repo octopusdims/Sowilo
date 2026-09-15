@@ -23,14 +23,14 @@ struct Preview::Impl {
     runes::Window window;
     runes::Stream stream;
     runes::Swapchain swapchain;
-    runes::Texture2D<runes::float4> image;
+    Display display;
     std::uint32_t width, height;
 
     Impl(const runes::Device &device, std::uint32_t w, std::uint32_t h)
         : window{{.title = "Sowilo", .size = {w, h}}},
           stream{check_gpu(device.create_stream())},
           swapchain{check_gpu(device.create_swapchain(window.surface(), {.width = w, .height = h}))},
-          image{device.create_texture2d<runes::float4>(w, h)}, width{w}, height{h} {}
+          display{device, w, h}, width{w}, height{h} {}
 };
 
 bool Preview::available() noexcept { return true; }
@@ -48,7 +48,7 @@ bool Preview::poll() {
     if (impl_->window.key_pressed(runes::WindowKey::escape)) impl_->window.request_close();
     return open();
 }
-bool Preview::present(const Film &film, float exposure_ev) {
+bool Preview::present(const GpuFilmView &film, float exposure_ev) {
     if (!open()) return false;
     if (film.width() != impl_->width || film.height() != impl_->height)
         throw std::invalid_argument("preview Film dimensions differ from the fixed render resolution");
@@ -57,16 +57,11 @@ bool Preview::present(const Film &film, float exposure_ev) {
     if (impl_->swapchain.options().width != width || impl_->swapchain.options().height != height)
         check_gpu(impl_->swapchain.resize(width, height));
 
-    // PNG and preview share the exact exposure/tonemap/sRGB/8-bit quantization.
-    // Runes presents this texture directly into an UNORM swapchain attachment;
-    // it does not apply another linear-to-sRGB transfer.
-    const auto bytes = display_pixels(film, exposure_ev);
-    std::vector<runes::float4> pixels(bytes.size() / 3);
-    for (std::size_t i = 0; i < pixels.size(); ++i)
-        pixels[i] = {bytes[i * 3] / 255.f, bytes[i * 3 + 1] / 255.f, bytes[i * 3 + 2] / 255.f, 1.f};
+    const auto &image = impl_->display.convert(film, exposure_ev);
+    // Presentation owns a separate encoder: a missing drawable may discard it
+    // without discarding either sampling or the completed display conversion.
     runes::CommandEncoder commands;
-    check_gpu(commands.upload(impl_->image, std::span<const runes::float4>{pixels}));
-    if (!check_gpu(commands.present(impl_->swapchain, impl_->image))) return false;
+    if (!check_gpu(commands.present(impl_->swapchain, image))) return false;
     check_gpu(check_gpu(impl_->stream.submit(std::move(commands))).wait());
     return true;
 }
@@ -86,7 +81,7 @@ Preview::Preview(const runes::Device &, std::uint32_t width, std::uint32_t heigh
 Preview::~Preview() = default;
 bool Preview::open() const { return false; }
 bool Preview::poll() { return false; }
-bool Preview::present(const Film &, float) { return false; }
+bool Preview::present(const GpuFilmView &, float) { return false; }
 void Preview::close() {}
 void Preview::resize(std::uint32_t width, std::uint32_t height) { valid_size(width, height); }
 #endif

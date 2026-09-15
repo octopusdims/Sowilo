@@ -59,6 +59,7 @@ struct MegaPathIntegrator::Impl {
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{};
     bool failed{};
+    std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
 };
 
@@ -228,6 +229,8 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
         std::optional<double> gpu_ms{0.};
         const auto step = on_sample ? 1u : count;
         for (std::uint32_t offset = 0; offset < count; offset += step) {
+            if (impl_->film_validity) impl_->film_validity->valid = false;
+            impl_->film_validity.reset();
             runes::CommandEncoder commands;
             check_gpu(commands.update(impl_->batch, runes::uint2{first + offset, step}));
             check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->invalid, impl_->batch),
@@ -242,16 +245,26 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
             if (gpu_ms && profile.gpu_ms) *gpu_ms += *profile.gpu_ms;
             else gpu_ms.reset();
             impl_->completed += step;
+            impl_->film_validity = std::make_shared<GpuFilmView::Validity>();
             // Notify only after the whole image's sample has completed and passed validation.
             if (on_sample) on_sample(impl_->completed);
         }
         return {first, count, impl_->completed,
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), gpu_ms};
-    } catch (...) { impl_->failed = true; throw; }
+    } catch (...) {
+        impl_->failed = true;
+        if (impl_->film_validity) impl_->film_validity->valid = false;
+        throw;
+    }
 }
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
+GpuFilmView MegaPathIntegrator::gpu_film() const {
+    if (!impl_ || impl_->failed) throw std::logic_error("cannot read a failed path integrator");
+    if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
+    return {impl_->sums, impl_->film_validity, impl_->width, impl_->height, impl_->completed};
+}
 Film MegaPathIntegrator::film() const {
     if (!impl_ || impl_->failed) throw std::logic_error("cannot read a failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");

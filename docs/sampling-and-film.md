@@ -68,3 +68,40 @@ Dependencies are nlohmann/json 3.12.0, TinyEXR at
 `31c1ad37456438565541f4919958214b6e762fb4`. Image codec implementations are private
 targets; the renderer does not depend on their APIs. Installed codec libraries
 and headers may be supplied instead of fetching these revisions.
+
+## GPU film and preview
+
+`Renderer::gpu_film()` and `MegaPathIntegrator::gpu_film()` return an owning,
+read-only view of validated sums and their completed SPP. A view survives the
+producer's destruction, but the next sampling step invalidates existing views
+before writing the shared buffer. Empty, stale and failed-batch views cannot be
+downloaded or converted. These calls and rendering must be serialized; this is
+not an asynchronous snapshot API. `film()` still downloads the unchanged CPU
+Film for file output. `GpuFilmView::upload()` creates an independent immutable
+GPU copy of an existing CPU Film.
+
+`Display` converts that view to a reusable RGBA32F texture. For exposure at or
+below 100 EV, it divides sums by SPP, uses a bounded log-space Reinhard transform,
+applies sRGB, and quantizes to 8-bit codes on the GPU. The accepted preview
+error is at most one 8-bit code value per channel relative to the CPU helper;
+PNG, PPM, PFM, EXR and AOV encoding are unchanged. Above 100 EV it uses the CPU
+helper and transfers the image: native GPU subnormal flushing can otherwise
+lose dark values that such large exposures make visible. The full existing
+exposure domain is retained.
+
+`Preview` combines Runes Window, Display and Swapchain. Conversion completes
+before presentation, which uses its own encoder and stream. A missing drawable
+can discard presentation without discarding sampling. Resizing changes the
+window extent only. The display texture is overwritten on the next conversion;
+consumers must finish using it first. Normal preview conversion downloads zero
+image bytes and uploads only the 8-byte SPP/exposure uniform. Sampling's separate
+finite-status readback is still present, and scheduling is unchanged.
+
+`tests/display_tests.cpp` checks exponent sweeps, subnormals, sRGB/quantization
+boundaries, extreme exposures, and multiple SPP counts on Interpreter, Metal
+and Vulkan. `sowilo_display_tests <backend> --measure` compares synchronous GPU
+conversion with the previous download/CPU-convert/upload path at 48x32 and
+1920x1080, excluding compilation and presentation. It reports five post-warmup
+means, logical image transfer bytes, and GPU time when available. Run it alone
+with validation disabled; it is a conversion measurement, not an end-to-end
+render speedup or a driver-allocation measurement.

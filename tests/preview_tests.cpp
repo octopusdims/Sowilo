@@ -25,15 +25,16 @@ int main() {
             sums.push_back({float(x) / width * 3.f, float(y) / height * 3.f, .1f});
         const Film film{width, height, sums, 2u};
         const auto before = display_pixels(film, .7f);
+        const auto gpu = GpuFilmView::upload(device, film);
         Preview preview{device, width, height};
         bool rejected = false;
-        try { (void)preview.present(Film{1u, 1u, {Vec3{1, 0, 0}}, 1u}); }
+        try { (void)preview.present(GpuFilmView::upload(device, Film{1u, 1u, {Vec3{1, 0, 0}}, 1u})); }
         catch (const std::invalid_argument &) { rejected = true; }
         if (!rejected) throw std::runtime_error("preview accepted a changed render resolution");
         unsigned frames = 0;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
         while (preview.poll() && frames < 3 && std::chrono::steady_clock::now() < deadline) {
-            if (preview.present(film, .7f)) {
+            if (preview.present(gpu, .7f)) {
                 ++frames;
                 if (frames == 1) preview.resize(173, 91);
                 if (frames == 2) preview.resize(67, 109);
@@ -43,7 +44,7 @@ int main() {
         if (film.width() != width || film.height() != height || display_pixels(film, .7f) != before)
             throw std::runtime_error("display resizing changed the fixed-resolution film");
         preview.close();
-        if (preview.open() || preview.poll() || preview.present(film))
+        if (preview.open() || preview.poll() || preview.present(gpu))
             throw std::runtime_error("closed preview remained active");
         std::cout << "Three native presentations, two display resizes and programmatic close passed\n";
 #else

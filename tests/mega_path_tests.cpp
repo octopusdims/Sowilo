@@ -72,6 +72,7 @@ void batch_and_group(runes::Device &device) {
     auto whole = make_integrator(device, host, gpu, 24, 24, 541, 6);
     check(whole.completed_spp() == 0, "new integrator has completed samples");
     rejects([&] { (void)whole.film(); }, "zero-spp film accepted");
+    rejects([&] { (void)whole.gpu_film(); }, "zero-spp GPU film accepted");
     rejects([&] { (void)whole.render_batch(0); }, "zero-sized sample batch accepted");
     const auto stats = whole.render_batch(7);
     check(stats.first_sample == 0 && stats.sample_count == 7 && stats.completed_spp == 7, "batch statistics sample interval");
@@ -79,11 +80,15 @@ void batch_and_group(runes::Device &device) {
           "invalid host/compile timings");
     check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
     const auto complete = whole.film();
+    same(complete, whole.gpu_film().download());
     const auto mean = average(complete);
     check(finite(mean) && mean.x > 0 && mean.y > 0 && mean.z > 0, "Cornell area-light image is black or invalid");
     auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
     (void)split.render_batch(3, {4, 16, 1});
+    const auto old_view = split.gpu_film();
     const auto second = split.render_batch(4, {8, 8, 1});
+    check(!old_view.valid(), "later batch left a stale GPU view valid");
+    rejects([&] { (void)old_view.download(); }, "stale GPU view downloaded newer sums");
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
     same(complete, split.film());
     auto observed = make_integrator(device, host, gpu, 24, 24, 541, 6);
@@ -101,6 +106,18 @@ void batch_and_group(runes::Device &device) {
           observed_stats.cpu_ms >= 0 && (!observed_stats.gpu_ms || *observed_stats.gpu_ms >= 0),
           "per-sample observation changed aggregate batch statistics");
     same(complete, observed.film());
+    GpuFilmView callback_view;
+    rejects([&] { (void)observed.render_batch(1, {8,8,1}, [&](std::uint32_t) {
+        callback_view = observed.gpu_film();
+        throw std::runtime_error("observer failure");
+    }); }, "observer failure was swallowed");
+    check(!callback_view.valid(), "failed batch retained a valid GPU view");
+    rejects([&] { (void)observed.gpu_film(); }, "failed integrator published a GPU view");
+    const auto retained = [&] {
+        auto owner = std::move(split);
+        return owner.gpu_film();
+    }();
+    same(complete, retained.download());
     rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); }, "sample interval overflow accepted");
     same(complete, whole.film());
     std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";
@@ -248,6 +265,7 @@ void finite_failure(runes::Device &device) {
     auto integrator = make_integrator(device, host, gpu, 8, 8, 11, 1);
     rejects([&] { (void)integrator.render_batch(4); }, "overflowing path contribution was silently sanitized");
     rejects([&] { (void)integrator.film(); }, "failed batch produced a usable film");
+    rejects([&] { (void)integrator.gpu_film(); }, "failed batch produced a GPU film");
     rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
 }
 void area_pdf_overflow_failure(runes::Device &device) {

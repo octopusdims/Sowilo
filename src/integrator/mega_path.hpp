@@ -1,6 +1,6 @@
 #pragma once
 
-#include "film/film.hpp"
+#include "film/gpu_film.hpp"
 #include "core/render_settings.hpp"
 #include "core/preparation.hpp"
 #include "scene/gpu_scene.hpp"
@@ -38,6 +38,7 @@ public:
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;
     [[nodiscard]] Film film() const;
+    [[nodiscard]] GpuFilmView gpu_film() const;
     [[nodiscard]] Film aov(Aov) const;
 };
 
