@@ -45,7 +45,7 @@ or newer and a device reporting ray-tracing support. Installed dependencies can
 be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
 For Vulkan, check `sowilo --device-info --backend vulkan`; the GPU must support
 acceleration structures, ray queries and buffer device addresses.
-`--validate scenes/cornell.json` checks a scene without creating GPU resources.
+`--validate scenes/cornell_box/scene.json` checks a scene without creating GPU resources.
 The Cornell and Shaderball fixtures are included; see [scene contracts](docs/scenes.md)
 and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3.12.0.
 
@@ -55,14 +55,14 @@ Use `sowilo --help` for common options and `sowilo --help-all` for the full
 option list, diagnostics and output naming rules.
 
 ```sh
-sowilo scenes/cornell.json --backend vulkan --size 640 640 --spp 256 --depth 8 --path out/cornell --film exr --time
+sowilo scenes/cornell_box/scene.json --backend vulkan --size 640 640 --spp 256 --depth 8 --path out/cornell --film exr --time
 sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --path out/shaderball --film png
 ```
 
 For Metal, use the same scene and sampling options without `--preview`:
 
 ```sh
-./build-metal/sowilo scenes/cornell.json --backend metal --size 640 640 --spp 256 --depth 8 --path out/cornell-metal --film exr
+./build-metal/sowilo scenes/cornell_box/scene.json --backend metal --size 640 640 --spp 256 --depth 8 --path out/cornell-metal --film exr
 ./build-metal/sowilo scenes/shaderball/scene.json --backend metal --size 1280 720 --spp 256 --depth 8 --path out/shaderball-metal --film exr
 ```
 

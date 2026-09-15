@@ -165,21 +165,21 @@ if(SOWILO_BUILD_TESTS)
             endif()
             add_test(NAME sowilo.cli.render.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_render_tests.py $<TARGET_FILE:sowilo>
-                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json ${sowilo_backend_name} ${sowilo_cli_preview_argument})
+                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json ${sowilo_backend_name} ${sowilo_cli_preview_argument})
             set_tests_properties(sowilo.cli.render.${sowilo_backend_name} PROPERTIES TIMEOUT 400)
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>
-                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json ${sowilo_backend_name})
+                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json ${sowilo_backend_name})
             set_tests_properties(sowilo.cli.contract.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
             add_test(NAME sowilo.cli.cancel.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_cancel_tests.py $<TARGET_FILE:sowilo>
-                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json ${sowilo_backend_name})
+                ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json ${sowilo_backend_name})
             set_tests_properties(sowilo.cli.cancel.${sowilo_backend_name} PROPERTIES TIMEOUT 240)
         endif()
     endforeach()
     add_test(NAME sowilo.cli.help COMMAND sowilo --help)
     add_test(NAME sowilo.cli.version COMMAND sowilo --version)
-    add_test(NAME sowilo.cli.validate COMMAND sowilo --validate ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell.json)
+    add_test(NAME sowilo.cli.validate COMMAND sowilo --validate ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json)
     add_test(NAME sowilo.cli.invalid COMMAND sowilo --unknown)
     set_tests_properties(sowilo.cli.invalid PROPERTIES WILL_FAIL TRUE)
     get_property(sowilo_tests DIRECTORY PROPERTY TESTS)

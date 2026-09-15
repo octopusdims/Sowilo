@@ -29,11 +29,11 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert "Vulkan validation error:" not in result.stderr and "SYNC-HAZARD" not in result.stderr
         return result
 
-    cases = [([], "out/cornell/cornell.ppm"), (["--out", "test"], "out/test/test.ppm"),
+    cases = [([], f"out/{scene.stem}/{scene.stem}.ppm"), (["--out", "test"], "out/test/test.ppm"),
              (["--path", "results/demo"], "results/demo/demo.ppm"),
              (["--path", "results/demo/"], "results/demo/demo.ppm"),
              (["--path", "results/demo", "--out", "test"], "results/demo/test.ppm"),
-             (["--path", "."], "cornell.ppm"),
+             (["--path", "."], f"{scene.stem}.ppm"),
              (["--path", "results/old/../normalized"], "results/normalized/normalized.ppm"),
              (["--path", root / "绝对目录"], "绝对目录/绝对目录.ppm")]
     for args, target in cases:
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     assert "Failed output:" in result.stderr and "image_ng.ppm" in result.stderr
     assert "Written before failure:" in result.stderr and (destination / "image.ppm").exists()
     assert not (destination / "image.json").exists()
-    default_log = scene.parent.parent / "render.log"
+    default_log = Path(__file__).resolve().parents[1] / "render.log"
     before = default_log.read_bytes() if default_log.exists() else None
     invoke(["--validate", scene], render=False)
     after = default_log.read_bytes() if default_log.exists() else None

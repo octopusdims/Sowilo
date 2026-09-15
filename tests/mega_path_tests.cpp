@@ -67,7 +67,7 @@ MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene 
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
 }
 void batch_and_group(runes::Device &device) {
-    const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell.json");
+    const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
     const auto gpu = upload_scene(device, host);
     auto whole = make_integrator(device, host, gpu, 24, 24, 541, 6);
     check(whole.completed_spp() == 0, "new integrator has completed samples");
@@ -282,7 +282,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
 }
 void light_strategy_means(runes::Device &device) {
     for (bool sky : {false,true}) {
-        auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR}/"scenes/cornell.json");
+        auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR}/"scenes/cornell_box/scene.json");
         if (sky) host.environment = environment_plane().environment;
         const auto scene = upload_scene(device,host);
         std::optional<Vec3> reference;

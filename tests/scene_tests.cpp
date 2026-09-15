@@ -66,7 +66,7 @@ void write_pfm(const std::filesystem::path &path, bool little_endian, float scal
 }
 
 void test_scene_contracts(const std::filesystem::path &source, const std::filesystem::path &temp) {
-    const auto cornell = load_scene(source / "scenes/cornell.json");
+    const auto cornell = load_scene(source / "scenes/cornell_box/scene.json");
     check(cornell.meshes.size() == 8 && cornell.instances.size() == 8, "Cornell geometry/instance count");
     check(cornell.materials.size() == 3 && cornell.emitters.size() == 1 && !cornell.environment, "Cornell material/light inventory");
     std::size_t triangles = 0;
@@ -83,7 +83,7 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     check(near(cornell.camera.position, {0.f, 1.f, 3.35f}), "camera preserved");
     check(!cornell.meshes[0].vertices[1].has_uv && near(cornell.meshes[0].vertices[1].uv.x, 0.f), "generated Cornell geometry must not invent UV coordinates");
 
-    Json document = read_json(source / "scenes/cornell.json");
+    Json document = read_json(source / "scenes/cornell_box/scene.json");
     document["meters_per_unit"] = .01;
     document["instances"][0]["translate"] = {100, 200, 300};
     document["instances"][0]["scale"] = {2, 3, 4};
@@ -102,7 +102,7 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
         write_text(temp / "bad.json", value.dump());
         rejects([&] { (void)load_scene(temp / "bad.json"); }, expected);
     };
-    const Json clean = read_json(source / "scenes/cornell.json");
+    const Json clean = read_json(source / "scenes/cornell_box/scene.json");
     document = clean; document["meters_per_unit"] = 1e100; bad(document, "finite float range");
     auto oversized = clean.dump();
     const auto number_at = oversized.find("\"meters_per_unit\":");

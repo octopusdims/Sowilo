@@ -275,7 +275,7 @@ int main(int argc, char **argv) {
         const auto device = sowilo::test::device(backend);
         check(device.capabilities().ray_tracing, "AOV tests require hardware ray queries");
         const std::filesystem::path source{SOWILO_SOURCE_DIR};
-        const auto cornell = load_scene(source / "scenes/cornell.json");
+        const auto cornell = load_scene(source / "scenes/cornell_box/scene.json");
         const auto cornell_gpu = upload_scene(device, cornell);
         // Mixed parity avoids camera rays exactly coincident with the outer
         // Cornell box silhouette, where float and double rounding can disagree.

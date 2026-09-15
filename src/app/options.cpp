@@ -227,7 +227,7 @@ std::string render_usage(bool all) {
     std::ostringstream out;
     out << "Sowilo - path tracer built with Runes\n"
            "Usage: sowilo [options] scene.json\n\n"
-           "  sowilo scenes/cornell.json --spp 256 --film exr\n\n"
+           "  sowilo scenes/cornell_box/scene.json --spp 256 --film exr\n\n"
            "Options (defaults in parentheses):\n";
     const auto print = [&](const Option &o) {
         auto label = std::string(o.name);
