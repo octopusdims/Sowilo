@@ -97,10 +97,11 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { (void)split.gpu_film(); }, "pending GPU sums were published");
     rejects([&] { (void)split.aov(Aov::Ng); }, "pending AOV was downloaded");
     std::optional<BatchStatistics> ready;
-    while (!(ready = split.poll_batch())) std::this_thread::yield();
+    while (!(ready = split.wait_batch_for(std::chrono::milliseconds{5}))) {}
     const auto second = *ready;
     check(second.elapsed_ms >= 0 && std::isfinite(second.elapsed_ms), "invalid completion timing");
     rejects([&] { (void)split.poll_batch(); }, "completion was published twice");
+    rejects([&] { (void)split.wait_batch_for(std::chrono::milliseconds{5}); }, "wait published completion twice");
     check(!old_view.valid(), "later batch left a stale GPU view valid");
     rejects([&] { (void)old_view.download(); }, "stale GPU view downloaded newer sums");
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
@@ -267,6 +268,7 @@ void finite_failure(runes::Device &device) {
     rejects([&] { (void)integrator.gpu_film(); }, "failed batch produced a GPU film");
     rejects([&] { integrator.submit_batch(1); }, "failed integrator accepted a submission");
     rejects([&] { (void)integrator.poll_batch(); }, "failed integrator published completion");
+    rejects([&] { (void)integrator.wait_batch_for(std::chrono::milliseconds{5}); }, "failed integrator accepted a wait");
     rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
 }
 void area_pdf_overflow_failure(runes::Device &device) {

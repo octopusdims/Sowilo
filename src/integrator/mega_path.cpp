@@ -247,10 +247,14 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
 }
 
 std::optional<BatchStatistics> MegaPathIntegrator::poll_batch() {
+    return wait_batch_for(std::chrono::nanoseconds::zero());
+}
+
+std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::nanoseconds timeout) {
     if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
     if (!impl_->pending) throw std::logic_error("no path tracing batch is pending");
     auto &pending = *impl_->pending;
-    if (!pending.submission.ready()) return {};
+    if (!pending.submission.wait_for(timeout)) return {};
     try {
         check_gpu(pending.submission.wait());
         const auto invalid = check_gpu(pending.status.wait());

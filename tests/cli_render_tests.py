@@ -54,7 +54,7 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
         assert type(metadata[component]["dirty"]) is bool
     assert "batch_spp" not in metadata and "batches" not in metadata["timing"]
     assert metadata["scheduling"] == {
-        "mode": "automatic", "first_spp": 1, "max_spp": 64, "target_ms": 16 if preview else 50,
+        "mode": "automatic", "first_spp": 1, "max_spp": 64, "target_ms": 16 if preview else 100,
         "smoothing": .25, "max_growth": 2, "poll_ms": 5, "preview_hz": 30, "progress_ms": 100}
     records = metadata["timing"]["submissions"]
     assert records[0]["sample_count"] == 1

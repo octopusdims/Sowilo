@@ -127,7 +127,7 @@ prints submission CPU/GPU totals and first-submission latency; unavailable GPU t
 explicitly labelled.
 
 Sampling is scheduled automatically: the first submission is 1 SPP, then measured
-completion times choose groups of 1–64 SPP, targeting 16 ms with preview or 50 ms
+completion times choose groups of 1–64 SPP, targeting 16 ms with preview or 100 ms
 without it. Growth is limited to twice the previous group; slow samples still
 finish in full. The removed `--batch-spp` option reports a migration error.
 
@@ -141,7 +141,8 @@ Preview attempts to show the first validated 1 SPP result immediately, then
 shows the latest completed result at most 30 times per second. Intermediate
 images may be skipped; normal completion forces a final presentation attempt.
 A minimized window or unavailable drawable does not stop sampling. Window events
-are polled every 5 ms while waiting for a sampling submission.
+are handled at most 5 ms apart while waiting for a sampling submission; GPU
+completion wakes the wait immediately.
 These are scheduling targets, not hard latency guarantees.
 
 Close the window, press Escape or Ctrl+C to stop new submissions, finish and

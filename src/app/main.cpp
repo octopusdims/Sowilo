@@ -130,7 +130,7 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
             bool progress_started = false;
             SessionCallbacks callbacks{
                 .submit = [&](std::uint32_t count) { renderer->submit_batch(count); },
-                .poll = [&] { return renderer->poll_batch(); },
+                .wait = [&](auto timeout) { return renderer->wait_batch_for(timeout); },
                 .cancelled = [&] { return bool(cancelled); },
                 .poll_events = [&] { return !preview || preview->poll(); },
                 .present = [&] { return preview->present(renderer->gpu_film(), o.exposure); },

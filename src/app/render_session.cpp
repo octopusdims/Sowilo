@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <thread>
 
 namespace sowilo {
 void AutoBatchPolicy::observe(const BatchStatistics &batch) {
@@ -20,11 +19,10 @@ std::uint32_t AutoBatchPolicy::next(std::uint32_t remaining) const {
     const auto estimate = static_cast<std::uint32_t>(std::clamp(std::floor(budget_ms_ / *sample_ms_), 1., double(max_samples)));
     return std::min({estimate, remaining, previous_ * 2u});
 }
-RenderSession::RenderSession(std::uint32_t target, bool preview, SessionCallbacks callbacks, Now now, Sleep sleep)
-    : target_{target}, preview_{preview}, callbacks_{std::move(callbacks)}, now_{std::move(now)}, sleep_{std::move(sleep)} {
-    if (!target_ || !callbacks_.submit || !callbacks_.poll || !now_ || (preview_ && !callbacks_.present))
+RenderSession::RenderSession(std::uint32_t target, bool preview, SessionCallbacks callbacks, Now now)
+    : target_{target}, preview_{preview}, callbacks_{std::move(callbacks)}, now_{std::move(now)} {
+    if (!target_ || !callbacks_.submit || !callbacks_.wait || !now_ || (preview_ && !callbacks_.present))
         throw std::invalid_argument("render session requires a target, renderer and optional preview presenter");
-    if (!sleep_) sleep_ = [](auto duration) { std::this_thread::sleep_for(duration); };
 }
 SessionResult RenderSession::run() {
     SessionResult result;
@@ -47,9 +45,8 @@ SessionResult RenderSession::run() {
         std::optional<BatchStatistics> batch;
         for (;;) {
             check_stop();
-            batch = callbacks_.poll();
+            batch = callbacks_.wait(poll_interval);
             if (batch) break;
-            sleep_(poll_interval);
         }
         if (batch->first_sample != result.completed_spp || batch->sample_count != count ||
             batch->completed_spp != result.submitted_spp)

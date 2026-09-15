@@ -7,6 +7,7 @@
 #include "core/render_statistics.hpp"
 #include <memory>
 #include <optional>
+#include <chrono>
 
 namespace sowilo {
 
@@ -23,9 +24,11 @@ public:
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator(const MegaPathIntegrator &) = delete;
     MegaPathIntegrator &operator=(const MegaPathIntegrator &) = delete;
-    // One outstanding batch at a time. Completion is published only by poll_batch.
+    // One outstanding batch at a time. Polling/waiting publishes validated completion once.
     void submit_batch(std::uint32_t count, runes::ThreadgroupSize group = {8, 8, 1});
     [[nodiscard]] std::optional<BatchStatistics> poll_batch();
+    // Wake on completion or timeout; an unfinished batch returns no result.
+    [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout);
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
         runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;

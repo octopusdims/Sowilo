@@ -35,14 +35,14 @@ void policy_tests() {
     AutoBatchPolicy smooth{false};
     smooth.observe({0, 16, 16, 0, {}, 160.}); // 10 ms/sample
     smooth.observe({16, 16, 32, 0, {}, 320.}); // EWMA = 12.5
-    check(smooth.next(100) == 4, "wrong smoothing or headless budget");
+    check(smooth.next(100) == 8, "wrong smoothing or headless budget");
     AutoBatchPolicy interactive{true};
     interactive.observe({0, 8, 8, 0, {}, 64.});
     check(interactive.next(100) == 2, "wrong preview budget");
 }
 struct Fake {
     RenderSession::Clock::time_point time{}, ready{};
-    unsigned completed{}, pending{}, event_calls{}, pending_events{}, sleeps{}, presents{};
+    unsigned completed{}, pending{}, event_calls{}, pending_events{}, waits{}, presents{};
     bool stop{}, visible{true}, fail{}, quiet{}, stop_in_flight{};
     double per_sample_ms{1.};
     std::vector<unsigned> counts, images, progress;
@@ -56,8 +56,11 @@ struct Fake {
                 counts.push_back(n);
                 ready = time + std::chrono::microseconds{static_cast<long long>(n * per_sample_ms * 1000)};
             },
-            .poll = [&]() -> std::optional<BatchStatistics> {
-                check(pending > 0, "poll without pending work");
+            .wait = [&](auto timeout) -> std::optional<BatchStatistics> {
+                check(pending > 0, "wait without pending work");
+                check(timeout == std::chrono::milliseconds{5}, "wrong event timeout");
+                ++waits;
+                time = std::min(ready, time + timeout);
                 if (time < ready) return {};
                 if (fail) throw std::runtime_error("GPU failure");
                 const auto n = pending, first = completed;
@@ -98,11 +101,7 @@ struct Fake {
         return std::chrono::duration<double, std::milli>(time.time_since_epoch()).count();
     }
     SessionResult run(unsigned target, bool preview, SessionCallbacks callbacks) {
-        RenderSession session{target, preview, std::move(callbacks), [&] { return time; }, [&](auto duration) {
-            check(duration == std::chrono::milliseconds{5}, "wrong polling interval");
-            ++sleeps;
-            time += duration;
-        }};
+        RenderSession session{target, preview, std::move(callbacks), [&] { return time; }};
         return session.run();
     }
     SessionResult run(unsigned target, bool preview) { return run(target, preview, callbacks()); }
@@ -116,11 +115,17 @@ void cadence_tests() {
     for (std::size_t i = 1; i + 1 < visible.image_times.size(); ++i)
         check(visible.image_times[i] - visible.image_times[i - 1] >= 1000. / 30. - 1e-5,
               "preview exceeded 30 Hz");
-    check(visible.images.size() < visible.counts.size() && visible.pending_events > 0 && visible.sleeps > 0,
+    check(visible.images.size() < visible.counts.size() && visible.pending_events > 0 && visible.waits > 0,
           "display not throttled or events blocked");
     check(visible.progress.front() == 0 && visible.progress.back() == 500, "progress endpoints missing");
     for (std::size_t i = 1; i + 1 < visible.progress_times.size(); ++i)
         check(visible.progress_times[i] - visible.progress_times[i - 1] >= 100., "progress exceeded 10 Hz");
+    check(visible.image_times.front() == 1., "first frame waited beyond GPU completion");
+    check(visible.ms() == 500., "completion waiting inserted idle time");
+    Fake fast;
+    fast.per_sample_ms = .1;
+    (void)fast.run(100, false);
+    check(std::abs(fast.ms() - 10.) < 1e-6, "sub-millisecond work waited until event deadline");
     Fake quiet;
     quiet.quiet = true;
     (void)quiet.run(500, true);
@@ -168,8 +173,8 @@ void cancellation_and_failure_tests() {
           "failed submission published a new frame");
     Fake bad_range;
     auto bad_callbacks = bad_range.callbacks();
-    bad_callbacks.poll = [poll = bad_callbacks.poll]() mutable {
-        auto batch = poll();
+    bad_callbacks.wait = [wait = bad_callbacks.wait](auto timeout) mutable {
+        auto batch = wait(timeout);
         if (batch) ++batch->first_sample;
         return batch;
     };

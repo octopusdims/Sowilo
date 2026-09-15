@@ -108,7 +108,8 @@ render speedup or a driver-allocation measurement.
 
 `submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
 no result until it has finished, then validates the whole image and publishes
-completion exactly once. A second submission and all Film/AOV reads are rejected
+completion exactly once. `wait_batch_for(timeout)` waits for completion or the
+timeout, using the same validation and publication path. A second submission and all Film/AOV reads are rejected
 while a batch is pending. Destruction drains outstanding work before releasing
 integrator resources. `BatchStatistics::elapsed_ms` is the backend submission's
 enqueue-to-completion time, independent of application polling delay.
@@ -122,14 +123,16 @@ wrapper around submit/wait/poll and always uses one dispatch.
 
 The first submission is 1 SPP. Subsequent counts use backend
 `SubmissionProfile::elapsed_ms / sample_count` with an exponential moving
-average (new observation weight 0.25). Divide the 16 ms preview or 50 ms headless
+average (new observation weight 0.25). Divide the 16 ms preview or 100 ms headless
 budget by this estimate, round down, clamp to 1–64 and remaining samples, and
 limit growth to twice the previous count. Shrinking is immediate; invalid,
-zero or missing timing resets the policy to 1 SPP. The 5 ms polling interval
-is excluded from this estimate. A slow single sample is never interrupted.
+zero or missing timing resets the policy to 1 SPP. Application waiting and validation
+are excluded from this estimate. A slow single sample is never interrupted.
 
 While the single submission is pending, the application handles window events
-and polls completion every 5 ms without reading shared sums. After validation,
+at most 5 ms apart without reading shared sums. Waiting wakes as soon as the
+submission completes, so short submissions incur no fixed polling delay. The
+JSON `scheduling.poll_ms` field records this maximum wait interval. After validation,
 it may present the latest Film view. The first successful presentation and
 normal final result bypass the 30 Hz limit. Missing drawables are skipped;
 restoration presents the latest validated result at a safe completion boundary.

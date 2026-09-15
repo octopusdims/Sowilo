@@ -210,3 +210,6 @@ presentation-attempt bounds. Do not label these bounds as measured screen update
 Run headless measurements separately from native validation, builds and
 interaction tests. Record uncontrolled thermal/power conditions and interruptions;
 do not infer speedups from functional tests or from one short run.
+
+Report time outside backend completion separately from GPU time: it includes
+CPU validation and completion waiting and does not isolate polling overhead.

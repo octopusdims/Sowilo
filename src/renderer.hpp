@@ -24,6 +24,9 @@ public:
     [[nodiscard]] double compile_ms() const { return integrator_.compile_ms(); }
     void submit_batch(std::uint32_t count) { integrator_.submit_batch(count); }
     [[nodiscard]] std::optional<BatchStatistics> poll_batch() { return integrator_.poll_batch(); }
+    [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout) {
+        return integrator_.wait_batch_for(timeout);
+    }
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count) {
         return integrator_.render_batch(count);
     }
