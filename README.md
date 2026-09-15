@@ -7,8 +7,8 @@ The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole cameras, matte and dielectric-coated plastic,
 filtered checker textures, triangle emitters and rotated HDR environments.
-Metal supports headless rendering through Runes. Native window preview currently
-requires Vulkan and GLFW; Cocoa/Metal preview is not implemented.
+Native window preview uses Cocoa on macOS with Metal, and GLFW on Windows/Linux
+with Vulkan. Both backends also support headless rendering.
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).
@@ -24,13 +24,13 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-On macOS, build and test the headless Metal renderer with:
+On macOS, build and test the Metal renderer with native preview:
 
 ```sh
 git submodule update --init --recursive
 cmake -S . -B build-metal -DCMAKE_BUILD_TYPE=Release \
   -DSOWILO_ENABLE_METAL=ON -DSOWILO_ENABLE_VULKAN=OFF \
-  -DSOWILO_BUILD_PREVIEW=OFF -DSOWILO_FETCH_DEPENDENCIES=ON
+  -DSOWILO_BUILD_PREVIEW=ON -DSOWILO_FETCH_DEPENDENCIES=ON
 cmake --build build-metal --parallel 6
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
   MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING=1 \
@@ -59,11 +59,11 @@ sowilo scenes/cornell_box/scene.json --backend vulkan --size 640 640 --spp 256 -
 sowilo scenes/shaderball/scene.json --backend vulkan --size 1280 720 --spp 256 --depth 8 --preview --path out/shaderball --film png
 ```
 
-For Metal, use the same scene and sampling options without `--preview`:
+On macOS, Metal is selected automatically; `--preview` opens a Cocoa window:
 
 ```sh
-./build-metal/sowilo scenes/cornell_box/scene.json --backend metal --size 640 640 --spp 256 --depth 8 --path out/cornell-metal --film exr
-./build-metal/sowilo scenes/shaderball/scene.json --backend metal --size 1280 720 --spp 256 --depth 8 --path out/shaderball-metal --film exr
+./build-metal/sowilo scenes/cornell_box/scene.json --size 640 640 --spp 256 --depth 8 --path out/cornell-metal --film exr
+./build-metal/sowilo scenes/shaderball/scene.json --preview --size 1280 720 --spp 256 --depth 8 --path out/shaderball-metal --film exr
 ```
 
 The backend is selected automatically from the enabled native backend: Metal on
@@ -135,8 +135,10 @@ excluding preparation and output). Redirected progress has no terminal escape
 codes. Set `SOWILO_NO_PROGRESS=1` to disable it. Cancelled progress is not forced to 100%.
 
 Close the window, press Escape or Ctrl+C to save the completed sample batches.
+On macOS, Cmd+Q and the Dock Quit action also save completed batches.
 The preview closes when rendering completes. Resizing it changes only the
-display size. Set `SOWILO_BUILD_PREVIEW=OFF` for a build without GLFW.
+display size, with drawable pixels following the screen backing scale on macOS.
+Set `SOWILO_BUILD_PREVIEW=OFF` to omit native preview window support.
 The JSON record includes dimensions, seed, completed/requested SPP, depth,
 device/backend, both Git revisions and build-time dirty flags, and raw batch
 CPU/GPU timings. Kernel compilation, AS factory calls and first completed batch

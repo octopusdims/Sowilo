@@ -3,8 +3,8 @@
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte and coated
 Plastic, filtered checkers, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
-Progressive window preview currently uses Vulkan and GLFW. GPU resources, builds,
-dispatch and presentation belong to Runes.
+Progressive window preview uses Cocoa/Metal on macOS and GLFW/Vulkan on
+Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
 
 ## Repeating checks
 
@@ -53,7 +53,7 @@ shared native suites with Metal API and GPU validation enabled:
 ```bash
 cmake -S . -B build-metal-debug -DCMAKE_BUILD_TYPE=Debug \
   -DSOWILO_ENABLE_METAL=ON -DSOWILO_ENABLE_VULKAN=OFF \
-  -DSOWILO_BUILD_PREVIEW=OFF -DSOWILO_FETCH_DEPENDENCIES=ON
+  -DSOWILO_BUILD_PREVIEW=ON -DSOWILO_FETCH_DEPENDENCIES=ON
 cmake --build build-metal-debug --parallel 6
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
   MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING=1 \
@@ -62,7 +62,7 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
   ctest --test-dir build-metal-debug --output-on-failure
 cmake -S . -B build-metal-release -DCMAKE_BUILD_TYPE=Release \
   -DSOWILO_ENABLE_METAL=ON -DSOWILO_ENABLE_VULKAN=OFF \
-  -DSOWILO_BUILD_PREVIEW=OFF -DSOWILO_FETCH_DEPENDENCIES=ON
+  -DSOWILO_BUILD_PREVIEW=ON -DSOWILO_FETCH_DEPENDENCIES=ON
 cmake --build build-metal-release --parallel 6
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
   MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING=1 \
@@ -79,8 +79,12 @@ settings](https://developer.apple.com/documentation/xcode/validating-your-apps-m
 These commands define the verification procedure; record actual outcomes for
 each revision and device. Treat Metal validation diagnostics and skipped required
 native tests as failures to verify, not as passing coverage. The shared AOV and
-mega-path suites exercise native intersections, ray origins and transport;
-Metal preview is a separate, unimplemented feature.
+mega-path suites exercise native intersections, ray origins and transport.
+The preview suite presents three actual frames, resizes the display twice and
+closes it. Cocoa checks additionally exercise backing-pixel sizes, minimizing
+and restoring, Escape, native close and Quit. CLI preview runs must match the
+headless image bytes. Native window checks require a logged-in desktop session;
+use a separate preview-disabled build for headless environments.
 
 Also build without Vulkan, Metal and preview, and run the CPU CLI/options and
 preview-stub checks.
@@ -112,9 +116,9 @@ diagnostic does not retroactively turn an earlier failure into a pass.
 ## Remaining limits
 
 Metal uses the shared renderer and Runes math, acceleration resources and ray
-queries; Cocoa/Metal native preview remains unimplemented. Linux Vulkan
-execution is unverified. Interpreter ray tracing reports unsupported. Backend
-verification requires recorded native runs; enabling a build option is not
+queries and native Cocoa presentation. Linux Vulkan execution is unverified.
+Interpreter ray tracing reports unsupported. Backend verification requires
+recorded native runs; enabling a build option is not
 evidence of a passing backend.
 Complete representative-scene agreement with an independent renderer remains
 an open acceptance item; unit checks and a rendered image alone do not establish

@@ -22,7 +22,7 @@ constexpr std::array options{
     Option{"--depth", "N", "Max BSDF bounces (4; 0..1024)", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
     Option{"--path", "DIR", "Output directory (out/NAME)", 1},
-    Option{"--preview", "", "Preview window (Vulkan only)", 0},
+    Option{"--preview", "", "Show a native preview window", 0},
     Option{"--time", "", "Show detailed timings", 0},
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
