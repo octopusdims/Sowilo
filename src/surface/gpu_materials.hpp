@@ -11,7 +11,11 @@ struct GpuMaterials {
     runes::Buffer<runes::float4> absorption_thickness, checker_transforms;
     runes::Buffer<runes::float2> alpha_eta;
     runes::Buffer<std::uint32_t> kinds, checker_indices;
-    bool has_plastic{}, has_checkers{};
+    runes::Buffer<std::uint32_t> image_indices;
+    runes::Buffer<runes::uint4> image_info;
+    runes::Buffer<runes::float4> image_transforms;
+    runes::Buffer<runes::float3> image_pixels;
+    bool has_plastic{}, has_checkers{}, has_images{};
 };
 inline GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene) {
     auto valid = [](bool condition, const std::string &where, const char *message) {
@@ -29,6 +33,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     std::vector<runes::float4> absorption_thickness, transforms;
     std::vector<runes::float2> alpha_eta;
     std::vector<std::uint32_t> kinds, checkers;
+    std::vector<std::uint32_t> images;
     for (const auto &material : scene.materials) {
         const auto where = "material '" + material.name + "'";
         valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic, where, "unsupported material kind");
@@ -40,6 +45,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
         valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where, "thickness must be finite and nonnegative");
         valid(!material.checker_index || *material.checker_index < scene.checkers.size(), where, "checker index is out of range");
+        valid(!material.image_index || *material.image_index < scene.images.size(), where, "image index is out of range");
+        valid(!(material.checker_index && material.image_index), where, "multiple color textures");
         const bool plastic = material.kind == MaterialKind::Plastic;
         const float roughness = std::max(material.roughness, .001f);
         result.has_plastic |= plastic;
@@ -48,6 +55,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
         kinds.push_back(plastic ? 1u : 0u);
         checkers.push_back(material.checker_index.value_or(~0u));
+        images.push_back(material.image_index.value_or(~0u));
     }
     result.has_checkers = !scene.checkers.empty();
     for (const auto &checker : scene.checkers) {
@@ -67,11 +75,55 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     result.checker_even = check_gpu(device.create_buffer<runes::float3>(even));
     result.checker_odd = check_gpu(device.create_buffer<runes::float3>(odd));
     result.checker_transforms = check_gpu(device.create_buffer<runes::float4>(transforms));
+    result.has_images = !scene.images.empty();
+    if (result.has_images) {
+        std::vector<runes::uint4> info;
+        std::vector<runes::float4> uv_transforms;
+        std::vector<runes::float3> pixels;
+        for (const auto &texture : scene.images) {
+            const auto &image = texture.image;
+            valid(image.width && image.height && image.pixels.size() == std::uint64_t(image.width) * image.height,
+                  texture.name, "invalid image dimensions");
+            valid(image.pixels.size() <= std::numeric_limits<std::uint32_t>::max() - pixels.size(), texture.name, "image atlas too large");
+            valid(std::isfinite(texture.uv_scale.x) && std::isfinite(texture.uv_scale.y) &&
+                  std::isfinite(texture.uv_offset.x) && std::isfinite(texture.uv_offset.y), texture.name, "invalid image UV transform");
+            info.push_back({image.width, image.height, static_cast<std::uint32_t>(pixels.size()), 0});
+            uv_transforms.push_back({texture.uv_scale.x, texture.uv_scale.y, texture.uv_offset.x, texture.uv_offset.y});
+            for (const auto &pixel : image.pixels) {
+                valid(reflectance(pixel), texture.name, "image reflectance must be in [0,1]");
+                pixels.push_back(to_runes(pixel));
+            }
+        }
+        result.image_indices = check_gpu(device.create_buffer<std::uint32_t>(images));
+        result.image_info = check_gpu(device.create_buffer<runes::uint4>(info));
+        result.image_transforms = check_gpu(device.create_buffer<runes::float4>(uv_transforms));
+        result.image_pixels = check_gpu(device.create_buffer<runes::float3>(pixels));
+    }
     return result;
 }
 } // namespace sowilo
 
 namespace sowilo::gpu {
+// Repeat addressing, bilinear reconstruction. Image rows are top-down;
+// PBRT UV coordinates put (0,0) at the bottom-left corner.
+inline Float3 image_color(const GpuMaterials &materials, U index, V2 uv) {
+    const auto info = materials.image_info->read(index);
+    const auto transform = materials.image_transforms->read(index);
+    const auto width = extract<0>(info), height = extract<1>(info), offset = extract<2>(info);
+    const auto u = extract<0>(uv) * extract<0>(transform) + extract<2>(transform);
+    const auto v = 1.f - (extract<1>(uv) * extract<1>(transform) + extract<3>(transform));
+    const auto x = (u - floor(u)) * cast<float>(width) - .5f;
+    const auto y = (v - floor(v)) * cast<float>(height) - .5f;
+    const auto fx = x - floor(x), fy = y - floor(y);
+    const auto x0 = cast<std::uint32_t>(floor(x) + cast<float>(width)) % width;
+    const auto y0 = cast<std::uint32_t>(floor(y) + cast<float>(height)) % height;
+    const auto x1 = (x0 + 1u) % width, y1 = (y0 + 1u) % height;
+    const auto a = materials.image_pixels->read(offset + y0 * width + x0);
+    const auto b = materials.image_pixels->read(offset + y0 * width + x1);
+    const auto c = materials.image_pixels->read(offset + y1 * width + x0);
+    const auto d = materials.image_pixels->read(offset + y1 * width + x1);
+    return scale(scale(a, 1.f - fx) + scale(b, fx), 1.f - fy) + scale(scale(c, 1.f - fx) + scale(d, fx), fy);
+}
 inline BsdfParameters material_parameters(const GpuMaterials &materials, U index, const Surface &surface) {
     Float3 color = materials.colors->read(index);
     if (materials.has_checkers) {
@@ -84,6 +136,10 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             color = checker(uv, surface.footprint_u * absolute(scale_u), surface.footprint_v * absolute(scale_v),
                 materials.checker_even->read(checker_index), materials.checker_odd->read(checker_index));
         });
+    }
+    if (materials.has_images) {
+        const auto image_index = materials.image_indices->read(index);
+        if_(image_index != ~0u, [&] { color = image_color(materials, image_index, surface.uv); });
     }
     const auto absorption = materials.absorption_thickness->read(index);
     const auto parameters = materials.alpha_eta->read(index);

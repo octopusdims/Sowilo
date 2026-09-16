@@ -19,6 +19,7 @@ struct Material {
     float ior{1.5f};
     bool remap_roughness{true};
     std::optional<std::uint32_t> checker_index;
+    std::optional<std::uint32_t> image_index;
 };
 
 } // namespace sowilo

@@ -217,12 +217,42 @@ void device_values(Device &device) {
         near(actual[i * 5 + 4][3], m.thickness, "GPU coating thickness");
     }
 }
+void image_values(Device &device) {
+    HostScene scene;
+    scene.images = {{"corners", {2, 2, {{1,0,0}, {0,1,0}, {0,0,1}, {1,1,1}}}, {1,1}, {0,0}}};
+    Material m; m.image_index = 0u; scene.materials.push_back(m);
+    const auto table = upload_materials(device, scene);
+    std::vector<float2> uv{{.25f,.75f}, {.75f,.75f}, {.25f,.25f}, {.75f,.25f}, {.5f,.5f}, {-.75f,1.75f}, {0,0}};
+    std::vector<Vec3> expected{{1,0,0}, {0,1,0}, {0,0,1}, {1,1,1}, {.5f,.5f,.5f}, {1,0,0}, {.5f,.5f,.5f}};
+    auto input = require(device.create_buffer<float2>(uv));
+    auto output = device.create_buffer<float3>(uv.size());
+    Kernel1D kernel = [&](BufferRead<float2> in, BufferWrite<float3> out) {
+        const auto i = dispatch_id().x;
+        gpu::Surface surface; surface.uv = in.read(i);
+        out.write(i, gpu::material_parameters(table, UInt{0u}, surface).color);
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(uv.size()), 32u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    for (unsigned i = 0; i < uv.size(); ++i) {
+        near(actual[i][0], expected[i].x, "image red");
+        near(actual[i][1], expected[i].y, "image green");
+        near(actual[i][2], expected[i].z, "image blue");
+    }
+    scene.materials[0].image_index = 1u;
+    rejects([&] { (void)upload_materials(device, scene); }, "image index");
+    scene.materials[0].image_index = 0u;
+    scene.images[0].image.pixels[0].x = 2.f;
+    rejects([&] { (void)upload_materials(device, scene); }, "image reflectance");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        host_validation(device); device_values(device);
+        host_validation(device); device_values(device); image_values(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

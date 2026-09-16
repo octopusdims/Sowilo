@@ -187,9 +187,27 @@ HostScene load_scene(const std::filesystem::path &path) {
         (void)reference(vacuum_names, word(document, "environment_medium", root), root + "/environment_medium");
     if (!list(document, "lights", root).empty()) fail(root + "/lights", "only area emitters and image environment are supported");
 
-    Names checker_names, material_names, emitter_names, mesh_names, instance_names;
+    Names checker_names, image_names, texture_names, material_names, emitter_names, mesh_names, instance_names;
     for (const auto &texture : list(document, "textures", root)) {
         const auto where = root + "/textures";
+        insert(texture_names, word(texture, "id", where), texture_names.size(), where);
+        if (word(texture, "type", where) == "image") {
+            fields(texture, {"id", "type", "filename", "coordinates"}, where);
+            ImageTexture image;
+            image.name = word(texture, "id", where);
+            image.image = load_pfm(asset_path(source, required(texture, "filename", where), where));
+            for (const auto &pixel : image.image.pixels)
+                if (!finite(pixel) || pixel.x < 0 || pixel.y < 0 || pixel.z < 0 || pixel.x > 1 || pixel.y > 1 || pixel.z > 1)
+                    fail(where, "image reflectance must be in [0,1]");
+            const auto &coordinates = required(texture, "coordinates", where);
+            fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
+            if (word(coordinates, "type", where) != "uv_mapping") fail(where, "only UV mapping is supported");
+            if (coordinates.contains("scale")) image.uv_scale = vec2(coordinates.at("scale"), where);
+            if (coordinates.contains("offset")) image.uv_offset = vec2(coordinates.at("offset"), where);
+            insert(image_names, image.name, scene.images.size(), where);
+            scene.images.push_back(std::move(image));
+            continue;
+        }
         fields(texture, {"id", "type", "dimensions", "even", "odd", "coordinates"}, where);
         if (word(texture, "type", where) != "checker" || scalar(texture, "dimensions", 2.f, where) != 2.f)
             fail(where, "only 2D checker texture is supported");
@@ -218,7 +236,11 @@ HostScene load_scene(const std::filesystem::path &path) {
         Material material; material.name = word(surface, "id", where);
         material.kind = type == "matte" ? MaterialKind::Matte : MaterialKind::Plastic;
         if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
-        if (surface.contains("color_texture")) material.checker_index = reference(checker_names, word(surface, "color_texture", where), where + "/color_texture");
+        if (surface.contains("color_texture")) {
+            const auto name = word(surface, "color_texture", where);
+            if (image_names.contains(name)) material.image_index = image_names.at(name);
+            else material.checker_index = reference(checker_names, name, where + "/color_texture");
+        }
         if (surface.contains("absorption")) material.absorption = color(surface.at("absorption"), where + "/absorption", false);
         material.roughness = scalar(surface, "roughness", .5f, where);
         material.ior = scalar(surface, "ior", 1.5f, where);

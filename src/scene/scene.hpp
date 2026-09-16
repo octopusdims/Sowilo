@@ -9,6 +9,7 @@
 #include "light/environment_image_loader.hpp"
 #include "surface/material.hpp"
 #include "texture/checker.hpp"
+#include "texture/image.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -36,6 +37,7 @@ struct HostScene {
     std::vector<Instance> instances;
     std::vector<Material> materials;
     std::vector<Checker> checkers;
+    std::vector<ImageTexture> images;
     std::vector<AreaEmitter> emitters;
     std::optional<Environment> environment;
 };

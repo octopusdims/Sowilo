@@ -190,6 +190,27 @@ void test_assets(const std::filesystem::path &temp) {
     write_text(temp / "invalid.pfm", "PF\n1 1\n0\n");
     rejects([&] { (void)load_pfm(temp / "invalid.pfm"); }, "invalid PFM scale");
 }
+void test_image_texture(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    write_pfm(temp / "reflectance.pfm", true, .1f);
+    document["textures"] = Json::array({{{"id", "image"}, {"type", "image"}, {"filename", "reflectance.pfm"},
+        {"coordinates", {{"type", "uv_mapping"}, {"scale", {2, -3}}, {"offset", {.1, .2}}}}}});
+    document["surfaces"][0]["color_texture"] = "image";
+    const auto path = temp / "image.json";
+    write_text(path, document.dump());
+    const auto scene = load_scene(path);
+    check(scene.images.size() == 1 && scene.materials[0].image_index == 0u && !scene.materials[0].checker_index,
+          "image references are separate from checkers");
+    check(near(scene.images[0].image.pixels[0], {.4f,.5f,.6f}), "image loader preserves linear RGB and orientation");
+    check(near(scene.images[0].uv_scale.y, -3) && near(scene.images[0].uv_offset.x, .1f), "image UV mapping preserved");
+    document["textures"].push_back(document["textures"][0]);
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "duplicate id");
+    document["textures"].erase(1);
+    write_pfm(temp / "reflectance.pfm", true, 1.f);
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "image reflectance");
+}
 } // namespace
 
 int main() {
@@ -197,6 +218,7 @@ int main() {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
+        test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;
     } catch (const std::exception &error) {
