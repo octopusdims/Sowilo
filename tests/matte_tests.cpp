@@ -121,7 +121,6 @@ void pdf_values(Device &device) {
 }
 
 void scattering_contract(Device &device) {
-    static_assert(static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection | gpu::ScatterFlags::Delta) == 5u);
     const std::vector<float4> input{{.25f, 0, 0, 0}, {1, 0, 0, 0}, {1.5f, 0, 0, 0}, {0, 0, 0, 0},
         {-1, 0, 0, 0}, {std::numeric_limits<float>::infinity(), 0, 0, 0},
         {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0}};
@@ -134,14 +133,13 @@ void scattering_contract(Device &device) {
         const auto delta = gpu::discrete_scatter(direction, coefficient, probability, gpu::ScatterFlags::Reflection);
         const gpu::Evaluation evaluation{coefficient, gpu::solid_angle_pdf(probability)};
         const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
-        const auto rejected = gpu::continuous_scatter(evaluation, surface, direction,
-            gpu::ScatterFlags::Reflection | gpu::ScatterFlags::Delta);
+        const auto rejected = gpu::continuous_scatter(
+            gpu::Evaluation{coefficient, gpu::discrete_pdf(probability)}, surface, direction,
+            gpu::ScatterFlags::Reflection);
         const auto null = gpu::null_scatter();
         const auto transmission = gpu::discrete_scatter(-direction, coefficient, Float{1.f}, gpu::ScatterFlags::Transmission);
-        const gpu::Scatter delta_with_density{direction, coefficient, gpu::solid_angle_pdf(Float{.5f}),
-            UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection | gpu::ScatterFlags::Delta)}};
-        const gpu::Scatter continuous_with_mass{direction, coefficient, gpu::discrete_pdf(Float{.5f}),
-            UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection)}};
+        const gpu::Scatter area_sample{direction, coefficient, gpu::area_pdf(Float{.5f}),
+            UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection)}, Float{1.f}};
         const auto light_pdf = gpu::solid_angle_pdf(Float{.5f});
         out.write(i * 8u, gpu::pack(delta.weight, delta.pdf.value));
         out.write(i * 8u + 1u, gpu::pack(continuous.weight, continuous.pdf.value));
@@ -151,10 +149,11 @@ void scattering_contract(Device &device) {
             cast<float>(gpu::valid_scatter_pdf(continuous)), gpu::power_heuristic(light_pdf, delta.pdf)));
         out.write(i * 8u + 4u, gpu::pack(null.weight, cast<float>(gpu::valid_scatter_pdf(null))));
         out.write(i * 8u + 5u, gpu::pack(rejected.weight, cast<float>(rejected.pdf.measure)));
-        out.write(i * 8u + 6u, make_float4(cast<float>(gpu::valid_scatter_pdf(delta_with_density)),
-            cast<float>(gpu::valid_scatter_pdf(continuous_with_mass)), cast<float>(gpu::transmits(transmission)),
+        out.write(i * 8u + 6u, make_float4(cast<float>(gpu::valid_scatter_pdf(area_sample)),
+            cast<float>(gpu::is_delta(continuous)), cast<float>(gpu::transmits(transmission)),
             cast<float>(gpu::is_delta(transmission))));
-        out.write(i * 8u + 7u, gpu::pack(null.wi, cast<float>(null.flags)));
+        out.write(i * 8u + 7u, make_float4(extract<0>(null.wi), cast<float>(null.flags),
+            cast<float>(gpu::is_delta(null)), cast<float>(gpu::is_delta(delta))));
     };
     const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 8);
     for (unsigned i = 0; i < input.size(); ++i) {
@@ -173,9 +172,9 @@ void scattering_contract(Device &device) {
         }
         near(delta[3], delta_valid ? probability : 0., "delta probability range");
         near(continuous[3], density_valid ? probability : 0., "solid-angle density can exceed one");
-        check(delta_meta[0] == (delta_valid ? 5.f : 0.f) &&
+        check(delta_meta[0] == (delta_valid ? float(gpu::ScatterFlags::Reflection) : 0.f) &&
               delta_meta[1] == (delta_valid ? float(gpu::PdfMeasure::Discrete) : float(gpu::PdfMeasure::None)) &&
-              delta_meta[2] == float(delta_valid), "delta flags require a discrete probability");
+              delta_meta[2] == float(delta_valid), "delta reflection retains its flag and discrete probability");
         check(continuous_meta[0] == (density_valid ? 1.f : 0.f) &&
               continuous_meta[1] == (density_valid ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)) &&
               continuous_meta[2] == float(density_valid), "continuous flags require a solid-angle density");
@@ -183,10 +182,35 @@ void scattering_contract(Device &device) {
         near(continuous_meta[3], 1., "continuous light PDF does not compete with a delta event");
         for (unsigned channel = 0; channel < 4; ++channel) {
             near(values[i * 8 + 4][channel], 0., "null event has finite zero weight and no valid PDF");
-            near(values[i * 8 + 5][channel], 0., "continuous helper rejects delta flags");
-            near(values[i * 8 + 7][channel], 0., "null event has zero direction and no flags");
+            near(values[i * 8 + 5][channel], 0., "continuous helper rejects discrete measures");
         }
-        check(values[i * 8 + 6] == float4{0, 0, 1, 1}, "measure mismatch rejected; delta transmission retains both flags");
+        check(values[i * 8 + 6] == float4{0, 0, 1, 1}, "area measure rejected; continuous reflection and delta transmission classified by measure");
+        check(values[i * 8 + 7] == float4{0, 0, 0, float(delta_valid)}, "null is not delta; discrete reflection is delta independently of flags");
+    }
+}
+
+void scatter_eta(Device &device) {
+    const std::vector<float4> input{{1.5f, 0, 0, 0}, {1.f / 1.5f, 0, 0, 0}, {1.f, 0, 0, 0}};
+    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto eta = extract<0>(in.read(i));
+        const Float3 direction = float3{0, .6f, .8f}, coefficient = float3{.2f, .4f, .8f};
+        const gpu::Surface surface{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
+            Float3{float3{0, 0, 1}}, Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::Evaluation evaluation{coefficient, gpu::solid_angle_pdf(Float{.5f})};
+        const auto reflection = gpu::discrete_scatter(direction, coefficient, Float{.4f}, gpu::ScatterFlags::Reflection);
+        const auto transmission = gpu::discrete_scatter(-direction, coefficient, Float{.6f},
+            gpu::ScatterFlags::Transmission, eta);
+        const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
+        const auto invalid = gpu::discrete_scatter(direction, coefficient, Float{0.f}, gpu::ScatterFlags::Transmission, eta);
+        out.write(i, make_float4(reflection.eta, transmission.eta, continuous.eta, invalid.eta));
+    };
+    const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 1);
+    for (unsigned i = 0; i < input.size(); ++i) {
+        near(values[i][0], 1., "reflection keeps relative IOR 1");
+        near(values[i][1], input[i][0], "transmission records eta_t/eta_i");
+        near(values[i][2], 1., "continuous events do not change the medium IOR");
+        near(values[i][3], 1., "rejected discrete events keep the null relative IOR");
     }
 }
 } // namespace
@@ -196,6 +220,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         pdf_values(device);
         scattering_contract(device);
+        scatter_eta(device);
         matte_values(device);
         std::cout << checks << " matte and typed PDF numeric checks passed\n";
         return 0;

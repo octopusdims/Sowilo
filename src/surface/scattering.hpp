@@ -21,7 +21,7 @@ struct Surface {
 };
 
 struct BsdfParameters {
-    UInt kind; // 0 = matte; 1 = plastic.
+    UInt kind; // 0 = matte; 1 = plastic; 2 = conductor; 3 = dielectric. // GPU tags match MaterialKind.
     Float3 color;
     Float3 absorption;
     // Already mapped on the host: r=max(roughness,.001), alpha=remap?r*r:r.
@@ -40,7 +40,6 @@ enum class ScatterFlags : std::uint32_t {
     None = 0,
     Reflection = 1u << 0,
     Transmission = 1u << 1,
-    Delta = 1u << 2,
 };
 
 constexpr ScatterFlags operator|(ScatterFlags a, ScatterFlags b) {
@@ -52,12 +51,15 @@ struct Scatter {
     // Complete throughput multiplier, including the sampling probability and
     // any transport-mode correction. Never apply another cosine or PDF division.
     Float3 weight;
-    Pdf pdf;
-    UInt flags;
+    Pdf pdf; // The measure alone distinguishes continuous and delta samples.
+    UInt flags; // Reflection/transmission classification, independent of measure.
+    // Relative IOR of the transmitted medium over the incident medium. Reflection
+    // and opaque events keep 1 so Russian roulette can undo radiance-mode eta^2.
+    Float eta;
 };
 
 inline Bool is_delta(const Scatter &s) {
-    return (s.flags & static_cast<std::uint32_t>(ScatterFlags::Delta)) != 0u;
+    return has_measure(s.pdf, PdfMeasure::Discrete);
 }
 
 inline Bool transmits(const Scatter &s) {
@@ -65,21 +67,19 @@ inline Bool transmits(const Scatter &s) {
 }
 
 inline Bool valid_scatter_pdf(const Scatter &s) {
-    return (is_delta(s) & has_measure(s.pdf, PdfMeasure::Discrete)) |
-           (!is_delta(s) & has_measure(s.pdf, PdfMeasure::SolidAngle));
+    return has_measure(s.pdf, PdfMeasure::Discrete) |
+           has_measure(s.pdf, PdfMeasure::SolidAngle);
 }
 
 inline Scatter null_scatter() {
     return {Float3{runes::float3{}}, Float3{runes::float3{}},
-            solid_angle_pdf(Float{0.f}), UInt{0u}};
+            solid_angle_pdf(Float{0.f}), UInt{0u}, Float{1.f}};
 }
 
 // The evaluation PDF includes all continuous proposal-selection probabilities.
 inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &surface,
                                   V3 wi, ScatterFlags flags) {
     auto result = null_scatter();
-    if ((static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(ScatterFlags::Delta)) != 0u)
-        return result;
     if_(has_measure(evaluation.pdf, PdfMeasure::SolidAngle), [&] {
         result.wi = wi;
         result.weight = scale(evaluation.f, absolute(dot3(surface.ns, wi)) / evaluation.pdf.value);
@@ -91,16 +91,21 @@ inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &s
 
 // coefficient is the integrated delta contribution (e.g. Fresnel reflectance),
 // including transport-mode correction but excluding the branch probability.
-inline Scatter discrete_scatter(V3 wi, V3 coefficient, F probability, ScatterFlags flags) {
+// eta is eta_t/eta_i for the sampled path; leave 1 for reflection.
+inline Scatter discrete_scatter(V3 wi, V3 coefficient, F probability, ScatterFlags flags, F eta) {
     auto result = null_scatter();
     const auto pdf = discrete_pdf(probability);
     if_(has_measure(pdf, PdfMeasure::Discrete) & (probability <= 1.f), [&] {
         result.wi = wi;
         result.weight = scale(coefficient, 1.f / probability);
         result.pdf = pdf;
-        result.flags = static_cast<std::uint32_t>(flags | ScatterFlags::Delta);
+        result.flags = static_cast<std::uint32_t>(flags);
+        result.eta = eta;
     });
     return result;
+}
+inline Scatter discrete_scatter(V3 wi, V3 coefficient, F probability, ScatterFlags flags) {
+    return discrete_scatter(wi, coefficient, probability, flags, Float{1.f});
 }
 
 enum class TransportMode { Radiance, Importance };
