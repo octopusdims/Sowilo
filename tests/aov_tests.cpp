@@ -147,7 +147,7 @@ void compare(const HostScene &scene, const AovImage &image, const std::string &l
         near(actual.position, ray.origin + ray.direction * expected.t, where + " world position");
         near(actual.geometric_normal, t.ng, where + " geometric normal");
         auto ns = t.n[0] * b0 + t.n[1] * expected.u + t.n[2] * expected.v;
-        ns = dot(ns, ns) > 1e-30 ? norm(ns) : t.ng;
+        ns = dot(ns, ns) > 0. ? norm(ns) : t.ng;
         if (dot(ns, t.ng) < 0.) ns = ns * -1.;
         near(actual.shading_normal, ns, where + " shading normal");
         near(actual.uv.x, t.uv[0].x * b0 + t.uv[1].x * expected.u + t.uv[2].x * expected.v, where + " u");
@@ -236,7 +236,18 @@ void weighted_normals(const runes::Device &device) {
     // The CPU reference independently inverse-transforms unnormalized vectors,
     // interpolates them and normalizes once. This distinguishes weighting from
     // merely allowing zero normals, including mirrored/nonuniform instances.
-    compare(host, render_aovs(device, upload_scene(device, host), host.camera, 79, 61), "weighted source normals");
+    const auto baseline = render_aovs(device, upload_scene(device, host), host.camera, 79, 61);
+    compare(host, baseline, "weighted source normals");
+    const auto weighted_vertices = mesh.vertices;
+    for (float factor : {1e-16f, 1e18f}) {
+        mesh.vertices = weighted_vertices;
+        for (auto &vertex : mesh.vertices) vertex.normal = vertex.normal * factor;
+        const auto scaled = render_aovs(device, upload_scene(device, host), host.camera, 79, 61);
+        compare(host, scaled, factor < 1.f ? "tiny weighted normals" : "large weighted normals");
+        for (std::size_t i = 0; i < scaled.pixels.size(); ++i)
+            near(scaled.pixels[i].shading_normal, d(baseline.pixels[i].shading_normal),
+                 "weighted normals are invariant under common scaling");
+    }
     for (auto &vertex : mesh.vertices) vertex.normal = {};
     compare(host, render_aovs(device, upload_scene(device, host), host.camera, 79, 61), "zero source normal fallback");
     mesh.preserve_normal_magnitude = false;

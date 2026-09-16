@@ -27,8 +27,15 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
     const auto area_vector = cross3(e1, e2);
     const auto area2 = sqrt(dot3(area_vector, area_vector));
     const auto ng = scale(area_vector, 1.f / area2);
-    Float3 ns = normalized(scale(scene.n0->read(index), b0) + scale(scene.n1->read(index), b1) +
-                           scale(scene.n2->read(index), b2));
+    Float3 ns = scale(scene.n0->read(index), b0) + scale(scene.n1->read(index), b1) +
+                scale(scene.n2->read(index), b2);
+    // Weighted source normals may be arbitrarily small. Rescaling before the
+    // length calculation preserves their direction without an absolute cutoff.
+    const auto normal_scale = absolute_max(ns);
+    if_(normal_scale > 0.f, [&] {
+        ns = normalized(make_float3(extract<0>(ns) / normal_scale,
+            extract<1>(ns) / normal_scale, extract<2>(ns) / normal_scale));
+    });
     const Float3 raw_ns = ns;
     if_(dot3(ns, ng) < 0.f, [&] { ns = -ns; });
     // A cancelling authored normal interpolation falls back to the geometric normal.
