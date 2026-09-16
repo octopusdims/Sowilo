@@ -241,8 +241,10 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, co
         const auto instruction = materials.texture_nodes->read(offset + slot);
         const auto op = extract<0>(instruction), a = extract<1>(instruction), b = extract<2>(instruction);
         Float3 value{runes::float3{}};
-        if_(op == 0u, [&] { value = materials.texture_values->read(offset + slot); });
-        if (materials.has_images) if_(op == 1u, [&] {
+        if_(op == static_cast<std::uint32_t>(TextureOperation::Constant), [&] {
+            value = materials.texture_values->read(offset + slot);
+        });
+        if (materials.has_images) if_(op == static_cast<std::uint32_t>(TextureOperation::Image), [&] {
             value = image_color(materials, a, surface.uv);
             const auto selection = extract<3>(instruction);
             if_((selection & 4u) != 0u, [&] {
@@ -255,8 +257,10 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, co
                 value = make_float3(scalar, scalar, scalar);
             });
         });
-        if (materials.has_checkers) if_(op == 2u, [&] { value = checker_color(materials, a, surface); });
-        if_(op == 3u, [&] { value = values.read(a) * values.read(b); });
+        if (materials.has_checkers) if_(op == static_cast<std::uint32_t>(TextureOperation::Checker), [&] {
+            value = checker_color(materials, a, surface);
+        });
+        if_(op == static_cast<std::uint32_t>(TextureOperation::Scale), [&] { value = values.read(a) * values.read(b); });
         values.write(slot, value);
     });
     return values.read(count - 1u);

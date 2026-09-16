@@ -181,7 +181,7 @@ recorded native runs; enabling a build option is not
 evidence of a passing backend.
 Complete representative-scene agreement with an independent renderer remains
 an open acceptance item; unit checks and a rendered image alone do not establish
-that agreement. Glass, media, motion blur, curves, wavefront scheduling,
+that agreement. Rough dielectrics, media, motion blur, curves, wavefront scheduling,
 denoising and neural rendering remain outside this version.
 
 See [measurement protocol](#measurement-methods) for performance scopes and

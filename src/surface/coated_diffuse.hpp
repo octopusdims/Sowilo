@@ -1,7 +1,9 @@
 #pragma once
 
-#include "surface/plastic.hpp"
+#include "surface/fresnel.hpp"
+#include "surface/microfacet.hpp"
 #include "sampling/pcg.hpp"
+#include "sampling/warp.hpp"
 
 namespace sowilo::gpu {
 

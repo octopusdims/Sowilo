@@ -27,8 +27,8 @@ struct BsdfParameters {
     UInt kind; // 0 = matte; 1 = plastic; 2 = conductor; 3 = dielectric; 4 = coated diffuse.
     Float3 color;
     Float3 absorption;
-    // Already mapped on the host: r=max(roughness,.001), alpha=remap?r*r:r.
-    // In particular shaderball's remap=false roughness=.001 stays alpha=.001.
+    // Final mapped microfacet alpha, from host constants or evaluated textures.
+    // Roughness remapping is already applied; smooth conductor keeps alpha=0.
     Float alpha;
     Float eta;
     Float thickness;
