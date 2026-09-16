@@ -3,7 +3,9 @@
 #include "scene/scene.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/checker_sampling.hpp"
+#include "texture/ranges.hpp"
 #include <limits>
+#include <unordered_map>
 
 namespace sowilo {
 struct GpuMaterials {
@@ -15,7 +17,11 @@ struct GpuMaterials {
     runes::Buffer<runes::uint4> image_info;
     runes::Buffer<runes::float4> image_transforms;
     runes::Buffer<runes::float3> image_pixels;
-    bool has_plastic{}, has_conductor{}, has_dielectric{}, has_checkers{}, has_images{};
+    runes::Buffer<runes::uint4> texture_nodes, texture_roots;
+    runes::Buffer<runes::float3> texture_values;
+    runes::Buffer<std::uint32_t> roughness_remaps;
+    bool has_texture_graph{};
+    bool has_plastic{}, has_conductor{}, has_dielectric{}, has_coated_diffuse{}, has_checkers{}, has_images{};
 };
 inline GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene) {
     auto valid = [](bool condition, const std::string &where, const char *message) {
@@ -29,6 +35,35 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
                value.z >= 0.f && value.z <= 1.f;
     };
     GpuMaterials result;
+    auto image_resource = [&](std::uint32_t i) { return image_pixel_owner(scene.images, i); };
+    for (std::uint32_t i = 0; i < scene.images.size(); ++i) (void)image_resource(i);
+    const auto topology = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
+    const auto bounds = texture_ranges(scene.textures, topology, scene.images, scene.checkers);
+    std::vector<runes::uint4> program_nodes, roots;
+    std::vector<runes::float3> program_values;
+    std::vector<std::uint32_t> remaps;
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> programs;
+    auto compile_texture = [&](std::uint32_t root, TextureValue type, const std::string &where) {
+        valid(root < scene.textures.size(), where, "texture root index is out of range");
+        valid(scene.textures[root].value_type == type, where, "texture root has the wrong value type");
+        valid(reflectance(bounds[root].upper), where, "texture root must stay in [0,1]");
+        if (programs.contains(root)) return programs.at(root);
+        const auto program = texture_program(scene.textures, topology, root);
+        valid(program_nodes.size() <= std::numeric_limits<std::uint32_t>::max() - program.size(), where, "too many texture instructions");
+        const auto range = std::pair{static_cast<std::uint32_t>(program_nodes.size()), static_cast<std::uint32_t>(program.size())};
+        std::unordered_map<std::uint32_t, std::uint32_t> slots;
+        for (const auto i : program) {
+            const auto &node = scene.textures[i];
+            auto a = node.first, b = node.second;
+            if (node.operation == TextureOperation::Scale) { a = slots.at(a); b = slots.at(b); }
+            slots.emplace(i, static_cast<std::uint32_t>(slots.size()));
+            program_nodes.push_back({static_cast<std::uint32_t>(node.operation), a, b,
+                (node.value_type == TextureValue::Float ? 4u : 0u) | node.channel});
+            program_values.push_back(to_runes(node.value));
+        }
+        programs.emplace(root, range);
+        return range;
+    };
     std::vector<runes::float3> colors, even, odd;
     std::vector<runes::float4> absorption_thickness, transforms;
     std::vector<runes::float2> alpha_eta;
@@ -37,16 +72,19 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     for (const auto &material : scene.materials) {
         const auto where = "material '" + material.name + "'";
         valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
-              material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric,
+              material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
+              material.kind == MaterialKind::CoatedDiffuse,
               where, "unsupported material kind");
         const bool conductor = material.kind == MaterialKind::Conductor;
         const bool dielectric = material.kind == MaterialKind::Dielectric;
+        const bool coated = material.kind == MaterialKind::CoatedDiffuse;
         if (conductor) {
             valid(finite(material.eta) && material.eta.x > 0.f && material.eta.y > 0.f && material.eta.z > 0.f,
                   where, "conductor eta must be finite and positive");
             valid(finite(material.k) && material.k.x >= 0.f && material.k.y >= 0.f && material.k.z >= 0.f,
                   where, "conductor k must be finite and nonnegative");
-            valid(material.roughness == 0.f, where, "only smooth conductors are supported");
+            valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
+                  where, "roughness must be finite and in [0,1]");
             valid(!material.checker_index && !material.image_index, where, "conductor color textures are unsupported");
         } else if (dielectric) {
             valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
@@ -63,15 +101,36 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         }
         valid(!material.checker_index || *material.checker_index < scene.checkers.size(), where, "checker index is out of range");
         valid(!material.image_index || *material.image_index < scene.images.size(), where, "image index is out of range");
-        valid(!(material.checker_index && material.image_index), where, "multiple color textures");
+        valid(!(material.checker_index && material.image_index) &&
+              !(material.color_texture && (material.checker_index || material.image_index)), where, "multiple color textures");
+        std::pair<std::uint32_t, std::uint32_t> color_program{}, roughness_program{};
+        if (material.color_texture) {
+            valid(!conductor && !dielectric, where, "delta material color textures are unsupported");
+            color_program = compile_texture(material.color_texture->index, TextureValue::Color, where);
+        }
+        if (material.roughness_texture) {
+            valid(!dielectric, where, "dielectric roughness textures are unsupported");
+            roughness_program = compile_texture(material.roughness_texture->index, TextureValue::Float, where);
+        }
+        roots.push_back({color_program.first, color_program.second, roughness_program.first, roughness_program.second});
+        remaps.push_back(material.remap_roughness ? 1u : 0u);
+        if (coated && material.ior != 1.f) {
+            const auto r = material.roughness;
+            const auto min_alpha = material.roughness_texture ?
+                minimum_texture_alpha(bounds[material.roughness_texture->index], material.remap_roughness) :
+                (material.remap_roughness ? r*r : r);
+            valid(min_alpha >= .001f, where, "coateddiffuse requires mapped alpha >= 0.001");
+        }
         const bool plastic = material.kind == MaterialKind::Plastic;
         result.has_plastic |= plastic;
         result.has_conductor |= conductor;
         result.has_dielectric |= dielectric;
+        result.has_coated_diffuse |= coated;
         if (conductor) {
             colors.push_back(to_runes(material.eta));
             absorption_thickness.push_back({material.k.x, material.k.y, material.k.z, 0.f});
-            alpha_eta.push_back({0.f, 1.f});
+            const auto r = material.roughness == 0.f ? 0.f : std::max(material.roughness, .001f);
+            alpha_eta.push_back({material.remap_roughness ? r * r : r, 1.f});
             kinds.push_back(2u);
         } else if (dielectric) {
             colors.push_back({});
@@ -83,7 +142,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
             colors.push_back(to_runes(material.color));
             absorption_thickness.push_back({material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
             alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
-            kinds.push_back(plastic ? 1u : 0u);
+            kinds.push_back(coated ? 4u : plastic ? 1u : 0u);
         }
         checkers.push_back(material.checker_index.value_or(~0u));
         images.push_back(material.image_index.value_or(~0u));
@@ -111,15 +170,21 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         std::vector<runes::uint4> info;
         std::vector<runes::float4> uv_transforms;
         std::vector<runes::float3> pixels;
-        for (const auto &texture : scene.images) {
-            const auto &image = texture.image;
+        std::unordered_map<std::uint32_t, std::uint32_t> resource_offsets;
+        for (std::uint32_t i = 0; i < scene.images.size(); ++i) {
+            const auto &texture = scene.images[i];
+            const auto owner = image_resource(i);
+            const auto &image = scene.images[owner].image;
             valid(image.width && image.height && image.pixels.size() == std::uint64_t(image.width) * image.height,
                   texture.name, "invalid image dimensions");
             valid(image.pixels.size() <= std::numeric_limits<std::uint32_t>::max() - pixels.size(), texture.name, "image atlas too large");
             valid(std::isfinite(texture.uv_scale.x) && std::isfinite(texture.uv_scale.y) &&
                   std::isfinite(texture.uv_offset.x) && std::isfinite(texture.uv_offset.y), texture.name, "invalid image UV transform");
-            info.push_back({image.width, image.height, static_cast<std::uint32_t>(pixels.size()), 0});
+            const auto offset = resource_offsets.contains(owner) ? resource_offsets.at(owner) : static_cast<std::uint32_t>(pixels.size());
+            info.push_back({image.width, image.height, offset, 0});
             uv_transforms.push_back({texture.uv_scale.x, texture.uv_scale.y, texture.uv_offset.x, texture.uv_offset.y});
+            if (resource_offsets.contains(owner)) continue;
+            resource_offsets.emplace(owner, offset);
             for (const auto &pixel : image.pixels) {
                 valid(reflectance(pixel), texture.name, "image reflectance must be in [0,1]");
                 pixels.push_back(to_runes(pixel));
@@ -129,6 +194,13 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         result.image_info = check_gpu(device.create_buffer<runes::uint4>(info));
         result.image_transforms = check_gpu(device.create_buffer<runes::float4>(uv_transforms));
         result.image_pixels = check_gpu(device.create_buffer<runes::float3>(pixels));
+    }
+    result.has_texture_graph = !program_nodes.empty();
+    if (result.has_texture_graph) {
+        result.texture_nodes = check_gpu(device.create_buffer<runes::uint4>(program_nodes));
+        result.texture_values = check_gpu(device.create_buffer<runes::float3>(program_values));
+        result.texture_roots = check_gpu(device.create_buffer<runes::uint4>(roots));
+        result.roughness_remaps = check_gpu(device.create_buffer<std::uint32_t>(remaps));
     }
     return result;
 }
@@ -155,18 +227,45 @@ inline Float3 image_color(const GpuMaterials &materials, U index, V2 uv) {
     const auto d = materials.image_pixels->read(offset + y1 * width + x1);
     return scale(scale(a, 1.f - fx) + scale(b, fx), 1.f - fy) + scale(scale(c, 1.f - fx) + scale(d, fx), fy);
 }
+inline Float3 checker_color(const GpuMaterials &materials, U index, const Surface &surface) {
+    const auto transform = materials.checker_transforms->read(index);
+    const auto scale_u = extract<0>(transform), scale_v = extract<1>(transform);
+    const auto uv = make_float2(extract<0>(surface.uv) * scale_u + extract<2>(transform),
+        extract<1>(surface.uv) * scale_v + extract<3>(transform));
+    return checker(uv, surface.footprint_u * absolute(scale_u), surface.footprint_v * absolute(scale_v),
+        materials.checker_even->read(index), materials.checker_odd->read(index));
+}
+inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, const Surface &surface) {
+    runes::Array<runes::float3, texture_program_capacity> values;
+    for_(0u, count, 1u, [&](UInt slot) {
+        const auto instruction = materials.texture_nodes->read(offset + slot);
+        const auto op = extract<0>(instruction), a = extract<1>(instruction), b = extract<2>(instruction);
+        Float3 value{runes::float3{}};
+        if_(op == 0u, [&] { value = materials.texture_values->read(offset + slot); });
+        if (materials.has_images) if_(op == 1u, [&] {
+            value = image_color(materials, a, surface.uv);
+            const auto selection = extract<3>(instruction);
+            if_((selection & 4u) != 0u, [&] {
+                Float scalar{extract<0>(value)};
+                if_((selection & 3u) == 1u, [&] { scalar = extract<1>(value); });
+                if_((selection & 3u) == 2u, [&] { scalar = extract<2>(value); });
+                if_((selection & 3u) == 3u, [&] {
+                    scalar = .2126f * extract<0>(value) + .7152f * extract<1>(value) + .0722f * extract<2>(value);
+                });
+                value = make_float3(scalar, scalar, scalar);
+            });
+        });
+        if (materials.has_checkers) if_(op == 2u, [&] { value = checker_color(materials, a, surface); });
+        if_(op == 3u, [&] { value = values.read(a) * values.read(b); });
+        values.write(slot, value);
+    });
+    return values.read(count - 1u);
+}
 inline BsdfParameters material_parameters(const GpuMaterials &materials, U index, const Surface &surface) {
     Float3 color = materials.colors->read(index);
     if (materials.has_checkers) {
         const auto checker_index = materials.checker_indices->read(index);
-        if_(checker_index != ~0u, [&] {
-            const auto transform = materials.checker_transforms->read(checker_index);
-            const auto scale_u = extract<0>(transform), scale_v = extract<1>(transform);
-            const auto uv = make_float2(extract<0>(surface.uv) * scale_u + extract<2>(transform),
-                extract<1>(surface.uv) * scale_v + extract<3>(transform));
-            color = checker(uv, surface.footprint_u * absolute(scale_u), surface.footprint_v * absolute(scale_v),
-                materials.checker_even->read(checker_index), materials.checker_odd->read(checker_index));
-        });
+        if_(checker_index != ~0u, [&] { color = checker_color(materials, checker_index, surface); });
     }
     if (materials.has_images) {
         const auto image_index = materials.image_indices->read(index);
@@ -174,7 +273,21 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
     }
     const auto absorption = materials.absorption_thickness->read(index);
     const auto parameters = materials.alpha_eta->read(index);
-    return {materials.kinds->read(index), color, xyz(absorption), extract<0>(parameters),
+    Float alpha{extract<0>(parameters)};
+    if (materials.has_texture_graph) {
+        const auto roots = materials.texture_roots->read(index);
+        if_(extract<1>(roots) != 0u, [&] {
+            color = texture_value(materials, extract<0>(roots), extract<1>(roots), surface);
+        });
+        if_(extract<3>(roots) != 0u, [&] {
+            const auto source_roughness = extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), surface));
+            const auto roughness = maximum(source_roughness, .001f);
+            alpha = roughness;
+            if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha = roughness * roughness; });
+            if_((materials.kinds->read(index) == 2u) & (source_roughness == 0.f), [&] { alpha = 0.f; });
+        });
+    }
+    return {materials.kinds->read(index), color, xyz(absorption), alpha,
         extract<1>(parameters), extract<3>(absorption)};
 }
 } // namespace sowilo::gpu

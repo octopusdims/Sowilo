@@ -3,7 +3,8 @@
 Sowilo reads standard JSON with `format: "sowilo.scene"` and
 `format_version: 1`. The first supported subset is exactly the one needed by
 Cornell and Material Testball: static triangle meshes or generated quads/boxes,
-opaque matte/plastic surfaces, smooth conductor and dielectric interfaces, UV
+opaque matte/plastic surfaces, smooth/rough conductor, smooth dielectric and
+non-scattering layered coated diffuse, UV
 checker and linear RGB image textures, area emitters, one PFM image environment,
 vacuum and a pinhole perspective camera. Unsupported properties and types are
 errors; they are not discarded or approximated by the loader. Object and resource
@@ -39,6 +40,14 @@ them at the geometry-to-shading boundary, then orient them consistently with
 the geometric normal. `transform_normal(world_to_object, n)` uses the inverse
 transpose and accepts the **inverse** matrix. Compute the geometric normal from
 world-space triangle edges so transformed winding is retained.
+OBJ geometry defaults to `"normal": "source"`, which normalizes each transformed
+vertex normal before interpolation. Opt in to `"normal": "source_weighted"` when
+the source encodes interpolation weights in normal lengths, as PBRT Loop
+subdivision does. This mode keeps the inverse-transpose-transformed magnitudes
+until hit interpolation, then normalizes the result. Explicit finite zero
+normals are allowed in this mode; a zero interpolated normal falls back to the
+geometric normal. The default `source` mode continues to reject zero normals.
+Programmatic meshes use `Mesh::preserve_normal_magnitude` for the same opt-in.
 Generated quads and boxes retain the source loader's lack of explicit normals
 and UVs; use geometric normals and zero UVs rather than introducing a new mapping.
 
@@ -72,10 +81,49 @@ Smooth `dielectric` surfaces take a positive `ior` (default 1.5) and sample a
 delta reflection/transmission pair with dielectric Fresnel. The relative IOR
 follows the geometric normal: outside `wo` uses `ior`, inside uses `1/ior`.
 Radiance-mode transmission includes the `1/eta^2` correction; Russian roulette
-undoes that temporary scale. Smooth `conductor` surfaces take RGB `eta` and `k`
-and sample a delta reflection with complex Fresnel. These RGB optical constants
-are an authored approximation, not a spectral metal. Rough conductor, rough
-dielectric, and color textures on either type are errors.
+undoes that temporary scale. `conductor` surfaces take RGB `eta` and `k` and
+optional `roughness` (default zero). Zero roughness samples a delta reflection;
+positive roughness uses isotropic GGX visible-normal sampling and complex
+Fresnel. These RGB optical constants are an authored approximation, not a
+spectral metal. Rough dielectric and color textures on either type are errors.
+
+`coateddiffuse` represents an isotropic dielectric interface above a Lambertian
+substrate separated by an absorbing layer, with `color`/`color_texture`,
+`roughness`, `ior`, `remap_roughness`, and `thickness`. Defaults are roughness
+0.1, IOR 1.5 and optical thickness 0.01. Extinction is 1 and scattering albedo
+is zero; layer-scattering parameters are not accepted. The implementation
+samples internal reflections up to 10 interface steps, with Beer attenuation,
+and uses independent evaluation streams for direct lighting and path sampling.
+Its external GGX/cosine proposal has a true marginal PDF for MIS. The finite
+depth truncates the internal tail; this is not an infinite-layer solution.
+Except for the index-matched identity case, mapped alpha must be at least
+0.001. This material is distinct from the existing approximate Plastic model.
+
+For imported PBRT v4 materials, convert its roughness to alpha on import and
+write `remap_roughness:false`: PBRT's square-root mapping is different from the
+native historical Plastic-style square mapping. Do not remap an imported
+alpha a second time.
+
+Texture nodes have `value_type:"color"` (default) or `"float"`. A constant uses
+`{"id":"factor","type":"constant","value_type":"float","value":0.8}`.
+A product uses `{"id":"scaled","type":"scale","value_type":"color",
+"a":"cover","b":"factor"}`. Color products allow a color and scalar input;
+float products require two float inputs. References may point forward, but
+cycles, missing inputs and incompatible types are rejected. `color_texture`
+accepts color roots; `roughness_texture` accepts float roots for plastic,
+conductor and coateddiffuse. Roots must stay in [0,1]. Evaluation preserves
+spatial variation and is limited to 64 reachable nodes per root.
+
+Scalar image nodes select `channel` (`r`, `g`, `b` or `luminance`, default `r`).
+Color PNG defaults to sRGB decoding; scalar PNG defaults to linear decoding.
+An explicit `encoding` selects `srgb` or `linear` for PNG. Identical image
+paths with the same encoding share decoded pixels and GPU texels while
+retaining each texture's UV mapping. Images still use bilinear repeat filtering.
+
+Specular events do not add diffuse ray-cone spread. Index-matched transmission
+preserves the footprint; refraction propagates a conservative circular bound
+of the planar differential ellipse. Curvature of interpolated normals and
+anisotropic image filtering are not modeled by this footprint approximation.
 
 PFM loading supports RGB `PF`, either endianness and its magnitude scale factor.
 File rows are bottom-to-top; `ImageRgb::pixels` are **top-to-bottom** linear RGB

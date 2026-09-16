@@ -145,6 +145,53 @@ void depth_one_reference(runes::Device &device) {
         std::cout << "Lambert environment depth " << depth << ": " << result.x << ',' << result.y << ',' << result.z << '\n';
     }
 }
+
+void specular_path_regression(runes::Device &device) {
+    auto render_mean = [&](const HostScene &host, unsigned depth, unsigned spp) {
+        const auto scene = upload_scene(device, host);
+        auto integrator = make_integrator(device, host, scene, 8, 8, 813, depth);
+        (void)integrator.render_batch(spp);
+        return average(integrator.film());
+    };
+    auto host = environment_plane();
+    host.camera.fov_degrees = 1.f;
+    host.materials[0] = Material{.name="mirror", .kind=MaterialKind::Conductor,
+        .eta={1,1,1}, .k={2,2,2}, .roughness=0.f};
+    near(render_mean(host, 1, 32), {.5f,1.f,.25f}, .002f,
+         "delta mirror sees environment with Fresnel and unit MIS weight");
+    host.environment.reset();
+    host.emitters.push_back({"overhead", {2,4,1}, true});
+    host.meshes.push_back(make_quad_mesh({-100,-100,3},{100,-100,3},{100,100,3},{-100,100,3}));
+    host.instances.push_back(Instance{.name="light", .mesh_index=1, .material_index=0, .emitter_index=0u});
+    near(render_mean(host, 1, 32), {1,2,.5f}, .002f,
+         "delta mirror sees area emitter with unit MIS weight");
+
+    // Two interfaces of the same slab have reciprocal radiance eta factors.
+    // With a constant environment on both sides, every complete path is white.
+    host = environment_plane();
+    host.environment->image.pixels[0] = {1,1,1};
+    host.camera.fov_degrees = 1.f;
+    host.materials[0] = Material{.name="glass", .kind=MaterialKind::Dielectric, .roughness=0.f, .ior=1.5f};
+    host.meshes.push_back(make_quad_mesh({-100,-100,-1},{-100,100,-1},{100,100,-1},{100,-100,-1}));
+    host.instances.push_back(Instance{.name="slab back", .mesh_index=1, .material_index=0});
+    near(render_mean(host, 12, 1024), {1,1,1}, .012f,
+         "glass entry/exit eta and roulette preserve constant environment");
+
+    host = environment_plane();
+    host.camera = {{-.75f,-.75f,2},{-.75f,-.75f,0},{0,1,0},1.f};
+    host.environment->image.pixels[0] = {1,1,1};
+    host.meshes[0] = make_quad_mesh({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0});
+    const std::array<Vec2,4> uv{{{0,0},{1,0},{1,1},{0,1}}};
+    for (unsigned i=0;i<4;++i) { host.meshes[0].vertices[i].uv=uv[i]; host.meshes[0].vertices[i].has_uv=true; }
+    host.checkers.push_back(Checker{.name="cells",.even={.8f,.8f,.8f},.odd={},.uv_scale={4,4}});
+    host.materials[0].checker_index=0u;
+    near(render_mean(host, 4, 1024), {.8f,.8f,.8f}, .02f, "direct resolved checker");
+    host.materials.push_back(Material{.name="matched",.kind=MaterialKind::Dielectric,.roughness=0.f,.ior=1.f});
+    host.meshes.push_back(make_quad_mesh({-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}));
+    host.instances.push_back(Instance{.name="matched pane",.mesh_index=1,.material_index=1});
+    near(render_mean(host, 4, 1024), {.8f,.8f,.8f}, .02f,
+         "index-matched transmission preserves the resolved checker footprint");
+}
 void self_intersection_regression(runes::Device &device) {
     using namespace runes;
     using namespace sowilo::gpu;
@@ -419,7 +466,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
         batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
-        depth_one_reference(device); finite_failure(device); area_pdf_overflow_failure(device);
+        depth_one_reference(device); specular_path_regression(device); finite_failure(device); area_pdf_overflow_failure(device);
         sampled_aovs(device); shadow_palette(device);
         light_strategy_means(device);
         std::cout << "mega path renderer tests passed\n";

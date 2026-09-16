@@ -1,9 +1,11 @@
 #include "scene/scene.hpp"
 #include "texture/image_loader.hpp"
+#include "texture/ranges.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <limits>
 #include <numbers>
@@ -189,60 +191,136 @@ HostScene load_scene(const std::filesystem::path &path) {
     if (!list(document, "lights", root).empty()) fail(root + "/lights", "only area emitters and image environment are supported");
 
     Names checker_names, image_names, texture_names, material_names, emitter_names, mesh_names, instance_names;
-    for (const auto &texture : list(document, "textures", root)) {
-        const auto where = root + "/textures";
-        insert(texture_names, word(texture, "id", where), texture_names.size(), where);
-        if (word(texture, "type", where) == "image") {
-            fields(texture, {"id", "type", "filename", "coordinates"}, where);
-            ImageTexture image;
-            image.name = word(texture, "id", where);
-            image.image = load_reflectance_image(asset_path(source, required(texture, "filename", where), where));
+    const auto &texture_list = list(document, "textures", root);
+    Names image_resources;
+    for (const auto &texture : texture_list)
+        insert(texture_names, word(texture, "id", root + "/textures"), texture_names.size(), root + "/textures");
+    for (const auto &texture : texture_list) {
+        const auto where = root + "/textures/" + word(texture, "id", root + "/textures");
+        TextureNode node;
+        node.name = word(texture, "id", where);
+        const auto value_type = texture.contains("value_type") ? word(texture, "value_type", where) : "color";
+        if (value_type != "float" && value_type != "color") fail(where, "value_type must be float or color");
+        node.value_type = value_type == "float" ? TextureValue::Float : TextureValue::Color;
+        auto texture_value = [&](const Json &value, const std::string &at) {
+            if (node.value_type == TextureValue::Color) return color(value, at, false);
+            const auto v = number(value, at);
+            if (v < 0.f) fail(at, "texture constant must be nonnegative");
+            return Vec3{v, v, v};
+        };
+        const auto type = word(texture, "type", where);
+        if (type == "constant") {
+            fields(texture, {"id", "type", "value_type", "value"}, where);
+            node.value = texture_value(required(texture, "value", where), where + "/value");
+        } else if (type == "scale") {
+            fields(texture, {"id", "type", "value_type", "a", "b"}, where);
+            node.operation = TextureOperation::Scale;
+            node.first = reference(texture_names, word(texture, "a", where), where + "/a");
+            node.second = reference(texture_names, word(texture, "b", where), where + "/b");
+        } else if (type == "image") {
+            fields(texture, {"id", "type", "value_type", "filename", "coordinates", "channel", "encoding"}, where);
+            ImageTexture image; image.name = node.name;
+            const auto filename = asset_path(source, required(texture, "filename", where), where);
+            const auto encoding = texture.contains("encoding") ? word(texture, "encoding", where) :
+                (node.value_type == TextureValue::Float ? "linear" : "srgb");
+            if (encoding != "linear" && encoding != "srgb") fail(where, "encoding must be linear or srgb");
+            auto extension = filename.extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (texture.contains("encoding") && encoding == "srgb" && extension != ".png")
+                fail(where, "srgb encoding is only supported for PNG images");
+            const auto resource_key = location(std::filesystem::weakly_canonical(filename)) +
+                (extension == ".png" ? "|" + encoding : "|linear");
+            if (image_resources.contains(resource_key)) image.shared_pixels = image_resources.at(resource_key);
+            else {
+                image.image = load_reflectance_image(filename, encoding == "srgb");
+                image_resources.emplace(resource_key, index(scene.images.size(), where));
+            }
+            if (texture.contains("channel")) {
+                if (node.value_type != TextureValue::Float) fail(where, "channel is only valid for float images");
+                const auto channel = word(texture, "channel", where);
+                if (channel == "r") node.channel = 0;
+                else if (channel == "g") node.channel = 1;
+                else if (channel == "b") node.channel = 2;
+                else if (channel == "luminance") node.channel = 3;
+                else fail(where, "channel must be r, g, b or luminance");
+            }
             const auto &coordinates = required(texture, "coordinates", where);
             fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
             if (word(coordinates, "type", where) != "uv_mapping") fail(where, "only UV mapping is supported");
             if (coordinates.contains("scale")) image.uv_scale = vec2(coordinates.at("scale"), where);
             if (coordinates.contains("offset")) image.uv_offset = vec2(coordinates.at("offset"), where);
+            node.operation = TextureOperation::Image; node.first = index(scene.images.size(), where);
             insert(image_names, image.name, scene.images.size(), where);
             scene.images.push_back(std::move(image));
-            continue;
+        } else {
+            fields(texture, {"id", "type", "value_type", "dimensions", "even", "odd", "coordinates"}, where);
+            if (type != "checker" || scalar(texture, "dimensions", 2.f, where) != 2.f)
+                fail(where, "only 2D checker texture is supported");
+            Checker checker; checker.name = node.name;
+            auto constant = [&](std::string_view key) {
+                const auto &child = required(texture, key, where);
+                const auto at = where + "/" + std::string(key);
+                fields(child, {"type", "value_type", "value"}, at);
+                if (word(child, "type", at) != "constant" || word(child, "value_type", at) != value_type)
+                    fail(at, "expected constant " + value_type);
+                const auto result = texture_value(required(child, "value", at), at + "/value");
+                if (result.x > 1.f || result.y > 1.f || result.z > 1.f) fail(at, "reflectance must be in [0,1]");
+                return result;
+            };
+            checker.even = constant("even"); checker.odd = constant("odd");
+            const auto &coordinates = required(texture, "coordinates", where);
+            fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
+            if (word(coordinates, "type", where) != "uv_mapping") fail(where + "/coordinates", "only UV mapping is supported");
+            if (coordinates.contains("scale")) checker.uv_scale = vec2(coordinates.at("scale"), where + "/coordinates/scale");
+            if (coordinates.contains("offset")) checker.uv_offset = vec2(coordinates.at("offset"), where + "/coordinates/offset");
+            node.operation = TextureOperation::Checker; node.first = index(scene.checkers.size(), where);
+            insert(checker_names, checker.name, scene.checkers.size(), where); scene.checkers.push_back(checker);
         }
-        fields(texture, {"id", "type", "dimensions", "even", "odd", "coordinates"}, where);
-        if (word(texture, "type", where) != "checker" || scalar(texture, "dimensions", 2.f, where) != 2.f)
-            fail(where, "only 2D checker texture is supported");
-        Checker checker; checker.name = word(texture, "id", where);
-        auto constant = [&](std::string_view key) {
-            const auto &node = required(texture, key, where);
-            const auto at = where + "/" + std::string(key);
-            fields(node, {"type", "value_type", "value"}, at);
-            if (word(node, "type", at) != "constant" || word(node, "value_type", at) != "color") fail(at, "expected constant color");
-            return color(required(node, "value", at), at + "/value", true);
-        };
-        checker.even = constant("even"); checker.odd = constant("odd");
-        const auto &coordinates = required(texture, "coordinates", where);
-        fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
-        if (word(coordinates, "type", where) != "uv_mapping") fail(where + "/coordinates", "only UV mapping is supported");
-        if (coordinates.contains("scale")) checker.uv_scale = vec2(coordinates.at("scale"), where + "/coordinates/scale");
-        if (coordinates.contains("offset")) checker.uv_offset = vec2(coordinates.at("offset"), where + "/coordinates/offset");
-        insert(checker_names, checker.name, scene.checkers.size(), where); scene.checkers.push_back(checker);
+        scene.textures.push_back(node);
     }
+    std::vector<std::uint32_t> texture_order;
+    std::vector<TextureRange> texture_bounds;
+    try {
+        texture_order = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
+        texture_bounds = texture_ranges(scene.textures, texture_order, scene.images, scene.checkers);
+    } catch (const std::invalid_argument &error) { fail(root + "/textures", error.what()); }
+    auto validate_root = [&](std::uint32_t i, const std::string &where) {
+        const auto b = texture_bounds[i].upper;
+        if (b.x > 1.f || b.y > 1.f || b.z > 1.f) fail(where, "texture root must stay in [0,1]");
+        try { (void)texture_program(scene.textures, texture_order, i); }
+        catch (const std::invalid_argument &error) { fail(where, error.what()); }
+    };
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
         const auto type = word(surface, "type", where);
         if (type == "matte") fields(surface, {"id", "type", "color", "color_texture"}, where);
-        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "ior", "remap_roughness", "absorption", "thickness"}, where);
-        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k"}, where);
+        else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness"}, where);
+        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness"}, where);
+        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness"}, where);
         else if (type == "dielectric") fields(surface, {"id", "type", "ior"}, where);
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
         if (type == "matte") material.kind = MaterialKind::Matte;
         else if (type == "plastic") material.kind = MaterialKind::Plastic;
+        else if (type == "coateddiffuse") material.kind = MaterialKind::CoatedDiffuse;
         else if (type == "conductor") material.kind = MaterialKind::Conductor;
         else material.kind = MaterialKind::Dielectric;
         if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
         if (surface.contains("color_texture")) {
             const auto name = word(surface, "color_texture", where);
+            const auto node_index = reference(texture_names, name, where + "/color_texture");
+            if (scene.textures[node_index].value_type != TextureValue::Color) fail(where, "color_texture requires a color texture");
+            validate_root(node_index, where);
             if (image_names.contains(name)) material.image_index = image_names.at(name);
-            else material.checker_index = reference(checker_names, name, where + "/color_texture");
+            else if (checker_names.contains(name)) material.checker_index = checker_names.at(name);
+            else material.color_texture = ColorTextureRef{node_index};
+        }
+        if (surface.contains("roughness_texture")) {
+            const auto node_index = reference(texture_names, word(surface, "roughness_texture", where), where + "/roughness_texture");
+            if (scene.textures[node_index].value_type != TextureValue::Float) fail(where, "roughness_texture requires a float texture");
+            validate_root(node_index, where);
+            material.roughness_texture = FloatTextureRef{node_index};
         }
         if (surface.contains("absorption")) material.absorption = color(surface.at("absorption"), where + "/absorption", false);
         if (type == "conductor") {
@@ -252,18 +330,27 @@ HostScene load_scene(const std::filesystem::path &path) {
                 fail(where + "/eta", "conductor eta must be positive");
             if (material.k.x < 0.f || material.k.y < 0.f || material.k.z < 0.f)
                 fail(where + "/k", "conductor k must be nonnegative");
-            material.roughness = 0.f;
+            material.roughness = scalar(surface, "roughness", 0.f, where);
+            material.remap_roughness = flag(surface, "remap_roughness", true, where);
+            if (material.roughness < 0.f || material.roughness > 1.f) fail(where, "invalid roughness");
         } else if (type == "dielectric") {
             material.ior = scalar(surface, "ior", 1.5f, where);
             material.roughness = 0.f;
             if (material.ior <= 0.f) fail(where, "invalid index of refraction");
         } else {
-            material.roughness = scalar(surface, "roughness", .5f, where);
+            material.roughness = scalar(surface, "roughness", type == "coateddiffuse" ? .1f : .5f, where);
             material.ior = scalar(surface, "ior", 1.5f, where);
-            material.thickness = scalar(surface, "thickness", 1.f, where);
+            material.thickness = scalar(surface, "thickness", type == "coateddiffuse" ? .01f : 1.f, where);
             material.remap_roughness = flag(surface, "remap_roughness", true, where);
             if (material.roughness < 0.f || material.roughness > 1.f || material.ior <= 0.f || material.thickness < 0.f)
                 fail(where, "invalid roughness, index of refraction or thickness");
+            if (type == "coateddiffuse" && material.ior != 1.f) {
+                const auto r = material.roughness;
+                const auto min_alpha = material.roughness_texture ?
+                    minimum_texture_alpha(texture_bounds[material.roughness_texture->index], material.remap_roughness) :
+                    (material.remap_roughness ? r*r : r);
+                if (min_alpha < .001f) fail(where, "coateddiffuse requires mapped alpha >= 0.001");
+            }
         }
         insert(material_names, material.name, scene.materials.size(), where); scene.materials.push_back(material);
     }
@@ -280,8 +367,11 @@ HostScene load_scene(const std::filesystem::path &path) {
         Mesh mesh;
         if (type == "obj") {
             fields(geometry, {"id", "type", "filename", "normal"}, where);
-            if (geometry.contains("normal") && word(geometry, "normal", where) != "source") fail(where, "only source OBJ normals are supported");
-            mesh = load_obj(asset_path(source, required(geometry, "filename", where), where + "/filename"));
+            const auto normal = geometry.contains("normal") ? word(geometry, "normal", where) : "source";
+            if (normal != "source" && normal != "source_weighted")
+                fail(where, "OBJ normal must be source or source_weighted");
+            mesh = load_obj(asset_path(source, required(geometry, "filename", where), where + "/filename"),
+                            normal == "source_weighted");
         } else if (type == "quad") {
             fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
             try {

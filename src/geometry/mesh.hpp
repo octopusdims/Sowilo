@@ -20,6 +20,9 @@ struct Mesh {
     std::string name;
     std::vector<Vertex> vertices;
     std::vector<std::array<std::uint32_t, 3>> triangles;
+    // Some source formats encode interpolation weights in normal magnitudes.
+    // Keep those inverse-transformed values until the hit interpolation.
+    bool preserve_normal_magnitude{};
 };
 
 [[nodiscard]] Mesh make_quad_mesh(Vec3 a, Vec3 b, Vec3 c, Vec3 d);

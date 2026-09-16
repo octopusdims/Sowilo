@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "texture/graph.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -8,7 +9,7 @@
 
 namespace sowilo {
 
-enum class MaterialKind { Matte, Plastic, Conductor, Dielectric };
+enum class MaterialKind { Matte, Plastic, Conductor, Dielectric, CoatedDiffuse };
 struct Material {
     std::string name;
     MaterialKind kind{MaterialKind::Matte};
@@ -22,6 +23,8 @@ struct Material {
     bool remap_roughness{true};
     std::optional<std::uint32_t> checker_index;
     std::optional<std::uint32_t> image_index;
+    std::optional<ColorTextureRef> color_texture;
+    std::optional<FloatTextureRef> roughness_texture;
 };
 
 } // namespace sowilo

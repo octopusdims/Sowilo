@@ -18,10 +18,13 @@ struct Surface {
     Float3 position_error = runes::float3{};
     Float3 traversal_error = runes::float3{};
     Float3 raw_ns = runes::float3{};
+    // Independent stream for stochastic layered-BSDF evaluation, never derived
+    // from the direction proposal used by the integrator's MIS estimator.
+    UInt scattering_seed = 0u;
 };
 
 struct BsdfParameters {
-    UInt kind; // 0 = matte; 1 = plastic; 2 = conductor; 3 = dielectric. // GPU tags match MaterialKind.
+    UInt kind; // 0 = matte; 1 = plastic; 2 = conductor; 3 = dielectric; 4 = coated diffuse.
     Float3 color;
     Float3 absorption;
     // Already mapped on the host: r=max(roughness,.001), alpha=remap?r*r:r.

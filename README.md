@@ -6,7 +6,8 @@ a practical workload for improving Runes's compiler and GPU runtime.
 The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole cameras, matte, dielectric-coated plastic,
-smooth conductor and dielectric, filtered checker textures, bilinear image
+smooth/rough conductor, smooth dielectric and non-scattering layered coated
+diffuse, typed texture graphs, filtered checker textures, bilinear image
 textures, triangle emitters and rotated HDR environments.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
 Both backends also support headless rendering.
@@ -52,7 +53,7 @@ and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3
 
 ## Render
 
-Large optional scenes (Book, Ganesha, Killeroo and additional scene packs) live
+Large optional scenes (Book, Ganesha, Killeroo, LTE Orb and additional packs) live
 in the private [Sowilo-scene](https://github.com/octopusdims/Sowilo-scene)
 repository. Clone it alongside this repository and fetch its Git LFS assets.
 The renderer repository retains Cornell and Shaderball as regression fixtures.

@@ -193,6 +193,37 @@ void test_assets(const std::filesystem::path &temp) {
     write_text(temp / "invalid.pfm", "PF\n1 1\n0\n");
     rejects([&] { (void)load_pfm(temp / "invalid.pfm"); }, "invalid PFM scale");
 }
+void test_weighted_normals(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    const auto obj = temp / "weighted.obj";
+    write_text(obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 0\nvn 1 0 2\nvn 0 3 4\nf 1//1 2//2 3//3\n");
+    rejects([&] { (void)load_obj(obj); }, "nonzero length");
+    const auto mesh = load_obj(obj, true);
+    check(mesh.preserve_normal_magnitude && mesh.vertices[0].has_normal && near(mesh.vertices[0].normal, {}),
+          "weighted OBJ retains explicit zero normals and mode");
+    check(near(mesh.vertices[1].normal, {1, 0, 2}) && near(mesh.vertices[2].normal, {0, 3, 4}),
+          "weighted OBJ retains interpolation magnitudes");
+    Mat4 inverse;
+    inverse(0, 0) = -.5f; inverse(1, 1) = 2.f; inverse(2, 2) = .25f;
+    inverse(1, 0) = .3f;
+    check(near(transform_normal_unnormalized(inverse, {2, 3, 4}), {-.1f, 6, 1}),
+          "weighted normal uses inverse transpose without normalization");
+    check(near(transform_normal_unnormalized(inverse, {}), {}), "weighted zero normal survives transform");
+
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    const auto geometry_id = document["geometry"][0]["id"];
+    document["geometry"][0] = {{"id", geometry_id}, {"type", "obj"}, {"filename", "weighted.obj"}, {"normal", "source_weighted"}};
+    const auto path = temp / "weighted.json";
+    write_text(path, document.dump());
+    check(load_scene(path).meshes[0].preserve_normal_magnitude, "scene selects source-weighted interpolation");
+    document["geometry"][0]["normal"] = "source";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "nonzero length");
+    document["geometry"][0]["normal"] = "regenerate";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "source or source_weighted");
+    write_text(obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn nan 0 0\nf 1//1 2//1 3//1\n");
+    rejects([&] { (void)load_obj(obj, true); }, "finite OBJ vector");
+}
 void test_image_texture(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     write_pfm(temp / "reflectance.pfm", true, .1f);
@@ -261,7 +292,10 @@ void test_delta_surfaces(const std::filesystem::path &source, const std::filesys
           near(scene.materials[4].k, {3.602f, 4.183f, 4.439f}), "conductor RGB eta/k preserved");
     document["surfaces"].back()["roughness"] = 0.2;
     write_text(path, document.dump());
-    rejects([&] { (void)load_scene(path); }, "unsupported property");
+    check(near(load_scene(path).materials.back().roughness, .2f), "rough conductor scene parameter");
+    document["surfaces"].back()["roughness"] = -0.2;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "roughness");
     document = read_json(source / "scenes/cornell_box/scene.json");
     document["surfaces"][0] = {{"id", "surface::white"}, {"type", "conductor"}, {"eta", {0.155, 0.142, 0.135}},
         {"k", {-1, 0, 0}}};
@@ -275,6 +309,7 @@ int main() {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
+        test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_reflectance_formats(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

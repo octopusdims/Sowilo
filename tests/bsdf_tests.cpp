@@ -82,7 +82,7 @@ void bsdf_values(Device &device) {
     auto inputs = cases(true);
     inputs.push_back(cases(false).front()); // Runtime dispatcher also selects matte.
     Case unsupported;
-    unsupported.kind = 4;
+    unsupported.kind = 5;
     inputs.push_back(unsupported); // Unrecognized material tags produce no event.
     Case tiny;
     tiny.kind = 1; tiny.eta = 1.; tiny.color = rounded({1e-30, 1e-30, 1e-30});
@@ -288,7 +288,9 @@ DeltaSample sample_conductor_ref(const Case &c) {
 DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
     auto n = c.ns;
     auto eta = c.eta;
-    if (dot(c.wo, n) < 0.) { n = n * -1.; eta = 1. / eta; }
+    if (dot(c.wo, c.ng) < 0.) eta = 1. / eta;
+    if (dot(c.wo, n) < 0.) n = n * -1.;
+    if (eta == 1.) return {c.wo * -1., {1,1,1}, 1., 1., unsigned(gpu::ScatterFlags::Transmission), true};
     const auto cosine = std::clamp(dot(c.wo, n), 0., 1.);
     if (cosine <= 0.) return {};
     const auto r = fresnel(cosine, eta);
@@ -314,7 +316,7 @@ void conductor_dielectric_values(Device &device) {
         inputs.push_back(c);
     };
     Case silver;
-    silver.kind = 2; silver.color = {.155, .142, .135}; silver.absorption = {3.602, 4.183, 4.439};
+    silver.kind = 2; silver.alpha = 0; silver.color = {.155, .142, .135}; silver.absorption = {3.602, 4.183, 4.439};
     append(silver);
     silver.wo = rounded(norm({.3, -.2, 1})); append(silver);
     silver.wo = rounded(norm({.3, -.2, -1})); append(silver); // two-sided conductor
@@ -327,6 +329,10 @@ void conductor_dielectric_values(Device &device) {
     glass.wo = rounded(norm({.95, 0, -.3})); glass.component = 1.; append(glass); // inside TIR
     glass = {}; glass.kind = 3; glass.eta = 1.5; glass.wo = rounded(norm({.4, .1, 1}));
     glass.ns = rounded(norm({.25, -.1, 1})); glass.component = 1.; append(glass); // tilted ns transmission
+    glass.ns = norm({.99,0,std::sqrt(.0199)}); glass.wo = norm({-.9,0,std::sqrt(.19)});
+    glass.component = .99; append(glass); // ns and ng disagree about medium side
+    glass.wo = glass.wo * -1.; append(glass); // reversed geometric side
+    glass.eta = 1.; glass.wo = norm({1,0,1e-5}); append(glass); // exact null interface at grazing
     std::vector<float4> data;
     for (const auto &c : inputs) {
         data.insert(data.end(), {pack(c.color, c.kind), pack(c.absorption, c.alpha), pack(c.ng, c.eta),

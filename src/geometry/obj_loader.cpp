@@ -82,12 +82,13 @@ bool zero_projected_area(double ax, double ay, double bx, double by, double cx, 
 
 } // namespace
 
-Mesh load_obj(const std::filesystem::path &path) {
+Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude) {
     const auto label = location(path);
     std::ifstream input(path);
     if (!input) fail(label, "cannot open OBJ");
     if (std::filesystem::file_size(path) > (512ull << 20u)) fail(label, "OBJ exceeds 512 MiB limit");
     Mesh mesh; mesh.name = location(path.stem());
+    mesh.preserve_normal_magnitude = preserve_normal_magnitude;
     std::vector<Vec3> positions, normals;
     std::vector<Vec2> uvs;
     std::unordered_map<ObjCorner, std::uint32_t, ObjHash> corners;
@@ -106,7 +107,9 @@ Mesh load_obj(const std::filesystem::path &path) {
             if (!(stream >> v.x >> v.y >> v.z) || !finite(v)) fail(where, "expected finite OBJ vector");
             no_extra(stream, where);
             if (command == "vn") {
-                if (!(length(v) > 0.f) || !std::isfinite(length(v))) fail(where, "source normal must have finite nonzero length");
+                if (!std::isfinite(length(v)) || (!preserve_normal_magnitude && !(length(v) > 0.f)))
+                    fail(where, preserve_normal_magnitude ? "source normal must have finite length" :
+                         "source normal must have finite nonzero length");
                 normals.push_back(v);
             } else positions.push_back(v);
         } else if (command == "vt") {

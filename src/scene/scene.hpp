@@ -38,6 +38,7 @@ struct HostScene {
     std::vector<Material> materials;
     std::vector<Checker> checkers;
     std::vector<ImageTexture> images;
+    std::vector<TextureNode> textures;
     std::vector<AreaEmitter> emitters;
     std::optional<Environment> environment;
 };

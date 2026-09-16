@@ -53,7 +53,7 @@ void require_reflectance(const ImageRgb &image, const std::string &where) {
             pixel.x > 1.f || pixel.y > 1.f || pixel.z > 1.f)
             fail(where, "image reflectance must be in [0,1]");
 }
-ImageRgb load_png(const std::vector<unsigned char> &bytes, const std::string &where) {
+ImageRgb load_png(const std::vector<unsigned char> &bytes, const std::string &where, bool decode_srgb) {
     int width = 0, height = 0, channels = 0;
     auto *data = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 3);
     if (!data) fail(where, std::string{"invalid PNG ("} + stbi_failure_reason() + ")");
@@ -64,8 +64,8 @@ ImageRgb load_png(const std::vector<unsigned char> &bytes, const std::string &wh
     ImageRgb image{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}};
     image.pixels.resize(image.width * static_cast<std::size_t>(image.height));
     for (std::size_t i = 0; i < image.pixels.size(); ++i) {
-        image.pixels[i] = {srgb_to_linear(data[3 * i] / 255.f), srgb_to_linear(data[3 * i + 1] / 255.f),
-            srgb_to_linear(data[3 * i + 2] / 255.f)};
+        auto decode = [&](unsigned char value) { return decode_srgb ? srgb_to_linear(value / 255.f) : value / 255.f; };
+        image.pixels[i] = {decode(data[3 * i]), decode(data[3 * i + 1]), decode(data[3 * i + 2])};
     }
     stbi_image_free(data);
     return image;
@@ -89,12 +89,12 @@ ImageRgb load_exr(const std::vector<unsigned char> &bytes, const std::string &wh
 }
 } // namespace
 
-ImageRgb load_reflectance_image(const std::filesystem::path &path) {
+ImageRgb load_reflectance_image(const std::filesystem::path &path, bool decode_srgb) {
     const auto where = location(path);
     const auto ext = extension(path);
     ImageRgb image;
     if (ext == ".pfm") image = load_pfm(path);
-    else if (ext == ".png") image = load_png(read_bytes(path, where), where);
+    else if (ext == ".png") image = load_png(read_bytes(path, where), where, decode_srgb);
     else if (ext == ".exr") image = load_exr(read_bytes(path, where), where);
     else fail(where, "only PFM, PNG and EXR reflectance images are supported");
     require_reflectance(image, where);

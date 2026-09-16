@@ -43,9 +43,10 @@ D point(const Mat4 &m, Vec3 p) {
         double(m(1, 0))*p.x + double(m(1, 1))*p.y + double(m(1, 2))*p.z + m(1, 3),
         double(m(2, 0))*p.x + double(m(2, 1))*p.y + double(m(2, 2))*p.z + m(2, 3)};
 }
-D normal(const Mat4 &m, Vec3 n) {
+D normal(const Mat4 &m, Vec3 n, bool preserve_magnitude = false) {
     const D a{m(0, 0), m(1, 0), m(2, 0)}, b{m(0, 1), m(1, 1), m(2, 1)}, c{m(0, 2), m(1, 2), m(2, 2)};
-    return norm((cross(b, c) * n.x + cross(c, a) * n.y + cross(a, b) * n.z) * (1. / dot(a, cross(b, c))));
+    const auto transformed = (cross(b, c) * n.x + cross(c, a) * n.y + cross(a, b) * n.z) * (1. / dot(a, cross(b, c)));
+    return preserve_magnitude ? transformed : norm(transformed);
 }
 void near(Vec3 actual, D expected, const std::string &message) {
     near(actual.x, expected.x, message + " x"); near(actual.y, expected.y, message + " y");
@@ -70,7 +71,7 @@ std::vector<Triangle> triangles(const HostScene &scene) {
             t.ng = norm(area);
             for (unsigned k = 0; k < 3; ++k) {
                 const auto &v = mesh.vertices[mesh.triangles[j][k]];
-                t.n[k] = v.has_normal ? normal(instance.object_to_world, v.normal) : t.ng;
+                t.n[k] = v.has_normal ? normal(instance.object_to_world, v.normal, mesh.preserve_normal_magnitude) : t.ng;
                 t.uv[k] = v.has_uv ? v.uv : Vec2{};
             }
             result.push_back(t);
@@ -225,6 +226,31 @@ void offsets(const runes::Device &device, const GpuScene &scene, const HostScene
         check(dot(moved - expected_positions[i], expected_normals[i]) > 0., "offset must lie strictly outside oriented surface");
     }
 }
+void weighted_normals(const runes::Device &device) {
+    auto host = transformed_scene();
+    auto &mesh = host.meshes[0];
+    mesh.preserve_normal_magnitude = true;
+    mesh.vertices[0].normal = mesh.vertices[0].normal * .2f;
+    mesh.vertices[1].normal = mesh.vertices[1].normal * 7.f;
+    mesh.vertices[2].normal = {};
+    // The CPU reference independently inverse-transforms unnormalized vectors,
+    // interpolates them and normalizes once. This distinguishes weighting from
+    // merely allowing zero normals, including mirrored/nonuniform instances.
+    compare(host, render_aovs(device, upload_scene(device, host), host.camera, 79, 61), "weighted source normals");
+    for (auto &vertex : mesh.vertices) vertex.normal = {};
+    compare(host, render_aovs(device, upload_scene(device, host), host.camera, 79, 61), "zero source normal fallback");
+    mesh.preserve_normal_magnitude = false;
+    bool rejected = false;
+    try { (void)upload_scene(device, host); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    check(rejected, "legacy normal mode continues to reject zero authored normals");
+    mesh.preserve_normal_magnitude = true;
+    mesh.vertices[0].normal.x = std::numeric_limits<float>::quiet_NaN();
+    rejected = false;
+    try { (void)upload_scene(device, host); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    check(rejected, "weighted normal mode still rejects non-finite authored normals");
+}
 void save(const AovImage &image, const std::filesystem::path &directory, const std::string &name) {
     std::filesystem::create_directories(directory);
     std::vector<Vec3> normals, uv;
@@ -287,6 +313,7 @@ int main(int argc, char **argv) {
         const auto synthetic_image = render_aovs(device, synthetic_gpu, synthetic.camera, 79, 61);
         compare(synthetic, synthetic_image, "transformed instances");
         offsets(device, synthetic_gpu, synthetic);
+        weighted_normals(device);
         if (argc > output_argument) {
             const std::filesystem::path output{argv[output_argument]};
             save(render_aovs(device, cornell_gpu, cornell.camera, 384, 384), output, "cornell");

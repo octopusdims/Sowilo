@@ -92,9 +92,11 @@ void host_validation(Device &device) {
     near(require(metals.alpha_eta.download())[0][1], 1.5, "dielectric IOR");
     near(require(metals.colors.download())[1][0], .155, "conductor eta packed in color");
     near(require(metals.absorption_thickness.download())[1][0], 3.602, "conductor k packed in absorption");
-    bad_material([](Material &m) {
-        m.kind = MaterialKind::Conductor; m.eta = {1, 1, 1}; m.k = {}; m.roughness = .1f;
-    }, "only smooth conductors");
+    auto rough_delta = delta;
+    rough_delta.materials[1].roughness = .2f;
+    rough_delta.materials[1].remap_roughness = false;
+    near(require(upload_materials(device, rough_delta).alpha_eta.download())[1][0], .2,
+         "rough conductor preserves explicit alpha");
     bad_material([](Material &m) {
         m.kind = MaterialKind::Dielectric; m.roughness = 0.f; m.ior = 0.f;
     }, "IOR");

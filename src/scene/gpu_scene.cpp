@@ -68,7 +68,8 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene) {
         valid(!mesh.vertices.empty() && !mesh.triangles.empty(), "mesh '" + mesh.name + "' is empty");
         for (const auto &vertex : mesh.vertices) {
             valid(finite(vertex.position), "mesh '" + mesh.name + "' contains a non-finite position");
-            valid(!vertex.has_normal || (finite(vertex.normal) && length(vertex.normal) > 0.f),
+            valid(!vertex.has_normal || (finite(vertex.normal) && std::isfinite(length(vertex.normal)) &&
+                  (mesh.preserve_normal_magnitude || length(vertex.normal) > 0.f)),
                   "mesh '" + mesh.name + "' contains an invalid normal");
             valid(!vertex.has_uv || (std::isfinite(vertex.uv.x) && std::isfinite(vertex.uv.y)),
                   "mesh '" + mesh.name + "' contains a non-finite UV");
@@ -109,7 +110,12 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene) {
             valid(finite(error) && finite(traversal), "instance '" + instance.name + "' exceeds finite ray error bounds");
             position_errors.push_back(gpu(error)); traversal_errors.push_back(gpu(traversal));
             auto normal = [&](const Vertex &vertex) {
-                return gpu(vertex.has_normal ? transform_normal(inverse, vertex.normal) : geometric_normal);
+                const Vec3 transformed = !vertex.has_normal ? geometric_normal :
+                    mesh.preserve_normal_magnitude ? transform_normal_unnormalized(inverse, vertex.normal) :
+                    transform_normal(inverse, vertex.normal);
+                valid(finite(transformed) && std::isfinite(length(transformed)),
+                      "instance '" + instance.name + "' exceeds finite normal range");
+                return gpu(transformed);
             };
             const Vec2 ua = a.has_uv ? a.uv : Vec2{}, ub = b.has_uv ? b.uv : Vec2{}, uc = c.has_uv ? c.uv : Vec2{};
             p0.push_back(gpu(p)); p1.push_back(gpu(q)); p2.push_back(gpu(r));

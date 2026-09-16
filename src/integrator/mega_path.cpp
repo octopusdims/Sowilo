@@ -6,6 +6,7 @@
 #include "geometry/interaction.hpp"
 #include "light/light_sampling.hpp"
 #include "integrator/path_samples.hpp"
+#include "integrator/ray_cone.hpp"
 #include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
 
@@ -146,7 +147,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     break_();
                 });
                 cone_width = cone_width + hit.t * cone_spread;
-                const auto surface = surface_interaction(scene, hit, -direction, cone_width);
+                auto surface = surface_interaction(scene, hit, -direction, cone_width);
+                if (materials.has_coated_diffuse) surface.scattering_seed = sampler.next_raw();
                 if (mask) if_(bounce == 0u, [&] {
                     const std::array normals{surface.ng, surface.ns, surface.raw_ns};
                     for (unsigned i = 1; i < 4; ++i) if (mask & (1u << i))
@@ -172,14 +174,15 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         random[dimension(Dimension::light_v)], invalid);
                     if_(light.valid, [&] {
                         const auto bsdf = evaluate_bsdf(materials.has_plastic, materials.has_conductor,
-                            materials.has_dielectric, material, surface, light.wi);
+                            materials.has_dielectric, materials.has_coated_diffuse, material, surface, light.wi);
                         direct_contribution(scene, surface, throughput, bsdf, light.wi, light.radiance,
                             light.pdf, light.shadow, radiance, invalid, debug);
                     });
                 }
                 if_(invalid != 0u, [&] { break_(); });
+                if (materials.has_coated_diffuse) surface.scattering_seed = sampler.next_raw();
                 const auto scattered = sample_bsdf(materials.has_plastic, materials.has_conductor,
-                    materials.has_dielectric, material, surface,
+                    materials.has_dielectric, materials.has_coated_diffuse, material, surface,
                     random[dimension(Dimension::bsdf_component)], random[dimension(Dimension::bsdf_u)],
                     random[dimension(Dimension::bsdf_v)]);
                 if_(!finite3(scattered.wi) | !finite3(scattered.weight), [&] { invalid = 1u; break_(); });
@@ -208,7 +211,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 // conservatively increase the projected checker filter diameter.
                 Float broadening = 1.f;
                 if (materials.has_plastic) if_(material.kind == 1u, [&] { broadening = 2.f * sqrt(material.alpha); });
-                cone_spread = minimum(cone_spread + broadening, 2.f);
+                if (materials.has_conductor) if_(material.kind == 2u, [&] { broadening = 2.f * sqrt(material.alpha); });
+                scatter_ray_cone(cone_width, cone_spread, surface, scattered, broadening);
                 if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
             });
             if_(!finite3(radiance), [&] { invalid = 1u; });

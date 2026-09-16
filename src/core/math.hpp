@@ -52,10 +52,13 @@ inline Vec3 transform_point(const Mat4 &m, Vec3 p) {
 }
 // Pass the already computed world_to_object inverse; inverse transpose preserves normals
 // under nonuniform scale. Geometric normals should still be computed from world vertices.
+inline Vec3 transform_normal_unnormalized(const Mat4 &world_to_object, Vec3 n) {
+    return {world_to_object(0, 0) * n.x + world_to_object(1, 0) * n.y + world_to_object(2, 0) * n.z,
+            world_to_object(0, 1) * n.x + world_to_object(1, 1) * n.y + world_to_object(2, 1) * n.z,
+            world_to_object(0, 2) * n.x + world_to_object(1, 2) * n.y + world_to_object(2, 2) * n.z};
+}
 inline Vec3 transform_normal(const Mat4 &world_to_object, Vec3 n) {
-    return normalize({world_to_object(0, 0) * n.x + world_to_object(1, 0) * n.y + world_to_object(2, 0) * n.z,
-                      world_to_object(0, 1) * n.x + world_to_object(1, 1) * n.y + world_to_object(2, 1) * n.z,
-                      world_to_object(0, 2) * n.x + world_to_object(1, 2) * n.y + world_to_object(2, 2) * n.z});
+    return normalize(transform_normal_unnormalized(world_to_object, n));
 }
 inline Mat4 inverse_affine(const Mat4 &m) {
     for (float value : m.values)

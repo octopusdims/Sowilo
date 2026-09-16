@@ -2,7 +2,8 @@
 
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
-smooth conductor and dielectric, filtered checkers, bilinear image textures,
+smooth/rough conductor, smooth dielectric, absorbing layered coated diffuse,
+typed texture graphs, filtered checkers, bilinear image textures,
 area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
@@ -94,6 +95,30 @@ Keep test logs and generated AOVs, PNGs, EXRs and render metadata under ignored
 this document does not transfer historical pass counts onto rewritten commits.
 
 ## Covered contracts
+
+### LTE Orb material support and specular regressions
+
+Regressions check geometric-side IOR selection when interpolated shading
+normals disagree with a boundary, and preservation of ray footprints
+across delta events. Native paths cover mirror-to-light and
+mirror-to-environment MIS, reciprocal glass entry/exit weights with
+Russian roulette, and a resolved checker behind an index-matched
+transparent plane.
+
+Rough conductors are checked against independent FP64 complex Fresnel values,
+integrated directional reflectance, and accepted/null VNDF probability mass.
+The absorbing coated-diffuse subset is checked against the index-matched
+analytic limit, a smooth-interface geometric series, and statistical reciprocity
+and energy bounds. Its five substrate visits truncate the layer's internal
+reflection tail; passing these tests does not establish infinite-depth or
+PBRT spectral equivalence.
+
+Texture graph tests cover spatial products, forward/shared references, scalar
+encoding and channels, independent UV transforms over shared image storage,
+and rejection of cycles, incompatible types, root ranges and programs above
+64 reachable nodes. Weighted normal tests compare native AOVs against a CPU
+reference under mirrored and nonuniform transforms, including zero-normal
+fallback. Ordinary OBJ normal handling remains separately tested.
 
 ### Architecture migration baseline
 

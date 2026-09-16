@@ -7,6 +7,8 @@ namespace sowilo::path_sampling {
 
 // Path tracing consumes two camera dimensions, then reserves eight dimensions
 // before each bounce branches. Unused draws still belong to that bounce.
+// Scenes with stochastic coatings additionally reserve independent evaluation
+// seeds at the hit and before BSDF sampling; they never reuse direction draws.
 inline constexpr std::uint32_t camera_dimensions = 2;
 inline constexpr std::uint32_t bounce_dimensions = 8;
 enum class BounceDimension : std::uint32_t {
