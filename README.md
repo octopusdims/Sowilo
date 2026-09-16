@@ -51,6 +51,17 @@ and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3
 
 ## Render
 
+Large optional scenes (Book, Ganesha, Killeroo and additional scene packs) live
+in the private [Sowilo-scene](https://github.com/octopusdims/Sowilo-scene)
+repository. Clone it alongside this repository and fetch its Git LFS assets.
+The renderer repository retains Cornell and Shaderball as regression fixtures.
+
+```sh
+git clone https://github.com/octopusdims/Sowilo-scene.git ../Sowilo-scene
+git -C ../Sowilo-scene lfs pull
+sowilo ../Sowilo-scene/scenes/book/scene.json --size 1280 720 --spp 256 --film png --path out/book
+```
+
 Use `sowilo --help` for common options and `sowilo --help-all` for the full
 option list, diagnostics and output naming rules.
 
