@@ -2,8 +2,11 @@
 #include "core/math.hpp"
 #include "geometry/obj_loader.hpp"
 #include "light/environment_image_loader.hpp"
+#include "texture/image_loader.hpp"
 
 #include <nlohmann/json.hpp>
+#include <stb_image_write.h>
+#include <tinyexr.h>
 
 #include <bit>
 #include <chrono>
@@ -211,6 +214,38 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "image reflectance");
 }
+void test_reflectance_formats(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    const unsigned char png_bytes[] = {255, 0, 0};
+    const auto png = temp / "red.png";
+    check(stbi_write_png(png.string().c_str(), 1, 1, 3, png_bytes, 3) != 0, "write PNG fixture");
+    const auto png_image = load_reflectance_image(png);
+    check(png_image.width == 1 && png_image.height == 1 && near(png_image.pixels[0], {1, 0, 0}),
+          "PNG sRGB 255 decodes to linear reflectance 1");
+    const float exr_rgb[] = {.25f, .5f, 1.f};
+    const auto exr = temp / "linear.exr";
+    const char *error = nullptr;
+    check(SaveEXR(exr_rgb, 1, 1, 3, 0, exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write EXR fixture");
+    const auto exr_image = load_reflectance_image(exr);
+    check(exr_image.width == 1 && exr_image.height == 1 && near(exr_image.pixels[0], {.25f, .5f, 1.f}),
+          "EXR keeps linear reflectance");
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    document["textures"] = Json::array({{{"id", "png"}, {"type", "image"}, {"filename", "red.png"},
+        {"coordinates", {{"type", "uv_mapping"}}}}});
+    document["surfaces"][0]["color_texture"] = "png";
+    const auto path = temp / "png.json";
+    write_text(path, document.dump());
+    const auto scene = load_scene(path);
+    check(scene.images.size() == 1 && near(scene.images[0].image.pixels[0], {1, 0, 0}),
+          "scene image textures accept PNG");
+    write_text(temp / "hdr.exr", "not-an-exr");
+    rejects([&] { (void)load_reflectance_image(temp / "hdr.exr"); }, "EXR");
+    write_text(temp / "photo.jpg", "jpeg");
+    rejects([&] { (void)load_reflectance_image(temp / "photo.jpg"); }, "only PFM, PNG and EXR");
+    const float bright[] = {2.f, 0.f, 0.f};
+    check(SaveEXR(bright, 1, 1, 3, 0, (temp / "bright.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
+          "write HDR EXR fixture");
+    rejects([&] { (void)load_reflectance_image(temp / "bright.exr"); }, "image reflectance");
+}
 void test_delta_surfaces(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     document["surfaces"].push_back({{"id", "surface::glass"}, {"type", "dielectric"}, {"ior", 1.5}});
@@ -241,6 +276,7 @@ int main() {
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_reflectance_formats(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;

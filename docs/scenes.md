@@ -63,9 +63,10 @@ replace the procedural texture with an image or apply filtering on the CPU.
 An image color texture uses `{"id":"cover", "type":"image",
 "filename":"textures/cover.pfm", "coordinates":{"type":"uv_mapping",
 "scale":[1,1], "offset":[0,0]}}`. Reference its ID with `color_texture`.
-Pixels must be finite linear RGB reflectances in `[0,1]`. Images use repeat
-addressing and bilinear reconstruction, with UV `(0,0)` at the bottom-left.
-There is currently no mipmapping or anisotropic image filtering.
+Pixels must be finite linear RGB reflectances in `[0,1]`. `filename` may be
+`.pfm` (linear), `.png` (8-bit sRGB decoded to linear), or `.exr` (linear).
+Images use repeat addressing and bilinear reconstruction, with UV `(0,0)` at
+the bottom-left. There is currently no mipmapping or anisotropic image filtering.
 
 Smooth `dielectric` surfaces take a positive `ior` (default 1.5) and sample a
 delta reflection/transmission pair with dielectric Fresnel. The relative IOR

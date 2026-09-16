@@ -1,4 +1,5 @@
 #include "scene/scene.hpp"
+#include "texture/image_loader.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -195,10 +196,7 @@ HostScene load_scene(const std::filesystem::path &path) {
             fields(texture, {"id", "type", "filename", "coordinates"}, where);
             ImageTexture image;
             image.name = word(texture, "id", where);
-            image.image = load_pfm(asset_path(source, required(texture, "filename", where), where));
-            for (const auto &pixel : image.image.pixels)
-                if (!finite(pixel) || pixel.x < 0 || pixel.y < 0 || pixel.z < 0 || pixel.x > 1 || pixel.y > 1 || pixel.z > 1)
-                    fail(where, "image reflectance must be in [0,1]");
+            image.image = load_reflectance_image(asset_path(source, required(texture, "filename", where), where));
             const auto &coordinates = required(texture, "coordinates", where);
             fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
             if (word(coordinates, "type", where) != "uv_mapping") fail(where, "only UV mapping is supported");
