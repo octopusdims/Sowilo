@@ -2,37 +2,48 @@
 
 #include "surface/matte.hpp"
 #include "surface/plastic.hpp"
+#include "surface/conductor.hpp"
+#include "surface/dielectric.hpp"
 
 namespace sowilo::gpu {
 
-inline Evaluation evaluate(const BsdfParameters &m, const Surface &surface, V3 wi,
-                           TransportMode mode = TransportMode::Radiance) {
+inline Evaluation evaluate_bsdf(bool plastic, bool conductor, bool dielectric, const BsdfParameters &material,
+                                const Surface &surface, V3 wi, TransportMode mode = TransportMode::Radiance) {
+    if (!plastic && !conductor && !dielectric) return evaluate_matte(material, surface, wi, mode);
     Evaluation result{Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
-    if_else(m.kind == 0u, [&] {
-        result = evaluate_matte(m, surface, wi, mode);
+    if_else(material.kind == 0u, [&] {
+        result = evaluate_matte(material, surface, wi, mode);
     }, [&] {
-        if_(m.kind == 1u, [&] { result = evaluate_plastic(m, surface, wi, mode); });
+        if (plastic) if_(material.kind == 1u, [&] { result = evaluate_plastic(material, surface, wi, mode); });
+        if (conductor) if_(material.kind == 2u, [&] { result = evaluate_conductor(material, surface, wi, mode); });
+        if (dielectric) if_(material.kind == 3u, [&] { result = evaluate_dielectric(material, surface, wi, mode); });
     });
     return result;
+}
+
+inline Scatter sample_bsdf(bool plastic, bool conductor, bool dielectric, const BsdfParameters &material,
+                           const Surface &surface, F component, F u, F v,
+                           TransportMode mode = TransportMode::Radiance) {
+    if (!plastic && !conductor && !dielectric) return sample_matte(material, surface, u, v, mode);
+    auto result = null_scatter();
+    if_else(material.kind == 0u, [&] {
+        result = sample_matte(material, surface, u, v, mode);
+    }, [&] {
+        if (plastic) if_(material.kind == 1u, [&] { result = sample_plastic(material, surface, component, u, v, mode); });
+        if (conductor) if_(material.kind == 2u, [&] { result = sample_conductor(material, surface, component, u, v, mode); });
+        if (dielectric) if_(material.kind == 3u, [&] { result = sample_dielectric(material, surface, component, u, v, mode); });
+    });
+    return result;
+}
+
+inline Evaluation evaluate(const BsdfParameters &m, const Surface &surface, V3 wi,
+                           TransportMode mode = TransportMode::Radiance) {
+    return evaluate_bsdf(true, true, true, m, surface, wi, mode);
 }
 
 inline Scatter sample(const BsdfParameters &m, const Surface &surface, F component, F u, F v,
                       TransportMode mode = TransportMode::Radiance) {
-    auto result = null_scatter();
-    if_else(m.kind == 0u, [&] {
-        result = sample_matte(m, surface, u, v, mode);
-    }, [&] {
-        if_(m.kind == 1u, [&] { result = sample_plastic(m, surface, component, u, v, mode); });
-    });
-    return result;
-}
-
-// Recording-time selection avoids unused material branches.
-inline Evaluation evaluate_bsdf(bool plastic, const BsdfParameters &material, const Surface &surface, V3 wi) {
-    return plastic ? evaluate(material, surface, wi) : evaluate_matte(material, surface, wi);
-}
-inline Scatter sample_bsdf(bool plastic, const BsdfParameters &material, const Surface &surface, F component, F u, F v) {
-    return plastic ? sample(material, surface, component, u, v) : sample_matte(material, surface, u, v);
+    return sample_bsdf(true, true, true, m, surface, component, u, v, mode);
 }
 
 } // namespace sowilo::gpu

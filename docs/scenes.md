@@ -3,10 +3,11 @@
 Sowilo reads standard JSON with `format: "sowilo.scene"` and
 `format_version: 1`. The first supported subset is exactly the one needed by
 Cornell and Material Testball: static triangle meshes or generated quads/boxes,
-opaque matte/plastic surfaces, constant-color UV checker textures, area emitters,
-one PFM image environment, vacuum and a pinhole perspective camera. Unsupported
-properties and types are errors; they are not discarded or approximated by the
-loader. Object and resource IDs must be unique within their respective arrays.
+opaque matte/plastic surfaces, smooth conductor and dielectric interfaces, UV
+checker and linear RGB image textures, area emitters, one PFM image environment,
+vacuum and a pinhole perspective camera. Unsupported properties and types are
+errors; they are not discarded or approximated by the loader. Object and resource
+IDs must be unique within their respective arrays.
 
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.
@@ -58,6 +59,22 @@ disabled: the renderer must not accidentally square this value. A referenced
 checker supplies the color input; its `even`, `odd`, UV scale and UV offset are
 retained for the renderer's filtered checker evaluation. The loader does not
 replace the procedural texture with an image or apply filtering on the CPU.
+
+An image color texture uses `{"id":"cover", "type":"image",
+"filename":"textures/cover.pfm", "coordinates":{"type":"uv_mapping",
+"scale":[1,1], "offset":[0,0]}}`. Reference its ID with `color_texture`.
+Pixels must be finite linear RGB reflectances in `[0,1]`. Images use repeat
+addressing and bilinear reconstruction, with UV `(0,0)` at the bottom-left.
+There is currently no mipmapping or anisotropic image filtering.
+
+Smooth `dielectric` surfaces take a positive `ior` (default 1.5) and sample a
+delta reflection/transmission pair with dielectric Fresnel. The relative IOR
+follows the geometric normal: outside `wo` uses `ior`, inside uses `1/ior`.
+Radiance-mode transmission includes the `1/eta^2` correction; Russian roulette
+undoes that temporary scale. Smooth `conductor` surfaces take RGB `eta` and `k`
+and sample a delta reflection with complex Fresnel. These RGB optical constants
+are an authored approximation, not a spectral metal. Rough conductor, rough
+dielectric, and color textures on either type are errors.
 
 PFM loading supports RGB `PF`, either endianness and its magnitude scale factor.
 File rows are bottom-to-top; `ImageRgb::pixels` are **top-to-bottom** linear RGB

@@ -211,6 +211,28 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "image reflectance");
 }
+void test_delta_surfaces(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    document["surfaces"].push_back({{"id", "surface::glass"}, {"type", "dielectric"}, {"ior", 1.5}});
+    document["surfaces"].push_back({{"id", "surface::silver"}, {"type", "conductor"},
+        {"eta", {0.155, 0.142, 0.135}}, {"k", {3.602, 4.183, 4.439}}});
+    const auto path = temp / "delta.json";
+    write_text(path, document.dump());
+    const auto scene = load_scene(path);
+    check(scene.materials.size() == 5, "delta surfaces append to the Cornell inventory");
+    check(scene.materials[3].kind == MaterialKind::Dielectric && near(scene.materials[3].ior, 1.5f) &&
+          scene.materials[3].roughness == 0.f, "dielectric IOR preserved as a smooth interface");
+    check(scene.materials[4].kind == MaterialKind::Conductor && near(scene.materials[4].eta, {.155f, .142f, .135f}) &&
+          near(scene.materials[4].k, {3.602f, 4.183f, 4.439f}), "conductor RGB eta/k preserved");
+    document["surfaces"].back()["roughness"] = 0.2;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "unsupported property");
+    document = read_json(source / "scenes/cornell_box/scene.json");
+    document["surfaces"][0] = {{"id", "surface::white"}, {"type", "conductor"}, {"eta", {0.155, 0.142, 0.135}},
+        {"k", {-1, 0, 0}}};
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "conductor k");
+}
 } // namespace
 
 int main() {
@@ -219,6 +241,7 @@ int main() {
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;
     } catch (const std::exception &error) {

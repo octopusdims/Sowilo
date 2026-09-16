@@ -15,7 +15,7 @@ struct GpuMaterials {
     runes::Buffer<runes::uint4> image_info;
     runes::Buffer<runes::float4> image_transforms;
     runes::Buffer<runes::float3> image_pixels;
-    bool has_plastic{}, has_checkers{}, has_images{};
+    bool has_plastic{}, has_conductor{}, has_dielectric{}, has_checkers{}, has_images{};
 };
 inline GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene) {
     auto valid = [](bool condition, const std::string &where, const char *message) {
@@ -36,24 +36,55 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     std::vector<std::uint32_t> images;
     for (const auto &material : scene.materials) {
         const auto where = "material '" + material.name + "'";
-        valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic, where, "unsupported material kind");
-        valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
-        valid(finite(material.absorption) && material.absorption.x >= 0.f && material.absorption.y >= 0.f &&
-              material.absorption.z >= 0.f, where, "absorption must be finite and nonnegative");
-        valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
-              where, "roughness must be finite and in [0,1]");
-        valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
-        valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where, "thickness must be finite and nonnegative");
+        valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
+              material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric,
+              where, "unsupported material kind");
+        const bool conductor = material.kind == MaterialKind::Conductor;
+        const bool dielectric = material.kind == MaterialKind::Dielectric;
+        if (conductor) {
+            valid(finite(material.eta) && material.eta.x > 0.f && material.eta.y > 0.f && material.eta.z > 0.f,
+                  where, "conductor eta must be finite and positive");
+            valid(finite(material.k) && material.k.x >= 0.f && material.k.y >= 0.f && material.k.z >= 0.f,
+                  where, "conductor k must be finite and nonnegative");
+            valid(material.roughness == 0.f, where, "only smooth conductors are supported");
+            valid(!material.checker_index && !material.image_index, where, "conductor color textures are unsupported");
+        } else if (dielectric) {
+            valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
+            valid(material.roughness == 0.f, where, "only smooth dielectrics are supported");
+            valid(!material.checker_index && !material.image_index, where, "dielectric color textures are unsupported");
+        } else {
+            valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
+            valid(finite(material.absorption) && material.absorption.x >= 0.f && material.absorption.y >= 0.f &&
+                  material.absorption.z >= 0.f, where, "absorption must be finite and nonnegative");
+            valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
+                  where, "roughness must be finite and in [0,1]");
+            valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
+            valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where, "thickness must be finite and nonnegative");
+        }
         valid(!material.checker_index || *material.checker_index < scene.checkers.size(), where, "checker index is out of range");
         valid(!material.image_index || *material.image_index < scene.images.size(), where, "image index is out of range");
         valid(!(material.checker_index && material.image_index), where, "multiple color textures");
         const bool plastic = material.kind == MaterialKind::Plastic;
-        const float roughness = std::max(material.roughness, .001f);
         result.has_plastic |= plastic;
-        colors.push_back(to_runes(material.color));
-        absorption_thickness.push_back({material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
-        alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
-        kinds.push_back(plastic ? 1u : 0u);
+        result.has_conductor |= conductor;
+        result.has_dielectric |= dielectric;
+        if (conductor) {
+            colors.push_back(to_runes(material.eta));
+            absorption_thickness.push_back({material.k.x, material.k.y, material.k.z, 0.f});
+            alpha_eta.push_back({0.f, 1.f});
+            kinds.push_back(2u);
+        } else if (dielectric) {
+            colors.push_back({});
+            absorption_thickness.push_back({});
+            alpha_eta.push_back({0.f, material.ior});
+            kinds.push_back(3u);
+        } else {
+            const float roughness = std::max(material.roughness, .001f);
+            colors.push_back(to_runes(material.color));
+            absorption_thickness.push_back({material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
+            alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
+            kinds.push_back(plastic ? 1u : 0u);
+        }
         checkers.push_back(material.checker_index.value_or(~0u));
         images.push_back(material.image_index.value_or(~0u));
     }

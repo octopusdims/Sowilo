@@ -1,8 +1,9 @@
 # Validation and current limits
 
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
-ray queries: static triangle instances, a pinhole camera, matte and coated
-Plastic, filtered checkers, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
+ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
+smooth conductor and dielectric, filtered checkers, bilinear image textures,
+area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
 

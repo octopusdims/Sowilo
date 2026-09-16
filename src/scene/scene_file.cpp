@@ -232,9 +232,14 @@ HostScene load_scene(const std::filesystem::path &path) {
         const auto type = word(surface, "type", where);
         if (type == "matte") fields(surface, {"id", "type", "color", "color_texture"}, where);
         else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "ior", "remap_roughness", "absorption", "thickness"}, where);
+        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k"}, where);
+        else if (type == "dielectric") fields(surface, {"id", "type", "ior"}, where);
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
-        material.kind = type == "matte" ? MaterialKind::Matte : MaterialKind::Plastic;
+        if (type == "matte") material.kind = MaterialKind::Matte;
+        else if (type == "plastic") material.kind = MaterialKind::Plastic;
+        else if (type == "conductor") material.kind = MaterialKind::Conductor;
+        else material.kind = MaterialKind::Dielectric;
         if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
         if (surface.contains("color_texture")) {
             const auto name = word(surface, "color_texture", where);
@@ -242,12 +247,26 @@ HostScene load_scene(const std::filesystem::path &path) {
             else material.checker_index = reference(checker_names, name, where + "/color_texture");
         }
         if (surface.contains("absorption")) material.absorption = color(surface.at("absorption"), where + "/absorption", false);
-        material.roughness = scalar(surface, "roughness", .5f, where);
-        material.ior = scalar(surface, "ior", 1.5f, where);
-        material.thickness = scalar(surface, "thickness", 1.f, where);
-        material.remap_roughness = flag(surface, "remap_roughness", true, where);
-        if (material.roughness < 0.f || material.roughness > 1.f || material.ior <= 0.f || material.thickness < 0.f)
-            fail(where, "invalid roughness, index of refraction or thickness");
+        if (type == "conductor") {
+            material.eta = vec3(required(surface, "eta", where), where + "/eta");
+            material.k = vec3(required(surface, "k", where), where + "/k");
+            if (material.eta.x <= 0.f || material.eta.y <= 0.f || material.eta.z <= 0.f)
+                fail(where + "/eta", "conductor eta must be positive");
+            if (material.k.x < 0.f || material.k.y < 0.f || material.k.z < 0.f)
+                fail(where + "/k", "conductor k must be nonnegative");
+            material.roughness = 0.f;
+        } else if (type == "dielectric") {
+            material.ior = scalar(surface, "ior", 1.5f, where);
+            material.roughness = 0.f;
+            if (material.ior <= 0.f) fail(where, "invalid index of refraction");
+        } else {
+            material.roughness = scalar(surface, "roughness", .5f, where);
+            material.ior = scalar(surface, "ior", 1.5f, where);
+            material.thickness = scalar(surface, "thickness", 1.f, where);
+            material.remap_roughness = flag(surface, "remap_roughness", true, where);
+            if (material.roughness < 0.f || material.roughness > 1.f || material.ior <= 0.f || material.thickness < 0.f)
+                fail(where, "invalid roughness, index of refraction or thickness");
+        }
         insert(material_names, material.name, scene.materials.size(), where); scene.materials.push_back(material);
     }
     for (const auto &emitter : list(document, "area_emitters", root)) {

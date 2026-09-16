@@ -82,7 +82,7 @@ void bsdf_values(Device &device) {
     auto inputs = cases(true);
     inputs.push_back(cases(false).front()); // Runtime dispatcher also selects matte.
     Case unsupported;
-    unsupported.kind = 2;
+    unsupported.kind = 4;
     inputs.push_back(unsupported); // Unrecognized material tags produce no event.
     Case tiny;
     tiny.kind = 1; tiny.eta = 1.; tiny.color = rounded({1e-30, 1e-30, 1e-30});
@@ -252,6 +252,147 @@ void energy_conservation(Device &device) {
     }
 }
 
+double conductor_channel(double cosine, double eta, double k) {
+    cosine = std::clamp(cosine, 0., 1.);
+    const auto c2 = cosine * cosine, s2 = std::max(0., 1. - c2);
+    const auto eta2 = eta * eta, k2 = k * k;
+    const auto t0 = eta2 - k2 - s2;
+    const auto a2b2 = std::sqrt(std::max(0., t0 * t0 + 4. * eta2 * k2));
+    const auto a = std::sqrt(std::max(0., .5 * (a2b2 + t0)));
+    const auto t1 = a2b2 + c2, t2 = 2. * cosine * a;
+    const auto rs = (t1 - t2) / (t1 + t2);
+    const auto t3 = c2 * a2b2 + s2 * s2, t4 = t2 * s2;
+    return .5 * (rs + rs * (t3 - t4) / (t3 + t4));
+}
+
+struct DeltaSample {
+    V wi{};
+    V weight{};
+    double pdf = 0, eta = 1;
+    unsigned flags = 0;
+    bool delta = false;
+};
+
+DeltaSample sample_conductor_ref(const Case &c) {
+    const auto n = dot(c.ns, c.wo) < 0. ? c.ns * -1. : c.ns;
+    const auto cosine = std::clamp(dot(c.wo, n), 0., 1.);
+    if (cosine <= 0.) return {};
+    const auto wi = norm(n * (2. * cosine) - c.wo);
+    if (!reflection_hemisphere(c, wi)) return {};
+    const V f{conductor_channel(cosine, c.color.x, c.absorption.x),
+              conductor_channel(cosine, c.color.y, c.absorption.y),
+              conductor_channel(cosine, c.color.z, c.absorption.z)};
+    return {wi, f, 1., 1., unsigned(gpu::ScatterFlags::Reflection), true};
+}
+
+DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
+    auto n = c.ns;
+    auto eta = c.eta;
+    if (dot(c.wo, n) < 0.) { n = n * -1.; eta = 1. / eta; }
+    const auto cosine = std::clamp(dot(c.wo, n), 0., 1.);
+    if (cosine <= 0.) return {};
+    const auto r = fresnel(cosine, eta);
+    if (c.component < r || r >= 1.) {
+        const auto wi = norm(n * (2. * cosine) - c.wo);
+        if (!reflection_hemisphere(c, wi)) return {};
+        return {wi, {1, 1, 1}, r, 1., unsigned(gpu::ScatterFlags::Reflection), true};
+    }
+    const auto sin2_t = std::max(0., 1. - cosine * cosine) / (eta * eta);
+    if (sin2_t >= 1.) return {};
+    const auto wi = norm(c.wo * (-1. / eta) + n * (cosine / eta - std::sqrt(1. - sin2_t)));
+    if (dot(c.ng, c.wo) * dot(c.ng, wi) >= 0.) return {};
+    const auto scale = radiance ? 1. / (eta * eta) : 1.;
+    return {wi, {scale, scale, scale}, 1. - r, eta, unsigned(gpu::ScatterFlags::Transmission), true};
+}
+
+void conductor_dielectric_values(Device &device) {
+    std::vector<Case> inputs;
+    auto append = [&](Case c) {
+        c.color = rounded(c.color); c.absorption = rounded(c.absorption);
+        c.ng = rounded(c.ng); c.ns = rounded(c.ns); c.wo = rounded(c.wo); c.wi = rounded(c.wi);
+        c.eta = float(c.eta); c.component = float(c.component);
+        inputs.push_back(c);
+    };
+    Case silver;
+    silver.kind = 2; silver.color = {.155, .142, .135}; silver.absorption = {3.602, 4.183, 4.439};
+    append(silver);
+    silver.wo = rounded(norm({.3, -.2, 1})); append(silver);
+    silver.wo = rounded(norm({.3, -.2, -1})); append(silver); // two-sided conductor
+    silver = inputs.front(); silver.ns = rounded(norm({.2, 0, 1})); silver.wo = rounded(norm({.1, .2, 1})); append(silver);
+    Case glass;
+    glass.kind = 3; glass.eta = 1.5; glass.component = 0.; append(glass); // outside reflection
+    glass.component = 1.; append(glass); // outside transmission
+    glass.wo = rounded(norm({.2, 0, -1})); glass.component = 0.; append(glass); // inside reflection
+    glass.component = 1.; append(glass); // inside transmission
+    glass.wo = rounded(norm({.95, 0, -.3})); glass.component = 1.; append(glass); // inside TIR
+    glass = {}; glass.kind = 3; glass.eta = 1.5; glass.wo = rounded(norm({.4, .1, 1}));
+    glass.ns = rounded(norm({.25, -.1, 1})); glass.component = 1.; append(glass); // tilted ns transmission
+    std::vector<float4> data;
+    for (const auto &c : inputs) {
+        data.insert(data.end(), {pack(c.color, c.kind), pack(c.absorption, c.alpha), pack(c.ng, c.eta),
+            pack(c.ns, c.thickness), pack(c.wo, c.component), pack(c.wi, 0)});
+    }
+    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto c = in.read(i * 6u), a = in.read(i * 6u + 1u), ng = in.read(i * 6u + 2u);
+        const auto ns = in.read(i * 6u + 3u), wo = in.read(i * 6u + 4u), wi = in.read(i * 6u + 5u);
+        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)), gpu::xyz(c), gpu::xyz(a),
+            extract<3>(a), extract<3>(ng), extract<3>(ns)};
+        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo), Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const auto e = gpu::evaluate(m, s, gpu::xyz(wi));
+        const auto radiance = gpu::sample(m, s, extract<3>(wo), Float{0.f}, Float{0.f});
+        const auto importance = gpu::sample(m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
+        out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
+        out.write(i * 5u + 1u, gpu::pack(radiance.wi, radiance.pdf.value));
+        out.write(i * 5u + 2u, gpu::pack(radiance.weight, radiance.eta));
+        out.write(i * 5u + 3u, make_float4(cast<float>(radiance.flags), cast<float>(radiance.pdf.measure),
+            cast<float>(gpu::is_delta(radiance)), cast<float>(gpu::transmits(radiance))));
+        out.write(i * 5u + 4u, gpu::pack(importance.weight, importance.eta));
+    };
+    const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
+    unsigned reflections = 0, transmissions = 0, inside_tir = 0;
+    for (unsigned k = 0; k < inputs.size(); ++k) {
+        const auto &c = inputs[k];
+        const auto expected = c.kind == 2 ? sample_conductor_ref(c) : sample_dielectric_ref(c, true);
+        const auto importance = c.kind == 2 ? sample_conductor_ref(c) : sample_dielectric_ref(c, false);
+        const auto eval = values[k * 5], sampled = values[k * 5 + 1], weight = values[k * 5 + 2];
+        const auto meta = values[k * 5 + 3], importance_weight = values[k * 5 + 4];
+        const auto label = (c.kind == 2 ? "conductor " : "dielectric ") + std::to_string(k);
+        check(eval[0] == 0.f && eval[1] == 0.f && eval[2] == 0.f && eval[3] == 0.f,
+              label + " continuous evaluation of a delta lobe must be zero");
+        const auto direction = unpack(sampled);
+        if (expected.pdf == 0.) {
+            check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
+                  weight[0] == 0.f && meta[2] == 0.f, label + " rejected delta event stays null");
+            continue;
+        }
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            near(sampled[channel], expected.wi[channel], label + " sampled direction", 1e-4, 2e-5);
+            near(weight[channel], expected.weight[channel], label + " radiance weight");
+            near(importance_weight[channel], importance.weight[channel], label + " importance weight");
+        }
+        near(sampled[3], expected.pdf, label + " discrete probability");
+        near(weight[3], expected.eta, label + " relative IOR");
+        near(importance_weight[3], importance.eta, label + " importance relative IOR");
+        check(meta[0] == float(expected.flags), label + " event flags");
+        check(meta[1] == float(gpu::PdfMeasure::Discrete), label + " discrete measure");
+        check(meta[2] == 1.f, label + " delta classification follows the PDF measure");
+        check(meta[3] == float(expected.flags == unsigned(gpu::ScatterFlags::Transmission)),
+              label + " transmission flag");
+        if (expected.flags == unsigned(gpu::ScatterFlags::Transmission)) {
+            check(dot(c.ng, c.wo) * dot(c.ng, direction) < 0., label + " transmission must cross the geometric surface");
+            ++transmissions;
+        } else {
+            check(reflection_hemisphere(c, direction), label + " reflection stays on the geometric surface");
+            ++reflections;
+            if (c.kind == 3 && dot(c.ng, c.wo) < 0. && expected.pdf == 1.) ++inside_tir;
+        }
+    }
+    check(reflections > 0 && transmissions > 0 && inside_tir > 0,
+          "delta fixtures must cover reflection, refraction and TIR (R=" + std::to_string(reflections) +
+              " T=" + std::to_string(transmissions) + " TIR=" + std::to_string(inside_tir) + ")");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -260,7 +401,8 @@ int main(int argc, char **argv) {
         bsdf_values(device);
         microfacet_boundaries(device);
         energy_conservation(device);
-        std::cout << checks << " plastic BSDF numeric checks passed\n";
+        conductor_dielectric_values(device);
+        std::cout << checks << " plastic, conductor and dielectric BSDF numeric checks passed\n";
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -121,6 +121,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             const auto primary = perspective_ray(camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y);
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
+            Float eta_scale = 1.f;
             Float cone_width = 0.f, cone_spread = primary.cone_spread;
             Float3 previous_position = runes::float3{};
             Pdf previous_pdf = solid_angle_pdf(Float{0.f});
@@ -170,13 +171,15 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
                         random[dimension(Dimension::light_v)], invalid);
                     if_(light.valid, [&] {
-                        const auto bsdf = evaluate_bsdf(materials.has_plastic, material, surface, light.wi);
+                        const auto bsdf = evaluate_bsdf(materials.has_plastic, materials.has_conductor,
+                            materials.has_dielectric, material, surface, light.wi);
                         direct_contribution(scene, surface, throughput, bsdf, light.wi, light.radiance,
                             light.pdf, light.shadow, radiance, invalid, debug);
                     });
                 }
                 if_(invalid != 0u, [&] { break_(); });
-                const auto scattered = sample_bsdf(materials.has_plastic, material, surface,
+                const auto scattered = sample_bsdf(materials.has_plastic, materials.has_conductor,
+                    materials.has_dielectric, material, surface,
                     random[dimension(Dimension::bsdf_component)], random[dimension(Dimension::bsdf_u)],
                     random[dimension(Dimension::bsdf_v)]);
                 if_(!finite3(scattered.wi) | !finite3(scattered.weight), [&] { invalid = 1u; break_(); });
@@ -185,11 +188,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 const auto length_squared = dot3(scattered.wi, scattered.wi);
                 if_(!(length_squared > 0.f) | !isfinite(length_squared), [&] { invalid = 1u; break_(); });
                 throughput = throughput * scattered.weight;
-                if_(!finite3(throughput), [&] { invalid = 1u; break_(); });
+                eta_scale = eta_scale * scattered.eta * scattered.eta;
+                if_(!finite3(throughput) | !isfinite(eta_scale), [&] { invalid = 1u; break_(); });
                 if_(maximum_component(throughput) <= 0.f, [&] { break_(); });
                 // The first roulette decision follows the third scattering event.
+                // Radiance-mode refraction stores 1/eta^2 in the sample weight; undo
+                // that temporary scale so entering glass does not kill the path.
                 if_(bounce + 1u >= 3u, [&] {
-                    const auto survival = clamp(maximum_component(throughput), .05f, .95f);
+                    const auto survival = clamp(maximum_component(scale(throughput, eta_scale)), .05f, .95f);
                     if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
                     throughput = scale(throughput, 1.f / survival);
                 });

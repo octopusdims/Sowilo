@@ -8,12 +8,14 @@
 
 namespace sowilo {
 
-enum class MaterialKind { Matte, Plastic };
+enum class MaterialKind { Matte, Plastic, Conductor, Dielectric };
 struct Material {
     std::string name;
     MaterialKind kind{MaterialKind::Matte};
     Vec3 color{.8f, .8f, .8f};
     Vec3 absorption{};
+    Vec3 eta{1.f, 1.f, 1.f};
+    Vec3 k{};
     float thickness{1.f};
     float roughness{.5f};
     float ior{1.5f};

@@ -81,6 +81,30 @@ void host_validation(Device &device) {
     bad_material([](Material &m) { m.checker_index = 2u; }, "checker index");
     rejects([&] { auto scene = materials(); scene.checkers.clear(); (void)upload_materials(device, scene); }, "checker index");
     rejects([&] { (void)upload_materials(device, HostScene{}); }, "must not be empty");
+    HostScene delta;
+    delta.materials.push_back(Material{.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
+    delta.materials.push_back(Material{.name = "silver", .kind = MaterialKind::Conductor, .eta = {.155f, .142f, .135f},
+        .k = {3.602f, 4.183f, 4.439f}, .roughness = 0.f});
+    const auto metals = upload_materials(device, delta);
+    check(!metals.has_plastic && metals.has_conductor && metals.has_dielectric, "smooth conductor and dielectric flags");
+    check(require(metals.kinds.download())[0] == 3u && require(metals.kinds.download())[1] == 2u,
+          "GPU kind tags for dielectric and conductor");
+    near(require(metals.alpha_eta.download())[0][1], 1.5, "dielectric IOR");
+    near(require(metals.colors.download())[1][0], .155, "conductor eta packed in color");
+    near(require(metals.absorption_thickness.download())[1][0], 3.602, "conductor k packed in absorption");
+    bad_material([](Material &m) {
+        m.kind = MaterialKind::Conductor; m.eta = {1, 1, 1}; m.k = {}; m.roughness = .1f;
+    }, "only smooth conductors");
+    bad_material([](Material &m) {
+        m.kind = MaterialKind::Dielectric; m.roughness = 0.f; m.ior = 0.f;
+    }, "IOR");
+    auto bad_delta = [&](auto change, const char *message) {
+        auto scene = delta; change(scene.materials[1]);
+        rejects([&] { (void)upload_materials(device, scene); }, message);
+    };
+    bad_delta([](Material &m) { m.eta.x = 0.f; }, "conductor eta");
+    bad_delta([](Material &m) { m.k.y = -1.f; }, "conductor k");
+    bad_delta([](Material &m) { m.checker_index = 0u; }, "conductor color textures");
     auto bad_checker = [&](auto change, const char *message) {
         auto scene = materials(); change(scene.checkers[0]);
         rejects([&] { (void)upload_materials(device, scene); }, message);

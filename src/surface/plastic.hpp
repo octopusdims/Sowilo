@@ -1,35 +1,10 @@
 #pragma once
 
-#include "surface/scattering.hpp"
+#include "surface/fresnel.hpp"
 #include "sampling/warp.hpp"
 #include <limits>
 
 namespace sowilo::gpu {
-
-inline Float dielectric_fresnel(F cosine, F eta) {
-    auto c = clamp(cosine, 0.f, 1.f);
-    auto sin2_t = maximum(1.f - c * c, 0.f) / (eta * eta);
-    Float result = 1.f;
-    if_(sin2_t < 1.f, [&] {
-        auto ct = sqrt(maximum(1.f - sin2_t, 0.f));
-        auto parallel = (eta * c - ct) / maximum(eta * c + ct, 1e-20f);
-        auto perpendicular = (c - eta * ct) / maximum(c + eta * ct, 1e-20f);
-        result = (parallel * parallel + perpendicular * perpendicular) * .5f;
-    });
-    return result;
-}
-
-// Diffuse Fresnel approximation for a dielectric coating. The branch for
-// eta<1 remains meaningful for explicitly authored coating indices below 1.
-inline Float diffuse_fresnel(F eta) {
-    Float result = 0.f;
-    if_else(eta < 1.f, [&] {
-        result = -.4399f + .7099f / eta - .3319f / (eta * eta) + .0636f / (eta * eta * eta);
-    }, [&] {
-        result = -1.4399f / (eta * eta) + .7099f / eta + .6681f + .0636f * eta;
-    });
-    return clamp(result, 0.f, .999f);
-}
 
 inline Float ggx_D(V3 wm, F alpha) {
     auto sx = extract<0>(wm) / alpha;
