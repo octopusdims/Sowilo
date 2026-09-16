@@ -23,13 +23,11 @@ inline Scatter sample_matte(const BsdfParameters &m, const Surface &surface, F u
                             TransportMode mode = TransportMode::Radiance) {
     auto frame = shading_frame(surface);
     auto wi = normalized(frame.world(cosine_hemisphere(u, v)));
-    Scatter result{Float3{runes::float3{}}, Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
+    auto result = null_scatter();
     // Rejected directions retain their probability mass as null samples.
     if_(reflection_hemisphere(surface, wi), [&] {
         auto evaluation = evaluate_matte(m, surface, wi, mode);
-        result.wi = wi;
-        result.f = evaluation.f;
-        result.pdf = evaluation.pdf;
+        result = continuous_scatter(evaluation, surface, wi, ScatterFlags::Reflection);
     });
     return result;
 }

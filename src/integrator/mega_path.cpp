@@ -179,13 +179,12 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 const auto scattered = sample_bsdf(materials.has_plastic, material, surface,
                     random[dimension(Dimension::bsdf_component)], random[dimension(Dimension::bsdf_u)],
                     random[dimension(Dimension::bsdf_v)]);
-                if_(!finite3(scattered.wi) | !finite3(scattered.f), [&] { invalid = 1u; break_(); });
-                if_(!has_measure(scattered.pdf, PdfMeasure::SolidAngle) | (maximum_component(scattered.f) <= 0.f),
+                if_(!finite3(scattered.wi) | !finite3(scattered.weight), [&] { invalid = 1u; break_(); });
+                if_(!valid_scatter_pdf(scattered) | (maximum_component(scattered.weight) <= 0.f),
                     [&] { break_(); });
                 const auto length_squared = dot3(scattered.wi, scattered.wi);
                 if_(!(length_squared > 0.f) | !isfinite(length_squared), [&] { invalid = 1u; break_(); });
-                throughput = scale(throughput * scattered.f,
-                    absolute(dot3(surface.ns, scattered.wi)) / scattered.pdf.value);
+                throughput = throughput * scattered.weight;
                 if_(!finite3(throughput), [&] { invalid = 1u; break_(); });
                 if_(maximum_component(throughput) <= 0.f, [&] { break_(); });
                 // The first roulette decision follows the third scattering event.

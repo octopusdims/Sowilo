@@ -36,17 +36,17 @@ void matte_values(Device &device) {
         const auto sample = gpu::sample_matte(m, s, extract<3>(wo), extract<3>(wi));
         out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, gpu::pack(sample.wi, sample.pdf.value));
-        out.write(i * 5u + 2u, gpu::pack(sample.f, cast<float>(sample.pdf.measure)));
+        out.write(i * 5u + 2u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
         out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
             gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
             cast<float>(e.pdf.measure), importance.pdf.value));
-        out.write(i * 5u + 4u, gpu::pack(importance.f, Float{0.f}));
+        out.write(i * 5u + 4u, gpu::pack(importance.f, cast<float>(sample.flags)));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     for (unsigned k = 0; k < inputs.size(); ++k) {
         const auto &c = inputs[k];
         const auto expected = evaluate_matte(c, c.wi);
-        const auto got = values[k * 5], sampled = values[k * 5 + 1], sampled_f = values[k * 5 + 2];
+        const auto got = values[k * 5], sampled = values[k * 5 + 1], sampled_weight = values[k * 5 + 2];
         const auto extras = values[k * 5 + 3], importance = values[k * 5 + 4];
         const auto label = "matte " + std::to_string(k);
         if (!reflection_hemisphere(c, c.wi))
@@ -69,19 +69,24 @@ void matte_values(Device &device) {
         const auto direction = unpack(sampled);
         if (dot(reference_direction, reference_direction) == 0.)
             check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
-                  sampled_f[0] == 0.f && sampled_f[1] == 0.f && sampled_f[2] == 0.f &&
-                  sampled_f[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
+                  sampled_weight[0] == 0.f && sampled_weight[1] == 0.f && sampled_weight[2] == 0.f &&
+                  sampled_weight[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
         else check(reflection_hemisphere(c, direction), label + " accepted sample must reflect about the geometric surface");
         near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0.,
              label + " unit or null sample", 1e-5);
         const auto reference_sample = evaluate_matte(c, direction);
-        for (unsigned channel = 0; channel < 3; ++channel)
-            near(sampled_f[channel], reference_sample.f[channel], label + " sample/evaluate f");
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            const auto weight = reference_sample.pdf > 0 ?
+                reference_sample.f[channel] * std::abs(dot(direction, c.ns)) / reference_sample.pdf : 0.;
+            near(sampled_weight[channel], weight, label + " sample/evaluate throughput weight");
+        }
         near(sampled[3], reference_sample.pdf, label + " sample/evaluate pdf");
-        check(sampled_f[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " sample measure");
+        check(sampled_weight[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " sample measure");
+        check(importance[3] == (sampled[3] > 0 ? float(gpu::ScatterFlags::Reflection) : float(gpu::ScatterFlags::None)),
+              label + " matte reflection event flags");
         if (sampled[3] > 0) {
             for (unsigned channel = 0; channel < 3; ++channel)
-                near(sampled_f[channel] * std::abs(dot(direction, c.ns)) / sampled[3],
+                near(sampled_weight[channel],
                      c.color[channel] * correction(c, direction), label + " Lambert throughput");
         }
     }
@@ -114,12 +119,83 @@ void pdf_values(Device &device) {
         check(actual[k * 2 + 1][2] == 0 && actual[k * 2 + 1][3] == 0, "invalid PDF conversion accepted");
     }
 }
+
+void scattering_contract(Device &device) {
+    static_assert(static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection | gpu::ScatterFlags::Delta) == 5u);
+    const std::vector<float4> input{{.25f, 0, 0, 0}, {1, 0, 0, 0}, {1.5f, 0, 0, 0}, {0, 0, 0, 0},
+        {-1, 0, 0, 0}, {std::numeric_limits<float>::infinity(), 0, 0, 0},
+        {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0}};
+    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto probability = extract<0>(in.read(i));
+        const Float3 direction = float3{0, .6f, .8f}, coefficient = float3{.2f, .4f, .8f};
+        const gpu::Surface surface{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
+            Float3{float3{0, 0, 1}}, Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const auto delta = gpu::discrete_scatter(direction, coefficient, probability, gpu::ScatterFlags::Reflection);
+        const gpu::Evaluation evaluation{coefficient, gpu::solid_angle_pdf(probability)};
+        const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
+        const auto rejected = gpu::continuous_scatter(evaluation, surface, direction,
+            gpu::ScatterFlags::Reflection | gpu::ScatterFlags::Delta);
+        const auto null = gpu::null_scatter();
+        const auto transmission = gpu::discrete_scatter(-direction, coefficient, Float{1.f}, gpu::ScatterFlags::Transmission);
+        const gpu::Scatter delta_with_density{direction, coefficient, gpu::solid_angle_pdf(Float{.5f}),
+            UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection | gpu::ScatterFlags::Delta)}};
+        const gpu::Scatter continuous_with_mass{direction, coefficient, gpu::discrete_pdf(Float{.5f}),
+            UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection)}};
+        const auto light_pdf = gpu::solid_angle_pdf(Float{.5f});
+        out.write(i * 8u, gpu::pack(delta.weight, delta.pdf.value));
+        out.write(i * 8u + 1u, gpu::pack(continuous.weight, continuous.pdf.value));
+        out.write(i * 8u + 2u, make_float4(cast<float>(delta.flags), cast<float>(delta.pdf.measure),
+            cast<float>(gpu::valid_scatter_pdf(delta)), gpu::power_heuristic(delta.pdf, light_pdf)));
+        out.write(i * 8u + 3u, make_float4(cast<float>(continuous.flags), cast<float>(continuous.pdf.measure),
+            cast<float>(gpu::valid_scatter_pdf(continuous)), gpu::power_heuristic(light_pdf, delta.pdf)));
+        out.write(i * 8u + 4u, gpu::pack(null.weight, cast<float>(gpu::valid_scatter_pdf(null))));
+        out.write(i * 8u + 5u, gpu::pack(rejected.weight, cast<float>(rejected.pdf.measure)));
+        out.write(i * 8u + 6u, make_float4(cast<float>(gpu::valid_scatter_pdf(delta_with_density)),
+            cast<float>(gpu::valid_scatter_pdf(continuous_with_mass)), cast<float>(gpu::transmits(transmission)),
+            cast<float>(gpu::is_delta(transmission))));
+        out.write(i * 8u + 7u, gpu::pack(null.wi, cast<float>(null.flags)));
+    };
+    const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 8);
+    for (unsigned i = 0; i < input.size(); ++i) {
+        const double probability = input[i][0];
+        const bool density_valid = std::isfinite(probability) && probability > 0.;
+        const bool delta_valid = density_valid && probability <= 1.;
+        const auto delta = values[i * 8], continuous = values[i * 8 + 1];
+        const auto delta_meta = values[i * 8 + 2], continuous_meta = values[i * 8 + 3];
+        const std::array coefficients{.2f, .4f, .8f};
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            near(delta[channel], delta_valid ? coefficients[channel] / probability : 0., "delta branch weight");
+            if (delta_valid)
+                near(probability * delta[channel], coefficients[channel], "delta expected contribution includes branch probability once");
+            near(continuous[channel], density_valid ? coefficients[channel] * double(.8f) / probability : 0.,
+                 "continuous weight includes cosine and density once");
+        }
+        near(delta[3], delta_valid ? probability : 0., "delta probability range");
+        near(continuous[3], density_valid ? probability : 0., "solid-angle density can exceed one");
+        check(delta_meta[0] == (delta_valid ? 5.f : 0.f) &&
+              delta_meta[1] == (delta_valid ? float(gpu::PdfMeasure::Discrete) : float(gpu::PdfMeasure::None)) &&
+              delta_meta[2] == float(delta_valid), "delta flags require a discrete probability");
+        check(continuous_meta[0] == (density_valid ? 1.f : 0.f) &&
+              continuous_meta[1] == (density_valid ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)) &&
+              continuous_meta[2] == float(density_valid), "continuous flags require a solid-angle density");
+        near(delta_meta[3], delta_valid ? 1. : 0., "delta event does not compete with a continuous light PDF");
+        near(continuous_meta[3], 1., "continuous light PDF does not compete with a delta event");
+        for (unsigned channel = 0; channel < 4; ++channel) {
+            near(values[i * 8 + 4][channel], 0., "null event has finite zero weight and no valid PDF");
+            near(values[i * 8 + 5][channel], 0., "continuous helper rejects delta flags");
+            near(values[i * 8 + 7][channel], 0., "null event has zero direction and no flags");
+        }
+        check(values[i * 8 + 6] == float4{0, 0, 1, 1}, "measure mismatch rejected; delta transmission retains both flags");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         pdf_values(device);
+        scattering_contract(device);
         matte_values(device);
         std::cout << checks << " matte and typed PDF numeric checks passed\n";
         return 0;

@@ -32,14 +32,76 @@ struct BsdfParameters {
 };
 
 struct Evaluation {
-    Float3 f; // Raw BSDF; cosine is applied by the integrator.
+    Float3 f; // Raw BSDF value, without cosine or sampling-probability division.
     Pdf pdf; // Solid-angle density of the full proposal mixture.
 };
+
+enum class ScatterFlags : std::uint32_t {
+    None = 0,
+    Reflection = 1u << 0,
+    Transmission = 1u << 1,
+    Delta = 1u << 2,
+};
+
+constexpr ScatterFlags operator|(ScatterFlags a, ScatterFlags b) {
+    return static_cast<ScatterFlags>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
+}
+
 struct Scatter {
     Float3 wi;
-    Float3 f;
+    // Complete throughput multiplier, including the sampling probability and
+    // any transport-mode correction. Never apply another cosine or PDF division.
+    Float3 weight;
     Pdf pdf;
+    UInt flags;
 };
+
+inline Bool is_delta(const Scatter &s) {
+    return (s.flags & static_cast<std::uint32_t>(ScatterFlags::Delta)) != 0u;
+}
+
+inline Bool transmits(const Scatter &s) {
+    return (s.flags & static_cast<std::uint32_t>(ScatterFlags::Transmission)) != 0u;
+}
+
+inline Bool valid_scatter_pdf(const Scatter &s) {
+    return (is_delta(s) & has_measure(s.pdf, PdfMeasure::Discrete)) |
+           (!is_delta(s) & has_measure(s.pdf, PdfMeasure::SolidAngle));
+}
+
+inline Scatter null_scatter() {
+    return {Float3{runes::float3{}}, Float3{runes::float3{}},
+            solid_angle_pdf(Float{0.f}), UInt{0u}};
+}
+
+// The evaluation PDF includes all continuous proposal-selection probabilities.
+inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &surface,
+                                  V3 wi, ScatterFlags flags) {
+    auto result = null_scatter();
+    if ((static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(ScatterFlags::Delta)) != 0u)
+        return result;
+    if_(has_measure(evaluation.pdf, PdfMeasure::SolidAngle), [&] {
+        result.wi = wi;
+        result.weight = scale(evaluation.f, absolute(dot3(surface.ns, wi)) / evaluation.pdf.value);
+        result.pdf = evaluation.pdf;
+        result.flags = static_cast<std::uint32_t>(flags);
+    });
+    return result;
+}
+
+// coefficient is the integrated delta contribution (e.g. Fresnel reflectance),
+// including transport-mode correction but excluding the branch probability.
+inline Scatter discrete_scatter(V3 wi, V3 coefficient, F probability, ScatterFlags flags) {
+    auto result = null_scatter();
+    const auto pdf = discrete_pdf(probability);
+    if_(has_measure(pdf, PdfMeasure::Discrete) & (probability <= 1.f), [&] {
+        result.wi = wi;
+        result.weight = scale(coefficient, 1.f / probability);
+        result.pdf = pdf;
+        result.flags = static_cast<std::uint32_t>(flags | ScatterFlags::Delta);
+    });
+    return result;
+}
 
 enum class TransportMode { Radiance, Importance };
 
@@ -49,6 +111,14 @@ inline Bool reflection_hemisphere(const Surface &surface, V3 wi) {
     const auto outgoing = dot3(surface.ng, surface.wo);
     const auto incoming = dot3(surface.ng, wi);
     return ((outgoing > 0.f) & (incoming > 0.f)) | ((outgoing < 0.f) & (incoming < 0.f));
+}
+
+// Transmission must cross the actual triangle.
+// A tilted shading normal can otherwise turn a transmission into geometric reflection.
+inline Bool transmission_hemisphere(const Surface &surface, V3 wi) {
+    const auto outgoing = dot3(surface.ng, surface.wo);
+    const auto incoming = dot3(surface.ng, wi);
+    return ((outgoing > 0.f) & (incoming < 0.f)) | ((outgoing < 0.f) & (incoming > 0.f));
 }
 
 // Matte and plastic are isotropic and two-sided. The geometric and shading

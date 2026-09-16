@@ -108,7 +108,7 @@ void bsdf_values(Device &device) {
         const auto sample = gpu::sample(m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
         out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, gpu::pack(sample.wi, sample.pdf.value));
-        out.write(i * 5u + 2u, gpu::pack(sample.f, cast<float>(sample.pdf.measure)));
+        out.write(i * 5u + 2u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
         out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
             gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
             cast<float>(e.pdf.measure), gpu::diffuse_fresnel(m.eta)));
@@ -121,7 +121,7 @@ void bsdf_values(Device &device) {
     for (unsigned k = 0; k < inputs.size(); ++k) {
         const auto &c = inputs[k];
         const auto expected = evaluate(c, c.wi);
-        const auto got = values[k * 5], sampled = values[k * 5 + 1], sampled_f = values[k * 5 + 2];
+        const auto got = values[k * 5], sampled = values[k * 5 + 1], sampled_weight = values[k * 5 + 2];
         const auto extras = values[k * 5 + 3], helper = values[k * 5 + 4];
         const auto label = "plastic/dispatch " + std::to_string(k);
         if (!reflection_hemisphere(c, c.wi))
@@ -146,17 +146,20 @@ void bsdf_values(Device &device) {
         const auto direction = unpack(sampled);
         if (dot(reference_direction, reference_direction) == 0.)
             check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
-                  sampled_f[0] == 0.f && sampled_f[1] == 0.f && sampled_f[2] == 0.f &&
-                  sampled_f[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
+                  sampled_weight[0] == 0.f && sampled_weight[1] == 0.f && sampled_weight[2] == 0.f &&
+                  sampled_weight[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
         else check(reflection_hemisphere(c, direction), label + " accepted sample must reflect about the geometric surface");
         near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0., label + " unit or null sample", 1e-5);
         // Evaluate the uploaded material at the *actual* GPU direction; narrow
         // alpha=.001 lobes amplify tiny CPU/GPU trigonometric differences.
         const auto reference_sample = evaluate(c, direction);
-        for (unsigned channel = 0; channel < 3; ++channel)
-            near(sampled_f[channel], reference_sample.f[channel], label + " sample/evaluate f", 2e-3);
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            const auto weight = reference_sample.pdf > 0 ?
+                reference_sample.f[channel] * std::abs(dot(direction, c.ns)) / reference_sample.pdf : 0.;
+            near(sampled_weight[channel], weight, label + " sample/evaluate throughput weight", 2e-3);
+        }
         near(sampled[3], reference_sample.pdf, label + " sample/evaluate pdf", 2e-3);
-        check(sampled_f[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " sample measure");
+        check(sampled_weight[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " sample measure");
         if (sampled[3] == 0) ++rejected;
         else if (c.kind == 1 && c.component >= substrate_probability(c, std::abs(dot(c.wo, c.ns)))) ++glossy;
         else ++diffuse;
@@ -212,13 +215,7 @@ void energy_conservation(Device &device) {
         const gpu::Surface s{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
             gpu::xyz(outgoing), Float2{float2{}}, Float{0.f}, Float{0.f}};
         const auto scattering = gpu::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
-        Float3 weight = float3{};
-        Float event = 0.f;
-        if_(gpu::has_measure(scattering.pdf, gpu::PdfMeasure::SolidAngle), [&] {
-            weight = gpu::scale(scattering.f, gpu::absolute(extract<2>(scattering.wi)) / scattering.pdf.value);
-            event = 1.f;
-        });
-        out.write(i, gpu::pack(weight, event));
+        out.write(i, gpu::pack(scattering.weight, cast<float>(gpu::valid_scatter_pdf(scattering))));
     };
     const auto output = run(device, kernel, input, static_cast<std::uint32_t>(materials.size() * samples), 1);
     for (unsigned material = 0; material < materials.size(); ++material) {

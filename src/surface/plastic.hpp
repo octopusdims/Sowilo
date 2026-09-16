@@ -118,7 +118,7 @@ inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F
                               TransportMode mode = TransportMode::Radiance) {
     auto frame = shading_frame(surface);
     auto wo = frame.local(surface.wo);
-    Scatter result{Float3{runes::float3{}}, Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
+    auto result = null_scatter();
     if_(extract<2>(wo) > 1e-8f, [&] {
         Float3 wi_local = cosine_hemisphere(u, v);
         auto probability = substrate_probability(m, extract<2>(wo));
@@ -132,9 +132,7 @@ inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F
             auto wi = normalized(frame.world(wi_local));
             if_(reflection_hemisphere(surface, wi), [&] {
                 auto evaluation = evaluate_plastic(m, surface, wi, mode);
-                result.wi = wi;
-                result.f = evaluation.f;
-                result.pdf = evaluation.pdf;
+                result = continuous_scatter(evaluation, surface, wi, ScatterFlags::Reflection);
             });
         });
     });
