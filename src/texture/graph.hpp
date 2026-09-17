@@ -23,12 +23,21 @@ struct TextureNode {
     TextureOperation operation{TextureOperation::Constant};
     Vec3 value{}; // Scalars are replicated into all three channels.
     std::uint32_t first{}, second{}; // Resource index, or Scale child indices.
-    std::uint32_t channel{}; // Scalar images: 0=R, 1=G, 2=B, 3=linear luminance.
+    std::uint32_t channel{}; // Scalars from color images: 0=R, 1=G, 2=B, 3=linear luminance;
+                             // 4 = the image's alpha (coverage) plane, linear even for sRGB sources.
 };
 
 // Each material evaluates only its reachable nodes. Large scenes may have any
 // number of roots; the explicit per-root limit bounds per-lane GPU scratch.
 inline constexpr std::uint32_t texture_program_capacity = 64;
+
+// Each GPU instruction is {op, a, b, meta}; meta holds the image channel
+// in bits 0..7 and the scalar flag in bit 8.
+inline constexpr std::uint32_t texture_meta_scalar_bit = 8;
+inline constexpr std::uint32_t texture_meta_channel_mask = 0xffu;
+[[nodiscard]] inline constexpr std::uint32_t texture_meta(std::uint32_t channel, bool scalar) noexcept {
+    return channel | (scalar ? (1u << texture_meta_scalar_bit) : 0u);
+}
 
 inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode> &nodes,
                                                   std::size_t images, std::size_t checkers) {
@@ -54,7 +63,7 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
                 break;
             case TextureOperation::Image:
                 if (node.first >= images) fail(node, "image index is out of range");
-                if (node.channel > 3u) fail(node, "invalid image channel");
+                if (node.channel > 4u) fail(node, "invalid image channel");
                 break;
             case TextureOperation::Checker:
                 if (node.first >= checkers) fail(node, "checker index is out of range");

@@ -39,7 +39,7 @@ struct TemporaryDirectory {
 };
 Json document() {
     return Json::parse(R"({
-      "format":"sowilo.scene","format_version":1,"integrator":{"type":"path"},
+      "format":"sowilo.scene","integrator":{"type":"path"},
       "camera":{"type":"pinhole","origin":[0,0,3],"target":[0,0,0]},
       "textures":[
         {"id":"squared","type":"scale","value_type":"color","a":"scaled","b":"scaled"},
@@ -83,16 +83,16 @@ void run(Device &device) {
     const unsigned char gray[] = {128,128,128};
     const auto png_path = temp.path / "data.png";
     check(stbi_write_png(png_path.string().c_str(), 1, 1, 3, gray, 3) != 0, "write scalar PNG fixture");
-    near(load_reflectance_image(png_path, false).pixels[0].x, 128.f/255.f, "linear PNG keeps data values");
-    near(load_reflectance_image(png_path).pixels[0].x, .2158605f, "color PNG decodes sRGB");
+    near(load_reflectance_image(png_path, false).image.pixels[0].x, 128.f/255.f, "linear PNG keeps data values");
+    near(load_reflectance_image(png_path).image.pixels[0].x, .2158605f, "color PNG decodes sRGB");
     write_scene(path, original);
     auto scene = load_scene(path);
     check(scene.textures.size() == 11, "all typed graph nodes loaded");
     check(scene.images.size() == 2 && scene.images[1].shared_pixels == 0u,
           "same linear image shares decoded pixels despite different channel and UV transform");
     auto table = upload_materials(device, scene);
-    check(table.has_texture_graph, "graph feature enabled");
-    check(require(table.image_pixels.download()).size() == 2, "shared image uploaded only once");
+    check(has_feature(table.features, SceneFeature::TextureGraph), "graph feature enabled");
+    check(require(table.image_pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         gpu::Surface surface;

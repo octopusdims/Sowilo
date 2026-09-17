@@ -7,6 +7,7 @@
 #include "light/light_sampling.hpp"
 #include "integrator/path_samples.hpp"
 #include "integrator/ray_cone.hpp"
+#include "integrator/visibility.hpp"
 #include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
 
@@ -22,9 +23,9 @@ using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 constexpr float ray_max = 0x1.fffffep127f;
 
-void direct_contribution(const GpuScene &scene, const Surface &surface, V3 throughput,
-    const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
-    Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug) {
+void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
+    V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
+    F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug) {
     const auto valid = finite3(bsdf.f) & finite3(emitted) & finite3(wi) & finite3(shadow.origin) &
                        finite3(shadow.direction) & (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
@@ -33,7 +34,7 @@ void direct_contribution(const GpuScene &scene, const Surface &surface, V3 throu
         });
         if_(has_measure(light_pdf, PdfMeasure::SolidAngle) &
             (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
-            const auto blocked = scene.accel->occluded(shadow);
+            const auto blocked = !unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed);
             if_(!blocked, [&] {
                 const auto weight = power_heuristic(light_pdf, bsdf.pdf);
                 const auto cosine = absolute(dot3(surface.ns, wi));
@@ -133,8 +134,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             // max_depth counts BSDF scattering events. The additional terminal
             // ray still evaluates emission/environment, completing both MIS strategies.
             for_(0u, max_depth + 1u, 1u, [&](UInt bounce) {
-                const auto random = path_sampling::sample_bounce(sampler);
-                const auto hit = scene.accel->trace_closest(Ray{origin, direction, Float{0.f}, Float{ray_max}});
+                const auto random = path_sampling::sample_bounce(sampler,
+                    has_feature(materials.features, SceneFeature::Cutouts));
+                const auto hit = trace_accepted(scene, materials, Ray{origin, direction, Float{0.f}, Float{ray_max}},
+                    cone_width, cone_spread, random.cutout_raw);
                 if_(!hit.hit, [&] {
                     if (lights.count) {
                         Float weight = 1.f;
@@ -148,7 +151,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 });
                 cone_width = cone_width + hit.t * cone_spread;
                 auto surface = surface_interaction(scene, hit, -direction, cone_width);
-                if (materials.has_coated_diffuse) surface.scattering_seed = sampler.next_raw();
+                if (has_feature(materials.features, SceneFeature::CoatedDiffuse)) surface.scattering_seed = sampler.next_raw();
                 if (mask) if_(bounce == 0u, [&] {
                     const std::array normals{surface.ng, surface.ns, surface.raw_ns};
                     for (unsigned i = 1; i < 4; ++i) if (mask & (1u << i))
@@ -173,16 +176,15 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
                         random[dimension(Dimension::light_v)], invalid);
                     if_(light.valid, [&] {
-                        const auto bsdf = evaluate_bsdf(materials.has_plastic, materials.has_conductor,
-                            materials.has_dielectric, materials.has_coated_diffuse, material, surface, light.wi);
-                        direct_contribution(scene, surface, throughput, bsdf, light.wi, light.radiance,
-                            light.pdf, light.shadow, radiance, invalid, debug);
+                        const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi);
+                        direct_contribution(scene, materials, surface, throughput, bsdf, light.wi, light.radiance,
+                            light.pdf, light.shadow, cone_width, cone_spread, random.shadow_cutout_raw,
+                            radiance, invalid, debug);
                     });
                 }
                 if_(invalid != 0u, [&] { break_(); });
-                if (materials.has_coated_diffuse) surface.scattering_seed = sampler.next_raw();
-                const auto scattered = sample_bsdf(materials.has_plastic, materials.has_conductor,
-                    materials.has_dielectric, materials.has_coated_diffuse, material, surface,
+                if (has_feature(materials.features, SceneFeature::CoatedDiffuse)) surface.scattering_seed = sampler.next_raw();
+                const auto scattered = sample_bsdf(materials.features, material, surface,
                     random[dimension(Dimension::bsdf_component)], random[dimension(Dimension::bsdf_u)],
                     random[dimension(Dimension::bsdf_v)]);
                 if_(!finite3(scattered.wi) | !finite3(scattered.weight), [&] { invalid = 1u; break_(); });
@@ -210,8 +212,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 // Broad diffuse footprints and roughness-dependent glossy growth
                 // conservatively increase the projected checker filter diameter.
                 Float broadening = 1.f;
-                if (materials.has_plastic) if_(material.kind == 1u, [&] { broadening = 2.f * sqrt(material.alpha); });
-                if (materials.has_conductor) if_(material.kind == 2u, [&] { broadening = 2.f * sqrt(material.alpha); });
+                if (has_feature(materials.features, SceneFeature::Plastic)) if_(material.kind == 1u, [&] { broadening = 2.f * sqrt(material.alpha); });
+                if (has_feature(materials.features, SceneFeature::Conductor)) if_(material.kind == 2u, [&] { broadening = 2.f * sqrt(material.alpha); });
                 scatter_ray_cone(cone_width, cone_spread, surface, scattered, broadening);
                 if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
             });

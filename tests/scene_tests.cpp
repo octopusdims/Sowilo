@@ -250,15 +250,22 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto png = temp / "red.png";
     check(stbi_write_png(png.string().c_str(), 1, 1, 3, png_bytes, 3) != 0, "write PNG fixture");
     const auto png_image = load_reflectance_image(png);
-    check(png_image.width == 1 && png_image.height == 1 && near(png_image.pixels[0], {1, 0, 0}),
+    check(png_image.image.width == 1 && png_image.image.height == 1 && near(png_image.image.pixels[0], {1, 0, 0}),
           "PNG sRGB 255 decodes to linear reflectance 1");
+    check(png_image.alpha.empty(), "RGB PNG must not fabricate an alpha plane");
     const float exr_rgb[] = {.25f, .5f, 1.f};
     const auto exr = temp / "linear.exr";
     const char *error = nullptr;
     check(SaveEXR(exr_rgb, 1, 1, 3, 0, exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write EXR fixture");
     const auto exr_image = load_reflectance_image(exr);
-    check(exr_image.width == 1 && exr_image.height == 1 && near(exr_image.pixels[0], {.25f, .5f, 1.f}),
+    check(exr_image.image.width == 1 && exr_image.image.height == 1 && near(exr_image.image.pixels[0], {.25f, .5f, 1.f}),
           "EXR keeps linear reflectance");
+    check(exr_image.alpha.empty(), "RGB EXR must not fabricate an alpha plane");
+    const float exr_rgba[] = {.25f, .5f, 1.f, .375f};
+    const auto alpha_exr = temp / "alpha.exr";
+    check(SaveEXR(exr_rgba, 1, 1, 4, 0, alpha_exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write RGBA EXR fixture");
+    const auto decoded_alpha = load_reflectance_image(alpha_exr);
+    check(decoded_alpha.alpha.size() == 1 && near(decoded_alpha.alpha[0], .375f), "EXR alpha remains linear");
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     document["textures"] = Json::array({{{"id", "png"}, {"type", "image"}, {"filename", "red.png"},
         {"coordinates", {{"type", "uv_mapping"}}}}});
@@ -302,6 +309,60 @@ void test_delta_surfaces(const std::filesystem::path &source, const std::filesys
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "conductor k");
 }
+void test_alpha_textures(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    const auto path = temp / "alpha.json";
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    document["textures"] = Json::array({{{"id", "cutout"}, {"type", "constant"}, {"value_type", "float"}, {"value", .5}}});
+    document["surfaces"][1]["alpha_texture"] = "cutout";
+    write_text(path, document.dump());
+    const auto scene = load_scene(path);
+    check(scene.materials[1].alpha_texture && scene.materials[1].alpha_texture->index == 0u,
+          "surface alpha_texture parsed");
+    check(scene.textures[0].value_type == TextureValue::Float, "alpha texture stays scalar");
+    document["instances"][0]["alpha_texture"] = "cutout";
+    write_text(path, document.dump());
+    check(load_scene(path).instances[0].alpha_texture.has_value(), "instance alpha override parsed");
+    document["surfaces"][0]["alpha_texture"] = "cutout";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "cutout area emitters");
+    document["surfaces"][0].erase("alpha_texture");
+    document["textures"][0]["value_type"] = "color";
+    document["textures"][0]["value"] = {.5, .5, .5};
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "alpha_texture requires a float texture");
+    document["surfaces"][1].erase("alpha_texture");
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "alpha_texture requires a float texture");
+    document["instances"][0]["alpha_texture"] = "missing";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "unknown reference 'missing'");
+
+    const unsigned char rgba[16] = {0, 0, 0, 64, 0, 0, 0, 128, 0, 0, 0, 192, 0, 0, 0, 255};
+    check(stbi_write_png((temp / "alpha.png").string().c_str(), 2, 2, 4, rgba, 8) != 0, "write alpha PNG fixture");
+    document = read_json(source / "scenes/cornell_box/scene.json");
+    document["textures"] = Json::array({{{"id", "coverage"}, {"type", "image"}, {"filename", "alpha.png"},
+        {"value_type", "float"}, {"channel", "alpha"}, {"coordinates", {{"type", "uv_mapping"}}}}});
+    document["surfaces"][1]["alpha_texture"] = "coverage";
+    write_text(path, document.dump());
+    const auto alpha_scene = load_scene(path);
+    check(alpha_scene.textures[0].channel == 4 && alpha_scene.materials[1].alpha_texture->index == 0u,
+          "float image channel alpha parsed for cutouts");
+    check(alpha_scene.images[0].alpha.size() == 4 && near(alpha_scene.images[0].alpha[3], 1.f),
+          "PNG alpha plane decoded linear");
+    check(near(alpha_scene.images[0].alpha[0], 64.f / 255.f), "PNG coverage is not sRGB decoded");
+    document["textures"][0]["channel"] = "luminance";
+    write_text(path, document.dump());
+    check(load_scene(path).textures[0].channel == 3, "channel luminance still parses");
+    document["textures"][0]["channel"] = "alpha";
+    write_pfm(temp / "reflectance.pfm", true, .1f);
+    document["textures"][0]["filename"] = "reflectance.pfm";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "alpha plane");
+    document = read_json(source / "scenes/cornell_box/scene.json");
+    document["surfaces"][0]["alpah_texture"] = "cutout";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "unsupported property");
+}
 } // namespace
 
 int main() {
@@ -313,6 +374,7 @@ int main() {
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_reflectance_formats(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_alpha_textures(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;
     } catch (const std::exception &error) {

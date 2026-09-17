@@ -157,8 +157,6 @@ HostScene load_scene(const std::filesystem::path &path) {
     fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
         "camera", "textures", "surfaces", "media", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
-    if (!required(document, "format_version", root).is_number_integer() || document.at("format_version") != 1)
-        fail(root + "/format_version", "only scene version 1 is supported");
     const auto &integrator = required(document, "integrator", root);
     fields(integrator, {"type"}, root + "/integrator");
     if (word(integrator, "type", root + "/integrator") != "path") fail(root + "/integrator", "only path integrator is supported");
@@ -233,7 +231,9 @@ HostScene load_scene(const std::filesystem::path &path) {
                 (extension == ".png" ? "|" + encoding : "|linear");
             if (image_resources.contains(resource_key)) image.shared_pixels = image_resources.at(resource_key);
             else {
-                image.image = load_reflectance_image(filename, encoding == "srgb");
+                auto decoded = load_reflectance_image(filename, encoding == "srgb");
+                image.image = std::move(decoded.image);
+                image.alpha = std::move(decoded.alpha);
                 image_resources.emplace(resource_key, index(scene.images.size(), where));
             }
             if (texture.contains("channel")) {
@@ -243,7 +243,8 @@ HostScene load_scene(const std::filesystem::path &path) {
                 else if (channel == "g") node.channel = 1;
                 else if (channel == "b") node.channel = 2;
                 else if (channel == "luminance") node.channel = 3;
-                else fail(where, "channel must be r, g, b or luminance");
+                else if (channel == "alpha") node.channel = 4;
+                else fail(where, "channel must be r, g, b, luminance or alpha");
             }
             const auto &coordinates = required(texture, "coordinates", where);
             fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
@@ -291,14 +292,20 @@ HostScene load_scene(const std::filesystem::path &path) {
         try { (void)texture_program(scene.textures, texture_order, i); }
         catch (const std::invalid_argument &error) { fail(where, error.what()); }
     };
+    auto float_texture = [&](const Json &value, const std::string &key, const std::string &where) {
+        const auto node = reference(texture_names, word(value, key, where), where + "/" + key);
+        if (scene.textures[node].value_type != TextureValue::Float) fail(where, key + " requires a float texture");
+        validate_root(node, where);
+        return FloatTextureRef{node};
+    };
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
         const auto type = word(surface, "type", where);
-        if (type == "matte") fields(surface, {"id", "type", "color", "color_texture"}, where);
-        else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness"}, where);
-        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness"}, where);
-        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness"}, where);
-        else if (type == "dielectric") fields(surface, {"id", "type", "ior"}, where);
+        if (type == "matte") fields(surface, {"id", "type", "color", "color_texture", "alpha_texture"}, where);
+        else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness", "alpha_texture"}, where);
+        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness", "alpha_texture"}, where);
+        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness", "alpha_texture"}, where);
+        else if (type == "dielectric") fields(surface, {"id", "type", "ior", "alpha_texture"}, where);
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
         if (type == "matte") material.kind = MaterialKind::Matte;
@@ -316,12 +323,8 @@ HostScene load_scene(const std::filesystem::path &path) {
             else if (checker_names.contains(name)) material.checker_index = checker_names.at(name);
             else material.color_texture = ColorTextureRef{node_index};
         }
-        if (surface.contains("roughness_texture")) {
-            const auto node_index = reference(texture_names, word(surface, "roughness_texture", where), where + "/roughness_texture");
-            if (scene.textures[node_index].value_type != TextureValue::Float) fail(where, "roughness_texture requires a float texture");
-            validate_root(node_index, where);
-            material.roughness_texture = FloatTextureRef{node_index};
-        }
+        if (surface.contains("roughness_texture")) material.roughness_texture = float_texture(surface, "roughness_texture", where);
+        if (surface.contains("alpha_texture")) material.alpha_texture = float_texture(surface, "alpha_texture", where);
         if (surface.contains("absorption")) material.absorption = color(surface.at("absorption"), where + "/absorption", false);
         if (type == "conductor") {
             material.eta = vec3(required(surface, "eta", where), where + "/eta");
@@ -389,11 +392,15 @@ HostScene load_scene(const std::filesystem::path &path) {
     }
     for (const auto &instance : list(document, "instances", root)) {
         const auto where = root + "/instances";
-        fields(instance, {"id", "geometry", "surface", "area_emitter", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
+        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
         Instance value; value.name = word(instance, "id", where);
         value.mesh_index = reference(mesh_names, word(instance, "geometry", where), where + "/geometry");
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
         if (instance.contains("area_emitter")) value.emitter_index = reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");
+        if (instance.contains("alpha_texture")) value.alpha_texture = float_texture(instance, "alpha_texture", where);
+        const auto alpha = value.alpha_texture ? value.alpha_texture : scene.materials[value.material_index].alpha_texture;
+        if (value.emitter_index && alpha && texture_bounds[alpha->index].lower.x < 1.f)
+            fail(where, "cutout area emitters are unsupported");
         const float unit = scene.source_meters_per_unit;
         value.object_to_world = scale_matrix({unit, unit, unit}) * transform(instance, where);
         try { value.world_to_object = inverse_affine(value.object_to_world); }

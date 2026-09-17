@@ -1,9 +1,8 @@
 # Scene and asset contracts
 
-Sowilo reads standard JSON with `format: "sowilo.scene"` and
-`format_version: 1`. The first supported subset is exactly the one needed by
-Cornell and Material Testball: static triangle meshes or generated quads/boxes,
-opaque matte/plastic surfaces, smooth/rough conductor, smooth dielectric and
+Sowilo reads standard JSON with `format: "sowilo.scene"`.
+Scenes use static triangle meshes or generated quads/boxes,
+matte/plastic surfaces, smooth/rough conductor, smooth dielectric and
 non-scattering layered coated diffuse, UV
 checker and linear RGB image textures, area emitters, one PFM image environment,
 vacuum and a pinhole perspective camera. Unsupported properties and types are
@@ -74,8 +73,10 @@ An image color texture uses `{"id":"cover", "type":"image",
 "scale":[1,1], "offset":[0,0]}}`. Reference its ID with `color_texture`.
 Pixels must be finite linear RGB reflectances in `[0,1]`. `filename` may be
 `.pfm` (linear), `.png` (8-bit sRGB decoded to linear), or `.exr` (linear).
-Images use repeat addressing and bilinear reconstruction, with UV `(0,0)` at
-the bottom-left. There is currently no mipmapping or anisotropic image filtering.
+Images use repeat addressing and trilinear mip filtering, with UV `(0,0)` at
+the bottom-left. Ray-cone footprints and the absolute UV scale select the LOD.
+Area-weighted mip chains include every level through 1x1 and preserve edge
+pixels for odd dimensions. Anisotropic image filtering is not implemented.
 
 Smooth `dielectric` surfaces take a positive `ior` (default 1.5) and sample a
 delta reflection/transmission pair with dielectric Fresnel. The relative IOR
@@ -114,11 +115,21 @@ accepts color roots; `roughness_texture` accepts float roots for plastic,
 conductor and coateddiffuse. Roots must stay in [0,1]. Evaluation preserves
 spatial variation and is limited to 64 reachable nodes per root.
 
-Scalar image nodes select `channel` (`r`, `g`, `b` or `luminance`, default `r`).
+Scalar image nodes select `channel` (`r`, `g`, `b`, `luminance` or `alpha`, default `r`).
+The `alpha` channel requires a PNG or EXR that contains an alpha plane.
 Color PNG defaults to sRGB decoding; scalar PNG defaults to linear decoding.
 An explicit `encoding` selects `srgb` or `linear` for PNG. Identical image
 paths with the same encoding share decoded pixels and GPU texels while
-retaining each texture's UV mapping. Images still use bilinear repeat filtering.
+retaining each texture's UV mapping. Alpha remains linear regardless of RGB encoding.
+
+Any surface or instance may reference a float `alpha_texture` in
+`[0,1]`; an instance override replaces the material's coverage. Camera, bounce
+and shadow rays accept each candidate with that probability and continue past
+rejected hits without consuming a scattering event. Primary/bounce and shadow
+queries have separate random seeds; retries consume only their local streams.
+Scenes without cutouts keep the existing eight scattering draws per bounce.
+Nonopaque alpha on area emitters is rejected until emitter sampling supports
+the same coverage, rather than producing inconsistent direct-light brightness.
 
 Specular events do not add diffuse ray-cone spread. Index-matched transmission
 preserves the footprint; refraction propagates a conservative circular bound

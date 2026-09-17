@@ -26,6 +26,8 @@ struct Instance {
     std::optional<std::uint32_t> emitter_index;
     Mat4 object_to_world{};
     Mat4 world_to_object{};
+    // Per-instance stochastic cutout override; falls back to the material's.
+    std::optional<FloatTextureRef> alpha_texture;
 };
 struct HostScene {
     std::filesystem::path source_path;
@@ -43,7 +45,7 @@ struct HostScene {
     std::optional<Environment> environment;
 };
 
-// Reads and validates the supported sowilo.scene v1 subset; performs no GPU work.
+// Reads and validates a sowilo.scene document; performs no GPU work.
 [[nodiscard]] HostScene load_scene(const std::filesystem::path &path);
 
 } // namespace sowilo

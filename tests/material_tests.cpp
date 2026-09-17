@@ -56,10 +56,10 @@ void host_validation(Device &device) {
     near(alpha[2][0], .000001, "remapped alpha .000001", 1e-6, 1e-11);
     near(alpha[3][0], .000001, "roughness lower clamp occurs before squaring", 1e-6, 1e-11);
     near(alpha[4][0], .16, "ordinary remapped roughness");
-    check(table.has_plastic && table.has_checkers, "material shader feature flags");
+    check(has_feature(table.features, SceneFeature::Plastic) && has_feature(table.features, SceneFeature::Checkers), "material shader feature flags");
     source.materials = {source.materials[0]}; source.checkers.clear();
     const auto plain = upload_materials(device, source);
-    check(!plain.has_plastic && !plain.has_checkers, "plain material feature flags");
+    check(!has_feature(plain.features, SceneFeature::Plastic) && !has_feature(plain.features, SceneFeature::Checkers), "plain material feature flags");
     check(require(plain.checker_indices.download())[0] == ~0u, "no-checker sentinel");
     const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     auto bad_material = [&](auto change, const char *message) {
@@ -86,7 +86,8 @@ void host_validation(Device &device) {
     delta.materials.push_back(Material{.name = "silver", .kind = MaterialKind::Conductor, .eta = {.155f, .142f, .135f},
         .k = {3.602f, 4.183f, 4.439f}, .roughness = 0.f});
     const auto metals = upload_materials(device, delta);
-    check(!metals.has_plastic && metals.has_conductor && metals.has_dielectric, "smooth conductor and dielectric flags");
+    check(!has_feature(metals.features, SceneFeature::Plastic) && has_feature(metals.features, SceneFeature::Conductor) &&
+          has_feature(metals.features, SceneFeature::Dielectric), "smooth conductor and dielectric flags");
     check(require(metals.kinds.download())[0] == 3u && require(metals.kinds.download())[1] == 2u,
           "GPU kind tags for dielectric and conductor");
     near(require(metals.alpha_eta.download())[0][1], 1.5, "dielectric IOR");
@@ -245,7 +246,7 @@ void device_values(Device &device) {
 }
 void image_values(Device &device) {
     HostScene scene;
-    scene.images = {{"corners", {2, 2, {{1,0,0}, {0,1,0}, {0,0,1}, {1,1,1}}}, {1,1}, {0,0}}};
+    scene.images = {{"corners", {2, 2, {{1,0,0}, {0,1,0}, {0,0,1}, {1,1,1}}}, {}, {1,1}, {0,0}}};
     Material m; m.image_index = 0u; scene.materials.push_back(m);
     const auto table = upload_materials(device, scene);
     std::vector<float2> uv{{.25f,.75f}, {.75f,.75f}, {.25f,.25f}, {.75f,.25f}, {.5f,.5f}, {-.75f,1.75f}, {0,0}};
@@ -273,12 +274,68 @@ void image_values(Device &device) {
     scene.images[0].image.pixels[0].x = 2.f;
     rejects([&] { (void)upload_materials(device, scene); }, "image reflectance");
 }
+void mip_values(Device &device) {
+    RgbaPixels odd{3, 5, std::vector<float>(3 * 5 * 4)};
+    odd.pixels[odd.pixels.size() - 4] = 1.f;
+    for (const auto &level : build_mip_chain(odd)) {
+        double sum = 0.;
+        for (std::size_t i = 0; i < level.pixels.size(); i += 4) sum += level.pixels[i];
+        near(sum / (level.width * level.height), 1. / 15., "odd mip levels preserve edge energy");
+    }
+    rejects([] { (void)build_mip_chain({0, 1, {}}); }, "dimensions");
+
+    HostScene host;
+    host.materials.push_back(Material{});
+    ImageTexture image; image.name = "grid";
+    image.image = {4, 4, {}};
+    for (const float value : {0,0,1,1, 0,9,1,1, 1,1,0,0, 1,1,0,0})
+        image.image.pixels.push_back({value / 15.f, value / 15.f, value / 15.f});
+    host.images.push_back(image);
+    for (const float scale : {2.f, -2.f, 0.f}) {
+        ImageTexture view; view.name = "mapped grid"; view.shared_pixels = 0u;
+        view.uv_scale = {scale, scale};
+        view.uv_offset = {.375f * (1.f - scale), .625f * (1.f - scale)};
+        host.images.push_back(view);
+    }
+    image.image = {64, 1, std::vector<Vec3>(64)};
+    image.image.pixels.back() = {1, 1, 1};
+    host.images.push_back(image);
+    image.image = {3, 3, std::vector<Vec3>(9)};
+    image.image.pixels.back() = {1, 1, 1};
+    host.images.push_back(image);
+    const auto materials = upload_materials(device, host);
+    const auto info = require(materials.image_info.download());
+    check(info[4][3] == 7u, "large textures keep every mip level through 1x1");
+    check(info[0][2] == info[1][2] && info[0][2] == info[2][2], "mapped views share mip storage");
+    const std::vector<float2> queries{{0,.25f}, {0,.5f}, {0,1}, {0,2}, {0,std::sqrt(2.f)/4.f},
+                                     {1,.25f}, {2,.25f}, {3,100}, {4,1}, {5,1}};
+    const auto input = require(device.create_buffer<float2>(queries));
+    auto output = device.create_buffer<float>(queries.size());
+    Kernel1D kernel = [materials](BufferRead<float2> requests, BufferWrite<float> out) {
+        const auto i = dispatch_id().x;
+        const auto request = requests.read(i);
+        const auto value = gpu::image_sample(materials, cast<std::uint32_t>(extract<0>(request)),
+            gpu::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
+        out.write(i, extract<0>(value));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    const std::array expected{.6, .109375, 17./240., 17./240., (.6+.109375)/2.,
+                              .109375, .109375, .6, 1./64., 1./9.};
+    for (unsigned i = 0; i < expected.size(); ++i)
+        near(actual[i], expected[i], "mip lookup " + std::to_string(i));
+    host.images[0].alpha.assign(16, std::numeric_limits<float>::quiet_NaN());
+    rejects([&] { (void)upload_materials(device, host); }, "image alpha");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        host_validation(device); device_values(device); image_values(device);
+        host_validation(device); device_values(device); image_values(device); mip_values(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

@@ -2,6 +2,7 @@
 #include "texture/graph.hpp"
 #include "texture/image.hpp"
 #include "texture/checker.hpp"
+#include <algorithm>
 
 namespace sowilo {
 struct TextureRange { Vec3 lower, upper; };
@@ -23,6 +24,7 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
     auto product = [](Vec3 a, Vec3 b) { return Vec3{a.x*b.x,a.y*b.y,a.z*b.z}; };
     auto valid = [](Vec3 v) { return finite(v) && v.x >= 0.f && v.y >= 0.f && v.z >= 0.f; };
     std::vector<std::optional<TextureRange>> image_bounds(images.size());
+    std::vector<std::optional<std::pair<float, float>>> image_alpha_bounds(images.size());
     std::vector<TextureRange> bounds(nodes.size());
     for (const auto i : topology) {
         const auto &node = nodes[i];
@@ -40,15 +42,33 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
                     r.lower = minimum(r.lower, pixel); r.upper = maximum(r.upper, pixel);
                 }
                 image_bounds[owner] = r;
+                const auto &alpha = images[owner].alpha;
+                if (!alpha.empty()) {
+                    if (alpha.size() != image.pixels.size()) throw std::invalid_argument("image alpha dimensions do not match");
+                    float low = 1.f, high = 0.f;
+                    for (const auto value : alpha) {
+                        if (!std::isfinite(value) || value < 0.f || value > 1.f)
+                            throw std::invalid_argument("image alpha must be in [0,1]");
+                        low = std::min(low, value); high = std::max(high, value);
+                    }
+                    image_alpha_bounds[owner] = std::pair{low, high};
+                }
             }
             range = *image_bounds[owner];
             if (node.value_type == TextureValue::Float) {
-                auto scalar = [&](Vec3 b) {
-                    const float v = node.channel == 0 ? b.x : node.channel == 1 ? b.y : node.channel == 2 ? b.z :
-                        .2126f*b.x + .7152f*b.y + .0722f*b.z;
-                    return Vec3{v,v,v};
-                };
-                range = {scalar(range.lower), scalar(range.upper)};
+                if (node.channel == 4u) {
+                    if (!image_alpha_bounds[owner])
+                        throw std::invalid_argument("alpha channel requires an image with an alpha plane");
+                    const auto [low, high] = *image_alpha_bounds[owner];
+                    range = {Vec3{low, low, low}, Vec3{high, high, high}};
+                } else {
+                    auto scalar = [&](Vec3 b) {
+                        const float v = node.channel == 0 ? b.x : node.channel == 1 ? b.y : node.channel == 2 ? b.z :
+                            .2126f*b.x + .7152f*b.y + .0722f*b.z;
+                        return Vec3{v,v,v};
+                    };
+                    range = {scalar(range.lower), scalar(range.upper)};
+                }
             }
         } else if (node.operation == TextureOperation::Checker) {
             const auto &c = checkers[node.first];

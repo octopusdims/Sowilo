@@ -1,0 +1,238 @@
+#include "integrator/mega_path.hpp"
+#include "integrator/visibility.hpp"
+#include "renderer/resources.hpp"
+#include "scene/gpu_scene.hpp"
+#include "surface/gpu_materials.hpp"
+#include "geometry/mesh.hpp"
+#include "test_device.hpp"
+#include "core/runes.hpp"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <string>
+
+namespace {
+using namespace runes;
+using namespace sowilo;
+using namespace sowilo::gpu;
+
+void check(bool value, const std::string &message) { if (!value) throw std::runtime_error(message); }
+bool near(float actual, float expected, float tolerance) {
+    return std::abs(actual - expected) <= tolerance * (1.f + std::abs(expected));
+}
+void near(Vec3 actual, Vec3 expected, float tolerance, const std::string &message) {
+    check(finite(actual) && near(actual.x, expected.x, tolerance) && near(actual.y, expected.y, tolerance) &&
+          near(actual.z, expected.z, tolerance),
+          message + ": actual=" + std::to_string(actual.x) + "," + std::to_string(actual.y) + "," +
+          std::to_string(actual.z));
+}
+Vec3 average(const Film &film) {
+    Vec3 sum{};
+    for (std::size_t i = 0; i != film.sums().size(); ++i) sum = sum + film.average(i);
+    return sum / static_cast<float>(film.sums().size());
+}
+Mesh quad_with_uvs(Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+    auto mesh = make_quad_mesh(a, b, c, d);
+    const std::array<Vec2, 4> uv{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    for (unsigned i = 0; i < 4; ++i) { mesh.vertices[i].uv = uv[i]; mesh.vertices[i].has_uv = true; }
+    return mesh;
+}
+HostScene base_scene() {
+    HostScene scene;
+    scene.camera = {{0, 0, 2}, {0, 0, 0}, {0, 1, 0}, 30.f};
+    scene.meshes.push_back(quad_with_uvs({-100, -100, 0}, {100, -100, 0}, {100, 100, 0}, {-100, 100, 0}));
+    scene.materials.push_back(Material{.name = "black", .kind = MaterialKind::Matte, .color = {0, 0, 0}});
+    scene.instances.push_back(Instance{.name = "quad", .mesh_index = 0, .material_index = 0});
+    Environment environment;
+    environment.image = {1, 1, {{1.f, 1.f, 1.f}}};
+    scene.environment = std::move(environment);
+    return scene;
+}
+std::uint32_t constant_alpha(HostScene &scene, float coverage, const char *name) {
+    scene.textures.push_back(TextureNode{.name = name, .value_type = TextureValue::Float,
+        .operation = TextureOperation::Constant, .value = {coverage, coverage, coverage}});
+    return static_cast<std::uint32_t>(scene.textures.size() - 1);
+}
+Vec3 render_mean(runes::Device &device, const HostScene &host, unsigned depth, unsigned spp) {
+    const auto scene = upload_scene(device, host);
+    const RenderSettings settings{23, depth};
+    const auto resources = prepare_render_resources(device, host, settings);
+    auto integrator = MegaPathIntegrator{device, scene, resources, 16, 16, settings};
+    (void)integrator.render_batch(spp);
+    return average(integrator.film());
+}
+
+void opaque_equivalence(runes::Device &device) {
+    near(render_mean(device, base_scene(), 0, 256), {}, .01f, "plain black quad must absorb every camera ray");
+    auto host = base_scene();
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 1.f, "opaque")};
+    near(render_mean(device, host, 0, 256), {}, .01f, "constant alpha=1 must keep every candidate");
+    std::cout << "opaque constant-alpha equivalence passed\n";
+}
+void coverage_statistics(runes::Device &device) {
+    for (const float coverage : {0.25f, 0.75f}) {
+        auto host = base_scene();
+        host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, coverage, "coverage")};
+        const float open = 1.f - coverage;
+        near(render_mean(device, host, 0, 512), {open, open, open}, .02f,
+             "stochastic coverage " + std::to_string(coverage));
+    }
+    std::cout << "cutout coverage statistics passed\n";
+}
+void image_alpha_coverage(runes::Device &device) {
+    auto host = base_scene();
+    ImageTexture image; image.name = "coverage";
+    image.image = {2, 2, {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}}};
+    image.alpha = {0.25f, 0.5f, 0.75f, 1.f};
+    host.images.push_back(std::move(image));
+    host.textures.push_back(TextureNode{.name = "alpha", .value_type = TextureValue::Float,
+        .operation = TextureOperation::Image, .first = 0, .channel = 4});
+    host.materials[0].alpha_texture = FloatTextureRef{0};
+    near(render_mean(device, host, 0, 512), {0.375f, 0.375f, 0.375f}, .03f, "image alpha plane coverage");
+    std::cout << "image alpha channel coverage passed\n";
+}
+void passthrough_retries(runes::Device &device) {
+    auto host = base_scene();
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
+    host.materials.push_back(Material{.name = "emitter-slab", .kind = MaterialKind::Matte, .color = {0, 0, 0}});
+    host.emitters.push_back({"back", {1, 0, 0}, true});
+    host.instances[0] = Instance{.name = "back", .mesh_index = 0, .material_index = 1, .emitter_index = 0u};
+    host.meshes.push_back(quad_with_uvs({-100, -100, .5f}, {100, -100, .5f}, {100, 100, .5f}, {-100, 100, .5f}));
+    host.instances.push_back(Instance{.name = "front", .mesh_index = 1, .material_index = 0});
+    near(render_mean(device, host, 0, 256), {1, 0, 0}, .02f, "rejected cutout must advance to the next candidate");
+    std::cout << "cutout retry pass-through passed\n";
+}
+void ownership_override(runes::Device &device) {
+    auto host = base_scene();
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
+    host.instances[0].alpha_texture = FloatTextureRef{constant_alpha(host, 1.f, "shut")};
+    near(render_mean(device, host, 0, 256), {}, .01f, "instance override alpha=1 must win over material alpha=0");
+
+    host = base_scene();
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 1.f, "shut")};
+    host.instances[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
+    near(render_mean(device, host, 0, 256), {1, 1, 1}, .01f, "instance override alpha=0 must win over material alpha=1");
+
+    host = base_scene();
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
+    near(render_mean(device, host, 0, 256), {1, 1, 1}, .01f, "material alpha=0 without override must see the environment");
+    std::cout << "material vs instance alpha ownership passed\n";
+}
+void shadow_cutouts(runes::Device &device) {
+    auto build = [&](bool occluder) {
+        auto host = base_scene();
+        host.materials[0] = Material{.name = "white", .kind = MaterialKind::Matte, .color = {1, 1, 1}};
+        host.materials.push_back(Material{.name = "blocker", .kind = MaterialKind::Matte, .color = {0, 0, 0},
+            .alpha_texture = FloatTextureRef{constant_alpha(host, 0.5f, "occluder-coverage")}});
+        // The overhead light stays clear of any cutout program of its own.
+        host.materials.push_back(Material{.name = "emitter-slab", .kind = MaterialKind::Matte, .color = {0, 0, 0}});
+        host.meshes.push_back(make_quad_mesh({-100, -100, 3}, {100, -100, 3}, {100, 100, 3}, {-100, 100, 3}));
+        host.emitters.push_back({"overhead", {1, 1, 1}, true});
+        host.instances.push_back(Instance{.name = "light", .mesh_index = 1, .material_index = 2, .emitter_index = 0u});
+        if (occluder) {
+            host.meshes.push_back(quad_with_uvs({-100, -100, 1}, {100, -100, 1}, {100, 100, 1}, {-100, 100, 1}));
+            host.instances.push_back(Instance{.name = "occluder", .mesh_index = 2, .material_index = 1});
+        }
+        return host;
+    };
+    const auto reference = render_mean(device, build(false), 1, 1024);
+    check(finite(reference) && reference.x > 0.05f, "overhead-light reference must be lit");
+    const Vec3 scaled{reference.x * .25f, reference.y * .25f, reference.z * .25f};
+    near(render_mean(device, build(true), 1, 1024), scaled, .08f,
+         "independent primary/shadow cutout draws must attenuate by coverage squared");
+    std::cout << "shadow cutout statistics passed\n";
+}
+void visibility_edges(runes::Device &device) {
+    auto host = base_scene();
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
+    auto verify = [&](float end, std::uint32_t expected, float origin_z = 2.f) {
+        const auto scene = upload_scene(device, host);
+        const auto materials = upload_materials(device, host);
+        auto output = device.create_buffer<uint2>(32);
+        // This seed makes the first PCG draw exactly zero: alpha=0 must still
+        // reject it. The remaining lanes exercise ordinary seeds.
+        check(sampling::pcg_hash(449710063u) == 0u, "zero-draw test seed");
+        Kernel1D kernel = [scene, materials, end, origin_z](BufferWrite<uint2> out) {
+            const auto i = dispatch_id().x;
+            UInt seed = i;
+            if_(i == 0u, [&] { seed = 449710063u; });
+            const Ray ray{Float3{float3{0,0,origin_z}}, Float3{float3{0,0,-1}}, Float{0.f}, Float{end}};
+            const auto hit = trace_accepted(scene, materials, ray, Float{0.f}, Float{0.f}, seed);
+            UInt instance = ~0u;
+            if_(hit.hit, [&] { instance = hit.instance_index; });
+            const auto open = unoccluded(scene, materials, ray, Float{0.f}, Float{0.f}, seed);
+            out.write(i, make_uint2(instance, cast<std::uint32_t>(open)));
+        };
+        const auto pipeline = check_gpu(device.compile(kernel));
+        CommandEncoder commands;
+        check_gpu(commands.dispatch(pipeline(output), 32u));
+        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+        for (const auto value : check_gpu(output.download())) {
+            check(value[0] == expected, "cutout traversal must preserve the first opaque hit");
+            check(value[1] == (expected == ~0u ? 1u : 0u), "primary and shadow cutout endpoints agree");
+        }
+    };
+    verify(2.f, ~0u); // Rejection at t_max terminates without tracing an invalid interval.
+    verify(2.f, ~0u, 0.f); // A camera exactly on a transparent face must make forward progress.
+    for (unsigned i = 1; i < 17; ++i) {
+        Instance layer{.name = "transparent layer", .mesh_index = 0, .material_index = 0};
+        layer.object_to_world(2, 3) = .05f * i;
+        layer.world_to_object = inverse_affine(layer.object_to_world);
+        host.instances.push_back(layer);
+    }
+    verify(4.f, ~0u); // No arbitrary cap may turn a stack of transparent layers opaque.
+    host.materials.push_back(Material{.name = "opaque"});
+    Instance back{.name = "close backing", .mesh_index = 0, .material_index = 1};
+    back.object_to_world(2, 3) = -5e-7f;
+    back.world_to_object = inverse_affine(back.object_to_world);
+    host.instances.push_back(back);
+    verify(4.f, 17u); // A relative epsilon would skip this nearby opaque surface.
+}
+void shadow_footprints(runes::Device &device) {
+    auto host = base_scene();
+    host.meshes[0] = quad_with_uvs({-.5f,-.5f,0}, {.5f,-.5f,0}, {.5f,.5f,0}, {-.5f,.5f,0});
+    ImageTexture image; image.name = "coverage grid";
+    image.image = {4, 4, std::vector<Vec3>(16)};
+    for (const float value : {0,0,1,1, 0,9,1,1, 1,1,0,0, 1,1,0,0}) image.alpha.push_back(value / 15.f);
+    host.images.push_back(image);
+    host.textures.push_back(TextureNode{.name = "alpha", .value_type = TextureValue::Float,
+        .operation = TextureOperation::Image, .first = 0, .channel = 4});
+    host.materials[0].alpha_texture = FloatTextureRef{0};
+    const auto scene = upload_scene(device, host);
+    const auto materials = upload_materials(device, host);
+    auto output = device.create_buffer<float>(2);
+    Kernel1D kernel = [scene, materials](BufferWrite<float> out) {
+        const auto i = dispatch_id().x;
+        Float length = 1.f;
+        if_(i == 1u, [&] { length = 10.f; });
+        const Ray ray{Float3{float3{-.125f,.125f,2}}, make_float3(0.f,0.f,-length), Float{0.f}, Float{10.f}};
+        const auto hit = scene.accel->trace_closest(ray);
+        out.write(i, cutout_coverage(scene, materials, hit, Float{0.f}, Float{.25f}, ray));
+    };
+    const auto pipeline = check_gpu(device.compile(kernel));
+    CommandEncoder commands;
+    check_gpu(commands.dispatch(pipeline(output), 2u));
+    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+    const auto actual = check_gpu(output.download());
+    for (const auto value : actual)
+        check(std::abs(value - .109375f) <= 5e-6f, "coverage footprint must be invariant to ray parameterization");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
+        check(device.capabilities().ray_tracing, "alpha visibility tests require hardware ray queries");
+        opaque_equivalence(device);
+        coverage_statistics(device);
+        image_alpha_coverage(device);
+        passthrough_retries(device);
+        ownership_override(device);
+        shadow_cutouts(device);
+        visibility_edges(device);
+        shadow_footprints(device);
+        std::cout << "alpha visibility tests passed\n";
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}

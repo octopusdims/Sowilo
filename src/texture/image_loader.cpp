@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <memory>
 #include <string>
 
 namespace sowilo {
@@ -53,24 +54,55 @@ void require_reflectance(const ImageRgb &image, const std::string &where) {
             pixel.x > 1.f || pixel.y > 1.f || pixel.z > 1.f)
             fail(where, "image reflectance must be in [0,1]");
 }
-ImageRgb load_png(const std::vector<unsigned char> &bytes, const std::string &where, bool decode_srgb) {
-    int width = 0, height = 0, channels = 0;
-    auto *data = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 3);
-    if (!data) fail(where, std::string{"invalid PNG ("} + stbi_failure_reason() + ")");
-    if (width <= 0 || height <= 0) {
-        stbi_image_free(data);
-        fail(where, "invalid PNG dimensions");
-    }
-    ImageRgb image{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}};
-    image.pixels.resize(image.width * static_cast<std::size_t>(image.height));
-    for (std::size_t i = 0; i < image.pixels.size(); ++i) {
-        auto decode = [&](unsigned char value) { return decode_srgb ? srgb_to_linear(value / 255.f) : value / 255.f; };
-        image.pixels[i] = {decode(data[3 * i]), decode(data[3 * i + 1]), decode(data[3 * i + 2])};
-    }
-    stbi_image_free(data);
-    return image;
+void require_coverage(const std::vector<float> &alpha, const ImageRgb &image, const std::string &where) {
+    if (alpha.empty()) return;
+    if (alpha.size() != image.pixels.size()) fail(where, "alpha plane dimensions do not match the image");
+    for (const auto value : alpha)
+        if (!std::isfinite(value) || value < 0.f || value > 1.f)
+            fail(where, "image alpha must be in [0,1]");
 }
-ImageRgb load_exr(const std::vector<unsigned char> &bytes, const std::string &where) {
+DecodedReflectance load_png(const std::vector<unsigned char> &bytes, const std::string &where, bool decode_srgb) {
+    int width = 0, height = 0, channels = 0;
+    const std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data{
+        stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 4), stbi_image_free};
+    if (!data) fail(where, std::string{"invalid PNG ("} + stbi_failure_reason() + ")");
+    if (width <= 0 || height <= 0) fail(where, "invalid PNG dimensions");
+    DecodedReflectance result{ImageRgb{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}}, {}};
+    result.image.pixels.resize(result.image.width * static_cast<std::size_t>(result.image.height));
+    const bool has_alpha = channels == 2 || channels == 4;
+    if (has_alpha) result.alpha.resize(result.image.pixels.size());
+    for (std::size_t i = 0; i < result.image.pixels.size(); ++i) {
+        auto decode = [&](unsigned char value) { return decode_srgb ? srgb_to_linear(value / 255.f) : value / 255.f; };
+        result.image.pixels[i] = {decode(data.get()[4 * i]), decode(data.get()[4 * i + 1]), decode(data.get()[4 * i + 2])};
+        if (has_alpha) result.alpha[i] = data.get()[4 * i + 3] / 255.f;
+    }
+    require_coverage(result.alpha, result.image, where);
+    return result;
+}
+// tinyexr always reports RGBA; without probing the header, a source with no A
+// channel would surface a fabricated opaque alpha plane.
+bool exr_has_alpha(const std::vector<unsigned char> &bytes, const std::string &where) {
+    const char *error = nullptr;
+    EXRVersion version;
+    if (ParseEXRVersionFromMemory(&version, bytes.data(), bytes.size()) != TINYEXR_SUCCESS)
+        fail(where, "invalid EXR");
+    EXRHeader header;
+    InitEXRHeader(&header);
+    const int status = ParseEXRHeaderFromMemory(&header, &version, bytes.data(), bytes.size(), &error);
+    if (status != TINYEXR_SUCCESS) {
+        const std::string message = error ? error : "invalid EXR";
+        if (error) FreeEXRErrorMessage(error);
+        FreeEXRHeader(&header);
+        fail(where, message);
+    }
+    bool found = false;
+    for (int i = 0; i < header.num_channels; ++i)
+        if (std::string{header.channels[i].name} == "A") found = true;
+    FreeEXRHeader(&header);
+    return found;
+}
+DecodedReflectance load_exr(const std::vector<unsigned char> &bytes, const std::string &where) {
+    const bool has_alpha = exr_has_alpha(bytes, where);
     float *rgba = nullptr;
     int width = 0, height = 0;
     const char *error = nullptr;
@@ -80,25 +112,30 @@ ImageRgb load_exr(const std::vector<unsigned char> &bytes, const std::string &wh
         if (error) FreeEXRErrorMessage(error);
         fail(where, message);
     }
-    ImageRgb image{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}};
-    image.pixels.resize(image.width * static_cast<std::size_t>(image.height));
-    for (std::size_t i = 0; i < image.pixels.size(); ++i)
-        image.pixels[i] = {rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]};
-    free(rgba);
-    return image;
+    const std::unique_ptr<float, decltype(&free)> pixels{rgba, free};
+    if (width <= 0 || height <= 0) fail(where, "invalid EXR dimensions");
+    DecodedReflectance result{ImageRgb{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}}, {}};
+    result.image.pixels.resize(result.image.width * static_cast<std::size_t>(result.image.height));
+    if (has_alpha) result.alpha.resize(result.image.pixels.size());
+    for (std::size_t i = 0; i < result.image.pixels.size(); ++i) {
+        result.image.pixels[i] = {rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]};
+        if (has_alpha) result.alpha[i] = rgba[4 * i + 3];
+    }
+    require_coverage(result.alpha, result.image, where);
+    return result;
 }
 } // namespace
 
-ImageRgb load_reflectance_image(const std::filesystem::path &path, bool decode_srgb) {
+DecodedReflectance load_reflectance_image(const std::filesystem::path &path, bool decode_srgb) {
     const auto where = location(path);
     const auto ext = extension(path);
-    ImageRgb image;
-    if (ext == ".pfm") image = load_pfm(path);
-    else if (ext == ".png") image = load_png(read_bytes(path, where), where, decode_srgb);
-    else if (ext == ".exr") image = load_exr(read_bytes(path, where), where);
+    DecodedReflectance result;
+    if (ext == ".pfm") result.image = load_pfm(path);
+    else if (ext == ".png") result = load_png(read_bytes(path, where), where, decode_srgb);
+    else if (ext == ".exr") result = load_exr(read_bytes(path, where), where);
     else fail(where, "only PFM, PNG and EXR reflectance images are supported");
-    require_reflectance(image, where);
-    return image;
+    require_reflectance(result.image, where);
+    return result;
 }
 
 } // namespace sowilo

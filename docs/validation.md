@@ -3,7 +3,7 @@
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
 smooth/rough conductor, smooth dielectric, absorbing layered coated diffuse,
-typed texture graphs, filtered checkers, bilinear image textures,
+typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
 area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
@@ -95,6 +95,16 @@ Keep test logs and generated AOVs, PNGs, EXRs and render metadata under ignored
 this document does not transfer historical pass counts onto rewritten commits.
 
 ## Covered contracts
+
+### Alpha coverage and image footprints
+
+The native alpha visibility suite checks material/instance overrides, coverage
+statistics, independent primary/shadow decisions, stacks of transparent layers,
+nearby opaque surfaces and ray segment endpoints. Coverage footprints must agree
+for normalized rays and unnormalized shadow segments. Material tests on the
+interpreter and native backends cover odd mip dimensions, full chains through
+1x1, trilinear blending and positive, negative and zero UV scales. Scene tests
+check alpha references and types, PNG/EXR decoding and rejection of cutout area emitters.
 
 ### LTE Orb material support and specular regressions
 

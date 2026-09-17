@@ -1,6 +1,5 @@
 {
   "format": "sowilo.scene",
-  "format_version": 1,
   "meters_per_unit": 1.0,
   "integrator": {
     "type": "path"
