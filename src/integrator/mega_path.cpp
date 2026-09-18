@@ -10,6 +10,7 @@
 #include "integrator/visibility.hpp"
 #include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
+#include "surface/mapping.hpp"
 
 #include <chrono>
 #include <limits>
@@ -150,7 +151,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     break_();
                 });
                 cone_width = cone_width + hit.t * cone_spread;
-                auto surface = surface_interaction(scene, hit, -direction, cone_width);
+                auto surface = surface_interaction(scene, hit, -direction, cone_width,
+                    has_feature(materials.features, SceneFeature::SurfaceMapping));
+                const auto material_index = scene.instance_materials->read(hit.instance_index);
+                map_surface(materials, material_index, surface);
                 if (has_feature(materials.features, SceneFeature::CoatedDiffuse)) surface.scattering_seed = sampler.next_raw();
                 if (mask) if_(bounce == 0u, [&] {
                     const std::array normals{surface.ng, surface.ns, surface.raw_ns};
@@ -158,7 +162,6 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         diagnostic_sums[i] = diagnostic_sums[i] + scale(normalized(normals[i-1]) + Float3{runes::float3{1,1,1}}, .5f);
                 });
                 if (debug.enabled) { debug.bounce = bounce; debug.instance = hit.instance_index; }
-                const auto material_index = scene.instance_materials->read(hit.instance_index);
                 const auto material = material_parameters(materials, material_index, surface);
                 if (lights.count) {
                     const auto emitted = surface_radiance(lights, scene, hit, -direction);

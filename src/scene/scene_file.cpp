@@ -286,26 +286,26 @@ HostScene load_scene(const std::filesystem::path &path) {
         texture_order = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
         texture_bounds = texture_ranges(scene.textures, texture_order, scene.images, scene.checkers);
     } catch (const std::invalid_argument &error) { fail(root + "/textures", error.what()); }
-    auto validate_root = [&](std::uint32_t i, const std::string &where) {
+    auto validate_root = [&](std::uint32_t i, const std::string &where, bool bounded = true) {
         const auto b = texture_bounds[i].upper;
-        if (b.x > 1.f || b.y > 1.f || b.z > 1.f) fail(where, "texture root must stay in [0,1]");
+        if (bounded && (b.x > 1.f || b.y > 1.f || b.z > 1.f)) fail(where, "texture root must stay in [0,1]");
         try { (void)texture_program(scene.textures, texture_order, i); }
         catch (const std::invalid_argument &error) { fail(where, error.what()); }
     };
-    auto float_texture = [&](const Json &value, const std::string &key, const std::string &where) {
+    auto float_texture = [&](const Json &value, const std::string &key, const std::string &where, bool bounded = true) {
         const auto node = reference(texture_names, word(value, key, where), where + "/" + key);
         if (scene.textures[node].value_type != TextureValue::Float) fail(where, key + " requires a float texture");
-        validate_root(node, where);
+        validate_root(node, where, bounded);
         return FloatTextureRef{node};
     };
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
         const auto type = word(surface, "type", where);
-        if (type == "matte") fields(surface, {"id", "type", "color", "color_texture", "alpha_texture"}, where);
-        else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness", "alpha_texture"}, where);
-        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness", "alpha_texture"}, where);
-        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness", "alpha_texture"}, where);
-        else if (type == "dielectric") fields(surface, {"id", "type", "ior", "roughness", "roughness_texture", "remap_roughness", "alpha_texture"}, where);
+        if (type == "matte") fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        else if (type == "dielectric") fields(surface, {"id", "type", "ior", "roughness", "roughness_texture", "remap_roughness", "alpha_texture", "normal_texture", "bump_texture"}, where);
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
         if (type == "matte") material.kind = MaterialKind::Matte;
@@ -325,6 +325,14 @@ HostScene load_scene(const std::filesystem::path &path) {
         }
         if (surface.contains("roughness_texture")) material.roughness_texture = float_texture(surface, "roughness_texture", where);
         if (surface.contains("alpha_texture")) material.alpha_texture = float_texture(surface, "alpha_texture", where);
+        if (surface.contains("normal_texture")) {
+            const auto node = reference(texture_names, word(surface, "normal_texture", where), where + "/normal_texture");
+            if (scene.textures[node].value_type != TextureValue::Color) fail(where, "normal_texture requires a color texture");
+            validate_root(node, where);
+            material.normal_texture = ColorTextureRef{node};
+        }
+        if (surface.contains("bump_texture")) material.bump_texture = float_texture(surface, "bump_texture", where, false);
+        if (material.normal_texture && material.bump_texture) fail(where, "choose either normal_texture or bump_texture");
         if (surface.contains("absorption")) material.absorption = color(surface.at("absorption"), where + "/absorption", false);
         if (type == "conductor") {
             material.eta = vec3(required(surface, "eta", where), where + "/eta");

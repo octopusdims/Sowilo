@@ -27,6 +27,8 @@ struct Material {
     std::optional<FloatTextureRef> roughness_texture;
     // Stochastic cutout coverage in [0,1]; instances may override with their own.
     std::optional<FloatTextureRef> alpha_texture;
+    std::optional<ColorTextureRef> normal_texture;
+    std::optional<FloatTextureRef> bump_texture;
 };
 
 } // namespace sowilo

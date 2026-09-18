@@ -118,6 +118,16 @@ accepts color roots; `roughness_texture` accepts float roots for plastic,
 conductor, dielectric and coateddiffuse. Roots must stay in [0,1]. Evaluation preserves
 spatial variation and is limited to 64 reachable nodes per root.
 
+Every surface can use either `normal_texture` (color) or `bump_texture` (float).
+Normal maps decode RGB from [0,1] to [-1,1] in the right-handed shading tangent
+frame; use `encoding:"linear"` for their PNG image nodes. Height maps perturb
+the shading tangents using filtered finite differences and the interpolated
+normal derivatives. Heights are nonnegative world-space distances and may
+exceed one. Neither mapping changes geometry, coverage, medium classification
+or ray-origin offsets. Geometric normals and raw source normals remain separate
+from the mapped shading-normal AOV. A degenerate UV frame falls back to an
+orthogonal geometric frame.
+
 Scalar image nodes select `channel` (`r`, `g`, `b`, `luminance` or `alpha`, default `r`).
 The `alpha` channel requires a PNG or EXR that contains an alpha plane.
 Color PNG defaults to sRGB decoding; scalar PNG defaults to linear decoding.

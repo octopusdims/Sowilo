@@ -4,6 +4,7 @@ Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
 smooth/rough conductor, smooth/rough dielectric, absorbing layered coated diffuse,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
+normal and bump mapping,
 area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
@@ -133,6 +134,10 @@ and rejection of cycles, incompatible types, root ranges and programs above
 64 reachable nodes. Weighted normal tests compare native AOVs against a CPU
 reference under mirrored and nonuniform transforms, including zero-normal
 fallback. Ordinary OBJ normal handling remains separately tested.
+Surface mapping tests exercise tangent orientation under mirrored/nonuniform
+geometry, affine height gradients, normal curvature, zero-vector maps and
+degenerate UVs. A native path-rendered AOV verifies that shading uses the mapped
+normal while retaining the geometric and original source normals.
 
 ### Architecture migration baseline
 

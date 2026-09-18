@@ -66,7 +66,9 @@ Json document() {
         {"id":"checker-roughness","type":"plastic","roughness_texture":"scalar-checker"},
         {"id":"rough-glass","type":"dielectric","roughness_texture":"rough"},
         {"id":"smooth-glass","type":"dielectric","roughness_texture":"zero"},
-        {"id":"frosted-glass","type":"dielectric","roughness":0.25,"remap_roughness":false}
+        {"id":"frosted-glass","type":"dielectric","roughness":0.25,"remap_roughness":false},
+        {"id":"normal-mapped","type":"matte","normal_texture":"tint"},
+        {"id":"bump-mapped","type":"matte","bump_texture":"rough"}
       ],
       "geometry":[{"id":"quad","type":"quad","p0":[0,0,0],"p1":[1,0,0],"p2":[1,1,0],"p3":[0,1,0]}],
       "instances":[{"id":"object","geometry":"quad","surface":"plastic"}]
@@ -95,6 +97,8 @@ void run(Device &device) {
           "same linear image shares decoded pixels despite different channel and UV transform");
     auto table = upload_materials(device, scene);
     check(has_feature(table.features, SceneFeature::TextureGraph), "graph feature enabled");
+    check(has_feature(table.features, SceneFeature::SurfaceMapping), "mapping feature enabled");
+    check(scene.materials[8].normal_texture && scene.materials[9].bump_texture, "mapping roots loaded");
     check(require(table.image_pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
@@ -129,6 +133,9 @@ void run(Device &device) {
     bad([](Json &v) { v["textures"][0]["value_type"] = "float"; }, "float scale requires");
     bad([](Json &v) { v["surfaces"][0]["roughness_texture"] = "base"; }, "requires a float");
     bad([](Json &v) { v["surfaces"][0]["color_texture"] = "rough"; }, "requires a color");
+    bad([](Json &v) { v["surfaces"][8]["normal_texture"] = "rough"; }, "requires a color");
+    bad([](Json &v) { v["surfaces"][9]["bump_texture"] = "base"; }, "requires a float");
+    bad([](Json &v) { v["surfaces"][8]["bump_texture"] = "rough"; }, "choose either");
     bad([](Json &v) { v["textures"][9]["value"] = {2, 2, 2}; }, "texture root must stay in [0,1]");
     bad([](Json &v) {
         std::string child = "quarter";

@@ -376,6 +376,19 @@ void light_strategy_means(runes::Device &device) {
     (void)sky.render_batch(1);
     near(average(sky.film()),{1,2,.5f},0,"depth zero visible environment");
 }
+void mapped_normal_aov(runes::Device &device) {
+    auto host = environment_plane();
+    host.textures.push_back({.name="tangent-normal", .value={.8f,.5f,.9f}});
+    host.materials[0].normal_texture = ColorTextureRef{0};
+    const auto scene = upload_scene(device, host);
+    const RenderSettings settings{.seed=37, .depth=0,
+        .aovs=aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw)};
+    auto integrator = make_integrator(device, host, scene, 4, 4, settings);
+    (void)integrator.render_batch(1);
+    near(average(integrator.aov(Aov::Ns)), {.8f,.5f,.9f}, 2e-6f, "path shader applies tangent-space normal map");
+    near(average(integrator.aov(Aov::Ng)), {.5f,.5f,1.f}, 2e-6f, "mapped material retains geometric normal");
+    near(average(integrator.aov(Aov::NsRaw)), {.5f,.5f,1.f}, 2e-6f, "mapped material retains source normal");
+}
 void sampled_aovs(runes::Device &device) {
     auto host = environment_plane();
     host.meshes[0] = make_quad_mesh({-.3f,-.3f,0},{.3f,-.3f,0},{.3f,.3f,0},{-.3f,.3f,0});
@@ -467,7 +480,7 @@ int main(int argc, char **argv) {
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
         batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
         depth_one_reference(device); specular_path_regression(device); finite_failure(device); area_pdf_overflow_failure(device);
-        sampled_aovs(device); shadow_palette(device);
+        sampled_aovs(device); mapped_normal_aov(device); shadow_palette(device);
         light_strategy_means(device);
         std::cout << "mega path renderer tests passed\n";
         return 0;

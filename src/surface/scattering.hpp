@@ -21,6 +21,10 @@ struct Surface {
     // Independent stream for stochastic layered-BSDF evaluation, never derived
     // from the direction proposal used by the integrator's MIS estimator.
     UInt scattering_seed = 0u;
+    // Shading derivatives in the source UV parameterization. Only reconstructed
+    // for materials with normal/bump maps; geometric normals remain unchanged.
+    Float3 dpdu = runes::float3{}, dpdv = runes::float3{};
+    Float3 dndu = runes::float3{}, dndv = runes::float3{};
 };
 
 struct BsdfParameters {

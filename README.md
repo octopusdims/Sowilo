@@ -8,7 +8,8 @@ next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole cameras, matte, dielectric-coated plastic,
 smooth/rough conductor, smooth/rough dielectric and non-scattering layered coated
 diffuse, typed texture graphs, filtered checker textures, mipmapped image
-textures, stochastic alpha cutouts, triangle emitters and rotated HDR environments.
+textures, normal and bump maps, stochastic alpha cutouts, triangle emitters
+and rotated HDR environments.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
 Both backends also support headless rendering.
 

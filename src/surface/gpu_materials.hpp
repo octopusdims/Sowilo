@@ -23,6 +23,7 @@ struct GpuMaterials {
     runes::Buffer<runes::float4> image_transforms;
     runes::Buffer<runes::float4> image_pixels;
     runes::Buffer<runes::uint4> texture_nodes, texture_roots;
+    runes::Buffer<runes::uint4> mapping_roots; // Normal and bump {offset, count} pairs.
     runes::Buffer<runes::float3> texture_values;
     runes::Buffer<std::uint32_t> roughness_remaps;
     // Per-instance compiled cutout programs as {instruction offset, node count};
@@ -47,14 +48,14 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     for (std::uint32_t i = 0; i < scene.images.size(); ++i) (void)image_resource(i);
     const auto topology = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
     const auto bounds = texture_ranges(scene.textures, topology, scene.images, scene.checkers);
-    std::vector<runes::uint4> program_nodes, roots;
+    std::vector<runes::uint4> program_nodes, roots, mapping_roots;
     std::vector<runes::float3> program_values;
     std::vector<std::uint32_t> remaps;
     std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> programs;
-    auto compile_texture = [&](std::uint32_t root, TextureValue type, const std::string &where) {
+    auto compile_texture = [&](std::uint32_t root, TextureValue type, const std::string &where, bool bounded = true) {
         valid(root < scene.textures.size(), where, "texture root index is out of range");
         valid(scene.textures[root].value_type == type, where, "texture root has the wrong value type");
-        valid(reflectance(bounds[root].upper), where, "texture root must stay in [0,1]");
+        valid(!bounded || reflectance(bounds[root].upper), where, "texture root must stay in [0,1]");
         if (programs.contains(root)) return programs.at(root);
         const auto program = texture_program(scene.textures, topology, root);
         valid(program_nodes.size() <= std::numeric_limits<std::uint32_t>::max() - program.size(), where, "too many texture instructions");
@@ -123,6 +124,13 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         }
         if (material.alpha_texture)
             (void)compile_texture(material.alpha_texture->index, TextureValue::Float, where);
+        valid(!(material.normal_texture && material.bump_texture), where, "choose either normal_texture or bump_texture");
+        std::pair<std::uint32_t, std::uint32_t> normal_program{}, bump_program{};
+        if (material.normal_texture) normal_program = compile_texture(material.normal_texture->index, TextureValue::Color, where);
+        if (material.bump_texture) bump_program = compile_texture(material.bump_texture->index, TextureValue::Float, where, false);
+        mapping_roots.push_back({normal_program.first, normal_program.second, bump_program.first, bump_program.second});
+        if (material.normal_texture || material.bump_texture)
+            result.features |= static_cast<std::uint32_t>(SceneFeature::SurfaceMapping);
         roots.push_back({color_program.first, color_program.second, roughness_program.first, roughness_program.second});
         remaps.push_back(material.remap_roughness ? 1u : 0u);
         if (coated && material.ior != 1.f) {
@@ -258,6 +266,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     }
     if (has_feature(result.features, SceneFeature::Cutouts))
         result.alpha_roots = check_gpu(device.create_buffer<runes::uint2>(alpha_roots));
+    if (has_feature(result.features, SceneFeature::SurfaceMapping))
+        result.mapping_roots = check_gpu(device.create_buffer<runes::uint4>(mapping_roots));
     return result;
 }
 } // namespace sowilo
