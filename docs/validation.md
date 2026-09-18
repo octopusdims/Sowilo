@@ -2,7 +2,7 @@
 
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
-smooth/rough conductor, smooth dielectric, absorbing layered coated diffuse,
+smooth/rough conductor, smooth/rough dielectric, absorbing layered coated diffuse,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
 area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
@@ -117,6 +117,10 @@ transparent plane.
 
 Rough conductors are checked against independent FP64 complex Fresnel values,
 integrated directional reflectance, and accepted/null VNDF probability mass.
+Rough dielectrics additionally check transmission Jacobians, inside/outside
+IOR selection, transport-mode weights and tilted shading normals against FP64
+values. Solid-angle integration is compared with sampled energy and accepted
+probability, including the null mass from rejected microfacet directions.
 The absorbing coated-diffuse subset is checked against the index-matched
 analytic limit, a smooth-interface geometric series, and statistical reciprocity
 and energy bounds. Its five substrate visits truncate the layer's internal
@@ -191,7 +195,7 @@ recorded native runs; enabling a build option is not
 evidence of a passing backend.
 Complete representative-scene agreement with an independent renderer remains
 an open acceptance item; unit checks and a rendered image alone do not establish
-that agreement. Rough dielectrics, media, motion blur, curves, wavefront scheduling,
+that agreement. Media, motion blur, curves, wavefront scheduling,
 denoising and neural rendering remain outside this version.
 
 See [measurement protocol](#measurement-methods) for performance scopes and

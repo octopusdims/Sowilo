@@ -97,7 +97,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
             valid(!material.checker_index && !material.image_index, where, "conductor color textures are unsupported");
         } else if (dielectric) {
             valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
-            valid(material.roughness == 0.f, where, "only smooth dielectrics are supported");
+            valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
+                  where, "roughness must be finite and in [0,1]");
             valid(!material.checker_index && !material.image_index, where, "dielectric color textures are unsupported");
         } else {
             valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
@@ -118,7 +119,6 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
             color_program = compile_texture(material.color_texture->index, TextureValue::Color, where);
         }
         if (material.roughness_texture) {
-            valid(!dielectric, where, "dielectric roughness textures are unsupported");
             roughness_program = compile_texture(material.roughness_texture->index, TextureValue::Float, where);
         }
         if (material.alpha_texture)
@@ -146,7 +146,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         } else if (dielectric) {
             colors.push_back({});
             absorption_thickness.push_back({});
-            alpha_eta.push_back({0.f, material.ior});
+            const auto r = material.roughness == 0.f ? 0.f : std::max(material.roughness, .001f);
+            alpha_eta.push_back({material.remap_roughness ? r * r : r, material.ior});
             kinds.push_back(3u);
         } else {
             const float roughness = std::max(material.roughness, .001f);
@@ -373,7 +374,8 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             const auto roughness = maximum(source_roughness, .001f);
             alpha = roughness;
             if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha = roughness * roughness; });
-            if_((materials.kinds->read(index) == 2u) & (source_roughness == 0.f), [&] { alpha = 0.f; });
+            const auto kind = materials.kinds->read(index);
+            if_(((kind == 2u) | (kind == 3u)) & (source_roughness == 0.f), [&] { alpha = 0.f; });
         });
     }
     return {materials.kinds->read(index), color, xyz(absorption), alpha,

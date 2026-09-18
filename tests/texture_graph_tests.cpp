@@ -63,7 +63,10 @@ Json document() {
         {"id":"metal","type":"conductor","eta":[1,1,1],"k":[2,2,2],"roughness_texture":"metal-rough","remap_roughness":false},
         {"id":"mirror","type":"conductor","eta":[1,1,1],"k":[2,2,2],"roughness_texture":"zero"},
         {"id":"matte","type":"matte","color_texture":"tint"},
-        {"id":"checker-roughness","type":"plastic","roughness_texture":"scalar-checker"}
+        {"id":"checker-roughness","type":"plastic","roughness_texture":"scalar-checker"},
+        {"id":"rough-glass","type":"dielectric","roughness_texture":"rough"},
+        {"id":"smooth-glass","type":"dielectric","roughness_texture":"zero"},
+        {"id":"frosted-glass","type":"dielectric","roughness":0.25,"remap_roughness":false}
       ],
       "geometry":[{"id":"quad","type":"quad","p0":[0,0,0],"p1":[1,0,0],"p2":[1,1,0],"p3":[0,1,0]}],
       "instances":[{"id":"object","geometry":"quad","surface":"plastic"}]
@@ -113,6 +116,9 @@ void run(Device &device) {
     near(values[2][3], 0.f, "zero texture retains smooth conductor limit");
     near(values[3][2], .6f, "constant color root");
     near(values[4][3], .04f, "scalar checker feeds spatial roughness");
+    near(values[5][3], .5625f, "dielectric scalar roughness texture is remapped");
+    near(values[6][3], 0.f, "zero roughness texture retains smooth dielectric limit");
+    near(values[7][3], .25f, "dielectric constant alpha is preserved");
 
     auto bad = [&](auto change, const char *message) {
         auto value = original; change(value); write_scene(path, value);

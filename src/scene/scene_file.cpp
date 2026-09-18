@@ -305,7 +305,7 @@ HostScene load_scene(const std::filesystem::path &path) {
         else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness", "alpha_texture"}, where);
         else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness", "alpha_texture"}, where);
         else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness", "alpha_texture"}, where);
-        else if (type == "dielectric") fields(surface, {"id", "type", "ior", "alpha_texture"}, where);
+        else if (type == "dielectric") fields(surface, {"id", "type", "ior", "roughness", "roughness_texture", "remap_roughness", "alpha_texture"}, where);
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
         if (type == "matte") material.kind = MaterialKind::Matte;
@@ -338,8 +338,10 @@ HostScene load_scene(const std::filesystem::path &path) {
             if (material.roughness < 0.f || material.roughness > 1.f) fail(where, "invalid roughness");
         } else if (type == "dielectric") {
             material.ior = scalar(surface, "ior", 1.5f, where);
-            material.roughness = 0.f;
+            material.roughness = scalar(surface, "roughness", 0.f, where);
+            material.remap_roughness = flag(surface, "remap_roughness", true, where);
             if (material.ior <= 0.f) fail(where, "invalid index of refraction");
+            if (material.roughness < 0.f || material.roughness > 1.f) fail(where, "invalid roughness");
         } else {
             material.roughness = scalar(surface, "roughness", type == "coateddiffuse" ? .1f : .5f, where);
             material.ior = scalar(surface, "ior", 1.5f, where);

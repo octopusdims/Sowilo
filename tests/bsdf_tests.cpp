@@ -321,13 +321,13 @@ void conductor_dielectric_values(Device &device) {
     silver.wo = rounded(norm({.3, -.2, 1})); append(silver);
     silver.wo = rounded(norm({.3, -.2, -1})); append(silver); // two-sided conductor
     silver = inputs.front(); silver.ns = rounded(norm({.2, 0, 1})); silver.wo = rounded(norm({.1, .2, 1})); append(silver);
-    Case glass;
+    Case glass; glass.alpha = 0.;
     glass.kind = 3; glass.eta = 1.5; glass.component = 0.; append(glass); // outside reflection
     glass.component = 1.; append(glass); // outside transmission
     glass.wo = rounded(norm({.2, 0, -1})); glass.component = 0.; append(glass); // inside reflection
     glass.component = 1.; append(glass); // inside transmission
     glass.wo = rounded(norm({.95, 0, -.3})); glass.component = 1.; append(glass); // inside TIR
-    glass = {}; glass.kind = 3; glass.eta = 1.5; glass.wo = rounded(norm({.4, .1, 1}));
+    glass = {}; glass.kind = 3; glass.alpha = 0.; glass.eta = 1.5; glass.wo = rounded(norm({.4, .1, 1}));
     glass.ns = rounded(norm({.25, -.1, 1})); glass.component = 1.; append(glass); // tilted ns transmission
     glass.ns = norm({.99,0,std::sqrt(.0199)}); glass.wo = norm({-.9,0,std::sqrt(.19)});
     glass.component = .99; append(glass); // ns and ng disagree about medium side

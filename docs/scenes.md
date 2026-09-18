@@ -2,7 +2,7 @@
 
 Sowilo reads standard JSON with `format: "sowilo.scene"`.
 Scenes use static triangle meshes or generated quads/boxes,
-matte/plastic surfaces, smooth/rough conductor, smooth dielectric and
+matte/plastic surfaces, smooth/rough conductor, smooth/rough dielectric and
 non-scattering layered coated diffuse, UV
 checker and linear RGB image textures, area emitters, one PFM image environment,
 vacuum and a pinhole perspective camera. Unsupported properties and types are
@@ -78,15 +78,18 @@ the bottom-left. Ray-cone footprints and the absolute UV scale select the LOD.
 Area-weighted mip chains include every level through 1x1 and preserve edge
 pixels for odd dimensions. Anisotropic image filtering is not implemented.
 
-Smooth `dielectric` surfaces take a positive `ior` (default 1.5) and sample a
-delta reflection/transmission pair with dielectric Fresnel. The relative IOR
+`dielectric` surfaces take a positive `ior` (default 1.5) and optional
+`roughness` (default zero). Zero roughness samples a delta reflection/transmission
+pair; positive roughness uses isotropic GGX visible normals and Fresnel branch
+selection, including total internal reflection. The relative IOR
 follows the geometric normal: outside `wo` uses `ior`, inside uses `1/ior`.
 Radiance-mode transmission includes the `1/eta^2` correction; Russian roulette
 undoes that temporary scale. `conductor` surfaces take RGB `eta` and `k` and
 optional `roughness` (default zero). Zero roughness samples a delta reflection;
 positive roughness uses isotropic GGX visible-normal sampling and complex
 Fresnel. These RGB optical constants are an authored approximation, not a
-spectral metal. Rough dielectric and color textures on either type are errors.
+spectral metal. Color textures on either type are unsupported. Index-matched
+dielectrics remain exact straight-through events at any roughness.
 
 `coateddiffuse` represents an isotropic dielectric interface above a Lambertian
 substrate separated by an absorbing layer, with `color`/`color_texture`,
@@ -112,7 +115,7 @@ A product uses `{"id":"scaled","type":"scale","value_type":"color",
 float products require two float inputs. References may point forward, but
 cycles, missing inputs and incompatible types are rejected. `color_texture`
 accepts color roots; `roughness_texture` accepts float roots for plastic,
-conductor and coateddiffuse. Roots must stay in [0,1]. Evaluation preserves
+conductor, dielectric and coateddiffuse. Roots must stay in [0,1]. Evaluation preserves
 spatial variation and is limited to 64 reachable nodes per root.
 
 Scalar image nodes select `channel` (`r`, `g`, `b`, `luminance` or `alpha`, default `r`).
