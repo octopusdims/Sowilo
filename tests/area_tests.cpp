@@ -87,20 +87,10 @@ HostScene fixture() {
     scene.instances.push_back({.name = "two nonemitting", .mesh_index = 1u});
     return scene;
 }
-GpuScene shading_only(Device &device, const HostScene &source) {
-    // Interpreter has no native RT. The sampling suite needs only positions.
-    GpuScene scene;
-    std::vector<float3> a, b, c;
-    for (const auto &triangle : flatten(source)) {
-        a.push_back(packed(triangle.a)); b.push_back(packed(triangle.b)); c.push_back(packed(triangle.c));
-    }
-    scene.p0 = require(device.create_buffer<float3>(a));
-    scene.p1 = require(device.create_buffer<float3>(b));
-    scene.p2 = require(device.create_buffer<float3>(c));
-    scene.position_error = device.create_buffer<float3>(a.size());
-    scene.traversal_error = device.create_buffer<float3>(a.size());
-    scene.triangle_count = static_cast<unsigned>(a.size());
-    return scene;
+unsigned reference_index(const HostScene &scene, uint2 reference) {
+    unsigned index = reference[1];
+    for (unsigned i = 0; i < reference[0]; ++i) index += static_cast<unsigned>(scene.meshes[scene.instances[i].mesh_index].triangles.size());
+    return index;
 }
 void host_tables(Device &device) {
     const auto scene = fixture();
@@ -109,25 +99,30 @@ void host_tables(Device &device) {
     const auto &lights = uploaded.area;
     const auto reference = flatten(scene);
     check(lights.count == 3, "only nonblack emitting triangles enter the selection table");
-    check(require(lights.triangles.download()) == std::vector<std::uint32_t>{1, 2, 4}, "light IDs match flattened instance/primitive order");
+    const auto records = require(lights.triangles.download());
+    const std::array instances{1u,2u,4u};
+    for (unsigned i = 0; i < records.size(); ++i)
+        check(records[i][0] == instances[i] && records[i][1] == 0u, "area records retain instance and primitive IDs");
+    check(require(lights.instance_offsets.download()) == std::vector<unsigned>{invalid_light_id,0,1,invalid_light_id,2,invalid_light_id},
+        "black and nonemitting instances have no light records");
     const auto emission = require(lights.emission.download());
     const auto inverse = require(lights.inverse_area.download());
     const auto identities = require(uploaded.references.download());
     const auto mapping = require(uploaded.triangle_lights.download());
-    check(mapping == std::vector<std::uint32_t>{invalid_light_id,0u,1u,invalid_light_id,2u,invalid_light_id,invalid_light_id},
+    check(mapping == std::vector<std::uint32_t>{0u,1u,2u},
         "canonical triangle IDs exclude black emitters and nonemitters");
     for (unsigned id = 0; id < identities.size(); ++id) {
         check(identities[id][0] == static_cast<unsigned>(LightKind::Area), "light kind is explicit");
-        check(mapping[host.area_triangles[identities[id][1]]] == id, "light ID round-trips through local area and triangle indices");
+        check(mapping[identities[id][1]] == id, "light ID round-trips through local area and triangle indices");
     }
-    check(emission.size() == reference.size() && inverse.size() == reference.size(), "per-triangle tables include nonemitters");
-    for (unsigned i = 0; i < reference.size(); ++i) {
-        const auto &triangle = reference[i];
+    check(emission.size() == 3 && inverse.size() == 3, "tables contain only emitting triangles");
+    for (unsigned i = 0; i < records.size(); ++i) {
+        const auto &triangle = reference[reference_index(scene,records[i])];
         near(emission[i][0], triangle.radiance.x, "emission R");
         near(emission[i][1], triangle.radiance.y, "emission G");
         near(emission[i][2], triangle.radiance.z, "emission B");
         near(emission[i][3], triangle.double_sided ? 1 : 0, "two-sided metadata");
-        near(inverse[i], i == 0 || i >= 5 ? 0 : 1. / triangle.area, "instance world-area reciprocal");
+        near(inverse[i], 1. / triangle.area, "instance world-area reciprocal");
     }
     auto black = scene;
     for (auto &light : black.emitters) light.radiance = {};
@@ -152,7 +147,7 @@ void host_tables(Device &device) {
 
 void sampled_values(Device &device, bool native) {
     const auto source = fixture();
-    const auto scene = native ? upload_scene(device, source) : shading_only(device, source);
+    const auto scene = native ? upload_scene(device, source) : upload_geometry(device, source);
     const auto lights = upload_light_set(device, make_light_set(source, {}), {}).area;
     const auto reference = flatten(source);
     const std::array indices{1u, 2u, 4u};
@@ -184,7 +179,7 @@ void sampled_values(Device &device, bool native) {
             cast<float>(selected.measure), wrong_units.value));
         const auto empty = gpu::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
         out.write(i * 6u + 4u, gpu::pack(empty.radiance, empty.pdf.value));
-        out.write(i * 6u + 5u, gpu::pack(gpu::area_emission(GpuAreaLights{}, scene, UInt{0u}, light.normal), Float{0.f}));
+        out.write(i * 6u + 5u, gpu::pack(gpu::area_emission(GpuAreaLights{}, scene, gpu::Hit{Bool{true},Float{1.f},UInt{0u},UInt{0u},Float2{float2{}}}, light.normal), Float{0.f}));
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -223,14 +218,21 @@ void sampled_values(Device &device, bool native) {
         near(first[choice][k] / per_triangle, 1. / 3., "uniform area barycentric mean", .012);
         near(second[choice][k] / per_triangle, 1. / 6., "uniform area barycentric second moment", .012);
     }
+    std::vector<uint2> hit_records;
+    for (unsigned i = 0; i < source.instances.size(); ++i)
+        for (unsigned j = 0; j < source.meshes[source.instances[i].mesh_index].triangles.size(); ++j) hit_records.push_back({i,j});
+    const auto hit_buffer = require(device.create_buffer<uint2>(hit_records));
     auto emission_output = device.create_buffer<float4>(reference.size() * 3);
     Kernel1D emission_kernel = [&](BufferWrite<float4> out) {
         const auto triangle = dispatch_id().x;
-        const auto normal = gpu::triangle_normal(scene, triangle);
-        out.write(triangle * 3u, gpu::pack(gpu::area_emission(lights, scene, triangle, normal), Float{0.f}));
-        out.write(triangle * 3u + 1u, gpu::pack(gpu::area_emission(lights, scene, triangle, -normal), Float{0.f}));
-        const auto tangent = gpu::normalized(scene.p1->read(triangle) - scene.p0->read(triangle));
-        out.write(triangle * 3u + 2u, gpu::pack(gpu::area_emission(lights, scene, triangle, tangent), Float{0.f}));
+        const auto record = hit_buffer->read(triangle);
+        const gpu::Hit hit{Bool{true},Float{1.f},extract<0>(record),extract<1>(record),Float2{float2{}}};
+        const auto geometry = gpu::world_triangle(scene,hit.instance_index,hit.primitive_index);
+        const auto normal = geometry.normal();
+        out.write(triangle * 3u, gpu::pack(gpu::area_emission(lights, scene, hit, normal), Float{0.f}));
+        out.write(triangle * 3u + 1u, gpu::pack(gpu::area_emission(lights, scene, hit, -normal), Float{0.f}));
+        const auto tangent = gpu::normalized(geometry.e1);
+        out.write(triangle * 3u + 2u, gpu::pack(gpu::area_emission(lights, scene, hit, tangent), Float{0.f}));
     };
     const auto emission_pipeline = require(device.compile(emission_kernel));
     CommandEncoder emission_commands;
@@ -273,8 +275,8 @@ void shadow_segments(Device &device) {
         const auto endpoint = make_float3(x, Float{0.f}, Float{2.f});
         const auto shadow = gpu::area_shadow_ray(point, Float3{float3{0, 0, 1}},
             endpoint, Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}},
-            gpu::triangle_position_error(scene, first_triangle, point),
-            gpu::triangle_position_error(scene, first_triangle + 1u, endpoint),
+            gpu::triangle_position_error(scene, first_triangle, gpu::world_triangle(scene,first_triangle,UInt{0u}), point),
+            gpu::triangle_position_error(scene, first_triangle + 1u, gpu::world_triangle(scene,first_triangle+1u,UInt{0u}), endpoint),
             scene.traversal_error->read(first_triangle + 1u));
         const auto hit = scene.accel->occluded(shadow);
         const auto unbounded = scene.accel->occluded(Ray{shadow.origin, shadow.direction, Float{0.f}, Float{10.f}});
@@ -458,7 +460,7 @@ void reordered_light_dispatch(Device &device) {
     for (auto &id : set.triangle_lights) if (id != invalid_light_id) ++id;
     const auto lights = upload_light_set(device,set,environment);
     const auto sampler = prepare_light_sampler(device,set,LightSamplerKind::Uniform);
-    const auto scene = shading_only(device,host);
+    const auto scene = upload_geometry(device,host);
     check(lights.count == 4u && lights.environment_id == 0u, "dispatch fixture puts environment before three area lights");
     auto output = device.create_buffer<float4>(lights.count*3u);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
@@ -491,7 +493,7 @@ void reordered_light_dispatch(Device &device) {
         if (set.lights[id].kind == LightKind::Environment) {
             expected_direction = {0,0,1}; expected_radiance = {7,11,13}; expected_pdf = environment_density;
         } else {
-            const auto &triangle = triangles[set.area_triangles[set.lights[id].index]];
+            const auto &triangle = triangles[reference_index(host,set.area_triangles[set.lights[id].index])];
             const auto position = triangle.a*.5+triangle.b*.25+triangle.c*.25;
             const auto delta = position-D{1,2,10};
             expected_direction = norm(delta); expected_radiance = triangle.radiance;

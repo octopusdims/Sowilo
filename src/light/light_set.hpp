@@ -20,7 +20,8 @@ struct HostLight {
 // Selection distributions consume this collection without assigning new IDs.
 struct HostLightSet {
     std::vector<HostLight> lights;
-    std::vector<std::uint32_t> area_triangles, triangle_lights;
+    std::vector<runes::uint2> area_triangles;
+    std::vector<std::uint32_t> instance_offsets, triangle_lights;
     std::vector<runes::float4> triangle_emission;
     std::vector<float> triangle_inverse_area;
     std::uint32_t environment_id{invalid_light_id};
@@ -30,7 +31,7 @@ struct GpuLightSet {
     std::uint32_t count{}, environment_id{invalid_light_id};
     GpuAreaLights area;
     GpuEnvironment environment;
-    // Light ID -> {LightKind, index within that kind}; global triangle -> ID.
+    // Light ID -> {LightKind, index within that kind}; area record -> light ID.
     runes::Buffer<runes::uint2> references;
     runes::Buffer<std::uint32_t> triangle_lights;
 };

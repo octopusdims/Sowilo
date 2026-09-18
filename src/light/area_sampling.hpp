@@ -13,36 +13,43 @@ struct AreaSample {
     Float3 position_error = runes::float3{};
     Float3 traversal_error = runes::float3{};
 };
-inline Float3 triangle_normal(const GpuScene &scene, U triangle) {
-    return normalized(cross3(scene.p1->read(triangle) - scene.p0->read(triangle),
-                              scene.p2->read(triangle) - scene.p0->read(triangle)));
+inline UInt area_id(const GpuAreaLights &lights, const Hit &hit) {
+    UInt result = ~0u;
+    if (lights.count) {
+        const auto first = lights.instance_offsets->read(hit.instance_index);
+        if_(first != ~0u, [&] { result = first + hit.primitive_index; });
+    }
+    return result;
 }
 inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene, U choice, F u, F v) {
     AreaSample result{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}},
                       area_pdf(Float{0.f}), Bool{false}};
     if (!lights.count) return result;
     if_(choice < lights.count, [&] {
-        const auto triangle = lights.triangles->read(choice);
+        const auto reference = lights.triangles->read(choice);
+        const auto instance = extract<0>(reference);
+        const auto triangle = world_triangle(scene,instance,extract<1>(reference));
         const auto root = sqrt(u);
-        const auto b0 = 1.f - root, b1 = root * (1.f - v), b2 = root * v;
-        const auto emission = lights.emission->read(triangle);
-        result.position = scale(scene.p0->read(triangle), b0) + scale(scene.p1->read(triangle), b1) +
-                          scale(scene.p2->read(triangle), b2);
-        result.normal = triangle_normal(scene, triangle);
-        result.position_error = triangle_position_error(scene, triangle, result.position);
-        result.traversal_error = scene.traversal_error->read(triangle);
+        const auto b1 = root * (1.f - v), b2 = root * v;
+        const auto emission = lights.emission->read(choice);
+        result.position = triangle.point(b1,b2);
+        result.normal = triangle.normal();
+        result.position_error = triangle_position_error(scene, instance, triangle, result.position);
+        result.traversal_error = scene.traversal_error->read(instance);
         result.radiance = xyz(emission);
-        result.pdf = area_pdf(lights.inverse_area->read(triangle));
+        result.pdf = area_pdf(lights.inverse_area->read(choice));
         result.double_sided = extract<3>(emission) != 0.f;
     });
     return result;
 }
-inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, U triangle, V3 toward) {
+inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, const Hit &hit, V3 toward) {
     Float3 radiance = runes::float3{};
     if (!lights.count) return radiance;
-    if_(triangle < static_cast<std::uint32_t>(lights.emission.size()), [&] {
-        const auto value = lights.emission->read(triangle);
-        if_((extract<3>(value) != 0.f) | (dot3(triangle_normal(scene, triangle), toward) > 0.f),
+    const auto id = area_id(lights,hit);
+    if_(id != ~0u, [&] {
+        const auto value = lights.emission->read(id);
+        const auto triangle = world_triangle(scene,hit.instance_index,hit.primitive_index);
+        if_((extract<3>(value) != 0.f) | (dot3(triangle.normal(), toward) > 0.f),
             [&] { radiance = xyz(value); });
     });
     return radiance;

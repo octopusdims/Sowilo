@@ -5,9 +5,10 @@
 namespace sowilo {
 struct GpuAreaLights {
     std::uint32_t count{};
-    // Area indices map to GpuScene's flattened world triangles. Emission and
-    // inverse_area are indexed by global triangle, independently of selection.
-    runes::Buffer<std::uint32_t> triangles;
+    // Only nonblack emitting triangles have records: {instance, primitive}.
+    // An instance's first record is ~0u when it has no selected area lights.
+    runes::Buffer<runes::uint2> triangles;
+    runes::Buffer<std::uint32_t> instance_offsets;
     runes::Buffer<runes::float4> emission; // XYZ radiance, W two-sided flag.
     runes::Buffer<float> inverse_area;
 };

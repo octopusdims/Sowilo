@@ -25,6 +25,16 @@ be triangles, with normals and UVs consistently present or absent across each
 face. Unsupported OBJ material statements, nonzero smoothing groups and other
 geometry types are rejected. Normals are not generated from smoothing groups.
 
+GPU shading and native acceleration structures share each mesh's local vertex
+and index data across instances. Hits resolve an instance and primitive pair,
+then transform positions, edges, normals and ray error bounds in the shader.
+Only unique geometry needs uint32 vertex/triangle addressing; the implied
+triangle count across instances can exceed that range. Area-light tables store
+only nonblack emitting triangles, and diagnostic boundary masks remain shared.
+Mesh statistics and instance transforms are validated without expanding the
+geometry. Extremely small, large or ill-conditioned transforms that exceed
+finite FP32 area, normal or ray-error bounds are rejected.
+
 Code follows rendering-domain boundaries: `scene/scene_file.cpp` parses and
 validates JSON; `geometry/` owns meshes, primitive generation and OBJ loading;
 `light/` owns emitters, environments and PFM loading; `camera/`, `surface/` and

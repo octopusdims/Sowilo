@@ -30,25 +30,20 @@ void mapping_values(Device &device) {
         {{0,0,0},{2,0,0},{0,3,0},{0,0,1},{.4,0,.9},{0,.2,.95},false}, // Normal curvature.
         {{0,0,0},{2,0,0},{0,3,0},{0,0,1},{0,0,1},{0,0,1},true}
     };
-    sowilo::GpuScene scene;
-    std::vector<float3> a,b,c,n0,n1,n2,errors(geometry.size());
-    std::vector<float4> uv01;
-    std::vector<float2> uv2;
-    std::vector<unsigned> offsets;
-    auto vec = [](V v) { return float3{float(v.x),float(v.y),float(v.z)}; };
+    sowilo::HostScene geometry_source;
+    geometry_source.materials.emplace_back();
+    auto vec = [](V v) { return sowilo::Vec3{float(v.x),float(v.y),float(v.z)}; };
     for (const auto &g : geometry) {
-        a.push_back(vec(g.a)); b.push_back(vec(g.b)); c.push_back(vec(g.c));
-        n0.push_back(vec(g.n0)); n1.push_back(vec(g.n1)); n2.push_back(vec(g.n2));
-        uv01.push_back(g.degenerate_uv ? float4{} : float4{0,0,1,0});
-        uv2.push_back(g.degenerate_uv ? float2{} : float2{0,1});
-        offsets.push_back(static_cast<unsigned>(offsets.size()));
+        sowilo::Mesh mesh;
+        mesh.preserve_normal_magnitude = true;
+        mesh.vertices = {{vec(g.a),vec(g.n0),{0,0},true,true},
+            {vec(g.b),vec(g.n1),g.degenerate_uv ? sowilo::Vec2{} : sowilo::Vec2{1,0},true,true},
+            {vec(g.c),vec(g.n2),g.degenerate_uv ? sowilo::Vec2{} : sowilo::Vec2{0,1},true,true}};
+        mesh.triangles = {{0,1,2}};
+        geometry_source.instances.push_back({.mesh_index=static_cast<unsigned>(geometry_source.meshes.size())});
+        geometry_source.meshes.push_back(std::move(mesh));
     }
-    scene.p0 = require(device.create_buffer<float3>(a)); scene.p1 = require(device.create_buffer<float3>(b));
-    scene.p2 = require(device.create_buffer<float3>(c)); scene.n0 = require(device.create_buffer<float3>(n0));
-    scene.n1 = require(device.create_buffer<float3>(n1)); scene.n2 = require(device.create_buffer<float3>(n2));
-    scene.position_error = require(device.create_buffer<float3>(errors)); scene.traversal_error = scene.position_error;
-    scene.uv01 = require(device.create_buffer<float4>(uv01)); scene.uv2 = require(device.create_buffer<float2>(uv2));
-    scene.instance_offsets = require(device.create_buffer<unsigned>(offsets));
+    const auto scene = sowilo::upload_geometry(device,geometry_source);
     const auto material_count = static_cast<unsigned>(host.materials.size());
     const auto count = static_cast<unsigned>(geometry.size()) * material_count;
     auto output = device.create_buffer<float4>(count * 4);

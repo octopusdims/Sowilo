@@ -161,24 +161,19 @@ void device_values(Device &device) {
     transforms[2].values = {-1, 0, 0, -3, 0, 2, 0, 1, 0, 0, .4f, 3, 0, 0, 0, 1};
     transforms[3].values = {0, 0, 2, 0, 0, .5f, 0, 0, -3, 0, 0, 0, 0, 0, 0, 1};
     std::vector<Geometry> references;
-    std::vector<float3> p0, p1, p2, normals;
-    std::vector<float4> uv01;
-    std::vector<float2> uv2;
-    std::vector<std::uint32_t> offsets;
-    for (unsigned i = 0; i < transforms.size(); ++i) {
-        const auto g = geometry(transforms[i]); references.push_back(g);
-        p0.push_back(packed(g.p0)); p1.push_back(packed(g.p0 + g.e1)); p2.push_back(packed(g.p0 + g.e2));
-        normals.push_back(packed(g.normal)); uv01.push_back({.1f, .2f, 1.7f, -.4f}); uv2.push_back({-.2f, 2.3f}); offsets.push_back(i);
+    HostScene geometry_source;
+    geometry_source.materials.emplace_back();
+    Mesh mesh;
+    mesh.vertices = {{.position={.2f,-.1f,.3f}, .uv={.1f,.2f}, .has_uv=true},
+        {.position={1.4f,.2f,.5f}, .uv={1.7f,-.4f}, .has_uv=true},
+        {.position={-.3f,1.5f,-.2f}, .uv={-.2f,2.3f}, .has_uv=true}};
+    mesh.triangles = {{0,1,2}};
+    geometry_source.meshes.push_back(mesh);
+    for (const auto &transform : transforms) {
+        references.push_back(geometry(transform));
+        geometry_source.instances.push_back({.object_to_world=transform});
     }
-    GpuScene scene;
-    scene.p0 = require(device.create_buffer<float3>(p0)); scene.p1 = require(device.create_buffer<float3>(p1)); scene.p2 = require(device.create_buffer<float3>(p2));
-    scene.n0 = require(device.create_buffer<float3>(normals)); scene.n1 = scene.n0; scene.n2 = scene.n0;
-    scene.uv01 = require(device.create_buffer<float4>(uv01)); scene.uv2 = require(device.create_buffer<float2>(uv2));
-    // This fixture supplies exact world triangles directly; upload_scene's
-    // transform/traversal error bounds are exercised by the native AOV tests.
-    scene.position_error = require(device.create_buffer<float3>(std::vector<float3>(p0.size())));
-    scene.traversal_error = scene.position_error;
-    scene.instance_offsets = require(device.create_buffer<std::uint32_t>(offsets));
+    const auto scene = upload_geometry(device, geometry_source);
     struct Case { unsigned instance, material; double b1, b2, cone; D wo; };
     std::vector<Case> cases;
     std::vector<float4> inputs;

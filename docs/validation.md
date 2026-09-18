@@ -97,6 +97,16 @@ this document does not transfer historical pass counts onto rewritten commits.
 
 ## Covered contracts
 
+### Shared geometry and instance lighting
+
+The shared geometry suite uploads 65,537 instances of a 65,536-triangle mesh,
+exceeding uint32 addressing if expanded, on both interpreter and native compute.
+It checks bounded vertex/index storage, shared diagnostic masks, world-space
+hit interpolation and emitter-only light tables. The native AOV and area suites
+independently compare transformed and mirrored instances against FP64 geometry,
+including weighted normals, tangent frames, area PDFs and ray-offset visibility.
+Malformed geometry and transforms must fail before native builds.
+
 ### Alpha coverage and image footprints
 
 The native alpha visibility suite checks material/instance overrides, coverage

@@ -87,17 +87,17 @@ inline Pdf environment_light_pdf(const GpuLightSet &lights, const GpuLightSample
         light_source_pmf(sampler, UInt{lights.environment_id}, reference));
 }
 inline Float3 surface_radiance(const GpuLightSet &lights, const GpuScene &scene, const Hit &hit, V3 toward) {
-    return area_emission(lights.area, scene, triangle_index(scene, hit), toward);
+    return area_emission(lights.area, scene, hit, toward);
 }
 inline Pdf surface_light_pdf(const GpuLightSet &lights, const GpuLightSampler &sampler,
     const GpuScene &scene, const Hit &hit, const Surface &surface, V3 reference, UInt &invalid) {
     Pdf result = solid_angle_pdf(Float{0.f});
     if (!lights.area.count) return result;
-    const auto triangle = triangle_index(scene, hit);
+    const auto triangle = area_id(lights.area, hit);
     const auto delta = surface.position - reference;
     const auto distance_squared = dot3(delta, delta);
     if_(!isfinite(distance_squared), [&] { invalid = 1u; });
-    if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
+    if_((triangle != ~0u) & (distance_squared > 0.f) & isfinite(distance_squared), [&] {
         const auto toward_reference = scale(-delta, 1.f / sqrt(distance_squared));
         const auto conditional = checked_light_area_pdf(area_pdf(lights.area.inverse_area->read(triangle)),
             distance_squared, absolute(dot3(surface.ng, toward_reference)), invalid);
