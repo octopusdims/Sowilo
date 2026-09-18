@@ -99,7 +99,7 @@ void run(Device &device) {
     check(has_feature(table.features, SceneFeature::TextureGraph), "graph feature enabled");
     check(has_feature(table.features, SceneFeature::SurfaceMapping), "mapping feature enabled");
     check(scene.materials[8].normal_texture && scene.materials[9].bump_texture, "mapping roots loaded");
-    check(require(table.image_pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
+    check(require(table.images.pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         gpu::Surface surface;
@@ -182,11 +182,82 @@ void run(Device &device) {
     const auto topology = texture_topology(deep.textures, 0, 0);
     rejects([&] { (void)texture_program(deep.textures, topology, 64); }, "more than 64");
 }
+void packed_images(Device &device) {
+    std::vector<ImageTexture> packed, floating;
+    for (unsigned kind = 0; kind < 3; ++kind) {
+        ImageTexture a, b;
+        a.name = "packed"; b.name = "floating";
+        a.image.width = b.image.width = 7; a.image.height = b.image.height = 5;
+        a.srgb = kind == 0; a.packed_alpha = kind != 2;
+        for (unsigned p = 0; p < 35; ++p) {
+            const unsigned r = (p*37) & 255u, g = (p*71+9) & 255u, blue = (p*19+127) & 255u, alpha = (p*13+31) & 255u;
+            a.rgba8.push_back(r | (g<<8u) | (blue<<16u) | (alpha<<24u));
+            b.image.pixels.push_back(a.pixel(p));
+            if (a.packed_alpha) b.alpha.push_back(a.coverage(p));
+        }
+        packed.push_back(std::move(a)); floating.push_back(std::move(b));
+    }
+    ImageTexture view; view.name = "view"; view.shared_pixels = 0u;
+    view.uv_scale = {-2,3}; view.uv_offset = {.1f,-.3f};
+    packed.push_back(view); floating.push_back(view);
+    packed.push_back(floating[1]); floating.push_back(floating[1]); // Mixed encodings use distinct atlas offsets.
+    // Tiny banks force texels, rows and mip levels to cross resource boundaries.
+    const auto encoded = upload_images(device, packed, 16);
+    const auto reference = upload_images(device, floating);
+    check(encoded.pixels.size() == 42 && encoded.packed.size() == 8, "only the float image uses float storage; packed rows cross banks");
+    const auto info = require(encoded.info.download());
+    check(info[0][2] == info[3][2], "packed texture views share every mip level");
+    const auto levels = require(encoded.levels.download());
+    std::vector<unsigned> bytes;
+    for (const auto &bank : encoded.packed) {
+        const auto chunk = require(bank.download()); bytes.insert(bytes.end(), chunk.begin(), chunk.end());
+    }
+    for (unsigned i = 0; i < 3; ++i) for (unsigned p = 0; p < 35; ++p)
+        check(bytes[levels[info[i][2]][2]+p] == packed[i].rgba8[p], "source PNG texels remain byte-exact");
+    std::vector<float4> queries;
+    for (unsigned image = 0; image < 3; ++image) for (unsigned p = 0; p < 35; ++p)
+        queries.push_back({float(image), (p%7+.5f)/7.f, 1.f-(p/7+.5f)/5.f, 0.f});
+    for (unsigned image = 0; image < 5; ++image)
+        for (float footprint : {.2f,.5f,1.f,4.f})
+            queries.push_back({float(image), -.375f, 1.825f, footprint});
+    const auto input = require(device.create_buffer<float4>(queries));
+    auto output = device.create_buffer<float4>(queries.size()*2);
+    Kernel1D kernel = [&](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto q = in.read(i);
+        const auto uv = make_float2(extract<1>(q), extract<2>(q));
+        const auto index = cast<std::uint32_t>(extract<0>(q));
+        const auto fp = extract<3>(q);
+        out.write(i*2u, gpu::image_sample(encoded, index, uv, fp, fp));
+        out.write(i*2u+1u, gpu::image_sample(reference, index, uv, fp, fp));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input,output), static_cast<unsigned>(queries.size()), 32u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    for (unsigned i = 0; i < queries.size(); ++i) for (unsigned c = 0; c < 4; ++c) {
+        const auto tolerance = queries[i][3] == 0 ? 3e-6f : c == 3 ? .002f : .0045f;
+        check(std::abs(actual[2*i][c]-actual[2*i+1][c]) <= tolerance,
+              "packed filtering differs from linear reference beyond storage quantization");
+    }
+    TemporaryDirectory temp;
+    const auto png_path = temp.path / "rgba.png";
+    const unsigned char rgba[]{10,20,30,40, 128,64,255,190};
+    check(stbi_write_png(png_path.string().c_str(), 2, 1, 4, rgba, 8) != 0, "write packed PNG fixture");
+    const auto decoded = load_texture_image(png_path);
+    check(decoded.image.pixels.empty() && decoded.alpha.empty() && decoded.rgba8.size() == 2 && decoded.has_alpha(),
+          "asset loader keeps PNG channels packed, including alpha");
+    for (unsigned i = 0; i < 2; ++i)
+        check(decoded.rgba8[i] == (unsigned(rgba[i*4]) | unsigned(rgba[i*4+1])<<8u |
+            unsigned(rgba[i*4+2])<<16u | unsigned(rgba[i*4+3])<<24u), "PNG decoder preserves channel bytes");
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         run(device);
+        packed_images(device);
         std::cout << checks << " texture graph checks passed\n";
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

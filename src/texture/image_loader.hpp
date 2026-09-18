@@ -1,6 +1,7 @@
 #pragma once
 
 #include "light/environment.hpp"
+#include "texture/image.hpp"
 #include "core/error.hpp"
 
 #include <filesystem>
@@ -16,5 +17,7 @@ struct DecodedReflectance {
 // Linear RGB reflectance in [0,1], top-to-bottom. PNG is decoded from sRGB;
 // PFM and EXR are linear. Unsupported extensions are errors.
 [[nodiscard]] DecodedReflectance load_reflectance_image(const std::filesystem::path &path, bool decode_srgb = true);
+// Compact storage for texture assets; PNG channels are decoded when sampled.
+[[nodiscard]] ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb = true);
 
 } // namespace sowilo

@@ -273,7 +273,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto path = temp / "png.json";
     write_text(path, document.dump());
     const auto scene = load_scene(path);
-    check(scene.images.size() == 1 && near(scene.images[0].image.pixels[0], {1, 0, 0}),
+    check(scene.images.size() == 1 && near(scene.images[0].pixel(0), {1, 0, 0}),
           "scene image textures accept PNG");
     write_text(temp / "hdr.exr", "not-an-exr");
     rejects([&] { (void)load_reflectance_image(temp / "hdr.exr"); }, "EXR");
@@ -347,9 +347,9 @@ void test_alpha_textures(const std::filesystem::path &source, const std::filesys
     const auto alpha_scene = load_scene(path);
     check(alpha_scene.textures[0].channel == 4 && alpha_scene.materials[1].alpha_texture->index == 0u,
           "float image channel alpha parsed for cutouts");
-    check(alpha_scene.images[0].alpha.size() == 4 && near(alpha_scene.images[0].alpha[3], 1.f),
+    check(alpha_scene.images[0].has_alpha() && alpha_scene.images[0].pixel_count() == 4 && near(alpha_scene.images[0].coverage(3), 1.f),
           "PNG alpha plane decoded linear");
-    check(near(alpha_scene.images[0].alpha[0], 64.f / 255.f), "PNG coverage is not sRGB decoded");
+    check(near(alpha_scene.images[0].coverage(0), 64.f / 255.f), "PNG coverage is not sRGB decoded");
     document["textures"][0]["channel"] = "luminance";
     write_text(path, document.dump());
     check(load_scene(path).textures[0].channel == 3, "channel luminance still parses");

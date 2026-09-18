@@ -304,7 +304,7 @@ void mip_values(Device &device) {
     image.image.pixels.back() = {1, 1, 1};
     host.images.push_back(image);
     const auto materials = upload_materials(device, host);
-    const auto info = require(materials.image_info.download());
+    const auto info = require(materials.images.info.download());
     check(info[4][3] == 7u, "large textures keep every mip level through 1x1");
     check(info[0][2] == info[1][2] && info[0][2] == info[2][2], "mapped views share mip storage");
     const std::vector<float2> queries{{0,.25f}, {0,.5f}, {0,1}, {0,2}, {0,std::sqrt(2.f)/4.f},
@@ -314,7 +314,7 @@ void mip_values(Device &device) {
     Kernel1D kernel = [materials](BufferRead<float2> requests, BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         const auto request = requests.read(i);
-        const auto value = gpu::image_sample(materials, cast<std::uint32_t>(extract<0>(request)),
+        const auto value = gpu::image_sample(materials.images, cast<std::uint32_t>(extract<0>(request)),
             gpu::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
         out.write(i, extract<0>(value));
     };

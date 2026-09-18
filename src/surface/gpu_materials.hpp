@@ -4,7 +4,7 @@
 #include "scene/scene_feature.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/checker_sampling.hpp"
-#include "texture/mipmap.hpp"
+#include "texture/gpu_images.hpp"
 #include "texture/ranges.hpp"
 #include <limits>
 #include <unordered_map>
@@ -17,11 +17,7 @@ struct GpuMaterials {
     runes::Buffer<runes::float2> alpha_eta;
     runes::Buffer<std::uint32_t> kinds, checker_indices;
     runes::Buffer<std::uint32_t> image_indices;
-    // Views: {base width, base height, first level, level count}.
-    // Shared mip levels: {width, height, pixel offset, unused}.
-    runes::Buffer<runes::uint4> image_info, image_levels;
-    runes::Buffer<runes::float4> image_transforms;
-    runes::Buffer<runes::float4> image_pixels;
+    GpuImages images;
     runes::Buffer<runes::uint4> texture_nodes, texture_roots;
     runes::Buffer<runes::uint4> mapping_roots; // Normal and bump {offset, count} pairs.
     runes::Buffer<runes::float3> texture_values;
@@ -188,55 +184,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     const bool has_images = !scene.images.empty();
     result.features |= has_images ? static_cast<std::uint32_t>(SceneFeature::Images) : 0u;
     if (has_images) {
-        std::vector<runes::uint4> info, levels;
-        std::vector<runes::float4> uv_transforms;
-        std::vector<runes::float4> pixels;
-        std::unordered_map<std::uint32_t, runes::uint4> records;
-        for (std::uint32_t i = 0; i < scene.images.size(); ++i) {
-            const auto owner = image_resource(i);
-            if (records.contains(owner)) continue;
-            const auto &name = scene.images[owner].name;
-            const auto &image = scene.images[owner].image;
-            valid(image.width && image.height && image.pixels.size() == std::uint64_t(image.width) * image.height,
-                  name, "invalid image dimensions");
-            const auto &alpha = scene.images[owner].alpha;
-            valid(alpha.empty() || alpha.size() == image.pixels.size(), name, "image alpha dimensions do not match");
-            RgbaPixels source{image.width, image.height, std::vector<float>(image.pixels.size() * 4)};
-            for (std::size_t p = 0; p < image.pixels.size(); ++p) {
-                valid(reflectance(image.pixels[p]), name, "image reflectance must be in [0,1]");
-                valid(alpha.empty() || (std::isfinite(alpha[p]) && alpha[p] >= 0.f && alpha[p] <= 1.f),
-                      name, "image alpha must be in [0,1]");
-                source.pixels[4 * p] = image.pixels[p].x;
-                source.pixels[4 * p + 1] = image.pixels[p].y;
-                source.pixels[4 * p + 2] = image.pixels[p].z;
-                source.pixels[4 * p + 3] = alpha.empty() ? 1.f : alpha[p];
-            }
-            const auto chain = build_mip_chain(std::move(source));
-            valid(levels.size() <= std::numeric_limits<std::uint32_t>::max() - chain.size(), name, "too many mip levels");
-            const runes::uint4 record{image.width, image.height, static_cast<std::uint32_t>(levels.size()),
-                                     static_cast<std::uint32_t>(chain.size())};
-            for (const auto &mip : chain) {
-                valid(mip.pixels.size() / 4 <= std::numeric_limits<std::uint32_t>::max() - pixels.size(),
-                      name, "image atlas too large");
-                levels.push_back({mip.width, mip.height, static_cast<std::uint32_t>(pixels.size()), 0u});
-                for (std::size_t q = 0; q < mip.pixels.size(); q += 4)
-                    pixels.push_back({mip.pixels[q], mip.pixels[q + 1], mip.pixels[q + 2], mip.pixels[q + 3]});
-            }
-            records.emplace(owner, record);
-        }
-        for (std::uint32_t i = 0; i < scene.images.size(); ++i) {
-            const auto &texture = scene.images[i];
-            valid(std::isfinite(texture.uv_scale.x) && std::isfinite(texture.uv_scale.y) &&
-                  std::isfinite(texture.uv_offset.x) && std::isfinite(texture.uv_offset.y), texture.name, "invalid image UV transform");
-            const auto &record = records.at(image_resource(i));
-            info.push_back(record);
-            uv_transforms.push_back({texture.uv_scale.x, texture.uv_scale.y, texture.uv_offset.x, texture.uv_offset.y});
-        }
+        result.images = upload_images(device, scene.images);
         result.image_indices = check_gpu(device.create_buffer<std::uint32_t>(images));
-        result.image_info = check_gpu(device.create_buffer<runes::uint4>(info));
-        result.image_levels = check_gpu(device.create_buffer<runes::uint4>(levels));
-        result.image_transforms = check_gpu(device.create_buffer<runes::float4>(uv_transforms));
-        result.image_pixels = check_gpu(device.create_buffer<runes::float4>(pixels));
     }
     // Per-instance cutout programs compile into the same instruction stream as
     // material color/roughness graphs, so they must be built before the shared
@@ -273,47 +222,6 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
 } // namespace sowilo
 
 namespace sowilo::gpu {
-// Repeat addressing, bilinear reconstruction, trilinear across the mip chain.
-// Image rows are top-down; PBRT UV coordinates put (0,0) at the bottom-left
-// corner. The ray-cone footprints select the LOD: a footprint of one source
-// texel lands on level 0, doubling per level.
-inline Float4 image_level_sample(const GpuMaterials &materials, UInt offset,
-                                 UInt width, UInt height, F u, F v) {
-    const auto x = (u - floor(u)) * cast<float>(width) - .5f;
-    const auto y = (v - floor(v)) * cast<float>(height) - .5f;
-    const auto fx = x - floor(x), fy = y - floor(y);
-    const auto x0 = cast<std::uint32_t>(floor(x) + cast<float>(width)) % width;
-    const auto y0 = cast<std::uint32_t>(floor(y) + cast<float>(height)) % height;
-    const auto x1 = (x0 + 1u) % width, y1 = (y0 + 1u) % height;
-    const auto a = materials.image_pixels->read(offset + y0 * width + x0);
-    const auto b = materials.image_pixels->read(offset + y0 * width + x1);
-    const auto c = materials.image_pixels->read(offset + y1 * width + x0);
-    const auto d = materials.image_pixels->read(offset + y1 * width + x1);
-    return scale(scale(a, 1.f - fx) + scale(b, fx), 1.f - fy) + scale(scale(c, 1.f - fx) + scale(d, fx), fy);
-}
-inline Float4 image_sample(const GpuMaterials &materials, U index, V2 uv, F footprint_u, F footprint_v) {
-    const auto info = materials.image_info->read(index);
-    const auto transform = materials.image_transforms->read(index);
-    const auto width = extract<0>(info), height = extract<1>(info);
-    const auto mip_count = extract<3>(info);
-    const auto u = extract<0>(uv) * extract<0>(transform) + extract<2>(transform);
-    const auto v = 1.f - (extract<1>(uv) * extract<1>(transform) + extract<3>(transform));
-    const auto texel_u = maximum(footprint_u * absolute(extract<0>(transform)) * cast<float>(width), 1.f);
-    const auto texel_v = maximum(footprint_v * absolute(extract<1>(transform)) * cast<float>(height), 1.f);
-    const auto lod = clamp(log2(maximum(texel_u, texel_v)), 0.f, cast<float>(mip_count - 1u));
-    const auto lod0 = floor(lod);
-    const auto level0 = cast<std::uint32_t>(lod0);
-    const auto level1 = cast<std::uint32_t>(minimum(lod0 + 1.f, cast<float>(mip_count - 1u)));
-    const auto first = extract<2>(info);
-    const auto a = materials.image_levels->read(first + level0);
-    const auto b = materials.image_levels->read(first + level1);
-    const auto sample0 = image_level_sample(materials, extract<2>(a), extract<0>(a), extract<1>(a), u, v);
-    const auto sample1 = image_level_sample(materials, extract<2>(b), extract<0>(b), extract<1>(b), u, v);
-    return scale(sample0, 1.f - (lod - lod0)) + scale(sample1, lod - lod0);
-}
-inline Float3 image_color(const GpuMaterials &materials, U index, V2 uv, F footprint_u, F footprint_v) {
-    return xyz(image_sample(materials, index, uv, footprint_u, footprint_v));
-}
 inline Float3 checker_color(const GpuMaterials &materials, U index, V2 uv, F footprint_u, F footprint_v) {
     const auto transform = materials.checker_transforms->read(index);
     const auto scale_u = extract<0>(transform), scale_v = extract<1>(transform);
@@ -334,7 +242,7 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, V2
         });
         if (has_feature(materials.features, SceneFeature::Images))
             if_(op == static_cast<std::uint32_t>(TextureOperation::Image), [&] {
-            const auto sample = image_sample(materials, a, uv, footprint_u, footprint_v);
+            const auto sample = image_sample(materials.images, a, uv, footprint_u, footprint_v);
             value = xyz(sample);
             if_((meta & (1u << texture_meta_scalar_bit)) != 0u, [&] {
                 Float scalar{extract<0>(sample)};
@@ -366,7 +274,7 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
     }
     if (has_feature(materials.features, SceneFeature::Images)) {
         const auto image_index = materials.image_indices->read(index);
-        if_(image_index != ~0u, [&] { color = image_color(materials, image_index, surface.uv,
+        if_(image_index != ~0u, [&] { color = image_color(materials.images, image_index, surface.uv,
             surface.footprint_u, surface.footprint_v); });
     }
     const auto absorption = materials.absorption_thickness->read(index);

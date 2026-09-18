@@ -130,6 +130,8 @@ PBRT spectral equivalence.
 
 Texture graph tests cover spatial products, forward/shared references, scalar
 encoding and channels, independent UV transforms over shared image storage,
+byte-exact PNG base levels, segmented atlas boundaries and filtering error
+against a floating-point reference,
 and rejection of cycles, incompatible types, root ranges and programs above
 64 reachable nodes. Weighted normal tests compare native AOVs against a CPU
 reference under mirrored and nonuniform transforms, including zero-normal

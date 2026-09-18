@@ -77,6 +77,11 @@ Images use repeat addressing and trilinear mip filtering, with UV `(0,0)` at
 the bottom-left. Ray-cone footprints and the absolute UV scale select the LOD.
 Area-weighted mip chains include every level through 1x1 and preserve edge
 pixels for odd dimensions. Anisotropic image filtering is not implemented.
+PNG textures retain RGBA8 storage at their original resolution. Filtering and
+mip construction operate in linear RGB; mip levels are encoded back to 8 bits
+and therefore have bounded storage quantization. Alpha always remains linear.
+Large atlases use separate GPU buffers and bounded staging transfers. PFM, EXR
+and programmatic float textures retain floating-point texels and mip levels.
 
 `dielectric` surfaces take a positive `ior` (default 1.5) and optional
 `roughness` (default zero). Zero roughness samples a delta reflection/transmission

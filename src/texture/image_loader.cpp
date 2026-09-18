@@ -43,9 +43,6 @@ std::vector<unsigned char> read_bytes(const std::filesystem::path &path, const s
     if (input.get(extra)) fail(where, "unexpected data after image");
     return bytes;
 }
-float srgb_to_linear(float value) {
-    return value <= .04045f ? value / 12.92f : std::pow((value + .055f) / 1.055f, 2.4f);
-}
 void require_reflectance(const ImageRgb &image, const std::string &where) {
     if (!image.width || !image.height || image.pixels.size() != std::uint64_t(image.width) * image.height)
         fail(where, "invalid image dimensions");
@@ -61,20 +58,29 @@ void require_coverage(const std::vector<float> &alpha, const ImageRgb &image, co
         if (!std::isfinite(value) || value < 0.f || value > 1.f)
             fail(where, "image alpha must be in [0,1]");
 }
+struct PngPixels {
+    int width{}, height{}, channels{};
+    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data{nullptr, stbi_image_free};
+};
+PngPixels read_png(const std::vector<unsigned char> &bytes, const std::string &where) {
+    PngPixels result;
+    result.data.reset(stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()),
+        &result.width, &result.height, &result.channels, 4));
+    if (!result.data) fail(where, std::string{"invalid PNG ("} + stbi_failure_reason() + ")");
+    if (result.width <= 0 || result.height <= 0) fail(where, "invalid PNG dimensions");
+    return result;
+}
 DecodedReflectance load_png(const std::vector<unsigned char> &bytes, const std::string &where, bool decode_srgb) {
-    int width = 0, height = 0, channels = 0;
-    const std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data{
-        stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 4), stbi_image_free};
-    if (!data) fail(where, std::string{"invalid PNG ("} + stbi_failure_reason() + ")");
-    if (width <= 0 || height <= 0) fail(where, "invalid PNG dimensions");
-    DecodedReflectance result{ImageRgb{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}}, {}};
+    const auto png = read_png(bytes, where);
+    const auto *data = png.data.get();
+    DecodedReflectance result{ImageRgb{static_cast<std::uint32_t>(png.width), static_cast<std::uint32_t>(png.height), {}}, {}};
     result.image.pixels.resize(result.image.width * static_cast<std::size_t>(result.image.height));
-    const bool has_alpha = channels == 2 || channels == 4;
+    const bool has_alpha = png.channels == 2 || png.channels == 4;
     if (has_alpha) result.alpha.resize(result.image.pixels.size());
     for (std::size_t i = 0; i < result.image.pixels.size(); ++i) {
-        auto decode = [&](unsigned char value) { return decode_srgb ? srgb_to_linear(value / 255.f) : value / 255.f; };
-        result.image.pixels[i] = {decode(data.get()[4 * i]), decode(data.get()[4 * i + 1]), decode(data.get()[4 * i + 2])};
-        if (has_alpha) result.alpha[i] = data.get()[4 * i + 3] / 255.f;
+        auto decode = [&](unsigned char value) { return decode_byte(value, decode_srgb); };
+        result.image.pixels[i] = {decode(data[4 * i]), decode(data[4 * i + 1]), decode(data[4 * i + 2])};
+        if (has_alpha) result.alpha[i] = data[4 * i + 3] / 255.f;
     }
     require_coverage(result.alpha, result.image, where);
     return result;
@@ -135,6 +141,27 @@ DecodedReflectance load_reflectance_image(const std::filesystem::path &path, boo
     else if (ext == ".exr") result = load_exr(read_bytes(path, where), where);
     else fail(where, "only PFM, PNG and EXR reflectance images are supported");
     require_reflectance(result.image, where);
+    return result;
+}
+
+ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb) {
+    ImageTexture result;
+    if (extension(path) == ".png") {
+        const auto png = read_png(read_bytes(path, location(path)), location(path));
+        result.image.width = static_cast<std::uint32_t>(png.width);
+        result.image.height = static_cast<std::uint32_t>(png.height);
+        result.rgba8.resize(std::size_t(png.width) * png.height);
+        result.srgb = decode_srgb;
+        result.packed_alpha = png.channels == 2 || png.channels == 4;
+        for (std::size_t i = 0; i < result.rgba8.size(); ++i) {
+            const auto *p = png.data.get() + 4 * i;
+            result.rgba8[i] = std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8u) |
+                (std::uint32_t(p[2]) << 16u) | (std::uint32_t(p[3]) << 24u);
+        }
+    } else {
+        auto decoded = load_reflectance_image(path, decode_srgb);
+        result.image = std::move(decoded.image); result.alpha = std::move(decoded.alpha);
+    }
     return result;
 }
 

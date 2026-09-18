@@ -231,9 +231,9 @@ HostScene load_scene(const std::filesystem::path &path) {
                 (extension == ".png" ? "|" + encoding : "|linear");
             if (image_resources.contains(resource_key)) image.shared_pixels = image_resources.at(resource_key);
             else {
-                auto decoded = load_reflectance_image(filename, encoding == "srgb");
-                image.image = std::move(decoded.image);
-                image.alpha = std::move(decoded.alpha);
+                auto decoded = load_texture_image(filename, encoding == "srgb");
+                decoded.name = std::move(image.name);
+                image = std::move(decoded);
                 image_resources.emplace(resource_key, index(scene.images.size(), where));
             }
             if (texture.contains("channel")) {

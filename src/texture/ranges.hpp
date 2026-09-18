@@ -32,21 +32,26 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
         if (node.operation == TextureOperation::Image) {
             const auto owner = image_pixel_owner(images, node.first);
             if (!image_bounds[owner]) {
-                const auto &image = images[owner].image;
-                if (!image.width || !image.height || image.pixels.size() != std::uint64_t(image.width) * image.height)
+                const auto &texture = images[owner];
+                const auto &image = texture.image;
+                if (!image.width || !image.height || texture.pixel_count() != std::uint64_t(image.width) * image.height)
                     throw std::invalid_argument("invalid image dimensions");
+                if (!texture.rgba8.empty() && (!image.pixels.empty() || !texture.alpha.empty()))
+                    throw std::invalid_argument("image has both packed and floating-point pixels");
                 TextureRange r{{1,1,1}, {}};
-                for (const auto pixel : image.pixels) {
+                for (std::size_t p = 0; p < texture.pixel_count(); ++p) {
+                    const auto pixel = texture.pixel(p);
                     if (!valid(pixel) || pixel.x > 1.f || pixel.y > 1.f || pixel.z > 1.f)
                         throw std::invalid_argument("image reflectance must be in [0,1]");
                     r.lower = minimum(r.lower, pixel); r.upper = maximum(r.upper, pixel);
                 }
                 image_bounds[owner] = r;
-                const auto &alpha = images[owner].alpha;
-                if (!alpha.empty()) {
-                    if (alpha.size() != image.pixels.size()) throw std::invalid_argument("image alpha dimensions do not match");
+                if (texture.has_alpha()) {
+                    if (texture.rgba8.empty() && texture.alpha.size() != texture.pixel_count())
+                        throw std::invalid_argument("image alpha dimensions do not match");
                     float low = 1.f, high = 0.f;
-                    for (const auto value : alpha) {
+                    for (std::size_t p = 0; p < texture.pixel_count(); ++p) {
+                        const auto value = texture.coverage(p);
                         if (!std::isfinite(value) || value < 0.f || value > 1.f)
                             throw std::invalid_argument("image alpha must be in [0,1]");
                         low = std::min(low, value); high = std::max(high, value);
