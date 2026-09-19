@@ -10,7 +10,7 @@
 namespace sowilo {
 
 enum class TextureValue { Float, Color };
-enum class TextureOperation { Constant, Image, Checker, Scale };
+enum class TextureOperation { Constant, Image, Checker, Scale, Sqrt };
 template<TextureValue Value> struct TextureRef {
     std::uint32_t index{};
 };
@@ -22,9 +22,9 @@ struct TextureNode {
     TextureValue value_type{TextureValue::Color};
     TextureOperation operation{TextureOperation::Constant};
     Vec3 value{}; // Scalars are replicated into all three channels.
-    std::uint32_t first{}, second{}; // Resource index, or Scale child indices.
+    std::uint32_t first{}, second{}; // Resource index, or operation inputs.
     std::uint32_t channel{}; // Scalars from color images: 0=R, 1=G, 2=B, 3=linear luminance;
-                             // 4 = the image's alpha (coverage) plane, linear even for sRGB sources.
+                             // 4=linear alpha coverage, 5=RGB arithmetic mean.
 };
 
 // Each material evaluates only its reachable nodes. Large scenes may have any
@@ -63,10 +63,16 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
                 break;
             case TextureOperation::Image:
                 if (node.first >= images) fail(node, "image index is out of range");
-                if (node.channel > 4u) fail(node, "invalid image channel");
+                if (node.channel > 5u) fail(node, "invalid image channel");
                 break;
             case TextureOperation::Checker:
                 if (node.first >= checkers) fail(node, "checker index is out of range");
+                break;
+            case TextureOperation::Sqrt:
+                if (node.first >= nodes.size()) fail(node, "child index is out of range");
+                if (node.value_type != TextureValue::Float || nodes[node.first].value_type != TextureValue::Float)
+                    fail(node, "sqrt requires a float input and output");
+                parents[node.first].push_back(i); inputs[i] = 1;
                 break;
             case TextureOperation::Scale:
                 if (node.first >= nodes.size() || node.second >= nodes.size()) fail(node, "child index is out of range");
@@ -100,7 +106,7 @@ inline std::vector<std::uint32_t> texture_program(const std::vector<TextureNode>
         used[i] = true;
         if (nodes[i].operation == TextureOperation::Scale) {
             pending.push_back(nodes[i].first); pending.push_back(nodes[i].second);
-        }
+        } else if (nodes[i].operation == TextureOperation::Sqrt) pending.push_back(nodes[i].first);
     }
     std::vector<std::uint32_t> result;
     for (auto i : topology) if (used[i]) result.push_back(i);

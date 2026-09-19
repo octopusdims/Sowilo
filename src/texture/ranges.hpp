@@ -69,7 +69,7 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
                 } else {
                     auto scalar = [&](Vec3 b) {
                         const float v = node.channel == 0 ? b.x : node.channel == 1 ? b.y : node.channel == 2 ? b.z :
-                            .2126f*b.x + .7152f*b.y + .0722f*b.z;
+                            node.channel == 5 ? (b.x+b.y+b.z)/3.f : .2126f*b.x + .7152f*b.y + .0722f*b.z;
                         return Vec3{v,v,v};
                     };
                     range = {scalar(range.lower), scalar(range.upper)};
@@ -84,6 +84,9 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
         } else if (node.operation == TextureOperation::Scale) {
             range = {product(bounds[node.first].lower,bounds[node.second].lower),
                      product(bounds[node.first].upper,bounds[node.second].upper)};
+        } else if (node.operation == TextureOperation::Sqrt) {
+            const auto lower = std::sqrt(bounds[node.first].lower.x), upper = std::sqrt(bounds[node.first].upper.x);
+            range = {{lower,lower,lower},{upper,upper,upper}};
         }
         if (!valid(range.lower) || !valid(range.upper))
             throw std::invalid_argument("texture product exceeds finite nonnegative float range");

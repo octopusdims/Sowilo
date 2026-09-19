@@ -56,7 +56,13 @@ Json document() {
         {"id":"scalar-checker","type":"checker","value_type":"float",
          "even":{"type":"constant","value_type":"float","value":0.2},
          "odd":{"type":"constant","value_type":"float","value":0.6},
-         "coordinates":{"type":"uv_mapping"}}
+         "coordinates":{"type":"uv_mapping"}},
+        {"id":"imported-rough","type":"sqrt","value_type":"float","input":"rough"},
+        {"id":"average","type":"image","value_type":"float","channel":"average","filename":"pixels.pfm",
+         "coordinates":{"type":"uv_mapping"}},
+        {"id":"average-srgb","type":"image","value_type":"float","channel":"average","filename":"rgb.png",
+         "encoding":"srgb","coordinates":{"type":"uv_mapping"}},
+        {"id":"smooth-sqrt","type":"sqrt","value_type":"float","input":"zero"}
       ],
       "surfaces":[
         {"id":"plastic","type":"plastic","color_texture":"squared","roughness_texture":"rough"},
@@ -68,7 +74,11 @@ Json document() {
         {"id":"smooth-glass","type":"dielectric","roughness_texture":"zero"},
         {"id":"frosted-glass","type":"dielectric","roughness":0.25,"remap_roughness":false},
         {"id":"normal-mapped","type":"matte","normal_texture":"tint"},
-        {"id":"bump-mapped","type":"matte","bump_texture":"rough"}
+        {"id":"bump-mapped","type":"matte","bump_texture":"rough"},
+        {"id":"imported","type":"coateddiffuse","roughness_texture":"imported-rough","remap_roughness":false},
+        {"id":"averaged","type":"dielectric","roughness_texture":"average","remap_roughness":false},
+        {"id":"averaged-srgb","type":"dielectric","roughness_texture":"average-srgb","remap_roughness":false},
+        {"id":"smooth-imported","type":"coateddiffuse","roughness_texture":"smooth-sqrt","remap_roughness":false}
       ],
       "geometry":[{"id":"quad","type":"quad","p0":[0,0,0],"p1":[1,0,0],"p2":[1,1,0],"p3":[0,1,0]}],
       "instances":[{"id":"object","geometry":"quad","surface":"plastic"}]
@@ -88,12 +98,14 @@ void run(Device &device) {
     const unsigned char gray[] = {128,128,128};
     const auto png_path = temp.path / "data.png";
     check(stbi_write_png(png_path.string().c_str(), 1, 1, 3, gray, 3) != 0, "write scalar PNG fixture");
+    const unsigned char rgba[] = {64,128,192,96};
+    check(stbi_write_png((temp.path/"rgb.png").string().c_str(),1,1,4,rgba,4) != 0,"write RGB average fixture");
     near(load_reflectance_image(png_path, false).image.pixels[0].x, 128.f/255.f, "linear PNG keeps data values");
     near(load_reflectance_image(png_path).image.pixels[0].x, .2158605f, "color PNG decodes sRGB");
     write_scene(path, original);
     auto scene = load_scene(path);
-    check(scene.textures.size() == 11, "all typed graph nodes loaded");
-    check(scene.images.size() == 2 && scene.images[1].shared_pixels == 0u,
+    check(scene.textures.size() == 15, "all typed graph nodes loaded");
+    check(scene.images.size() == 4 && scene.images[1].shared_pixels == 0u && scene.images[2].shared_pixels == 0u,
           "same linear image shares decoded pixels despite different channel and UV transform");
     auto table = upload_materials(device, scene);
     check(has_feature(table.features, SceneFeature::TextureGraph), "graph feature enabled");
@@ -104,6 +116,7 @@ void run(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         gpu::Surface surface;
         surface.uv = float2{.25f, .5f}; surface.footprint_u = 0.f; surface.footprint_v = 0.f;
+        if_(dispatch_id().x == 10u,[&] { surface.uv = float2{.5f,.5f}; });
         const auto m = gpu::material_parameters(table, dispatch_id().x, surface);
         out.write(dispatch_id().x, gpu::pack(m.color, m.alpha));
     };
@@ -123,6 +136,11 @@ void run(Device &device) {
     near(values[5][3], .5625f, "dielectric scalar roughness texture is remapped");
     near(values[6][3], 0.f, "zero roughness texture retains smooth dielectric limit");
     near(values[7][3], .25f, "dielectric constant alpha is preserved");
+    near(values[10][3], std::sqrt(.625f), "sqrt is evaluated after image filtering for imported roughness");
+    near(values[11][3], .5f, "arithmetic RGB average is distinct from luminance and red");
+    auto srgb = [](double byte) { const auto v = byte/255.; return v <= .04045 ? v/12.92 : std::pow((v+.055)/1.055,2.4); };
+    near(values[12][3], float((srgb(64)+srgb(128)+srgb(192))/3), "decode RGB before averaging, excluding alpha");
+    near(values[13][3], 0.f, "sqrt preserves exact smooth roughness");
 
     auto bad = [&](auto change, const char *message) {
         auto value = original; change(value); write_scene(path, value);
@@ -131,6 +149,10 @@ void run(Device &device) {
     bad([](Json &v) { v["textures"][0]["a"] = "squared"; }, "cycle");
     bad([](Json &v) { v["textures"][0]["a"] = "absent"; }, "unknown reference");
     bad([](Json &v) { v["textures"][0]["value_type"] = "float"; }, "float scale requires");
+    bad([](Json &v) { v["textures"][11]["input"] = "imported-rough"; }, "cycle");
+    bad([](Json &v) { v["textures"][11]["input"] = "tint"; }, "sqrt requires a float");
+    bad([](Json &v) { v["textures"][11]["value_type"] = "color"; }, "sqrt requires a float");
+    bad([](Json &v) { v["textures"][11]["input"] = "half"; v["textures"][5]["value"] = 4; }, "texture root must stay in [0,1]");
     bad([](Json &v) { v["surfaces"][0]["roughness_texture"] = "base"; }, "requires a float");
     bad([](Json &v) { v["surfaces"][0]["color_texture"] = "rough"; }, "requires a color");
     bad([](Json &v) { v["surfaces"][8]["normal_texture"] = "rough"; }, "requires a color");

@@ -70,6 +70,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
             const auto &node = scene.textures[i];
             auto a = node.first, b = node.second;
             if (node.operation == TextureOperation::Scale) { a = slots.at(a); b = slots.at(b); }
+            else if (node.operation == TextureOperation::Sqrt) a = slots.at(a);
             slots.emplace(i, static_cast<std::uint32_t>(slots.size()));
             program_nodes.push_back({static_cast<std::uint32_t>(node.operation), a, b,
                 texture_meta(node.channel, node.value_type == TextureValue::Float)});
@@ -294,6 +295,9 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, V2
                     scalar = .2126f * extract<0>(sample) + .7152f * extract<1>(sample) + .0722f * extract<2>(sample);
                 });
                 if_(channel == 4u, [&] { scalar = extract<3>(sample); });
+                if_(channel == 5u, [&] {
+                    scalar = (extract<0>(sample)+extract<1>(sample)+extract<2>(sample))/3.f;
+                });
                 value = make_float3(scalar, scalar, scalar);
             });
         });
@@ -302,6 +306,7 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, V2
             value = checker_color(materials, a, uv, footprint_u, footprint_v);
         });
         if_(op == static_cast<std::uint32_t>(TextureOperation::Scale), [&] { value = values.read(a) * values.read(b); });
+        if_(op == static_cast<std::uint32_t>(TextureOperation::Sqrt), [&] { value = splat(sqrt(extract<0>(values.read(a)))); });
         values.write(slot, value);
     });
     return values.read(count - 1u);

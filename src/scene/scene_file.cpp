@@ -216,6 +216,10 @@ HostScene load_scene(const std::filesystem::path &path) {
             node.operation = TextureOperation::Scale;
             node.first = reference(texture_names, word(texture, "a", where), where + "/a");
             node.second = reference(texture_names, word(texture, "b", where), where + "/b");
+        } else if (type == "sqrt") {
+            fields(texture, {"id", "type", "value_type", "input"}, where);
+            node.operation = TextureOperation::Sqrt;
+            node.first = reference(texture_names, word(texture, "input", where), where + "/input");
         } else if (type == "image") {
             fields(texture, {"id", "type", "value_type", "filename", "coordinates", "channel", "encoding"}, where);
             ImageTexture image; image.name = node.name;
@@ -245,7 +249,8 @@ HostScene load_scene(const std::filesystem::path &path) {
                 else if (channel == "b") node.channel = 2;
                 else if (channel == "luminance") node.channel = 3;
                 else if (channel == "alpha") node.channel = 4;
-                else fail(where, "channel must be r, g, b, luminance or alpha");
+                else if (channel == "average") node.channel = 5;
+                else fail(where, "channel must be r, g, b, luminance, alpha or average");
             }
             const auto &coordinates = required(texture, "coordinates", where);
             fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
