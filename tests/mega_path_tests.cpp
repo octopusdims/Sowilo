@@ -551,15 +551,15 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
-        const std::array tests{
-            std::pair{"batch/group",batch_and_group}, std::pair{"self-intersection",self_intersection_regression},
-            std::pair{"geometric scales",geometric_scale_regression}, std::pair{"depth one",depth_one_reference},
-            std::pair{"thin lens",thin_lens_paths},
-            std::pair{"film response",film_response_paths},
-            std::pair{"specular paths",specular_path_regression}, std::pair{"finite failure",finite_failure},
-            std::pair{"area PDF overflow",area_pdf_overflow_failure}, std::pair{"sampled AOVs",sampled_aovs},
-            std::pair{"mapped normal AOV",mapped_normal_aov}, std::pair{"shadow palette",shadow_palette},
-            std::pair{"light strategies",light_strategy_means}};
+        const std::pair<const char *, void (*)(runes::Device &)> tests[]{
+            {"batch/group",batch_and_group}, {"self-intersection",self_intersection_regression},
+            {"geometric scales",geometric_scale_regression}, {"depth one",depth_one_reference},
+            {"thin lens",thin_lens_paths},
+            {"film response",film_response_paths},
+            {"specular paths",specular_path_regression}, {"finite failure",finite_failure},
+            {"area PDF overflow",area_pdf_overflow_failure}, {"sampled AOVs",sampled_aovs},
+            {"mapped normal AOV",mapped_normal_aov}, {"shadow palette",shadow_palette},
+            {"light strategies",light_strategy_means}};
         for (const auto &[name,test] : tests) {
             const auto start = std::chrono::steady_clock::now();
             std::cout << name << " started" << std::endl;

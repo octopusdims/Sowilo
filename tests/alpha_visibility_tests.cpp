@@ -146,6 +146,9 @@ void shadow_cutouts(runes::Device &device) {
 }
 void visibility_edges(runes::Device &device) {
     auto host = base_scene();
+    // Keep intersection rounding below the narrow backing gap. Large triangles
+    // add native traversal error unrelated to the one-ULP retry under test.
+    host.meshes[0] = quad_with_uvs({-1,-1,0}, {1,-1,0}, {1,1,0}, {-1,1,0});
     host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
     auto verify = [&](float end, std::uint32_t expected, float origin_z = 2.f) {
         const auto scene = upload_scene(device, host);
@@ -170,7 +173,9 @@ void visibility_edges(runes::Device &device) {
         check_gpu(commands.dispatch(pipeline(output), 32u));
         check_gpu(check_gpu(device.submit(std::move(commands))).wait());
         for (const auto value : check_gpu(output.download())) {
-            check(value[0] == expected, "cutout traversal must preserve the first opaque hit");
+            check(value[0] == expected, "cutout traversal must preserve the first opaque hit: instances=" +
+                std::to_string(host.instances.size()) + " expected=" + std::to_string(expected) +
+                " actual=" + std::to_string(value[0]));
             check(value[1] == (expected == ~0u ? 1u : 0u), "primary and shadow cutout endpoints agree");
         }
     };
