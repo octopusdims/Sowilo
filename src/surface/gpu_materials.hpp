@@ -97,6 +97,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         const bool metal = conductor || coated_conductor;
         const bool coated = material.kind == MaterialKind::CoatedDiffuse || coated_conductor;
         const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission;
+        valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
+              where, "roughness must be finite and in [0,1]");
         valid(coated_conductor || !material.conductor_reflectance,where,"reflectance parameter requires coated conductor");
         if (coated) {
             valid(reflectance(material.layer_albedo),where,"layer albedo must be finite and in [0,1]");
@@ -121,20 +123,14 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
                   where, "conductor eta must be finite and positive");
             valid(finite(material.k) && material.k.x >= 0.f && material.k.y >= 0.f && material.k.z >= 0.f,
                   where, "conductor k must be finite and nonnegative");
-            valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
-                  where, "roughness must be finite and in [0,1]");
             valid(material.conductor_reflectance || (!material.checker_index && !material.image_index), where, "conductor color textures are unsupported");
         } else if (dielectric) {
             valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
-            valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
-                  where, "roughness must be finite and in [0,1]");
             valid(!material.checker_index && !material.image_index, where, "dielectric color textures are unsupported");
         } else {
             valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
             valid(finite(material.absorption) && material.absorption.x >= 0.f && material.absorption.y >= 0.f &&
                   material.absorption.z >= 0.f, where, "absorption must be finite and nonnegative");
-            valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
-                  where, "roughness must be finite and in [0,1]");
             valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
             valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where, "thickness must be finite and nonnegative");
         }
@@ -178,22 +174,18 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         if (metal) {
             colors.push_back(to_runes(material.conductor_reflectance ? material.color : material.eta));
             absorption_thickness.push_back({material.k.x, material.k.y, material.k.z,coated ? material.thickness : 0.f});
-            const auto r = material.roughness == 0.f ? 0.f : std::max(material.roughness, .001f);
-            alpha_eta.push_back({material.remap_roughness ? r * r : r,coated ? material.ior : 1.f});
-            kinds.push_back(coated_conductor ? 6u : 2u);
         } else if (dielectric) {
             colors.push_back({});
             absorption_thickness.push_back({});
-            const auto r = material.roughness == 0.f ? 0.f : std::max(material.roughness, .001f);
-            alpha_eta.push_back({material.remap_roughness ? r * r : r, material.ior});
-            kinds.push_back(3u);
         } else {
-            const float roughness = coated && material.roughness == 0.f ? 0.f : std::max(material.roughness,.001f);
             colors.push_back(to_runes(material.color));
             absorption_thickness.push_back({material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
-            alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
-            kinds.push_back(diffuse_transmission ? 5u : coated ? 4u : plastic ? 1u : 0u);
         }
+        const bool smooth = (metal || dielectric || coated) && material.roughness == 0.f;
+        const auto roughness = smooth ? 0.f : std::max(material.roughness, .001f);
+        alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness,
+                             conductor ? 1.f : material.ior});
+        kinds.push_back(static_cast<std::uint32_t>(material.kind));
         checkers.push_back(material.checker_index.value_or(~0u));
         images.push_back(material.image_index.value_or(~0u));
     }
