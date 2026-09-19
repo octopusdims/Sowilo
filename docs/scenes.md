@@ -205,8 +205,11 @@ and shadow rays accept each candidate with that probability and continue past
 rejected hits without consuming a scattering event. Primary/bounce and shadow
 queries have separate random seeds; retries consume only their local streams.
 Scenes without cutouts keep the existing eight scattering draws per bounce.
-Nonopaque alpha on area emitters is rejected until emitter sampling supports
-the same coverage, rather than producing inconsistent direct-light brightness.
+Area-light samples multiply radiance by filtered endpoint coverage. Accepted
+path hits retain the original emission, since stochastic visibility has already
+applied coverage. Both strategies use the same outgoing ray-cone footprint;
+coverage does not alter the geometric light PDF. Light selection uses the full
+emitting area, so heavily masked lights may waste samples but remain unbiased.
 
 Specular events do not add diffuse ray-cone spread. Index-matched transmission
 preserves the footprint; refraction propagates a conservative circular bound

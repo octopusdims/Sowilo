@@ -438,9 +438,6 @@ HostScene load_scene(const std::filesystem::path &path) {
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
         if (instance.contains("area_emitter")) value.emitter_index = reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");
         if (instance.contains("alpha_texture")) value.alpha_texture = float_texture(instance, "alpha_texture", where);
-        const auto alpha = value.alpha_texture ? value.alpha_texture : scene.materials[value.material_index].alpha_texture;
-        if (value.emitter_index && alpha && texture_bounds[alpha->index].lower.x < 1.f)
-            fail(where, "cutout area emitters are unsupported");
         const float unit = scene.source_meters_per_unit;
         value.object_to_world = scale_matrix({unit, unit, unit}) * transform(instance, where);
         try { value.world_to_object = inverse_affine(value.object_to_world); }

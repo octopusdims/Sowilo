@@ -4,6 +4,7 @@
 #include "scene/gpu_scene.hpp"
 #include "surface/gpu_materials.hpp"
 #include "geometry/mesh.hpp"
+#include "light/light_sampling.hpp"
 #include "test_device.hpp"
 #include "core/runes.hpp"
 
@@ -218,6 +219,57 @@ void shadow_footprints(runes::Device &device) {
     for (const auto value : actual)
         check(std::abs(value - .109375f) <= 5e-6f, "coverage footprint must be invariant to ray parameterization");
 }
+void cutout_emitters(runes::Device &device) {
+    auto host = base_scene(); host.environment.reset();
+    host.emitters.push_back({"cutout light",{2,.8f,1},true});
+    host.instances[0].emitter_index = 0;
+    host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host,.25f,"emitter coverage")};
+    near(render_mean(device,host,0,1024),{.5f,.2f,.25f},.008f,
+         "accepted emitter hits apply coverage once, not twice");
+    host.instances[0].alpha_texture = FloatTextureRef{constant_alpha(host,0.f,"invisible light")};
+    near(render_mean(device,host,0,64),{},0.f,"instance alpha overrides emitter material coverage");
+
+    host = base_scene(); host.environment.reset();
+    host.camera.fov_degrees = 1.f;
+    host.materials[0].color = {.7f,.5f,.3f};
+    host.meshes.push_back(quad_with_uvs({-1,-1,4},{1,-1,4},{1,1,4},{-1,1,4}));
+    host.materials.push_back(Material{.name="black light",.color={}});
+    host.emitters.push_back({"light",{1,1,1},true});
+    host.instances.push_back(Instance{.name="light",.mesh_index=1,.material_index=1,.emitter_index=0});
+    const auto reference = render_mean(device,host,1,2048);
+    host.emitters[0].radiance = {4,4,4};
+    ImageTexture image; image.name = "central opening";
+    image.image = {4,4,std::vector<Vec3>(16)};
+    image.alpha = {0,0,0,0, 0,1,1,0, 0,1,1,0, 0,0,0,0};
+    host.images.push_back(image);
+    host.textures.push_back(TextureNode{.name="light mask",.value_type=TextureValue::Float,
+        .operation=TextureOperation::Image,.first=0,.channel=4});
+    host.instances[1].alpha_texture = FloatTextureRef{0};
+    near(render_mean(device,host,1,2048),reference,.0015f,
+         "NEE and BSDF emitter hits share filtered coverage and complementary MIS weights");
+
+    const auto scene = upload_scene(device,host);
+    const auto resources = prepare_render_resources(device,host,RenderSettings{});
+    auto output = device.create_buffer<float3>(2);
+    Kernel1D kernel = [=](BufferWrite<float3> out) {
+        const auto id = dispatch_id().x;
+        const auto sample = sample_area(resources.lights.area,scene,id,Float{.36f},Float{.7f});
+        const Float3 origin = float3{0,0,2};
+        const auto delta = sample.position-origin;
+        const auto distance = sqrt(dot3(delta,delta));
+        const Ray ray{origin,scale(delta,1.f/distance),Float{0.f},Float{10.f}};
+        const auto hit = scene.accel->trace_closest(ray);
+        auto endpoint = sample.hit; endpoint.t = distance;
+        const auto a = cutout_coverage(scene,resources.materials,endpoint,Float{0.f},Float{.1f},ray);
+        const auto b = cutout_coverage(scene,resources.materials,hit,Float{0.f},Float{.1f},ray);
+        out.write(id,make_float3(a,b,cast<float>(hit.hit)));
+    };
+    const auto pipeline = check_gpu(device.compile(kernel));
+    CommandEncoder commands; check_gpu(commands.dispatch(pipeline(output),2u));
+    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+    for (const auto v : check_gpu(output.download()))
+        check(v[2] == 1 && std::abs(v[0]-v[1]) < 2e-5f,"sampled emitter barycentrics match traced coverage");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -232,6 +284,7 @@ int main(int argc, char **argv) {
         shadow_cutouts(device);
         visibility_edges(device);
         shadow_footprints(device);
+        cutout_emitters(device);
         std::cout << "alpha visibility tests passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

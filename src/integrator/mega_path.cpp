@@ -24,6 +24,13 @@ using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 constexpr float ray_max = 0x1.fffffep127f;
 
+Float scattering_broadening(std::uint32_t features, const BsdfParameters &material) {
+    Float result = 1.f;
+    if (has_feature(features,SceneFeature::Plastic)) if_(material.kind == 1u,[&] { result = 2.f*sqrt(material.alpha); });
+    if (has_feature(features,SceneFeature::Conductor)) if_(material.kind == 2u,[&] { result = 2.f*sqrt(material.alpha); });
+    return result;
+}
+
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
     V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
     F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug) {
@@ -180,8 +187,18 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         random[dimension(Dimension::light_v)], invalid);
                     if_(light.valid, [&] {
                         const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi);
-                        direct_contribution(scene, materials, surface, throughput, bsdf, light.wi, light.radiance,
-                            light.pdf, light.shadow, cone_width, cone_spread, random.shadow_cutout_raw,
+                        Float shadow_spread = cone_spread;
+                        // Match continuous BSDF footprints only when coverage
+                        // is evaluated; opaque visibility needs no cone work.
+                        if (has_feature(materials.features,SceneFeature::Cutouts))
+                            shadow_spread = minimum(cone_spread+scattering_broadening(materials.features,material),2.f);
+                        Float3 emitted = light.radiance;
+                        if (lights.area.count && has_feature(materials.features,SceneFeature::Cutouts)) if_(light.endpoint.hit,[&] {
+                            const Ray connection{surface.position,light.wi,Float{0.f},Float{ray_max}};
+                            emitted = scale(emitted,cutout_coverage(scene,materials,light.endpoint,cone_width,shadow_spread,connection));
+                        });
+                        direct_contribution(scene, materials, surface, throughput, bsdf, light.wi, emitted,
+                            light.pdf, light.shadow, cone_width, shadow_spread, random.shadow_cutout_raw,
                             radiance, invalid, debug);
                     });
                 }
@@ -212,12 +229,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 have_previous = true;
                 direction = scale(scattered.wi, 1.f / sqrt(length_squared));
                 origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
-                // Broad diffuse footprints and roughness-dependent glossy growth
-                // conservatively increase the projected checker filter diameter.
-                Float broadening = 1.f;
-                if (has_feature(materials.features, SceneFeature::Plastic)) if_(material.kind == 1u, [&] { broadening = 2.f * sqrt(material.alpha); });
-                if (has_feature(materials.features, SceneFeature::Conductor)) if_(material.kind == 2u, [&] { broadening = 2.f * sqrt(material.alpha); });
-                scatter_ray_cone(cone_width, cone_spread, surface, scattered, broadening);
+                scatter_ray_cone(cone_width,cone_spread,surface,scattered,scattering_broadening(materials.features,material));
                 if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
             });
             if_(!finite3(radiance), [&] { invalid = 1u; });

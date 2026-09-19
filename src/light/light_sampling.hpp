@@ -34,6 +34,8 @@ struct DirectLightSample {
     Float3 radiance = runes::float3{};
     Pdf pdf = solid_angle_pdf(Float{0.f});
     Ray shadow{Float3{runes::float3{}}, Float3{runes::float3{}}, Float{0.f}, Float{0.f}};
+    // Area endpoint for texture coverage; t is the unoffset world distance.
+    Hit endpoint{Bool{false},Float{0.f},UInt{0u},UInt{0u},Float2{runes::float2{}}};
 };
 
 inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightSampler &sampler,
@@ -54,6 +56,8 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
                 result.valid = true;
                 result.wi = wi;
                 result.radiance = light.radiance;
+                result.endpoint = light.hit;
+                result.endpoint.t = sqrt(distance_squared);
                 result.pdf = selected_light_pdf(checked_light_area_pdf(light.pdf, distance_squared,
                     absolute(cosine), invalid), selected.pmf);
                 result.shadow = area_shadow_ray(reference.position, reference.ng, light.position, light.normal, wi,

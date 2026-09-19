@@ -231,11 +231,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         const auto &fallback = scene.materials[instance.material_index].alpha_texture;
         const auto chosen = instance.alpha_texture ? instance.alpha_texture : fallback;
         std::pair<std::uint32_t, std::uint32_t> program{};
-        if (chosen) {
-            program = compile_texture(chosen->index, TextureValue::Float, where);
-            valid(!instance.emitter_index || bounds[chosen->index].lower.x == 1.f,
-                  where, "cutout area emitters are unsupported");
-        }
+        if (chosen) program = compile_texture(chosen->index, TextureValue::Float, where);
         alpha_roots.push_back({program.first, program.second});
         result.features |= program.second != 0u ? static_cast<std::uint32_t>(SceneFeature::Cutouts) : 0u;
     }

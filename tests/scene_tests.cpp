@@ -370,7 +370,7 @@ void test_alpha_textures(const std::filesystem::path &source, const std::filesys
     check(load_scene(path).instances[0].alpha_texture.has_value(), "instance alpha override parsed");
     document["surfaces"][0]["alpha_texture"] = "cutout";
     write_text(path, document.dump());
-    rejects([&] { (void)load_scene(path); }, "cutout area emitters");
+    check(load_scene(path).materials[0].alpha_texture.has_value(), "cutout area emitter parsed");
     document["surfaces"][0].erase("alpha_texture");
     document["textures"][0]["value_type"] = "color";
     document["textures"][0]["value"] = {.5, .5, .5};

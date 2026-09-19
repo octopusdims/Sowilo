@@ -143,7 +143,9 @@ nearby opaque surfaces and ray segment endpoints. Coverage footprints must agree
 for normalized rays and unnormalized shadow segments. Material tests on the
 interpreter and native backends cover odd mip dimensions, full chains through
 1x1, trilinear blending and positive, negative and zero UV scales. Scene tests
-check alpha references and types, PNG/EXR decoding and rejection of cutout area emitters.
+check alpha references and types and PNG/EXR decoding. Cutout emitters are checked
+for single coverage on accepted hits, material/instance overrides, matching
+sampled/traced UV footprints, and filtered NEE/BSDF MIS energy.
 
 ### LTE Orb material support and specular regressions
 

@@ -12,6 +12,7 @@ struct AreaSample {
     Bool double_sided;
     Float3 position_error = runes::float3{};
     Float3 traversal_error = runes::float3{};
+    Hit hit{Bool{false},Float{0.f},UInt{0u},UInt{0u},Float2{runes::float2{}}};
 };
 inline UInt area_id(const GpuAreaLights &lights, const Hit &hit) {
     UInt result = ~0u;
@@ -39,6 +40,7 @@ inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene
         result.radiance = xyz(emission);
         result.pdf = area_pdf(lights.inverse_area->read(choice));
         result.double_sided = extract<3>(emission) != 0.f;
+        result.hit = Hit{Bool{true},Float{0.f},instance,extract<1>(reference),make_float2(b1,b2)};
     });
     return result;
 }

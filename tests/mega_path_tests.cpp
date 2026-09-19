@@ -12,6 +12,7 @@
 #include <thread>
 
 #include <cmath>
+#include <chrono>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -61,7 +62,15 @@ HostScene environment_plane() {
 MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host,
     const GpuScene &scene, unsigned width, unsigned height, const RenderSettings &settings) {
     const auto resources = prepare_render_resources(device, host, settings);
-    return MegaPathIntegrator{device, scene, resources, width, height, settings};
+    const PreparationObserver observer = [&](std::string_view phase, std::optional<double> ms, bool) {
+        if (settings.aovs) {
+            std::cout << "AOV " << settings.aovs << ' ' << phase;
+            if (ms) std::cout << ' ' << *ms << " ms";
+            else std::cout << " started";
+            std::cout << std::endl;
+        }
+    };
+    return MegaPathIntegrator{device, scene, resources, width, height, settings, observer};
 }
 MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host,
     const GpuScene &scene, unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
@@ -494,10 +503,20 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
-        batch_and_group(device); self_intersection_regression(device); geometric_scale_regression(device);
-        depth_one_reference(device); specular_path_regression(device); finite_failure(device); area_pdf_overflow_failure(device);
-        sampled_aovs(device); mapped_normal_aov(device); shadow_palette(device);
-        light_strategy_means(device);
+        const std::array tests{
+            std::pair{"batch/group",batch_and_group}, std::pair{"self-intersection",self_intersection_regression},
+            std::pair{"geometric scales",geometric_scale_regression}, std::pair{"depth one",depth_one_reference},
+            std::pair{"specular paths",specular_path_regression}, std::pair{"finite failure",finite_failure},
+            std::pair{"area PDF overflow",area_pdf_overflow_failure}, std::pair{"sampled AOVs",sampled_aovs},
+            std::pair{"mapped normal AOV",mapped_normal_aov}, std::pair{"shadow palette",shadow_palette},
+            std::pair{"light strategies",light_strategy_means}};
+        for (const auto &[name,test] : tests) {
+            const auto start = std::chrono::steady_clock::now();
+            std::cout << name << " started" << std::endl;
+            test(device);
+            std::cout << name << " passed in " <<
+                std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count() << " s" << std::endl;
+        }
         std::cout << "mega path renderer tests passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
