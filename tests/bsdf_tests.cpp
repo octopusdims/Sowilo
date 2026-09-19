@@ -82,7 +82,7 @@ void bsdf_values(Device &device) {
     auto inputs = cases(true);
     inputs.push_back(cases(false).front()); // Runtime dispatcher also selects matte.
     Case unsupported;
-    unsupported.kind = 5;
+    unsupported.kind = 99;
     inputs.push_back(unsupported); // Unrecognized material tags produce no event.
     Case tiny;
     tiny.kind = 1; tiny.eta = 1.; tiny.color = rounded({1e-30, 1e-30, 1e-30});

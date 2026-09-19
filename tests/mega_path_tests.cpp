@@ -178,6 +178,16 @@ void specular_path_regression(runes::Device &device) {
          "glass entry/exit eta and roulette preserve constant environment");
 
     host = environment_plane();
+    host.materials[0] = Material{.name="leaf",.kind=MaterialKind::DiffuseTransmission,.color={.1f,.2f,.3f}};
+    host.environment->image.pixels[0] = {1,1,1};
+    host.materials[0].transmittance = {.6f,.4f,.2f};
+    near(render_mean(host, 2, 1024), {.7f,.6f,.5f}, .02f,
+         "diffuse reflection and transmission share the environment MIS estimator");
+    host.camera.position.z = -host.camera.position.z;
+    near(render_mean(host, 2, 1024), {.7f,.6f,.5f}, .02f,
+         "diffuse transmission remains two-sided with the source geometric normal");
+
+    host = environment_plane();
     host.camera = {{-.75f,-.75f,2},{-.75f,-.75f,0},{0,1,0},1.f};
     host.environment->image.pixels[0] = {1,1,1};
     host.meshes[0] = make_quad_mesh({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0});

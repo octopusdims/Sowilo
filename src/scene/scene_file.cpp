@@ -303,6 +303,7 @@ HostScene load_scene(const std::filesystem::path &path) {
         const auto where = root + "/surfaces";
         const auto type = word(surface, "type", where);
         if (type == "matte") fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        else if (type == "diffusetransmission") fields(surface, {"id", "type", "color", "color_texture", "transmittance", "transmittance_texture", "scale", "alpha_texture", "normal_texture", "bump_texture"}, where);
         else if (type == "coateddiffuse") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "thickness", "alpha_texture", "normal_texture", "bump_texture"}, where);
         else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness", "alpha_texture", "normal_texture", "bump_texture"}, where);
         else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness", "alpha_texture", "normal_texture", "bump_texture"}, where);
@@ -310,11 +311,23 @@ HostScene load_scene(const std::filesystem::path &path) {
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
         if (type == "matte") material.kind = MaterialKind::Matte;
+        else if (type == "diffusetransmission") { material.kind = MaterialKind::DiffuseTransmission; material.color = {.25f,.25f,.25f}; }
         else if (type == "plastic") material.kind = MaterialKind::Plastic;
         else if (type == "coateddiffuse") material.kind = MaterialKind::CoatedDiffuse;
         else if (type == "conductor") material.kind = MaterialKind::Conductor;
         else material.kind = MaterialKind::Dielectric;
         if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
+        if (type == "diffusetransmission") {
+            if (surface.contains("transmittance")) material.transmittance = color(surface.at("transmittance"),where+"/transmittance",true);
+            material.diffuse_scale = scalar(surface,"scale",1.f,where);
+            if (material.diffuse_scale < 0.f) fail(where,"diffuse scale must be nonnegative");
+            if (surface.contains("transmittance_texture")) {
+                const auto node = reference(texture_names,word(surface,"transmittance_texture",where),where);
+                if (scene.textures[node].value_type != TextureValue::Color) fail(where,"transmittance_texture requires a color texture");
+                validate_root(node,where);
+                material.transmittance_texture = ColorTextureRef{node};
+            }
+        }
         if (surface.contains("color_texture")) {
             const auto name = word(surface, "color_texture", where);
             const auto node_index = reference(texture_names, name, where + "/color_texture");

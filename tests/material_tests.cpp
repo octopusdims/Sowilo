@@ -325,12 +325,48 @@ void mip_values(Device &device) {
     host.images[0].alpha.assign(16, std::numeric_limits<float>::quiet_NaN());
     rejects([&] { (void)upload_materials(device, host); }, "image alpha");
 }
+void transmission_values(Device &device) {
+    HostScene host;
+    Material leaf{.name="leaf",.kind=MaterialKind::DiffuseTransmission,.color={.2f,.3f,.4f}};
+    leaf.transmittance = {.1f,.2f,.3f}; leaf.diffuse_scale = .5f;
+    host.materials.push_back(leaf);
+    leaf.transmittance_texture = ColorTextureRef{2u}; leaf.diffuse_scale = 3.f;
+    host.materials.push_back(leaf);
+    host.textures = {{.name="color",.value={.3f,.6f,.9f}}, {.name="scale",.value={.5f,.5f,.5f}},
+        {.name="product",.operation=TextureOperation::Scale,.first=0,.second=1}};
+    const auto materials = upload_materials(device,host);
+    check(has_feature(materials.features,SceneFeature::DiffuseTransmission),"diffuse transmission feature specialization");
+    auto output = device.create_buffer<float4>(4);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const gpu::Surface surface{Float3{float3{}},Float3{float3{0,0,1}},Float3{float3{0,0,1}},
+            Float3{float3{0,0,1}},Float2{float2{}},Float{0.f},Float{0.f}};
+        const auto m = gpu::material_parameters(materials,i,surface);
+        out.write(i*2u,gpu::pack(m.color,cast<float>(m.kind)));
+        out.write(i*2u+1u,gpu::pack(m.transmittance,Float{0.f}));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands; require(commands.dispatch(pipeline(output),2u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    const std::array<float4,4> expected{{{.1f,.15f,.2f,5},{.05f,.1f,.15f,0},{.6f,.9f,1,5},{.45f,.9f,1,0}}};
+    for (unsigned i = 0; i < 4; ++i) for (unsigned c = 0; c < 4; ++c)
+        near(values[i][c],expected[i][c],"constant and textured transmittance scale and clamp independently");
+    host.materials[0].diffuse_scale = -1;
+    rejects([&] { (void)upload_materials(device,host); },"diffuse scale");
+    host.materials[0].diffuse_scale = 1; host.materials[0].transmittance.x = 1.01f;
+    rejects([&] { (void)upload_materials(device,host); },"transmittance");
+    host.materials[0].transmittance.x = 0;
+    host.textures[0].value_type = TextureValue::Float; host.textures[0].value = {.3f,.3f,.3f};
+    host.materials[1].transmittance_texture = ColorTextureRef{0u};
+    rejects([&] { (void)upload_materials(device,host); },"type");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        host_validation(device); device_values(device); image_values(device); mip_values(device);
+        host_validation(device); device_values(device); image_values(device); mip_values(device); transmission_values(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

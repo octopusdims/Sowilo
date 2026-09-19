@@ -11,7 +11,7 @@ namespace sowilo {
 enum class SceneFeature : std::uint32_t {
     Plastic = 1u << 0, Conductor = 1u << 1, Dielectric = 1u << 2, CoatedDiffuse = 1u << 3,
     Checkers = 1u << 4, Images = 1u << 5, TextureGraph = 1u << 6, Cutouts = 1u << 7,
-    SurfaceMapping = 1u << 8,
+    SurfaceMapping = 1u << 8, DiffuseTransmission = 1u << 9,
 };
 [[nodiscard]] inline constexpr std::uint32_t mask_of(std::initializer_list<SceneFeature> features) noexcept {
     std::uint32_t mask = 0;

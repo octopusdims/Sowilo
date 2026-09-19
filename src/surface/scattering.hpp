@@ -28,7 +28,7 @@ struct Surface {
 };
 
 struct BsdfParameters {
-    UInt kind; // 0 = matte; 1 = plastic; 2 = conductor; 3 = dielectric; 4 = coated diffuse.
+    UInt kind; // MaterialKind tag.
     Float3 color;
     Float3 absorption;
     // Final mapped microfacet alpha, from host constants or evaluated textures.
@@ -36,6 +36,7 @@ struct BsdfParameters {
     Float alpha;
     Float eta;
     Float thickness;
+    Float3 transmittance = runes::float3{};
 };
 
 struct Evaluation {

@@ -2,7 +2,7 @@
 
 Sowilo reads standard JSON with `format: "sowilo.scene"`.
 Scenes use static triangle meshes or generated quads/boxes,
-matte/plastic surfaces, smooth/rough conductor, smooth/rough dielectric and
+matte/plastic surfaces, smooth/rough conductor, smooth/rough dielectric, diffuse transmission and
 non-scattering layered coated diffuse, UV
 checker and linear RGB image textures, area emitters, one PFM image environment,
 vacuum and a pinhole perspective camera. Unsupported properties and types are
@@ -127,6 +127,15 @@ positive roughness uses isotropic GGX visible-normal sampling and complex
 Fresnel. These RGB optical constants are an authored approximation, not a
 spectral metal. Color textures on either type are unsupported. Index-matched
 dielectrics remain exact straight-through events at any roughness.
+
+`diffusetransmission` is a two-sided Lambertian reflector/transmitter, with
+`color`/`color_texture` for reflection and `transmittance`/`transmittance_texture`
+for transmission. Both default to RGB 0.25. A nonnegative `scale` (default 1)
+multiplies both after texture evaluation, then clamps each independently to
+[0,1], matching the source material's convention rather than renormalizing their
+sum. Sampling chooses a hemisphere by the two RGB maximum components and
+includes that probability in its solid-angle PDF. Transmission changes neither
+medium IOR nor roulette scaling, and respects the geometric hemisphere.
 
 `coateddiffuse` represents an isotropic dielectric interface above a Lambertian
 substrate separated by an absorbing layer, with `color`/`color_texture`,

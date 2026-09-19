@@ -309,6 +309,26 @@ void test_delta_surfaces(const std::filesystem::path &source, const std::filesys
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "conductor k");
 }
+void test_diffuse_transmission(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    const auto path = temp / "transmission.json";
+    document["surfaces"][1] = {{"id",document["surfaces"][1]["id"]},{"type","diffusetransmission"}};
+    write_text(path,document.dump());
+    const auto defaults = load_scene(path).materials[1];
+    check(defaults.kind == MaterialKind::DiffuseTransmission && near(defaults.color,{.25f,.25f,.25f}) &&
+          near(defaults.transmittance,{.25f,.25f,.25f}) && defaults.diffuse_scale == 1,"diffuse transmission defaults");
+    document["textures"] = Json::array({{{"id","leaf"},{"type","constant"},{"value_type","color"},{"value",{.2,.5,.7}}}});
+    document["surfaces"][1]["transmittance_texture"] = "leaf"; document["surfaces"][1]["scale"] = .5;
+    write_text(path,document.dump());
+    const auto leaf = load_scene(path).materials[1];
+    check(leaf.transmittance_texture && leaf.transmittance_texture->index == 0 && leaf.diffuse_scale == .5f,"typed transmittance texture and scale");
+    document["surfaces"][1]["scale"] = -1; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"diffuse scale");
+    document["surfaces"][1]["scale"] = 1;
+    document["textures"][0]["value_type"] = "float"; document["textures"][0]["value"] = .2;
+    write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"transmittance_texture requires a color");
+}
 void test_alpha_textures(const std::filesystem::path &source, const std::filesystem::path &temp) {
     const auto path = temp / "alpha.json";
     auto document = read_json(source / "scenes/cornell_box/scene.json");
@@ -374,6 +394,7 @@ int main() {
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_reflectance_formats(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_diffuse_transmission(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_alpha_textures(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;

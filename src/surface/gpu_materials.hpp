@@ -20,6 +20,8 @@ struct GpuMaterials {
     GpuImages images;
     runes::Buffer<runes::uint4> texture_nodes, texture_roots;
     runes::Buffer<runes::uint4> mapping_roots; // Normal and bump {offset, count} pairs.
+    runes::Buffer<runes::float4> transmission; // RGB transmittance, W diffuse scale.
+    runes::Buffer<runes::uint2> transmission_roots;
     runes::Buffer<runes::float3> texture_values;
     runes::Buffer<std::uint32_t> roughness_remaps;
     // Per-instance compiled cutout programs as {instruction offset, node count};
@@ -45,6 +47,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     const auto topology = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
     const auto bounds = texture_ranges(scene.textures, topology, scene.images, scene.checkers);
     std::vector<runes::uint4> program_nodes, roots, mapping_roots;
+    std::vector<runes::uint2> transmission_roots;
+    std::vector<runes::float4> transmission;
     std::vector<runes::float3> program_values;
     std::vector<std::uint32_t> remaps;
     std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> programs;
@@ -79,11 +83,17 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         const auto where = "material '" + material.name + "'";
         valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
-              material.kind == MaterialKind::CoatedDiffuse,
+              material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission,
               where, "unsupported material kind");
         const bool conductor = material.kind == MaterialKind::Conductor;
         const bool dielectric = material.kind == MaterialKind::Dielectric;
         const bool coated = material.kind == MaterialKind::CoatedDiffuse;
+        const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission;
+        valid(diffuse_transmission || !material.transmittance_texture, where, "transmittance requires diffuse transmission");
+        if (diffuse_transmission) {
+            valid(reflectance(material.transmittance), where, "transmittance must be finite and in [0,1]");
+            valid(std::isfinite(material.diffuse_scale) && material.diffuse_scale >= 0.f, where, "diffuse scale must be finite and nonnegative");
+        }
         if (conductor) {
             valid(finite(material.eta) && material.eta.x > 0.f && material.eta.y > 0.f && material.eta.z > 0.f,
                   where, "conductor eta must be finite and positive");
@@ -128,6 +138,11 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         if (material.normal_texture || material.bump_texture)
             result.features |= static_cast<std::uint32_t>(SceneFeature::SurfaceMapping);
         roots.push_back({color_program.first, color_program.second, roughness_program.first, roughness_program.second});
+        std::pair<std::uint32_t,std::uint32_t> transmission_program{};
+        if (material.transmittance_texture)
+            transmission_program = compile_texture(material.transmittance_texture->index,TextureValue::Color,where);
+        transmission_roots.push_back({transmission_program.first,transmission_program.second});
+        transmission.push_back({material.transmittance.x,material.transmittance.y,material.transmittance.z,material.diffuse_scale});
         remaps.push_back(material.remap_roughness ? 1u : 0u);
         if (coated && material.ior != 1.f) {
             const auto r = material.roughness;
@@ -141,6 +156,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         result.features |= conductor ? static_cast<std::uint32_t>(SceneFeature::Conductor) : 0u;
         result.features |= dielectric ? static_cast<std::uint32_t>(SceneFeature::Dielectric) : 0u;
         result.features |= coated ? static_cast<std::uint32_t>(SceneFeature::CoatedDiffuse) : 0u;
+        result.features |= diffuse_transmission ? static_cast<std::uint32_t>(SceneFeature::DiffuseTransmission) : 0u;
         if (conductor) {
             colors.push_back(to_runes(material.eta));
             absorption_thickness.push_back({material.k.x, material.k.y, material.k.z, 0.f});
@@ -158,7 +174,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
             colors.push_back(to_runes(material.color));
             absorption_thickness.push_back({material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
             alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
-            kinds.push_back(coated ? 4u : plastic ? 1u : 0u);
+            kinds.push_back(diffuse_transmission ? 5u : coated ? 4u : plastic ? 1u : 0u);
         }
         checkers.push_back(material.checker_index.value_or(~0u));
         images.push_back(material.image_index.value_or(~0u));
@@ -217,6 +233,10 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         result.alpha_roots = check_gpu(device.create_buffer<runes::uint2>(alpha_roots));
     if (has_feature(result.features, SceneFeature::SurfaceMapping))
         result.mapping_roots = check_gpu(device.create_buffer<runes::uint4>(mapping_roots));
+    if (has_feature(result.features, SceneFeature::DiffuseTransmission)) {
+        result.transmission = check_gpu(device.create_buffer<runes::float4>(transmission));
+        result.transmission_roots = check_gpu(device.create_buffer<runes::uint2>(transmission_roots));
+    }
     return result;
 }
 } // namespace sowilo
@@ -296,7 +316,24 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             if_(((kind == 2u) | (kind == 3u)) & (source_roughness == 0.f), [&] { alpha = 0.f; });
         });
     }
-    return {materials.kinds->read(index), color, xyz(absorption), alpha,
+    BsdfParameters result{materials.kinds->read(index), color, xyz(absorption), alpha,
         extract<1>(parameters), extract<3>(absorption)};
+    if (has_feature(materials.features, SceneFeature::DiffuseTransmission)) if_(result.kind == 5u, [&] {
+        const auto transmission = materials.transmission->read(index);
+        auto transmittance = xyz(transmission);
+        if (has_feature(materials.features, SceneFeature::TextureGraph)) {
+            const auto roots = materials.transmission_roots->read(index);
+            if_(extract<1>(roots) != 0u,[&] {
+                transmittance = texture_value(materials,extract<0>(roots),extract<1>(roots),
+                    surface.uv,surface.footprint_u,surface.footprint_v);
+            });
+        }
+        const auto factor = extract<3>(transmission);
+        auto scaled = [&](V3 v) {
+            return make_float3(minimum(factor*extract<0>(v),1.f),minimum(factor*extract<1>(v),1.f),minimum(factor*extract<2>(v),1.f));
+        };
+        result.color = scaled(color); result.transmittance = scaled(transmittance);
+    });
+    return result;
 }
 } // namespace sowilo::gpu
