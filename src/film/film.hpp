@@ -25,7 +25,7 @@ private:
 };
 
 // Exposure in stops, nonnegative display clamp, Reinhard, then exact sRGB transfer.
-// EXR preserves the unexposed linear average. GPU preview uses Display with a
+// EXR preserves the linear average without display exposure. GPU preview uses Display with a
 // maximum one-code-value tolerance; file output keeps these CPU helpers.
 [[nodiscard]] Vec3 display_rgb(Vec3 linear, float exposure_ev = 0.f);
 [[nodiscard]] std::vector<std::uint8_t> display_pixels(const Film &, float exposure_ev = 0.f);

@@ -2,6 +2,7 @@
 
 #include "core/preparation.hpp"
 #include "core/render_settings.hpp"
+#include "film/response.hpp"
 #include "light/light_set.hpp"
 #include "light/light_sampler.hpp"
 #include "sampler/sampler.hpp"
@@ -14,6 +15,7 @@ namespace sowilo {
 struct RenderResources {
     runes::Buffer<runes::float4> camera;
     bool thin_lens{};
+    FilmResponse film;
     GpuMaterials materials;
     GpuLightSet lights;
     GpuLightSampler light_sampler;

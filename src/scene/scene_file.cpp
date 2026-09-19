@@ -156,7 +156,7 @@ HostScene load_scene(const std::filesystem::path &path) {
     try { document = Json::parse(input, callback); }
     catch (const Json::exception &error) { fail(root, error.what()); }
     fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
-        "camera", "textures", "surfaces", "media", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
+        "camera", "film", "textures", "surfaces", "media", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
     const auto &integrator = required(document, "integrator", root);
     fields(integrator, {"type"}, root + "/integrator");
@@ -180,6 +180,29 @@ HostScene load_scene(const std::filesystem::path &path) {
     if (camera_type == "pinhole" && scene.camera.lens_radius != 0.f) fail(camera_where,"pinhole camera requires zero lens radius");
     try { validate_camera(scene.camera); }
     catch (const std::invalid_argument &error) { fail(camera_where,error.what()); }
+
+    if (document.contains("film")) {
+        const auto &film = document.at("film");
+        const auto where = root+"/film";
+        fields(film,{"resolution","iso","white_balance","max_component"},where);
+        scene.film.iso = scalar(film,"iso",100.f,where);
+        scene.film.white_balance = scalar(film,"white_balance",0.f,where);
+        scene.film.max_component = scalar(film,"max_component",std::numeric_limits<float>::infinity(),where);
+        if (film.contains("resolution")) {
+            const auto &resolution = film.at("resolution");
+            if (!resolution.is_array() || resolution.size() != 2) fail(where,"resolution requires [width,height]");
+            std::array<std::uint32_t,2> size{};
+            for (unsigned i=0;i<2;++i) {
+                if (!resolution[i].is_number_integer() || resolution[i] < 1 ||
+                    resolution[i] > std::numeric_limits<std::uint32_t>::max())
+                    fail(where,"resolution requires positive uint32 dimensions");
+                size[i] = resolution[i].get<std::uint32_t>();
+            }
+            scene.film.resolution = size;
+        }
+        try { validate_film(scene.film); }
+        catch (const std::invalid_argument &error) { fail(where,error.what()); }
+    }
 
     Names vacuum_names;
     for (const auto &medium : list(document, "media", root)) {

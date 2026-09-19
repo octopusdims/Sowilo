@@ -6,10 +6,11 @@ a practical workload for improving Runes's compiler and GPU runtime.
 The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole and thin-lens cameras, matte, dielectric-coated plastic,
-smooth/rough conductor, smooth/rough dielectric and non-scattering layered coated
-diffuse, typed texture graphs, filtered checker textures, mipmapped image
+smooth/rough conductor, smooth/rough dielectric, diffuse transmission and scattering
+layered coated diffuse/conductor, typed texture graphs, filtered checker textures, mipmapped image
 textures, normal and bump maps, stochastic alpha cutouts, triangle emitters
-and rotated HDR environments.
+and rotated latitude-longitude or equal-area HDR environments. Scene Film controls
+preserve ISO, per-sample XYZ clamping and daylight white balance.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
 Both backends also support headless rendering.
 
@@ -85,7 +86,8 @@ macOS, Vulkan on Windows/Linux. `--backend metal|vulkan` overrides selection;
 `--backend auto` restores it. An unavailable explicit backend fails without
 switching to another one. Logs and render records identify the selected backend.
 
-Defaults are 256x256, 64 SPP, depth 4 and seed 0. `--film ppm|pfm|exr|png`
+Defaults use the scene Film resolution (256x256 when absent), 64 SPP, depth 4
+and seed 0. `--size` overrides the raster size. `--film ppm|pfm|exr|png`
 selects one beauty image format (default PPM), accompanied by a JSON render record.
 Without `--path`, write `out/NAME/NAME.FORMAT` relative
 to the working directory. `--path DIR` writes directly inside DIR and defaults

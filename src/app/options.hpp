@@ -22,7 +22,7 @@ struct RenderOptions {
     std::uint32_t aovs{};
     FilmFormat film{FilmFormat::Ppm};
     float exposure{};
-    bool preview{}, show_timing{};
+    bool preview{}, show_timing{}, size_set{};
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
 struct AovOutput { Aov kind; std::filesystem::path path; };

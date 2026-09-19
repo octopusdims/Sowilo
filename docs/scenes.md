@@ -106,6 +106,14 @@ the plane of sharp focus. Both lengths use scene units. The `pinhole` alias
 requires zero radius. Standalone geometric AOV probes use the lens center;
 integrated AOVs average the actual lens samples used by the beauty render.
 
+An optional `film` object accepts `resolution: [width,height]`, `iso` (default
+100), `white_balance` (zero by default, otherwise 4000–25000 K daylight), and
+nonnegative `max_component` (unlimited by default). ISO must be positive.
+The resolution is an integer raster size and can be overridden by `--size`.
+Use an explicit camera `screen_window` to retain a source crop; Film resolution
+alone does not crop the view. The [Film response](sampling-and-film.md#film-and-outputs)
+is applied before accumulation and is separate from display tone mapping.
+
 ## Material and environment semantics
 
 Matte and plastic colors are reflectances in `[0,1]`. Plastic preserves

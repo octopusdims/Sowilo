@@ -157,6 +157,24 @@ void thin_lens_paths(runes::Device &device) {
     }
 }
 
+void film_response_paths(runes::Device &device) {
+    auto host = environment_plane(); host.environment.reset();
+    host.camera.fov_degrees = 1.f;
+    host.meshes[0] = make_quad_mesh({-10,-10,0},{0,-10,0},{0,10,0},{-10,10,0});
+    host.emitters.push_back({"half-plane",{0,0,20},true}); host.instances[0].emitter_index = 0u;
+    const auto scene = upload_scene(device,host);
+    auto raw = make_integrator(device,host,scene,1,1,571,0);
+    (void)raw.render_batch(4096);
+    const auto raw_mean = average(raw.film());
+    check(raw_mean.z > 9.f && raw_mean.z < 11.f,"half-plane fixture sees both bright and black paths");
+    host.film.iso = 200.f; host.film.max_component = 2.f;
+    auto processed = make_integrator(device,host,scene,1,1,571,0);
+    (void)processed.render_batch(197); (void)processed.render_batch(3899);
+    const auto result = average(processed.film());
+    near(result,{0,0,raw_mean.z*(2.f/(20.f*.95053215f))},.0001f,
+         "sensor clamp applies to individual paths before averaging, including split batches");
+}
+
 void depth_one_reference(runes::Device &device) {
     auto host = environment_plane();
     const auto gpu = upload_scene(device, host);
@@ -537,6 +555,7 @@ int main(int argc, char **argv) {
             std::pair{"batch/group",batch_and_group}, std::pair{"self-intersection",self_intersection_regression},
             std::pair{"geometric scales",geometric_scale_regression}, std::pair{"depth one",depth_one_reference},
             std::pair{"thin lens",thin_lens_paths},
+            std::pair{"film response",film_response_paths},
             std::pair{"specular paths",specular_path_regression}, std::pair{"finite failure",finite_failure},
             std::pair{"area PDF overflow",area_pdf_overflow_failure}, std::pair{"sampled AOVs",sampled_aovs},
             std::pair{"mapped normal AOV",mapped_normal_aov}, std::pair{"shadow palette",shadow_palette},

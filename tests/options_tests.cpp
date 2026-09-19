@@ -18,7 +18,7 @@ void rejects(std::initializer_list<std::string_view> args) {
 int main() {
     try {
         const auto defaults = parse({"scenes/cornell_box/scene.json"});
-        check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4, "defaults");
+        check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4 && !defaults.size_set, "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
         check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto", "explicit automatic backend");
         check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
@@ -26,7 +26,7 @@ int main() {
         check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"), "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan", "--size", "1280", "720", "--spp", "24",
             "--depth", "12", "--seed", "4294967295", "--exposure", "-1.5", "--preview", "--path", "test", "--out", "result"});
-        check(custom.width == 1280 && custom.height == 720 && custom.spp == 24 && custom.depth == 12 &&
+        check(custom.width == 1280 && custom.height == 720 && custom.size_set && custom.spp == 24 && custom.depth == 12 &&
             custom.seed == 0xffffffffu && custom.exposure == -1.5f && custom.preview, "explicit render options");
         for (const auto all : {false, true})
             check(sowilo::render_usage(all).find("--batch-spp") == std::string::npos, "removed option in help");

@@ -28,7 +28,7 @@ std::string utf8(const std::filesystem::path &path) {
     const auto bytes = path.generic_u8string();
     return {bytes.begin(), bytes.end()};
 }
-int render(const runes::Context &context, const sowilo::RenderOptions &o, const sowilo::OutputPlan &plan, Clock::time_point start, double validation_ms) {
+int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo::OutputPlan &plan, Clock::time_point start, double validation_ms) {
     using namespace sowilo;
     std::signal(SIGINT, cancel); std::signal(SIGTERM, cancel);
 #ifdef SIGBREAK
@@ -76,10 +76,18 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
     try {
         log.open(plan.log);
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
+        HostScene host;
+        stage("load_scene", [&] { host = load_scene(o.scene); });
+        if (!o.size_set && host.film.resolution) {
+            o.width = (*host.film.resolution)[0]; o.height = (*host.film.resolution)[1];
+        }
         Json configuration{{"scene", utf8(std::filesystem::absolute(o.scene))}, {"width", o.width}, {"height", o.height},
             {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed},
             {"exposure_ev", o.exposure}, {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)}};
+        configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
+        if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
+        if (host.film.resolution) configuration["scene_film"]["resolution"] = *host.film.resolution;
         configuration["scheduling"] = {
             {"mode", "automatic"}, {"first_spp", 1}, {"max_spp", AutoBatchPolicy::max_samples},
             {"target_ms", AutoBatchPolicy::budget(o.preview)}, {"smoothing", AutoBatchPolicy::smoothing},
@@ -96,8 +104,6 @@ int render(const runes::Context &context, const sowilo::RenderOptions &o, const 
         log.record("INFO", "build", std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") +
             "; Runes " + SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
         log.record("INFO", "plan", output_manifest.dump());
-        HostScene host;
-        stage("load_scene", [&] { host = load_scene(o.scene); });
         std::optional<runes::Device> device;
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {

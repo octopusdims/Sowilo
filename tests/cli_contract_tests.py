@@ -60,6 +60,18 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert "\x1b" not in result.stderr and "\r" not in result.stderr
     result = invoke(["--path", "timed", "--time"], quiet=True)
     assert "Stage timings" in result.stdout and "ETA" not in result.stderr
+    # A native film supplies the raster default; --size remains an explicit override.
+    film_scene = json.loads(scene.read_text(encoding="utf-8"))
+    film_scene["film"] = {"resolution": [3, 5], "iso": 150, "white_balance": 9000, "max_component": 20}
+    film_path = root / "film-scene.json"
+    film_path.write_text(json.dumps(film_scene), encoding="utf-8")
+    for name, size, expected in (("scene-size", [], (3, 5)), ("override-size", ["--size", "2", "4"], (2, 4))):
+        invoke([film_path, "--backend", backend, "--spp", "1", "--depth", "0", *size,
+                "--path", root / name, "--log", root / f"{name}.log"], render=False)
+        metadata = json.loads((root / name / f"{name}.json").read_text(encoding="utf-8"))
+        assert (metadata["width"], metadata["height"]) == expected
+        assert metadata["scene_film"] == film_scene["film"]
+        assert (root / name / f"{name}.ppm").read_bytes().startswith(f"P6\n{expected[0]} {expected[1]}\n255\n".encode())
     for option in (["--film", "bad"], ["--aov", "ng,"], ["--sampler", "bad"], ["--light-sampler", "bad"],
                    ["--seed", "18446744073709551616"], ["--out", "a/b"], ["--out", "."], ["--out", ".."],
                    ["--spp"], ["--size", "0", "1"]):

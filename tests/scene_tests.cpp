@@ -440,6 +440,24 @@ void test_camera(const std::filesystem::path &source,const std::filesystem::path
     document["camera"]["type"] = "pinhole"; write_text(path,document.dump());
     rejects([&] { (void)load_scene(path); },"zero lens radius");
 }
+void test_film(const std::filesystem::path &source,const std::filesystem::path &temp) {
+    auto document = read_json(source/"scenes/cornell_box/scene.json");
+    document["film"] = {{"resolution",{1120,986}},{"iso",150},{"white_balance",9000},{"max_component",20}};
+    const auto path = temp/"film.json";
+    write_text(path,document.dump());
+    const auto film = load_scene(path).film;
+    check(film.resolution == std::array<std::uint32_t,2>{1120,986} && film.iso == 150.f &&
+        film.white_balance == 9000.f && film.max_component == 20.f,"source film controls parsed");
+    const auto clean = document;
+    for (auto bad : {Json::array({0,1}),Json::array({3.5,2}),Json::array({4294967296ull,1}),Json::array({65536,65536})}) {
+        document = clean; document["film"]["resolution"] = bad; write_text(path,document.dump());
+        rejects([&] { (void)load_scene(path); },"resolution");
+    }
+    for (const auto &[key,value] : std::array<std::pair<const char *,float>,3>{{{"iso",0},{"white_balance",3500},{"max_component",-1}}}) {
+        document = clean; document["film"][key] = value; write_text(path,document.dump());
+        rejects([&] { (void)load_scene(path); },"film");
+    }
+}
 } // namespace
 
 int main() {
@@ -447,6 +465,7 @@ int main() {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
+        test_film(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

@@ -11,6 +11,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     const auto camera_data = perspective_data(host.camera);
     result.camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));
     result.thin_lens = host.camera.lens_radius > 0.f;
+    result.film = prepare_film_response(host.film);
     result.materials = upload_materials(device, host);
     const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);

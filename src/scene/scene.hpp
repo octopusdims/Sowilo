@@ -2,6 +2,7 @@
 
 #include "camera/camera.hpp"
 #include "core/error.hpp"
+#include "film/response.hpp"
 #include "geometry/mesh.hpp"
 #include "geometry/obj_loader.hpp"
 #include "light/area_emitter.hpp"
@@ -37,6 +38,7 @@ struct HostScene {
     // already produce metre coordinates; mesh object-space values remain untouched.
     float source_meters_per_unit{1.f};
     Camera camera;
+    FilmSettings film;
     std::vector<Mesh> meshes;
     std::vector<Instance> instances;
     std::vector<Material> materials;

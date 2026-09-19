@@ -17,7 +17,7 @@ struct Option {
 };
 constexpr std::array options{
     Option{"--backend", "NAME", "auto (default), vulkan or metal", 1},
-    Option{"--size", "W H", "Image size (256 256)", 2},
+    Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
     Option{"--depth", "N", "Max BSDF bounces (4; 0..1024)", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
@@ -129,7 +129,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     throw std::invalid_argument("--backend must be auto, vulkan or metal");
             } else {
                 render_option = true;
-                if (arg == "--size") { o.width = integer(take(), arg); o.height = integer(take(), arg); }
+                if (arg == "--size") { o.width = integer(take(), arg); o.height = integer(take(), arg); o.size_set = true; }
                 else if (arg == "--spp") o.spp = integer(take(), arg);
                 else if (arg == "--depth") o.depth = integer(take(), arg, true);
                 else if (arg == "--seed") o.seed = integer<std::uint64_t>(take(), arg, true);

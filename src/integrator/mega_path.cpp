@@ -2,6 +2,7 @@
 #include "integrator/shadow_diagnostic.hpp"
 #include "geometry/ray_offset.hpp"
 #include "camera/perspective.hpp"
+#include "film/response_sampling.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
 #include "light/light_sampling.hpp"
@@ -96,6 +97,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     PreparationPhase upload{observer,"upload_integrator"};
     const auto camera = resources.camera;
     const auto thin_lens = resources.thin_lens;
+    const auto response = resources.film;
     const auto materials = resources.materials;
     const auto lights = resources.lights;
     const auto light_sampler = resources.light_sampler;
@@ -112,7 +114,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, thin_lens, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
+    Kernel2D kernel = [scene, camera, thin_lens, response, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
                        aovs = impl_->aovs, mask = settings.aovs,
                        boundaries](BufferReadWrite<runes::float3> sums,
                        BufferReadWrite<std::uint32_t> invalid_pixels, Uniform<runes::uint2> batch) {
@@ -237,7 +239,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
             });
             if_(!finite3(radiance), [&] { invalid = 1u; });
-            sum = sum + radiance; // Preserve sequential FP32 order across batch boundaries.
+            sum = sum + film_response(response,radiance); // Preserve sequential FP32 order across batch boundaries.
             if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + debug.color;
             if_(!finite3(sum), [&] { invalid = 1u; });
         });

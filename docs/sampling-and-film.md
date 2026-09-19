@@ -54,6 +54,27 @@ for the environment. Geometric intersections use the native acceleration structu
 
 ## Film and outputs
 
+The optional scene `film` object controls the response of each completed path
+sample, before FP32 accumulation. `iso` multiplies linear RGB by `iso/100` for
+a unit exposure duration. `max_component` limits the largest CIE XYZ component,
+uniformly scaling that sample's RGB, then `white_balance` adapts the source
+daylight white to D65 using Bradford adaptation. This ordering follows the
+CIE 1931 sensor path; clipping the averaged image or clipping RGB components
+instead produces different results. AOVs bypass this response.
+
+White balance accepts zero (disabled) or daylight temperatures from 4000 to
+25000 K. The source white uses integrals of the CIE S0/S1/S2 daylight basis
+against the 1931 matching functions over 360–830 nm. Transport itself remains
+RGB: this does not reproduce wavelength-dependent materials or a spectral
+camera sensor. Omitting `film` keeps the original raw RGB behavior (ISO 100,
+no clamp, no white adaptation), without a round trip through XYZ.
+
+Scene `film.resolution` supplies the default output size. `--size W H` overrides
+it; scenes without either use 256×256. Camera `screen_window` controls framing
+independently of that raster size. Render records retain both the effective
+size and source Film settings. Display `--exposure` still applies after
+accumulation and does not alter EXR/PFM samples.
+
 Film stores FP32 sums in top-to-bottom row order. A pixel's samples are added
 in increasing global sample order; dividing by the completed sample count occurs
 only when reading the average. EXR saves that linear average using lossless ZIP
