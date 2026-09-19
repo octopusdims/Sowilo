@@ -10,9 +10,10 @@ linear EXR or PFM. Local +Z is the center, -Z the corners, and image rows run
 top to bottom without a UV flip. Each cell covers `4*pi/(width*height)`
 steradians; uniform UV samples inside a cell are uniform in solid angle.
 Radiance is bilinear, with edge reflections that join adjacent regions of the
-sphere. The proposal PDF remains constant inside each cell; it is not filtered
-with radiance. Light and BSDF MIS together cover filtered light spilling into
-otherwise black cells. The same orthonormal transform applies to both projections.
+sphere. Alias weights integrate this filtered radiance over each cell with a
+separable `[1/8, 3/4, 1/8]` tent kernel, so light samples also cover radiance
+spilling into otherwise black cells. The proposal PDF remains constant inside
+each cell. The same orthonormal transform applies to both projections.
 
 An alias table samples luminance times each cell's exact spherical area.
 Within a latitude/longitude cell, azimuth and cosine of elevation are uniform. A black
@@ -33,7 +34,8 @@ Maps are limited to 2^24 actual pixels; extra table storage is less than 2×.
 The shared environment suite checks normalization, rotations, black and disabled
 maps, boundary draws, radiance/PDF agreement, and both large-map precision cases.
 Equal-area tests also check axes, inverse mapping, the spherical Jacobian, seam
-filtering and an analytic Lambert path integral with both MIS strategies.
+filtering, importance-sampled energy recovery and an analytic Lambert path
+integral with both MIS strategies.
 Run `sowilo.environment.interpreter` and the corresponding `.vulkan` or `.metal`
 CTest entries for enabled native backends. Record the actual device and revision
 with each result; Linux GPU execution remains unverified.

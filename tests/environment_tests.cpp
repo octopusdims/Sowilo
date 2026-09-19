@@ -68,8 +68,17 @@ void host_contracts(EnvironmentProjection projection) {
     near(normalization, 1., "PDF integral", 1e-7);
     for (unsigned i = 0; i != env.radiance_pdf.size(); ++i) {
         const auto p = env.radiance_pdf[i];
-        const double expected = (.2126 * p[0] + .7152 * p[1] + .0722 * p[2]) / expected_integral;
-        near(p[3], expected, "conditional PDF equals luminance over integral", 1e-7);
+        double luminance = .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
+        if (projection == EnvironmentProjection::EqualArea) {
+            // Midpoint quadrature is exact on each bilinear quarter-cell.
+            luminance = 0.;
+            for (float dy : {.25f, .75f}) for (float dx : {.25f, .75f}) {
+                const auto value = sowilo::environment_eval(env, sowilo::equal_area_direction(
+                    {(i % env.width + dx) / env.width, (i / env.width + dy) / env.height}));
+                luminance += (.2126 * value.x + .7152 * value.y + .0722 * value.z) / 4.;
+            }
+        }
+        near(p[3], luminance / expected_integral, "conditional PDF follows cell-average luminance", 2e-7);
     }
 
     const std::array<std::array<float, 9>, 3> rotations{{
@@ -90,22 +99,27 @@ void host_contracts(EnvironmentProjection projection) {
     bright.scale = {1, 1, 1}; bright.image.pixels.assign(48, {}); bright.image.pixels[35] = {7, 7, 7};
     const auto spot = sowilo::make_environment_distribution(bright);
     sowilo::sampling::Pcg32 rng{7, 3, 1};
-    double phi_mean = 0., cosine_mean = 0.;
+    double phi_mean = 0., cosine_mean = 0., energy = 0.;
     for (unsigned i = 0; i != 20000; ++i) {
         const auto sample = sowilo::environment_sample(spot, rng.next(), rng.next(), rng.next());
-        near(sample.pdf, 1. / area(4, 8, 6,projection), "sample uses exact conditional solid-angle PDF");
         if (projection == EnvironmentProjection::EqualArea) {
             const auto uv = sowilo::equal_area_uv(sample.wi);
-            check(uv.x >= 3.f/8.f && uv.x <= 4.f/8.f && uv.y >= 4.f/6.f && uv.y <= 5.f/6.f,
-                  "equal-area alias selects the only emitting cell");
-            const auto value = 7.f*(1.f-std::abs(uv.x*8.f-3.5f))*(1.f-std::abs(uv.y*6.f-4.5f));
+            const auto x = static_cast<unsigned>(uv.x * 8), y = static_cast<unsigned>(uv.y * 6);
+            check(x >= 2 && x <= 4 && y >= 3 && y <= 5, "equal-area alias covers filtered neighbors");
+            const auto mass = (x == 3 ? .75 : .125) * (y == 4 ? .75 : .125);
+            near(sample.pdf, mass / area(4, 8, 6, projection), "filtered cell solid-angle PDF");
+            const auto value = 7.f * std::max(0.f, 1.f-std::abs(uv.x*8.f-3.5f)) *
+                                    std::max(0.f, 1.f-std::abs(uv.y*6.f-4.5f));
             near(sample.radiance,{value,value,value},"bilinear radiance inside the sampled cell");
             phi_mean += uv.x; cosine_mean += uv.y;
         } else {
+            near(sample.pdf, 1. / area(4, 8, 6, projection), "sample uses exact conditional solid-angle PDF");
             near(sample.radiance, {7, 7, 7}, "alias selects the only emitting cell");
             phi_mean += std::atan2(sample.wi.z, sample.wi.x); cosine_mean += sample.wi.y;
         }
+        energy += sample.radiance.x / sample.pdf;
     }
+    near(energy / 20000, spot.integral, "importance samples recover all emitted energy", .02);
     near(phi_mean / 20000, projection == EnvironmentProjection::EqualArea ? 3.5/8 : 2.*pi*3.5/8,
          "alias residual uniform horizontal coordinate", .004);
     near(cosine_mean / 20000, projection == EnvironmentProjection::EqualArea ? 4.5/6 :
@@ -136,6 +150,32 @@ void host_contracts(EnvironmentProjection projection) {
     rejects([&] { (void)sowilo::environment_sample(env, 1.f, 0.f, 0.f); });
     rejects([&] { (void)sowilo::environment_sample(env, 0.f, 1.f, 0.f); });
     rejects([&] { (void)sowilo::environment_sample(env, 0.f, 0.f, 1.f); });
+}
+
+void filtered_sampling_support() {
+    for (const auto [width, height] : {std::pair{8u, 6u}, {1u, 4u}, {4u, 1u}, {1u, 1u}}) {
+        sowilo::Environment source;
+        source.projection = EnvironmentProjection::EqualArea;
+        source.image = {width, height, std::vector<Vec3>(width * height)};
+        // Sparse maps exercise reflected seams and filtering into dark neighbors.
+        for (const auto bright : {0u, width - 1, width * (height - 1), width * height - 1, width * height / 2}) {
+            source.image.pixels[bright] = {7, 7, 7};
+            const auto env = sowilo::make_environment_distribution(source);
+            double integral = 0., normalization = 0.;
+            for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x)
+                for (float dy : {.25f, .75f}) for (float dx : {.25f, .75f}) {
+                    const auto direction = sowilo::equal_area_direction({(x + dx) / width, (y + dy) / height});
+                    const auto radiance = sowilo::environment_eval(env, direction).x;
+                    const auto pdf = sowilo::environment_pdf(env, direction);
+                    check(radiance == 0.f || pdf > 0.f, "filtered radiance must have sampling support");
+                    integral += radiance * pi / (width * height);
+                    normalization += pdf * pi / (width * height);
+                }
+            near(integral, env.integral, "filter preserves energy across reflected seams");
+            near(normalization, 1., "filtered sparse-map PDF normalization", 1e-7);
+            source.image.pixels[bright] = {};
+        }
+    }
 }
 
 void equal_area_mapping(runes::Device &device) {
@@ -352,6 +392,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        filtered_sampling_support();
         for (auto projection : {EnvironmentProjection::LatLong,EnvironmentProjection::EqualArea}) {
             host_contracts(projection); device_contracts(device,projection);
         }

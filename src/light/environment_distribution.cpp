@@ -81,6 +81,18 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
         weights[i] = (.2126 * value.x + .7152 * value.y + .0722 * value.z) * solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height,env.projection);
         env.integral += weights[i];
     }
+    if (env.projection == EnvironmentProjection::EqualArea && env.integral > 0.) {
+        // Integrate the bilinear tent over each cell, including reflected seams.
+        // Center-only weights would miss radiance filtered into dark neighbors.
+        constexpr std::array kernel{.125, .75, .125};
+        std::vector<double> filtered(env.alias_count);
+        for (int y = 0; y < static_cast<int>(env.height); ++y)
+            for (int x = 0; x < static_cast<int>(env.width); ++x)
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
+                    filtered[std::size_t(y) * env.width + x] += kernel[dx + 1] * kernel[dy + 1] *
+                        weights[equal_area_texel(x + dx, y + dy, env.width, env.height)];
+        weights = std::move(filtered);
+    }
     if (env.integral == 0.) {
         for (std::size_t i = 0; i != count; ++i) weights[i] = solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height,env.projection);
     }
