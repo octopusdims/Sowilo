@@ -25,6 +25,55 @@ std::string location(const std::filesystem::path &path) {
     const auto utf8 = path.generic_u8string();
     return {utf8.begin(), utf8.end()};
 }
+// Build the DOM from the public SAX interface. The callback DOM parser scans
+// the parent for discarded values after every object, making instance arrays
+// quadratic even when the callback never discards anything.
+class SceneJsonParser final : public nlohmann::json_sax<Json> {
+    struct Frame { Json *container; Json *member{}; };
+    Json &document_;
+    const std::string &where_;
+    std::vector<Frame> stack_;
+
+    Json &append(Json value) {
+        if (stack_.empty()) return document_ = std::move(value);
+        auto &frame = stack_.back();
+        if (frame.container->is_array()) {
+            frame.container->push_back(std::move(value));
+            return frame.container->back();
+        }
+        return *frame.member = std::move(value);
+    }
+public:
+    SceneJsonParser(Json &document, const std::string &where) : document_{document}, where_{where} {}
+    bool null() override { append(nullptr); return true; }
+    bool boolean(bool value) override { append(value); return true; }
+    bool number_integer(number_integer_t value) override { append(value); return true; }
+    bool number_unsigned(number_unsigned_t value) override { append(value); return true; }
+    bool number_float(number_float_t value, const string_t &) override { append(value); return true; }
+    bool string(string_t &value) override { append(std::move(value)); return true; }
+    bool binary(binary_t &value) override { append(Json::binary(std::move(value))); return true; }
+    bool start_object(std::size_t) override {
+        stack_.push_back({&append(Json::object())});
+        return true;
+    }
+    bool key(string_t &value) override {
+        auto &frame = stack_.back();
+        auto &object = frame.container->get_ref<Json::object_t &>();
+        const auto [member, inserted] = object.try_emplace(std::move(value), nullptr);
+        if (!inserted) fail(where_, "duplicate JSON key '" + member->first + "'");
+        frame.member = &member->second;
+        return true;
+    }
+    bool end_object() override { stack_.pop_back(); return true; }
+    bool start_array(std::size_t) override {
+        stack_.push_back({&append(Json::array())});
+        return true;
+    }
+    bool end_array() override { stack_.pop_back(); return true; }
+    bool parse_error(std::size_t, const std::string &, const Json::exception &error) override {
+        fail(where_, error.what());
+    }
+};
 void fields(const Json &value, std::initializer_list<std::string_view> allowed, const std::string &where) {
     if (!value.is_object()) fail(where, "expected object");
     for (auto it = value.begin(); it != value.end(); ++it)
@@ -152,17 +201,8 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     read.finish();
     StartupTimer parse{metrics,"json_parse"};
     Json document;
-    // nlohmann's default DOM parser silently overwrites duplicate object keys.
-    // Reject them here so a misspelled or repeated scene declaration cannot disappear.
-    std::vector<std::unordered_set<std::string>> object_keys;
-    auto callback = [&](int, Json::parse_event_t event, Json &value) {
-        if (event == Json::parse_event_t::object_start) object_keys.emplace_back();
-        else if (event == Json::parse_event_t::key && !object_keys.back().insert(value.get<std::string>()).second)
-            fail(root, "duplicate JSON key '" + value.get<std::string>() + "'");
-        else if (event == Json::parse_event_t::object_end) object_keys.pop_back();
-        return true;
-    };
-    try { document = Json::parse(json_text, callback); }
+    SceneJsonParser parser{document, root};
+    try { (void)Json::sax_parse(json_text, &parser); }
     catch (const Json::exception &error) { fail(root, error.what()); }
     parse.finish();
     std::string{}.swap(json_text);

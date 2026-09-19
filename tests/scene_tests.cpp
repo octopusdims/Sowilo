@@ -154,6 +154,37 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     check(env.image.pixels.size() == static_cast<std::size_t>(env.image.width) * env.image.height, "environment pixel count");
 }
 
+void test_json_structure(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    const auto path = temp / "json-structure.json";
+    for (const auto input : {
+        R"({"meta":{"x":null,"x":false}})",
+        R"({"meta":[{"x":{},"\u0078":[]}]})",
+        R"({"meta":{"x":[{},{}],"x":0}})",
+        R"({"meta":{"a\u0000b":1,"a\u0000b":2}})"}) {
+        write_text(path,input);
+        rejects([&] { (void)load_scene(path); },"duplicate JSON key");
+    }
+    for (const auto input : {"{", "{\"x\":}", "[{},]", "{} {}", "{\"x\":NaN}", "{\"x\":\"\\uD800\"}"}) {
+        write_text(path,input);
+        rejects([&] { (void)load_scene(path); },"parse error");
+    }
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    // Exercise nested container pointers across array reallocations, sibling
+    // object key scopes, scalar kinds, and a realistically large object array.
+    document["meta"] = {{"values",{nullptr,true,false,-42,18446744073709551615ull,1.25,"text"}},
+        {"nested",Json::array({Json::object(),Json::array(),{{"key",{{"key",1}}}},{{"key",2}}})}};
+    auto instance = document["instances"][0];
+    for (unsigned i = 0; i < 20000; ++i) {
+        instance["id"] = "extra-" + std::to_string(i);
+        instance["translate"] = {float(i),0,0};
+        document["instances"].push_back(instance);
+    }
+    write_text(path,"\xef\xbb\xbf" + document.dump());
+    const auto scene = load_scene(path);
+    check(scene.instances.size() == document["instances"].size(),"large instance array lost entries");
+    check(scene.instances.back().object_to_world(0,3) == 19999.f,"nested arrays corrupted instance values");
+}
+
 void test_assets(const std::filesystem::path &temp) {
     const auto obj = temp / "triangle.obj";
     const std::string prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 2\n";
@@ -465,6 +496,7 @@ int main() {
     try {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_assets(temp.path);
