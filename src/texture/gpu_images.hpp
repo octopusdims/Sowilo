@@ -2,10 +2,10 @@
 
 #include "core/runes.hpp"
 #include "core/dsl_math.hpp"
-#include "texture/mipmap.hpp"
+#include "texture/prepare_images.hpp"
 #include "texture/ranges.hpp"
+#include "texture/upload_batch.hpp"
 #include <limits>
-#include <unordered_map>
 
 namespace sowilo {
 
@@ -20,8 +20,12 @@ struct GpuImages {
     std::uint32_t bank_size{1u << 27}; // 512 MiB per bank; no multi-GiB descriptor ranges.
 };
 
-inline GpuImages upload_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
-                               std::uint32_t bank_size = 1u << 27) {
+namespace detail {
+// Internal entry point: callers validate pixels before reaching here, and keep
+// the scene unchanged until all preparation tasks and uploads have joined.
+inline GpuImages upload_validated_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
+    std::uint32_t bank_size, StartupMetrics *metrics,
+    UploadBatchOptions options = {}) {
     GpuImages result;
     if (textures.empty()) return result;
     auto valid = [](bool ok, const char *message) {
@@ -29,99 +33,109 @@ inline GpuImages upload_images(const runes::Device &device, const std::vector<Im
     };
     valid(bank_size && bank_size <= (1u << 27), "invalid packed bank size");
     result.bank_size = bank_size;
-    std::uint64_t packed_count = 0;
-    for (std::uint32_t i = 0; i < textures.size(); ++i) {
-        if (image_pixel_owner(textures, i) != i) continue;
-        const auto &texture = textures[i];
-        const auto &image = texture.image;
-        valid(image.width && image.height && texture.pixel_count() == std::uint64_t(image.width) * image.height,
-              "invalid image dimensions");
-        valid(texture.rgba8.empty() || (image.pixels.empty() && texture.alpha.empty()),
-              "image has both packed and floating-point pixels");
-        valid(texture.alpha.empty() || texture.alpha.size() == texture.pixel_count(), "image alpha dimensions do not match");
-        if (texture.rgba8.empty()) continue;
-        auto w = image.width, h = image.height;
-        for (;;) {
-            packed_count += std::uint64_t(w) * h;
+    // Fix every atlas address before dispatching preparation tasks.
+    std::vector<runes::uint4> info(textures.size()), levels;
+    std::vector<runes::float4> transforms(textures.size());
+    std::vector<ImagePreparationJob> jobs;
+    std::uint64_t packed_count = 0, float_count = 0;
+    valid(options.batch_bytes >= sizeof(runes::float4), "upload batch is smaller than one float texel");
+    valid(options.max_in_flight > 0 && options.max_in_flight <= 2, "upload requires one or two batch slots");
+    valid(options.preparation_tasks > 0 && options.preparation_tasks <= 2, "preparation requires one or two tasks");
+    const auto chunk_bytes = std::min(std::size_t{1u << 20},options.batch_bytes);
+    for (std::uint32_t owner = 0; owner < textures.size(); ++owner) {
+        if (image_pixel_owner(textures,owner) != owner) continue;
+        const auto &image = textures[owner];
+        const auto first = levels.size();
+        for (auto w = image.image.width, h = image.image.height;;) {
+            auto &offset = image.packed_pixels().empty() ? float_count : packed_count;
+            const auto encoding = image.packed_pixels().empty() ? 0u
+                : (image.srgb ? 2u : 1u) | (image.packed_alpha ? 4u : 0u);
+            valid(levels.size() < std::numeric_limits<std::uint32_t>::max(), "too many mip levels");
+            const auto size = std::uint64_t(w)*h;
+            valid(size <= std::numeric_limits<std::uint32_t>::max()-offset, "atlas exceeds uint32 indexing");
+            levels.push_back({w,h,static_cast<std::uint32_t>(offset),encoding});
+            offset += size;
             if (w == 1 && h == 1) break;
-            w = std::max(w / 2, 1u); h = std::max(h / 2, 1u);
+            w = std::max(w/2,1u); h = std::max(h/2,1u);
         }
-    }
-    valid(packed_count <= std::numeric_limits<std::uint32_t>::max(), "packed atlas exceeds uint32 indexing");
-    for (std::uint64_t i = 0; i < packed_count; i += bank_size)
-        result.packed.push_back(device.create_buffer<std::uint32_t>(std::min<std::uint64_t>(bank_size, packed_count-i)));
-    if (packed_count) result.srgb = check_gpu(device.create_buffer<float>(std::span{srgb_decode_table()}));
-
-    // Bound staging allocations independently of the atlas and largest image.
-    auto upload_packed = [&](std::uint32_t offset, std::span<const std::uint32_t> data) {
-        while (!data.empty()) {
-            const auto bank = offset / bank_size, local = offset % bank_size;
-            const auto count = std::min<std::size_t>({data.size(), bank_size-local, 1u << 22});
-            runes::CommandEncoder commands;
-            check_gpu(commands.upload(result.packed[bank], data.first(count), local));
-            check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-            offset += static_cast<std::uint32_t>(count); data = data.subspan(count);
-        }
-    };
-    std::vector<runes::uint4> info, levels;
-    std::vector<runes::float4> transforms, pixels;
-    std::unordered_map<std::uint32_t, runes::uint4> records;
-    std::uint32_t packed_offset = 0;
-    for (std::uint32_t i = 0; i < textures.size(); ++i) {
-        const auto owner = image_pixel_owner(textures, i);
-        if (records.contains(owner)) continue;
-        const auto &texture = textures[owner];
-        const auto &image = texture.image;
-        RgbaPixels source{image.width, image.height, std::vector<float>(texture.pixel_count() * 4)};
-        for (std::size_t p = 0; p < texture.pixel_count(); ++p) {
-            const auto color = texture.pixel(p);
-            const auto alpha = texture.coverage(p);
-            valid(finite(color) && color.x >= 0 && color.x <= 1 && color.y >= 0 && color.y <= 1 &&
-                  color.z >= 0 && color.z <= 1, "image reflectance must be in [0,1]");
-            valid(std::isfinite(alpha) && alpha >= 0 && alpha <= 1, "image alpha must be in [0,1]");
-            source.pixels[p*4] = color.x; source.pixels[p*4+1] = color.y;
-            source.pixels[p*4+2] = color.z; source.pixels[p*4+3] = alpha;
-        }
-        const auto chain = build_mip_chain(std::move(source));
-        valid(levels.size() <= std::numeric_limits<std::uint32_t>::max() - chain.size(), "too many mip levels");
-        records.emplace(owner, runes::uint4{image.width, image.height, static_cast<std::uint32_t>(levels.size()),
-                                            static_cast<std::uint32_t>(chain.size())});
-        for (std::size_t level = 0; level < chain.size(); ++level) {
-            const auto &mip = chain[level];
-            if (!texture.rgba8.empty()) {
-                levels.push_back({mip.width, mip.height, packed_offset,
-                    (texture.srgb ? 2u : 1u) | (texture.packed_alpha ? 4u : 0u)});
-                if (level == 0) upload_packed(packed_offset, texture.rgba8);
-                else {
-                    std::vector<std::uint32_t> encoded(mip.pixels.size()/4);
-                    for (std::size_t p = 0; p < encoded.size(); ++p) {
-                        const auto *v = mip.pixels.data() + 4*p;
-                        encoded[p] = encode_byte(v[0], texture.srgb) | (encode_byte(v[1], texture.srgb) << 8u) |
-                            (encode_byte(v[2], texture.srgb) << 16u) | (encode_byte(v[3], false) << 24u);
-                    }
-                    upload_packed(packed_offset, encoded);
-                }
-                packed_offset += static_cast<std::uint32_t>(mip.pixels.size()/4);
-            } else {
-                valid(mip.pixels.size()/4 <= std::numeric_limits<std::uint32_t>::max() - pixels.size(), "float atlas too large");
-                levels.push_back({mip.width, mip.height, static_cast<std::uint32_t>(pixels.size()), 0u});
-                for (std::size_t p = 0; p < mip.pixels.size(); p += 4)
-                    pixels.push_back({mip.pixels[p], mip.pixels[p+1], mip.pixels[p+2], mip.pixels[p+3]});
-            }
-        }
+        const auto count = static_cast<std::uint32_t>(levels.size()-first);
+        info[owner] = {image.image.width,image.image.height,static_cast<std::uint32_t>(first),count};
+        jobs.push_back({owner,static_cast<std::uint32_t>(first),count,
+                       image_workspace(std::span{levels}.subspan(first,count),chunk_bytes)});
     }
     for (std::uint32_t i = 0; i < textures.size(); ++i) {
         const auto &texture = textures[i];
         valid(std::isfinite(texture.uv_scale.x) && std::isfinite(texture.uv_scale.y) &&
               std::isfinite(texture.uv_offset.x) && std::isfinite(texture.uv_offset.y), "invalid image UV transform");
-        info.push_back(records.at(image_pixel_owner(textures, i)));
-        transforms.push_back({texture.uv_scale.x, texture.uv_scale.y, texture.uv_offset.x, texture.uv_offset.y});
+        info[i] = info[image_pixel_owner(textures,i)];
+        transforms[i] = {texture.uv_scale.x,texture.uv_scale.y,texture.uv_offset.x,texture.uv_offset.y};
     }
-    result.info = check_gpu(device.create_buffer<runes::uint4>(info));
-    result.levels = check_gpu(device.create_buffer<runes::uint4>(levels));
-    result.transforms = check_gpu(device.create_buffer<runes::float4>(transforms));
-    if (!pixels.empty()) result.pixels = check_gpu(device.create_buffer<runes::float4>(pixels));
+    TextureUploadBatch uploads{device,metrics,options};
+    // Fixed allowance includes queue nodes, command objects, alignment and the
+    // process-wide quantization tables. Image source assets and GPU destination
+    // atlases are persistent scene memory, not preparation temporaries.
+    const auto metadata_bytes = (info.capacity()+levels.capacity())*sizeof(runes::uint4)
+        + transforms.capacity()*sizeof(runes::float4) + jobs.capacity()*sizeof(ImagePreparationJob)
+        + (2u << 20);
+    // Vulkan's serial completion worker signals readiness just before releasing
+    // its command/staging storage. Reserve one retiring batch as well: public
+    // Submission::wait() guarantees completion, not allocator retirement.
+    const auto queue_bytes = std::min(std::size_t{16u << 20},chunk_bytes*4);
+    valid(metadata_bytes <= options.transient_bytes && queue_bytes <= options.transient_bytes-metadata_bytes,
+          "minimum texture upload block exceeds transient budget");
+    const auto available = options.transient_bytes-metadata_bytes-queue_bytes;
+    const auto copies = 2*(options.max_in_flight+1);
+    valid(options.batch_bytes <= available/copies, "minimum texture upload block exceeds transient budget");
+    const auto retirement_reservation = 2*options.batch_bytes;
+    const auto workspace_limit = available-copies*options.batch_bytes;
+    std::size_t largest = 0, second = 0;
+    for (const auto &job : jobs) {
+        valid(job.workspace <= workspace_limit, "texture row workspace exceeds transient budget");
+        if (job.workspace >= largest) { second = largest; largest = job.workspace; }
+        else second = std::max(second,job.workspace);
+    }
+    const auto workspace_reservation = std::min(workspace_limit,largest + (options.preparation_tasks == 2 ? second : 0));
+    ImagePreparationQueue queue(workspace_reservation,queue_bytes);
+    uploads.working_set(metadata_bytes+queue_bytes+workspace_reservation+retirement_reservation);
+    if (metrics) metrics->peak("texture_upload_retirement_reserve_bytes",retirement_reservation);
+    StartupTimer allocate{metrics,"texture_buffer_allocate"};
+    for (std::uint64_t i = 0; i < packed_count; i += bank_size)
+        result.packed.push_back(device.create_buffer<std::uint32_t>(std::min<std::uint64_t>(bank_size,packed_count-i)));
+    if (packed_count) result.srgb = device.create_buffer<float>(srgb_decode_table().size());
+    if (float_count) result.pixels = device.create_buffer<runes::float4>(float_count);
+    result.info = device.create_buffer<runes::uint4>(info.size());
+    result.levels = device.create_buffer<runes::uint4>(levels.size());
+    result.transforms = device.create_buffer<runes::float4>(transforms.size());
+    allocate.finish();
+    queue.run(jobs,options.preparation_tasks,[&](const ImagePreparationJob &job, auto emit) {
+        prepare_image(textures[job.owner],std::span{levels}.subspan(job.first,job.count),chunk_bytes,emit,metrics);
+    }, [&](const ImageUploadChunk &chunk) {
+        if (chunk.is_packed) {
+            auto offset = chunk.offset;
+            auto data = std::span<const std::uint32_t>{chunk.base ? chunk.base : chunk.packed.get(),chunk.size};
+            while (!data.empty()) {
+                const auto bank = offset/bank_size, local = offset%bank_size;
+                const auto count = std::min<std::size_t>(data.size(),bank_size-local);
+                uploads.append(result.packed[bank],data.first(count),local);
+                offset += static_cast<std::uint32_t>(count); data = data.subspan(count);
+            }
+        } else uploads.upload(result.pixels,std::span<const runes::float4>{chunk.floating.get(),chunk.size},chunk.offset);
+    },metrics);
+    uploads.working_set(metadata_bytes+retirement_reservation);
+    uploads.upload(result.info,std::span<const runes::uint4>{info});
+    uploads.upload(result.levels,std::span<const runes::uint4>{levels});
+    uploads.upload(result.transforms,std::span<const runes::float4>{transforms});
+    if (packed_count) uploads.upload(result.srgb,std::span<const float>{srgb_decode_table()});
+    uploads.finish(); // Check every completion before callers can use these buffers.
     return result;
+}
+} // namespace detail
+
+inline GpuImages upload_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
+                               std::uint32_t bank_size = 1u << 27, StartupMetrics *metrics = nullptr,
+                               UploadBatchOptions options = {}) {
+    (void)prepare_image_statistics(textures,metrics);
+    return detail::upload_validated_images(device,textures,bank_size,metrics,options);
 }
 
 } // namespace sowilo

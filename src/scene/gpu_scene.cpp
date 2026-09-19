@@ -14,8 +14,29 @@ template<typename T> T require(std::expected<T, runes::Error> result, const std:
     return std::move(*result);
 }
 template<typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values,
-    const std::string &name, runes::BufferUsage usage = runes::BufferUsage::ordinary) {
-    return require(device.create_buffer<T>(std::span<const T>{values}, usage), "upload " + name);
+    const std::string &name, StartupMetrics *metrics, runes::BufferUsage usage = runes::BufferUsage::ordinary) {
+    StartupTimer allocate{metrics,"geometry_buffer_allocate"};
+    auto result = device.create_buffer<T>(values.size(),usage);
+    allocate.finish();
+    runes::CommandEncoder commands;
+    StartupTimer record{metrics,"geometry_upload_record"};
+    auto recorded = commands.upload(result,std::span<const T>{values});
+    if (!recorded) throw std::runtime_error("record " + name + ": " + recorded.error().describe());
+    record.finish();
+    StartupTimer submit{metrics,"geometry_upload_submit"};
+    auto submission = require(device.submit(std::move(commands)),"submit " + name);
+    submit.finish();
+    StartupTimer wait{metrics,"geometry_upload_wait"};
+    auto completed = submission.wait();
+    wait.finish();
+    if (!completed) throw std::runtime_error("complete " + name + ": " + completed.error().describe());
+    if (metrics) {
+        metrics->count("geometry_upload_bytes",values.size()*sizeof(T));
+        metrics->count("geometry_upload_submissions");
+        const auto profile = require(submission.profile(),"profile " + name);
+        if (profile.gpu_ms) metrics->gpu("geometry_upload",*profile.gpu_ms);
+    }
+    return result;
 }
 runes::float3 gpu(Vec3 value) { return {value.x, value.y, value.z}; }
 void valid(bool condition, const std::string &message) {
@@ -74,7 +95,8 @@ void append_rows(std::vector<runes::float4> &rows, const Mat4 &m) {
 }
 } // namespace
 
-GpuScene upload_geometry(const runes::Device &device, const HostScene &scene) {
+GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
+    StartupTimer validation{metrics,"geometry_validation"};
     valid(!scene.meshes.empty() && !scene.instances.empty(), "meshes and instances must be nonempty");
     valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max()/3, "too many instances");
     std::uint64_t vertex_count = 0, triangle_count = 0;
@@ -87,6 +109,8 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene) {
               triangle_count <= std::numeric_limits<std::uint32_t>::max(), "unique geometry exceeds uint32 addressing");
         ranges.push_back(validate_mesh(mesh));
     }
+    validation.finish();
+    StartupTimer instance_prepare{metrics,"geometry_instance_prepare"};
     std::vector<std::uint32_t> offsets, materials, flags;
     std::vector<runes::float4> transforms, inverses;
     std::vector<runes::float3> traversal;
@@ -120,61 +144,73 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene) {
             (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u));
         append_rows(transforms, m); append_rows(inverses, inverse); traversal.push_back(gpu(traversal_error));
     }
+    instance_prepare.finish();
     GpuScene result;
     result.triangle_count = static_cast<std::uint32_t>(triangle_count);
-    result.instance_offsets = upload(device, offsets, "instance triangle offsets");
-    result.instance_materials = upload(device, materials, "instance materials");
-    result.instance_flags = upload(device, flags, "instance flags");
-    result.transforms = upload(device, transforms, "instance transforms");
-    result.inverses = upload(device, inverses, "instance inverses");
-    result.traversal_error = upload(device, traversal, "instance traversal errors");
+    result.instance_offsets = upload(device, offsets, "instance triangle offsets",metrics);
+    result.instance_materials = upload(device, materials, "instance materials",metrics);
+    result.instance_flags = upload(device, flags, "instance flags",metrics);
+    result.transforms = upload(device, transforms, "instance transforms",metrics);
+    result.inverses = upload(device, inverses, "instance inverses",metrics);
+    result.traversal_error = upload(device, traversal, "instance traversal errors",metrics);
     // Upload one attribute at a time to avoid another full host-side mesh copy.
     {
+        StartupTimer pack{metrics,"geometry_attribute_pack"};
         std::vector<runes::float3> positions; positions.reserve(vertex_count);
         for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) positions.push_back(gpu(v.position));
-        result.positions = upload(device, positions, "positions", runes::BufferUsage::acceleration_build_input);
+        pack.finish();
+        result.positions = upload(device, positions, "positions",metrics,runes::BufferUsage::acceleration_build_input);
     }
     {
+        StartupTimer pack{metrics,"geometry_attribute_pack"};
         std::vector<runes::float4> normals; normals.reserve(vertex_count);
         for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) {
             const auto n = v.has_normal ? v.normal : Vec3{};
             normals.push_back({n.x,n.y,n.z,float(unsigned(v.has_normal) | (unsigned(v.has_uv)<<1))});
         }
-        result.normals = upload(device, normals, "normals");
+        pack.finish();
+        result.normals = upload(device, normals, "normals",metrics);
     }
     {
+        StartupTimer pack{metrics,"geometry_attribute_pack"};
         std::vector<runes::float2> uvs; uvs.reserve(vertex_count);
         for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices)
             uvs.push_back(v.has_uv ? runes::float2{v.uv.x,v.uv.y} : runes::float2{});
-        result.uvs = upload(device, uvs, "UVs");
+        pack.finish();
+        result.uvs = upload(device, uvs, "UVs",metrics);
     }
     {
+        StartupTimer pack{metrics,"geometry_attribute_pack"};
         std::vector<runes::uint3> triangles; triangles.reserve(triangle_count);
         std::uint32_t offset = 0;
         for (const auto &mesh : scene.meshes) {
             for (const auto &t : mesh.triangles) triangles.push_back({t[0]+offset,t[1]+offset,t[2]+offset});
             offset += static_cast<std::uint32_t>(mesh.vertices.size());
         }
-        result.triangles = upload(device, triangles, "triangle indices");
+        pack.finish();
+        result.triangles = upload(device, triangles, "triangle indices",metrics);
     }
     return result;
 }
 
-GpuScene upload_scene(const runes::Device &device, const HostScene &scene) {
+GpuScene upload_scene(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
     const auto start = std::chrono::steady_clock::now();
     auto rt = require(runes::raytracing::create_device(device), "create native ray tracing extension");
-    auto result = upload_geometry(device, scene);
+    auto result = upload_geometry(device, scene,metrics);
     result.meshes.reserve(scene.meshes.size());
     std::uint32_t vertex_offset = 0;
     for (const auto &mesh : scene.meshes) {
+        StartupTimer pack{metrics,"geometry_attribute_pack"};
         std::vector<std::uint32_t> indices; indices.reserve(mesh.triangles.size()*3);
         for (const auto &t : mesh.triangles) for (auto i : t) indices.push_back(i+vertex_offset);
         vertex_offset += static_cast<std::uint32_t>(mesh.vertices.size());
-        const auto i = upload(device, indices, mesh.name + " indices", runes::BufferUsage::acceleration_build_input);
+        pack.finish();
+        const auto i = upload(device, indices, mesh.name + " indices",metrics,runes::BufferUsage::acceleration_build_input);
         const auto build_start = std::chrono::steady_clock::now();
         result.meshes.push_back(require(rt.create_mesh(result.positions, i), "build mesh '" + mesh.name + "'"));
         result.as_build_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-build_start).count();
     }
+    StartupTimer instances_prepare{metrics,"accel_instance_prepare"};
     std::vector<runes::raytracing::Instance> instances; instances.reserve(scene.instances.size());
     for (const auto &source : scene.instances) {
         runes::raytracing::Instance instance{.mesh = result.meshes[source.mesh_index]};
@@ -182,6 +218,7 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene) {
             instance.object_to_world.columns[c][r] = source.object_to_world(r,c);
         instances.push_back(std::move(instance));
     }
+    instances_prepare.finish();
     const auto build_start = std::chrono::steady_clock::now();
     result.accel = require(rt.create_accel(instances), "build scene instances");
     result.as_build_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-build_start).count();

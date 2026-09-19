@@ -252,10 +252,14 @@ before publishing Sowilo commits that reference them.
 
 ## Measurement methods
 
-Measure a committed Release executable and record both Sowilo and Runes Git
+Measure a Release executable and record both Sowilo and Runes Git
 revisions, dirty flags, binary and input hashes, command line, device, driver,
 toolchain, power conditions and process environment for each run. Store raw
 records, logs and generated images under ignored `out/measurements/`.
+For deliberately uncommitted experiments, archive the complete source of both
+repositories (including new files), per-file hashes and diffs before measuring.
+Record the dirty revisions as such; a base commit alone does not identify the
+candidate. Do not commit merely to obtain a measurement identifier.
 
 Disable native validation in measurement processes. For Vulkan, unset
 `RUNES_VULKAN_VALIDATION` and `VK_LAYER_VALIDATE_SYNC`: setting the former to `0`
@@ -281,6 +285,87 @@ timestamps cover the whole batch submission, including uniform transfers and
 finite-status readback, rather than an isolated path kernel. Do not add nested
 timings together. Report each process's median, mean and p10/p90 alongside the
 raw series before aggregating repetitions. No speedup target is assumed.
+
+### Startup and resource contracts
+
+Render JSON includes `timing.startup` even without `--time`, and the run log
+retains the same aggregates on failure. `cpu_operation_ms` separates JSON reads
+and parsing, instance conversion, PLY loading, PNG decoding, pixel packing and
+range statistics, texture graph preparation, mip filtering/encoding and texture
+upload recording, submission and waiting. Geometry validation, instance/attribute
+preparation and transfer recording/submission/waiting are also separate. Repeated operations are
+accumulated; these are nested wall-clock intervals, not CPU utilization or
+disjoint stages. Do not sum them, or GPU submission durations, into startup time.
+Use `first_completed_submission_cpu_ms` and the enclosing stages for comparisons.
+Missing GPU entries mean unavailable, not zero duration.
+
+The `counts` object records decoded assets/pixels, immutable statistics reuse,
+mutable image scans, texture and geometry transfer bytes/submissions, texture copy
+commands, completion checks and blocking waits. Texture transfers include packed
+and float atlases, metadata and the sRGB table. A wait is counted as blocking when
+the completion is not ready at the call; its CPU duration includes error checking.
+Submission CPU time includes the backend's staging allocation/copy and encoding.
+GPU timestamps cover whole transfer submissions, not CPU mip work or AS builds.
+
+Texture uploads default to 32 MiB per batch, at most two batch slots,
+256 MiB of tracked transient data and at most 256 copy commands per batch.
+Consecutive packed intervals in one bank coalesce, including mip boundaries.
+Only a full budget or the final resource handoff requires a blocking join; all
+completion errors are checked. Command data and native staging each consume one
+payload copy. Coalescing storage is released before submission and its temporary
+overlap with command data is accounted for while recording.
+A recording batch occupies a slot. Two CPU preparation tasks stream mip rows
+into owned chunks of at most 1 MiB; the queue retains at most 4 MiB of generated
+data, including the chunk being consumed. Packed base levels reference the
+unchanged scene storage directly. Atlas offsets are fixed before either task
+starts. Small mip chunks may arrive in a different order, but their addresses
+and contents cannot change.
+
+`texture_upload_payload_peak_bytes` is the payload retained in submitted batches;
+`texture_upload_transient_peak_bytes` also counts both copies and the recording
+buffer. `texture_mip_working_peak_bytes` counts admitted row caches and the exact
+allocated-element capacity of their output chunks. There are at most three
+unquantized float rows per mip, including the base; no full float mip chain or
+CPU float atlas is allocated. `texture_preparation_queue_peak_bytes` counts
+owned queued and consumer-held chunk capacity. `texture_preparation_tasks_peak`
+reports admitted concurrent tasks.
+`texture_preparation_reservation_peak_bytes` reserves producer workspace, queue
+capacity, actual metadata vector capacities and a fixed 2 MiB allowance for
+control objects, quantizer tables and alignment. `texture_preparation_peak_bytes`
+adds transfer copies to that reservation; it is a conservative upper bound,
+not a sampled process-memory peak. The 256 MiB limit never grows to fit an
+image. Task admission and queue backpressure bound memory; an unrepresentable
+minimum row workspace fails before GPU allocation. A further two-copy batch
+reservation covers Vulkan's completion worker releasing command/staging storage
+just after signaling completion (`texture_upload_retirement_reserve_bytes`).
+Original scene assets, GPU destination atlases and allocator caches are
+outside this transient-data budget; record process RSS/private commit separately.
+
+`texture_linear_unpack`, `mip_filter` and `mip_encode` accumulate worker-local
+intervals at row/chunk boundaries, merging once per image. Queue/admission waits
+are separate. These operation sums overlap across workers and with GPU transfers;
+compare enclosing resource preparation and first-sample wall time instead.
+The byte quantizer locates exact float32 transitions of the retained reference
+`encode_byte`, then uses a coarse bit-pattern lookup and threshold comparisons.
+Run `sowilo_texture_encoding_tests --exhaustive` in the measurement toolchain;
+every nonzero-output float32 input in [0,1] must match, as must boundary neighbors.
+`sowilo.mip_rows` compares every float bit and byte with the full-chain reference.
+The old full-chain implementation lives in `tests/mip_reference.hpp` only.
+Use `sowilo_texture_encoding_tests --benchmark` for the optional throughput
+microbenchmark; ordinary CTest runs only the deterministic correctness checks.
+
+The path integrator requests its initial 8x8x1 workgroup during compilation.
+`compile_kernel`/`compile_ms` therefore include the actual first native variant;
+the first sampling submission no longer needs to create its own variant, and
+compilation does not create an unused 1x1x1 variant.
+
+File-loaded `ImageTexture` pixels live in a shared immutable `ImageAsset` with
+statistics computed while packing/validating. Use `pixel()`, `coverage()`,
+`packed_pixels()`, `float_pixels()` and `alpha_pixels()` to inspect them.
+Programmatic scenes may still fill the mutable image/alpha/RGBA8 vectors; these
+are validated at each preparation entry point. Mixed immutable/mutable storage
+is rejected. Changing graph values, encoding, alpha flags or dimensions cannot
+silently reuse a stale validation result.
 
 ### Scheduling and interaction checks
 

@@ -2,6 +2,7 @@
 
 #include "camera/camera.hpp"
 #include "core/error.hpp"
+#include "core/startup_metrics.hpp"
 #include "film/response.hpp"
 #include "geometry/mesh.hpp"
 #include "geometry/obj_loader.hpp"
@@ -50,6 +51,6 @@ struct HostScene {
 };
 
 // Reads and validates a sowilo.scene document; performs no GPU work.
-[[nodiscard]] HostScene load_scene(const std::filesystem::path &path);
+[[nodiscard]] HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics = nullptr);
 
 } // namespace sowilo

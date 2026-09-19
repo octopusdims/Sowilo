@@ -250,7 +250,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     record.finish();
     PreparationPhase compile{observer,"compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_gpu(device.compile(kernel));
+    impl_->pipeline = check_gpu(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
     impl_->compile_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
     compile.finish();
 }

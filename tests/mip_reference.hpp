@@ -14,8 +14,8 @@ struct RgbaPixels {
     std::vector<float> pixels; // Four floats per pixel, top-to-bottom rows.
 };
 
-// Area-weighted box filtering preserves the image average for odd dimensions
-// as well as powers of two. Every chain ends at 1x1.
+// Independent full-chain reference for the streaming mip tests. Keep the
+// original weight expressions and accumulation order unchanged.
 inline std::vector<RgbaPixels> build_mip_chain(RgbaPixels source) {
     if (!source.width || !source.height || source.pixels.size() % 4 != 0 ||
         source.pixels.size() / 4 != std::uint64_t(source.width) * source.height)

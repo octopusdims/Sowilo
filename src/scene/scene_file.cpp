@@ -137,11 +137,20 @@ Mat4 transform(const Json &value, const std::string &where) {
 }
 } // namespace
 
-HostScene load_scene(const std::filesystem::path &path) {
+HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics) {
     const auto source = std::filesystem::absolute(path).lexically_normal();
     const std::string root = location(source);
-    std::ifstream input(source);
+    StartupTimer read{metrics,"json_read"};
+    std::ifstream input(source,std::ios::binary | std::ios::ate);
     if (!input) fail(root, "cannot open scene JSON");
+    const auto size = input.tellg();
+    if (size < 0 || static_cast<std::uint64_t>(size) > std::string{}.max_size()) fail(root,"invalid scene JSON size");
+    std::string json_text(static_cast<std::size_t>(size),'\0');
+    input.seekg(0,std::ios::beg);
+    if (size && !input.read(json_text.data(),size)) fail(root,"cannot read scene JSON");
+    if (metrics) metrics->count("json_bytes",json_text.size());
+    read.finish();
+    StartupTimer parse{metrics,"json_parse"};
     Json document;
     // nlohmann's default DOM parser silently overwrites duplicate object keys.
     // Reject them here so a misspelled or repeated scene declaration cannot disappear.
@@ -153,8 +162,10 @@ HostScene load_scene(const std::filesystem::path &path) {
         else if (event == Json::parse_event_t::object_end) object_keys.pop_back();
         return true;
     };
-    try { document = Json::parse(input, callback); }
+    try { document = Json::parse(json_text, callback); }
     catch (const Json::exception &error) { fail(root, error.what()); }
+    parse.finish();
+    std::string{}.swap(json_text);
     fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
         "camera", "film", "textures", "surfaces", "media", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
@@ -262,7 +273,7 @@ HostScene load_scene(const std::filesystem::path &path) {
                 (extension == ".png" ? "|" + encoding : "|linear");
             if (image_resources.contains(resource_key)) image.shared_pixels = image_resources.at(resource_key);
             else {
-                auto decoded = load_texture_image(filename, encoding == "srgb");
+                auto decoded = load_texture_image(filename, encoding == "srgb",metrics);
                 decoded.name = std::move(image.name);
                 image = std::move(decoded);
                 image_resources.emplace(resource_key, index(scene.images.size(), where));
@@ -316,7 +327,9 @@ HostScene load_scene(const std::filesystem::path &path) {
     std::vector<TextureRange> texture_bounds;
     try {
         texture_order = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
-        texture_bounds = texture_ranges(scene.textures, texture_order, scene.images, scene.checkers);
+        const auto statistics = prepare_image_statistics(scene.images,metrics);
+        StartupTimer ranges{metrics,"texture_graph_ranges"};
+        texture_bounds = texture_ranges(scene.textures, texture_order, scene.images, scene.checkers,statistics);
     } catch (const std::invalid_argument &error) { fail(root + "/textures", error.what()); }
     auto validate_root = [&](std::uint32_t i, const std::string &where, bool bounded = true) {
         const auto b = texture_bounds[i].upper;
@@ -431,6 +444,7 @@ HostScene load_scene(const std::filesystem::path &path) {
             else {
                 const auto degenerate = geometry.contains("degenerate") ? word(geometry,"degenerate",where) : "reject";
                 if (degenerate != "reject" && degenerate != "discard") fail(where,"PLY degenerate must be reject or discard");
+                StartupTimer ply{metrics,"ply_load"};
                 mesh = load_ply(filename,{.preserve_normal_magnitude=normal == "source_weighted",
                                          .discard_degenerate=degenerate == "discard"});
             }
@@ -452,6 +466,7 @@ HostScene load_scene(const std::filesystem::path &path) {
         mesh.name = word(geometry, "id", where);
         insert(mesh_names, mesh.name, scene.meshes.size(), where); scene.meshes.push_back(std::move(mesh));
     }
+    StartupTimer instances{metrics,"instance_conversion"};
     for (const auto &instance : list(document, "instances", root)) {
         const auto where = root + "/instances";
         fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation"}, where);
@@ -470,6 +485,8 @@ HostScene load_scene(const std::filesystem::path &path) {
         catch (const std::exception &error) { fail(where, error.what()); }
         insert(instance_names, value.name, scene.instances.size(), where); scene.instances.push_back(value);
     }
+    instances.finish();
+    if (metrics) { metrics->count("scene_instances",scene.instances.size()); metrics->count("scene_meshes",scene.meshes.size()); }
     if (scene.instances.empty()) fail(root + "/instances", "scene must contain at least one instance");
     if (document.contains("environment")) {
         const auto &environment = document.at("environment");

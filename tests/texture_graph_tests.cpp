@@ -1,6 +1,7 @@
 #include "surface/gpu_materials.hpp"
 #include "test_device.hpp"
 #include "texture/image_loader.hpp"
+#include "mip_reference.hpp"
 #include <nlohmann/json.hpp>
 #include <stb_image_write.h>
 #include <chrono>
@@ -100,8 +101,8 @@ void run(Device &device) {
     check(stbi_write_png(png_path.string().c_str(), 1, 1, 3, gray, 3) != 0, "write scalar PNG fixture");
     const unsigned char rgba[] = {64,128,192,96};
     check(stbi_write_png((temp.path/"rgb.png").string().c_str(),1,1,4,rgba,4) != 0,"write RGB average fixture");
-    near(load_reflectance_image(png_path, false).image.pixels[0].x, 128.f/255.f, "linear PNG keeps data values");
-    near(load_reflectance_image(png_path).image.pixels[0].x, .2158605f, "color PNG decodes sRGB");
+    near(load_texture_image(png_path, false).pixel(0).x, 128.f/255.f, "linear PNG keeps data values");
+    near(load_texture_image(png_path).pixel(0).x, .2158605f, "color PNG decodes sRGB");
     write_scene(path, original);
     auto scene = load_scene(path);
     check(scene.textures.size() == 15, "all typed graph nodes loaded");
@@ -220,8 +221,16 @@ void packed_images(Device &device) {
     packed.push_back(view); floating.push_back(view);
     packed.push_back(floating[1]); floating.push_back(floating[1]); // Mixed encodings use distinct atlas offsets.
     // Tiny banks force texels, rows and mip levels to cross resource boundaries.
-    const auto encoded = upload_images(device, packed, 16);
+    const auto encoded = upload_images(device, packed, 16, nullptr,
+        {.batch_bytes=64,.max_in_flight=2,.transient_bytes=4u<<20});
     const auto reference = upload_images(device, floating);
+    const auto serial = upload_images(device,packed,16,nullptr,
+        {.batch_bytes=64,.max_in_flight=2,.transient_bytes=4u<<20,.preparation_tasks=1});
+    check(require(serial.info.download()) == require(encoded.info.download()),"parallel image view layout changed");
+    check(require(serial.levels.download()) == require(encoded.levels.download()),"parallel mip layout changed");
+    check(require(serial.pixels.download()) == require(encoded.pixels.download()),"parallel float atlas changed");
+    for (unsigned i = 0; i < serial.packed.size(); ++i)
+        check(require(serial.packed[i].download()) == require(encoded.packed[i].download()),"parallel packed atlas changed");
     check(encoded.pixels.size() == 42 && encoded.packed.size() == 8, "only the float image uses float storage; packed rows cross banks");
     const auto info = require(encoded.info.download());
     check(info[0][2] == info[3][2], "packed texture views share every mip level");
@@ -232,6 +241,23 @@ void packed_images(Device &device) {
     }
     for (unsigned i = 0; i < 3; ++i) for (unsigned p = 0; p < 35; ++p)
         check(bytes[levels[info[i][2]][2]+p] == packed[i].rgba8[p], "source PNG texels remain byte-exact");
+    for (unsigned i = 0; i < 3; ++i) {
+        RgbaPixels base{7,5,{}};
+        for (unsigned p = 0; p < 35; ++p) {
+            const auto v = floating[i].pixel(p);
+            base.pixels.insert(base.pixels.end(),{v.x,v.y,v.z,floating[i].coverage(p)});
+        }
+        const auto chain = build_mip_chain(std::move(base));
+        for (unsigned mip = 1; mip < chain.size(); ++mip) {
+            const auto offset = levels[info[i][2]+mip][2];
+            for (std::size_t p = 0; p < chain[mip].pixels.size()/4; ++p) {
+                const auto *v = chain[mip].pixels.data()+p*4;
+                const auto expected = encode_byte(v[0],packed[i].srgb) | (encode_byte(v[1],packed[i].srgb)<<8) |
+                    (encode_byte(v[2],packed[i].srgb)<<16) | (encode_byte(v[3],false)<<24);
+                check(bytes[offset+p] == expected,"uploaded mip differs from full-chain reference bytes");
+            }
+        }
+    }
     std::vector<float4> queries;
     for (unsigned image = 0; image < 3; ++image) for (unsigned p = 0; p < 35; ++p)
         queries.push_back({float(image), (p%7+.5f)/7.f, 1.f-(p/7+.5f)/5.f, 0.f});
@@ -264,11 +290,165 @@ void packed_images(Device &device) {
     const unsigned char rgba[]{10,20,30,40, 128,64,255,190};
     check(stbi_write_png(png_path.string().c_str(), 2, 1, 4, rgba, 8) != 0, "write packed PNG fixture");
     const auto decoded = load_texture_image(png_path);
-    check(decoded.image.pixels.empty() && decoded.alpha.empty() && decoded.rgba8.size() == 2 && decoded.has_alpha(),
+    check(decoded.float_pixels().empty() && decoded.alpha_pixels().empty() && decoded.packed_pixels().size() == 2 && decoded.has_alpha(),
           "asset loader keeps PNG channels packed, including alpha");
     for (unsigned i = 0; i < 2; ++i)
-        check(decoded.rgba8[i] == (unsigned(rgba[i*4]) | unsigned(rgba[i*4+1])<<8u |
+        check(decoded.packed_pixels()[i] == (unsigned(rgba[i*4]) | unsigned(rgba[i*4+1])<<8u |
             unsigned(rgba[i*4+2])<<16u | unsigned(rgba[i*4+3])<<24u), "PNG decoder preserves channel bytes");
+    for (bool srgb : {false,true}) for (bool alpha : {false,true}) {
+        auto shared = decoded;
+        shared.srgb = srgb; shared.packed_alpha = alpha;
+        ImageTexture raw;
+        raw.image.width = 2; raw.image.height = 1; raw.srgb = srgb; raw.packed_alpha = alpha;
+        raw.rgba8.assign(decoded.packed_pixels().begin(),decoded.packed_pixels().end());
+        const auto a = image_statistics(shared), b = image_statistics(raw);
+        check(a.lower.x == b.lower.x && a.lower.y == b.lower.y && a.lower.z == b.lower.z &&
+              a.upper.x == b.upper.x && a.upper.y == b.upper.y && a.upper.z == b.upper.z &&
+              a.alpha_lower == b.alpha_lower && a.alpha_upper == b.alpha_upper,
+              "immutable byte extrema must match the pixel scan for every encoding");
+    }
+    auto invalid = decoded;
+    invalid.image.width = 1;
+    rejects([&] { (void)upload_images(device,{invalid}); },"dimensions");
+    invalid = decoded; invalid.image.pixels.push_back({1,1,1});
+    rejects([&] { (void)upload_images(device,{invalid}); },"immutable and mutable");
+    ImageTexture editable;
+    editable.image = {1,1,{{.2f,.4f,.6f}}};
+    (void)upload_images(device,{editable});
+    editable.image.pixels[0].x = 2.f;
+    rejects([&] { (void)upload_images(device,{editable}); },"reflectance");
+    StartupMetrics metrics;
+    (void)upload_images(device,{decoded},1u << 27,&metrics);
+    const auto measured = metrics.snapshot();
+    check(measured.counts.at("image_statistics_reused") == 1 &&
+          !measured.counts.contains("image_statistics_scanned"),"file asset statistics must be reused");
+    ImageTexture forward_view;
+    forward_view.shared_pixels = 1;
+    const auto forward = upload_images(device,{forward_view,decoded});
+    const auto forward_info = require(forward.info.download());
+    check(forward_info[0] == forward_info[1],"forward pixel-owner reference changed the atlas layout");
+    rejects([&] { (void)upload_images(device,{decoded},16,nullptr,{.preparation_tasks=0}); },"one or two tasks");
+    // A huge user budget must fail arithmetic validation before attempting any
+    // allocation of a batch whose command/staging/retirement copies overflow.
+    rejects([&] {
+        constexpr auto maximum = std::numeric_limits<std::size_t>::max();
+        (void)upload_images(device,{decoded},16,nullptr,
+            {.batch_bytes=(maximum/4)&~std::size_t{3},.transient_bytes=maximum});
+    },"budget");
+}
+void upload_batches(Device &device) {
+    StartupMetrics metrics;
+    auto a = device.create_buffer<std::uint32_t>(48), b = device.create_buffer<std::uint32_t>(9);
+    TextureUploadBatch batch{device,&metrics,{.batch_bytes=1024,.max_in_flight=2,.transient_bytes=4096}};
+    for (unsigned i = 0; i < 16; ++i) {
+        std::array<std::uint32_t,3> values{i*3,i*3+1,i*3+2};
+        batch.append(a,values,i*3);
+        values.fill(999); // Both coalescing and recorded commands own their input.
+    }
+    std::array<std::uint32_t,9> other{11,22,33,44,55,66,77,88,99};
+    batch.append(b,other);
+    batch.finish(); batch.finish();
+    auto actual = require(a.download());
+    for (unsigned i = 0; i < actual.size(); ++i) check(actual[i] == i,"coalesced upload lost source data");
+    check(require(b.download()) == std::vector<std::uint32_t>(other.begin(),other.end()),"bank switch lost upload data");
+    const auto coalesced = metrics.snapshot().counts;
+    check(coalesced.at("texture_upload_submissions") == 1 && coalesced.at("texture_upload_commands") == 2,
+          "adjacent small intervals must coalesce while different buffers share a submission");
+    check(coalesced.at("texture_upload_bytes") == (48+9)*4,"upload byte accounting");
+    rejects([&] { batch.append(b,other); },"finished");
+    {
+        StartupMetrics empty_metrics;
+        TextureUploadBatch empty{device,&empty_metrics,
+            {.batch_bytes=64,.max_in_flight=2,.transient_bytes=256,.max_commands=1}};
+        const std::array<std::uint32_t,1> value{17};
+        empty.append(a,value);
+        empty.upload(b,std::span<const std::uint32_t>{});
+        empty.append(b,value);
+        empty.finish();
+        check(empty_metrics.snapshot().counts.at("texture_upload_submissions") == 2,
+              "empty upload must not let a batch exceed the copy command limit");
+    }
+
+    for (auto working : {std::size_t{0},std::size_t{64}}) {
+        StartupMetrics bounded;
+        auto target = device.create_buffer<std::uint32_t>(97);
+        TextureUploadBatch chunks{device,&bounded,{.batch_bytes=32,.max_in_flight=2,.transient_bytes=128}};
+        chunks.working_set(working);
+        std::vector<std::uint32_t> values(97);
+        for (unsigned i = 0; i < values.size(); ++i) values[i] = i*17;
+        chunks.append(target,values);
+        const std::array<std::uint32_t,7> replacement{9,8,7,6,5,4,3};
+        chunks.append(target,replacement);
+        chunks.finish();
+        std::copy(replacement.begin(),replacement.end(),values.begin());
+        check(require(target.download()) == values,"batched uploads must preserve offset, tail and overwrite order");
+        const auto counts = bounded.snapshot().counts;
+        check(counts.at("texture_upload_submissions") == 13,"large uploads must split at the batch budget");
+        check(counts.at("texture_upload_in_flight_peak") <= (working ? 1 : 2),"in-flight batch bound exceeded");
+        check(counts.at("texture_upload_transient_peak_bytes") <= (working ? 64 : 128),"command/staging budget exceeded");
+        check(counts.at("texture_preparation_peak_bytes") <= 128,"mip working set was not budgeted");
+    }
+    StartupMetrics commands;
+    auto target = device.create_buffer<std::uint32_t>(8);
+    {
+        TextureUploadBatch capped{device,&commands,{.batch_bytes=64,.max_in_flight=2,.transient_bytes=256,.max_commands=2}};
+        for (unsigned i = 0; i < 8; ++i) {
+            const std::uint32_t value = i;
+            capped.append(target,std::span{&value,1},7-i);
+        }
+        capped.finish();
+    }
+    check(commands.snapshot().counts.at("texture_upload_submissions") == 4,"nonadjacent command count must also be bounded");
+    auto reversed = require(target.download());
+    for (unsigned i = 0; i < 8; ++i) check(reversed[i] == 7-i,"nonadjacent upload order changed");
+    {
+        TextureUploadBatch interrupted{device,nullptr,{.batch_bytes=16,.max_in_flight=2,.transient_bytes=64}};
+        interrupted.append(target,reversed);
+        rejects([&] { interrupted.append(target,other); },"out of bounds");
+        // Destructor drains already submitted work after a preparation failure.
+    }
+    check(require(target.download()) == reversed,"failed preparation released in-flight resources early");
+    rejects([&] { TextureUploadBatch bad{device,nullptr,{.batch_bytes=0}}; },"budget");
+    rejects([&] { TextureUploadBatch bad{device,nullptr,{.batch_bytes=64,.transient_bytes=64}}; },"budget");
+    rejects([&] {
+        TextureUploadBatch bad{device,nullptr,{.batch_bytes=32,.transient_bytes=128}};
+        bad.working_set(65);
+    },"budget");
+}
+void preparation_queue() {
+    using sowilo::detail::ImagePreparationQueue;
+    using sowilo::detail::ImagePreparationJob;
+    using sowilo::detail::ImageUploadChunk;
+    const std::array<ImagePreparationJob,2> jobs{{{.owner=0,.workspace=16},{.owner=1,.workspace=16}}};
+    auto prepare = [](const ImagePreparationJob &job,auto emit) {
+        for (unsigned i = 0; i < 20; ++i) {
+            ImageUploadChunk chunk{.offset=job.owner*20+i,.size=1,.capacity=1,.is_packed=true,
+                                   .packed=std::make_unique<std::uint32_t[]>(1)};
+            chunk.packed[0] = chunk.offset;
+            emit(std::move(chunk));
+        }
+    };
+    StartupMetrics metrics;
+    std::array<unsigned,40> output{};
+    ImagePreparationQueue queue(16,4);
+    queue.run(jobs,2,prepare,[&](const ImageUploadChunk &chunk) { output[chunk.offset] = chunk.packed[0]; },&metrics);
+    for (unsigned i = 0; i < output.size(); ++i) check(output[i] == i,"queue lost chunk ownership or data");
+    const auto counts = metrics.snapshot().counts;
+    check(counts.at("texture_preparation_tasks_peak") == 1,"workspace admission must serialize jobs that cannot coexist");
+    check(counts.at("texture_mip_working_peak_bytes") == 16,"workspace reservation exceeded");
+    check(counts.at("texture_preparation_queue_peak_bytes") == 4,"consumer-held chunk escaped queue accounting");
+    rejects([&] {
+        ImagePreparationQueue too_small(15,4);
+        too_small.run(jobs,2,prepare,[](const auto &) {},nullptr);
+    },"workspace");
+    rejects([&] {
+        ImagePreparationQueue failed(16,4);
+        failed.run(jobs,2,[](const auto &,auto) { throw std::runtime_error("producer fault"); },[](const auto &) {},nullptr);
+    },"producer fault");
+    rejects([&] {
+        ImagePreparationQueue failed(16,4);
+        failed.run(jobs,2,prepare,[](const auto &) { throw std::runtime_error("consumer fault"); },nullptr);
+    },"consumer fault");
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -276,6 +456,8 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         run(device);
         packed_images(device);
+        upload_batches(device);
+        preparation_queue();
         std::cout << checks << " texture graph checks passed\n";
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

@@ -235,7 +235,7 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     const auto scene = load_scene(path);
     check(scene.images.size() == 1 && scene.materials[0].image_index == 0u && !scene.materials[0].checker_index,
           "image references are separate from checkers");
-    check(near(scene.images[0].image.pixels[0], {.4f,.5f,.6f}), "image loader preserves linear RGB and orientation");
+    check(near(scene.images[0].pixel(0), {.4f,.5f,.6f}), "image loader preserves linear RGB and orientation");
     check(near(scene.images[0].uv_scale.y, -3) && near(scene.images[0].uv_offset.x, .1f), "image UV mapping preserved");
     document["textures"].push_back(document["textures"][0]);
     write_text(path, document.dump());
@@ -249,23 +249,24 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const unsigned char png_bytes[] = {255, 0, 0};
     const auto png = temp / "red.png";
     check(stbi_write_png(png.string().c_str(), 1, 1, 3, png_bytes, 3) != 0, "write PNG fixture");
-    const auto png_image = load_reflectance_image(png);
-    check(png_image.image.width == 1 && png_image.image.height == 1 && near(png_image.image.pixels[0], {1, 0, 0}),
+    const auto png_image = load_texture_image(png);
+    check(png_image.image.width == 1 && png_image.image.height == 1 && near(png_image.pixel(0), {1, 0, 0}),
           "PNG sRGB 255 decodes to linear reflectance 1");
-    check(png_image.alpha.empty(), "RGB PNG must not fabricate an alpha plane");
+    check(!png_image.has_alpha(), "RGB PNG must not fabricate an alpha plane");
     const float exr_rgb[] = {.25f, .5f, 1.f};
     const auto exr = temp / "linear.exr";
     const char *error = nullptr;
     check(SaveEXR(exr_rgb, 1, 1, 3, 0, exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write EXR fixture");
-    const auto exr_image = load_reflectance_image(exr);
-    check(exr_image.image.width == 1 && exr_image.image.height == 1 && near(exr_image.image.pixels[0], {.25f, .5f, 1.f}),
+    const auto exr_image = load_texture_image(exr);
+    check(exr_image.image.width == 1 && exr_image.image.height == 1 && near(exr_image.pixel(0), {.25f, .5f, 1.f}),
           "EXR keeps linear reflectance");
-    check(exr_image.alpha.empty(), "RGB EXR must not fabricate an alpha plane");
+    check(!exr_image.has_alpha(), "RGB EXR must not fabricate an alpha plane");
     const float exr_rgba[] = {.25f, .5f, 1.f, .375f};
     const auto alpha_exr = temp / "alpha.exr";
     check(SaveEXR(exr_rgba, 1, 1, 4, 0, alpha_exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write RGBA EXR fixture");
-    const auto decoded_alpha = load_reflectance_image(alpha_exr);
-    check(decoded_alpha.alpha.size() == 1 && near(decoded_alpha.alpha[0], .375f), "EXR alpha remains linear");
+    const auto decoded_alpha = load_texture_image(alpha_exr);
+    check(decoded_alpha.has_alpha() && decoded_alpha.alpha_pixels().size() == 1 && near(decoded_alpha.coverage(0), .375f),
+          "EXR alpha remains linear");
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     document["textures"] = Json::array({{{"id", "png"}, {"type", "image"}, {"filename", "red.png"},
         {"coordinates", {{"type", "uv_mapping"}}}}});
@@ -276,13 +277,13 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     check(scene.images.size() == 1 && near(scene.images[0].pixel(0), {1, 0, 0}),
           "scene image textures accept PNG");
     write_text(temp / "hdr.exr", "not-an-exr");
-    rejects([&] { (void)load_reflectance_image(temp / "hdr.exr"); }, "EXR");
+    rejects([&] { (void)load_texture_image(temp / "hdr.exr"); }, "EXR");
     write_text(temp / "photo.jpg", "jpeg");
-    rejects([&] { (void)load_reflectance_image(temp / "photo.jpg"); }, "only PFM, PNG and EXR");
+    rejects([&] { (void)load_texture_image(temp / "photo.jpg"); }, "only PFM, PNG and EXR");
     const float bright[] = {2.f, 0.f, 0.f};
     check(SaveEXR(bright, 1, 1, 3, 0, (temp / "bright.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
           "write HDR EXR fixture");
-    rejects([&] { (void)load_reflectance_image(temp / "bright.exr"); }, "image reflectance");
+    rejects([&] { (void)load_texture_image(temp / "bright.exr"); }, "image reflectance");
     check(near(load_radiance_image(temp/"bright.exr").pixels[0],{2,0,0}),"radiance EXR retains values above one");
     document["environment"] = {{"type","image"},{"filename","bright.exr"},{"projection","equal_area"}};
     write_text(path,document.dump());

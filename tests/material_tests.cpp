@@ -1,4 +1,5 @@
 #include "surface/gpu_materials.hpp"
+#include "mip_reference.hpp"
 #include "geometry/interaction.hpp"
 #include "test_device.hpp"
 

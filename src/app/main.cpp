@@ -39,6 +39,12 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
     Progress progress{std::cerr, interactive_stderr(), hide_progress};
     Json stages = {{"validate_plan", validation_ms}}, submissions = Json::array();
     Json preparation_phases = Json::object(), preview_updates = Json::array();
+    StartupMetrics startup;
+    auto startup_details = [&] {
+        const auto metrics = startup.snapshot();
+        return Json{{"cpu_operation_ms",metrics.cpu_ms},{"gpu_submission_ms",metrics.gpu_ms},{"counts",metrics.counts},
+            {"scope","aggregated operations overlap with parent stages and GPU work; do not sum into total wall time"}};
+    };
     std::string current = "open log";
     std::string output_target;
     std::uint32_t completed = 0;
@@ -50,6 +56,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             for (auto &[name, value] : stages.items()) std::cout << "  " << name << ": " << value << '\n';
             std::cout << "  total: " << elapsed(start) << '\n';
             std::cout << "Preparation phases (nested, ms): " << preparation_phases.dump() << '\n';
+            std::cout << "Startup operations: " << startup_details().dump() << '\n';
             double cpu = 0., gpu = 0.;
             bool gpu_available = !submissions.empty();
             for (const auto &batch : submissions) {
@@ -77,7 +84,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         log.open(plan.log);
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         HostScene host;
-        stage("load_scene", [&] { host = load_scene(o.scene); });
+        stage("load_scene", [&] { host = load_scene(o.scene,&startup); });
         if (!o.size_set && host.film.resolution) {
             o.width = (*host.film.resolution)[0]; o.height = (*host.film.resolution)[1];
         }
@@ -126,7 +133,8 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             }
         };
         stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
-            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs}, observe); });
+            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs}, observe,&startup); });
+        log.record("INFO","startup",startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
             {"as_build_cpu_ms", renderer->as_build_ms()}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};
@@ -200,6 +208,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         Json timing = preparation;
         timing.update({{"scene_load_cpu_ms", stages["load_scene"]}, {"first_completed_submission_cpu_ms", first_image_ms},
             {"preparation_phases_cpu_ms", preparation_phases},
+            {"startup",startup_details()},
             {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"submissions", submissions}, {"preview_updates", preview_updates},
             {"gpu_scope", "sampling submissions including uniform transfers and finite-status readbacks"},
             {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
@@ -225,7 +234,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         progress.finish(completed);
         log.record("ERROR", "stage", current + " failed: " + e.what());
         log.record("ERROR", "run", "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump() +
-            "; preparation=" + preparation_phases.dump());
+            "; preparation=" + preparation_phases.dump() + "; startup=" + startup_details().dump());
         std::cerr << "Sowilo: " << current << " failed: " << e.what() << '\n';
         if (!output_target.empty()) {
             std::cerr << "Failed output: " << output_target << '\n';

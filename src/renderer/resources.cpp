@@ -5,14 +5,15 @@
 namespace sowilo {
 
 RenderResources prepare_render_resources(const runes::Device &device, const HostScene &host,
-    const RenderSettings &settings, const PreparationObserver &observer) {
+    const RenderSettings &settings, const PreparationObserver &observer, StartupMetrics *metrics) {
     PreparationPhase phase{observer, "prepare_render_resources"};
     RenderResources result;
     const auto camera_data = perspective_data(host.camera);
     result.camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));
     result.thin_lens = host.camera.lens_radius > 0.f;
     result.film = prepare_film_response(host.film);
-    result.materials = upload_materials(device, host);
+    result.materials = upload_materials(device, host,metrics);
+    StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};
     const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);
     result.lights = upload_light_set(device, lights, environment);

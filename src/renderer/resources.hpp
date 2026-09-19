@@ -24,6 +24,6 @@ struct RenderResources {
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,
-    const HostScene &, const RenderSettings &, const PreparationObserver & = {});
+    const HostScene &, const RenderSettings &, const PreparationObserver & = {}, StartupMetrics * = nullptr);
 
 } // namespace sowilo

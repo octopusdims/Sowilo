@@ -1,6 +1,7 @@
 #include "app/progress.hpp"
 #include "app/run_log.hpp"
 #include "core/preparation.hpp"
+#include "core/startup_metrics.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -77,6 +78,16 @@ int main() {
         try { PreparationPhase interrupted{observer,"compile"}; throw std::runtime_error("compile failure"); }
         catch (const std::runtime_error &) {}
         check(started == 2 && ended == 2 && failed == 1, "preparation failure loses or duplicates timing");
+        StartupMetrics metrics;
+        metrics.count("bytes",5); metrics.count("bytes",7);
+        metrics.peak("peak",8); metrics.peak("peak",3);
+        { StartupTimer timer{&metrics,"decode"}; timer.finish(); timer.finish(); }
+        try { StartupTimer timer{&metrics,"failure"}; throw std::runtime_error("expected"); }
+        catch (const std::runtime_error &) {}
+        const auto snapshot = metrics.snapshot();
+        check(snapshot.counts.at("bytes") == 12 && snapshot.counts.at("peak") == 8 &&
+              snapshot.cpu_ms.contains("decode") && snapshot.cpu_ms.contains("failure"),
+              "startup aggregates must retain repeated and interrupted operations");
         std::cout << "app progress and log tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

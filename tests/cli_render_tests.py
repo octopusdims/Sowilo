@@ -53,6 +53,10 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
         assert re.fullmatch(r"[0-9a-f]{40}", metadata[component]["commit"])
         assert type(metadata[component]["dirty"]) is bool
     assert "batch_spp" not in metadata and "batches" not in metadata["timing"]
+    startup = metadata["timing"]["startup"]
+    assert {"json_read", "json_parse", "instance_conversion"} <= startup["cpu_operation_ms"].keys()
+    assert startup["counts"]["scene_instances"] > 0 and startup["counts"]["json_bytes"] > 0
+    assert all(value >= 0 for value in startup["cpu_operation_ms"].values())
     assert metadata["scheduling"] == {
         "mode": "automatic", "first_spp": 1, "max_spp": 64, "target_ms": 16 if preview else 100,
         "smoothing": .25, "max_growth": 2, "poll_ms": 5, "preview_hz": 30, "progress_ms": 100}

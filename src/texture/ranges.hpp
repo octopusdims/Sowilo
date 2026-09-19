@@ -2,6 +2,7 @@
 #include "texture/graph.hpp"
 #include "texture/image.hpp"
 #include "texture/checker.hpp"
+#include "core/startup_metrics.hpp"
 #include <algorithm>
 
 namespace sowilo {
@@ -14,57 +15,43 @@ inline std::uint32_t image_pixel_owner(const std::vector<ImageTexture> &images, 
     return owner;
 }
 
+// One preparation call per upload. Reused within the call, never retained for
+// mutable scenes across edits. File-owned pixel assets carry immutable bounds.
+inline std::vector<ImageStatistics> prepare_image_statistics(const std::vector<ImageTexture> &images,
+                                                            StartupMetrics *metrics = nullptr) {
+    StartupTimer timer{metrics,"texture_range_scan"};
+    std::vector<ImageStatistics> result(images.size());
+    for (std::uint32_t i = 0; i < images.size(); ++i) {
+        if (image_pixel_owner(images,i) != i) continue;
+        result[i] = image_statistics(images[i]);
+        if (metrics) metrics->count(images[i].asset ? "image_statistics_reused" : "image_statistics_scanned");
+    }
+    return result;
+}
+
 // Conservative component-wise bounds, sufficient for reflectance and roughness
 // validation without silently clamping the user's texture expression.
 inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &nodes,
     const std::vector<std::uint32_t> &topology, const std::vector<ImageTexture> &images,
-    const std::vector<Checker> &checkers) {
+    const std::vector<Checker> &checkers, std::span<const ImageStatistics> statistics) {
+    if (statistics.size() != images.size()) throw std::invalid_argument("image statistics dimensions do not match");
     auto maximum = [](Vec3 a, Vec3 b) { return Vec3{std::max(a.x,b.x), std::max(a.y,b.y), std::max(a.z,b.z)}; };
     auto minimum = [](Vec3 a, Vec3 b) { return Vec3{std::min(a.x,b.x), std::min(a.y,b.y), std::min(a.z,b.z)}; };
     auto product = [](Vec3 a, Vec3 b) { return Vec3{a.x*b.x,a.y*b.y,a.z*b.z}; };
     auto valid = [](Vec3 v) { return finite(v) && v.x >= 0.f && v.y >= 0.f && v.z >= 0.f; };
-    std::vector<std::optional<TextureRange>> image_bounds(images.size());
-    std::vector<std::optional<std::pair<float, float>>> image_alpha_bounds(images.size());
     std::vector<TextureRange> bounds(nodes.size());
     for (const auto i : topology) {
         const auto &node = nodes[i];
         TextureRange range{node.value, node.value};
         if (node.operation == TextureOperation::Image) {
             const auto owner = image_pixel_owner(images, node.first);
-            if (!image_bounds[owner]) {
-                const auto &texture = images[owner];
-                const auto &image = texture.image;
-                if (!image.width || !image.height || texture.pixel_count() != std::uint64_t(image.width) * image.height)
-                    throw std::invalid_argument("invalid image dimensions");
-                if (!texture.rgba8.empty() && (!image.pixels.empty() || !texture.alpha.empty()))
-                    throw std::invalid_argument("image has both packed and floating-point pixels");
-                TextureRange r{{1,1,1}, {}};
-                for (std::size_t p = 0; p < texture.pixel_count(); ++p) {
-                    const auto pixel = texture.pixel(p);
-                    if (!valid(pixel) || pixel.x > 1.f || pixel.y > 1.f || pixel.z > 1.f)
-                        throw std::invalid_argument("image reflectance must be in [0,1]");
-                    r.lower = minimum(r.lower, pixel); r.upper = maximum(r.upper, pixel);
-                }
-                image_bounds[owner] = r;
-                if (texture.has_alpha()) {
-                    if (texture.rgba8.empty() && texture.alpha.size() != texture.pixel_count())
-                        throw std::invalid_argument("image alpha dimensions do not match");
-                    float low = 1.f, high = 0.f;
-                    for (std::size_t p = 0; p < texture.pixel_count(); ++p) {
-                        const auto value = texture.coverage(p);
-                        if (!std::isfinite(value) || value < 0.f || value > 1.f)
-                            throw std::invalid_argument("image alpha must be in [0,1]");
-                        low = std::min(low, value); high = std::max(high, value);
-                    }
-                    image_alpha_bounds[owner] = std::pair{low, high};
-                }
-            }
-            range = *image_bounds[owner];
+            const auto &s = statistics[owner];
+            range = {s.lower,s.upper};
             if (node.value_type == TextureValue::Float) {
                 if (node.channel == 4u) {
-                    if (!image_alpha_bounds[owner])
+                    if (!images[owner].has_alpha())
                         throw std::invalid_argument("alpha channel requires an image with an alpha plane");
-                    const auto [low, high] = *image_alpha_bounds[owner];
+                    const auto low = s.alpha_lower, high = s.alpha_upper;
                     range = {Vec3{low, low, low}, Vec3{high, high, high}};
                 } else {
                     auto scalar = [&](Vec3 b) {
@@ -93,6 +80,12 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
         bounds[i] = range;
     }
     return bounds;
+}
+
+inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &nodes,
+    const std::vector<std::uint32_t> &topology, const std::vector<ImageTexture> &images,
+    const std::vector<Checker> &checkers) {
+    return texture_ranges(nodes,topology,images,checkers,prepare_image_statistics(images));
 }
 
 } // namespace sowilo

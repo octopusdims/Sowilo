@@ -31,7 +31,8 @@ struct GpuMaterials {
     runes::Buffer<runes::uint2> alpha_roots;
     std::uint32_t features{};
 };
-inline GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene) {
+inline GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics = nullptr) {
+    StartupTimer total{metrics,"materials_prepare"};
     auto valid = [](bool condition, const std::string &where, const char *message) {
         if (!condition) throw std::invalid_argument("GPU materials: " + where + ": " + message);
     };
@@ -46,8 +47,11 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     GpuMaterials result;
     auto image_resource = [&](std::uint32_t i) { return image_pixel_owner(scene.images, i); };
     for (std::uint32_t i = 0; i < scene.images.size(); ++i) (void)image_resource(i);
+    const auto statistics = prepare_image_statistics(scene.images,metrics);
+    StartupTimer graph{metrics,"texture_graph_prepare"};
     const auto topology = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
-    const auto bounds = texture_ranges(scene.textures, topology, scene.images, scene.checkers);
+    const auto bounds = texture_ranges(scene.textures, topology, scene.images, scene.checkers,statistics);
+    graph.finish();
     std::vector<runes::uint4> program_nodes, roots, mapping_roots;
     std::vector<runes::uint2> transmission_roots;
     std::vector<runes::float4> transmission;
@@ -210,7 +214,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     const bool has_images = !scene.images.empty();
     result.features |= has_images ? static_cast<std::uint32_t>(SceneFeature::Images) : 0u;
     if (has_images) {
-        result.images = upload_images(device, scene.images);
+        result.images = detail::upload_validated_images(device, scene.images, 1u << 27, metrics);
         result.image_indices = check_gpu(device.create_buffer<std::uint32_t>(images));
     }
     // Per-instance cutout programs compile into the same instruction stream as

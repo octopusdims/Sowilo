@@ -113,6 +113,12 @@ target_compile_definitions(sowilo PRIVATE
 
 if(SOWILO_BUILD_TESTS)
     enable_testing()
+    add_executable(sowilo_texture_encoding_tests tests/texture_encoding_tests.cpp)
+    target_link_libraries(sowilo_texture_encoding_tests PRIVATE sowilo_core)
+    add_test(NAME sowilo.texture_encoding COMMAND sowilo_texture_encoding_tests)
+    add_executable(sowilo_mip_rows_tests tests/mip_rows_tests.cpp)
+    target_link_libraries(sowilo_mip_rows_tests PRIVATE sowilo_core)
+    add_test(NAME sowilo.mip_rows COMMAND sowilo_mip_rows_tests)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME sowilo.baseline.contract COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_baseline_tests.py)
