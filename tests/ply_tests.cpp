@@ -116,6 +116,18 @@ void scene_integration(const std::filesystem::path &directory) {
     write(directory/"mesh.ply",fixture(true,true)); write(directory/"scene.json",json.dump());
     const auto scene = load_scene(directory/"scene.json");
     check(scene.meshes[0].triangles.size() == 1 && scene.meshes[0].preserve_normal_magnitude,"native scene selects explicit PLY options");
+    json["geometry"][0]["uv"] = "triangle";
+    json["instances"][0]["orientation"] = "source"; json["instances"][0]["reverse_orientation"] = true;
+    write(directory/"scene.json",json.dump());
+    const auto oriented = load_scene(directory/"scene.json");
+    check(oriented.meshes[0].triangle_uvs && oriented.instances[0].source_orientation && oriented.instances[0].reverse_orientation,
+          "source orientation and missing UV options parsed");
+    json["instances"][0]["orientation"] = "unknown"; write(directory/"scene.json",json.dump());
+    rejects([&] { (void)load_scene(directory/"scene.json"); },"unknown orientation rejected");
+    json["instances"][0]["orientation"] = "source";
+    json["geometry"][0]["uv"] = "unknown"; write(directory/"scene.json",json.dump());
+    rejects([&] { (void)load_scene(directory/"scene.json"); },"unknown missing UV mode rejected");
+    json["geometry"][0]["uv"] = "triangle";
     json["geometry"][0]["degenerate"] = "repair"; write(directory/"scene.json",json.dump());
     rejects([&] { (void)load_scene(directory/"scene.json"); },"unknown degeneracy policy rejected");
 }

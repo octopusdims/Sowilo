@@ -28,6 +28,8 @@ struct Instance {
     Mat4 world_to_object{};
     // Per-instance stochastic cutout override; falls back to the material's.
     std::optional<FloatTextureRef> alpha_texture;
+    bool source_orientation{};
+    bool reverse_orientation{};
 };
 struct HostScene {
     std::filesystem::path source_path;

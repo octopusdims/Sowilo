@@ -5,12 +5,17 @@
 
 namespace sowilo {
 
+enum GeometryFlag : std::uint32_t {
+    WeightedNormals = 1u, SourceOrientation = 2u, ReverseOrientation = 4u,
+    SwapsHandedness = 8u, TriangleUVs = 16u
+};
+
 struct GpuScene {
     runes::raytracing::Accel accel;
     std::vector<runes::raytracing::TriangleMesh> meshes;
     // Each mesh contributes its local vertices and indices exactly once.
     runes::Buffer<runes::float3> positions;
-    runes::Buffer<runes::float4> normals; // XYZ source normal, W authored flag.
+    runes::Buffer<runes::float4> normals; // XYZ normal; W bit 0 normal, bit 1 UV.
     runes::Buffer<runes::float2> uvs;
     runes::Buffer<runes::uint3> triangles;
     // Three affine rows per instance; inverses are recomputed on upload.

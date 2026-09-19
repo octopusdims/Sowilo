@@ -33,7 +33,7 @@ inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene
         const auto b1 = root * (1.f - v), b2 = root * v;
         const auto emission = lights.emission->read(choice);
         result.position = triangle.point(b1,b2);
-        result.normal = triangle.normal();
+        result.normal = geometric_normal(scene,instance,triangle,b1,b2);
         result.position_error = triangle_position_error(scene, instance, triangle, result.position);
         result.traversal_error = scene.traversal_error->read(instance);
         result.radiance = xyz(emission);
@@ -49,7 +49,8 @@ inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, 
     if_(id != ~0u, [&] {
         const auto value = lights.emission->read(id);
         const auto triangle = world_triangle(scene,hit.instance_index,hit.primitive_index);
-        if_((extract<3>(value) != 0.f) | (dot3(triangle.normal(), toward) > 0.f),
+        const auto ng = geometric_normal(scene,hit.instance_index,triangle,extract<0>(hit.barycentrics),extract<1>(hit.barycentrics));
+        if_((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f),
             [&] { radiance = xyz(value); });
     });
     return radiance;

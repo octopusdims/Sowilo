@@ -106,6 +106,9 @@ hit interpolation and emitter-only light tables. The native AOV and area suites
 independently compare transformed and mirrored instances against FP64 geometry,
 including weighted normals, tangent frames, area PDFs and ray-offset visibility.
 Malformed geometry and transforms must fail before native builds.
+Source-orientation cases cover mirrored nonuniform transforms, reversal,
+weighted/absent/zero normals, missing UVs, and agreement between sampled and
+hit emitter normals. Tangent-plane UV gradients must not flip with normals.
 
 PLY tests exercise indexed binary geometry, source normal weights, missing
 attributes, reordered float64 properties, CRLF headers and native scene options.

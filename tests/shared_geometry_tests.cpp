@@ -87,11 +87,76 @@ void invalid_geometry(const Device &device) {
     bad = source; bad.instances[0].object_to_world(0,0) = 1e30f; rejects(bad);
     bad = source; bad.instances[0].object_to_world(0,3) = INFINITY; rejects(bad);
 }
+
+void source_orientation(const Device &device) {
+    HostScene host; host.materials.emplace_back(); host.emitters.push_back({"light",{2,3,4},false});
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        Mesh mesh; mesh.preserve_normal_magnitude = true; mesh.triangle_uvs = kind != 3;
+        mesh.vertices = {{.position={0,0,0}}, {.position={2,0,0}}, {.position={0,3,0}}};
+        mesh.triangles = {{0,1,2}};
+        for (unsigned v = 0; v < 3; ++v) {
+            mesh.vertices[v].has_normal = kind == 0 || kind == 2;
+            mesh.vertices[v].normal = kind == 0 ? Vec3{0,.8f,-1.2f}*float(v+1) : Vec3{};
+            mesh.vertices[v].has_uv = kind == 0;
+            mesh.vertices[v].uv = {v == 1 ? 2.f : 0.f,v == 2 ? 3.f : 0.f};
+        }
+        host.meshes.push_back(mesh);
+        for (unsigned bits = 0; bits < 8; ++bits) {
+            Instance instance{.mesh_index=kind,.emitter_index=0};
+            instance.source_orientation = (bits&1) != 0; instance.reverse_orientation = (bits&2) != 0;
+            instance.object_to_world(0,0) = bits&4 ? -2.f : 2.f;
+            instance.object_to_world(1,1) = 3; instance.object_to_world(2,2) = .5f;
+            host.instances.push_back(instance);
+        }
+    }
+    const auto geometry = upload_geometry(device,host);
+    const auto lights = upload_light_set(device,make_light_set(host,{}),{});
+    auto output = device.create_buffer<float4>(32*5);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const Hit hit{Bool{true},Float{1.f},i,UInt{0u},Float2{float2{.25f,.5f}}};
+        const auto surface = surface_interaction(geometry,hit,Float3{float3{0,0,1}},Float{1.f},true);
+        const auto data = triangle_hit_data(geometry,hit,true);
+        const auto light = sample_area(lights.area,geometry,i,Float{.5625f},Float{2.f/3.f});
+        out.write(i*5u,pack(surface.ng,extract<0>(surface.uv)));
+        out.write(i*5u+1u,pack(surface.ns,extract<1>(surface.uv)));
+        out.write(i*5u+2u,pack(light.normal,extract<0>(area_emission(lights.area,geometry,hit,surface.wo))));
+        out.write(i*5u+3u,pack(data.grad_u,surface.footprint_u));
+        out.write(i*5u+4u,pack(data.grad_v,surface.footprint_v));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands; require(commands.dispatch(pipeline(output),32u,1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < 32; ++i) {
+        const auto kind = i/8, bits = i%8;
+        const bool source = bits&1, reverse = bits&2, mirror = bits&4;
+        const float sign = reverse ? -1.f : 1.f, winding = mirror ? -1.f : 1.f;
+        const float nz = sign*(source ? (kind == 0 ? -1.f : 1.f) : winding);
+        Vec3 ns{0,0,nz};
+        if (kind == 0) { ns = normalize(Vec3{0,.8f/3,-2.4f})*sign; if (ns.z*nz < 0) ns = -ns; }
+        near(values[i*5][2],nz,"geometric orientation preserves source/mirror/reverse semantics");
+        near(values[i*5+1][1],ns.y,"weighted authored shading normal Y");
+        near(values[i*5+1][2],ns.z,"weighted authored shading normal Z");
+        near(values[i*5+2][2],nz,"sampled emitter uses the same orientation as hit");
+        near(values[i*5+2][3],nz > 0 ? 2.f : 0.f,"one-sided emitter follows source orientation");
+        near(values[i*5][3],kind == 0 ? .5f : kind == 3 ? 0.f : .75f,"missing UV fallback preserves authored U");
+        near(values[i*5+1][3],kind == 0 ? 1.5f : kind == 3 ? 0.f : .5f,"missing UV fallback preserves authored V");
+        const float gx = winding*(kind == 0 ? .5f : kind == 3 ? 0.f : .25f);
+        const float gy = kind == 0 || kind == 3 ? 0.f : 1.f/9.f;
+        const float vy = kind == 0 ? 1.f/3.f : kind == 3 ? 0.f : 1.f/9.f;
+        near(values[i*5+3][0],gx,"U gradient follows raw edges regardless of normal orientation");
+        near(values[i*5+3][1],gy,"canonical triangle U gradient Y");
+        near(values[i*5+4][1],vy,"V gradient unaffected by normal orientation");
+        near(values[i*5+3][3],std::hypot(gx,gy),"source U footprint");
+        near(values[i*5+4][3],vy,"source V footprint");
+    }
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
         const auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        many_instances(device); invalid_geometry(device);
+        many_instances(device); invalid_geometry(device); source_orientation(device);
         std::cout << checks << " shared geometry checks passed\n";
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

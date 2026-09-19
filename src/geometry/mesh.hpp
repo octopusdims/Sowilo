@@ -23,6 +23,8 @@ struct Mesh {
     // Some source formats encode interpolation weights in normal magnitudes.
     // Keep those inverse-transformed values until the hit interpolation.
     bool preserve_normal_magnitude{};
+    // Use canonical triangle coordinates when a face has no authored UVs.
+    bool triangle_uvs{};
 };
 
 [[nodiscard]] Mesh make_quad_mesh(Vec3 a, Vec3 b, Vec3 c, Vec3 d);

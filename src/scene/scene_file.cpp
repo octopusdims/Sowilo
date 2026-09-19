@@ -380,8 +380,8 @@ HostScene load_scene(const std::filesystem::path &path) {
         const auto type = word(geometry, "type", where);
         Mesh mesh;
         if (type == "obj" || type == "ply") {
-            if (type == "obj") fields(geometry, {"id", "type", "filename", "normal"}, where);
-            else fields(geometry, {"id", "type", "filename", "normal", "degenerate"}, where);
+            if (type == "obj") fields(geometry, {"id", "type", "filename", "normal", "uv"}, where);
+            else fields(geometry, {"id", "type", "filename", "normal", "degenerate", "uv"}, where);
             const auto normal = geometry.contains("normal") ? word(geometry, "normal", where) : "source";
             if (normal != "source" && normal != "source_weighted")
                 fail(where, "mesh normal must be source or source_weighted");
@@ -393,6 +393,9 @@ HostScene load_scene(const std::filesystem::path &path) {
                 mesh = load_ply(filename,{.preserve_normal_magnitude=normal == "source_weighted",
                                          .discard_degenerate=degenerate == "discard"});
             }
+            const auto uv = geometry.contains("uv") ? word(geometry,"uv",where) : "zero";
+            if (uv != "zero" && uv != "triangle") fail(where,"missing UV mode must be zero or triangle");
+            mesh.triangle_uvs = uv == "triangle";
         } else if (type == "quad") {
             fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
             try {
@@ -410,8 +413,12 @@ HostScene load_scene(const std::filesystem::path &path) {
     }
     for (const auto &instance : list(document, "instances", root)) {
         const auto where = root + "/instances";
-        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
+        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation"}, where);
         Instance value; value.name = word(instance, "id", where);
+        const auto orientation = instance.contains("orientation") ? word(instance,"orientation",where) : "winding";
+        if (orientation != "winding" && orientation != "source") fail(where,"orientation must be winding or source");
+        value.source_orientation = orientation == "source";
+        value.reverse_orientation = flag(instance,"reverse_orientation",false,where);
         value.mesh_index = reference(mesh_names, word(instance, "geometry", where), where + "/geometry");
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
         if (instance.contains("area_emitter")) value.emitter_index = reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");

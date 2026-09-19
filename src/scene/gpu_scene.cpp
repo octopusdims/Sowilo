@@ -111,7 +111,13 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene) {
         valid(finite(traversal_error*world_bound) && finite(abs_product(m, inverse_translation)),
               label + " exceeds finite ray error bounds");
         offsets.push_back(mesh_offsets[instance.mesh_index]); materials.push_back(instance.material_index);
-        flags.push_back(scene.meshes[instance.mesh_index].preserve_normal_magnitude ? 1u : 0u);
+        const auto &mesh = scene.meshes[instance.mesh_index];
+        const double determinant = double(m(0,0))*(double(m(1,1))*m(2,2)-double(m(1,2))*m(2,1)) -
+            double(m(0,1))*(double(m(1,0))*m(2,2)-double(m(1,2))*m(2,0)) +
+            double(m(0,2))*(double(m(1,0))*m(2,1)-double(m(1,1))*m(2,0));
+        flags.push_back((mesh.preserve_normal_magnitude ? WeightedNormals : 0u) |
+            (mesh.triangle_uvs ? TriangleUVs : 0u) | (instance.source_orientation ? SourceOrientation : 0u) |
+            (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u));
         append_rows(transforms, m); append_rows(inverses, inverse); traversal.push_back(gpu(traversal_error));
     }
     GpuScene result;
@@ -130,8 +136,10 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene) {
     }
     {
         std::vector<runes::float4> normals; normals.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices)
-            normals.push_back(v.has_normal ? runes::float4{v.normal.x,v.normal.y,v.normal.z,1} : runes::float4{});
+        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) {
+            const auto n = v.has_normal ? v.normal : Vec3{};
+            normals.push_back({n.x,n.y,n.z,float(unsigned(v.has_normal) | (unsigned(v.has_uv)<<1))});
+        }
         result.normals = upload(device, normals, "normals");
     }
     {

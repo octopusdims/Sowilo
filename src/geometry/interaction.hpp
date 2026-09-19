@@ -1,5 +1,5 @@
 #pragma once
-#include "geometry/triangle.hpp"
+#include "geometry/normals.hpp"
 #include "surface/scattering.hpp"
 
 namespace sowilo::gpu {
@@ -26,8 +26,14 @@ inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, boo
     const auto area_vector = cross3(e1, e2);
     const auto area2 = sqrt(dot3(area_vector, area_vector));
     const auto ng = scale(area_vector, 1.f / area2);
-    const auto uv0 = scene.uvs->read(extract<0>(triangle.indices)), uv1 = scene.uvs->read(extract<1>(triangle.indices)),
-               uv2 = scene.uvs->read(extract<2>(triangle.indices));
+    const auto triangle_uvs = (scene.instance_flags->read(hit.instance_index) & TriangleUVs) != 0u;
+    auto corner_uv = [&](U index, runes::float2 fallback) {
+        auto uv = scene.uvs->read(index);
+        if_(triangle_uvs & (extract<3>(scene.normals->read(index)) < 2.f), [&] { uv = fallback; });
+        return uv;
+    };
+    const auto uv0 = corner_uv(extract<0>(triangle.indices),{0,0}), uv1 = corner_uv(extract<1>(triangle.indices),{1,0}),
+               uv2 = corner_uv(extract<2>(triangle.indices),{1,1});
     const auto u0 = extract<0>(uv0), v0 = extract<1>(uv0);
     const auto u1 = extract<0>(uv1), v1 = extract<1>(uv1);
     const auto u2 = extract<0>(uv2), v2 = extract<1>(uv2);
@@ -58,40 +64,13 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
                                    bool derivatives = false) {
     const auto data = triangle_hit_data(scene, hit, derivatives);
     const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
-    const auto b0 = 1.f - b1 - b2;
-    const auto inverse = affine(scene.inverses,hit.instance_index);
-    const auto weighted = scene.instance_flags->read(hit.instance_index) != 0u;
-    auto normal = [&](U index) {
-        const auto source = scene.normals->read(index);
-        Float3 n = data.ng;
-        if_(extract<3>(source) != 0.f, [&] {
-            n = inverse.transpose_vector(xyz(source));
-            if_(!weighted, [&] {
-                const auto magnitude = absolute_max(n);
-                n = normalized(make_float3(extract<0>(n)/magnitude, extract<1>(n)/magnitude, extract<2>(n)/magnitude));
-            });
-        });
-        return n;
-    };
-    const auto n0 = normal(extract<0>(data.triangle.indices)), n1 = normal(extract<1>(data.triangle.indices)),
-               n2 = normal(extract<2>(data.triangle.indices));
-    Float3 ns = scale(n0, b0) + scale(n1, b1) + scale(n2, b2);
-    // Weighted source normals may be arbitrarily small. Rescaling before the
-    // length calculation preserves their direction without an absolute cutoff.
-    const auto normal_scale = absolute_max(ns);
-    if_(normal_scale > 0.f, [&] {
-        ns = normalized(make_float3(extract<0>(ns) / normal_scale,
-            extract<1>(ns) / normal_scale, extract<2>(ns) / normal_scale));
-    });
-    const Float3 raw_ns = ns;
-    if_(dot3(ns, data.ng) < 0.f, [&] { ns = -ns; });
-    // A cancelling authored normal interpolation falls back to the geometric normal.
-    if_(dot3(ns, ns) < .5f, [&] { ns = data.ng; });
-    const auto width = cone_width / maximum(absolute(dot3(data.ng, wo)), 1e-6f);
-    Surface result{data.position, data.ng, ns, Float3{wo}, data.uv,
+    const auto normals = triangle_normals(scene,hit.instance_index,data.triangle,b1,b2);
+    const auto ns = normals.ns;
+    const auto width = cone_width / maximum(absolute(dot3(normals.ng, wo)), 1e-6f);
+    Surface result{data.position, normals.ng, ns, Float3{wo}, data.uv,
         width * sqrt(dot3(data.grad_u, data.grad_u)), width * sqrt(dot3(data.grad_v, data.grad_v)),
         triangle_position_error(scene, hit.instance_index, data.triangle, data.position),
-        scene.traversal_error->read(hit.instance_index), raw_ns};
+        scene.traversal_error->read(hit.instance_index), normals.raw_ns};
     if (derivatives) {
         // Source normal maps use an orthogonal, right-handed shading frame.
         result.dpdv = cross3(ns, data.dpdu);
@@ -101,9 +80,9 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
             result.dpdu = frame.tangent; result.dpdv = frame.bitangent;
         });
         const auto d = data.barycentric_derivatives;
-        result.dndu = scale(n1 - n0, extract<0>(d)) + scale(n2 - n0, extract<1>(d));
-        result.dndv = scale(n1 - n0, extract<2>(d)) + scale(n2 - n0, extract<3>(d));
-        if_(dot3(raw_ns, ns) < 0.f, [&] { result.dndu = -result.dndu; result.dndv = -result.dndv; });
+        result.dndu = scale(normals.n1 - normals.n0, extract<0>(d)) + scale(normals.n2 - normals.n0, extract<1>(d));
+        result.dndv = scale(normals.n1 - normals.n0, extract<2>(d)) + scale(normals.n2 - normals.n0, extract<3>(d));
+        if_(dot3(normals.raw_ns, ns) < 0.f, [&] { result.dndu = -result.dndu; result.dndv = -result.dndv; });
     }
     return result;
 }

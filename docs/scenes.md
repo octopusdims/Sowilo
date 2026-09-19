@@ -38,6 +38,15 @@ triangles. GPU upload separately checks representable transformed area bounds.
 The source file is unchanged, and all-zero geometry is rejected. Binary reads
 use bounded staging chunks and validate payload length before allocation.
 
+OBJ and PLY optionally use `"uv":"triangle"` to supply `(0,0), (1,0), (1,1)`
+at triangle corners without authored UVs; the default `"zero"` supplies zero.
+Instances default to `"orientation":"winding"`, facing shading normals to the
+world triangle winding. `"orientation":"source"` instead faces geometric
+normals to interpolated authored normals, or compensates mirrored transforms
+when source normals are absent or cancel. `"reverse_orientation":true` reverses
+the surface, including authored normals. Hit shading and single-sided area
+emission share these rules; UV gradients remain tied to the original edges.
+
 GPU shading and native acceleration structures share each mesh's local vertex
 and index data across instances. Hits resolve an instance and primitive pair,
 then transform positions, edges, normals and ray error bounds in the shader.
