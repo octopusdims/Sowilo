@@ -6,13 +6,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <fstream>
 #include <limits>
 #include <numbers>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace sowilo {
 namespace {
@@ -181,7 +182,6 @@ Mat4 transform(const Json &value, const std::string &where) {
                  rotation(0, scalar(value, "rotate_x", 0.f, where));
         if (value.contains("scale")) result = result * scale_matrix(vec3(value.at("scale"), where + "/scale"));
     }
-    try { (void)inverse_affine(result); } catch (const std::exception &error) { fail(where, error.what()); }
     return result;
 }
 } // namespace
@@ -469,8 +469,19 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         AreaEmitter value{word(emitter, "id", where), color(required(emitter, "radiance", where), where + "/radiance", false), flag(emitter, "double_sided", false, where)};
         insert(emitter_names, value.name, scene.emitters.size(), where); scene.emitters.push_back(value);
     }
-    for (const auto &geometry : list(document, "geometry", root)) {
-        const auto where = root + "/geometry";
+    const auto &geometries = list(document, "geometry", root);
+    const auto geometry_where = root + "/geometry";
+    scene.meshes.resize(geometries.size());
+    mesh_names.reserve(geometries.size());
+    unsigned file_meshes = 0;
+    for (std::size_t i = 0; i < geometries.size(); ++i) {
+        insert(mesh_names, word(geometries[i], "id", geometry_where), i, geometry_where);
+        const auto type = word(geometries[i], "type", geometry_where);
+        file_meshes += type == "obj" || type == "ply";
+    }
+    const auto load_geometry = [&](std::size_t i) {
+        const auto &geometry = geometries[i];
+        const auto &where = geometry_where;
         const auto type = word(geometry, "type", where);
         Mesh mesh;
         if (type == "obj" || type == "ply") {
@@ -504,11 +515,34 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             } catch (const SceneError &error) { fail(where, error.what()); }
         } else fail(where, "unsupported geometry type '" + type + "'");
         mesh.name = word(geometry, "id", where);
-        insert(mesh_names, mesh.name, scene.meshes.size(), where); scene.meshes.push_back(std::move(mesh));
+        scene.meshes[i] = std::move(mesh);
+    };
+    if (file_meshes < 2) {
+        for (std::size_t i = 0; i < geometries.size(); ++i) load_geometry(i);
+    } else {
+        // Fixed result slots preserve geometry IDs and error order. Each PLY
+        // task uses at most a 1 MiB read buffer; mesh storage is final output.
+        const auto count = std::min({4u, std::max(1u,std::thread::hardware_concurrency()), file_meshes});
+        std::atomic_size_t next{};
+        std::vector<std::exception_ptr> errors(geometries.size());
+        const auto work = [&] {
+            for (auto i = next.fetch_add(1); i < geometries.size(); i = next.fetch_add(1)) {
+                try { load_geometry(i); } catch (...) { errors[i] = std::current_exception(); }
+            }
+        };
+        {
+            std::vector<std::jthread> workers;
+            for (unsigned i = 1; i < count; ++i) workers.emplace_back(work);
+            work();
+        }
+        for (const auto &error : errors) if (error) std::rethrow_exception(error);
     }
     StartupTimer instances{metrics,"instance_conversion"};
-    for (const auto &instance : list(document, "instances", root)) {
-        const auto where = root + "/instances";
+    const auto &instance_records = list(document, "instances", root);
+    const auto where = root + "/instances";
+    scene.instances.reserve(instance_records.size());
+    instance_names.reserve(instance_records.size());
+    for (const auto &instance : instance_records) {
         fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation"}, where);
         Instance value; value.name = word(instance, "id", where);
         const auto orientation = instance.contains("orientation") ? word(instance,"orientation",where) : "winding";

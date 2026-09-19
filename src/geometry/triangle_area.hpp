@@ -1,5 +1,6 @@
 #pragma once
 #include "core/math.hpp"
+#include <limits>
 
 namespace sowilo {
 namespace detail {
@@ -8,6 +9,12 @@ namespace detail {
 // determinant terms, even when subtracting positions would lose small edges.
 inline bool zero_projected_area(double ax, double ay, double bx, double by, double cx, double cy) {
     const std::array terms{ax * by, -ay * bx, bx * cy, -by * cx, cx * ay, -cy * ax};
+    double determinant = 0., magnitude = 0.;
+    for (double term : terms) { determinant += term; magnitude += std::abs(term); }
+    // Products of FP32 inputs are exact in FP64. This conservative bound
+    // covers rounding in both six-term sums; ambiguous cancellation still
+    // uses the original error-free expansion below, never an area epsilon.
+    if (std::abs(determinant) > 16. * std::numeric_limits<double>::epsilon() * magnitude) return false;
     std::array<double, 6> expansion{};
     unsigned count = 0;
     for (double term : terms) {

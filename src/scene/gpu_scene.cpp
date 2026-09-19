@@ -64,26 +64,29 @@ struct MeshRange {
 // translations cannot collapse small triangles through vertex subtraction.
 MeshRange validate_mesh(const Mesh &mesh) {
     const auto label = "mesh '" + mesh.name + "'";
-    valid(!mesh.vertices.empty() && !mesh.triangles.empty(), label + " is empty");
+    const auto check = [&](bool condition, const char *reason) {
+        if (!condition) valid(false, label + reason);
+    };
+    check(!mesh.vertices.empty() && !mesh.triangles.empty(), " is empty");
     MeshRange range;
     for (const auto &v : mesh.vertices) {
-        valid(finite(v.position), label + " contains a non-finite position");
+        check(finite(v.position), " contains a non-finite position");
         range.position_bound = max_vec(range.position_bound, abs_vec(v.position));
         if (v.has_normal) {
             const double length = std::hypot(double(v.normal.x), double(v.normal.y), double(v.normal.z));
-            valid(finite(v.normal) && (mesh.preserve_normal_magnitude || length > 0), label + " contains an invalid normal");
+            check(finite(v.normal) && (mesh.preserve_normal_magnitude || length > 0), " contains an invalid normal");
             range.max_normal = std::max(range.max_normal, length);
         }
-        valid(!v.has_uv || (std::isfinite(v.uv.x) && std::isfinite(v.uv.y)), label + " contains a non-finite UV");
+        check(!v.has_uv || (std::isfinite(v.uv.x) && std::isfinite(v.uv.y)), " contains a non-finite UV");
     }
     for (const auto &t : mesh.triangles) {
-        for (const auto i : t) valid(i < mesh.vertices.size(), label + " triangle index is out of range");
+        for (const auto i : t) check(i < mesh.vertices.size(), " triangle index is out of range");
         const auto a = mesh.vertices[t[0]].position, b = mesh.vertices[t[1]].position, c = mesh.vertices[t[2]].position;
         const auto u = b-a, v = c-a;
-        valid(finite(u) && finite(v), label + " exceeds finite edge range");
+        check(finite(u) && finite(v), " exceeds finite edge range");
         const double area = std::hypot(double(u.y)*v.z-double(u.z)*v.y,
             double(u.z)*v.x-double(u.x)*v.z, double(u.x)*v.y-double(u.y)*v.x);
-        valid(area > 0, label + " contains a degenerate triangle");
+        check(area > 0, " contains a degenerate triangle");
         range.min_area = std::min(range.min_area, area);
         range.max_edge = std::max({range.max_edge, std::hypot(double(u.x),double(u.y),double(u.z)),
             std::hypot(double(v.x),double(v.y),double(v.z))});
@@ -121,19 +124,21 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         const auto &m = instance.object_to_world;
         const auto inverse = inverse_affine(m);
         const auto &range = ranges[instance.mesh_index];
-        const auto label = "instance '" + instance.name + "'";
+        const auto check = [&](bool condition, const char *reason) {
+            if (!condition) valid(false, "instance '" + instance.name + "'" + reason);
+        };
         const auto magnitude = frobenius(m), inverse_magnitude = frobenius(inverse);
         const double area_limit = std::sqrt(double(std::numeric_limits<float>::max())/4);
-        valid(range.min_area/(inverse_magnitude*inverse_magnitude) > std::sqrt(double(std::numeric_limits<float>::min())) &&
-              std::pow(range.max_edge*magnitude, 2) < area_limit, label + " exceeds representable world area range");
-        valid(range.max_normal*inverse_magnitude < std::sqrt(double(std::numeric_limits<float>::max())),
-              label + " exceeds finite normal range");
+        check(range.min_area/(inverse_magnitude*inverse_magnitude) > std::sqrt(double(std::numeric_limits<float>::min())) &&
+              std::pow(range.max_edge*magnitude, 2) < area_limit, " exceeds representable world area range");
+        check(range.max_normal*inverse_magnitude < std::sqrt(double(std::numeric_limits<float>::max())),
+              " exceeds finite normal range");
         const auto world_bound = abs_product(m, range.position_bound) + abs_vec({m(0,3),m(1,3),m(2,3)});
-        valid(finite(world_bound*8.f), label + " exceeds finite world position range");
+        check(finite(world_bound*8.f), " exceeds finite world position range");
         const auto traversal_error = abs_product(m, abs_product(inverse, {1,1,1}))*gamma(4);
         const auto inverse_translation = abs_vec({inverse(0,3),inverse(1,3),inverse(2,3)});
-        valid(finite(traversal_error*world_bound) && finite(abs_product(m, inverse_translation)),
-              label + " exceeds finite ray error bounds");
+        check(finite(traversal_error*world_bound) && finite(abs_product(m, inverse_translation)),
+              " exceeds finite ray error bounds");
         offsets.push_back(mesh_offsets[instance.mesh_index]); materials.push_back(instance.material_index);
         const auto &mesh = scene.meshes[instance.mesh_index];
         const double determinant = double(m(0,0))*(double(m(1,1))*m(2,2)-double(m(1,2))*m(2,1)) -

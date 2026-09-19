@@ -1,10 +1,12 @@
 #include "geometry/ply_loader.hpp"
+#include "geometry/triangle_area.hpp"
 #include "scene/scene.hpp"
 #include <nlohmann/json.hpp>
 #include <bit>
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <random>
 
 namespace {
 using namespace sowilo;
@@ -131,12 +133,88 @@ void scene_integration(const std::filesystem::path &directory) {
     json["geometry"][0]["degenerate"] = "repair"; write(directory/"scene.json",json.dump());
     rejects([&] { (void)load_scene(directory/"scene.json"); },"unknown degeneracy policy rejected");
 }
+void parallel_loading(const std::filesystem::path &directory) {
+    std::ifstream source(std::filesystem::path(SOWILO_SOURCE_DIR)/"scenes/cornell_box/scene.json");
+    auto json = nlohmann::json::parse(source);
+    const auto surface = json["instances"][0]["surface"];
+    json["geometry"] = nlohmann::json::array();
+    json["instances"] = nlohmann::json::array();
+    for (unsigned i = 0; i < 12; ++i) {
+        const auto name = "parallel-" + std::to_string(i);
+        auto bytes = fixture();
+        std::string x; little(x,float(i)*.01f);
+        bytes.replace(bytes.find("end_header\n")+11,4,x);
+        write(directory/(name+".ply"),bytes);
+        json["geometry"].push_back({{"id",name},{"type","ply"},{"filename",name+".ply"}});
+        json["instances"].push_back({{"id",name},{"geometry",name},{"surface",surface}});
+    }
+    const auto path = directory/"parallel.json";
+    write(path,json.dump());
+    const auto scene = load_scene(path);
+    for (unsigned i = 0; i < 12; ++i) {
+        const auto name = "parallel-" + std::to_string(i);
+        const auto serial = load_ply(directory/(name+".ply"));
+        check(scene.meshes[i].name == name && scene.instances[i].mesh_index == i,"parallel mesh indices changed");
+        check(scene.meshes[i].triangles == serial.triangles &&
+            scene.meshes[i].vertices[0].position.x == serial.vertices[0].position.x,"parallel load changed geometry");
+    }
+    write(directory/"parallel-2.ply","bad"); write(directory/"parallel-8.ply","bad");
+    try { (void)load_scene(path); throw std::runtime_error("parallel load swallowed errors"); }
+    catch (const SceneError &error) {
+        check(std::string{error.what()}.find("parallel-2.ply") != std::string::npos,"parallel error order changed");
+    }
+}
+// The original unfiltered expansion is retained as an independent oracle.
+bool exact_zero(double ax, double ay, double bx, double by, double cx, double cy) {
+    const std::array terms{ax*by,-ay*bx,bx*cy,-by*cx,cx*ay,-cy*ax};
+    std::array<double,6> expansion{};
+    unsigned count = 0;
+    for (double term : terms) {
+        std::array<double,6> next{};
+        unsigned size = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const double value = expansion[i], sum = term + value;
+            const double virtual_value = sum - term, virtual_term = sum - virtual_value;
+            const double error = (term - virtual_term) + (value - virtual_value);
+            if (error != 0.) next[size++] = error;
+            term = sum;
+        }
+        next[size++] = term; expansion = next; count = size;
+    }
+    for (unsigned i = 0; i < count; ++i) if (expansion[i] != 0.) return false;
+    return true;
+}
+void filtered_area() {
+    auto compare = [](const std::array<float,6> &v) {
+        check(detail::zero_projected_area(v[0],v[1],v[2],v[3],v[4],v[5]) ==
+            exact_zero(v[0],v[1],v[2],v[3],v[4],v[5]),"area filter differs from exact expansion");
+    };
+    std::mt19937 random{73019};
+    for (unsigned i = 0; i < 100000; ++i) {
+        std::array<float,6> v;
+        for (auto &x : v) {
+            auto bits = static_cast<std::uint32_t>(random());
+            if ((bits & 0x7f800000u) == 0x7f800000u) bits ^= 0x00800000u;
+            x = std::bit_cast<float>(bits);
+        }
+        compare(v);
+        compare({v[0],v[1],v[2],v[3],v[0],v[1]});
+        compare({v[0],v[0],v[2],v[2],v[4],v[4]});
+    }
+    for (int e = -149; e <= 127; ++e) {
+        const float x = std::ldexp(1.f,e);
+        compare({x,x,0,0,std::numeric_limits<float>::denorm_min(),0});
+        compare({x,x,0,0,x,std::nextafter(x,0.f)});
+    }
+}
 } // namespace
 int main() {
     try {
         TemporaryDirectory directory;
         loading(directory.path/std::filesystem::path{u8"树.ply"}); malformed(directory.path/"mesh.ply");
         chunked_loading(directory.path/"chunked.ply"); scene_integration(directory.path);
+        filtered_area();
+        parallel_loading(directory.path);
         std::cout << checks << " PLY checks passed\n"; return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
