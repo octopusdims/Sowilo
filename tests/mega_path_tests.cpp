@@ -390,9 +390,12 @@ void finite_failure(runes::Device &device) {
     (void)normal.render_batch(2);
     (void)normal.render_batch(2);
     check(normal.film().samples_per_pixel() == 4, "bad sample prevented normal rendering from continuing");
+    check(normal.numerical_failure_pixels() > 0u,"normal rendering lost numerical failures");
     auto normal_split = make_integrator(device, host, gpu, 8, 8, 11, 1);
     for (unsigned i = 0; i < 4; ++i) (void)normal_split.render_batch(1);
     same(normal.film(), normal_split.film());
+    check(normal.numerical_failure_pixels() == normal_split.numerical_failure_pixels(),
+        "batch size changed numerical failure reporting");
     auto integrator = make_integrator(device, host, gpu, 8, 8,
         RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
     (void)integrator.render_batch(2);
@@ -439,6 +442,43 @@ void area_pdf_overflow_failure(runes::Device &device) {
     check(integrator.completed_spp() == 1u, "completion must track GPU work independently of numerical validation");
     rejects([&] { (void)integrator.film(); }, "area PDF overflow produced a usable film");
     rejects([&] { (void)integrator.render_batch(1); }, "area PDF overflow resumed a partial sum");
+    host.emitters.push_back({.name = "receiver emission", .radiance = {2,3,4}, .double_sided = true});
+    host.instances[0].emitter_index = 1u;
+    const auto emitting_scene = upload_scene(device,host);
+    auto terminal = make_integrator(device, host, emitting_scene, 8, 8,
+        RenderSettings{.seed = 11, .depth = 0, .light_sampler = LightSamplerKind::Uniform});
+    (void)terminal.render_batch(4);
+    for (const auto value : terminal.film().sums()) near(value,{8,12,16},0,"terminal emission changed");
+    // A later light-sampling failure must preserve the receiver's emission.
+    auto normal = make_integrator(device, host, emitting_scene, 8, 8,
+        RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
+    (void)normal.render_batch(4);
+    same(terminal.film(),normal.film());
+    check(terminal.numerical_failure_pixels() == 0u,"finite terminal emission reported a failure");
+    check(normal.numerical_failure_pixels() > 0u,"light PDF failure was not recorded");
+    auto split = make_integrator(device, host, emitting_scene, 8, 8,
+        RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
+    for (unsigned i = 0; i < 4; ++i) (void)split.render_batch(1);
+    same(normal.film(),split.film());
+
+    // Inject the same PDF overflow into a large, reachable emitter so BSDF
+    // hits exercise the MIS failure without relying on hitting a tiny light.
+    host.meshes[1] = make_quad_mesh({-100,-100,10},{100,-100,10},{100,100,10},{-100,100,10});
+    const auto reachable_scene = upload_scene(device,host);
+    const RenderSettings settings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform};
+    auto reference = make_integrator(device, host, reachable_scene, 8, 8, settings);
+    (void)reference.render_batch(4);
+    check(average(reference.film()).x > 2.f,"MIS fixture did not receive the second emitter");
+    auto resources = prepare_render_resources(device,host,settings);
+    auto densities = check_gpu(resources.lights.area.inverse_area.download());
+    const auto triangles = check_gpu(resources.lights.area.triangles.download());
+    for (std::size_t i = 0; i < densities.size(); ++i)
+        if (triangles[i][0] == 1u) densities[i] = std::numeric_limits<float>::max();
+    resources.lights.area.inverse_area = check_gpu(device.create_buffer<float>(densities));
+    MegaPathIntegrator failed_pdf{device,reachable_scene,resources,8,8,settings};
+    (void)failed_pdf.render_batch(4);
+    for (const auto value : failed_pdf.film().sums())
+        near(value,{8,12,16},0,"failed light PDF changed emission accumulated before MIS");
     std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";
 }
 void light_strategy_means(runes::Device &device) {

@@ -62,10 +62,33 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     assert "Stage timings" in result.stdout and "ETA" not in result.stderr
     normal = json.loads((root / "timed/timed.json").read_text())
     assert "validate_result" not in normal["timing"]["stages_cpu_ms"]
+    assert "check_numerics" in normal["timing"]["stages_cpu_ms"]
+    assert normal["numerics"]["failed_pixels"] == 0 and "Sowilo warning:" not in result.stderr
     invoke(["--path", "diagnosed", "--validate-numerics"], quiet=True)
     diagnosed = json.loads((root / "diagnosed/diagnosed.json").read_text())
     assert "validate_result" in diagnosed["timing"]["stages_cpu_ms"]
     assert (root / "timed/timed.ppm").read_bytes() == (root / "diagnosed/diagnosed.ppm").read_bytes()
+    # Finite inputs whose sensor response overflows: warn and save by default,
+    # count each affected pixel once, and reject output only in strict mode.
+    overflow_scene = json.loads(scene.read_text(encoding="utf-8"))
+    overflow_scene["film"] = {"iso": 1e20}
+    overflow_scene["area_emitters"][0].update(radiance=[1e30] * 3, double_sided=True)
+    for instance in overflow_scene["instances"]:
+        instance["area_emitter"] = overflow_scene["area_emitters"][0]["id"]
+    overflow_path = root / "overflow.json"
+    overflow_path.write_text(json.dumps(overflow_scene), encoding="utf-8")
+    overflow_args = [overflow_path, "--backend", backend, "--size", "2", "2", "--spp", "3", "--depth", "0"]
+    warning = invoke([*overflow_args, "--path", root / "warned", "--log", root / "warned.log"], render=False, quiet=True)
+    assert warning.stderr.count("Sowilo warning:") == 1
+    assert "numerical failures affected 4 pixels" in warning.stderr
+    assert "[WARN] [numerics]" in (root / "warned.log").read_text(encoding="utf-8")
+    warned = json.loads((root / "warned/warned.json").read_text())
+    assert warned["numerics"]["failed_pixels"] == 4 and warned["spp"] == 3
+    assert (root / "warned/warned.ppm").is_file()
+    strict = invoke([*overflow_args, "--validate-numerics", "--path", root / "strict", "--log", root / "strict.log"],
+                    code=1, render=False, quiet=True)
+    assert "non-finite path arithmetic at pixel" in strict.stderr
+    assert not (root / "strict/strict.ppm").exists()
     # A native film supplies the raster default; --size remains an explicit override.
     film_scene = json.loads(scene.read_text(encoding="utf-8"))
     film_scene["film"] = {"resolution": [3, 5], "iso": 150, "white_balance": 9000, "max_component": 20}

@@ -32,7 +32,7 @@ constexpr std::array options{
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
     Option{"--log", "FILE", "Log file (PROJECT/render.log)", 1, true},
     Option{"--validate", "", "Validate scene without rendering", 0, true},
-    Option{"--validate-numerics", "", "Diagnose numerical failures before saving", 0, true},
+    Option{"--validate-numerics", "", "Reject numerical failures before saving", 0, true},
     Option{"--device-info", "", "Query selected backend without rendering", 0, true},
     Option{"--version", "", "Show build versions", 0, true},
     Option{"--help", "", "Show common options", 0},

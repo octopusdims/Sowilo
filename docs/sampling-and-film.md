@@ -95,7 +95,7 @@ and headers may be supplied instead of fetching these revisions.
 ## GPU film and preview
 
 `Renderer::gpu_film()` and `MegaPathIntegrator::gpu_film()` return an owning,
-read-only view of validated sums and their completed SPP. A view survives the
+read-only view of completed sums and their SPP. A view survives the
 producer's destruction, but the next sampling step invalidates existing views
 before writing the shared buffer. Empty, stale and failed-batch views cannot be
 downloaded or converted. These calls and rendering must be serialized; this is
@@ -112,13 +112,15 @@ helper and transfers the image: native GPU subnormal flushing can otherwise
 lose dark values that such large exposures make visible. The full existing
 exposure domain is retained.
 
-`Preview` combines Runes Window, Display and Swapchain. Conversion completes
-before presentation, which uses its own encoder and stream. A missing drawable
-can discard presentation without discarding sampling. Resizing changes the
+`Preview` combines Runes Window, Display and Swapchain. Conversion and presentation
+share one encoder and the sampling stream; presentation waits for their completion.
+A missing drawable discards the unsubmitted display commands. Resizing changes the
 window extent only. The display texture is overwritten on the next conversion;
 consumers must finish using it first. Normal preview conversion downloads zero
-image bytes and uploads only the 8-byte SPP/exposure uniform. Sampling's separate
-finite-status readback remains separate from display conversion.
+image bytes and uploads only the 8-byte SPP/exposure uniform. Numerical failures
+are recorded per pixel and read at explicit checkpoints or before saving, outside
+sampling batches. Normal output reports a warning and affected-pixel count;
+`--validate-numerics` rejects output when that count is nonzero.
 
 `tests/display_tests.cpp` checks exponent sweeps, subnormals, sRGB/quantization
 boundaries, extreme exposures, and multiple SPP counts on Interpreter, Metal
@@ -130,9 +132,9 @@ with validation disabled; it is a conversion measurement, not an end-to-end
 render speedup or a driver-allocation measurement.
 
 `submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
-no result until it has finished, then validates the whole image and publishes
+no result until it has finished, then checks submission errors and publishes
 completion exactly once. `wait_batch_for(timeout)` waits for completion or the
-timeout, using the same validation and publication path. A second submission and all Film/AOV reads are rejected
+timeout, using the same completion path. A second submission and all Film/AOV reads are rejected
 while a batch is pending. Destruction drains outstanding work before releasing
 integrator resources. `BatchStatistics::elapsed_ms` is the backend submission's
 enqueue-to-completion time, independent of application polling delay.
@@ -155,14 +157,15 @@ are excluded from this estimate. A slow single sample is never interrupted.
 While the single submission is pending, the application handles window events
 at most 5 ms apart without reading shared sums. Waiting wakes as soon as the
 submission completes, so short submissions incur no fixed polling delay. The
-JSON `scheduling.poll_ms` field records this maximum wait interval. After validation,
+JSON `scheduling.poll_ms` field records this maximum wait interval. After completion,
 it may present the latest Film view. The first successful presentation and
 normal final result bypass the 30 Hz limit. Missing drawables are skipped;
-restoration presents the latest validated result at a safe completion boundary.
-Sampling, display conversion and presentation keep separate encoders.
+restoration presents the latest completed result at a safe completion boundary.
+Sampling uses its own encoder; display conversion and presentation share another.
 
-Cancellation stops new submissions and drains the current one. Valid completion
-counts toward saved output; failure poisons the integrator and prevents output.
+Cancellation stops new submissions and drains the current one. Completed samples
+count toward saved output; a submission failure prevents output. Numerical status
+is checked before saving, including cancelled renders with completed samples.
 Progress reports only completed counts, at most every 100 ms plus forced
 start/end updates. It has no input into the sampling policy.
 

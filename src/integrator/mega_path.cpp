@@ -13,6 +13,7 @@
 #include "surface/gpu_materials.hpp"
 #include "surface/mapping.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <stdexcept>
@@ -35,8 +36,8 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
     V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
     F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug) {
-    const auto valid = finite3(bsdf.f) & finite3(emitted) & finite3(wi) & finite3(shadow.origin) &
-                       finite3(shadow.direction) & (dot3(shadow.direction, shadow.direction) > 0.f);
+    const auto valid = finite3(shadow.origin) & finite3(shadow.direction) &
+                       (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
         if_(has_measure(light_pdf, PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f), [&] {
             record_shadow(scene, surface, shadow, debug);
@@ -49,8 +50,7 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
                 const auto cosine = absolute(dot3(surface.ns, wi));
                 const auto contribution = scale(throughput * bsdf.f * emitted,
                                                  cosine * weight / light_pdf.value);
-                if_else(finite3(contribution), [&] { radiance = radiance + contribution; },
-                        [&] { invalid = 1u; });
+                radiance = radiance + contribution;
             });
         });
     }, [&] { invalid = 1u; });
@@ -69,7 +69,7 @@ struct MegaPathIntegrator::Impl {
     runes::UniformValue<runes::uint2> batch;
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
-    bool failed{};
+    bool failed{}, validate_numerics{};
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
     struct Pending {
@@ -103,7 +103,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     const auto prepared_sampler = resources.sampler;
     impl_->device = device; impl_->width = width; impl_->height = height;
     impl_->sums = device.create_buffer<runes::float3>(count);
-    if (settings.validate_numerics) impl_->invalid = device.create_buffer<std::uint32_t>(count);
+    impl_->invalid = device.create_buffer<std::uint32_t>(count);
+    impl_->validate_numerics = settings.validate_numerics;
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i) if (settings.aovs & (1u << i))
@@ -114,7 +115,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
     Kernel2D kernel = [scene, camera, thin_lens, response, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
-                       aovs = impl_->aovs, mask = settings.aovs, diagnostics = settings.validate_numerics,
+                       aovs = impl_->aovs, mask = settings.aovs,
                        invalid_pixels = impl_->invalid, boundaries](BufferReadWrite<runes::float3> sums,
                        Uniform<runes::uint2> batch) {
         const auto x = dispatch_id().x, y = dispatch_id().y;
@@ -122,13 +123,11 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         const auto bounds = batch.value();
         const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds);
         Float3 sum = sums.read(pixel);
-        UInt invalid = 0u;
-        if (diagnostics) invalid = invalid_pixels->read(pixel);
+        UInt numerical_status = invalid_pixels->read(pixel);
         std::array<Float3,4> diagnostic_sums{Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}}};
         for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) diagnostic_sums[i] = aovs[i]->read(pixel);
         for_(0u, sample_count, 1u, [&](UInt offset) {
-            if (diagnostics) if_(invalid != 0u, [&] { break_(); });
-            else invalid = 0u;
+            UInt invalid = 0u;
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
             const auto jitter = sampler.next_2d();
             const auto jitter_x = extract<0>(jitter), jitter_y = extract<1>(jitter);
@@ -142,7 +141,6 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             Float cone_width = 0.f, cone_spread = primary.cone_spread;
             Float3 previous_position = runes::float3{};
             Pdf previous_pdf = solid_angle_pdf(Float{0.f});
-            Bool have_previous = false;
             ShadowDiagnostic debug;
             debug.enabled = (mask & aov_bit(Aov::Shadow)) != 0;
             debug.boundaries = boundaries;
@@ -156,7 +154,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 if_(!hit.hit, [&] {
                     if (lights.count) {
                         Float weight = 1.f;
-                        if_(have_previous, [&] {
+                        if_(has_measure(previous_pdf, PdfMeasure::SolidAngle), [&] {
                             const auto competing = environment_light_pdf(lights, light_sampler, previous_position, direction);
                             weight = power_heuristic(previous_pdf, competing);
                         });
@@ -180,9 +178,11 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 if (lights.count) {
                     const auto emitted = surface_radiance(lights, scene, hit, -direction);
                     Float weight = 1.f;
-                    if_(have_previous & (maximum_component(emitted) > 0.f), [&] {
+                    if_(has_measure(previous_pdf, PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f), [&] {
                         const auto competing = surface_light_pdf(lights, light_sampler, scene, hit,
                             surface, previous_position, invalid);
+                        // A failed PDF is not an absent MIS competitor.
+                        if_(invalid != 0u, [&] { break_(); });
                         weight = power_heuristic(previous_pdf, competing);
                     });
                     radiance = radiance + scale(throughput * emitted, weight);
@@ -214,7 +214,6 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 const auto scattered = sample_bsdf(materials.features, material, surface,
                     random[dimension(Dimension::bsdf_component)], random[dimension(Dimension::bsdf_u)],
                     random[dimension(Dimension::bsdf_v)]);
-                if_(!finite3(scattered.wi) | !finite3(scattered.weight), [&] { invalid = 1u; break_(); });
                 if_(!valid_scatter_pdf(scattered) | (maximum_component(scattered.weight) <= 0.f),
                     [&] { break_(); });
                 const auto length_squared = dot3(scattered.wi, scattered.wi);
@@ -233,23 +232,20 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 });
                 previous_position = surface.position;
                 previous_pdf = scattered.pdf;
-                have_previous = true;
                 direction = scale(scattered.wi, 1.f / sqrt(length_squared));
                 origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
                 scatter_ray_cone(cone_width,cone_spread,surface,scattered,scattering_broadening(materials.features,material));
                 if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
             });
-            if_(!finite3(radiance), [&] { invalid = 1u; });
-            // A bad sample cannot poison later samples or the display. Keep
-            // the sequential FP32 addition order for every finite sample.
-            if_(invalid == 0u, [&] {
-                const auto next = sum + film_response(response,radiance);
-                if_else(finite3(next), [&] { sum = next; }, [&] { invalid = 1u; });
-            });
+            // Path termination preserves prior contributions. Check once for
+            // non-finite radiance, sensor response and accumulation overflow.
+            const auto next = sum + film_response(response,radiance);
+            if_else(finite3(next), [&] { sum = next; }, [&] { invalid = 1u; });
+            numerical_status = numerical_status | invalid;
             if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + debug.color;
         });
         sums.write(pixel, sum);
-        if (diagnostics) invalid_pixels->write(pixel, invalid);
+        invalid_pixels->write(pixel, numerical_status);
         for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) aovs[i]->write(pixel, diagnostic_sums[i]);
     };
     record.finish();
@@ -320,7 +316,7 @@ std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ 
 double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
 void MegaPathIntegrator::validate() const {
     if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot validate a pending or failed path integrator");
-    if (impl_->invalid.empty() || impl_->validated == impl_->completed) return;
+    if (!impl_->validate_numerics || impl_->validated == impl_->completed) return;
     try {
         gpu_film().validate_numerics();
         impl_->validated = impl_->completed;
@@ -330,10 +326,17 @@ void MegaPathIntegrator::validate() const {
         throw;
     }
 }
+std::uint32_t MegaPathIntegrator::numerical_failure_pixels() const {
+    if (!impl_ || impl_->failed || impl_->pending || !impl_->completed)
+        throw std::logic_error("numerical diagnostics require a completed batch");
+    const auto status = check_gpu(impl_->invalid.download());
+    return static_cast<std::uint32_t>(std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
+}
 GpuFilmView MegaPathIntegrator::gpu_film() const {
     if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return {impl_->sums, impl_->film_validity, impl_->width, impl_->height, impl_->completed, impl_->invalid};
+    return {impl_->sums, impl_->film_validity, impl_->width, impl_->height, impl_->completed,
+        impl_->validate_numerics ? impl_->invalid : runes::Buffer<std::uint32_t>{}};
 }
 Film MegaPathIntegrator::film() const {
     if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot read a pending or failed path integrator");

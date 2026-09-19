@@ -34,9 +34,11 @@ public:
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;
-    // With validate_numerics enabled, read status at an explicit checkpoint.
-    // Host exports also check it. Disabled by default, including for preview.
+    // Read status and reject failures when validate_numerics is enabled.
+    // Host exports also enforce that setting; preview never reads status.
     void validate() const;
+    // Explicit readback of pixels with at least one numerical failure.
+    [[nodiscard]] std::uint32_t numerical_failure_pixels() const;
     [[nodiscard]] Film film() const;
     [[nodiscard]] GpuFilmView gpu_film() const;
     [[nodiscard]] Film aov(Aov) const;

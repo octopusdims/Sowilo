@@ -153,7 +153,7 @@ or preview policy. ETA uses the completed-sample rate from the start of sampling
 (including preview, excluding preparation and output). Redirected progress has
 no terminal escape codes. Cancelled progress is not forced to 100%.
 
-Preview attempts to show the first validated 1 SPP result immediately, then
+Preview attempts to show the first completed 1 SPP result immediately, then
 shows the latest completed result at most 30 times per second. Intermediate
 images may be skipped; normal completion forces a final presentation attempt.
 A minimized window or unavailable drawable does not stop sampling. Window events
@@ -161,8 +161,8 @@ are handled at most 5 ms apart while waiting for a sampling submission; GPU
 completion wakes the wait immediately.
 These are scheduling targets, not hard latency guarantees.
 
-Close the window, press Escape or Ctrl+C to stop new submissions, finish and
-validate the current submission, then save completed samples. On macOS, Cmd+Q
+Close the window, press Escape or Ctrl+C to stop new submissions, finish the
+current submission, then save completed samples. On macOS, Cmd+Q
 and the Dock Quit action do the same. A failed submission invalidates the image;
 cancellation before any completed samples writes no image.
 The preview closes when rendering completes. Resizing it changes only the
@@ -177,11 +177,16 @@ enqueue-to-completion `elapsed_ms`. The old `batch_spp` and `timing.batches`
 fields are removed. `timing.preview_updates` records successful presentation
 completion times relative to sampling and process start.
 Kernel compilation, AS factory calls and first completed submission have
-separate CPU timings; GPU submission times include transfers and status readback.
+separate CPU timings; GPU sampling times include uniform transfers. The separate
+`check_numerics` stage reads numerical status once before output, including on
+cancellation. Strict mode uses `validate_result` instead.
 
 The first version excludes glass, participating media, motion blur, curves,
-denoising, wavefront scheduling and neural rendering. Raw non-finite path
-arithmetic fails the render instead of being cleaned during image output.
+denoising, wavefront scheduling and neural rendering. Numerical path failures
+stop continuation while preserving earlier contributions. Non-finite Film
+additions are discarded; every attempted sample still counts toward SPP. Numerical
+failures produce a console/log warning and a `numerics.failed_pixels` count in the
+result JSON. Enable `--validate-numerics` to reject output on these failures.
 
 ## Development
 

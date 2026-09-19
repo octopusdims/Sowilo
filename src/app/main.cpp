@@ -180,7 +180,17 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             timing_summary();
             return 130;
         }
+        std::uint32_t failed_pixels = 0;
         if (o.validate_numerics) stage("validate_result", [&] { renderer->validate(); });
+        else stage("check_numerics", [&] {
+            failed_pixels = renderer->numerical_failure_pixels();
+            if (failed_pixels) {
+                const auto message = "numerical failures affected " + std::to_string(failed_pixels) +
+                    " pixels; output contains truncated or discarded paths";
+                log.record("WARN", "numerics", message);
+                std::cerr << "Sowilo warning: " << message << '\n';
+            }
+        });
         const auto film = renderer->film();
         stage("write_images", [&] {
             output_target = utf8(plan.beauty);
@@ -201,6 +211,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             output_target.clear();
         });
         Json metadata = configuration;
+        metadata["numerics"] = {{"failed_pixels", failed_pixels}};
         metadata.update({{"format", "sowilo.render"}, {"format_version", 2}, {"spp", completed}, {"submitted_spp", session_result.submitted_spp},
             {"displayed_spp", session_result.displayed_spp},
             {"device", device->name()}, {"cancelled", stopped || bool(cancelled)},
@@ -212,7 +223,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"preparation_phases_cpu_ms", preparation_phases},
             {"startup",startup_details()},
             {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"submissions", submissions}, {"preview_updates", preview_updates},
-            {"gpu_scope", "sampling submissions including uniform transfers; excludes optional numerical diagnostics"},
+            {"gpu_scope", "sampling submissions including uniform transfers; excludes numerical status readback"},
             {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
         stage("write_record", [&] {

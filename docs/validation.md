@@ -234,13 +234,22 @@ checkpoint reports numeric failure.
 CLI checks cover JSON v2, removed-option diagnostics and cancellation output
 against an equivalent uninterrupted render, without assuming a fixed group size.
 
-Numerical diagnostics are opt-in through `RenderSettings::validate_numerics` or
-`--validate-numerics`. Tests enable them for arithmetic-overflow fixtures;
-checkpoints and exports then report the failing pixel. Normal rendering keeps
-bad samples out of the accumulation on the GPU and continues sampling, with no
-status buffer or CPU readback. Discarded attempts still count toward SPP; this
-keeps normalization and sample indices deterministic across batch boundaries.
-Regression tests compare normal and diagnostic output for finite workloads.
+Numerical failures are recorded per pixel on the GPU without a readback during
+sampling. Before saving, the application reports affected pixels in one console/log
+warning and records their count as `numerics.failed_pixels` in the result JSON.
+`RenderSettings::validate_numerics` or `--validate-numerics` additionally makes
+checkpoints and exports reject output with a failing pixel location. Normal
+rendering stops a failed path while preserving earlier contributions.
+A failed light PDF terminates the path before its MIS weight can
+affect emission; discrete BSDF events have no competing light PDF. A single
+Film boundary check rejects non-finite contributions and accumulation overflow.
+Diagnostics latch failures without changing sample execution. Every attempted
+sample counts toward SPP, preserving normalization and sample indices across
+batch boundaries. Regression tests preserve emission before a later failure,
+inject an overflowing PDF into a reachable emitter to exercise failed MIS, and
+compare normal and diagnostic output for finite workloads. CLI tests verify a
+single warning and successful output across repeated numerical failures, and
+verify that strict mode rejects the same scene before writing images.
 
 ## Remaining limits
 
@@ -291,9 +300,10 @@ Report scene loading, scene upload/build, AS factory CPU time, kernel compile
 CPU time, first completed submission latency, submission CPU/GPU time and image output
 separately. AS factory time is already included in scene upload/build. GPU
 timestamps cover the whole batch submission, including uniform transfers,
-rather than an isolated path kernel. Normal rendering neither records nor reads
-back numerical status. With `--validate-numerics`, status is read once in the
-separate `validate_result` stage before output, not after each sampling batch.
+rather than an isolated path kernel. Normal rendering records numerical status during sampling and reads it once
+before output to report failed pixels. `--validate-numerics` additionally
+rejects a failed checkpoint or export. Sampling does not read status after
+each batch; account for the readback outside GPU sampling time.
 Do not add nested
 timings together. Report each process's median, mean and p10/p90 alongside the
 raw series before aggregating repetitions. No speedup target is assumed.
