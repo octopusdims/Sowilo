@@ -101,6 +101,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"max_growth", 2}, {"poll_ms", RenderSession::poll_interval.count()},
             {"preview_hz", RenderSession::preview_hz}, {"progress_ms", RenderSession::progress_interval.count()}};
         configuration["aov"] = Json::array();
+        configuration["validate_numerics"] = o.validate_numerics;
         Json output_manifest{{"beauty", utf8(plan.beauty)}, {"record", utf8(plan.record)}};
         for (const auto &aov : plan.aovs) {
             const auto name = aov_names[static_cast<unsigned>(aov.kind)];
@@ -133,7 +134,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             }
         };
         stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
-            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs}, observe,&startup); });
+            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics}, observe,&startup); });
         log.record("INFO","startup",startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
@@ -179,6 +180,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             timing_summary();
             return 130;
         }
+        if (o.validate_numerics) stage("validate_result", [&] { renderer->validate(); });
         const auto film = renderer->film();
         stage("write_images", [&] {
             output_target = utf8(plan.beauty);
@@ -210,7 +212,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"preparation_phases_cpu_ms", preparation_phases},
             {"startup",startup_details()},
             {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"submissions", submissions}, {"preview_updates", preview_updates},
-            {"gpu_scope", "sampling submissions including uniform transfers and finite-status readbacks"},
+            {"gpu_scope", "sampling submissions including uniform transfers; excludes optional numerical diagnostics"},
             {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
         stage("write_record", [&] {

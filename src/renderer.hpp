@@ -22,6 +22,7 @@ public:
     [[nodiscard]] double scene_upload_build_ms() const { return scene_.upload_build_ms; }
     [[nodiscard]] double as_build_ms() const { return scene_.as_build_ms; }
     [[nodiscard]] double compile_ms() const { return integrator_.compile_ms(); }
+    void validate() const { integrator_.validate(); }
     void submit_batch(std::uint32_t count) { integrator_.submit_batch(count); }
     [[nodiscard]] std::optional<BatchStatistics> poll_batch() { return integrator_.poll_batch(); }
     [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout) {

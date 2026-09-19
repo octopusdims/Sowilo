@@ -91,6 +91,10 @@ void batch_and_group(runes::Device &device) {
     check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
     const auto complete = whole.film();
     same(complete, whole.gpu_film().download());
+    auto checked = make_integrator(device, host, gpu, 24, 24,
+        RenderSettings{.seed = 541, .depth = 6, .validate_numerics = true});
+    (void)checked.render_batch(7);
+    same(complete, checked.film());
     const auto mean = average(complete);
     check(finite(mean) && mean.x > 0 && mean.y > 0 && mean.z > 0, "Cornell area-light image is black or invalid");
     auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
@@ -382,8 +386,22 @@ void finite_failure(runes::Device &device) {
     host.environment->image.pixels[0] = {extreme, extreme, extreme};
     const auto gpu = upload_scene(device, host);
     rejects([&] { auto bad = make_integrator(device, host, gpu, 8, 8, 11, ~0u); }, "terminal ray depth overflow accepted");
-    auto integrator = make_integrator(device, host, gpu, 8, 8, 11, 1);
-    rejects([&] { (void)integrator.render_batch(4); }, "overflowing path contribution was silently sanitized");
+    auto normal = make_integrator(device, host, gpu, 8, 8, 11, 1);
+    (void)normal.render_batch(2);
+    (void)normal.render_batch(2);
+    check(normal.film().samples_per_pixel() == 4, "bad sample prevented normal rendering from continuing");
+    auto normal_split = make_integrator(device, host, gpu, 8, 8, 11, 1);
+    for (unsigned i = 0; i < 4; ++i) (void)normal_split.render_batch(1);
+    same(normal.film(), normal_split.film());
+    auto integrator = make_integrator(device, host, gpu, 8, 8,
+        RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
+    (void)integrator.render_batch(2);
+    (void)integrator.render_batch(2);
+    const auto preview = integrator.gpu_film();
+    check(preview.valid(), "numerical readback blocked preview completion");
+    rejects([&] { (void)preview.download(); }, "GPU view download bypassed numerical validation");
+    rejects([&] { integrator.validate(); }, "checkpoint missed accumulated numerical failure");
+    check(!preview.valid(), "failed checkpoint left a usable preview view");
     rejects([&] { (void)integrator.film(); }, "failed batch produced a usable film");
     rejects([&] { (void)integrator.gpu_film(); }, "failed batch produced a GPU film");
     rejects([&] { integrator.submit_batch(1); }, "failed integrator accepted a submission");
@@ -407,16 +425,18 @@ void area_pdf_overflow_failure(runes::Device &device) {
           double(inverse_area) * distance_squared > std::numeric_limits<float>::max(),
           "overflow fixture requires finite area/distance but an unrepresentable directional density");
     const auto scene = upload_scene(device, host);
-    auto integrator = make_integrator(device, host, scene, 8, 8, 11, 1);
+    auto integrator = make_integrator(device, host, scene, 8, 8,
+        RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
     bool rejected = false;
-    try { (void)integrator.render_batch(1); }
+    (void)integrator.render_batch(1);
+    try { (void)integrator.film(); }
     catch (const std::runtime_error &error) {
         check(std::string{error.what()}.find("non-finite path arithmetic at pixel") != std::string::npos,
               "area PDF overflow failed for an unrelated reason: " + std::string{error.what()});
         rejected = true;
     }
     check(rejected, "overflowing area-to-solid-angle density was silently discarded as a null light event");
-    check(integrator.completed_spp() == 0u, "overflowing area PDF completed a sample batch");
+    check(integrator.completed_spp() == 1u, "completion must track GPU work independently of numerical validation");
     rejects([&] { (void)integrator.film(); }, "area PDF overflow produced a usable film");
     rejects([&] { (void)integrator.render_batch(1); }, "area PDF overflow resumed a partial sum");
     std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";

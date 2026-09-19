@@ -19,5 +19,7 @@ struct RenderSettings {
     SamplerKind sampler{SamplerKind::Independent};
     LightSamplerKind light_sampler{LightSamplerKind::Power};
     std::uint32_t aovs{};
+    // Record numerical failures for explicit checkpoints and test diagnostics.
+    bool validate_numerics{};
 };
 } // namespace sowilo

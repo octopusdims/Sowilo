@@ -60,7 +60,7 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
 
 struct MegaPathIntegrator::Impl {
     using Pipeline = runes::ComputePipeline<2, std::tuple<runes::BufferReadWrite<runes::float3>,
-        runes::BufferReadWrite<std::uint32_t>, runes::Uniform<runes::uint2>>>;
+        runes::Uniform<runes::uint2>>>;
     runes::Device device;
     runes::Buffer<runes::float3> sums;
     std::array<runes::Buffer<runes::float3>,4> aovs;
@@ -68,13 +68,12 @@ struct MegaPathIntegrator::Impl {
     runes::Buffer<std::uint32_t> invalid;
     runes::UniformValue<runes::uint2> batch;
     Pipeline pipeline;
-    std::uint32_t width{}, height{}, completed{};
+    std::uint32_t width{}, height{}, completed{}, validated{};
     bool failed{};
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
     struct Pending {
         runes::Submission submission;
-        runes::Readback<std::uint32_t> status;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
     };
@@ -104,7 +103,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     const auto prepared_sampler = resources.sampler;
     impl_->device = device; impl_->width = width; impl_->height = height;
     impl_->sums = device.create_buffer<runes::float3>(count);
-    impl_->invalid = device.create_buffer<std::uint32_t>(count);
+    if (settings.validate_numerics) impl_->invalid = device.create_buffer<std::uint32_t>(count);
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i) if (settings.aovs & (1u << i))
@@ -115,19 +114,21 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
     Kernel2D kernel = [scene, camera, thin_lens, response, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
-                       aovs = impl_->aovs, mask = settings.aovs,
-                       boundaries](BufferReadWrite<runes::float3> sums,
-                       BufferReadWrite<std::uint32_t> invalid_pixels, Uniform<runes::uint2> batch) {
+                       aovs = impl_->aovs, mask = settings.aovs, diagnostics = settings.validate_numerics,
+                       invalid_pixels = impl_->invalid, boundaries](BufferReadWrite<runes::float3> sums,
+                       Uniform<runes::uint2> batch) {
         const auto x = dispatch_id().x, y = dispatch_id().y;
         const auto pixel = y * width + x;
         const auto bounds = batch.value();
         const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds);
         Float3 sum = sums.read(pixel);
-        UInt invalid = invalid_pixels.read(pixel);
+        UInt invalid = 0u;
+        if (diagnostics) invalid = invalid_pixels->read(pixel);
         std::array<Float3,4> diagnostic_sums{Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}}};
         for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) diagnostic_sums[i] = aovs[i]->read(pixel);
         for_(0u, sample_count, 1u, [&](UInt offset) {
-            if_(invalid != 0u, [&] { break_(); });
+            if (diagnostics) if_(invalid != 0u, [&] { break_(); });
+            else invalid = 0u;
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
             const auto jitter = sampler.next_2d();
             const auto jitter_x = extract<0>(jitter), jitter_y = extract<1>(jitter);
@@ -239,12 +240,16 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
             });
             if_(!finite3(radiance), [&] { invalid = 1u; });
-            sum = sum + film_response(response,radiance); // Preserve sequential FP32 order across batch boundaries.
+            // A bad sample cannot poison later samples or the display. Keep
+            // the sequential FP32 addition order for every finite sample.
+            if_(invalid == 0u, [&] {
+                const auto next = sum + film_response(response,radiance);
+                if_else(finite3(next), [&] { sum = next; }, [&] { invalid = 1u; });
+            });
             if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + debug.color;
-            if_(!finite3(sum), [&] { invalid = 1u; });
         });
         sums.write(pixel, sum);
-        invalid_pixels.write(pixel, invalid);
+        if (diagnostics) invalid_pixels->write(pixel, invalid);
         for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) aovs[i]->write(pixel, diagnostic_sums[i]);
     };
     record.finish();
@@ -270,11 +275,10 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
     try {
         runes::CommandEncoder commands;
         check_gpu(commands.update(impl_->batch, runes::uint2{impl_->completed, count}));
-        check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->invalid, impl_->batch),
+        check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
             runes::DispatchSize::two(impl_->width, impl_->height), group));
-        auto status = check_gpu(commands.download(impl_->invalid));
         auto submission = check_gpu(impl_->device.submit(std::move(commands)));
-        impl_->pending.emplace(std::move(submission), std::move(status), start, impl_->completed, count);
+        impl_->pending.emplace(std::move(submission), start, impl_->completed, count);
     } catch (...) { impl_->failed = true; throw; }
 }
 
@@ -289,9 +293,6 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
     if (!pending.submission.wait_for(timeout)) return {};
     try {
         check_gpu(pending.submission.wait());
-        const auto invalid = check_gpu(pending.status.wait());
-        for (std::size_t i = 0; i != invalid.size(); ++i)
-            if (invalid[i]) throw std::runtime_error("non-finite path arithmetic at pixel " + std::to_string(i));
         const auto profile = check_gpu(pending.submission.profile());
         auto validity = std::make_shared<GpuFilmView::Validity>();
         impl_->completed += pending.count;
@@ -310,21 +311,34 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
 
 BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     submit_batch(count, group);
-    // poll_batch owns validation and failure state, including a failed wait.
+    // poll_batch owns submission failure state, including a failed wait.
     (void)impl_->pending->submission.wait();
     return *poll_batch();
 }
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
+void MegaPathIntegrator::validate() const {
+    if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot validate a pending or failed path integrator");
+    if (impl_->invalid.empty() || impl_->validated == impl_->completed) return;
+    try {
+        gpu_film().validate_numerics();
+        impl_->validated = impl_->completed;
+    } catch (...) {
+        impl_->failed = true;
+        if (impl_->film_validity) impl_->film_validity->valid = false;
+        throw;
+    }
+}
 GpuFilmView MegaPathIntegrator::gpu_film() const {
     if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return {impl_->sums, impl_->film_validity, impl_->width, impl_->height, impl_->completed};
+    return {impl_->sums, impl_->film_validity, impl_->width, impl_->height, impl_->completed, impl_->invalid};
 }
 Film MegaPathIntegrator::film() const {
     if (!impl_ || impl_->failed || impl_->pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
+    validate();
     const auto sum = check_gpu(impl_->sums.download());
     std::vector<Vec3> pixels; pixels.reserve(sum.size());
     for (const auto value : sum) pixels.push_back(from_runes(value));
@@ -334,6 +348,7 @@ Film MegaPathIntegrator::aov(Aov kind) const {
     if (!impl_ || impl_->failed || impl_->pending || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
     const auto index = static_cast<unsigned>(kind);
     if (index >= 4 || !(impl_->aov_mask & (1u << index))) throw std::logic_error("AOV was not requested");
+    validate();
     const auto sum = check_gpu(impl_->aovs[index].download());
     std::vector<Vec3> pixels; pixels.reserve(sum.size());
     for (auto value : sum) pixels.push_back(from_runes(value));

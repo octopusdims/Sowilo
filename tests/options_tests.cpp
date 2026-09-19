@@ -62,6 +62,8 @@ int main() {
         catch (const std::invalid_argument &) { conflict = true; }
         check(conflict, "scene collision");
         check(parse({"a.json", "--aov", "ns,ng", "--aov", "shadow,ns,ns-raw"}).aovs == 15, "AOV repeats merge");
+        check(!parse({"a.json"}).validate_numerics && parse({"a.json", "--validate-numerics"}).validate_numerics,
+            "numerical diagnostics must be opt-in");
         const auto diagnostics = output({"scene.json", "--path", "results/demo", "--film", "exr", "--aov", "ng,shadow"});
         check(diagnostics.aovs.size() == 2 && diagnostics.aovs[0].path == "results/demo/demo_shadow.exr" &&
             diagnostics.aovs[1].path == "results/demo/demo_ng.exr", "AOV output paths");

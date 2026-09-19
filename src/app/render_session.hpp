@@ -18,7 +18,7 @@ public:
 };
 struct SessionCallbacks {
     std::function<void(std::uint32_t)> submit;
-    // Returns validated completion, waking early when ready; no result on timeout.
+    // Returns successful GPU completion, waking early when ready; no result on timeout.
     std::function<std::optional<BatchStatistics>(std::chrono::milliseconds)> wait;
     std::function<bool()> cancelled;
     // False requests cancellation; called even while sampling is in flight.

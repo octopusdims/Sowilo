@@ -229,9 +229,18 @@ and controlled completion profiles: first sample, EWMA counts, caps and tails,
 progress independence, preview throttling and final frame, missing drawables,
 event polling during GPU work, cancellation and failure. Native integrator
 checks reject stale views, pending reads and duplicate submissions, compare
-sequential sums/AOVs across groupings, and reject rendering after numeric failure.
+sequential sums/AOVs across groupings, and reject rendering after a diagnostic
+checkpoint reports numeric failure.
 CLI checks cover JSON v2, removed-option diagnostics and cancellation output
 against an equivalent uninterrupted render, without assuming a fixed group size.
+
+Numerical diagnostics are opt-in through `RenderSettings::validate_numerics` or
+`--validate-numerics`. Tests enable them for arithmetic-overflow fixtures;
+checkpoints and exports then report the failing pixel. Normal rendering keeps
+bad samples out of the accumulation on the GPU and continues sampling, with no
+status buffer or CPU readback. Discarded attempts still count toward SPP; this
+keeps normalization and sample indices deterministic across batch boundaries.
+Regression tests compare normal and diagnostic output for finite workloads.
 
 ## Remaining limits
 
@@ -281,8 +290,11 @@ thermal, power and cache conditions with the experiment in `archive/`.
 Report scene loading, scene upload/build, AS factory CPU time, kernel compile
 CPU time, first completed submission latency, submission CPU/GPU time and image output
 separately. AS factory time is already included in scene upload/build. GPU
-timestamps cover the whole batch submission, including uniform transfers and
-finite-status readback, rather than an isolated path kernel. Do not add nested
+timestamps cover the whole batch submission, including uniform transfers,
+rather than an isolated path kernel. Normal rendering neither records nor reads
+back numerical status. With `--validate-numerics`, status is read once in the
+separate `validate_result` stage before output, not after each sampling batch.
+Do not add nested
 timings together. Report each process's median, mean and p10/p90 alongside the
 raw series before aggregating repetitions. No speedup target is assumed.
 

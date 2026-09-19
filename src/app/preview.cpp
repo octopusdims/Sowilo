@@ -28,7 +28,7 @@ struct Preview::Impl {
 
     Impl(const runes::Device &device, std::uint32_t w, std::uint32_t h)
         : window{{.title = "Sowilo", .size = {w, h}}},
-          stream{check_gpu(device.create_stream())},
+          stream{check_gpu(device.default_stream())},
           swapchain{check_gpu(device.create_swapchain(window.surface(), {.width = w, .height = h}))},
           display{device, w, h}, width{w}, height{h} {}
 };
@@ -57,10 +57,9 @@ bool Preview::present(const GpuFilmView &film, float exposure_ev) {
     if (impl_->swapchain.options().width != width || impl_->swapchain.options().height != height)
         check_gpu(impl_->swapchain.resize(width, height));
 
-    const auto &image = impl_->display.convert(film, exposure_ev);
-    // Presentation owns a separate encoder: a missing drawable may discard it
-    // without discarding either sampling or the completed display conversion.
     runes::CommandEncoder commands;
+    const auto &image = impl_->display.record(commands, film, exposure_ev);
+    // A missing drawable discards the unsubmitted conversion as well.
     if (!check_gpu(commands.present(impl_->swapchain, image))) return false;
     check_gpu(check_gpu(impl_->stream.submit(std::move(commands))).wait());
     return true;

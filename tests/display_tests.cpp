@@ -66,6 +66,24 @@ void lifetime(runes::Device &device) {
     const auto view = [&] { return GpuFilmView::upload(device,Film{1,1,{{2,4,8}},2}); }();
     check(view.valid() && view.download().average(0).z==4.f,"owned film upload expired");
 }
+void recorded_conversion(runes::Device &device) {
+    const auto gpu = GpuFilmView::upload(device,Film{2,1,{{1,2,3},{4,8,16}},2});
+    Display display{device,2,1};
+    for (float ev : {0.f,101.f}) {
+        const auto expected = sowilo::test::require(display.convert(gpu,ev).download());
+        runes::CommandEncoder commands;
+        const auto &image = display.record(commands,gpu,ev);
+        const auto readback = sowilo::test::require(commands.download(image));
+        const auto submission = sowilo::test::require(device.submit(std::move(commands)));
+        sowilo::test::require(submission.wait());
+        const auto actual = sowilo::test::require(readback.wait());
+        for (unsigned i = 0; i < 2; ++i) for (unsigned c = 0; c < 4; ++c)
+            check(std::bit_cast<unsigned>(actual[i][c]) == std::bit_cast<unsigned>(expected[i][c]),
+                "recorded conversion changed pixel bits");
+        { runes::CommandEncoder discarded; (void)display.record(discarded,gpu,ev); }
+    }
+    (void)display.convert(gpu);
+}
 void measure(runes::Device &device, unsigned width,unsigned height) {
     const Film cpu{width,height,std::vector<Vec3>(std::size_t(width)*height,{.25f,.5f,4.f}),4};
     const auto gpu=GpuFilmView::upload(device,cpu);
@@ -92,7 +110,7 @@ int main(int argc,char **argv) {
     try {
         auto device=sowilo::test::device(argc>1?argv[1]:"interpreter");
         if(argc>2 && std::string_view(argv[2])=="--measure") {measure(device,48,32);measure(device,1920,1080);}
-        else {colors(device);lifetime(device);}
+        else {colors(device);lifetime(device);recorded_conversion(device);}
         return 0;
     } catch(const std::exception &e) {std::cerr<<e.what()<<'\n';return 1;}
 }

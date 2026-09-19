@@ -60,6 +60,12 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert "\x1b" not in result.stderr and "\r" not in result.stderr
     result = invoke(["--path", "timed", "--time"], quiet=True)
     assert "Stage timings" in result.stdout and "ETA" not in result.stderr
+    normal = json.loads((root / "timed/timed.json").read_text())
+    assert "validate_result" not in normal["timing"]["stages_cpu_ms"]
+    invoke(["--path", "diagnosed", "--validate-numerics"], quiet=True)
+    diagnosed = json.loads((root / "diagnosed/diagnosed.json").read_text())
+    assert "validate_result" in diagnosed["timing"]["stages_cpu_ms"]
+    assert (root / "timed/timed.ppm").read_bytes() == (root / "diagnosed/diagnosed.ppm").read_bytes()
     # A native film supplies the raster default; --size remains an explicit override.
     film_scene = json.loads(scene.read_text(encoding="utf-8"))
     film_scene["film"] = {"resolution": [3, 5], "iso": 150, "white_balance": 9000, "max_component": 20}

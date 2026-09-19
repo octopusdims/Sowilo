@@ -32,7 +32,7 @@ struct Display::Impl {
     Pipeline pipeline;
     DisplayStatistics statistics;
     Impl(const runes::Device &d, std::uint32_t width, std::uint32_t height)
-        : stream{check_gpu(d.create_stream())}, image{d.create_texture2d<runes::float4>(width, height)},
+        : stream{check_gpu(d.default_stream())}, image{d.create_texture2d<runes::float4>(width, height)},
           settings{d.create_uniform(runes::float2{1.f, 0.f})} {
         using namespace runes;
         Kernel2D kernel = [width, height](BufferRead<float3> sums, TextureWrite<float4> image, Uniform<float2> settings) {
@@ -47,13 +47,23 @@ struct Display::Impl {
                     channel(dsl::extract<2>(sum), spp, ev), 1.f));
             });
         };
-        pipeline = check_gpu(d.compile(kernel));
+        pipeline = check_gpu(d.compile(kernel, {.initial_threadgroup = {8,8,1}}));
     }
 };
 Display::Display(const runes::Device &device, std::uint32_t width, std::uint32_t height)
     : impl_{std::make_unique<Impl>(device, width, height)} {}
 Display::~Display() = default;
 const runes::Texture2D<runes::float4> &Display::convert(const GpuFilmView &film, float ev) {
+    const auto start = std::chrono::steady_clock::now();
+    runes::CommandEncoder commands;
+    (void)record(commands, film, ev);
+    const auto submission = check_gpu(impl_->stream.submit(std::move(commands)));
+    check_gpu(submission.wait());
+    impl_->statistics.gpu_ms = check_gpu(submission.profile()).gpu_ms;
+    impl_->statistics.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
+    return impl_->image;
+}
+const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &commands, const GpuFilmView &film, float ev) {
     film.require_valid();
     if (film.width() != impl_->image.width() || film.height() != impl_->image.height())
         throw std::invalid_argument("display Film dimensions differ from the fixed render resolution");
@@ -61,7 +71,6 @@ const runes::Texture2D<runes::float4> &Display::convert(const GpuFilmView &film,
     (void)display_rgb({}, ev);
     const auto start = std::chrono::steady_clock::now();
     impl_->statistics = {};
-    runes::CommandEncoder commands;
     if (ev > 100.f) {
         // GPUs may flush subnormal averages to zero. At EV <= 100 their display
         // contribution is < 1 code value; above it preserve the CPU semantics.
@@ -78,9 +87,6 @@ const runes::Texture2D<runes::float4> &Display::convert(const GpuFilmView &film,
             runes::DispatchSize::two(film.width(), film.height()), {8,8,1}));
         impl_->statistics.uploaded_bytes = sizeof(runes::float2);
     }
-    const auto submission = check_gpu(impl_->stream.submit(std::move(commands)));
-    check_gpu(submission.wait());
-    impl_->statistics.gpu_ms = check_gpu(submission.profile()).gpu_ms;
     impl_->statistics.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
     return impl_->image;
 }

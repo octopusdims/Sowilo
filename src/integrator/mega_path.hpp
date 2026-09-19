@@ -24,7 +24,7 @@ public:
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator(const MegaPathIntegrator &) = delete;
     MegaPathIntegrator &operator=(const MegaPathIntegrator &) = delete;
-    // One outstanding batch at a time. Polling/waiting publishes validated completion once.
+    // One outstanding batch at a time. Polling/waiting checks submission errors.
     void submit_batch(std::uint32_t count, runes::ThreadgroupSize group = {8, 8, 1});
     [[nodiscard]] std::optional<BatchStatistics> poll_batch();
     // Wake on completion or timeout; an unfinished batch returns no result.
@@ -34,6 +34,9 @@ public:
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;
+    // With validate_numerics enabled, read status at an explicit checkpoint.
+    // Host exports also check it. Disabled by default, including for preview.
+    void validate() const;
     [[nodiscard]] Film film() const;
     [[nodiscard]] GpuFilmView gpu_film() const;
     [[nodiscard]] Film aov(Aov) const;

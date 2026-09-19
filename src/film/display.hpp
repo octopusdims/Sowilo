@@ -8,8 +8,8 @@ struct DisplayStatistics {
     std::optional<double> gpu_ms;
     std::size_t downloaded_bytes{}, uploaded_bytes{};
 };
-// Converts validated linear sums to quantized sRGB in a reusable RGBA32F image.
-// Calls complete synchronously; the returned texture is overwritten next time.
+// Converts completed linear sums to quantized sRGB in a reusable RGBA32F image.
+// The returned texture is overwritten by the next conversion.
 class Display {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -18,6 +18,10 @@ public:
     ~Display();
     Display(const Display &) = delete;
     Display &operator=(const Display &) = delete;
+    // Submit these commands before updating the film; wait or order subsequent
+    // reads/writes in the same stream. Discarding the encoder is also safe.
+    [[nodiscard]] const runes::Texture2D<runes::float4> &record(runes::CommandEncoder &, const GpuFilmView &, float exposure_ev = 0.f);
+    // Synchronous convenience for standalone display and download callers.
     [[nodiscard]] const runes::Texture2D<runes::float4> &convert(const GpuFilmView &, float exposure_ev = 0.f);
     [[nodiscard]] DisplayStatistics statistics() const;
 };
