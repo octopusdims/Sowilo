@@ -70,10 +70,10 @@ PngPixels read_png(const std::vector<unsigned char> &bytes, const std::string &w
     if (result.width <= 0 || result.height <= 0) fail(where, "invalid PNG dimensions");
     return result;
 }
-DecodedReflectance load_png(const std::vector<unsigned char> &bytes, const std::string &where, bool decode_srgb) {
+DecodedImage load_png(const std::vector<unsigned char> &bytes, const std::string &where, bool decode_srgb) {
     const auto png = read_png(bytes, where);
     const auto *data = png.data.get();
-    DecodedReflectance result{ImageRgb{static_cast<std::uint32_t>(png.width), static_cast<std::uint32_t>(png.height), {}}, {}};
+    DecodedImage result{ImageRgb{static_cast<std::uint32_t>(png.width), static_cast<std::uint32_t>(png.height), {}}, {}};
     result.image.pixels.resize(result.image.width * static_cast<std::size_t>(result.image.height));
     const bool has_alpha = png.channels == 2 || png.channels == 4;
     if (has_alpha) result.alpha.resize(result.image.pixels.size());
@@ -107,7 +107,7 @@ bool exr_has_alpha(const std::vector<unsigned char> &bytes, const std::string &w
     FreeEXRHeader(&header);
     return found;
 }
-DecodedReflectance load_exr(const std::vector<unsigned char> &bytes, const std::string &where) {
+DecodedImage load_exr(const std::vector<unsigned char> &bytes, const std::string &where) {
     const bool has_alpha = exr_has_alpha(bytes, where);
     float *rgba = nullptr;
     int width = 0, height = 0;
@@ -120,28 +120,40 @@ DecodedReflectance load_exr(const std::vector<unsigned char> &bytes, const std::
     }
     const std::unique_ptr<float, decltype(&free)> pixels{rgba, free};
     if (width <= 0 || height <= 0) fail(where, "invalid EXR dimensions");
-    DecodedReflectance result{ImageRgb{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}}, {}};
+    DecodedImage result{ImageRgb{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}}, {}};
     result.image.pixels.resize(result.image.width * static_cast<std::size_t>(result.image.height));
     if (has_alpha) result.alpha.resize(result.image.pixels.size());
     for (std::size_t i = 0; i < result.image.pixels.size(); ++i) {
         result.image.pixels[i] = {rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]};
         if (has_alpha) result.alpha[i] = rgba[4 * i + 3];
     }
-    require_coverage(result.alpha, result.image, where);
     return result;
 }
 } // namespace
 
-DecodedReflectance load_reflectance_image(const std::filesystem::path &path, bool decode_srgb) {
+DecodedImage load_reflectance_image(const std::filesystem::path &path, bool decode_srgb) {
     const auto where = location(path);
     const auto ext = extension(path);
-    DecodedReflectance result;
+    DecodedImage result;
     if (ext == ".pfm") result.image = load_pfm(path);
     else if (ext == ".png") result = load_png(read_bytes(path, where), where, decode_srgb);
     else if (ext == ".exr") result = load_exr(read_bytes(path, where), where);
     else fail(where, "only PFM, PNG and EXR reflectance images are supported");
     require_reflectance(result.image, where);
+    require_coverage(result.alpha, result.image, where);
     return result;
+}
+
+ImageRgb load_radiance_image(const std::filesystem::path &path) {
+    const auto where = location(path), ext = extension(path);
+    ImageRgb image;
+    if (ext == ".pfm") image = load_pfm(path);
+    else if (ext == ".exr") image = load_exr(read_bytes(path,where),where).image;
+    else fail(where,"only PFM and EXR radiance images are supported");
+    for (const auto pixel : image.pixels)
+        if (!finite(pixel) || pixel.x < 0.f || pixel.y < 0.f || pixel.z < 0.f)
+            fail(where,"environment radiance must be finite and nonnegative");
+    return image;
 }
 
 ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb) {

@@ -9,6 +9,8 @@
 
 namespace sowilo {
 
+enum class EnvironmentProjection { LatLong, EqualArea };
+
 struct ImageRgb {
     std::uint32_t width{}, height{};
     // Top-to-bottom scanlines, RGB linear radiance. PFM's bottom-to-top rows are flipped on load.
@@ -20,8 +22,9 @@ struct Environment {
     Vec3 scale{1.f, 1.f, 1.f};
     // Row-major orthonormal basis, local environment direction -> world direction.
     // A handedness change is valid (the inherited Shaderball basis has determinant -1).
-    // Local +Y is the north pole; phi = atan2(z,x), uv = (phi/2pi, acos(y)/pi).
+    // LatLong uses a +Y pole; EqualArea maps +Z to the center and -Z to corners.
     std::array<float, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    EnvironmentProjection projection{EnvironmentProjection::LatLong};
 };
 
 } // namespace sowilo

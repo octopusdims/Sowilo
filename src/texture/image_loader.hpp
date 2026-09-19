@@ -8,7 +8,7 @@
 
 namespace sowilo {
 
-struct DecodedReflectance {
+struct DecodedImage {
     ImageRgb image;
     // Coverage plane in [0,1]; empty when the source has no alpha channel.
     std::vector<float> alpha;
@@ -16,7 +16,9 @@ struct DecodedReflectance {
 
 // Linear RGB reflectance in [0,1], top-to-bottom. PNG is decoded from sRGB;
 // PFM and EXR are linear. Unsupported extensions are errors.
-[[nodiscard]] DecodedReflectance load_reflectance_image(const std::filesystem::path &path, bool decode_srgb = true);
+[[nodiscard]] DecodedImage load_reflectance_image(const std::filesystem::path &path, bool decode_srgb = true);
+// Linear nonnegative HDR radiance from PFM or EXR, without a reflectance bound.
+[[nodiscard]] ImageRgb load_radiance_image(const std::filesystem::path &path);
 // Compact storage for texture assets; PNG channels are decoded when sampled.
 [[nodiscard]] ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb = true);
 

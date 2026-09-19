@@ -1,6 +1,7 @@
 #pragma once
 
 #include "light/environment_distribution.hpp"
+#include "light/equal_area.hpp"
 #include "sampling/pdf.hpp"
 
 namespace sowilo::gpu {
@@ -15,6 +16,20 @@ inline Float3 rotate(const std::array<float, 9> &r, V3 v, bool transpose) {
 inline Float4 lookup(const GpuEnvironment &env, V3 world) {
     if (!env.enabled) return Float4{runes::float4{}};
     const auto local = normalized(rotate(env.rotation, normalized(world), true));
+    if (env.projection == EnvironmentProjection::EqualArea) {
+        const auto uv = equal_area_uv(local);
+        const auto u = extract<0>(uv), v = extract<1>(uv);
+        const auto column = cast<std::uint32_t>(minimum(u*float(env.width),float(env.width-1)));
+        const auto row = cast<std::uint32_t>(minimum(v*float(env.height),float(env.height-1)));
+        const auto density = extract<3>(env.radiance_pdf->read(row*env.width+column));
+        const auto x = u*float(env.width)-.5f, y = v*float(env.height)-.5f;
+        const auto ix = cast<int>(floor(x)), iy = cast<int>(floor(y));
+        const auto fx = x-floor(x), fy = y-floor(y);
+        auto pixel = [&](Int px, Int py) { return xyz(env.radiance_pdf->read(equal_area_texel(px,py,env.width,env.height))); };
+        const auto top = scale(pixel(ix,iy),1.f-fx)+scale(pixel(ix+1,iy),fx);
+        const auto bottom = scale(pixel(ix,iy+1),1.f-fx)+scale(pixel(ix+1,iy+1),fx);
+        return pack(scale(top,1.f-fy)+scale(bottom,fy),density);
+    }
     Float phi = atan2(extract<2>(local), extract<0>(local));
     if_(phi < 0.f, [&] { phi = phi + 2.f * pi; });
     const auto column = cast<std::uint32_t>(minimum(phi * (static_cast<float>(env.width) / (2.f * pi)), static_cast<float>(env.width - 1)));
@@ -41,6 +56,13 @@ inline EnvironmentSample environment_sample(const GpuEnvironment &env, F u_index
         index = env.alias->read(index);
     });
     const auto x = index % env.width, y = index / env.width;
+    if (env.projection == EnvironmentProjection::EqualArea) {
+        const auto local = equal_area_direction(make_float2((cast<float>(x)+jitter)/float(env.width),
+                                                            (cast<float>(y)+v_cos)/float(env.height)));
+        const auto world = normalized(environment_detail::rotate(env.rotation,local,false));
+        const auto value = environment_detail::lookup(env,world);
+        return {world,xyz(value),solid_angle_pdf(extract<3>(value))};
+    }
     const auto phi = (cast<float>(x) + jitter) * (2.f * pi / static_cast<float>(env.width));
     const auto top = cos(cast<float>(y) * (pi / static_cast<float>(env.height)));
     const auto bottom = cos((cast<float>(y) + 1.f) * (pi / static_cast<float>(env.height)));

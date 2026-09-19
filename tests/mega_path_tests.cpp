@@ -132,7 +132,7 @@ void batch_and_group(runes::Device &device) {
     std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";
 }
 void depth_one_reference(runes::Device &device) {
-    const auto host = environment_plane();
+    auto host = environment_plane();
     const auto gpu = upload_scene(device, host);
     const Vec3 expected{.4f, 1.2f, .4f};
     auto zero = make_integrator(device, host, gpu, 4, 4, 23, 0);
@@ -153,6 +153,10 @@ void depth_one_reference(runes::Device &device) {
         else first_depth = film;
         std::cout << "Lambert environment depth " << depth << ": " << result.x << ',' << result.y << ',' << result.z << '\n';
     }
+    host.environment->projection = EnvironmentProjection::EqualArea;
+    auto equal_area = make_integrator(device,host,gpu,16,16,23,1);
+    (void)equal_area.render_batch(256);
+    near(average(equal_area.film()),expected,.02f,"equal-area Lambert integral with both MIS strategies");
 }
 
 void specular_path_regression(runes::Device &device) {

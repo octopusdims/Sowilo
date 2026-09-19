@@ -283,6 +283,17 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     check(SaveEXR(bright, 1, 1, 3, 0, (temp / "bright.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
           "write HDR EXR fixture");
     rejects([&] { (void)load_reflectance_image(temp / "bright.exr"); }, "image reflectance");
+    check(near(load_radiance_image(temp/"bright.exr").pixels[0],{2,0,0}),"radiance EXR retains values above one");
+    document["environment"] = {{"type","image"},{"filename","bright.exr"},{"projection","equal_area"}};
+    write_text(path,document.dump());
+    const auto hdr = load_scene(path).environment;
+    check(hdr && hdr->projection == EnvironmentProjection::EqualArea && near(hdr->image.pixels[0],{2,0,0}),
+          "equal-area EXR environment loads without a reflectance clamp");
+    document["environment"]["projection"] = "cube"; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"projection must be");
+    const float negative[] = {-1,0,0};
+    check(SaveEXR(negative,1,1,3,0,(temp/"negative.exr").string().c_str(),&error) == TINYEXR_SUCCESS,"write negative EXR");
+    rejects([&] { (void)load_radiance_image(temp/"negative.exr"); },"radiance must be finite and nonnegative");
 }
 void test_delta_surfaces(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");

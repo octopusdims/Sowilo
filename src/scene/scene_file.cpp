@@ -448,11 +448,14 @@ HostScene load_scene(const std::filesystem::path &path) {
     if (document.contains("environment")) {
         const auto &environment = document.at("environment");
         const auto where = root + "/environment";
-        fields(environment, {"type", "filename", "scale", "rotation"}, where);
+        fields(environment, {"type", "filename", "scale", "rotation", "projection"}, where);
         if (word(environment, "type", where) != "image") fail(where, "only image environment is supported");
         Environment value;
         value.source_path = asset_path(source, required(environment, "filename", where), where + "/filename");
-        value.image = load_pfm(value.source_path);
+        value.image = load_radiance_image(value.source_path);
+        const auto projection = environment.contains("projection") ? word(environment,"projection",where) : "latlong";
+        if (projection != "latlong" && projection != "equal_area") fail(where,"projection must be latlong or equal_area");
+        value.projection = projection == "equal_area" ? EnvironmentProjection::EqualArea : EnvironmentProjection::LatLong;
         if (environment.contains("scale")) value.scale = color(environment.at("scale"), where + "/scale", false);
         if (environment.contains("rotation")) value.rotation = array<9>(environment.at("rotation"), where + "/rotation");
         auto column = [&](unsigned c) { return Vec3{value.rotation[c], value.rotation[c + 3], value.rotation[c + 6]}; };

@@ -9,8 +9,9 @@ struct EnvironmentDistribution {
     bool enabled{};
     std::uint32_t width{}, height{}, alias_count{};
     std::array<float, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    EnvironmentProjection projection{EnvironmentProjection::LatLong};
     // RGB is scaled linear radiance. W is conditional density per steradian,
-    // constant over the cell's exact spherical area (nearest-texel evaluation).
+    // constant over the cell's exact spherical area. EqualArea filters RGB only.
     std::vector<runes::float4> radiance_pdf;
     // Power-of-two bucket count makes each bucket equally likely under a
     // 24-bit uniform. Padding has zero mass and aliases a real radiance cell.
@@ -22,6 +23,7 @@ struct GpuEnvironment {
     bool enabled{};
     std::uint32_t width{}, height{}, alias_count{};
     std::array<float, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    EnvironmentProjection projection{EnvironmentProjection::LatLong};
     runes::Buffer<runes::float4> radiance_pdf;
     runes::Buffer<float> alias_probability;
     runes::Buffer<std::uint32_t> alias;

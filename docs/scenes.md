@@ -4,7 +4,7 @@ Sowilo reads standard JSON with `format: "sowilo.scene"`.
 Scenes use static triangle meshes or generated quads/boxes,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
-checker and linear RGB image textures, area emitters, one PFM image environment,
+checker and linear RGB image textures, area emitters, one PFM/EXR image environment,
 vacuum and a pinhole perspective camera. Unsupported properties and types are
 errors; they are not discarded or approximated by the loader. Object and resource
 IDs must be unique within their respective arrays.
@@ -218,15 +218,19 @@ anisotropic image filtering are not modeled by this footprint approximation.
 
 PFM loading supports RGB `PF`, either endianness and its magnitude scale factor.
 File rows are bottom-to-top; `ImageRgb::pixels` are **top-to-bottom** linear RGB
-radiance. Values must be finite and nonnegative. Environment texel lookup should
-use nearest-texel, level-zero lookup consistently with environment sampling.
+radiance. EXR environments also contain linear RGB radiance, with no reflectance
+upper bound. Values must be finite and nonnegative.
 
 Environment `rotation` is a row-major orthonormal local-to-world basis. Its
 inverse is the transpose. Local `+Y` is the north pole; latitude-longitude UVs
 use `atan2(z,x)` for azimuth and `acos(y)` for polar angle. Orthonormal bases with
 negative determinant are valid: the inherited Shaderball basis has determinant
 `-1` and must not be silently replaced with a right-handed rotation. Apply the
-same basis to sampling, radiance lookup and PDF evaluation.
+same basis to sampling, radiance lookup and PDF evaluation. The default
+`projection: "latlong"` retains nearest-texel lookup. `projection: "equal_area"`
+uses the PBRT square map (+Z center, -Z corners), seamless bilinear radiance,
+and uniform UV samples per cell with a piecewise constant solid-angle PDF.
+See [environment sampling](environment-sampling.md) for the sampling contract.
 
 The fixture's separate geometry and environment licenses are retained in
 `scenes/shaderball/LICENSE.txt`. The environment image has attribution and

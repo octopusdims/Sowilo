@@ -11,6 +11,7 @@
 
 namespace {
 using sowilo::Vec3;
+using sowilo::EnvironmentProjection;
 using sowilo::test::require;
 constexpr double pi = std::numbers::pi;
 void check(bool value, const std::string &message) { if (!value) throw std::runtime_error(message); }
@@ -31,12 +32,15 @@ Vec3 world(const std::array<float, 9> &r, Vec3 v) {
                              r[3] * v.x + r[4] * v.y + r[5] * v.z,
                              r[6] * v.x + r[7] * v.y + r[8] * v.z});
 }
-Vec3 center(unsigned x, unsigned y, unsigned width, unsigned height) {
+Vec3 center(unsigned x, unsigned y, unsigned width, unsigned height, EnvironmentProjection projection = EnvironmentProjection::LatLong) {
+    if (projection == EnvironmentProjection::EqualArea)
+        return sowilo::equal_area_direction({(x+.5f)/width,(y+.5f)/height});
     const double theta = pi * (y + .5) / height, phi = 2. * pi * (x + .5) / width;
     return {static_cast<float>(std::sin(theta) * std::cos(phi)), static_cast<float>(std::cos(theta)),
             static_cast<float>(std::sin(theta) * std::sin(phi))};
 }
-double area(unsigned y, unsigned width, unsigned height) {
+double area(unsigned y, unsigned width, unsigned height, EnvironmentProjection projection = EnvironmentProjection::LatLong) {
+    if (projection == EnvironmentProjection::EqualArea) return 4.*pi/(double(width)*height);
     return (2. * pi / width) * (std::cos(pi * y / height) - std::cos(pi * (y + 1.) / height));
 }
 sowilo::Environment fixture() {
@@ -45,8 +49,9 @@ sowilo::Environment fixture() {
     for (unsigned i = 0; i != 48; ++i) source.image.pixels.push_back({.1f + i * .02f, .3f + (i % 5), .2f + (i % 3)});
     return source;
 }
-void host_contracts() {
+void host_contracts(EnvironmentProjection projection) {
     auto source = fixture();
+    source.projection = projection;
     auto env = sowilo::make_environment_distribution(source);
     check(env.alias_count == 64 && env.radiance_pdf.size() == 48 &&
         env.alias.size() == env.alias_count && env.alias_probability.size() == env.alias_count,
@@ -56,8 +61,8 @@ void host_contracts() {
     double expected_integral = 0., normalization = 0.;
     for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
         const auto value = source.image.pixels[y * env.width + x] * source.scale;
-        expected_integral += (.2126 * value.x + .7152 * value.y + .0722 * value.z) * area(y, env.width, env.height);
-        normalization += env.radiance_pdf[y * env.width + x][3] * area(y, env.width, env.height);
+        expected_integral += (.2126 * value.x + .7152 * value.y + .0722 * value.z) * area(y, env.width, env.height,projection);
+        normalization += env.radiance_pdf[y * env.width + x][3] * area(y, env.width, env.height,projection);
     }
     near(env.integral, expected_integral, "exact spherical luminance integral", 1e-12);
     near(normalization, 1., "PDF integral", 1e-7);
@@ -74,29 +79,41 @@ void host_contracts() {
     for (const auto &rotation : rotations) {
         source.rotation = rotation; env = sowilo::make_environment_distribution(source);
         for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
-            const auto direction = world(rotation, center(x, y, env.width, env.height));
+            const auto direction = world(rotation, center(x, y, env.width, env.height,projection));
             near(sowilo::environment_eval(env, direction), source.image.pixels[y * env.width + x] * source.scale,
                  "rotation/handedness texel lookup");
             near(sowilo::environment_pdf(env, direction), env.radiance_pdf[y * env.width + x][3], "rotated PDF lookup");
         }
     }
     auto bright = fixture();
+    bright.projection = projection;
     bright.scale = {1, 1, 1}; bright.image.pixels.assign(48, {}); bright.image.pixels[35] = {7, 7, 7};
     const auto spot = sowilo::make_environment_distribution(bright);
     sowilo::sampling::Pcg32 rng{7, 3, 1};
     double phi_mean = 0., cosine_mean = 0.;
     for (unsigned i = 0; i != 20000; ++i) {
         const auto sample = sowilo::environment_sample(spot, rng.next(), rng.next(), rng.next());
-        near(sample.radiance, {7, 7, 7}, "alias selects the only emitting cell");
-        near(sample.pdf, 1. / area(4, 8, 6), "sample uses exact conditional solid-angle PDF");
-        phi_mean += std::atan2(sample.wi.z, sample.wi.x);
-        cosine_mean += sample.wi.y;
+        near(sample.pdf, 1. / area(4, 8, 6,projection), "sample uses exact conditional solid-angle PDF");
+        if (projection == EnvironmentProjection::EqualArea) {
+            const auto uv = sowilo::equal_area_uv(sample.wi);
+            check(uv.x >= 3.f/8.f && uv.x <= 4.f/8.f && uv.y >= 4.f/6.f && uv.y <= 5.f/6.f,
+                  "equal-area alias selects the only emitting cell");
+            const auto value = 7.f*(1.f-std::abs(uv.x*8.f-3.5f))*(1.f-std::abs(uv.y*6.f-4.5f));
+            near(sample.radiance,{value,value,value},"bilinear radiance inside the sampled cell");
+            phi_mean += uv.x; cosine_mean += uv.y;
+        } else {
+            near(sample.radiance, {7, 7, 7}, "alias selects the only emitting cell");
+            phi_mean += std::atan2(sample.wi.z, sample.wi.x); cosine_mean += sample.wi.y;
+        }
     }
-    near(phi_mean / 20000, 2. * pi * 3.5 / 8, "alias residual uniform azimuth", .004);
-    near(cosine_mean / 20000, .5 * (std::cos(pi * 4 / 6) + std::cos(pi * 5 / 6)), "row uniform cosine", .004);
+    near(phi_mean / 20000, projection == EnvironmentProjection::EqualArea ? 3.5/8 : 2.*pi*3.5/8,
+         "alias residual uniform horizontal coordinate", .004);
+    near(cosine_mean / 20000, projection == EnvironmentProjection::EqualArea ? 4.5/6 :
+         .5*(std::cos(pi*4/6)+std::cos(pi*5/6)), "uniform vertical sampling coordinate", .004);
 
     for (const bool black : {false, true}) {
         auto uniform = fixture(); uniform.scale = {1, 1, 1};
+        uniform.projection = projection;
         uniform.image.pixels.assign(48, black ? Vec3{} : Vec3{2, 2, 2});
         const auto distribution = sowilo::make_environment_distribution(uniform);
         double y_mean = 0., y_squared = 0.;
@@ -121,9 +138,56 @@ void host_contracts() {
     rejects([&] { (void)sowilo::environment_sample(env, 0.f, 0.f, 1.f); });
 }
 
-void device_contracts(runes::Device &device) {
+void equal_area_mapping(runes::Device &device) {
+    using namespace runes;
+    const std::array<sowilo::Vec2,6> axes{{{.5f,.5f},{1,1},{1,.5f},{0,.5f},{.5f,1},{.5f,0}}};
+    const std::array<Vec3,6> directions{{{0,0,1},{0,0,-1},{1,0,0},{-1,0,0},{0,1,0},{0,-1,0}}};
+    for (unsigned i=0;i<axes.size();++i)
+        near(sowilo::equal_area_direction(axes[i]),directions[i],"equal-area pole/axis convention");
+    sowilo::sampling::Pcg32 rng{73,11,5};
+    for (unsigned i=0;i<2000;++i) {
+        const sowilo::Vec2 uv{rng.next(),rng.next()};
+        const auto d = sowilo::equal_area_direction(uv);
+        const auto recovered = sowilo::equal_area_uv(d);
+        near(sowilo::length(d),1,"equal-area unit direction");
+        near(recovered.x,uv.x,"equal-area inverse U"); near(recovered.y,uv.y,"equal-area inverse V");
+    }
+    for (auto uv : {sowilo::Vec2{.63f,.72f},{.12f,.21f},{.17f,.85f},{.75f,.34f}}) {
+        constexpr float h = .001f;
+        const auto du = (sowilo::equal_area_direction({uv.x+h,uv.y})-sowilo::equal_area_direction({uv.x-h,uv.y}))/(2*h);
+        const auto dv = (sowilo::equal_area_direction({uv.x,uv.y+h})-sowilo::equal_area_direction({uv.x,uv.y-h}))/(2*h);
+        near(sowilo::length(sowilo::cross(du,dv)),4*pi,"equal-area Jacobian",.001);
+    }
+    sowilo::Environment source;
+    source.projection = EnvironmentProjection::EqualArea; source.image.width = source.image.height = 4;
+    for (unsigned i=0;i<16;++i) source.image.pixels.push_back({float(i),.3f*i,2.f*i});
+    const auto distribution = sowilo::make_environment_distribution(source);
+    const auto env = sowilo::upload_environment(device,distribution);
+    const std::array<sowilo::Vec2,8> seams{{{0,.375f},{1,.375f},{.375f,0},{.375f,1},{0,0},{0,1},{1,0},{1,1}}};
+    const std::array<float,8> expected{{6,9,1.5f,13.5f,7.5f,7.5f,7.5f,7.5f}};
+    std::vector<float2> coordinates;
+    for (const auto uv : seams) coordinates.push_back({uv.x,uv.y});
+    const auto input = require(device.create_buffer<float2>(coordinates));
+    auto output = device.create_buffer<float3>(seams.size());
+    Kernel1D kernel = [&](BufferRead<float2> uv,BufferWrite<float3> result) {
+        const auto id = dispatch_id().x;
+        result.write(id,sowilo::gpu::environment_eval(env,sowilo::gpu::equal_area_direction(uv.read(id))));
+    };
+    const auto pipeline = require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(input,output),static_cast<unsigned>(seams.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i=0;i<seams.size();++i) {
+        const Vec3 value{expected[i],.3f*expected[i],2.f*expected[i]};
+        near(sowilo::environment_eval(distribution,sowilo::equal_area_direction(seams[i])),value,"host seam reflects adjacent texels");
+        near({values[i][0],values[i][1],values[i][2]},value,"device seam reflects adjacent texels");
+    }
+}
+
+void device_contracts(runes::Device &device, EnvironmentProjection projection) {
     using namespace runes;
     auto source = fixture();
+    source.projection = projection;
     source.rotation = {-.386527f, -.922278f, 0, 0, 0, 1, .922278f, -.386527f, 0};
     const auto distribution = sowilo::make_environment_distribution(source);
     const auto env = sowilo::upload_environment(device, distribution);
@@ -153,7 +217,7 @@ void device_contracts(runes::Device &device) {
     }
     std::vector<float3> lookup_directions;
     for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
-        const auto v = world(env.rotation, center(x, y, env.width, env.height));
+        const auto v = world(env.rotation, center(x, y, env.width, env.height,projection));
         lookup_directions.push_back({v.x, v.y, v.z});
     }
     auto lookup_input = require(device.create_buffer<float3>(lookup_directions));
@@ -171,6 +235,7 @@ void device_contracts(runes::Device &device) {
         for (unsigned c = 0; c != 4; ++c) near(evaluated[i][c], distribution.radiance_pdf[i][c], "device eval/PDF cell agreement");
 
     auto dark_source = fixture(); dark_source.image.pixels.assign(48, {});
+    dark_source.projection = projection;
     const auto dark = sowilo::upload_environment(device, sowilo::make_environment_distribution(dark_source));
     const sowilo::GpuEnvironment disabled;
     auto edge_output = device.create_buffer<float4>(3u);
@@ -286,8 +351,11 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
 } // namespace
 int main(int argc, char **argv) {
     try {
-        host_contracts();
-        auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter"); device_contracts(device);
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        for (auto projection : {EnvironmentProjection::LatLong,EnvironmentProjection::EqualArea}) {
+            host_contracts(projection); device_contracts(device,projection);
+        }
+        equal_area_mapping(device);
         large_map_alias_precision(device, 2048, 1024);
         large_map_alias_precision(device, 3000, 2000);
         std::cout << "environment normalization, alias sampling, rotations, solid-angle PDFs and CPU/device agreement passed\n";
