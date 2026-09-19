@@ -361,12 +361,56 @@ void transmission_values(Device &device) {
     host.materials[1].transmittance_texture = ColorTextureRef{0u};
     rejects([&] { (void)upload_materials(device,host); },"type");
 }
+void layered_values(Device &device) {
+    HostScene host;
+    Material diffuse{.kind=MaterialKind::CoatedDiffuse,.roughness=0};
+    diffuse.layer_albedo = {.2f,.4f,.6f}; diffuse.phase_g = .3f;
+    host.materials.push_back(diffuse);
+    Material metal{.kind=MaterialKind::CoatedConductor,.eta={.3f,.6f,.9f},.k={3,4,5},.roughness=.2f,.ior=1.5f,.remap_roughness=false};
+    metal.substrate_roughness = .3f; host.materials.push_back(metal);
+    metal.conductor_reflectance = true; metal.ior = 2; metal.roughness = 0;
+    metal.color_texture = ColorTextureRef{0}; host.materials.push_back(metal);
+    host.textures.push_back({.name="metal color",.value={.36f,.64f,1.f}});
+    const auto materials = upload_materials(device,host);
+    check(has_feature(materials.features,SceneFeature::CoatedDiffuse) && has_feature(materials.features,SceneFeature::CoatedConductor) &&
+          has_feature(materials.features,SceneFeature::LayerScattering),"layer feature flags");
+    auto output = device.create_buffer<float4>(9);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto surface = gpu::coating::bottom_surface(Float3{float3{0,0,1}});
+        const auto m = gpu::material_parameters(materials,i,surface);
+        out.write(i*3u,gpu::pack(m.color,m.alpha));
+        out.write(i*3u+1u,gpu::pack(m.absorption,m.substrate_alpha));
+        out.write(i*3u+2u,gpu::pack(m.layer_albedo,m.phase_g));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands; require(commands.dispatch(pipeline(output),3u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    near(values[0][3],0,"smooth coated diffuse stays delta at GPU upload");
+    for (unsigned c = 0; c < 3; ++c) {
+        near(values[2][c],.2*(c+1),"RGB layer albedo upload");
+        near(values[3][c],.2*(c+1),"conductor eta relative to interface IOR");
+        near(values[4][c],double(c+3)/1.5,"conductor k relative to interface IOR");
+        near(values[6][c],.5,"reflectance parameterization uses unit eta before relative IOR");
+        const double r = c == 0 ? .36f : c == 1 ? .64f : .9999f;
+        near(values[7][c],std::sqrt(r/(1-r)),"textured conductor Fresnel conversion");
+    }
+    near(values[2][3],.3,"HG anisotropy upload"); near(values[4][3],.3,"independent substrate roughness");
+    near(values[6][3],0,"smooth top and rough metal substrate remain distinct");
+    host.materials[0].phase_g = 2;
+    rejects([&] { (void)upload_materials(device,host); },"phase g");
+    host.materials[0].phase_g = 0; host.materials[0].layer_albedo.x = 1.01f;
+    rejects([&] { (void)upload_materials(device,host); },"layer albedo");
+    host.materials[0].layer_albedo.x = 0; host.materials[1].substrate_roughness = 0;
+    rejects([&] { (void)upload_materials(device,host); },"rough substrate");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        host_validation(device); device_values(device); image_values(device); mip_values(device); transmission_values(device);
+        host_validation(device); device_values(device); image_values(device); mip_values(device); transmission_values(device); layered_values(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

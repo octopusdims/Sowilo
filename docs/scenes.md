@@ -2,8 +2,8 @@
 
 Sowilo reads standard JSON with `format: "sowilo.scene"`.
 Scenes use static triangle meshes or generated quads/boxes,
-matte/plastic surfaces, smooth/rough conductor, smooth/rough dielectric, diffuse transmission and
-non-scattering layered coated diffuse, UV
+matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
+layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, one PFM image environment,
 vacuum and a pinhole perspective camera. Unsupported properties and types are
 errors; they are not discarded or approximated by the loader. Object and resource
@@ -137,17 +137,29 @@ sum. Sampling chooses a hemisphere by the two RGB maximum components and
 includes that probability in its solid-angle PDF. Transmission changes neither
 medium IOR nor roulette scaling, and respects the geometric hemisphere.
 
-`coateddiffuse` represents an isotropic dielectric interface above a Lambertian
-substrate separated by an absorbing layer, with `color`/`color_texture`,
-`roughness`, `ior`, `remap_roughness`, and `thickness`. Defaults are roughness
-0.1, IOR 1.5 and optical thickness 0.01. Extinction is 1 and scattering albedo
-is zero; layer-scattering parameters are not accepted. The implementation
-samples internal reflections up to 10 interface steps, with Beer attenuation,
-and uses independent evaluation streams for direct lighting and path sampling.
-Its external GGX/cosine proposal has a true marginal PDF for MIS. The finite
-depth truncates the internal tail; this is not an infinite-layer solution.
-Except for the index-matched identity case, mapped alpha must be at least
-0.001. This material is distinct from the existing approximate Plastic model.
+`coateddiffuse` places an isotropic dielectric interface above a Lambertian
+substrate, with `color`/`color_texture`, `roughness`, `ior`, `remap_roughness`,
+and `thickness`. Defaults are roughness 0.1, IOR 1.5 and optical thickness 0.01.
+The layer's extinction is 1. Optional RGB `albedo` defaults to zero (absorption
+only); positive albedo enables free-flight scattering with Henyey–Greenstein
+`g` in [-1,1], clamped to [-0.99,0.99] when evaluated. Zero interface roughness
+produces a discrete Fresnel reflection alongside continuous substrate scattering.
+
+`coatedconductor` shares that layer over an isotropic GGX metal. `roughness`
+controls the interface (default zero); required positive `substrate_roughness`
+controls the metal. Use RGB `eta`/`k`, or `reflectance`/`reflectance_texture`;
+the latter derives eta=1 and k from reflectance clamped to 0.9999. Both optical
+constants are divided by the layer IOR before evaluating the substrate. The
+same roughness remapping applies to both interfaces. A perfectly smooth metal
+substrate is not supported; the coating interface may be perfectly smooth.
+
+Both layered models use independent internal evaluation streams for direct
+lighting and path sampling. The external GGX/cosine proposal has a true marginal
+PDF for MIS; smooth coatings separate discrete reflection probability from the
+continuous cosine proposal. Beer attenuation handles absorption, while sampled
+free-flight survival accounts for extinction in scattering layers. The walk
+stops after 10 internal interactions, truncating the tail. These materials are
+distinct from the existing approximate Plastic model.
 
 For imported PBRT v4 materials, convert its roughness to alpha on import and
 write `remap_roughness:false`: PBRT's square-root mapping is different from the

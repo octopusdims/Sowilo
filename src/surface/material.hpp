@@ -9,7 +9,7 @@
 
 namespace sowilo {
 
-enum class MaterialKind { Matte, Plastic, Conductor, Dielectric, CoatedDiffuse, DiffuseTransmission };
+enum class MaterialKind { Matte, Plastic, Conductor, Dielectric, CoatedDiffuse, DiffuseTransmission, CoatedConductor };
 struct Material {
     std::string name;
     MaterialKind kind{MaterialKind::Matte};
@@ -32,6 +32,10 @@ struct Material {
     Vec3 transmittance{.25f,.25f,.25f};
     float diffuse_scale{1.f};
     std::optional<ColorTextureRef> transmittance_texture;
+    float substrate_roughness{.1f};
+    Vec3 layer_albedo{};
+    float phase_g{};
+    bool conductor_reflectance{};
 };
 
 } // namespace sowilo

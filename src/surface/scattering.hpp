@@ -37,6 +37,9 @@ struct BsdfParameters {
     Float eta;
     Float thickness;
     Float3 transmittance = runes::float3{};
+    Float substrate_alpha = .1f;
+    Float3 layer_albedo = runes::float3{};
+    Float phase_g = 0.f;
 };
 
 struct Evaluation {

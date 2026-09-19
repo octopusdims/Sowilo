@@ -329,6 +329,32 @@ void test_diffuse_transmission(const std::filesystem::path &source, const std::f
     write_text(path,document.dump());
     rejects([&] { (void)load_scene(path); },"transmittance_texture requires a color");
 }
+void test_layered_materials(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source/"scenes/cornell_box/scene.json");
+    const auto path = temp/"layered.json";
+    const auto id = document["surfaces"][1]["id"];
+    document["surfaces"][1] = {{"id",id},{"type","coateddiffuse"},{"roughness",0},{"albedo",{.2,.4,.6}},{"g",.3}};
+    write_text(path,document.dump());
+    const auto diffuse = load_scene(path).materials[1];
+    check(diffuse.roughness == 0 && near(diffuse.layer_albedo,{.2f,.4f,.6f}) && near(diffuse.phase_g,.3f),"smooth scattering coat parameters");
+    document["surfaces"][1] = {{"id",id},{"type","coatedconductor"},{"substrate_roughness",.3},{"eta",{.3,.6,.9}},{"k",{3,4,5}}};
+    write_text(path,document.dump());
+    const auto metal = load_scene(path).materials[1];
+    check(metal.kind == MaterialKind::CoatedConductor && metal.roughness == 0 && metal.ior == 1.5f &&
+        metal.thickness == .01f && metal.substrate_roughness == .3f,"coated conductor preserves distinct interface and substrate");
+    document["surfaces"][1].erase("eta"); document["surfaces"][1].erase("k");
+    document["textures"] = Json::array({{{"id","reflectance"},{"type","constant"},{"value",{.2,.4,.6}}}});
+    document["surfaces"][1]["reflectance_texture"] = "reflectance";
+    write_text(path,document.dump());
+    const auto textured = load_scene(path).materials[1];
+    check(textured.conductor_reflectance && textured.color_texture && textured.color_texture->index == 0,"coated conductor reflectance texture");
+    document["surfaces"][1]["eta"] = {1,1,1}; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"eta/k or reflectance");
+    document["surfaces"][1].erase("eta"); document["surfaces"][1]["substrate_roughness"] = 0; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"rough substrate");
+    document["surfaces"][1]["substrate_roughness"] = .3; document["surfaces"][1]["g"] = 2; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"phase g");
+}
 void test_alpha_textures(const std::filesystem::path &source, const std::filesystem::path &temp) {
     const auto path = temp / "alpha.json";
     auto document = read_json(source / "scenes/cornell_box/scene.json");
@@ -395,6 +421,7 @@ int main() {
         test_reflectance_formats(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_diffuse_transmission(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_layered_materials(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_alpha_textures(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;

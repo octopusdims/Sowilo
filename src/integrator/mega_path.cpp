@@ -155,7 +155,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     has_feature(materials.features, SceneFeature::SurfaceMapping));
                 const auto material_index = scene.instance_materials->read(hit.instance_index);
                 map_surface(materials, material_index, surface);
-                if (has_feature(materials.features, SceneFeature::CoatedDiffuse)) surface.scattering_seed = sampler.next_raw();
+                if (materials.features & coating_features) surface.scattering_seed = sampler.next_raw();
                 if (mask) if_(bounce == 0u, [&] {
                     const std::array normals{surface.ng, surface.ns, surface.raw_ns};
                     for (unsigned i = 1; i < 4; ++i) if (mask & (1u << i))
@@ -186,7 +186,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     });
                 }
                 if_(invalid != 0u, [&] { break_(); });
-                if (has_feature(materials.features, SceneFeature::CoatedDiffuse)) surface.scattering_seed = sampler.next_raw();
+                if (materials.features & coating_features) surface.scattering_seed = sampler.next_raw();
                 const auto scattered = sample_bsdf(materials.features, material, surface,
                     random[dimension(Dimension::bsdf_component)], random[dimension(Dimension::bsdf_u)],
                     random[dimension(Dimension::bsdf_v)]);

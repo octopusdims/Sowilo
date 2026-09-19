@@ -146,29 +146,25 @@ void run(Device &device) {
         }
         v["surfaces"][0]["roughness_texture"] = child;
     }, "more than 64");
-    bad([](Json &v) {
-        v["surfaces"][0]["type"] = "coateddiffuse";
-        v["surfaces"][0]["roughness_texture"] = "zero";
-    }, "mapped alpha >= 0.001");
-    bad([](Json &v) {
-        v["surfaces"][0]["type"] = "coateddiffuse";
-        v["surfaces"][0].erase("roughness_texture");
-        v["surfaces"][0]["roughness"] = .01;
-    }, "mapped alpha >= 0.001");
-    {
+    for (float ior : {1.f,1.5f}) {
         auto v = original;
         v["surfaces"][0]["type"] = "coateddiffuse";
-        v["surfaces"][0]["ior"] = 1;
+        v["surfaces"][0]["ior"] = ior;
         v["surfaces"][0]["roughness_texture"] = "zero";
         write_scene(path, v);
-        check(load_scene(path).materials[0].kind == MaterialKind::CoatedDiffuse, "index-matched coating accepts zero roughness");
+        const auto smooth = load_scene(path);
+        check(smooth.materials[0].kind == MaterialKind::CoatedDiffuse,"smooth coating texture is accepted");
+        (void)upload_materials(device,smooth);
+        v["surfaces"][0].erase("roughness_texture"); v["surfaces"][0]["roughness"] = .01;
+        write_scene(path,v);
+        check(load_scene(path).materials[0].roughness == .01f,"small positive coating roughness is accepted");
     }
     scene.textures[2].value = {2, 2, 2};
     rejects([&] { (void)upload_materials(device, scene); }, "texture root must stay in [0,1]");
     scene.textures[2].value = {.8f, .8f, .8f};
     scene.materials[0].kind = MaterialKind::CoatedDiffuse;
     scene.materials[0].roughness_texture = FloatTextureRef{8};
-    rejects([&] { (void)upload_materials(device, scene); }, "mapped alpha >= 0.001");
+    (void)upload_materials(device,scene);
     scene.materials[0].kind = MaterialKind::Plastic;
     scene.materials[0].roughness_texture = FloatTextureRef{4};
     scene.textures[0].first = 999;

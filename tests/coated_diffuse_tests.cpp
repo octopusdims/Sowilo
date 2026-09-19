@@ -49,7 +49,7 @@ void exact_limits(Device &device) {
         out.write(id * 4u + 3u, gpu::pack(se.f, cast<float>(s.pdf.measure)));
     };
     std::vector<float4> inputs;
-    for (float alpha : {.001f, .1f, .6f})
+    for (float alpha : {0.f,1e-6f,1e-4f,.001f,.1f,.6f})
         for (float eta : {1.f, 1.00001f, 1.01f, 1.5f})
             for (float thickness : {0.f, .01f, 1.f}) inputs.push_back({alpha, eta, thickness, 0});
     auto output = run(device, kernel, inputs, unsigned(inputs.size()), 4);
@@ -76,13 +76,15 @@ void exact_limits(Device &device) {
 }
 
 void smooth_limit_and_depth(Device &device) {
-    constexpr unsigned per_eta = 4096, count = 2 * per_eta;
+    constexpr unsigned per_eta = 4096, count = 4 * per_eta;
     Kernel1D kernel = [=](BufferRead<float4>, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
         Float eta = 1.01f;
-        if_(id >= per_eta, [&] { eta = 1.5f; });
+        if_((id/per_eta)%2u == 1u, [&] { eta = 1.5f; });
+        Float alpha = .001f;
+        if_(id >= 2u*per_eta,[&] { alpha = 0.f; });
         const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}},
-            Float{.001f}, eta, Float{.01f}};
+            alpha, eta, Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
         auto short_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 2);
         auto long_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 10);
@@ -90,18 +92,18 @@ void smooth_limit_and_depth(Device &device) {
         out.write(id * 2u + 1u, gpu::pack(short_f, Float{0.f}));
     };
     auto output = run(device, kernel, std::vector<float4>{{}}, count, 2);
-    std::array<std::array<double, 3>, 2> sum{}, first{};
+    std::array<std::array<double, 3>, 4> sum{}, first{};
     for (unsigned i = 0; i != count; ++i)
         for (unsigned c = 0; c != 3; ++c) {
             check(output[2 * i][c] >= output[2 * i + 1][c], "internal reflection adds nonnegative path contributions");
             sum[i / per_eta][c] += output[2 * i][c]; first[i / per_eta][c] += output[2 * i + 1][c];
         }
-    for (unsigned e = 0; e != 2; ++e) for (unsigned c = 0; c != 3; ++c) {
+    for (unsigned e = 0; e != 4; ++e) for (unsigned c = 0; c != 3; ++c) {
         const double rho[] = {.2, .5, .8};
         const double eta[] = {double(1.01f), 1.5};
-        near(sum[e][c] / per_eta, smooth_layer(rho[c], eta[e], .01, .8, .6),
+        near(sum[e][c] / per_eta, smooth_layer(rho[c], eta[e%2], .01, .8, .6),
              "roughness approaches independent analytic smooth layered series", .035, .00015);
-        check(sum[e][c] > first[e][c] * (e == 0 ? 1.001 : 1.05),
+        check(sum[e][c] > first[e][c] * (e%2 == 0 ? 1.001 : 1.05),
               "model includes repeated internal reflection rather than a single interface blend");
     }
 }

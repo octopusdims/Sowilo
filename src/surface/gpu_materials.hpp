@@ -22,6 +22,8 @@ struct GpuMaterials {
     runes::Buffer<runes::uint4> mapping_roots; // Normal and bump {offset, count} pairs.
     runes::Buffer<runes::float4> transmission; // RGB transmittance, W diffuse scale.
     runes::Buffer<runes::uint2> transmission_roots;
+    runes::Buffer<runes::float4> layer_albedo_phase;
+    runes::Buffer<runes::float2> substrates; // Alpha, reflectance-to-eta/k flag.
     runes::Buffer<runes::float3> texture_values;
     runes::Buffer<std::uint32_t> roughness_remaps;
     // Per-instance compiled cutout programs as {instruction offset, node count};
@@ -49,6 +51,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     std::vector<runes::uint4> program_nodes, roots, mapping_roots;
     std::vector<runes::uint2> transmission_roots;
     std::vector<runes::float4> transmission;
+    std::vector<runes::float4> layer_albedo_phase;
+    std::vector<runes::float2> substrates;
     std::vector<runes::float3> program_values;
     std::vector<std::uint32_t> remaps;
     std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> programs;
@@ -83,25 +87,42 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         const auto where = "material '" + material.name + "'";
         valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
-              material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission,
+              material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission ||
+              material.kind == MaterialKind::CoatedConductor,
               where, "unsupported material kind");
         const bool conductor = material.kind == MaterialKind::Conductor;
         const bool dielectric = material.kind == MaterialKind::Dielectric;
-        const bool coated = material.kind == MaterialKind::CoatedDiffuse;
+        const bool coated_conductor = material.kind == MaterialKind::CoatedConductor;
+        const bool metal = conductor || coated_conductor;
+        const bool coated = material.kind == MaterialKind::CoatedDiffuse || coated_conductor;
         const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission;
+        valid(coated_conductor || !material.conductor_reflectance,where,"reflectance parameter requires coated conductor");
+        if (coated) {
+            valid(reflectance(material.layer_albedo),where,"layer albedo must be finite and in [0,1]");
+            valid(std::isfinite(material.phase_g) && std::abs(material.phase_g) <= 1.f,where,"phase g must be in [-1,1]");
+            valid(std::isfinite(material.ior) && material.ior > 0.f,where,"IOR must be finite and positive");
+            valid(std::isfinite(material.thickness) && material.thickness >= 0.f,where,"thickness must be finite and nonnegative");
+            result.features |= std::max({material.layer_albedo.x,material.layer_albedo.y,material.layer_albedo.z}) > 0.f ?
+                static_cast<std::uint32_t>(SceneFeature::LayerScattering) : 0u;
+        }
+        if (coated_conductor) {
+            valid(std::isfinite(material.substrate_roughness) && material.substrate_roughness > 0.f && material.substrate_roughness <= 1.f,
+                  where,"coated conductor requires a rough substrate in (0,1]");
+            valid(!material.conductor_reflectance || reflectance(material.color),where,"conductor reflectance must stay in [0,1]");
+        }
         valid(diffuse_transmission || !material.transmittance_texture, where, "transmittance requires diffuse transmission");
         if (diffuse_transmission) {
             valid(reflectance(material.transmittance), where, "transmittance must be finite and in [0,1]");
             valid(std::isfinite(material.diffuse_scale) && material.diffuse_scale >= 0.f, where, "diffuse scale must be finite and nonnegative");
         }
-        if (conductor) {
+        if (metal) {
             valid(finite(material.eta) && material.eta.x > 0.f && material.eta.y > 0.f && material.eta.z > 0.f,
                   where, "conductor eta must be finite and positive");
             valid(finite(material.k) && material.k.x >= 0.f && material.k.y >= 0.f && material.k.z >= 0.f,
                   where, "conductor k must be finite and nonnegative");
             valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
                   where, "roughness must be finite and in [0,1]");
-            valid(!material.checker_index && !material.image_index, where, "conductor color textures are unsupported");
+            valid(material.conductor_reflectance || (!material.checker_index && !material.image_index), where, "conductor color textures are unsupported");
         } else if (dielectric) {
             valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
             valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f,
@@ -122,7 +143,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
               !(material.color_texture && (material.checker_index || material.image_index)), where, "multiple color textures");
         std::pair<std::uint32_t, std::uint32_t> color_program{}, roughness_program{};
         if (material.color_texture) {
-            valid(!conductor && !dielectric, where, "delta material color textures are unsupported");
+            valid((!metal || material.conductor_reflectance) && !dielectric, where, "delta material color textures are unsupported");
             color_program = compile_texture(material.color_texture->index, TextureValue::Color, where);
         }
         if (material.roughness_texture) {
@@ -144,25 +165,21 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         transmission_roots.push_back({transmission_program.first,transmission_program.second});
         transmission.push_back({material.transmittance.x,material.transmittance.y,material.transmittance.z,material.diffuse_scale});
         remaps.push_back(material.remap_roughness ? 1u : 0u);
-        if (coated && material.ior != 1.f) {
-            const auto r = material.roughness;
-            const auto min_alpha = material.roughness_texture ?
-                minimum_texture_alpha(bounds[material.roughness_texture->index], material.remap_roughness) :
-                (material.remap_roughness ? r*r : r);
-            valid(min_alpha >= .001f, where, "coateddiffuse requires mapped alpha >= 0.001");
-        }
+        layer_albedo_phase.push_back({material.layer_albedo.x,material.layer_albedo.y,material.layer_albedo.z,material.phase_g});
+        const auto substrate = std::max(material.substrate_roughness,.001f);
+        substrates.push_back({material.remap_roughness ? substrate*substrate : substrate,material.conductor_reflectance ? 1.f : 0.f});
         const bool plastic = material.kind == MaterialKind::Plastic;
         result.features |= plastic ? static_cast<std::uint32_t>(SceneFeature::Plastic) : 0u;
         result.features |= conductor ? static_cast<std::uint32_t>(SceneFeature::Conductor) : 0u;
         result.features |= dielectric ? static_cast<std::uint32_t>(SceneFeature::Dielectric) : 0u;
-        result.features |= coated ? static_cast<std::uint32_t>(SceneFeature::CoatedDiffuse) : 0u;
+        result.features |= coated ? static_cast<std::uint32_t>(coated_conductor ? SceneFeature::CoatedConductor : SceneFeature::CoatedDiffuse) : 0u;
         result.features |= diffuse_transmission ? static_cast<std::uint32_t>(SceneFeature::DiffuseTransmission) : 0u;
-        if (conductor) {
-            colors.push_back(to_runes(material.eta));
-            absorption_thickness.push_back({material.k.x, material.k.y, material.k.z, 0.f});
+        if (metal) {
+            colors.push_back(to_runes(material.conductor_reflectance ? material.color : material.eta));
+            absorption_thickness.push_back({material.k.x, material.k.y, material.k.z,coated ? material.thickness : 0.f});
             const auto r = material.roughness == 0.f ? 0.f : std::max(material.roughness, .001f);
-            alpha_eta.push_back({material.remap_roughness ? r * r : r, 1.f});
-            kinds.push_back(2u);
+            alpha_eta.push_back({material.remap_roughness ? r * r : r,coated ? material.ior : 1.f});
+            kinds.push_back(coated_conductor ? 6u : 2u);
         } else if (dielectric) {
             colors.push_back({});
             absorption_thickness.push_back({});
@@ -170,7 +187,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
             alpha_eta.push_back({material.remap_roughness ? r * r : r, material.ior});
             kinds.push_back(3u);
         } else {
-            const float roughness = std::max(material.roughness, .001f);
+            const float roughness = coated && material.roughness == 0.f ? 0.f : std::max(material.roughness,.001f);
             colors.push_back(to_runes(material.color));
             absorption_thickness.push_back({material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
             alpha_eta.push_back({material.remap_roughness ? roughness * roughness : roughness, material.ior});
@@ -236,6 +253,10 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     if (has_feature(result.features, SceneFeature::DiffuseTransmission)) {
         result.transmission = check_gpu(device.create_buffer<runes::float4>(transmission));
         result.transmission_roots = check_gpu(device.create_buffer<runes::uint2>(transmission_roots));
+    }
+    if (result.features & gpu::coating_features) {
+        result.layer_albedo_phase = check_gpu(device.create_buffer<runes::float4>(layer_albedo_phase));
+        result.substrates = check_gpu(device.create_buffer<runes::float2>(substrates));
     }
     return result;
 }
@@ -313,11 +334,26 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             alpha = roughness;
             if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha = roughness * roughness; });
             const auto kind = materials.kinds->read(index);
-            if_(((kind == 2u) | (kind == 3u)) & (source_roughness == 0.f), [&] { alpha = 0.f; });
+            if_(((kind == 2u) | (kind == 3u) | (kind == 4u) | (kind == 6u)) & (source_roughness == 0.f), [&] { alpha = 0.f; });
         });
     }
     BsdfParameters result{materials.kinds->read(index), color, xyz(absorption), alpha,
         extract<1>(parameters), extract<3>(absorption)};
+    if (materials.features & coating_features) if_((result.kind == 4u) | (result.kind == 6u),[&] {
+        const auto layer = materials.layer_albedo_phase->read(index);
+        result.layer_albedo = xyz(layer); result.phase_g = extract<3>(layer);
+        if_(result.kind == 6u,[&] {
+            const auto substrate = materials.substrates->read(index);
+            result.substrate_alpha = extract<0>(substrate);
+            if_(extract<1>(substrate) != 0.f,[&] {
+                auto k = [](F r) { const auto value = clamp(r,0.f,.9999f); return 2.f*sqrt(value/(1.f-value)); };
+                result.absorption = make_float3(k(extract<0>(color)),k(extract<1>(color)),k(extract<2>(color)));
+                result.color = splat(Float{1.f});
+            });
+            result.color = scale(result.color,1.f/result.eta);
+            result.absorption = scale(result.absorption,1.f/result.eta);
+        });
+    });
     if (has_feature(materials.features, SceneFeature::DiffuseTransmission)) if_(result.kind == 5u, [&] {
         const auto transmission = materials.transmission->read(index);
         auto transmittance = xyz(transmission);

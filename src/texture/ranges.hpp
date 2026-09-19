@@ -92,8 +92,4 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
     return bounds;
 }
 
-inline float minimum_texture_alpha(const TextureRange &range, bool remap) {
-    const auto r = range.lower.x;
-    return remap ? r*r : r;
-}
 } // namespace sowilo

@@ -2,7 +2,7 @@
 
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
 ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
-smooth/rough conductor, smooth/rough dielectric, absorbing layered coated diffuse,
+smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/conductor,
 Lambertian diffuse transmission,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
 normal and bump mapping,
@@ -116,6 +116,16 @@ attributes, reordered float64 properties, CRLF headers and native scene options.
 Explicit degenerate removal must preserve nonzero slivers and cancellation
 cases. Truncated payloads, invalid indices, non-finite attributes, unsupported
 schemas and oversized declarations/headers are rejected before use.
+
+### Layered scattering
+
+Layer tests compare smooth interfaces with an analytic finite reflection series,
+and index-matched zero-depth metals with the bare conductor. HG sampling checks
+normalization and mean cosine near isotropy and the anisotropy limits. Single
+scattering is compared with an analytic slab integral; multiple scattering is
+checked for reciprocity and furnace energy within Monte Carlo error. Native
+paths cover a smooth coating's discrete MIS event, and material tests check
+relative metal IOR, reflectance textures and independent interface roughnesses.
 
 ### Diffuse transmission
 

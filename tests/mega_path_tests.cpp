@@ -187,6 +187,12 @@ void specular_path_regression(runes::Device &device) {
     near(render_mean(host, 2, 1024), {.7f,.6f,.5f}, .02f,
          "diffuse transmission remains two-sided with the source geometric normal");
 
+    host = environment_plane(); host.environment->image.pixels[0] = {1,1,1}; host.camera.fov_degrees = 1.f;
+    host.materials[0] = Material{.name="buried metal",.kind=MaterialKind::CoatedConductor,.eta={.3f,.6f,.9f},
+        .k={3,4,5},.thickness=100,.roughness=0,.ior=1.5f};
+    near(render_mean(host,2,1024),{.04f,.04f,.04f},.004f,
+         "smooth coat over an absorbed metal substrate uses delta MIS and independent walk samples");
+
     host = environment_plane();
     host.camera = {{-.75f,-.75f,2},{-.75f,-.75f,0},{0,1,0},1.f};
     host.environment->image.pixels[0] = {1,1,1};
