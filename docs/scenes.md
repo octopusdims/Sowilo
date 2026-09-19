@@ -25,6 +25,19 @@ be triangles, with normals and UVs consistently present or absent across each
 face. Unsupported OBJ material statements, nonzero smoothing groups and other
 geometry types are rejected. Normals are not generated from smoothing groups.
 
+`{"id":"mesh", "type":"ply", "filename":"assets/mesh.ply"}` loads indexed
+binary little-endian PLY triangles directly. The supported schema has vertex
+then face elements, float32/float64 positions, optional complete normal/UV
+attributes, and uint8/uint32 list counts with int32/uint32 vertex indices.
+UV names `u/v`, `s/t`, `texture_u/texture_v` and `texture_s/texture_t` are accepted.
+Other properties, ASCII/big-endian files and polygons are rejected explicitly.
+PLY uses the same `normal` modes as OBJ. Optional `"degenerate":"discard"`
+removes strictly zero-area triangles; the default is `"reject"`. Discard uses
+an exact FP32-coordinate area predicate, preserving arbitrarily thin nonzero
+triangles. GPU upload separately checks representable transformed area bounds.
+The source file is unchanged, and all-zero geometry is rejected. Binary reads
+use bounded staging chunks and validate payload length before allocation.
+
 GPU shading and native acceleration structures share each mesh's local vertex
 and index data across instances. Hits resolve an instance and primitive pair,
 then transform positions, edges, normals and ray error bounds in the shader.

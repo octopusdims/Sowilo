@@ -107,6 +107,12 @@ independently compare transformed and mirrored instances against FP64 geometry,
 including weighted normals, tangent frames, area PDFs and ray-offset visibility.
 Malformed geometry and transforms must fail before native builds.
 
+PLY tests exercise indexed binary geometry, source normal weights, missing
+attributes, reordered float64 properties, CRLF headers and native scene options.
+Explicit degenerate removal must preserve nonzero slivers and cancellation
+cases. Truncated payloads, invalid indices, non-finite attributes, unsupported
+schemas and oversized declarations/headers are rejected before use.
+
 ### Alpha coverage and image footprints
 
 The native alpha visibility suite checks material/instance overrides, coverage

@@ -1,0 +1,39 @@
+#pragma once
+#include "core/math.hpp"
+
+namespace sowilo {
+namespace detail {
+// Each product of two finite FP32 coordinates is exact and finite in FP64.
+// Error-free TwoSum expansion then preserves cancellation across all six
+// determinant terms, even when subtracting positions would lose small edges.
+inline bool zero_projected_area(double ax, double ay, double bx, double by, double cx, double cy) {
+    const std::array terms{ax * by, -ay * bx, bx * cy, -by * cx, cx * ay, -cy * ax};
+    std::array<double, 6> expansion{};
+    unsigned count = 0;
+    for (double term : terms) {
+        std::array<double, 6> next{};
+        unsigned size = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const double value = expansion[i];
+            const double sum = term + value;
+            const double virtual_value = sum - term;
+            const double virtual_term = sum - virtual_value;
+            const double error = (term - virtual_term) + (value - virtual_value);
+            if (error != 0.) next[size++] = error;
+            term = sum;
+        }
+        next[size++] = term;
+        expansion = next;
+        count = size;
+    }
+    for (unsigned i = 0; i < count; ++i) if (expansion[i] != 0.) return false;
+    return true;
+}
+
+} // namespace detail
+inline bool degenerate_triangle(Vec3 a, Vec3 b, Vec3 c) {
+    return detail::zero_projected_area(a.x,a.y,b.x,b.y,c.x,c.y) &&
+        detail::zero_projected_area(a.y,a.z,b.y,b.z,c.y,c.z) &&
+        detail::zero_projected_area(a.z,a.x,b.z,b.x,c.z,c.x);
+}
+} // namespace sowilo

@@ -49,6 +49,7 @@ add_library(sowilo_scene STATIC
     src/scene/scene_file.cpp
     src/geometry/mesh.cpp
     src/geometry/obj_loader.cpp
+    src/geometry/ply_loader.cpp
     src/light/environment_image_loader.cpp)
 target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlohmann_json)
 
@@ -145,6 +146,10 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_scene_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json sowilo_stb sowilo_exr)
     target_compile_definitions(sowilo_scene_tests PRIVATE SOWILO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME sowilo.scene COMMAND sowilo_scene_tests)
+    add_executable(sowilo_ply_tests tests/ply_tests.cpp)
+    target_link_libraries(sowilo_ply_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json)
+    target_compile_definitions(sowilo_ply_tests PRIVATE SOWILO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME sowilo.ply COMMAND sowilo_ply_tests)
     add_executable(sowilo_film_tests tests/film_tests.cpp tests/image_decode.cpp)
     target_link_libraries(sowilo_film_tests PRIVATE sowilo_film sowilo_exr sowilo_stb)
     add_test(NAME sowilo.film COMMAND sowilo_film_tests)

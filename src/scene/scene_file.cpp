@@ -1,4 +1,5 @@
 #include "scene/scene.hpp"
+#include "geometry/ply_loader.hpp"
 #include "texture/image_loader.hpp"
 #include "texture/ranges.hpp"
 
@@ -378,13 +379,20 @@ HostScene load_scene(const std::filesystem::path &path) {
         const auto where = root + "/geometry";
         const auto type = word(geometry, "type", where);
         Mesh mesh;
-        if (type == "obj") {
-            fields(geometry, {"id", "type", "filename", "normal"}, where);
+        if (type == "obj" || type == "ply") {
+            if (type == "obj") fields(geometry, {"id", "type", "filename", "normal"}, where);
+            else fields(geometry, {"id", "type", "filename", "normal", "degenerate"}, where);
             const auto normal = geometry.contains("normal") ? word(geometry, "normal", where) : "source";
             if (normal != "source" && normal != "source_weighted")
-                fail(where, "OBJ normal must be source or source_weighted");
-            mesh = load_obj(asset_path(source, required(geometry, "filename", where), where + "/filename"),
-                            normal == "source_weighted");
+                fail(where, "mesh normal must be source or source_weighted");
+            const auto filename = asset_path(source, required(geometry, "filename", where), where + "/filename");
+            if (type == "obj") mesh = load_obj(filename, normal == "source_weighted");
+            else {
+                const auto degenerate = geometry.contains("degenerate") ? word(geometry,"degenerate",where) : "reject";
+                if (degenerate != "reject" && degenerate != "discard") fail(where,"PLY degenerate must be reject or discard");
+                mesh = load_ply(filename,{.preserve_normal_magnitude=normal == "source_weighted",
+                                         .discard_degenerate=degenerate == "discard"});
+            }
         } else if (type == "quad") {
             fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
             try {
