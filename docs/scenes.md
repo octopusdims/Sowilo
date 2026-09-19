@@ -5,7 +5,7 @@ Scenes use static triangle meshes or generated quads/boxes,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, one PFM/EXR image environment,
-vacuum and a pinhole perspective camera. Unsupported properties and types are
+vacuum and a perspective camera with an optional thin lens. Unsupported properties and types are
 errors; they are not discarded or approximated by the loader. Object and resource
 IDs must be unique within their respective arrays.
 
@@ -89,6 +89,22 @@ invertible. `meters_per_unit` is applied once to the camera and the world side
 of each instance transform. Mesh object-space coordinates remain unchanged.
 `HostScene::source_meters_per_unit` is provenance, not an instruction to scale
 the uploaded vertices a second time. Normals and radiance are not unit-scaled.
+
+## Camera
+
+Perspective cameras use `origin`, `target`, `up` and `fov` in degrees. The
+default right axis is `cross(up, forward)`; `horizontal_flip: true` reverses
+it without reversing the vertical axis. By default `fov` is vertical and the
+raster aspect ratio sets the horizontal view. An explicit
+`screen_window: [left, right, bottom, top]` sets view-plane bounds in units of
+`tan(fov/2)`, independently of output resolution. This preserves imported
+cropping and field of view when rendering a smaller preview.
+
+`lens_radius` defaults to zero. A positive radius uniformly samples a circular
+aperture; `focal_distance` is the positive distance along the forward axis to
+the plane of sharp focus. Both lengths use scene units. The `pinhole` alias
+requires zero radius. Standalone geometric AOV probes use the lens center;
+integrated AOVs average the actual lens samples used by the beauty render.
 
 ## Material and environment semantics
 

@@ -95,6 +95,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     if (!scene.accel.valid()) throw std::invalid_argument("path tracing requires a built scene acceleration structure");
     PreparationPhase upload{observer,"upload_integrator"};
     const auto camera = resources.camera;
+    const auto thin_lens = resources.thin_lens;
     const auto materials = resources.materials;
     const auto lights = resources.lights;
     const auto light_sampler = resources.light_sampler;
@@ -111,7 +112,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
+    Kernel2D kernel = [scene, camera, thin_lens, materials, lights, light_sampler, prepared_sampler, width, height, max_depth,
                        aovs = impl_->aovs, mask = settings.aovs,
                        boundaries](BufferReadWrite<runes::float3> sums,
                        BufferReadWrite<std::uint32_t> invalid_pixels, Uniform<runes::uint2> batch) {
@@ -128,7 +129,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
             const auto jitter = sampler.next_2d();
             const auto jitter_x = extract<0>(jitter), jitter_y = extract<1>(jitter);
-            const auto primary = perspective_ray(camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y);
+            Float2 lens = runes::float2{.5f,.5f};
+            if (thin_lens) lens = sampler.next_2d();
+            const auto primary = perspective_ray(camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y,
+                thin_lens,extract<0>(lens),extract<1>(lens));
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
             Float eta_scale = 1.f;

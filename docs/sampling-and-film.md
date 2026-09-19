@@ -30,8 +30,10 @@ The LCG state advances modulo 2^32 with multiplier 747796405 and increment
 in `tests/sampling_tests.cpp` freeze this choice. Seed, linear pixel index and
 global sample index are mixed in order; the upper 32 seed bits additionally mix
 the initial state. `--seed` accepts the full unsigned 64-bit range.
-Each sample consumes two camera draws
-and eight draws per bounce: light selection, light index, light U, light V,
+Each sample consumes two pixel-jitter draws, followed by two lens draws only
+when the camera has a positive lens radius. A concentric square-to-disk map
+samples the aperture; radius zero retains the original sampling sequence.
+Each bounce consumes eight draws: light selection, light index, light U, light V,
 BSDF component, BSDF U, BSDF V, and Russian roulette. All eight are drawn before
 material or visibility branches. Light-index sampling has its own dimension so
 the light-selection variate does not lose precision when indexing large maps.

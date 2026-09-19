@@ -131,6 +131,32 @@ void batch_and_group(runes::Device &device) {
     { auto pending_owner = std::move(whole); pending_owner.submit_batch(1); }
     std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";
 }
+void thin_lens_paths(runes::Device &device) {
+    auto host = environment_plane(); host.environment.reset();
+    host.camera = {{-.05f,0,2},{-.05f,0,0},{0,1,0},1.f};
+    host.camera.lens_radius = .5f;
+    host.meshes[0] = make_quad_mesh({-10,-10,0},{0,-10,0},{0,10,0},{-10,10,0});
+    host.emitters.push_back({"half-plane",{1,1,1},true}); host.instances[0].emitter_index = 0u;
+    const auto scene = upload_scene(device,host);
+    for (auto sampler : {SamplerKind::Independent,SamplerKind::Sobol}) {
+        for (float focus : {1.f,2.f}) {
+            host.camera.focal_distance = focus;
+            const RenderSettings settings{.seed=439,.depth=0,.sampler=sampler};
+            auto full = make_integrator(device,host,scene,8,8,settings);
+            (void)full.render_batch(256);
+            const auto film = full.film();
+            const auto mean = average(film);
+            if (focus == 2.f) near(mean,{1,1,1},0.f,"focal-plane edge stays sharp across lens samples");
+            else {
+                check(mean.x > .45f && mean.x < .7f,"defocused edge must blur across lens samples");
+                auto split = make_integrator(device,host,scene,8,8,settings);
+                (void)split.render_batch(93); (void)split.render_batch(163);
+                same(film,split.film());
+            }
+        }
+    }
+}
+
 void depth_one_reference(runes::Device &device) {
     auto host = environment_plane();
     const auto gpu = upload_scene(device, host);
@@ -510,6 +536,7 @@ int main(int argc, char **argv) {
         const std::array tests{
             std::pair{"batch/group",batch_and_group}, std::pair{"self-intersection",self_intersection_regression},
             std::pair{"geometric scales",geometric_scale_regression}, std::pair{"depth one",depth_one_reference},
+            std::pair{"thin lens",thin_lens_paths},
             std::pair{"specular paths",specular_path_regression}, std::pair{"finite failure",finite_failure},
             std::pair{"area PDF overflow",area_pdf_overflow_failure}, std::pair{"sampled AOVs",sampled_aovs},
             std::pair{"mapped normal AOV",mapped_normal_aov}, std::pair{"shadow palette",shadow_palette},

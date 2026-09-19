@@ -2,40 +2,63 @@
 #include "camera/camera.hpp"
 #include "core/dsl_math.hpp"
 #include <runes/raytracing/ray.hpp>
-#include <runes/raytracing/hit.hpp>
-#include <runes/raytracing/trace.hpp>
 #include <array>
 #include <numbers>
 
 namespace sowilo {
-inline std::array<runes::float4, 4> perspective_data(const Camera &camera) {
-    if (!finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
-        !std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f)
-        throw std::invalid_argument("perspective camera requires finite vectors and a field of view in (0, 180)");
-    const auto forward = normalize(camera.target - camera.position);
-    // The camera right axis is cross(up, forward); the basis is part of the scene convention.
-    const auto right = normalize(cross(camera.up, forward));
-    const auto up = normalize(cross(forward, right));
-    const auto tangent = std::tan(camera.fov_degrees * std::numbers::pi_v<float> / 360.f);
-    return {runes::float4{camera.position.x, camera.position.y, camera.position.z, tangent},
-        runes::float4{forward.x, forward.y, forward.z, 0},
-        runes::float4{right.x, right.y, right.z, 0},
-        runes::float4{up.x, up.y, up.z, 0}};
+inline std::array<runes::float4,5> perspective_data(const Camera &camera) {
+    validate_camera(camera);
+    const auto forward = normalize(camera.target-camera.position);
+    const auto right = normalize(cross(camera.up,forward));
+    const auto up = normalize(cross(forward,right));
+    const auto horizontal = right*(camera.horizontal_flip ? -1.f : 1.f);
+    const auto tangent = std::tan(camera.fov_degrees*std::numbers::pi_v<float>/360.f);
+    const auto window = camera.screen_window.value_or(std::array<float,4>{});
+    return {runes::float4{camera.position.x,camera.position.y,camera.position.z,tangent},
+        runes::float4{forward.x,forward.y,forward.z,camera.lens_radius},
+        runes::float4{horizontal.x,horizontal.y,horizontal.z,camera.focal_distance},
+        runes::float4{up.x,up.y,up.z,camera.screen_window ? 1.f : 0.f},
+        runes::float4{window[0],window[1],window[2],window[3]}};
 }
 } // namespace sowilo
 
 namespace sowilo::gpu {
+inline Float2 concentric_lens(F u,F v) {
+    const auto x = 2.f*u-1.f, y = 2.f*v-1.f;
+    Float radius = 0.f, phi = 0.f;
+    if_((x != 0.f) | (y != 0.f),[&] {
+        if_else(absolute(x) > absolute(y),[&] { radius = x; phi = (pi/4.f)*(y/x); },
+            [&] { radius = y; phi = pi/2.f-(pi/4.f)*(x/y); });
+    });
+    return make_float2(radius*cos(phi),radius*sin(phi));
+}
 struct CameraSample { Ray ray; Float cone_spread; };
-inline CameraSample perspective_ray(BufferRead<runes::float4> camera, U x, U y,
-                                     U width, U height, F jitter_x, F jitter_y) {
-    const auto origin_tangent = camera.read(0u);
+inline CameraSample perspective_ray(BufferRead<runes::float4> camera,U x,U y,U width,U height,
+    F jitter_x,F jitter_y,bool thin_lens = false,F lens_u = Float{.5f},F lens_v = Float{.5f}) {
+    const auto origin_tangent = camera.read(0u), forward_lens = camera.read(1u);
+    const auto right_focus = camera.read(2u), up_window = camera.read(3u);
     const auto tangent = extract<3>(origin_tangent);
-    const auto aspect = cast<float>(width) / cast<float>(height);
-    const auto fx = ((cast<float>(x) + jitter_x) / cast<float>(width) * 2.f - 1.f) * aspect * tangent;
-    const auto fy = (1.f - (cast<float>(y) + jitter_y) / cast<float>(height) * 2.f) * tangent;
-    const auto direction = normalized(xyz(camera.read(1u)) + scale(xyz(camera.read(2u)), fx) +
-                                      scale(xyz(camera.read(3u)), fy));
-    return {{xyz(origin_tangent), direction, Float{0.f}, Float{0x1.fffffep127f}},
-        2.f * tangent / cast<float>(height)};
+    const auto aspect = cast<float>(width)/cast<float>(height);
+    const auto u = (cast<float>(x)+jitter_x)/cast<float>(width);
+    const auto v = (cast<float>(y)+jitter_y)/cast<float>(height);
+    Float fx = (u*2.f-1.f)*aspect*tangent, fy = (1.f-v*2.f)*tangent;
+    Float spread = 2.f*tangent/cast<float>(height);
+    if_(extract<3>(up_window) != 0.f,[&] {
+        const auto w = camera.read(4u);
+        const auto dx = extract<1>(w)-extract<0>(w), dy = extract<3>(w)-extract<2>(w);
+        fx = (extract<0>(w)+u*dx)*tangent;
+        fy = (extract<3>(w)-v*dy)*tangent;
+        spread = tangent*maximum(dx/cast<float>(width),dy/cast<float>(height));
+    });
+    const auto view = xyz(forward_lens)+scale(xyz(right_focus),fx)+scale(xyz(up_window),fy);
+    Float3 origin = xyz(origin_tangent), direction = normalized(view);
+    if (thin_lens) {
+        const auto disk = concentric_lens(lens_u,lens_v);
+        const auto offset = scale(xyz(right_focus),extract<0>(disk)*extract<3>(forward_lens)) +
+                            scale(xyz(up_window),extract<1>(disk)*extract<3>(forward_lens));
+        origin = origin+offset;
+        direction = normalized(scale(view,extract<3>(right_focus))-offset);
+    }
+    return {{origin,direction,Float{0.f},Float{0x1.fffffep127f}},spread};
 }
 } // namespace sowilo::gpu

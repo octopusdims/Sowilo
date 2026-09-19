@@ -166,17 +166,20 @@ HostScene load_scene(const std::filesystem::path &path) {
     if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
     const auto &camera = required(document, "camera", root);
     const auto camera_where = root + "/camera";
-    fields(camera, {"type", "origin", "target", "up", "fov"}, camera_where);
+    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance"}, camera_where);
     const auto camera_type = word(camera, "type", camera_where);
-    if (camera_type != "pinhole" && camera_type != "perspective") fail(camera_where, "only pinhole perspective camera is supported");
+    if (camera_type != "pinhole" && camera_type != "perspective") fail(camera_where, "only perspective camera is supported");
     scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
     scene.camera.target = vec3(required(camera, "target", camera_where), camera_where + "/target") * scene.source_meters_per_unit;
     if (camera.contains("up")) scene.camera.up = vec3(camera.at("up"), camera_where + "/up");
     scene.camera.fov_degrees = scalar(camera, "fov", 45.f, camera_where);
-    if (!(scene.camera.fov_degrees > 0.f && scene.camera.fov_degrees < 180.f) || !finite(scene.camera.position) || !finite(scene.camera.target))
-        fail(camera_where, "invalid camera field of view or coordinates");
-    try { (void)normalize(cross(normalize(scene.camera.target - scene.camera.position), normalize(scene.camera.up))); }
-    catch (const std::exception &) { fail(camera_where, "camera origin/target/up must define a nondegenerate frame"); }
+    scene.camera.horizontal_flip = flag(camera,"horizontal_flip",false,camera_where);
+    if (camera.contains("screen_window")) scene.camera.screen_window = array<4>(camera.at("screen_window"),camera_where+"/screen_window");
+    scene.camera.lens_radius = scalar(camera,"lens_radius",0.f,camera_where)*scene.source_meters_per_unit;
+    scene.camera.focal_distance = scalar(camera,"focal_distance",1e6f,camera_where)*scene.source_meters_per_unit;
+    if (camera_type == "pinhole" && scene.camera.lens_radius != 0.f) fail(camera_where,"pinhole camera requires zero lens radius");
+    try { validate_camera(scene.camera); }
+    catch (const std::invalid_argument &error) { fail(camera_where,error.what()); }
 
     Names vacuum_names;
     for (const auto &medium : list(document, "media", root)) {

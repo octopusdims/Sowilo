@@ -420,12 +420,33 @@ void test_alpha_textures(const std::filesystem::path &source, const std::filesys
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "unsupported property");
 }
+void test_camera(const std::filesystem::path &source,const std::filesystem::path &temp) {
+    auto document = read_json(source/"scenes/cornell_box/scene.json");
+    document["meters_per_unit"] = .01;
+    document["camera"] = {{"type","perspective"},{"origin",{0,0,3}},{"target",{0,0,0}},
+        {"fov",50},{"horizontal_flip",true},{"screen_window",{-.5,1.5,-.25,1.}},
+        {"lens_radius",.5},{"focal_distance",10}};
+    const auto path = temp/"camera.json";
+    write_text(path,document.dump());
+    const auto camera = load_scene(path).camera;
+    check(camera.horizontal_flip && camera.screen_window && near((*camera.screen_window)[0],-.5f),"camera crop and handedness parsed");
+    check(near(camera.lens_radius,.005f) && near(camera.focal_distance,.1f),"lens and focus distances scale with scene units");
+    document["camera"]["screen_window"] = {1,0,-1,1}; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"screen window");
+    document["camera"].erase("screen_window");
+    document["camera"]["focal_distance"] = 0; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"focal distance");
+    document["camera"]["focal_distance"] = 10;
+    document["camera"]["type"] = "pinhole"; write_text(path,document.dump());
+    rejects([&] { (void)load_scene(path); },"zero lens radius");
+}
 } // namespace
 
 int main() {
     try {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_camera(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

@@ -13,6 +13,7 @@ namespace sowilo {
 // neither light identities nor sampler tables belong to a transport algorithm.
 struct RenderResources {
     runes::Buffer<runes::float4> camera;
+    bool thin_lens{};
     GpuMaterials materials;
     GpuLightSet lights;
     GpuLightSampler light_sampler;

@@ -1,7 +1,7 @@
 # Validation and current limits
 
 Sowilo implements RGB FP32 surface path tracing through Runes Vulkan and Metal
-ray queries: static triangle instances, a pinhole camera, matte, coated plastic,
+ray queries: static triangle instances, pinhole/thin-lens cameras, matte, coated plastic,
 smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/conductor,
 Lambertian diffuse transmission,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,

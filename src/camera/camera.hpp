@@ -1,12 +1,36 @@
 #pragma once
 
 #include "core/math.hpp"
+#include <array>
+#include <optional>
 
 namespace sowilo {
 
 struct Camera {
     Vec3 position{}, target{}, up{0.f, 1.f, 0.f};
     float fov_degrees{45.f};
+    bool horizontal_flip{};
+    // Left, right, bottom, top in units of tan(fov/2); independent of raster size.
+    std::optional<std::array<float,4>> screen_window;
+    float lens_radius{}, focal_distance{1e6f};
 };
+
+inline void validate_camera(const Camera &camera) {
+    if (!finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
+        !std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f)
+        throw std::invalid_argument("perspective camera requires finite vectors and a field of view in (0, 180)");
+    try { (void)normalize(cross(normalize(camera.target-camera.position),normalize(camera.up))); }
+    catch (const std::exception &) { throw std::invalid_argument("camera origin/target/up must define a nondegenerate frame"); }
+    if (!std::isfinite(camera.lens_radius) || camera.lens_radius < 0.f ||
+        !std::isfinite(camera.focal_distance) || camera.focal_distance <= 0.f)
+        throw std::invalid_argument("camera lens radius must be nonnegative and focal distance positive and finite");
+    if (camera.screen_window) {
+        const auto &w = *camera.screen_window;
+        for (float value : w) if (!std::isfinite(value))
+            throw std::invalid_argument("camera screen window must be finite");
+        if (!(w[0] < w[1] && w[2] < w[3]) || !std::isfinite(w[1]-w[0]) || !std::isfinite(w[3]-w[2]))
+            throw std::invalid_argument("camera screen window must have positive finite width and height");
+    }
+}
 
 } // namespace sowilo
