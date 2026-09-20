@@ -7,6 +7,7 @@
 #include "light/light_sampler.hpp"
 #include "sampler/sampler.hpp"
 #include "surface/gpu_materials.hpp"
+#include "volume/gpu_volumes.hpp"
 
 namespace sowilo {
 
@@ -21,6 +22,7 @@ struct RenderResources {
     GpuLightSampler light_sampler;
     PreparedSampler sampler;
     runes::Buffer<std::uint32_t> boundaries;
+    GpuVolumes volumes;
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,

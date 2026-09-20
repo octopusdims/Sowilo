@@ -28,6 +28,7 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
 // dimensions. Advance by one representable t to preserve nearby occluders.
 inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, Ray ray,
                           F cone_width, F cone_spread, UInt cutout_seed) {
+    if (!scene.accel.valid()) return {Bool{false},Float{ray.t_max},UInt{0u},UInt{0u},Float2{runes::float2{}}};
     auto hit = scene.accel->trace_closest(ray);
     if (has_feature(materials.features, SceneFeature::Cutouts)) {
         auto state = cutout_seed;
@@ -49,6 +50,7 @@ inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, 
 // to the next candidate, so an occluder only blocks when its coverage wins.
 inline Bool unoccluded(const GpuScene &scene, const GpuMaterials &materials, Ray shadow,
                        F cone_width, F cone_spread, UInt cutout_seed) {
+    if (!scene.accel.valid()) return Bool{true};
     if (!has_feature(materials.features, SceneFeature::Cutouts))
         return !scene.accel->occluded(shadow);
     const auto hit = trace_accepted(scene, materials, shadow, cone_width, cone_spread, cutout_seed);

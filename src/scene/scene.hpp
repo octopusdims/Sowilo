@@ -12,6 +12,7 @@
 #include "surface/material.hpp"
 #include "texture/checker.hpp"
 #include "texture/image.hpp"
+#include "volume/medium.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -42,6 +43,8 @@ struct HostScene {
     FilmSettings film;
     std::vector<Mesh> meshes;
     std::vector<Instance> instances;
+    std::vector<Medium> media;
+    std::vector<Volume> volumes;
     std::vector<Material> materials;
     std::vector<Checker> checkers;
     std::vector<ImageTexture> images;

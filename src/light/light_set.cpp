@@ -60,6 +60,17 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             result.triangle_inverse_area.push_back(1.f/area);
         }
     }
+    for (const auto &v : scene.volumes) {
+        const auto &medium = scene.media.at(v.medium_index);
+        if (medium.kind == MediumKind::Vacuum) continue;
+        auto box = v.bounds; auto matrix = v.object_to_world;
+        for (unsigned c=0;c<8;++c) {
+            const auto p = transform_point(matrix,{(c&4)?box.max.x:box.min.x,(c&2)?box.max.y:box.min.y,(c&1)?box.max.z:box.min.z});
+            if (!finite(p)) throw std::invalid_argument("volume light bounds exceed finite world coordinates");
+            result.scene_lower = lower(result.scene_lower,p); result.scene_upper = upper(result.scene_upper,p);
+        }
+        has_bounds = true;
+    }
     if (!has_bounds) { result.scene_lower = {-1,-1,-1}; result.scene_upper = {1,1,1}; }
     if (environment.enabled) {
         const double dx = static_cast<double>(result.scene_upper.x)-result.scene_lower.x;

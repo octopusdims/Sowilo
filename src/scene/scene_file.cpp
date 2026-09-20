@@ -207,7 +207,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     parse.finish();
     std::string{}.swap(json_text);
     fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
-        "camera", "film", "textures", "surfaces", "media", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
+        "camera", "film", "textures", "surfaces", "media", "volumes", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
     const auto &integrator = required(document, "integrator", root);
     fields(integrator, {"type"}, root + "/integrator");
@@ -255,15 +255,45 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         catch (const std::invalid_argument &error) { fail(where,error.what()); }
     }
 
-    Names vacuum_names;
+    Names medium_names;
     for (const auto &medium : list(document, "media", root)) {
         const auto where = root + "/media";
-        fields(medium, {"id", "type"}, where);
-        if (word(medium, "type", where) != "vacuum") fail(where, "only vacuum medium is supported");
-        insert(vacuum_names, word(medium, "id", where), vacuum_names.size(), where);
+        Medium value; value.name = word(medium, "id", where);
+        const auto type = word(medium, "type", where);
+        if (type == "vacuum") fields(medium, {"id", "type"}, where);
+        else {
+            if (type != "homogeneous") fail(where, "medium type must be vacuum or homogeneous");
+            fields(medium, {"id", "type", "sigma_a", "sigma_s", "g"}, where);
+            value.kind = MediumKind::Homogeneous;
+            value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
+            value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
+            if (!finite(value.sigma_a + value.sigma_s)) fail(where, "extinction exceeds FP32 range");
+            value.g = scalar(medium, "g", 0.f, where);
+            if (std::abs(value.g) >= 1.f) fail(where + "/g", "must be strictly between -1 and 1");
+        }
+        insert(medium_names, value.name, scene.media.size(), where);
+        scene.media.push_back(std::move(value));
     }
-    if (document.contains("environment_medium"))
-        (void)reference(vacuum_names, word(document, "environment_medium", root), root + "/environment_medium");
+    if (document.contains("environment_medium")) {
+        const auto index = reference(medium_names, word(document, "environment_medium", root), root + "/environment_medium");
+        if (scene.media[index].kind != MediumKind::Vacuum) fail(root + "/environment_medium", "unbounded media are unsupported; use volumes");
+    }
+    Names volume_names;
+    for (const auto &region : list(document, "volumes", root)) {
+        const auto where = root + "/volumes";
+        fields(region, {"id", "medium", "min", "max", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
+        Volume value; value.name = word(region, "id", where);
+        value.medium_index = reference(medium_names, word(region, "medium", where), where + "/medium");
+        value.bounds = {vec3(required(region, "min", where), where + "/min"),
+                        vec3(required(region, "max", where), where + "/max")};
+        if (!(value.bounds.max.x > value.bounds.min.x && value.bounds.max.y > value.bounds.min.y &&
+              value.bounds.max.z > value.bounds.min.z)) fail(where, "volume bounds must have positive extent");
+        const float unit = scene.source_meters_per_unit;
+        value.object_to_world = scale_matrix({unit, unit, unit}) * transform(region, where);
+        try { (void)inverse_affine(value.object_to_world); }
+        catch (const std::exception &e) { fail(where, e.what()); }
+        insert(volume_names, value.name, scene.volumes.size(), where); scene.volumes.push_back(std::move(value));
+    }
     if (!list(document, "lights", root).empty()) fail(root + "/lights", "only area emitters and image environment are supported");
 
     Names checker_names, image_names, texture_names, material_names, emitter_names, mesh_names, instance_names;
@@ -561,7 +591,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     }
     instances.finish();
     if (metrics) { metrics->count("scene_instances",scene.instances.size()); metrics->count("scene_meshes",scene.meshes.size()); }
-    if (scene.instances.empty()) fail(root + "/instances", "scene must contain at least one instance");
+    if (scene.instances.empty() && scene.volumes.empty()) fail(root + "/instances", "scene must contain an instance or volume");
     if (document.contains("environment")) {
         const auto &environment = document.at("environment");
         const auto where = root + "/environment";

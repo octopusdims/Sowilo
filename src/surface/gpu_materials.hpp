@@ -36,6 +36,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     auto valid = [](bool condition, const std::string &where, const char *message) {
         if (!condition) throw std::invalid_argument("GPU materials: " + where + ": " + message);
     };
+    if (scene.materials.empty() && scene.instances.empty() && !scene.volumes.empty()) return {};
     valid(!scene.materials.empty(), "scene", "materials must not be empty");
     valid(scene.materials.size() <= std::numeric_limits<std::uint32_t>::max() &&
           scene.checkers.size() <= std::numeric_limits<std::uint32_t>::max() &&

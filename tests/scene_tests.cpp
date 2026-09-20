@@ -123,7 +123,7 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     document = clean; document["surfaces"].push_back(document["surfaces"][0]); bad(document, "duplicate id");
     document = clean; document["surfaces"][0]["type"] = "glass"; bad(document, "unsupported surface");
     document = clean; document["surfaces"][0]["roughness"] = .2; bad(document, "unsupported property");
-    document = clean; document["media"][0]["type"] = "homogeneous"; bad(document, "only vacuum");
+    document = clean; document["media"][0]["type"] = "homogeneous"; bad(document, "sigma_a");
     document = clean; document["meters_per_unit"] = 0; bad(document, "must be positive");
     document = clean; document["instances"][0]["scale"] = {1, 0, 1}; bad(document, "invertible");
     document = clean; document["instances"][0]["matrix"] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -490,6 +490,29 @@ void test_film(const std::filesystem::path &source,const std::filesystem::path &
         rejects([&] { (void)load_scene(path); },"film");
     }
 }
+void test_volumes(const std::filesystem::path &temp) {
+    Json document{{"format","sowilo.scene"},{"integrator",{{"type","path"}}},
+        {"camera",{{"type","pinhole"},{"origin",{0,0,-1}},{"target",{0,0,1}}}},
+        {"media",Json::array({{{"id","fog"},{"type","homogeneous"},{"sigma_a",{.1,.2,.3}},{"sigma_s",{.4,.5,.6}}}})},
+        {"volumes",Json::array({{{"id","region"},{"medium","fog"},{"min",{-1,-1,0}},{"max",{1,1,2}}}})}};
+    const auto path=temp/"volumes.json";
+    auto load = [&] { write_text(path,document.dump()); return load_scene(path); };
+    const auto parsed=load();
+    check(parsed.instances.empty() && parsed.media.size()==1 && parsed.volumes.size()==1,"pure volume scene parsed");
+    check(parsed.media[0].g==0,"medium defaults");
+    const auto clean=document;
+    document["meters_per_unit"]=.01; document["volumes"][0]["scale"]={2,3,4};
+    const auto units=load();
+    check(near(units.volumes[0].object_to_world(2,2),.04f) && near(units.media[0].sigma_a.x,.1f),
+          "volume positions convert to metres while coefficients remain inverse metres");
+    document=clean; document["media"][0]["sigma_a"]={-1,0,0}; rejects([&]{(void)load();},"nonnegative");
+    document=clean; document["media"][0]["g"]=1; rejects([&]{(void)load();},"strictly between");
+    document=clean; document["volumes"][0]["medium"]="missing"; rejects([&]{(void)load();},"unknown reference");
+    document=clean; document["volumes"][0]["max"]={-1,1,2}; rejects([&]{(void)load();},"positive extent");
+    document=clean; document["environment_medium"]="fog"; rejects([&]{(void)load();},"unbounded media");
+    document=clean; document["volumes"][0]["scale"]={1,0,1}; rejects([&]{(void)load();},"invertible");
+    document=clean; document["media"].push_back(document["media"][0]); rejects([&]{(void)load();},"duplicate");
+}
 } // namespace
 
 int main() {
@@ -499,6 +522,7 @@ int main() {
         test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
+        test_volumes(temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

@@ -84,6 +84,15 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
 inline Float3 environment_radiance(const GpuLightSet &lights, V3 direction) {
     return environment_eval(lights.environment, direction);
 }
+
+inline DirectLightSample sample_volume_light(const GpuLightSet &lights, const GpuLightSampler &sampler,
+    const GpuScene &scene, V3 position, U selection, F index, F u, F v, UInt &invalid) {
+    // A volume vertex has no surface normal or surface-origin error. Zero normals
+    // leave its origin exact while retaining the area emitter's endpoint offset.
+    const Surface reference{Float3{position},Float3{runes::float3{}},Float3{runes::float3{}},
+        Float3{runes::float3{}},Float2{runes::float2{}},Float{0.f},Float{0.f}};
+    return sample_light(lights,sampler,scene,reference,selection,index,u,v,invalid);
+}
 inline Pdf environment_light_pdf(const GpuLightSet &lights, const GpuLightSampler &sampler,
     V3 reference, V3 direction) {
     if (!lights.environment.enabled) return solid_angle_pdf(Float{0.f});

@@ -99,6 +99,7 @@ void append_rows(std::vector<runes::float4> &rows, const Mat4 &m) {
 } // namespace
 
 GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
+    if (scene.instances.empty() && !scene.volumes.empty()) return {};
     StartupTimer validation{metrics,"geometry_validation"};
     valid(!scene.meshes.empty() && !scene.instances.empty(), "meshes and instances must be nonempty");
     valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max()/3, "too many instances");
@@ -199,6 +200,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
 }
 
 GpuScene upload_scene(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
+    if (scene.instances.empty() && !scene.volumes.empty()) return {};
     const auto start = std::chrono::steady_clock::now();
     auto rt = require(runes::raytracing::create_device(device), "create native ray tracing extension");
     auto result = upload_geometry(device, scene,metrics);
