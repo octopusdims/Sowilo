@@ -245,7 +245,20 @@ anisotropic image filtering are not modeled by this footprint approximation.
 PFM loading supports RGB `PF`, either endianness and its magnitude scale factor.
 File rows are bottom-to-top; `ImageRgb::pixels` are **top-to-bottom** linear RGB
 radiance. EXR environments also contain linear RGB radiance, with no reflectance
-upper bound. Values must be finite and nonnegative.
+upper bound. Values must be finite and nonnegative. Scene RGB values use linear
+sRGB primaries. The renderer does not interpret EXR chromaticities; convert
+assets with different primaries before loading them:
+
+```sh
+python tools/exr_color.py sky.exr out/sky-srgb.pfm --reader build-release/sowilo_exr_read
+```
+
+This CPU tool requires NumPy, reads EXR chromaticities, preserves HDR values,
+and converts through XYZ to linear sRGB. Missing colorimetry defaults to sRGB.
+It rejects negative destination radiance rather than silently clipping it.
+The image projection is preserved, so retain the source projection and rotation
+when using the converted asset as an environment. White balance and display
+tone mapping are separate from this color-space conversion.
 
 Environment `rotation` is a row-major orthonormal local-to-world basis. Its
 inverse is the transpose. Local `+Y` is the north pole; latitude-longitude UVs

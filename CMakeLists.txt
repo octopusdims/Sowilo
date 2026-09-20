@@ -148,6 +148,10 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_mip_rows_tests PRIVATE sowilo_core)
     add_test(NAME sowilo.mip_rows COMMAND sowilo_mip_rows_tests)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME sowilo.exr.color COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/exr_color_tests.py $<TARGET_FILE:sowilo_exr_read>)
+    add_test(NAME sowilo.exr.comparison COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/exr_comparison_tests.py)
     add_test(NAME sowilo.baseline.contract COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_baseline_tests.py)
     add_executable(sowilo_display_tests tests/display_tests.cpp)

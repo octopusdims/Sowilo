@@ -49,6 +49,9 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
 ./build-metal/sowilo --device-info --backend metal
 ```
 
+With `SOWILO_BUILD_TESTS=ON`, install NumPy for the Python 3 interpreter selected
+by CMake; the EXR color and comparison checks run through CTest.
+
 Use a C++23 compiler and CMake 3.25 or newer; Metal also requires Xcode, macOS 12
 or newer and a device reporting ray-tracing support. Installed dependencies can
 be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
