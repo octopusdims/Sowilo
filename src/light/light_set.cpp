@@ -63,7 +63,13 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
     for (const auto &v : scene.volumes) {
         const auto &medium = scene.media.at(v.medium_index);
         if (medium.kind == MediumKind::Vacuum) continue;
+        const auto extinction = medium.sigma_a + medium.sigma_s;
+        if (std::max({extinction.x,extinction.y,extinction.z}) == 0.f) continue;
         auto box = v.bounds; auto matrix = v.object_to_world;
+        if (medium.kind == MediumKind::Grid) {
+            if (!medium.grid || medium.grid->empty() || medium.density_scale == 0.f) continue;
+            box = medium.grid->bounds; matrix = matrix * medium.grid->index_to_object;
+        }
         for (unsigned c=0;c<8;++c) {
             const auto p = transform_point(matrix,{(c&4)?box.max.x:box.min.x,(c&2)?box.max.y:box.min.y,(c&1)?box.max.z:box.min.z});
             if (!finite(p)) throw std::invalid_argument("volume light bounds exceed finite world coordinates");

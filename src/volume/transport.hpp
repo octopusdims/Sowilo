@@ -1,5 +1,6 @@
 #pragma once
 #include "volume/gpu_volumes.hpp"
+#include "volume/nano_reader.hpp"
 #include "sampling/pcg.hpp"
 #include "sampling/pdf.hpp"
 #include <memory>
@@ -46,12 +47,14 @@ struct Interval {
     Float end;
     Float majorant = 0.f;
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
+    Bool heterogeneous = false;
 };
 struct RegionRay {
     const GpuVolume *region;
     Float3 origin, direction;
     Float enter = 0.f, exit;
     Bool intersects = true;
+    std::unique_ptr<NanoAccessor> reader;
     RegionRay(const GpuVolume &v, V3 o, V3 d, F limit) : region(&v), origin(transformed(v.world_to_local,o,true)),
         direction(transformed(v.world_to_local,d,false)), exit(limit) {
         const float lo[]{v.bounds.min.x,v.bounds.min.y,v.bounds.min.z}, hi[]{v.bounds.max.x,v.bounds.max.y,v.bounds.max.z};
@@ -65,12 +68,14 @@ struct RegionRay {
         axis(extract<1>(origin),extract<1>(direction),1);
         axis(extract<2>(origin),extract<2>(direction),2);
         intersects = intersects & (exit > enter);
+        if (v.grid) reader = std::make_unique<NanoAccessor>(v.density, v.root_byte);
     }
     Bool active(F t) const { return intersects & (t >= enter) & (t < exit); }
     Float density(F t) {
         Float result = 0.f;
         if_(active(t), [&] {
-            result = 1.f;
+            if (region->grid) result = reader->trilinear(origin + scale(direction,t)) * region->density_scale;
+            else result = 1.f;
         });
         return result;
     }
@@ -79,8 +84,46 @@ struct RegionRay {
         if_(intersects & (enter > t), [&] { segment.end = minimum(segment.end,enter); });
         if_(active(t), [&] {
             segment.end = minimum(segment.end,exit);
-            segment.homogeneous_extinction = segment.homogeneous_extinction + Float3{to_runes(v.sigma_a + v.sigma_s)};
-            segment.homogeneous_scattering = segment.homogeneous_scattering + Float3{to_runes(v.sigma_s)};
+            if (!v.grid) {
+                segment.homogeneous_extinction = segment.homogeneous_extinction + Float3{to_runes(v.sigma_a + v.sigma_s)};
+                segment.homogeneous_scattering = segment.homogeneous_scattering + Float3{to_runes(v.sigma_s)};
+            } else {
+                segment.heterogeneous = true;
+                UInt index = 0u;
+                Float3 lo = to_runes(v.bounds.min), hi = to_runes(v.bounds.max);
+                const auto p = origin + scale(direction,t);
+                // Lookup the cell immediately in front of the ray at a split plane.
+                auto forward = [](F p, F d) {
+                    Float q = p;
+                    if_(d > 0.f, [&] { q = next_float_up(q); });
+                    if_(d < 0.f, [&] { q = next_float_down(q); }); return q;
+                };
+                const auto q = make_float3(forward(extract<0>(p),extract<0>(direction)),
+                    forward(extract<1>(p),extract<1>(direction)), forward(extract<2>(p),extract<2>(direction)));
+                auto node = v.majorants->read(index);
+                while_([&] { return extract<1>(node) != 0u; }, [&] {
+                    const auto mid = scale(lo + hi,.5f);
+                    UInt child = 0u;
+                    Float lx = extract<0>(lo), ly = extract<1>(lo), lz = extract<2>(lo);
+                    Float hx = extract<0>(hi), hy = extract<1>(hi), hz = extract<2>(hi);
+                    if_else(extract<0>(q) >= extract<0>(mid), [&] { child += 4u; lx = extract<0>(mid); }, [&] { hx = extract<0>(mid); });
+                    if_else(extract<1>(q) >= extract<1>(mid), [&] { child += 2u; ly = extract<1>(mid); }, [&] { hy = extract<1>(mid); });
+                    if_else(extract<2>(q) >= extract<2>(mid), [&] { child += 1u; lz = extract<2>(mid); }, [&] { hz = extract<2>(mid); });
+                    lo = make_float3(lx,ly,lz); hi = make_float3(hx,hy,hz);
+                    index = extract<1>(node) + child; node = v.majorants->read(index);
+                });
+                auto end_axis = [&](F o, F d, F a, F b) {
+                    if_(d > 0.f, [&] { segment.end = minimum(segment.end, maximum(next_float_up(t),(b-o)/d)); });
+                    if_(d < 0.f, [&] { segment.end = minimum(segment.end, maximum(next_float_up(t),(a-o)/d)); });
+                };
+                end_axis(extract<0>(origin),extract<0>(direction),extract<0>(lo),extract<0>(hi));
+                end_axis(extract<1>(origin),extract<1>(direction),extract<1>(lo),extract<1>(hi));
+                end_axis(extract<2>(origin),extract<2>(direction),extract<2>(lo),extract<2>(hi));
+                const auto st = v.sigma_a + v.sigma_s;
+                const float extinction = std::max({st.x,st.y,st.z});
+                const auto bound = bitcast<float>(extract<0>(node)) * v.density_scale * extinction;
+                if_(bound > 0.f, [&] { segment.majorant = next_float_up(segment.majorant + bound); });
+            }
         });
     }
 };
@@ -120,7 +163,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
     while_([&] { return (t < limit) & (invalid == 0u) & !result.scattered & (maximum_component(beta) > 0.f); }, [&] {
         const auto segment = walker.interval(t,limit);
         if_(!(segment.end > t), [&] { invalid = 2u; break_(); });
-        if_(maximum_component(segment.homogeneous_scattering) == 0.f, [&] {
+        if_(!segment.heterogeneous & (maximum_component(segment.homogeneous_scattering) == 0.f), [&] {
             beta = beta * exponential(segment.homogeneous_extinction,segment.end-t);
             t = segment.end; continue_();
         });
@@ -147,14 +190,27 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
     return result;
 }
 inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, UInt &invalid) {
-    (void)seed;
     Walker walker(volumes,origin,direction,limit);
-    Float3 tr = runes::float3{1,1,1}; Float t = 0.f;
-    while_([&] { return (t < limit) & (invalid == 0u); }, [&] {
+    Float3 tr = runes::float3{1,1,1};
+    UInt state = seed; Float t = 0.f;
+    while_([&] { return (t < limit) & (invalid == 0u) & (maximum_component(tr) > 0.f); }, [&] {
         const auto segment = walker.interval(t,limit);
         if_(!(segment.end > t), [&] { invalid = 2u; break_(); });
-        tr = tr * exponential(segment.homogeneous_extinction,segment.end-t);
-        t = segment.end;
+        if_(!segment.heterogeneous, [&] {
+            tr = tr * exponential(segment.homogeneous_extinction,segment.end-t);
+            t = segment.end; continue_();
+        });
+        if_(segment.majorant == 0.f, [&] { t = segment.end; continue_(); });
+        while_([&] { return (t < segment.end) & (invalid == 0u); }, [&] {
+            const auto step = -log2(maximum(1.f-random(state),0x1p-24f)) * .6931471805599453f / segment.majorant;
+            const auto candidate = maximum(next_float_up(t),t+step);
+            if_(candidate >= segment.end, [&] { t = segment.end; break_(); });
+            t = candidate;
+            const auto c = walker.coefficients(t);
+            check_majorant(c,segment.majorant,invalid);
+            if_(invalid != 0u, [&] { break_(); });
+            tr = tr * (splat(Float{1.f}) - scale(c.extinction,1.f/segment.majorant));
+        });
     });
     return tr;
 }
@@ -174,7 +230,8 @@ public:
                 (extract<1>(p) >= b.min.y) & (extract<1>(p) <= b.max.y) & (extract<2>(p) >= b.min.z) & (extract<2>(p) <= b.max.z);
             Float density = 0.f;
             if_(inside, [&] {
-                density = 1.f;
+                if (v.grid) { NanoAccessor reader(v.density,v.root_byte); density = reader.trilinear(p)*v.density_scale; }
+                else density = 1.f;
             });
             scattering.push_back(scale(Float3{to_runes(v.sigma_s)},density)); anisotropy.push_back(v.g);
             total = total + scattering.back(); proposal_total += maximum_component(scattering.back());

@@ -2,6 +2,8 @@
 #include "integrator/mega_path.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
+#include <nanovdb/tools/CreateNanoGrid.h>
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <numbers>
@@ -19,6 +21,13 @@ HostScene slab() {
     host.volumes.push_back({.name="slab",.medium_index=0,.bounds={{-10,-10,0},{10,10,2}}});
     return host;
 }
+std::shared_ptr<DensityGrid> constant_grid() {
+    nanovdb::tools::build::FloatGrid source(0.f);
+    source.tree().root().addTile<1>({0,0,0},1.f,true);
+    auto handle = nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    return std::make_shared<DensityGrid>(prepare_density_grid(
+        {reinterpret_cast<const std::byte *>(handle.data()),std::size_t(handle.bufferSize())},{}));
+}
 void transport(Device &device, unsigned count) {
     const auto start = std::chrono::steady_clock::now();
     auto host = slab();
@@ -26,20 +35,40 @@ void transport(Device &device, unsigned count) {
     host.media[0].sigma_a = host.media[0].sigma_a*.5f; host.media[0].sigma_s = host.media[0].sigma_s*.5f;
     host.volumes.push_back(host.volumes[0]);
     auto overlap = upload_volumes(device,host);
-    auto output = device.create_buffer<float3>(count*4);
+    host = slab();
+    host.media[0].kind = MediumKind::Grid; host.media[0].grid = constant_grid();
+    auto grid = upload_volumes(device,host);
+    auto scaled_host = host;
+    scaled_host.media[0].density_scale = 2.f;
+    scaled_host.volumes[0].object_to_world(1,1) = 2.f;
+    scaled_host.volumes[0].object_to_world(2,2) = .25f;
+    const auto scaled_grid = upload_volumes(device,scaled_host);
+    host.media[0].sigma_a=host.media[0].sigma_a*.5f; host.media[0].sigma_s=host.media[0].sigma_s*.5f;
+    host.media.push_back({.name="homogeneous",.kind=MediumKind::Homogeneous,.sigma_a={.1f,.15f,.2f},.sigma_s={.2f,.1f,.05f}});
+    host.volumes.push_back({.name="overlap",.medium_index=1,.bounds={{-10,-10,0},{10,10,8}}});
+    const auto mixed=upload_volumes(device,host);
+    auto output = device.create_buffer<float3>(count*9);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out,BufferWrite<std::uint32_t> error) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
         UInt invalid = 0u;
         const Float3 origin = float3{0,0,-1}, direction = float3{0,0,1};
-        out.write(id*4u,volume::transmittance(homogeneous,origin,direction,Float{4.f},id,invalid));
-        out.write(id*4u+1u,volume::transmittance(overlap,origin,direction,Float{4.f},id,invalid));
+        out.write(id*9u,volume::transmittance(homogeneous,origin,direction,Float{4.f},id,invalid));
+        out.write(id*9u+1u,volume::transmittance(overlap,origin,direction,Float{4.f},id,invalid));
         Float3 beta = float3{1,1,1};
         const auto event = volume::sample(homogeneous,origin,direction,Float{4.f},beta,sampling::pcg_hash(id),invalid);
         Float3 escape = float3{}, scatter = float3{};
         if_else(event.scattered,[&] { scatter=beta; },[&] { escape=beta; });
-        out.write(id*4u+2u,escape); out.write(id*4u+3u,scatter);
+        out.write(id*9u+2u,escape); out.write(id*9u+3u,scatter);
+        out.write(id*9u+4u,volume::transmittance(grid,Float3{float3{2,2,-2}},direction,Float{12.f},
+            sampling::pcg_hash(id+31u),invalid));
+        beta=float3{1,1,1}; escape=float3{}; scatter=float3{};
+        const auto grid_event=volume::sample(grid,Float3{float3{2,2,2}},direction,Float{2.f},beta,sampling::pcg_hash(id+71u),invalid);
+        if_else(grid_event.scattered,[&]{scatter=beta;},[&]{escape=beta;});
+        out.write(id*9u+5u,escape); out.write(id*9u+6u,scatter);
+        out.write(id*9u+7u,volume::transmittance(mixed,Float3{float3{2,2,2}},direction,Float{2.f},sampling::pcg_hash(id+151u),invalid));
+        out.write(id*9u+8u,volume::transmittance(scaled_grid,Float3{float3{2,4,.5f}},direction,Float{.5f},sampling::pcg_hash(id+201u),invalid));
         error.write(id,invalid);
     };
     const auto pipeline = require(device.compile(kernel));
@@ -48,23 +77,31 @@ void transport(Device &device, unsigned count) {
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const auto errors = require(status.download());
-    std::array<double,3> escaped{}, scattered{};
+    std::array<double,3> escaped{}, scattered{}, shadow{},grid_escaped{},grid_scattered{},mixed_shadow{},scaled_shadow{};
     const std::array<float,3> extinction{.6f,.5f,.5f}, sigma_s{.4f,.2f,.1f};
     for (unsigned i=0;i<count;++i) {
         check(errors[i]==0,"medium traversal/majorant failure");
         for (unsigned c=0;c<3;++c) {
             const auto exact = std::exp(-extinction[c]*2);
-            near(values[i*4][c],exact,2e-6f,"analytic RGB transmittance");
-            near(values[i*4+1][c],exact,2e-6f,"additive overlapping media");
-            escaped[c]+=values[i*4+2][c]; scattered[c]+=values[i*4+3][c];
+            near(values[i*9][c],exact,2e-6f,"analytic RGB transmittance");
+            near(values[i*9+1][c],exact,2e-6f,"additive overlapping media");
+            escaped[c]+=values[i*9+2][c]; scattered[c]+=values[i*9+3][c]; shadow[c]+=values[i*9+4][c];
+            grid_escaped[c]+=values[i*9+5][c]; grid_scattered[c]+=values[i*9+6][c]; mixed_shadow[c]+=values[i*9+7][c];
+            scaled_shadow[c]+=values[i*9+8][c];
         }
     }
     for (unsigned c=0;c<3;++c) {
         const auto tr = std::exp(-extinction[c]*2);
         near(float(escaped[c]/count),tr,.035f,"RGB weighted tracking escape");
         near(float(scattered[c]/count),sigma_s[c]/extinction[c]*(1-tr),.035f,"RGB weighted tracking scattering");
+        // A constant 8^3 tile with trilinear ramps has integrated density exactly 8.
+        near(float(shadow[c]/count),std::exp(-extinction[c]*8),.014f,"sparse grid ratio tracking with interpolation support");
+        near(float(grid_escaped[c]/count),tr,.035f,"constant-grid free-flight equivalence");
+        near(float(grid_scattered[c]/count),sigma_s[c]/extinction[c]*(1-tr),.035f,"constant-grid scattering equivalence");
+        near(float(mixed_shadow[c]/count),tr,.035f,"grid and homogeneous overlap equivalence");
+        near(float(scaled_shadow[c]/count),std::exp(-extinction[c]),.035f,"grid transform and density scale use world metres");
     }
-    std::cout << "transport samples=" << count
+    std::cout << "transport samples=" << count << " density bytes=" << grid.density_bytes << " majorant bytes=" << grid.majorant_bytes
               << " elapsed_ms=" << std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count() << '\n';
 }
 void hg(Device &device,unsigned count) {
@@ -112,6 +149,53 @@ void phase_mixture(Device &device,unsigned count) {
         near(sample[3],(red+2*blue)/3,2e-5f,"full mixture proposal PDF");
     }
     near(float(mean_cosine/count),(.7f-2*.4f)/3,.035f,"sampled anisotropic mixture");
+}
+void majorant_violation(Device &device) {
+    auto host=slab();
+    auto density=constant_grid();
+    for (auto &node:density->majorants) node.maximum*=.25f;
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
+    host.media[0].sigma_a={4,4,4}; host.media[0].sigma_s={};
+    const auto volumes=upload_volumes(device,host);
+    auto output=device.create_buffer<std::uint32_t>(64);
+    Kernel1D kernel=[=](BufferWrite<std::uint32_t> out) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x; UInt invalid=0u;
+        (void)volume::transmittance(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
+            sampling::pcg_hash(id),invalid);
+        out.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),64)); require(require(device.submit(std::move(commands))).wait());
+    const auto errors=require(output.download());
+    check(std::count(errors.begin(),errors.end(),2u)>60,"density exceeding its majorant did not fail tracking");
+    host.camera={{2,2,1},{2,2,6},{0,1,0},.01f};
+    RenderSettings settings{.seed=42,.depth=0};
+    const auto geometry=upload_scene(device,host);
+    const auto resources=prepare_render_resources(device,host,settings);
+    MegaPathIntegrator invalid_render(device,geometry,resources,1,1,settings);
+    (void)invalid_render.render_batch(64);
+    bool rejected=false;
+    try { (void)invalid_render.film(); }
+    catch (const std::runtime_error &e) { rejected=std::string(e.what()).find("volume majorant")!=std::string::npos; }
+    check(rejected,"majorant failure did not reject the Film without opt-in numerical validation");
+}
+void inactive_regions(Device &device) {
+    auto host=slab();
+    Environment env; env.image={1,1,{{1,1,1}}};
+    const auto environment=make_environment_distribution(env);
+    const auto reference=make_light_set(HostScene{},environment);
+    const auto density=constant_grid();
+    for (unsigned variant=0;variant<2;++variant) {
+        if (variant==0) { host.media[0].sigma_a={}; host.media[0].sigma_s={}; }
+        else { host.media[0].kind=MediumKind::Grid; host.media[0].sigma_a={1,1,1};
+            host.media[0].grid=density; host.media[0].density_scale=0.f; }
+        const auto lights=make_light_set(host,environment);
+        check(upload_volumes(device,host).regions.empty(),"inactive region produced transport resources");
+        near(lights.scene_lower.x,reference.scene_lower.x,0,"inactive volume changed light bounds");
+        near(lights.scene_upper.z,reference.scene_upper.z,0,"inactive volume changed light bounds");
+        check(lights.lights.back().power==reference.lights.back().power,"inactive volume changed light selection");
+    }
 }
 Vec3 mean(const Film &film) {
     Vec3 sum{}; for (std::size_t i=0;i<film.sums().size();++i) sum=sum+film.average(i);
@@ -196,6 +280,8 @@ int main(int argc,char **argv) {
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
         transport(device,native?32768:4096); hg(device,native?65536:4096);
         phase_mixture(device,native?32768:4096); renders(device,native);
+        majorant_violation(device);
+        inactive_regions(device);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

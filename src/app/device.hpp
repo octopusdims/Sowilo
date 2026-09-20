@@ -9,5 +9,5 @@ void register_native_backends(runes::Context &);
 [[nodiscard]] std::string select_backend(const runes::Context &, std::string_view requested);
 [[nodiscard]] std::expected<runes::Device, runes::Error>
 create_backend_device(const runes::Context &, std::string_view selected);
-void require_render_capabilities(const runes::DeviceCapabilities &, bool preview);
+void require_render_capabilities(const runes::DeviceCapabilities &, bool preview, bool trace_surfaces = true);
 } // namespace sowilo

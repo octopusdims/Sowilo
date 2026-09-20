@@ -1,8 +1,11 @@
 # Volume rendering
 
-Bounded homogeneous media support RGB absorption, HG scattering, multiple
-scattering, volume shadows and overlapping regions. Real surface and volume
-events share the path depth; null collisions and region boundaries do not.
+The volume pipeline imports OpenVDB data on the CPU, converts it with the official
+`createNanoGrid` interface, and uploads the unchanged NanoVDB buffer. A cached
+device reader and separate majorant octree serve density lookup and traversal.
+The Runes implementation supports static RGB absorption, HG scattering, multiple
+scattering, volume shadows and additive overlapping regions. Surface and volume
+events share the path depth; null collisions and region boundaries do not consume it.
 
 ## Dependencies
 
@@ -29,33 +32,90 @@ For a vcpkg installation, Debug libraries live under `debug/lib`, and DLLs under
 `PATH`. `Tbb_tbb_LIBRARY_DEBUG` and `Tbb_tbb_LIBRARY_RELEASE` can select TBB's two
 variants when using the upstream module without the vcpkg toolchain.
 
-## Homogeneous regions
+## Scene interface
 
 ```json
 {
-  "media": [{"id":"fog", "type":"homogeneous", "sigma_a":[0.1,0.2,0.3],
-             "sigma_s":[0.8,0.8,0.8], "g":0.2}],
-  "volumes": [{"id":"fog-box", "medium":"fog", "min":[-1,-1,-1], "max":[1,1,1]}]
+  "media": [
+    {"id":"air", "type":"vacuum"},
+    {"id":"fog", "type":"homogeneous", "sigma_a":[0.1,0.2,0.3], "sigma_s":[0.8,0.8,0.8], "g":0.2},
+    {"id":"smoke", "type":"grid", "filename":"smoke.vdb", "grid":"density", "density_scale":1,
+     "sigma_a":[0.1,0.1,0.1], "sigma_s":[2,2,2]}
+  ],
+  "volumes": [
+    {"id":"fog-box", "medium":"fog", "min":[-1,-1,-1], "max":[1,1,1]},
+    {"id":"smoke-instance", "medium":"smoke", "translate":[0,0,2], "scale":[1,2,1]}
+  ]
 }
 ```
 
-Coefficients are nonnegative linear RGB values in inverse world metres. They
-are not scaled by region transforms or `meters_per_unit`. Regions use local
-bounds and the same affine matrix or TRS conventions as mesh instances.
-`g` defaults to zero, lies strictly between -1 and 1, and is positive for forward
-scattering. `vacuum` remains supported; unbounded non-vacuum media are rejected.
+`sigma_a` and `sigma_s` are explicit nonnegative linear RGB coefficients in
+**inverse world metres**. They are never multiplied by `meters_per_unit` or
+instance scale. `g` defaults to zero and must satisfy `-1 < g < 1`; positive
+values scatter forward. `density_scale` defaults to one and must be nonnegative.
+`filename` is relative to the JSON file; `grid` defaults to `density`.
 
-Pure volume scenes may omit geometry, instances and surfaces. They build no
-triangle acceleration structure. Homogeneous shadow intervals have analytic
-transmission, while paths use RGB weighted delta tracking and directional MIS.
-Overlapping regions add their coefficients and mix their phase functions by
-scattering contribution. Scenes without effective media retain their sampler
-sequence and Film behavior.
+Volume transforms use the same affine matrix or TRS convention as mesh instances.
+`meters_per_unit` applies to the world side of both transforms. A grid's VDB
+index-to-world transform is composed inside the volume transform. Scaling a
+volume changes its physical length and optical thickness, without changing the
+coefficients. Homogeneous regions require local `min`/`max`. Grid bounds are
+derived from the complete nonzero density support, including inactive values
+and the one-voxel trilinear halo; grid regions reject explicit bounds.
 
-See [the homogeneous example](../scenes/volumes/homogeneous.json). Run
-`ctest --test-dir build-release -R volume --output-on-failure` for the reader,
-analytic transmission, weighted tracking, HG, overlap, furnace, scale, camera
-placement, surface-shadow and batching checks on Interpreter and native backends.
+Only affine, finite, nonnegative, zero-background **FloatGrid** inputs are
+supported. Quantized grids, flames/emission, motion, mesh interior/exterior media
+and unbounded non-vacuum `environment_medium` are deferred. A pure volume scene
+can omit geometry, instances and surfaces; no triangle acceleration structure
+is created. Empty and vacuum regions produce no transport resources.
 
-CPU import and NanoVDB data APIs are available; grid scene regions are introduced
-by the subsequent stage.
+## Sampling and validation
+
+The reader follows NanoVDB root tiles, upper/lower internal tiles and FP32 leaf
+values. Three cached node addresses accelerate adjacent lookups. Eight software
+reads use `floor`, including negative coordinates. Full signed relative offsets,
+node extents/alignment, duplicate root keys, density values and FP32 coordinate
+capacity are validated before upload. Buffers must fit 32-bit byte addressing
+and the device's smaller storage-buffer limit. Nonzero support must stay strictly
+within approximately ±2²³ index coordinates so voxel neighbours remain representable.
+
+Majorants are built independently from stored values into at most 128³ coarse
+cells, with at most seven octree subdivisions. Each nonzero voxel or constant
+tile contributes its full interpolation support. Uniform cells collapse; sparse
+density itself is never expanded into a dense source grid. Bounds include FP32
+rounding headroom. A measured density exceeding its extinction majorant fails
+the render through numerical status, even without `--validate-numerics`.
+
+RGB weighted delta tracking uses a common extinction majorant and separate
+scattering/null weights. Shadow connections use an independent ratio-tracking
+stream; homogeneous intervals use exact exponential transmittance. Overlapping
+regions sum extinction and scattering. Their RGB phase functions are weighted
+by scattering coefficients; direction sampling evaluates the full scalar
+mixture PDF for MIS. Phase connections have no surface cosine. Shadow rays are
+converted from their original parameterization to world metres, including area
+light segments whose direction is not normalized.
+
+Scenes with no effective regions keep the surface specialization and original
+sampler draws. Film, batching and preview consume the same sequential sample sums.
+
+## Examples and tests
+
+```sh
+sowilo scenes/volumes/homogeneous.json --spp 256 --depth 8 --film png --path out/fog
+sowilo_volume_fixture out/volume-example/density.vdb
+sowilo scenes/volumes/smoke.json --spp 256 --depth 8 --film png --path out/smoke
+ctest --test-dir build-release -R volume --output-on-failure
+```
+
+`sowilo_volume_fixture` creates a deterministic procedural FloatGrid when OpenVDB
+is enabled. Both example scenes and that generated density are original project
+fixtures. Generated VDBs and renders belong under ignored `out/`.
+
+`volume_data_tests` compares cached reads and interpolation to native NanoVDB,
+including negative coordinates, all tile levels, inactive values, cache changes,
+malformed buffers and OpenVDB file round trips. `volume_transport_tests` checks
+Beer–Lambert transmission, weighted tracking, HG and mixed phase distributions,
+constant-grid interpolation support, additive overlap, camera placement and
+scale, pure-volume rendering, surface clipping, multiple-scattering energy and
+batch/Film consistency. Run the native Vulkan/Metal variants and the complete
+existing regression suite as described in [validation.md](validation.md).

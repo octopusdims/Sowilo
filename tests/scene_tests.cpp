@@ -499,7 +499,7 @@ void test_volumes(const std::filesystem::path &temp) {
     auto load = [&] { write_text(path,document.dump()); return load_scene(path); };
     const auto parsed=load();
     check(parsed.instances.empty() && parsed.media.size()==1 && parsed.volumes.size()==1,"pure volume scene parsed");
-    check(parsed.media[0].g==0,"medium defaults");
+    check(parsed.media[0].g==0 && parsed.media[0].density_scale==1,"medium defaults");
     const auto clean=document;
     document["meters_per_unit"]=.01; document["volumes"][0]["scale"]={2,3,4};
     const auto units=load();

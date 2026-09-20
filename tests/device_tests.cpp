@@ -32,6 +32,8 @@ int main() {
         check(create_backend_device(context, "vulkan").has_value() && calls == 1, "explicit factory was not used");
         runes::DeviceCapabilities caps{};
         rejects([&] { require_render_capabilities(caps, false); }, "backend/device lacks hardware ray tracing");
+        require_render_capabilities(caps, false, false);
+        rejects([&] { require_render_capabilities(caps, true, false); }, "the selected Runes device does not support window presentation");
         caps.ray_tracing = true;
         require_render_capabilities(caps, false);
         rejects([&] { require_render_capabilities(caps, true); }, "the selected Runes device does not support window presentation");

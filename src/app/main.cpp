@@ -116,7 +116,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {
             device = check_gpu(create_backend_device(context, o.backend));
-            require_render_capabilities(device->capabilities(), o.preview);
+            require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty());
             if (o.preview) preview = std::make_unique<Preview>(*device, o.width, o.height);
         });
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);

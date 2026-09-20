@@ -10,6 +10,7 @@
 #include <cctype>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <string_view>
 #include <thread>
@@ -256,20 +257,33 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     }
 
     Names medium_names;
+    std::map<std::pair<std::filesystem::path, std::string>, std::shared_ptr<const DensityGrid>> density_grids;
     for (const auto &medium : list(document, "media", root)) {
         const auto where = root + "/media";
         Medium value; value.name = word(medium, "id", where);
         const auto type = word(medium, "type", where);
         if (type == "vacuum") fields(medium, {"id", "type"}, where);
         else {
-            if (type != "homogeneous") fail(where, "medium type must be vacuum or homogeneous");
-            fields(medium, {"id", "type", "sigma_a", "sigma_s", "g"}, where);
-            value.kind = MediumKind::Homogeneous;
+            if (type != "homogeneous" && type != "grid") fail(where, "medium type must be vacuum, homogeneous or grid");
+            if (type == "homogeneous") fields(medium, {"id", "type", "sigma_a", "sigma_s", "g"}, where);
+            else fields(medium, {"id", "type", "sigma_a", "sigma_s", "g", "filename", "grid", "density_scale"}, where);
+            value.kind = type == "grid" ? MediumKind::Grid : MediumKind::Homogeneous;
             value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
             value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
             if (!finite(value.sigma_a + value.sigma_s)) fail(where, "extinction exceeds FP32 range");
             value.g = scalar(medium, "g", 0.f, where);
             if (std::abs(value.g) >= 1.f) fail(where + "/g", "must be strictly between -1 and 1");
+            if (type == "grid") {
+                const auto path = asset_path(source, required(medium, "filename", where), where + "/filename");
+                if (path.extension() != ".vdb") fail(where, "grid input must be a .vdb file");
+                const auto name = medium.contains("grid") ? word(medium, "grid", where) : "density";
+                value.density_scale = scalar(medium, "density_scale", 1.f, where);
+                if (value.density_scale < 0.f) fail(where, "density_scale must be nonnegative");
+                auto &cached = density_grids[{path, name}];
+                try { if (!cached) cached = load_vdb_density(path, name); }
+                catch (const std::exception &e) { fail(where, e.what()); }
+                value.grid = cached;
+            }
         }
         insert(medium_names, value.name, scene.media.size(), where);
         scene.media.push_back(std::move(value));
@@ -284,10 +298,13 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         fields(region, {"id", "medium", "min", "max", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
         Volume value; value.name = word(region, "id", where);
         value.medium_index = reference(medium_names, word(region, "medium", where), where + "/medium");
-        value.bounds = {vec3(required(region, "min", where), where + "/min"),
-                        vec3(required(region, "max", where), where + "/max")};
-        if (!(value.bounds.max.x > value.bounds.min.x && value.bounds.max.y > value.bounds.min.y &&
-              value.bounds.max.z > value.bounds.min.z)) fail(where, "volume bounds must have positive extent");
+        const auto &medium = scene.media[value.medium_index];
+        if (medium.kind != MediumKind::Grid) {
+            value.bounds = {vec3(required(region, "min", where), where + "/min"),
+                            vec3(required(region, "max", where), where + "/max")};
+            if (!(value.bounds.max.x > value.bounds.min.x && value.bounds.max.y > value.bounds.min.y &&
+                  value.bounds.max.z > value.bounds.min.z)) fail(where, "volume bounds must have positive extent");
+        } else if (region.contains("min") || region.contains("max")) fail(where, "grid bounds are derived from density support");
         const float unit = scene.source_meters_per_unit;
         value.object_to_world = scale_matrix({unit, unit, unit}) * transform(region, where);
         try { (void)inverse_affine(value.object_to_world); }

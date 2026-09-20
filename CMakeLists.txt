@@ -65,7 +65,10 @@ target_compile_definitions(sowilo_volume_data PRIVATE SOWILO_HAS_OPENVDB=$<BOOL:
 if(SOWILO_ENABLE_OPENVDB)
     target_link_libraries(sowilo_volume_data PRIVATE OpenVDB::openvdb)
     target_compile_definitions(sowilo_volume_data PRIVATE NANOVDB_USE_OPENVDB NANOVDB_USE_TBB)
+    add_executable(sowilo_volume_fixture tools/volume_fixture.cpp)
+    target_link_libraries(sowilo_volume_fixture PRIVATE OpenVDB::openvdb)
 endif()
+target_link_libraries(sowilo_scene PUBLIC sowilo_volume_data)
 
 include(cmake/ImageDependencies.cmake)
 target_sources(sowilo_scene PRIVATE src/texture/image_loader.cpp)
@@ -271,6 +274,13 @@ if(SOWILO_BUILD_TESTS)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_render_tests.py $<TARGET_FILE:sowilo>
                 ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json ${sowilo_backend_name} ${sowilo_cli_preview_argument})
             set_tests_properties(sowilo.cli.render.${sowilo_backend_name} PROPERTIES TIMEOUT 400)
+            if(SOWILO_ENABLE_OPENVDB)
+                add_test(NAME sowilo.volume_cli.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_cli_tests.py $<TARGET_FILE:sowilo>
+                    $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/smoke.json
+                    ${sowilo_backend_name} ${sowilo_cli_preview_argument})
+                set_tests_properties(sowilo.volume_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 200)
+            endif()
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>
                 ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json ${sowilo_backend_name})
