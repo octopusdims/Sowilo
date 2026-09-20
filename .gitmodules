@@ -1,3 +1,6 @@
 [submodule "src/runes"]
 	path = src/runes
 	url = https://github.com/octopusdims/Runes.git
+[submodule "src/ext/openvdb"]
+	path = src/ext/openvdb
+	url = https://github.com/AcademySoftwareFoundation/openvdb.git

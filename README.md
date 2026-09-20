@@ -19,7 +19,10 @@ See the [validation methods and current limits](docs/validation.md) and
 
 ## Build
 
-Runes is pinned as the `src/runes` Git submodule. For a Vulkan build:
+Runes and OpenVDB/NanoVDB are pinned Git submodules. Install OpenVDB **12.0.1**
+and its dependencies, or use `SOWILO_BUILD_OPENVDB=ON` to build the pinned CPU
+core. `SOWILO_ENABLE_OPENVDB=OFF` builds without `.vdb` import. See the
+[dependency instructions](docs/volumes.md). For a Vulkan build:
 
 ```sh
 git submodule update --init --recursive
