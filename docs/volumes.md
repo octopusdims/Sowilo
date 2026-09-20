@@ -32,6 +32,11 @@ For a vcpkg installation, Debug libraries live under `debug/lib`, and DLLs under
 `PATH`. `Tbb_tbb_LIBRARY_DEBUG` and `Tbb_tbb_LIBRARY_RELEASE` can select TBB's two
 variants when using the upstream module without the vcpkg toolchain.
 
+CMake enables `/Zc:__cplusplus` for MSVC consumers of NanoVDB. It also generates
+a build-directory copy of `CreateNanoGrid.h` with the three read-only reduction
+ranges made `const`, following upstream 12.1.1, for oneTBB's C++20 constraints.
+The pinned 12.0.1 submodule, grid layout and parallel conversion remain unchanged.
+
 ## Scene interface
 
 ```json
