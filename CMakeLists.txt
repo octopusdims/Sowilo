@@ -32,6 +32,7 @@ set(RUNES_ENABLE_RAYTRACING ON CACHE BOOL "" FORCE)
 set(RUNES_ENABLE_VULKAN ${SOWILO_ENABLE_VULKAN} CACHE BOOL "" FORCE)
 set(RUNES_ENABLE_METAL ${SOWILO_ENABLE_METAL} CACHE BOOL "" FORCE)
 set(RUNES_FETCH_DEPENDENCIES ${SOWILO_FETCH_DEPENDENCIES} CACHE BOOL "" FORCE)
+find_package(Threads REQUIRED)
 add_subdirectory(src/runes EXCLUDE_FROM_ALL)
 
 include(cmake/Dependencies.cmake)
@@ -55,7 +56,7 @@ add_library(sowilo_scene STATIC
     src/geometry/obj_loader.cpp
     src/geometry/ply_loader.cpp
     src/light/environment_image_loader.cpp)
-target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 
 include(cmake/ImageDependencies.cmake)
 target_sources(sowilo_scene PRIVATE src/texture/image_loader.cpp)
