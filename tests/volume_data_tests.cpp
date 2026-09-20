@@ -20,6 +20,49 @@ void invalid(std::vector<std::byte> bytes, std::size_t at, auto value) {
     catch (const std::runtime_error &) { return; }
     throw std::runtime_error("invalid NanoVDB resource was accepted at " + std::to_string(at));
 }
+float probe(Device &device, const sowilo::DensityGrid &grid, int3 coordinate) {
+    auto data = require(device.create_buffer<std::uint32_t>(grid.words));
+    auto output = device.create_buffer<float>(1);
+    Kernel1D kernel = [=](BufferWrite<float> out) {
+        sowilo::gpu::NanoAccessor reader(data, grid.root_byte);
+        out.write(0u, reader.get(Int3{coordinate}));
+    };
+    const auto pipeline = require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1));
+    require(require(device.submit(std::move(commands))).wait());
+    return require(output.download())[0];
+}
+void addressing_and_tiles(Device &device) {
+    nanovdb::tools::build::FloatGrid source(0.f);
+    source.getAccessor().setValue({-9,2,3}, .75f);
+    auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
+    const auto data = reinterpret_cast<const std::byte *>(handle.data());
+    const auto original = sowilo::prepare_density_grid({data, std::size_t(handle.bufferSize())}, {});
+    // Put the root after its children to exercise legal negative 64-bit offsets.
+    const auto old_root = original.root_byte, new_root = std::uint32_t(handle.bufferSize());
+    constexpr unsigned root_bytes = sowilo::nano_layout::root_size + sowilo::nano_layout::root_tile_size;
+    std::vector<std::byte> reordered(data, data + handle.bufferSize());
+    reordered.resize(new_root + root_bytes);
+    std::memcpy(reordered.data() + new_root, data + old_root, root_bytes);
+    auto write = [&](std::size_t at, auto value) { std::memcpy(reordered.data() + at, &value, sizeof(value)); };
+    std::int64_t child;
+    std::memcpy(&child, data + old_root + 64 + 8, sizeof(child));
+    child += std::int64_t(old_root) - new_root;
+    check(child < 0, "fixture did not produce a negative child offset");
+    write(new_root + 64 + 8, child);
+    write(672 + 24, std::int64_t(new_root) - 672);
+    write(32, std::uint64_t(reordered.size()));
+    const auto relocated = sowilo::prepare_density_grid(reordered, {});
+    check(probe(device, relocated, {-9,2,3}) == .75f, "negative relative child read failed");
+
+    nanovdb::tools::build::FloatGrid tiled(0.f);
+    tiled.tree().root().addTile<3>({4096,0,0}, .25f, true);
+    auto tile = nanovdb::tools::createNanoGrid(tiled, nanovdb::tools::StatsMode::Disable);
+    const auto compact = sowilo::prepare_density_grid(
+        {reinterpret_cast<const std::byte *>(tile.data()), std::size_t(tile.bufferSize())}, {});
+    check(compact.words.size()*4 < 1024 && compact.majorants.size() == 1,
+          "constant 4096-cubed tile lost compact storage or majorants");
+}
 void reader(Device &device) {
     nanovdb::tools::build::FloatGrid source(0.f, "density");
     auto &root = source.tree().root();
@@ -96,7 +139,7 @@ void reader(Device &device) {
               << " queries=" << points.size() << '\n';
 }
 #if SOWILO_HAS_OPENVDB
-void file_roundtrip() {
+void file_roundtrip(Device &device) {
     openvdb::initialize();
     auto source = openvdb::FloatGrid::create(0.f); source->setName("density");
     source->tree().setValue({-1,2,3}, .7f);
@@ -110,9 +153,27 @@ void file_roundtrip() {
     check(loaded->index_to_object(0,0) == .125f, "OpenVDB affine transform lost");
     check(loaded->bounds.max.x > 256.f, "inactive nonzero tile lost");
     check(!loaded->empty(), "VDB density disappeared");
+    for (const auto c : std::array<int3,3>{{{-1,2,3},{256,0,0},{1000,1000,1000}}})
+        check(probe(device, *loaded, c) == source->tree().getValue({c[0],c[1],c[2]}),
+              "imported device value differs from OpenVDB");
     bool rejected = false;
     try { (void)sowilo::load_vdb_density(path, "missing"); } catch (const std::exception &) { rejected = true; }
     check(rejected, "unknown VDB grid accepted");
+    auto rejects_file = [&](openvdb::GridBase::Ptr grid) {
+        grid->setName("density");
+        openvdb::io::File(path.string()).write(openvdb::GridPtrVec{grid});
+        bool failed = false;
+        try { (void)sowilo::load_vdb_density(path); } catch (const std::exception &) { failed = true; }
+        check(failed, "unsupported OpenVDB grid was accepted");
+    };
+    rejects_file(openvdb::Int32Grid::create(0));
+    rejects_file(openvdb::FloatGrid::create(1.f));
+    source->tree().setValue({-1,2,3}, std::numeric_limits<float>::quiet_NaN());
+    rejects_file(source);
+    source->tree().setValue({-1,2,3}, .7f);
+    source->setTransform(openvdb::math::Transform::createFrustumTransform(
+        openvdb::BBoxd({0,0,0},{10,10,10}), .5, 10.));
+    rejects_file(source);
 }
 #endif
 }
@@ -120,8 +181,9 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         reader(device);
+        addressing_and_tiles(device);
 #if SOWILO_HAS_OPENVDB
-        file_roundtrip();
+        file_roundtrip(device);
 #endif
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

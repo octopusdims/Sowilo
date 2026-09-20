@@ -67,7 +67,8 @@ Only affine, finite, nonnegative, zero-background **FloatGrid** inputs are
 supported. Quantized grids, flames/emission, motion, mesh interior/exterior media
 and unbounded non-vacuum `environment_medium` are deferred. A pure volume scene
 can omit geometry, instances and surfaces; no triangle acceleration structure
-is created. Empty and vacuum regions produce no transport resources.
+is created, and the application does not require hardware ray tracing for them.
+Empty and vacuum regions produce no transport resources.
 
 ## Sampling and validation
 
@@ -112,10 +113,13 @@ is enabled. Both example scenes and that generated density are original project
 fixtures. Generated VDBs and renders belong under ignored `out/`.
 
 `volume_data_tests` compares cached reads and interpolation to native NanoVDB,
-including negative coordinates, all tile levels, inactive values, cache changes,
-malformed buffers and OpenVDB file round trips. `volume_transport_tests` checks
+including negative coordinates and relative offsets, all tile levels, inactive
+values, cache changes, compact root tiles, malformed buffers and OpenVDB file
+round trips. `volume_transport_tests` checks
 Beer–Lambert transmission, weighted tracking, HG and mixed phase distributions,
 constant-grid interpolation support, additive overlap, camera placement and
-scale, pure-volume rendering, surface clipping, multiple-scattering energy and
-batch/Film consistency. Run the native Vulkan/Metal variants and the complete
-existing regression suite as described in [validation.md](validation.md).
+scale, pure-volume rendering, surface clipping, multiple-scattering energy,
+majorant failure propagation and batch/Film consistency. `volume_cli_tests.py`
+checks real VDB smoke through Film export, AOVs and preview, including exact
+preview/headless image equality. Run the native Vulkan/Metal variants and the
+complete existing regression suite as described in [validation.md](validation.md).

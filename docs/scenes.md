@@ -5,9 +5,11 @@ Scenes use static triangle meshes or generated quads/boxes,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, one PFM/EXR image environment,
-vacuum and a perspective camera with an optional thin lens. Unsupported properties and types are
-errors; they are not discarded or approximated by the loader. Object and resource
-IDs must be unique within their respective arrays.
+bounded homogeneous/grid media and a perspective camera with an optional thin lens.
+Unsupported properties and types are errors; they are not discarded or approximated
+by the loader. Object and resource IDs must be unique within their respective arrays.
+The `media` and `volumes` schemas, coefficient units and OpenVDB restrictions
+are documented in [volume rendering](volumes.md).
 
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.

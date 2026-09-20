@@ -13,6 +13,8 @@ and rotated latitude-longitude or equal-area HDR environments. Scene Film contro
 preserve ISO, per-sample XYZ clamping and daylight white balance.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
 Both backends also support headless rendering.
+Bounded homogeneous media and OpenVDB smoke support RGB absorption, multiple
+scattering, volume shadows and additive overlap; see [volume rendering](docs/volumes.md).
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).
@@ -22,7 +24,7 @@ See the [validation methods and current limits](docs/validation.md) and
 Runes and OpenVDB/NanoVDB are pinned Git submodules. Install OpenVDB **12.0.1**
 and its dependencies, or use `SOWILO_BUILD_OPENVDB=ON` to build the pinned CPU
 core. `SOWILO_ENABLE_OPENVDB=OFF` builds without `.vdb` import. See the
-[dependency instructions](docs/volumes.md). For a Vulkan build:
+[dependency instructions](docs/volumes.md#dependencies). For a Vulkan build:
 
 ```sh
 git submodule update --init --recursive
@@ -128,8 +130,9 @@ or spatial BVH light selection; direct lighting and MIS use matching probabiliti
 Sample draws
 depend on seed, pixel and global sample index; batching and preview preserve
 the sample sequence and FP32 accumulation order.
-`--depth N` permits at most N BSDF scattering events and evaluates emission or
-the environment along the final ray. Depth zero evaluates only camera-visible emission/environment.
+`--depth N` permits at most N real surface or volume scattering events and
+evaluates emission or the environment along the final ray. Depth zero evaluates
+only camera-visible emission/environment, including medium attenuation.
 
 Options may precede or follow the scene. Repeated scalar options use the last
 value; `--` ends option parsing. Argument errors return 2; runtime errors return 1.
@@ -184,12 +187,13 @@ separate CPU timings; GPU sampling times include uniform transfers. The separate
 `check_numerics` stage reads numerical status once before output, including on
 cancellation. Strict mode uses `validate_result` instead.
 
-The first version excludes glass, participating media, motion blur, curves,
-denoising, wavefront scheduling and neural rendering. Numerical path failures
-stop continuation while preserving earlier contributions. Non-finite Film
+Motion blur, curves, denoising, wavefront scheduling and neural rendering remain
+unsupported. Numerical path failures stop continuation while preserving earlier
+contributions. Non-finite Film
 additions are discarded; every attempted sample still counts toward SPP. Numerical
 failures produce a console/log warning and a `numerics.failed_pixels` count in the
 result JSON. Enable `--validate-numerics` to reject output on these failures.
+Volume renders always reject numerical failures, including violated majorants.
 
 ## Development
 
