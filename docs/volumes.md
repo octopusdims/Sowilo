@@ -28,8 +28,11 @@ No external `.nvdb` file loader is exposed.
 Windows libraries must match the configuration and CRT. The upstream FindOpenVDB
 module accepts `OpenVDB_openvdb_LIBRARY` to select the appropriate import library.
 For a vcpkg installation, Debug libraries live under `debug/lib`, and DLLs under
-`debug/bin`; Release uses `lib` and `bin`. Put the corresponding DLL directory on
-`PATH`. `Tbb_tbb_LIBRARY_DEBUG` and `Tbb_tbb_LIBRARY_RELEASE` can select TBB's two
+`debug/bin`; Release uses `lib` and `bin`. Windows builds copy the required DLLs,
+including transitive dependencies, beside each executable. No dependency-specific
+`PATH` setup is needed to run from the build directory. For a nonstandard library
+layout, set `SOWILO_RUNTIME_DLL_DIRS` to a semicolon-separated list of DLL directories.
+`Tbb_tbb_LIBRARY_DEBUG` and `Tbb_tbb_LIBRARY_RELEASE` can select TBB's two
 variants when using the upstream module without the vcpkg toolchain.
 
 CMake enables `/Zc:__cplusplus` for MSVC consumers of NanoVDB. It also generates
