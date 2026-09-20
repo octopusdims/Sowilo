@@ -82,17 +82,21 @@ Empty and vacuum regions produce no transport resources.
 
 The reader follows NanoVDB root tiles, upper/lower internal tiles and FP32 leaf
 values. Three cached node addresses accelerate adjacent lookups. Eight software
-reads use `floor`, including negative coordinates. Full signed relative offsets,
-node extents/alignment, duplicate root keys, density values and FP32 coordinate
-capacity are validated before upload. Buffers must fit 32-bit byte addressing
+reads use `floor`, including negative coordinates. The CPU uses official NanoVDB
+iterators on the in-process conversion, checking
+all stored densities and FP32 coordinate capacity before upload; it does not
+re-parse or validate serialized topology. The device layout is checked against
+NanoVDB at compile time. Buffers must fit 32-bit byte addressing
 and the device's smaller storage-buffer limit. Nonzero support must stay strictly
 within approximately ±2²³ index coordinates so voxel neighbours remain representable.
 
 Majorants are built independently from stored values into at most 128³ coarse
 cells, with at most seven octree subdivisions. Each nonzero voxel or constant
 tile contributes its full interpolation support. Uniform cells collapse; sparse
-density itself is never expanded into a dense source grid. Bounds include FP32
-rounding headroom. A measured density exceeding its extinction majorant fails
+density itself is never expanded into a dense source grid. Two streaming passes
+compute support and populate the coarse cells without retaining per-voxel
+records, and the OpenVDB tree is released before majorant construction. Bounds
+include FP32 rounding headroom. A measured density exceeding its extinction majorant fails
 the render through numerical status, even without `--validate-numerics`.
 
 RGB weighted delta tracking uses a common extinction majorant and separate
@@ -122,7 +126,7 @@ fixtures. Generated VDBs and renders belong under ignored `out/`.
 
 `volume_data_tests` compares cached reads and interpolation to native NanoVDB,
 including negative coordinates and relative offsets, all tile levels, inactive
-values, cache changes, compact root tiles, malformed buffers and OpenVDB file
+values, cache changes, compact root tiles, invalid density values and OpenVDB file
 round trips. `volume_transport_tests` checks
 Beer–Lambert transmission, weighted tracking, HG and mixed phase distributions,
 constant-grid interpolation support, additive overlap, camera placement and

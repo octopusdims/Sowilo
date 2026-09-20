@@ -7,6 +7,7 @@
 #include <cstring>
 #include <iostream>
 #include <random>
+#include <span>
 #if SOWILO_HAS_OPENVDB
 #include <openvdb/io/File.h>
 #endif
@@ -14,12 +15,6 @@ using namespace runes;
 using sowilo::test::require;
 namespace {
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
-void invalid(std::vector<std::byte> bytes, std::size_t at, auto value) {
-    std::memcpy(bytes.data() + at, &value, sizeof(value));
-    try { (void)sowilo::prepare_density_grid(bytes, {}); }
-    catch (const std::runtime_error &) { return; }
-    throw std::runtime_error("invalid NanoVDB resource was accepted at " + std::to_string(at));
-}
 float probe(Device &device, const sowilo::DensityGrid &grid, int3 coordinate) {
     auto data = require(device.create_buffer<std::uint32_t>(grid.words));
     auto output = device.create_buffer<float>(1);
@@ -37,7 +32,7 @@ void addressing_and_tiles(Device &device) {
     source.getAccessor().setValue({-9,2,3}, .75f);
     auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
     const auto data = reinterpret_cast<const std::byte *>(handle.data());
-    const auto original = sowilo::prepare_density_grid({data, std::size_t(handle.bufferSize())}, {});
+    const auto original = sowilo::prepare_density_grid(handle, {});
     // Put the root after its children to exercise legal negative 64-bit offsets.
     const auto old_root = original.root_byte, new_root = std::uint32_t(handle.bufferSize());
     constexpr unsigned root_bytes = sowilo::nano_layout::root_size + sowilo::nano_layout::root_tile_size;
@@ -52,16 +47,34 @@ void addressing_and_tiles(Device &device) {
     write(new_root + 64 + 8, child);
     write(672 + 24, std::int64_t(new_root) - 672);
     write(32, std::uint64_t(reordered.size()));
-    const auto relocated = sowilo::prepare_density_grid(reordered, {});
+    auto buffer = nanovdb::HostBuffer::create(reordered.size());
+    std::memcpy(buffer.data(), reordered.data(), reordered.size());
+    nanovdb::GridHandle<> relocated_handle(std::move(buffer));
+    const auto relocated = sowilo::prepare_density_grid(relocated_handle, {});
     check(probe(device, relocated, {-9,2,3}) == .75f, "negative relative child read failed");
 
     nanovdb::tools::build::FloatGrid tiled(0.f);
     tiled.tree().root().addTile<3>({4096,0,0}, .25f, true);
     auto tile = nanovdb::tools::createNanoGrid(tiled, nanovdb::tools::StatsMode::Disable);
-    const auto compact = sowilo::prepare_density_grid(
-        {reinterpret_cast<const std::byte *>(tile.data()), std::size_t(tile.bufferSize())}, {});
+    const auto compact = sowilo::prepare_density_grid(tile, {});
     check(compact.words.size()*4 < 1024 && compact.majorants.size() == 1,
           "constant 4096-cubed tile lost compact storage or majorants");
+}
+void density_contract() {
+    nanovdb::tools::build::FloatGrid empty(0.f);
+    const auto handle = nanovdb::tools::createNanoGrid(empty);
+    const auto grid = sowilo::prepare_density_grid(handle, {});
+    check(grid.empty() && grid.majorants.size() == 1, "empty grid has nonzero support");
+    for (float value : {-1.f, std::numeric_limits<float>::quiet_NaN(),
+                        std::numeric_limits<float>::infinity(), std::numeric_limits<float>::max()}) {
+        nanovdb::tools::build::FloatGrid source(0.f);
+        source.tree().root().addTile<1>({0,0,0}, value, false);
+        const auto invalid = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
+        bool rejected = false;
+        try { (void)sowilo::prepare_density_grid(invalid, {}); }
+        catch (const std::runtime_error &) { rejected = true; }
+        check(rejected, "inactive tile violates the density/majorant contract");
+    }
 }
 void reader(Device &device) {
     nanovdb::tools::build::FloatGrid source(0.f, "density");
@@ -75,7 +88,7 @@ void reader(Device &device) {
     for (unsigned i = 0; i < edits.size(); ++i) accessor.setValue(edits[i], .1f * (i + 1));
     auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
     const auto bytes = std::span(reinterpret_cast<const std::byte *>(handle.data()), std::size_t(handle.bufferSize()));
-    auto grid = sowilo::prepare_density_grid(bytes, {});
+    auto grid = sowilo::prepare_density_grid(handle, {});
     auto native = handle.grid<float>()->getAccessor();
     nanovdb::math::SampleFromVoxels<decltype(native), 1, false> sample(native);
     std::vector<float3> points;
@@ -120,19 +133,11 @@ void reader(Device &device) {
         }
         check(results[2 * i + 1] <= grid.majorants[at].maximum, "majorant misses interpolation support");
     }
-    std::vector<std::byte> corrupt(bytes.begin(), bytes.end());
-    invalid(corrupt, 0, std::uint64_t{0});
-    invalid(corrupt, 32, std::uint64_t{128});
-    invalid(corrupt, 672 + 24, std::int64_t{-1000});
-    invalid(corrupt, grid.root_byte + 28, 1.f);
-    invalid(corrupt, grid.root_byte + 24, std::uint32_t{0xffffffff});
-    invalid(corrupt, grid.root_byte + 64 + 8, std::numeric_limits<std::int64_t>::max());
     nanovdb::tools::build::FloatGrid negative(0.f);
     negative.getAccessor().setValue({0,0,0}, -1.f);
     auto invalid_grid = nanovdb::tools::createNanoGrid(negative);
     bool rejected = false;
-    try { (void)sowilo::prepare_density_grid({reinterpret_cast<const std::byte *>(invalid_grid.data()),
-                                            std::size_t(invalid_grid.bufferSize())}, {}); }
+    try { (void)sowilo::prepare_density_grid(invalid_grid, {}); }
     catch (const std::runtime_error &) { rejected = true; }
     check(rejected, "negative density accepted");
     std::cout << "NanoVDB bytes=" << bytes.size() << " majorant bytes=" << grid.majorants.size() * sizeof(sowilo::MajorantNode)
@@ -156,6 +161,14 @@ void file_roundtrip(Device &device) {
     for (const auto c : std::array<int3,3>{{{-1,2,3},{256,0,0},{1000,1000,1000}}})
         check(probe(device, *loaded, c) == source->tree().getValue({c[0],c[1],c[2]}),
               "imported device value differs from OpenVDB");
+    // Read affine coefficients directly: subtracting transformed points loses
+    // small voxel scales when the grid has a large translation.
+    source->setTransform(openvdb::math::Transform::createLinearTransform(.1));
+    source->transform().postTranslate(openvdb::Vec3d(1e12, 0., 0.));
+    openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
+    const auto translated = sowilo::load_vdb_density(path);
+    check(translated->index_to_object(0,0) == .1f &&
+          translated->index_to_object(0,3) == float(1e12), "affine coefficient extraction lost voxel scale");
     bool rejected = false;
     try { (void)sowilo::load_vdb_density(path, "missing"); } catch (const std::exception &) { rejected = true; }
     check(rejected, "unknown VDB grid accepted");
@@ -182,6 +195,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         reader(device);
         addressing_and_tiles(device);
+        density_contract();
 #if SOWILO_HAS_OPENVDB
         file_roundtrip(device);
 #endif

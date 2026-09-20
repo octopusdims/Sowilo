@@ -19,7 +19,7 @@ constexpr std::array options{
     Option{"--backend", "NAME", "auto (default), vulkan or metal", 1},
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
-    Option{"--depth", "N", "Max BSDF bounces (4; 0..1024)", 1},
+    Option{"--depth", "N", "Max scattering events (4; 0..1024)", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
     Option{"--tone", "NAME", "standard (default) or reinhard", 1},
     Option{"--path", "DIR", "Output directory (out/NAME)", 1},

@@ -25,8 +25,7 @@ std::shared_ptr<DensityGrid> constant_grid() {
     nanovdb::tools::build::FloatGrid source(0.f);
     source.tree().root().addTile<1>({0,0,0},1.f,true);
     auto handle = nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
-    return std::make_shared<DensityGrid>(prepare_density_grid(
-        {reinterpret_cast<const std::byte *>(handle.data()),std::size_t(handle.bufferSize())},{}));
+    return std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
 }
 void transport(Device &device, unsigned count) {
     const auto start = std::chrono::steady_clock::now();

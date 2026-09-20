@@ -3,9 +3,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <span>
 #include <string>
 #include <vector>
+
+namespace nanovdb {
+class HostBuffer;
+template<class BufferT> class GridHandle;
+}
 
 namespace sowilo {
 
@@ -23,9 +27,10 @@ struct DensityGrid {
     bool empty() const { return majorants.empty() || majorants.front().maximum == 0.f; }
 };
 
-// Validates every address and stored density before this buffer can reach a device.
-// Only our FP32 conversion is accepted; this is not an external .nvdb file API.
-DensityGrid prepare_density_grid(std::span<const std::byte> bytes, const Mat4 &index_to_object);
+// Accepts an official in-process FP32 conversion, not external serialized bytes.
+// Checks density semantics and builds conservative trilinear majorants.
+DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle,
+                                 const Mat4 &index_to_object);
 std::shared_ptr<const DensityGrid> load_vdb_density(const std::filesystem::path &path,
                                                  const std::string &grid_name = "density");
 bool openvdb_enabled();

@@ -45,8 +45,8 @@ public:
                 const auto tile = root + root_size + i * root_tile_size;
                 if_((word(tile) == low) & (word(tile + 4u) == high), [&] {
                     if_else((word(tile + root_child) | word(tile + root_child + 4u)) != 0u, [&] {
-                        // Host validation checked the full signed 64-bit offset. Modular
-                        // byte addition is exact for every admitted (<4 GiB) buffer.
+                        // Official conversion supplies relative offsets. Modular byte
+                        // addition is exact within the admitted (<4 GiB) buffer.
                         node = root + word(tile + root_child); level = 2u; insert(2, node, c);
                     }, [&] { result = value(tile + root_value); });
                     break_();
