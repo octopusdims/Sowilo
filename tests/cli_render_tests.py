@@ -18,11 +18,12 @@ if extra and not preview_requested:
     raise ValueError("usage: cli_render_tests.py BINARY SCENE [vulkan|metal] [preview]")
 
 
-def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independent", light="power", seed=19, aovs=False):
+def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independent", light="power", seed=19, aovs=False,
+        view="standard", exposure=.25):
     args = [str(exe), str(scene_path), "--backend", backend, "--size", "40", "32",
             "--spp", "4", "--depth", "4", "--seed", str(seed),
             "--sampler", sampler, "--light-sampler", light,
-            "--exposure", "0.25", "--path", str(prefix.parent), "--out", prefix.name,
+            "--tone", view, "--exposure", str(exposure), "--path", str(prefix.parent), "--out", prefix.name,
             "--film", "exr", "--log", str(prefix.parent / (prefix.name + ".log")), "--time"]
     if preview:
         args.append("--preview")
@@ -46,6 +47,7 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
     assert metadata["format"] == "sowilo.render" and metadata["format_version"] == 2
     assert metadata["spp"] == metadata["requested_spp"] == 4 and metadata["seed"] == seed
     assert metadata["sampler"] == sampler and metadata["light_sampler"] == light
+    assert metadata["tone_mapping"] == view and metadata["exposure_ev"] == exposure
     assert metadata["width"] == 40 and metadata["height"] == 32 and metadata["depth"] == 4
     assert metadata["preview"] == preview and not metadata["cancelled"]
     assert metadata["device"] and metadata["backend"] == backend
@@ -107,9 +109,9 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
 with tempfile.TemporaryDirectory(prefix="sowilo-cli-") as directory:
     directory = Path(directory)
     one = run(directory / "one")
-    assert run(directory / "quiet", quiet=True) == one, "progress changed encoded linear or displayed pixels"
+    assert run(directory / "quiet", quiet=True, view="reinhard", exposure=-2) == one, "progress or display settings changed linear pixels"
     if preview_requested:
-        assert run(directory / "preview", preview=True) == one, "preview changed rendered samples"
+        assert run(directory / "preview", preview=True, view="reinhard") == one, "preview changed rendered samples"
     # Cornell uses built-in geometry, so its exact JSON can be relocated without assets.
     localized_scene = directory / "中文场景.json"
     localized_scene.write_bytes(scene.read_bytes())

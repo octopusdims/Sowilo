@@ -32,14 +32,29 @@ int main() {
         rejects([] { Film{2, 1, {{0, 0, 0}}, 1}; });
         rejects([] { Film{1, 1, {{std::numeric_limits<float>::quiet_NaN(), 0, 0}}, 1}; });
         rejects([] { Film{1, 1, {{0, std::numeric_limits<float>::infinity(), 0}}, 1}; });
-        rejects([] { (void)display_rgb({1, 1, 1}, std::numeric_limits<float>::infinity()); });
+        rejects([] { (void)display_rgb({1, 1, 1}, {std::numeric_limits<float>::infinity()}); });
         rejects([] { (void)display_rgb({0, 0, std::numeric_limits<float>::quiet_NaN()}); });
+        rejects([] { (void)display_rgb({}, {0.f,static_cast<ToneMapping>(99)}); });
         Film film{2, 2, {{8, 0, 0}, {0, 4, 0}, {0, 0, 2}, {-2, .004f, 80000}}, 2};
         check(film.average(0).x == 4.f && film.sums()[0].x == 8.f, "average must divide sums exactly once");
-        check(std::abs(display_rgb({1, 0, 0}).x - .73535698f) < 1e-6f, "Reinhard and sRGB transfer");
-        check(std::abs(display_rgb({.001f, 0, 0}).x - 12.92f * .001f / 1.001f) < 1e-7f, "linear sRGB segment");
-        check(display_rgb({-1, 0, 0}).x == 0.f, "negative display radiance is black");
-        check(std::abs(display_rgb({.5f, 0, 0}, 1).x - display_rgb({1, 0, 0}).x) < 1e-6f, "exposure in stops");
+        const ToneSettings reinhard{0.f,ToneMapping::Reinhard};
+        const auto standard = display_rgb({.18f,.5f,1.f});
+        check(std::abs(standard.x-.46135613f)<1e-6f && std::abs(standard.y-.73535698f)<1e-6f &&
+              standard.z==1.f, "default Standard encodes linear RGB without a tone curve");
+        check(display_rgb({4,0,0}).x==1.f, "Standard clips HDR highlights to display white");
+        check(std::abs(display_rgb({1, 0, 0},reinhard).x - .73535698f) < 1e-6f, "legacy Reinhard and sRGB transfer");
+        check(std::abs(display_rgb({.001f, 0, 0}).x - 12.92f * .001f) < 1e-7f, "Standard linear sRGB segment");
+        check(std::abs(display_rgb({.001f, 0, 0},reinhard).x - 12.92f * .001f / 1.001f) < 1e-7f, "Reinhard linear sRGB segment");
+        for (auto view : {ToneMapping::Standard,ToneMapping::Reinhard}) {
+            check(display_rgb({-1, 0, 0},{0.f,view}).x == 0.f, "negative display radiance is black");
+            check(std::abs(display_rgb({.5f, 0, 0}, {1.f,view}).x - display_rgb({1, 0, 0},{0.f,view}).x) < 1e-6f, "exposure in stops");
+            check(display_rgb({std::numeric_limits<float>::max(),0,0},{1023.f,view}).x==1.f,
+                  "extreme positive exposure produces finite white");
+            check(display_rgb({0,0,0},{1023.f,view}).x==0.f, "black remains black at extreme exposure");
+            check(display_rgb({1,0,0},{-1074.f,view}).x==0.f, "extreme negative exposure produces black");
+            rejects([&] { (void)display_rgb({}, {1024.f,view}); });
+            rejects([&] { (void)display_rgb({}, {-1075.f,view}); });
+        }
         TemporaryDirectory temp;
         const auto exr = temp.path / "test.exr", png = temp.path / "test.png";
         write_exr(exr, film); write_png(png, film);
@@ -79,16 +94,31 @@ int main() {
             check(pixel[0] == value.x && pixel[1] == value.y && pixel[2] == value.z, "PFM linear averages and row order");
         }
         ppm_file.close(); pfm_file.close();
+        // Known middle-gray/half/white codes independently lock both file views.
+        const Film patches{1,1,{{.36f,1.f,2.f}},2};
+        for (auto view : {ToneMapping::Standard,ToneMapping::Reinhard}) {
+            const std::array<unsigned char,3> codes = view==ToneMapping::Standard ?
+                std::array<unsigned char,3>{118,188,255} : std::array<unsigned char,3>{109,156,188};
+            write_png(png,patches,{0.f,view}); write_ppm(ppm,patches,{0.f,view});
+            rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
+            check(rgb && rgb[0]==codes[0] && rgb[1]==codes[1] && rgb[2]==codes[2],"PNG view reference patches");
+            stbi_image_free(rgb);
+            std::ifstream patch_ppm(ppm,std::ios::binary);
+            for (int i=0;i<3;++i) std::getline(patch_ppm,line);
+            for (auto code : codes) check(patch_ppm.get()==code,"PPM view reference patches");
+        }
         const Film diagnostic{1,1,{{.5f,0,1}},1};
-        write_png(png, diagnostic, 100.f, true);
-        rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
-        check(rgb && rgb[0] == 128 && rgb[1] == 0 && rgb[2] == 255, "diagnostic PNG bypasses exposure and transfer");
-        stbi_image_free(rgb);
-        write_ppm(ppm, diagnostic, -100.f, true);
-        std::ifstream raw_ppm(ppm,std::ios::binary);
-        for (int i = 0; i < 3; ++i) std::getline(raw_ppm,line);
-        check(raw_ppm.get() == 128 && raw_ppm.get() == 0 && raw_ppm.get() == 255, "diagnostic PPM encoding");
-        raw_ppm.close();
+        for (auto view : {ToneMapping::Standard,ToneMapping::Reinhard}) {
+            write_png(png, diagnostic, {100.f,view}, true);
+            rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
+            check(rgb && rgb[0] == 128 && rgb[1] == 0 && rgb[2] == 255, "diagnostic PNG bypasses exposure and transfer");
+            stbi_image_free(rgb);
+            write_ppm(ppm, diagnostic, {-100.f,view}, true);
+            std::ifstream raw_ppm(ppm,std::ios::binary);
+            for (int i = 0; i < 3; ++i) std::getline(raw_ppm,line);
+            check(raw_ppm.get() == 128 && raw_ppm.get() == 0 && raw_ppm.get() == 255, "diagnostic PPM encoding");
+            raw_ppm.close();
+        }
         const auto unicode = temp.path / std::filesystem::path(u8"中文输出");
         std::filesystem::create_directories(unicode);
         write_png(unicode/"test.png",film); write_exr(unicode/"test.exr",film);

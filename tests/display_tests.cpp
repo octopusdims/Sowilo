@@ -22,7 +22,7 @@ void colors(runes::Device &device) {
             const auto value = std::bit_cast<float>((exponent << 23u) | mantissa);
             sums.push_back({value, -value, value * .5f});
         }
-    for (float v : {0.f, -0.f, .0031308f / (1.f-.0031308f), .18f, 1.f, 100.f})
+    for (float v : {0.f, -0.f, .0031308f, .0031308f / (1.f-.0031308f), .18f, 1.f, 100.f})
         sums.push_back({std::nextafter(v,0.f),v,std::nextafter(v,1.f)});
     // Dense midtone sweep also exercises every quantization boundary.
     for (unsigned i=0;i<2048;++i) {
@@ -35,9 +35,11 @@ void colors(runes::Device &device) {
     for (unsigned spp : {1u, 7u, 16777217u, std::numeric_limits<unsigned>::max()}) {
         const Film cpu{width,1,sums,spp};
         const auto gpu = GpuFilmView::upload(device,cpu);
-        for (float ev : {-1074.f,-150.f,-100.f,-20.f,0.f,.25f,10.f,99.f,100.f,100.01f,149.f,1023.f}) {
-            const auto expected = display_pixels(cpu,ev);
-            const auto result = sowilo::test::require(display.convert(gpu,ev).download());
+        for (float ev : {-1074.f,-150.f,-100.f,-20.f,0.f,.25f,10.f,99.f,100.f,100.01f,149.f,1023.f})
+          for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {
+            const ToneSettings settings{ev,view};
+            const auto expected = display_pixels(cpu,settings);
+            const auto result = sowilo::test::require(display.convert(gpu,settings).download());
             for (std::size_t i=0;i<result.size();++i) {
                 check(result[i][3] == 1.f,"display alpha changed");
                 for (unsigned c=0;c<3;++c) {
@@ -46,16 +48,18 @@ void colors(runes::Device &device) {
                     const auto error = static_cast<unsigned>(std::abs(actual-expected[3*i+c]));
                     max_error = std::max(max_error,error);
                     if (error>1) throw std::runtime_error("color error at pixel "+std::to_string(i)+
-                        " EV "+std::to_string(ev)+" SPP "+std::to_string(spp)+" error "+std::to_string(error));
+                        " view "+std::string(tone_mapping_name(view))+" EV "+std::to_string(ev)+" SPP "+std::to_string(spp)+" error "+std::to_string(error));
                 }
             }
             const auto stats = display.statistics();
             check((ev>100.f) == (stats.downloaded_bytes>0),"normal display read back the film");
+            if (ev<=100.f) check(stats.uploaded_bytes==sizeof(runes::float4),"display uploads only settings");
             check(stats.cpu_ms>=0 && (!stats.gpu_ms || *stats.gpu_ms>=0),"invalid display timings");
         }
-        rejects([&]{(void)display.convert(gpu,1024.f);});
-        rejects([&]{(void)display.convert(gpu,-1075.f);});
-        rejects([&]{(void)display.convert(gpu,std::numeric_limits<float>::quiet_NaN());});
+        rejects([&]{(void)display.convert(gpu,{1024.f});});
+        rejects([&]{(void)display.convert(gpu,{-1075.f});});
+        rejects([&]{(void)display.convert(gpu,{std::numeric_limits<float>::quiet_NaN()});});
+        rejects([&]{(void)display.convert(gpu,{0.f,static_cast<ToneMapping>(99)});});
     }
     rejects([&]{(void)display.convert(GpuFilmView{});});
     const auto other = GpuFilmView::upload(device,Film{1,1,{{1,2,3}},1});
@@ -69,10 +73,11 @@ void lifetime(runes::Device &device) {
 void recorded_conversion(runes::Device &device) {
     const auto gpu = GpuFilmView::upload(device,Film{2,1,{{1,2,3},{4,8,16}},2});
     Display display{device,2,1};
-    for (float ev : {0.f,101.f}) {
-        const auto expected = sowilo::test::require(display.convert(gpu,ev).download());
+    for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) for (float ev : {0.f,101.f}) {
+        const ToneSettings settings{ev,view};
+        const auto expected = sowilo::test::require(display.convert(gpu,settings).download());
         runes::CommandEncoder commands;
-        const auto &image = display.record(commands,gpu,ev);
+        const auto &image = display.record(commands,gpu,settings);
         const auto readback = sowilo::test::require(commands.download(image));
         const auto submission = sowilo::test::require(device.submit(std::move(commands)));
         sowilo::test::require(submission.wait());
@@ -80,7 +85,7 @@ void recorded_conversion(runes::Device &device) {
         for (unsigned i = 0; i < 2; ++i) for (unsigned c = 0; c < 4; ++c)
             check(std::bit_cast<unsigned>(actual[i][c]) == std::bit_cast<unsigned>(expected[i][c]),
                 "recorded conversion changed pixel bits");
-        { runes::CommandEncoder discarded; (void)display.record(discarded,gpu,ev); }
+        { runes::CommandEncoder discarded; (void)display.record(discarded,gpu,settings); }
     }
     (void)display.convert(gpu);
 }
@@ -88,14 +93,14 @@ void measure(runes::Device &device, unsigned width,unsigned height) {
     const Film cpu{width,height,std::vector<Vec3>(std::size_t(width)*height,{.25f,.5f,4.f}),4};
     const auto gpu=GpuFilmView::upload(device,cpu);
     Display display{device,width,height};
-    (void)display.convert(gpu,.25f);
+    (void)display.convert(gpu,{.25f});
     auto old_image=device.create_texture2d<runes::float4>(width,height);
     double total=0,gpu_total=0,old_total=0; bool have_gpu=true;
     for(unsigned n=0;n<5;++n) {
-        (void)display.convert(gpu,.25f); const auto s=display.statistics();total+=s.cpu_ms;
+        (void)display.convert(gpu,{.25f}); const auto s=display.statistics();total+=s.cpu_ms;
         if(s.gpu_ms) gpu_total+=*s.gpu_ms; else have_gpu=false;
         const auto start=std::chrono::steady_clock::now();
-        const auto bytes=display_pixels(gpu.download(),.25f);
+        const auto bytes=display_pixels(gpu.download(),{.25f});
         std::vector<runes::float4> pixels(bytes.size()/3);
         for(std::size_t i=0;i<pixels.size();++i) pixels[i]={bytes[3*i]/255.f,bytes[3*i+1]/255.f,bytes[3*i+2]/255.f,1.f};
         sowilo::test::require(old_image.upload(pixels));

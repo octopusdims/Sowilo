@@ -107,8 +107,11 @@ Migrate old `--out out/name` commands to `--path out --out name` to retain the o
 file location, or `--path out/name` for a per-render directory.
 Output/log paths that would overwrite the scene or each other are rejected.
 Generated outputs under `out/` are not tracked in Git.
-PPM, PNG and preview use the same exposure, Reinhard mapping and sRGB encoding;
-PFM and EXR preserve linear FP32 averages.
+PPM, PNG and preview share `--tone standard|reinhard` and `--exposure EV`.
+Standard is the default: exposure followed by sRGB encoding, with negative values
+clamped to black and highlights above the display range clipped to white.
+Use `--tone reinhard` to restore the previous per-channel Reinhard tone mapping.
+PFM and EXR preserve linear FP32 averages and bypass both display settings.
 `--aov shadow,ng,ns,ns-raw` adds only the requested diagnostic images, using
 `NAME_AOV.FORMAT` beside beauty. Repeated `--aov` options merge. Normal images
 encode world-space unit normals as `(n+1)/2`: `ng` is geometric, `ns` is the
@@ -179,6 +182,7 @@ display size, with drawable pixels following the screen backing scale on macOS.
 Set `SOWILO_BUILD_PREVIEW=OFF` to omit native preview window support.
 
 The JSON record uses `format_version: 2`. It includes dimensions, seed,
+`exposure_ev`, `tone_mapping`,
 completed/requested/submitted/displayed SPP, depth, device/backend, both Git
 revisions and build-time dirty flags. `scheduling` records the automatic policy;
 `timing.submissions` records actual sample intervals, CPU/GPU times and backend

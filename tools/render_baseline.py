@@ -13,7 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = {"width": 48, "height": 32, "spp": 4, "depth": 4,
             "seed": 20260915, "sampler": "sobol", "light_sampler": "power",
-            "exposure_ev": 0.25, "aov": ["ng", "ns", "ns-raw", "shadow"]}
+            "exposure_ev": 0.25, "tone_mapping": "standard", "aov": ["ng", "ns", "ns-raw", "shadow"]}
 
 
 def digest(path):
@@ -75,7 +75,7 @@ def capture(exe, output, backend, preview):
                     command = [str(exe), str(folder / "scene.json"), "--backend", backend,
                                "--size", "48", "32", "--spp", "4", "--depth", "4",
                                "--seed", "20260915", "--sampler", "sobol", "--light-sampler", "power",
-                               "--exposure", "0.25", "--aov", "ng,ns,ns-raw,shadow",
+                               "--exposure", "0.25", "--tone", SETTINGS["tone_mapping"], "--aov", "ng,ns,ns-raw,shadow",
                                "--film", film, "--path", str(target), "--out", "image",
                                "--log", str(target / "render.log"), "--time"]
                     if window:

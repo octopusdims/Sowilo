@@ -90,7 +90,8 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         }
         Json configuration{{"scene", utf8(std::filesystem::absolute(o.scene))}, {"width", o.width}, {"height", o.height},
             {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed},
-            {"exposure_ev", o.exposure}, {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
+            {"exposure_ev", o.tone.exposure_ev}, {"tone_mapping", tone_mapping_name(o.tone.mapping)},
+            {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)}};
         configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
         if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
@@ -148,7 +149,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                 .wait = [&](auto timeout) { return renderer->wait_batch_for(timeout); },
                 .cancelled = [&] { return bool(cancelled); },
                 .poll_events = [&] { return !preview || preview->poll(); },
-                .present = [&] { return preview->present(renderer->gpu_film(), o.exposure); },
+                .present = [&] { return preview->present(renderer->gpu_film(), o.tone); },
                 .completed = [&](const BatchStatistics &batch) {
                     completed = batch.completed_spp;
                     if (submissions.empty()) first_image_ms = elapsed(start);
@@ -198,10 +199,10 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             auto write_image = [&](const std::filesystem::path &path, const Film &image, bool diagnostic) {
                 output_target = utf8(path);
                 switch (o.film) {
-                    case FilmFormat::Ppm: write_ppm(path, image, o.exposure, diagnostic); break;
+                    case FilmFormat::Ppm: write_ppm(path, image, o.tone, diagnostic); break;
                     case FilmFormat::Pfm: write_pfm(path, image); break;
                     case FilmFormat::Exr: write_exr(path, image); break;
-                    case FilmFormat::Png: write_png(path, image, o.exposure, diagnostic); break;
+                    case FilmFormat::Png: write_png(path, image, o.tone, diagnostic); break;
                 }
                 written.push_back(output_target);
                 log.record("INFO", "output", "wrote " + written.back());

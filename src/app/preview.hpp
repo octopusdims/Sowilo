@@ -21,7 +21,7 @@ public:
     [[nodiscard]] bool poll();
     // False means the window is closed/minimized or a drawable is temporarily
     // unavailable. A successful frame is complete before this call returns.
-    [[nodiscard]] bool present(const GpuFilmView &, float exposure_ev = 0.f);
+    [[nodiscard]] bool present(const GpuFilmView &, ToneSettings = {});
     void close();
     void resize(std::uint32_t window_width, std::uint32_t window_height);
 };

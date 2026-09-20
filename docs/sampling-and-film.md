@@ -72,19 +72,30 @@ no clamp, no white adaptation), without a round trip through XYZ.
 Scene `film.resolution` supplies the default output size. `--size W H` overrides
 it; scenes without either use 256×256. Camera `screen_window` controls framing
 independently of that raster size. Render records retain both the effective
-size and source Film settings. Display `--exposure` still applies after
-accumulation and does not alter EXR/PFM samples.
+size and source Film settings. Display `--exposure` and `--tone` apply after
+accumulation and do not alter EXR/PFM samples. Render records and logs include
+`exposure_ev` and `tone_mapping` so the chosen display treatment is explicit.
 
 Film stores FP32 sums in top-to-bottom row order. A pixel's samples are added
 in increasing global sample order; dividing by the completed sample count occurs
 only when reading the average. EXR saves that linear average using lossless ZIP
 and FLOAT channels, preserving finite HDR and negative values. PFM also stores
 linear floats, with bottom-to-top scanlines and explicit endian sign. PPM, PNG and preview
-share exposure in stops, a nonnegative display clamp, Reinhard tone mapping and
-the sRGB transfer function. Invalid sums are errors, including NaN and infinity.
+share `ToneSettings`: exposure in stops and a selectable tone mapping.
+`--tone standard` is the default, applying exposure and the sRGB transfer function
+with negative values clamped to black and highlights clipped to the display range.
+`--tone reinhard` restores the previous per-channel `x/(1+x)` mapping before sRGB.
+Invalid sums are errors, including NaN and infinity.
 AOVs accumulate alongside primary samples without advancing the sampler. Their
 encoded values bypass exposure and display transfer. The separate pixel-center
 geometry AOV API remains a testing tool.
+
+`ToneMapper` in `film/tone_mapping.*` prepares the CPU tone settings once and accepts averaged
+linear RGB independently of Film. Film accumulation and scene sensor response
+remain separate from display processing. This follows [Blender/Cycles' separation
+of scene-linear rendering from color management](https://github.com/blender/blender/blob/main/source/blender/imbuf/opencolorio/intern/libocio/libocio_display_processor.cc); Standard is a direct sRGB
+display path, without an AgX or OCIO integration. Future denoising or HDR effects
+belong before this display transform, while raw linear output remains available.
 
 Dependencies are nlohmann/json 3.12.0, TinyEXR at
 `1b106618644dbf8a0935c2348ba51a2d863dd7c2`, and stb at
@@ -104,10 +115,12 @@ Film for file output. `GpuFilmView::upload()` creates an independent immutable
 GPU copy of an existing CPU Film.
 
 `Display` converts that view to a reusable RGBA32F texture. For exposure at or
-below 100 EV, it divides sums by SPP, uses a bounded log-space Reinhard transform,
-applies sRGB, and quantizes to 8-bit codes on the GPU. The accepted preview
-error is at most one 8-bit code value per channel relative to the CPU helper;
-PNG, PPM, PFM, EXR and AOV encoding are unchanged. Above 100 EV it uses the CPU
+below 100 EV, it divides sums by SPP, applies exposure and the selected Standard
+or Reinhard mapping in bounded log space, then sRGB and 8-bit quantization on the GPU.
+A uniform selects the tone mapping without recompiling the kernel. The accepted
+preview error for either mapping is at most one 8-bit code value per channel
+relative to the CPU helper.
+Above 100 EV it uses the CPU
 helper and transfers the image: native GPU subnormal flushing can otherwise
 lose dark values that such large exposures make visible. The full existing
 exposure domain is retained.
@@ -117,7 +130,7 @@ share one encoder and the sampling stream; presentation waits for their completi
 A missing drawable discards the unsubmitted display commands. Resizing changes the
 window extent only. The display texture is overwritten on the next conversion;
 consumers must finish using it first. Normal preview conversion downloads zero
-image bytes and uploads only the 8-byte SPP/exposure uniform. Numerical failures
+image bytes and uploads only the 16-byte SPP/exposure/tone uniform. Numerical failures
 are recorded per pixel and read at explicit checkpoints or before saving, outside
 sampling batches. Normal output reports a warning and affected-pixel count;
 `--validate-numerics` rejects output when that count is nonzero.

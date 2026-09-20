@@ -24,7 +24,8 @@ int main() {
         for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x)
             sums.push_back({float(x) / width * 3.f, float(y) / height * 3.f, .1f});
         const Film film{width, height, sums, 2u};
-        const auto before = display_pixels(film, .7f);
+        const ToneSettings settings{.exposure_ev = .7f};
+        const auto before = display_pixels(film, settings);
         const auto gpu = GpuFilmView::upload(device, film);
         Preview preview{device, width, height};
         bool rejected = false;
@@ -34,14 +35,16 @@ int main() {
         unsigned frames = 0;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
         while (preview.poll() && frames < 3 && std::chrono::steady_clock::now() < deadline) {
-            if (preview.present(gpu, .7f)) {
+            const ToneSettings frame_settings{.exposure_ev = .7f,
+                .mapping = frames == 1 ? ToneMapping::Reinhard : ToneMapping::Standard};
+            if (preview.present(gpu, frame_settings)) {
                 ++frames;
                 if (frames == 1) preview.resize(173, 91);
                 if (frames == 2) preview.resize(67, 109);
             } else std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         if (frames != 3) throw std::runtime_error("preview did not present three actual frames");
-        if (film.width() != width || film.height() != height || display_pixels(film, .7f) != before)
+        if (film.width() != width || film.height() != height || display_pixels(film, settings) != before)
             throw std::runtime_error("display resizing changed the fixed-resolution film");
         preview.close();
         if (preview.open() || preview.poll() || preview.present(gpu))

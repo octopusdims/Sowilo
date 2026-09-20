@@ -21,13 +21,14 @@ constexpr std::array options{
     Option{"--spp", "N", "Samples per pixel (64)", 1},
     Option{"--depth", "N", "Max BSDF bounces (4; 0..1024)", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
+    Option{"--tone", "NAME", "standard (default) or reinhard", 1},
     Option{"--path", "DIR", "Output directory (out/NAME)", 1},
     Option{"--preview", "", "Show a native preview window", 0},
     Option{"--time", "", "Show detailed timings", 0},
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--exposure", "EV", "Beauty exposure in stops (0)", 1, true},
+    Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
     Option{"--log", "FILE", "Log file (PROJECT/render.log)", 1, true},
@@ -164,7 +165,13 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 else if (arg == "--out") o.output_name = path();
                 else if (arg == "--path") o.output_directory = path();
                 else if (arg == "--log") o.log = path();
-                else if (arg == "--exposure") o.exposure = exposure(take());
+                else if (arg == "--exposure") o.tone.exposure_ev = exposure(take());
+                else if (arg == "--tone") {
+                    const auto value = take();
+                    if (value == "standard") o.tone.mapping = ToneMapping::Standard;
+                    else if (value == "reinhard") o.tone.mapping = ToneMapping::Reinhard;
+                    else throw std::invalid_argument("--tone must be standard or reinhard");
+                }
                 else if (arg == "--preview") o.preview = true;
                 else if (arg == "--time") o.show_timing = true;
                 else if (arg == "--validate-numerics") o.validate_numerics = true;
@@ -249,6 +256,9 @@ std::string render_usage(bool all) {
                "  --out NAME overrides the name; extensions are always appended.\n"
                "  Example: --path results --out test --film exr writes results/test.exr\n"
                "  and results/test.json.\n"
+               "  PNG, PPM and preview share --tone and --exposure. Standard clips\n"
+               "  highlights; --tone reinhard restores the previous tone mapping.\n"
+               "  EXR/PFM linear output and diagnostic AOVs bypass display settings.\n"
                "\nOptions can precede or follow the scene; repeated scalars use the last value.\n"
                "Progress and ETA are on; SOWILO_NO_PROGRESS=1 hides them.\n"
                "Close preview or press Escape to save completed samples.\n";

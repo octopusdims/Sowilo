@@ -15,25 +15,6 @@
 #include <memory>
 
 namespace sowilo {
-namespace {
-double exposure_scale(float ev) {
-    const double scale = std::exp2(static_cast<double>(ev));
-    if (!std::isfinite(ev) || !std::isfinite(scale) || scale == 0.)
-        throw std::invalid_argument("exposure must have a finite, positive scale");
-    return scale;
-}
-float display_channel(float value, double scale) {
-    const double exposed = std::max(0., static_cast<double>(value)) * scale;
-    // Divide before multiplying to avoid overflowing for very large finite exposures.
-    const double mapped = exposed == 0. ? 0. : 1. / (1. + 1. / exposed);
-    return static_cast<float>(mapped <= .0031308 ? 12.92 * mapped
-        : 1.055 * std::pow(mapped, 1. / 2.4) - .055);
-}
-Vec3 display_scaled(Vec3 value, double scale) {
-    if (!finite(value)) throw std::invalid_argument("display input must be finite");
-    return {display_channel(value.x, scale), display_channel(value.y, scale), display_channel(value.z, scale)};
-}
-} // namespace
 
 Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums,
            std::uint32_t samples_per_pixel)
@@ -52,15 +33,11 @@ Vec3 Film::average(std::size_t index) const {
     return sums_.at(index) / static_cast<float>(spp_);
 }
 
-Vec3 display_rgb(Vec3 linear, float exposure_ev) {
-    return display_scaled(linear, exposure_scale(exposure_ev));
-}
-
-std::vector<std::uint8_t> display_pixels(const Film &film, float exposure_ev) {
-    const double scale = exposure_scale(exposure_ev);
+std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings) {
+    const ToneMapper transform{settings};
     std::vector<std::uint8_t> pixels(film.sums().size() * 3);
     for (std::size_t i = 0; i != film.sums().size(); ++i) {
-        const Vec3 value = display_scaled(film.average(i), scale);
+        const Vec3 value = transform.apply(film.average(i));
         pixels[3 * i] = static_cast<std::uint8_t>(std::lround(value.x * 255.f));
         pixels[3 * i + 1] = static_cast<std::uint8_t>(std::lround(value.y * 255.f));
         pixels[3 * i + 2] = static_cast<std::uint8_t>(std::lround(value.z * 255.f));
@@ -76,8 +53,8 @@ std::vector<std::uint8_t> diagnostic_pixels(const Film &film) {
     }
     return pixels;
 }
-void write_png(const std::filesystem::path &path, const Film &film, float exposure_ev, bool diagnostic) {
-    const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, exposure_ev);
+void write_png(const std::filesystem::path &path, const Film &film, ToneSettings settings, bool diagnostic) {
+    const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, settings);
     std::ofstream file(path, std::ios::binary);
     auto write = [](void *context, void *data, int size) {
         static_cast<std::ofstream *>(context)->write(static_cast<const char *>(data), size);
@@ -121,8 +98,8 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
     if (!file) throw std::runtime_error("failed to write EXR: " + path.string());
 }
 
-void write_ppm(const std::filesystem::path &path, const Film &film, float exposure_ev, bool diagnostic) {
-    const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, exposure_ev);
+void write_ppm(const std::filesystem::path &path, const Film &film, ToneSettings settings, bool diagnostic) {
+    const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, settings);
     std::ofstream file;
     file.exceptions(std::ios::badbit | std::ios::failbit);
     file.open(path, std::ios::binary);

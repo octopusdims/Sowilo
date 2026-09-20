@@ -1,5 +1,6 @@
 #pragma once
 #include "core/render_settings.hpp"
+#include "film/tone_settings.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -21,7 +22,7 @@ struct RenderOptions {
     LightSamplerKind light_sampler{LightSamplerKind::Power};
     std::uint32_t aovs{};
     FilmFormat film{FilmFormat::Ppm};
-    float exposure{};
+    ToneSettings tone;
     bool preview{}, show_timing{}, size_set{}, validate_numerics{};
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };

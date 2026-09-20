@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "film/tone_mapping.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -24,14 +25,12 @@ private:
     std::vector<Vec3> sums_;
 };
 
-// Exposure in stops, nonnegative display clamp, Reinhard, then exact sRGB transfer.
-// EXR preserves the linear average without display exposure. GPU preview uses Display with a
-// maximum one-code-value tolerance; file output keeps these CPU helpers.
-[[nodiscard]] Vec3 display_rgb(Vec3 linear, float exposure_ev = 0.f);
-[[nodiscard]] std::vector<std::uint8_t> display_pixels(const Film &, float exposure_ev = 0.f);
+// Resolve sums, apply the selected display transform, then quantize once to 8 bits.
+// GPU preview uses the same contract with a maximum one-code-value tolerance.
+[[nodiscard]] std::vector<std::uint8_t> display_pixels(const Film &, ToneSettings = {});
 void write_exr(const std::filesystem::path &, const Film &);
-void write_png(const std::filesystem::path &, const Film &, float exposure_ev = 0.f, bool diagnostic = false);
-void write_ppm(const std::filesystem::path &, const Film &, float exposure_ev = 0.f, bool diagnostic = false);
+void write_png(const std::filesystem::path &, const Film &, ToneSettings = {}, bool diagnostic = false);
+void write_ppm(const std::filesystem::path &, const Film &, ToneSettings = {}, bool diagnostic = false);
 void write_pfm(const std::filesystem::path &, const Film &);
 
 } // namespace sowilo

@@ -20,16 +20,26 @@ int main() {
         const auto defaults = parse({"scenes/cornell_box/scene.json"});
         check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4 && !defaults.size_set, "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
+        check(defaults.tone.mapping == sowilo::ToneMapping::Standard && defaults.tone.exposure_ev == 0.f,
+            "display defaults to Standard at zero exposure");
         check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto", "explicit automatic backend");
         check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
         check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
         check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"), "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan", "--size", "1280", "720", "--spp", "24",
-            "--depth", "12", "--seed", "4294967295", "--exposure", "-1.5", "--preview", "--path", "test", "--out", "result"});
+            "--depth", "12", "--seed", "4294967295", "--exposure", "-1.5", "--tone", "reinhard",
+            "--preview", "--path", "test", "--out", "result"});
         check(custom.width == 1280 && custom.height == 720 && custom.size_set && custom.spp == 24 && custom.depth == 12 &&
-            custom.seed == 0xffffffffu && custom.exposure == -1.5f && custom.preview, "explicit render options");
-        for (const auto all : {false, true})
+            custom.seed == 0xffffffffu && custom.tone.exposure_ev == -1.5f &&
+            custom.tone.mapping == sowilo::ToneMapping::Reinhard && custom.preview, "explicit render options");
+        check(parse({"--tone", "reinhard", "a.json", "--tone", "standard"}).tone.mapping == sowilo::ToneMapping::Standard,
+            "repeated view options use the last value");
+        check(parse({"a.json", "--exposure", "-1", "--exposure", "2"}).tone.exposure_ev == 2.f,
+            "repeated exposure options use the last value");
+        for (const auto all : {false, true}) {
             check(sowilo::render_usage(all).find("--batch-spp") == std::string::npos, "removed option in help");
+            check(sowilo::render_usage(all).find("--tone") != std::string::npos, "view option must appear in common help");
+        }
         for (const auto flag : {"--batch-spp", "--batch-spp=8"}) {
             bool migration = false;
             try { (void)parse({"a.json", flag, "8"}); }
@@ -46,6 +56,9 @@ int main() {
         rejects({"a.json", "--seed", "18446744073709551616"}); rejects({"a.json", "--depth", "1025"});
         rejects({"a.json", "--exposure", "nan"}); rejects({"a.json", "--exposure", "inf"});
         rejects({"a.json", "--exposure", "1024"}); rejects({"a.json", "--exposure", "-1075"});
+        rejects({"a.json", "--tone"}); rejects({"a.json", "--tone", "--preview"});
+        rejects({"a.json", "--tone", "agx"}); rejects({"a.json", "--tone", ""});
+        rejects({"--version", "--tone", "standard"});
         check(parse({"--spp", "1", "a.json", "--spp", "2", "--depth", "0", "--time", "--preview", "--preview"}).spp == 2, "repeated options");
         check(parse({"--", "--scene.json"}).scene == "--scene.json", "option terminator");
         rejects({"a.json", "--backend", "cuda"}); rejects({"a.json", "--out", "test/result"});

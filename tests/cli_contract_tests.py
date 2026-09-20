@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         result = invoke(args)
         assert (root / target).read_bytes().startswith(b"P6\n2 2\n255\n")
         record = json.loads((root / target).with_suffix(".json").read_text(encoding="utf-8"))
+        assert record["tone_mapping"] == "standard" and record["exposure_ev"] == 0
         assert "stages_cpu_ms" in record["timing"] and "Stage timings" not in result.stdout
         assert "Render time:" in result.stdout and "ETA" in result.stderr
         assert "\x1b" not in result.stderr and "\r" not in result.stderr
@@ -68,6 +69,36 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     diagnosed = json.loads((root / "diagnosed/diagnosed.json").read_text())
     assert "validate_result" in diagnosed["timing"]["stages_cpu_ms"]
     assert (root / "timed/timed.ppm").read_bytes() == (root / "diagnosed/diagnosed.ppm").read_bytes()
+    # A constant visible emitter isolates display changes from transport noise.
+    # View settings affect both LDR formats, but preserve linear beauty and AOVs.
+    display_scene = json.loads(scene.read_text(encoding="utf-8"))
+    display_scene["area_emitters"][0].update(radiance=[.18, .5, 2.0], double_sided=True)
+    for instance in display_scene["instances"]:
+        instance["area_emitter"] = display_scene["area_emitters"][0]["id"]
+    display_path = root / "display-scene.json"
+    display_path.write_text(json.dumps(display_scene), encoding="utf-8")
+    for film in ("ppm", "png", "pfm", "exr"):
+        images, aovs = [], []
+        for view in ("standard", "reinhard"):
+            name = f"display-{film}-{view}"
+            exposure = 1 if film in ("pfm", "exr") and view == "reinhard" else 0
+            invoke([display_path, "--backend", backend, "--size", "2", "2", "--spp", "1", "--depth", "0",
+                    "--film", film, "--aov", "ng", "--tone", view, "--exposure", exposure,
+                    "--path", root / name, "--log", root / f"{name}.log"], render=False, quiet=True)
+            metadata = json.loads((root / name / f"{name}.json").read_text(encoding="utf-8"))
+            assert metadata["tone_mapping"] == view and metadata["exposure_ev"] == exposure
+            assert f'"tone_mapping":"{view}"' in (root / f"{name}.log").read_text(encoding="utf-8")
+            images.append((root / name / f"{name}.{film}").read_bytes())
+            aovs.append((root / name / f"{name}_ng.{film}").read_bytes())
+        assert aovs[0] == aovs[1], f"display settings changed {film} AOV"
+        if film in ("pfm", "exr"):
+            assert images[0] == images[1], f"display settings changed linear {film} beauty"
+        else:
+            assert images[0] != images[1], f"view selection did not change {film} beauty"
+        if film == "ppm":
+            standard, reinhard = (image.split(b"\n", 3)[3] for image in images)
+            assert all(a >= b for a, b in zip(standard, reinhard))
+            assert any(a > b for a, b in zip(standard, reinhard)), "Standard should avoid Reinhard darkening"
     # Finite inputs whose sensor response overflows: warn and save by default,
     # count each affected pixel once, and reject output only in strict mode.
     overflow_scene = json.loads(scene.read_text(encoding="utf-8"))
@@ -101,7 +132,8 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert (metadata["width"], metadata["height"]) == expected
         assert metadata["scene_film"] == film_scene["film"]
         assert (root / name / f"{name}.ppm").read_bytes().startswith(f"P6\n{expected[0]} {expected[1]}\n255\n".encode())
-    for option in (["--film", "bad"], ["--aov", "ng,"], ["--sampler", "bad"], ["--light-sampler", "bad"],
+    for option in (["--film", "bad"], ["--tone", "agx"], ["--tone"], ["--tone", "--preview"],
+                   ["--aov", "ng,"], ["--sampler", "bad"], ["--light-sampler", "bad"],
                    ["--seed", "18446744073709551616"], ["--out", "a/b"], ["--out", "."], ["--out", ".."],
                    ["--spp"], ["--size", "0", "1"]):
         invoke(option, 2)

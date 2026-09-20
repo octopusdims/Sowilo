@@ -48,7 +48,7 @@ bool Preview::poll() {
     if (impl_->window.key_pressed(runes::WindowKey::escape)) impl_->window.request_close();
     return open();
 }
-bool Preview::present(const GpuFilmView &film, float exposure_ev) {
+bool Preview::present(const GpuFilmView &film, ToneSettings settings) {
     if (!open()) return false;
     if (film.width() != impl_->width || film.height() != impl_->height)
         throw std::invalid_argument("preview Film dimensions differ from the fixed render resolution");
@@ -58,7 +58,7 @@ bool Preview::present(const GpuFilmView &film, float exposure_ev) {
         check_gpu(impl_->swapchain.resize(width, height));
 
     runes::CommandEncoder commands;
-    const auto &image = impl_->display.record(commands, film, exposure_ev);
+    const auto &image = impl_->display.record(commands, film, settings);
     // A missing drawable discards the unsubmitted conversion as well.
     if (!check_gpu(commands.present(impl_->swapchain, image))) return false;
     check_gpu(check_gpu(impl_->stream.submit(std::move(commands))).wait());
@@ -80,7 +80,7 @@ Preview::Preview(const runes::Device &, std::uint32_t width, std::uint32_t heigh
 Preview::~Preview() = default;
 bool Preview::open() const { return false; }
 bool Preview::poll() { return false; }
-bool Preview::present(const GpuFilmView &, float) { return false; }
+bool Preview::present(const GpuFilmView &, ToneSettings) { return false; }
 void Preview::close() {}
 void Preview::resize(std::uint32_t width, std::uint32_t height) { valid_size(width, height); }
 #endif
