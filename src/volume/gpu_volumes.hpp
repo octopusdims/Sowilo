@@ -30,8 +30,17 @@ struct GpuVolume {
     VolumeBounds temperature_bounds;
 };
 struct GpuVolumes {
+    struct Emitter {
+        Mat4 unit_to_world, world_to_unit;
+        // Global CDF interval, unit-volume PDF, and first child (bitcast uint).
+        // Eight children partition a unit-cube octree; zero denotes a leaf.
+        runes::Buffer<runes::float4> nodes;
+        float cdf_begin{}, cdf_end{};
+    };
     std::vector<GpuVolume> regions;
+    std::vector<Emitter> emitters;
     std::uint64_t density_bytes{}, majorant_bytes{};
+    std::uint64_t emitter_bytes{};
     bool emissive{};
 };
 // Upload effective regions, sharing buffers for each distinct density asset.

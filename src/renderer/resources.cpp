@@ -1,6 +1,7 @@
 #include "renderer/resources.hpp"
 #include "camera/perspective.hpp"
 #include "geometry/boundary.hpp"
+#include "geometry/bounds.hpp"
 #include <set>
 
 namespace sowilo {
@@ -29,8 +30,24 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     boundary_media.erase(~0u);
     for (auto id : boundary_media) {
         if (id >= host.media.size()) throw std::invalid_argument("boundary/camera medium index out of range");
-        regions.push_back({.name=host.media[id].name,.medium_index=id,
-            .object_to_world=host.media[id].object_to_world,.boundary_medium=true});
+        Volume region{.name=host.media[id].name,.medium_index=id,
+            .object_to_world=host.media[id].object_to_world,.boundary_medium=true};
+        const auto &medium=host.media[id];
+        if (medium.kind==MediumKind::Homogeneous &&
+            std::max({medium.emission.x,medium.emission.y,medium.emission.z})>0.f) {
+            Bounds proposal;
+            bool bounded=false;
+            const auto world_to_local=inverse_affine(region.object_to_world);
+            for (const auto &instance:host.instances) if (instance.medium_interface &&
+                (instance.medium_interface->interior==id || instance.medium_interface->exterior==id)) {
+                const auto &mesh=host.meshes.at(instance.mesh_index);
+                if (mesh.vertices.empty()) continue;
+                const auto bounds=mesh_bounds(mesh).transformed(world_to_local*instance.object_to_world);
+                proposal.extend(bounds.lower); proposal.extend(bounds.upper); bounded=true;
+            }
+            if (bounded) region.bounds={proposal.lower,proposal.upper};
+        }
+        regions.push_back(region);
     }
     if (!regions.empty()) result.volumes = upload_volumes(device, host.media, regions, metrics);
     StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};

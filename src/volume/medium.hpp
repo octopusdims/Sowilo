@@ -29,7 +29,9 @@ struct MediumInterface {
 struct Volume {
     std::string name;
     std::uint32_t medium_index{};
-    VolumeBounds bounds; // local coordinates for homogeneous regions
+    // Local homogeneous bounds. For a boundary medium, a finite box is only a
+    // light-sampling proposal; physical support is determined by mesh crossings.
+    VolumeBounds bounds;
     Mat4 object_to_world{};
     bool boundary_medium{}; // Active only while the ray carries medium_index.
 };

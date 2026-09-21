@@ -43,6 +43,17 @@ with tempfile.TemporaryDirectory(prefix="sowilo-volume-cli-") as temporary:
         assert actual == expected and shown["displayed_spp"] == 8
     assert record["timing"]["startup"]["counts"]["volume_density_bytes"] > 0
     assert record["timing"]["startup"]["counts"]["volume_majorant_bytes"] > 0
+    # Emission adds a second direct-light estimator and additional sampler draws.
+    # Neither AOV recording nor preview scheduling may change those samples.
+    document["media"][0]["emission"] = [1.0, 0.3, 0.05]
+    emissive, source_record = render("emissive")
+    assert source_record["timing"]["startup"]["counts"]["volume_emitters"] == 1
+    assert source_record["timing"]["startup"]["counts"]["volume_emitter_bytes"] > 0
+    assert emissive != expected, "adding a volume source did not affect the film"
+    assert render("emissive-aovs", ["--aov", "shadow,ng,ns,ns-raw"])[0] == emissive
+    if preview:
+        assert render("emissive-preview", ["--preview"])[0] == emissive
+    del document["media"][0]["emission"]
     # Mesh-free smoke lit by an environment must avoid constructing any triangle AS.
     environment = directory / "environment.pfm"
     environment.write_bytes(b"PF\n1 1\n-1.0\n" + struct.pack("<3f", 1, 1, 1))
@@ -50,4 +61,4 @@ with tempfile.TemporaryDirectory(prefix="sowilo-volume-cli-") as temporary:
     document["environment"] = {"type": "image", "filename": environment.as_posix()}
     _, pure = render("pure")
     assert pure["timing"]["as_build_cpu_ms"] == 0
-    print(f"{backend}: OpenVDB smoke, Film/AOV consistency, pure volumes and requested preview passed")
+    print(f"{backend}: OpenVDB smoke/emission, Film/AOV consistency, pure volumes and requested preview passed")

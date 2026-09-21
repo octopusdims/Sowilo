@@ -201,9 +201,50 @@ scattering/null decision. A source-only grid receives a positive proposal rate
 without artificial absorption, including emission outside density support.
 Empty heterogeneous cells still integrate overlapping homogeneous emission.
 Emitted radiance participates in the path and can illuminate surfaces and other
-media. Volume light importance sampling is not implemented, so small bright
-sources behind glass can require many samples. Emission along the terminal ray
-is evaluated at depth zero, just like directly visible surface emission.
+media. At each surface or medium scattering vertex, the integrator also samples
+one direction toward the emissive volumes and combines it with BSDF/phase
+sampling using MIS. Emission along the terminal ray is evaluated at depth zero,
+just like directly visible surface emission.
+
+### Volume light sampling and MIS
+
+Finite homogeneous sources use uniform position proposals. Grid sources use an
+octree distribution over their existing majorant cells, weighted by a proxy for
+emitted power and world-space cell volume. Independent `emission_grid` fields
+have their own support. Thermal proposals include density, absorption, emission
+scale and a temperature proxy queried through the temperature field's affine
+transform. These approximate weights only guide sampling: actual RGB emission
+is always evaluated from the original fields. Density remains sparse FP32.
+
+A sampled position proposes a direction. The light estimator integrates **all**
+reachable source emission along that direction, including overlapping sources,
+using analytic homogeneous integrals and heterogeneous source/ratio tracking.
+It does not stop at the proposed source position. The directional PDF is the
+full marginal over every proposal cell on the ray:
+
+`q_omega(w) = integral_0^infinity q_V(x + t*w) * t^2 dt`.
+
+The cell-wise cubic integral and the affine volume Jacobian convert the spatial
+proposal to solid angle. Overlapping proposals add their PDFs. Power-heuristic
+MIS then compares this density with the BSDF or phase PDF; the complementary
+weight multiplies the existing path's entire emission integral up to the next
+real scattering event. Camera and discrete specular paths retain full emission
+weight. Null interfaces preserve the weight, and depth termination still
+evaluates the terminal source integral. Area/environment light sampling retains
+its separate MIS for surface/environment emission.
+
+Homogeneous mesh media use bounds of their associated boundary geometry only
+for the proposal; emission is still restricted by the ray's current medium.
+Sources with no usable finite proposal, or negligible power rounded out of the
+proposal CDF, remain covered by path sampling. This can reduce efficiency but
+does not remove their energy. Additional emitter buffers are reported separately
+as `volume_emitter_bytes` in startup metrics.
+
+Straight source connections traverse equal-IOR null interfaces and alpha cutouts.
+They stop at opaque or refracting surfaces. Sampling a volume light does not
+solve glass caustics: specular transmission continues through BSDF path sampling;
+MNEE is a separate integration point. No proposal includes occlusion, Fresnel,
+or the receiver's BSDF/phase in its importance weights.
 
 ## Sampling and validation
 

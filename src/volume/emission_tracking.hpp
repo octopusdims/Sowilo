@@ -1,0 +1,40 @@
+#pragma once
+#include "volume/tracking_common.hpp"
+#include "volume/traversal.hpp"
+
+namespace sowilo::gpu::volume {
+// Unbiased source integral on a fixed direction, with extinction (including
+// scattering) in the transmittance. No phase direction is sampled on this ray.
+// beta is retained across null mesh interfaces by the integrator.
+inline Float3 emission_integral(const GpuVolumes &volumes,V3 origin,V3 direction,F limit,
+                               Float3 &beta,UInt seed,UInt &invalid,UInt medium=UInt{0u}) {
+    Walker walker(volumes,origin,direction,limit,medium,true);
+    Float3 emitted=runes::float3{};
+    UInt state=seed; Float t=0.f;
+    while_([&]{return (t<limit)&(invalid==0u)&(maximum_component(beta)>0.f);},[&]{
+        const auto segment=walker.interval(t,limit);
+        if_(!(segment.end>t),[&]{invalid=2u;break_();});
+        if_(!segment.heterogeneous,[&]{
+            emitted=emitted+beta*segment.homogeneous_emission*attenuation_integral(segment.homogeneous_extinction,segment.end-t);
+            beta=beta*exponential(segment.homogeneous_extinction,segment.end-t);
+            t=segment.end;continue_();
+        });
+        if_(segment.majorant==0.f,[&]{
+            emitted=emitted+scale(beta*segment.homogeneous_emission,segment.end-t);
+            t=segment.end;continue_();
+        });
+        while_([&]{return (t<segment.end)&(invalid==0u);},[&]{
+            const auto candidate=next_candidate(t,segment.majorant,state);
+            if_(candidate>=segment.end,[&]{t=segment.end;break_();});
+            t=candidate;
+            const auto c=walker.coefficients(t);
+            check_majorant(c,segment.majorant,invalid);
+            if_(invalid!=0u,[&]{break_();});
+            emitted=emitted+scale(beta*c.emission,1.f/segment.majorant);
+            beta=beta*(splat(Float{1.f})-scale(c.extinction,1.f/segment.majorant));
+        });
+    });
+    if_(!finite3(emitted)|!finite3(beta),[&]{invalid=2u;});
+    return emitted;
+}
+} // namespace sowilo::gpu::volume

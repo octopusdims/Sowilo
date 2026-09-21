@@ -207,6 +207,21 @@ scene inputs and image bytes; timing and version changes are recorded separately
 This is a compatibility check, not a statistical performance benchmark or an
 independent-renderer reference.
 
+### Emissive-volume light sampling
+
+`sowilo_volume_light_tests` checks directional PDFs against independent
+FP64 world-space box intersections, PDF normalization and sampled
+moments across overlapping emitters, split planes, empty cells,
+oblique rays and transformed or extremely scaled volumes. Compare
+light-only and MIS illumination with independent volume cubature
+for small and broad emitters and both surface and phase receivers;
+PDF reciprocity alone cannot detect missing or double-counted light.
+Check heterogeneous fixed-direction emission and transformed or
+temperature fields against analytic integrals. Native regressions
+cover environment coexistence, null interfaces, glass blocking,
+discrete transmission, separate fog and exact batching. Compare
+headless, AOV and preview EXRs byte for byte.
+
 ### Rendering and application contracts
 
 - Scene syntax, duplicate keys, IDs, references, unsupported features, units,

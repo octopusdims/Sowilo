@@ -1,6 +1,7 @@
 #include "volume/gpu_volumes.hpp"
 #include "volume/region.hpp"
 #include "volume/blackbody.hpp"
+#include "volume/emitter_distribution.hpp"
 #include "core/runes.hpp"
 #include "core/startup_metrics.hpp"
 #include <bit>
@@ -57,6 +58,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         return it->second;
     };
     double total_bound = 0.;
+    std::vector<VolumeEmissionProposal> emission_proposals;
     auto upload_region = [&](const Volume &region,const Medium &medium) {
         if (medium.kind == MediumKind::Vacuum) return;
         validate_medium(medium);
@@ -127,6 +129,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         if (!(total_bound < double(std::numeric_limits<float>::max()) / 4.))
             throw std::invalid_argument("overlapping extinction majorants exceed FP32 capacity");
         result.emissive |= emissive;
+        if (emissive) emission_proposals.push_back(make_volume_emission_proposal(v,medium));
         result.regions.push_back(std::move(v));
     };
     for (const auto &region : regions) {
@@ -143,10 +146,13 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             upload_region(region,source);
         }
     }
+    upload_volume_emitters(device,emission_proposals,result);
     if (metrics) {
         metrics->count("volume_regions", result.regions.size());
         metrics->count("volume_density_bytes", result.density_bytes);
         metrics->count("volume_majorant_bytes", result.majorant_bytes);
+        metrics->count("volume_emitter_bytes", result.emitter_bytes);
+        metrics->count("volume_emitters", result.emitters.size());
     }
     return result;
 }
