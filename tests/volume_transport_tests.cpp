@@ -620,6 +620,54 @@ void volume_emission(Device &device,unsigned count) {
     near(sums[3].y,reference.y,.025f*reference.y,"temperature field emission/green");
     near(sums[3].z,reference.z,.025f*reference.z,"temperature field emission/blue");
 }
+void emission_independent_transport(Device &device) {
+    auto host=slab();
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    const auto reference=upload_volumes(device,host.media,host.volumes);
+    host.media[0].temperature_grid=host.media[0].grid; host.media[0].temperature_scale=3000;
+    host.media.push_back({.name="source",.kind=MediumKind::Grid,.grid=host.media[0].grid,.emission={1,2,3}});
+    host.volumes.push_back({.name="source",.medium_index=1});
+    const auto emissive=upload_volumes(device,host.media,host.volumes);
+    constexpr unsigned count=64, fields=4;
+    auto output=device.create_buffer<float3>(count*fields*2);
+    auto status=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x; UInt invalid=0u;
+        const Float3 origin=float3{3,3,1}, direction=float3{0,0,1};
+        auto evaluate=[&](const GpuVolumes &volumes,unsigned side) {
+            const auto index=(id*2u+side)*fields;
+            const auto seed=sampling::pcg_hash(id);
+            out.write(index,volume::transmittance(volumes,origin,direction,Float{5.f},seed,invalid));
+            Float3 beta=float3{1,1,1};
+            const auto event=volume::sample(volumes,origin,direction,Float{5.f},beta,seed,invalid);
+            out.write(index+1u,beta);
+            out.write(index+2u,make_float3(cast<float>(event.scattered),event.distance,Float{0.f}));
+            volume::PhaseMixture phase(volumes,origin);
+            out.write(index+3u,phase.evaluate(direction,direction).value);
+        };
+        evaluate(reference,0); evaluate(emissive,1);
+        errors.write(id,invalid);
+    };
+    auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),count)); require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    for (unsigned i=0;i<count;++i) for (unsigned field=0;field<fields;++field) for (unsigned c=0;c<3;++c)
+        near(values[(i*2+1)*fields+field][c],values[i*2*fields+field][c],0,
+            "emission changed shadow, free-flight or phase sampling without source output");
+    for (auto error:require(status.download())) check(error==0,"emission-independent transport failed");
+
+    // Finite world-space lengths must not overflow or underflow when squared.
+    host.media.erase(host.media.begin()); host.volumes.resize(1);
+    for (float scale : {1e-25f,1e20f}) {
+        auto &matrix=host.volumes[0].object_to_world;
+        matrix(0,0)=scale; matrix(1,1)=scale; matrix(2,2)=scale;
+        const auto volumes=upload_volumes(device,host.media,host.volumes);
+        const auto extent=host.media[0].grid->bounds.max-host.media[0].grid->bounds.min;
+        const auto expected=float(4./((double(extent.x)+extent.y+extent.z)*scale));
+        near(volumes.regions[0].emission_sampling_rate/expected,1.f,2e-6f,"scaled emission proposal rate");
+    }
+}
 }
 int main(int argc,char **argv) {
     try {
@@ -634,6 +682,7 @@ int main(int argc,char **argv) {
         density_queries(device);
         if (native) mesh_boundaries(device);
         volume_emission(device,native?32768:4096);
+        emission_independent_transport(device);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -46,7 +46,7 @@ struct RegionRay {
         });
         return result;
     }
-    void interval(F t, Interval &segment) {
+    void interval(F t, Interval &segment, bool include_emission) {
         const auto &v = *region;
         if_(intersects & (enter > t), [&] { segment.end = minimum(segment.end,enter); });
         if_(active(t), [&] {
@@ -54,7 +54,8 @@ struct RegionRay {
             if (!v.grid) {
                 segment.homogeneous_extinction = segment.homogeneous_extinction + Float3{to_runes(v.sigma_a + v.sigma_s)};
                 segment.homogeneous_scattering = segment.homogeneous_scattering + Float3{to_runes(v.sigma_s)};
-                segment.homogeneous_emission = segment.homogeneous_emission + Float3{to_runes(v.emission)};
+                if (include_emission)
+                    segment.homogeneous_emission = segment.homogeneous_emission + Float3{to_runes(v.emission)};
             } else {
                 segment.heterogeneous = true;
                 UInt index = 0u;
@@ -110,13 +111,21 @@ struct RegionRay {
 };
 class Walker {
     std::vector<std::unique_ptr<RegionRay>> rays;
+    bool include_emission;
 public:
-    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}) {
-        for (const auto &v : volumes.regions) rays.push_back(std::make_unique<RegionRay>(v,o,d,limit,medium));
+    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
+        : include_emission(emission) {
+        for (const auto &v : volumes.regions) {
+            const auto extinction = v.sigma_a + v.sigma_s;
+            // Select resources while recording the kernel. Source-only regions
+            // cannot affect visibility or free flight without emission output.
+            if (!include_emission && std::max({extinction.x,extinction.y,extinction.z}) == 0.f) continue;
+            rays.push_back(std::make_unique<RegionRay>(v,o,d,limit,medium));
+        }
     }
     Interval interval(F t, F limit) {
         Interval result{Float{limit}};
-        for (auto &r : rays) r->interval(t,result);
+        for (auto &r : rays) r->interval(t,result,include_emission);
         const auto h = maximum_component(result.homogeneous_extinction);
         if_((result.majorant > 0.f) | (h > 0.f), [&] { result.majorant = next_float_up(result.majorant + h); });
         return result;
@@ -127,7 +136,8 @@ public:
             const auto d = r->density(t);
             result.extinction = result.extinction + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)},d);
             result.scattering = result.scattering + scale(Float3{to_runes(r->region->sigma_s)},d);
-            if (r->region->emission.x > 0.f || r->region->emission.y > 0.f || r->region->emission.z > 0.f || r->region->thermal)
+            if (include_emission && (r->region->emission.x > 0.f || r->region->emission.y > 0.f ||
+                r->region->emission.z > 0.f || r->region->thermal))
                 result.emission = result.emission + emission_at(*r->region,r->origin+scale(r->direction,t),d);
         }
         return result;

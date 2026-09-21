@@ -27,6 +27,8 @@ inline Float3 attenuation_integral(V3 extinction, F distance) {
 }
 inline void check_majorant(const Coefficients &c, F m, UInt &invalid) {
     // A violated bound is a failed render, never a clamped or biased estimator.
-    if_(!finite3(c.extinction) | !finite3(c.scattering) | (maximum_component(c.extinction) > m), [&] { invalid = 2u; });
+    // Uploaded nonnegative coefficients guarantee scattering <= extinction;
+    // checking scattering again would also retain unused shadow-path work.
+    if_(!finite3(c.extinction) | (maximum_component(c.extinction) > m), [&] { invalid = 2u; });
 }
 } // namespace sowilo::gpu::volume

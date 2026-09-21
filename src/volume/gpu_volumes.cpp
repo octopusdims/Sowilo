@@ -113,8 +113,11 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             // Emission can have support where extinction is zero. A positive
             // Poisson proposal there estimates the source without inventing absorption.
             const auto extent = v.bounds.max-v.bounds.min;
-            const double diameter = double(length(transform_vector(local_to_world,{extent.x,0,0})))+
-                length(transform_vector(local_to_world,{0,extent.y,0}))+length(transform_vector(local_to_world,{0,0,extent.z}));
+            auto axis_length = [&](Vec3 axis) {
+                const auto v = transform_vector(local_to_world,axis);
+                return std::hypot(double(v.x),double(v.y),double(v.z));
+            };
+            const double diameter = axis_length({extent.x,0,0})+axis_length({0,extent.y,0})+axis_length({0,0,extent.z});
             v.emission_sampling_rate = float(4./diameter);
             if (!(v.emission_sampling_rate > 0.f) || !std::isfinite(v.emission_sampling_rate))
                 throw std::invalid_argument("emission sampling rate exceeds FP32 range");

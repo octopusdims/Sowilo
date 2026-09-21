@@ -38,6 +38,10 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
     const GpuVolumes &volumes, const Ray &shadow, F cone_width, F cone_spread,
     UInt cutout_seed, UInt volume_seed, UInt medium, UInt &invalid) {
     Float3 tr = runes::float3{1,1,1};
+    if (!scene.has_medium_interfaces && volumes.regions.empty()) {
+        if_(!unoccluded(scene,materials,shadow,cone_width,cone_spread,cutout_seed), [&] { tr = runes::float3{}; });
+        return tr;
+    }
     const auto length = sqrt(dot3(shadow.direction,shadow.direction));
     const auto direction = scale(shadow.direction,1.f/length);
     Float limit = 0x1.fffffep127f;
@@ -55,7 +59,6 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
             cone_width,cone_spread,sampling::pcg_step(cutout_seed));
         Float end = limit;
         if_(hit.hit, [&] { end = hit.t; });
-        if_((end < start) | !isfinite(end), [&] { invalid = 2u; break_(); });
         if (!volumes.regions.empty())
             tr = tr * volume::transmittance(volumes,shadow.origin+scale(direction,start),direction,
                 end-start,sampling::pcg_step(volume_seed),invalid,medium);

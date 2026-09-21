@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/density_sampling.hpp"
 #include "sampling/pdf.hpp"
+#include <algorithm>
 #include <vector>
 
 namespace sowilo::gpu::volume {
@@ -33,6 +34,7 @@ class PhaseMixture {
 public:
     PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
+            if (std::max({v.sigma_s.x,v.sigma_s.y,v.sigma_s.z}) == 0.f) continue;
             const auto p = transformed(v.world_to_local,position,true);
             Bool inside = v.unbounded ? Bool{true} : contains(v.bounds,p);
             if (v.medium_id) inside = inside & (medium == v.medium_id);
