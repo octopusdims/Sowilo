@@ -36,6 +36,7 @@ struct GpuVolumes {
         // Eight children partition a unit-cube octree; zero denotes a leaf.
         runes::Buffer<runes::float4> nodes;
         float cdf_begin{}, cdf_end{};
+        float volume_scale{}; // Cube root of world volume, computed in FP64 at upload.
     };
     std::vector<GpuVolume> regions;
     std::vector<Emitter> emitters;

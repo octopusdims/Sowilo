@@ -2,9 +2,6 @@
 #include "volume/density_sampling.hpp"
 #include "volume/tracking_common.hpp"
 #include "sampling/pdf.hpp"
-#include <runes/math/matrix.hpp>
-#include <algorithm>
-#include <cmath>
 
 namespace sowilo::gpu::volume {
 inline Float emission_max_abs(V3 v) {
@@ -27,15 +24,6 @@ inline void emitter_child_bounds(UInt child,Float3 &lo,Float3 &hi) {
 inline Pdf emission_direction_pdf(const GpuVolumes &volumes,V3 reference,V3 wi,UInt &invalid) {
     Float pdf=0.f;
     for (const auto &emitter:volumes.emitters) {
-        float magnitude=0.f;
-        for (unsigned row=0;row<3;++row) for (unsigned col=0;col<3;++col)
-            magnitude=std::max(magnitude,std::abs(emitter.unit_to_world(row,col)));
-        const int exponent=std::ilogb(magnitude);
-        // Normalize by a power of two while recording the kernel. Multiplying
-        // the coefficients by the ray rate first can lose bits before FMA.
-        runes::float3x3 normalized_matrix;
-        for (unsigned row=0;row<3;++row) for (unsigned col=0;col<3;++col)
-            normalized_matrix.columns[col][row]=std::scalbn(emitter.unit_to_world(row,col),-exponent);
         const auto origin=transformed(emitter.world_to_unit,reference,true);
         const auto local_direction=transformed(emitter.world_to_unit,wi,false);
         const auto rate=emission_max_abs(local_direction);
@@ -51,10 +39,10 @@ inline Pdf emission_direction_pdf(const GpuVolumes &volumes,V3 reference,V3 wi,U
             };
             axis(extract<0>(origin),extract<0>(d)); axis(extract<1>(origin),extract<1>(d)); axis(extract<2>(origin),extract<2>(d));
             if_(intersects & (exit>enter),[&] {
-                const auto det=determinant(make_float3x3(normalized_matrix.columns[0],
-                    normalized_matrix.columns[1],normalized_matrix.columns[2]));
-                const auto scaled_rate=rate*std::scalbn(1.f,exponent);
-                const auto jacobian=absolute(det)*scaled_rate*scaled_rate*scaled_rate;
+                // Combine length scales before cubing: world volume itself may
+                // overflow/underflow FP32 even when the angular Jacobian fits.
+                const auto scaled_rate=rate*emitter.volume_scale;
+                const auto jacobian=scaled_rate*scaled_rate*scaled_rate;
                 if_(!(jacobian>0.f)|!isfinite(jacobian),[&]{invalid=2u;});
                 Float t=enter;
                 while_([&]{return (t<exit)&(invalid==0u);},[&] {

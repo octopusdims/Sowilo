@@ -228,6 +228,30 @@ void sheared_pdf(Device &device) {
     }
 }
 
+void anisotropic_pdf(Device &device) {
+    // Normalizing all matrix coefficients by the largest entry makes the
+    // small 2x2 minor underflow, although world volume and angular PDF fit.
+    HostScene host;
+    host.media.push_back({.kind=MediumKind::Homogeneous,.emission={1,1,1}});
+    Volume region{.medium_index=0,.bounds={{0,0,0},{1,1,1}}};
+    region.object_to_world(0,0)=1e20f;
+    region.object_to_world(1,1)=region.object_to_world(2,2)=1e-10f;
+    host.volumes.push_back(region);
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    auto output=device.create_buffer<float>(1);
+    auto status=device.create_buffer<std::uint32_t>(1);
+    Kernel1D kernel=[=](BufferWrite<float> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        UInt invalid=0u;
+        out.write(0u,volume::emission_direction_pdf(volumes,Float3{float3{0,0,-1e-10f}},
+            Float3{float3{0,0,1}},invalid).value);
+        errors.write(0u,invalid);
+    };
+    submit(device,kernel,1,output,status);
+    check(require(status.download())[0]==0,"anisotropic emitter rejected by angular Jacobian");
+    near(require(output.download())[0],7./3.*1e-30,2e-35,"anisotropic angular PDF");
+}
+
 double reference_illumination(const HostScene &host,bool phase=false,float absorption=0.f) {
     const auto box=host.volumes[0].bounds;
     const auto extent=box.max-box.min;
@@ -426,7 +450,7 @@ int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
-        directional_pdf(device,native?32768:4096); octree_pdf(device); scale_invariance(device); sheared_pdf(device);
+        directional_pdf(device,native?32768:4096); octree_pdf(device); scale_invariance(device); sheared_pdf(device); anisotropic_pdf(device);
         mis_energy(device,native?32768:4096,.15f,false);
         mis_energy(device,native?32768:4096,2.f,false);
         mis_energy(device,native?32768:4096,.15f,true);
