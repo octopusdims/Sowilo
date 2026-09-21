@@ -5,6 +5,7 @@
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <iostream>
 #include <numbers>
@@ -24,7 +25,11 @@ HostScene slab() {
 }
 std::shared_ptr<DensityGrid> constant_grid() {
     nanovdb::tools::build::FloatGrid source(0.f);
-    source.tree().root().addTile<1>({0,0,0},1.f,true);
+    // Explicit voxels keep the fixture exactly 8^3. GridBuilder::addTile<1>
+    // initializes a newly allocated parent with the tile value as well.
+    auto accessor=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z)
+        accessor.setValue({x,y,z},1.f);
     auto handle = nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
     return std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
 }
@@ -157,18 +162,27 @@ void majorant_violation(Device &device) {
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
     host.media[0].sigma_a={4,4,4}; host.media[0].sigma_s={};
     const auto volumes=upload_volumes(device,host.media,host.volumes);
-    auto output=device.create_buffer<std::uint32_t>(64);
+    auto output=device.create_buffer<std::uint32_t>(128);
     Kernel1D kernel=[=](BufferWrite<std::uint32_t> out) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x; UInt invalid=0u;
         (void)volume::transmittance(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
             sampling::pcg_hash(id),invalid);
-        out.write(id,invalid);
+        out.write(id*2u,invalid);
+        invalid=0u; Float3 beta=float3{1,1,1};
+        (void)volume::sample(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
+            beta,sampling::pcg_hash(id),invalid);
+        out.write(id*2u+1u,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
     require(commands.dispatch(pipeline(output),64)); require(require(device.submit(std::move(commands))).wait());
     const auto errors=require(output.download());
-    check(std::count(errors.begin(),errors.end(),2u)>60,"density exceeding its majorant did not fail tracking");
+    for (unsigned estimator=0;estimator<2;++estimator) {
+        unsigned failed=0;
+        for (unsigned i=0;i<64;++i) failed+=errors[i*2+estimator]==2u;
+        check(failed>60,estimator==0 ? "majorant violation did not fail ratio tracking" :
+                                      "majorant violation did not fail delta tracking");
+    }
     host.camera={{2,2,1},{2,2,6},{0,1,0},.01f};
     RenderSettings settings{.seed=42,.depth=0};
     const auto geometry=upload_scene(device,host);
@@ -179,6 +193,86 @@ void majorant_violation(Device &device) {
     try { (void)invalid_render.film(); }
     catch (const std::runtime_error &e) { rejected=std::string(e.what()).find("volume majorant")!=std::string::npos; }
     check(rejected,"majorant failure did not reject the Film without opt-in numerical validation");
+}
+void traversal_intervals(Device &device) {
+    // A controlled octree with two x cells: bounds [0,2]^3, majorants 1 and 2.
+    // Interval traversal never reads density; no serialized grid is needed.
+    std::vector<uint2> nodes{{std::bit_cast<std::uint32_t>(2.f),1u}};
+    for (unsigned child=0;child<8;++child)
+        nodes.push_back({std::bit_cast<std::uint32_t>(child<4?1.f:2.f),0u});
+    GpuVolume region;
+    region.grid=true; region.bounds={{0,0,0},{2,2,2}}; region.sigma_a={1,1,1};
+    region.majorants=require(device.create_buffer<uint2>(nodes));
+    const GpuVolumes volumes{.regions={region}};
+    struct Case { float3 origin, direction; std::vector<float> ends, majorants; };
+    const std::vector<Case> cases{
+        {{-1,.5f,.5f},{1,0,0},{1,2,3,4},{0,1,2,0}},
+        {{3,.5f,.5f},{-1,0,0},{1,2,3,4},{0,2,1,0}},
+        {{1,.5f,.5f},{1,0,0},{1,4},{2,0}},
+        {{1,.5f,.5f},{-1,0,0},{1,4},{1,0}},
+        {{0,.5f,.5f},{1,0,0},{1,2,4},{1,2,0}},
+        {{0,.5f,.5f},{-1,0,0},{4},{0}},
+        {{2,.5f,.5f},{-1,0,0},{1,2,4},{2,1,0}},
+        {{2,.5f,.5f},{1,0,0},{4},{0}},
+        {{-1,0,.5f},{1,0,0},{1,2,3,4},{0,1,2,0}},
+        {{-1,-.25f,.5f},{1,0,0},{4},{0}},
+    };
+    std::vector<float3> rays;
+    for (const auto &c:cases) { rays.push_back(c.origin); rays.push_back(c.direction); }
+    auto input=require(device.create_buffer<float3>(rays));
+    constexpr unsigned max_steps=6;
+    auto trace=device.create_buffer<float3>(cases.size()*max_steps);
+    auto counts=device.create_buffer<std::uint32_t>(cases.size());
+    Kernel1D kernel=[=](BufferRead<float3> rays,BufferWrite<float3> out,BufferWrite<std::uint32_t> count) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        volume::Walker walker(volumes,rays.read(id*2u),rays.read(id*2u+1u),Float{4.f});
+        Float t=0.f; UInt step=0u;
+        while_([&] { return (t<4.f) & (step<max_steps); },[&] {
+            const auto interval=walker.interval(t,Float{4.f});
+            out.write(id*max_steps+step,make_float3(t,interval.end,interval.majorant));
+            t=interval.end; step+=1u;
+        });
+        count.write(id,step);
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(input,trace,counts),static_cast<unsigned>(cases.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto intervals=require(trace.download()); const auto steps=require(counts.download());
+    for (unsigned i=0;i<cases.size();++i) {
+        check(steps[i]==cases[i].ends.size(),"region traversal did not finish in the expected number of intervals");
+        for (unsigned j=0;j<steps[i];++j) {
+            const auto segment=intervals[i*max_steps+j];
+            check(std::isfinite(segment[1]) && segment[1]>segment[0],"region interval failed to advance");
+            near(segment[1],cases[i].ends[j],0,"region interval endpoint");
+            near(segment[2],cases[i].majorants[j],1e-6f,"wrong side of majorant split plane");
+        }
+    }
+}
+void density_queries(Device &device) {
+    auto host=slab(); host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    host.media[0].density_scale=2;
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    const std::vector<float3> points{{-.5f,2,2},{0,2,2},{7.5f,2,2},{8,2,2}};
+    const std::array<float,4> expected{1,2,1,0};
+    auto input=require(device.create_buffer<float3>(points));
+    auto output=device.create_buffer<float3>(points.size());
+    Kernel1D kernel=[=](BufferRead<float3> positions,BufferWrite<float3> out) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x; const auto p=positions.read(id);
+        const auto &region=volumes.regions.front();
+        NanoAccessor reader(region.density,region.root_byte);
+        volume::RegionRay ray(region,p,Float3{float3{0,0,1}},Float{1.f});
+        out.write(id,make_float3(volume::density_at(region,p,&reader),volume::density_at(region,p),ray.density(Float{0.f})));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(input,output),static_cast<unsigned>(points.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    for (unsigned i=0;i<points.size();++i)
+        for (unsigned component=0;component<3;++component)
+            near(values[i][component],expected[i],0,"density query at point "+std::to_string(i)+
+                " component "+std::to_string(component));
 }
 void inactive_regions(Device &device) {
     auto host=slab();
@@ -323,6 +417,8 @@ int main(int argc,char **argv) {
         majorant_violation(device);
         inactive_regions(device);
         upload_contract(device);
+        traversal_intervals(device);
+        density_queries(device);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

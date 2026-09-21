@@ -137,7 +137,8 @@ if(SOWILO_BUILD_TESTS)
     # or NanoVDB/OpenVDB include directories leaking in from a scene consumer.
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
-    foreach(header IN ITEMS bounds medium density_grid vdb_loader region gpu_volumes nano_layout nano_reader transport)
+    foreach(header IN ITEMS bounds medium density_grid vdb_loader region gpu_volumes nano_layout nano_reader
+            density_sampling traversal tracking_common delta_tracking ratio_tracking phase transport)
         set(header_check "${CMAKE_CURRENT_BINARY_DIR}/generated/volume_headers/${header}.cpp")
         file(GENERATE OUTPUT "${header_check}" CONTENT "#include \"volume/${header}.hpp\"\n")
         target_sources(sowilo_volume_headers PRIVATE "${header_check}")

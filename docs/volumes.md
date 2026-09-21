@@ -18,6 +18,21 @@ The renderer passes only media and regions. Light bounds and upload share CPU
 region queries while retaining their existing validation policies and transform
 evaluation order.
 
+Device-side `density_sampling.hpp` owns local transforms and cached/uncached
+density reads. `traversal.hpp` walks region and majorant intervals and sums
+overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
+samples collisions and updates path throughput; `ratio_tracking.hpp` estimates
+shadow transmittance, including exact homogeneous attenuation. They retain
+separate estimator loops and share only basic operations in `tracking_common.hpp`.
+`phase.hpp` evaluates and samples HG phase mixtures. Integrators may continue
+including `transport.hpp`, which collects these entry points.
+
+Traversal transforms directions without normalization so distances stay in
+world metres. Ray activity uses half-open intervals, while phase point queries
+include both bounds. Density cache lifetimes, region accumulation order and
+random draw order remain part of the transport contract. Every volume header
+is compiled independently in test builds without upstream VDB include paths.
+
 ## Dependencies
 
 `src/ext/openvdb` pins OpenVDB/NanoVDB **12.0.1** to

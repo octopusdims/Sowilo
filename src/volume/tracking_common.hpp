@@ -1,0 +1,21 @@
+#pragma once
+#include "volume/density_sampling.hpp"
+#include "sampling/pcg.hpp"
+
+namespace sowilo::gpu::volume {
+inline Float random(UInt &state) {
+    return cast<float>(sampling::pcg_step(state) >> 8u) * 0x1p-24f;
+}
+inline Float next_candidate(F t, F majorant, UInt &state) {
+    const auto step = -log2(maximum(1.f-random(state),0x1p-24f)) * .6931471805599453f / majorant;
+    return maximum(next_float_up(t),t+step);
+}
+inline Float3 exponential(V3 extinction, F distance) {
+    return make_float3(exp(-extract<0>(extinction) * distance), exp(-extract<1>(extinction) * distance),
+                       exp(-extract<2>(extinction) * distance));
+}
+inline void check_majorant(const Coefficients &c, F m, UInt &invalid) {
+    // A violated bound is a failed render, never a clamped or biased estimator.
+    if_(!finite3(c.extinction) | !finite3(c.scattering) | (maximum_component(c.extinction) > m), [&] { invalid = 2u; });
+}
+} // namespace sowilo::gpu::volume
