@@ -1,7 +1,8 @@
 # Volume rendering
 
-The volume pipeline imports OpenVDB data on the CPU, converts it with the official
-`createNanoGrid` interface, and uploads the unchanged NanoVDB buffer. A cached
+The volume pipeline reads `.nvdb` directly, or imports `.vdb` on the CPU and
+converts it with the official `createNanoGrid` interface. Both paths upload the
+prepared NanoVDB buffer without resampling or quantization. A cached
 device reader and separate majorant octree serve density lookup and traversal.
 The Runes implementation supports static RGB absorption, HG scattering, multiple
 scattering, volume shadows and additive overlapping regions. Surface and volume
@@ -11,7 +12,7 @@ events share the path depth; null collisions and region boundaries do not consum
 
 `medium.hpp` and `bounds.hpp` describe CPU regions without depending on a scene
 or GPU runtime. `density_grid.hpp` holds prepared NanoVDB data and its preparation
-entry point; `vdb_loader.hpp` is the separate file-import interface.
+entry point; `vdb_loader.hpp` and `nvdb_loader.hpp` are the file-import interfaces.
 `gpu_volumes.hpp` exposes GPU resources and a span-based upload interface, with
 validation, shared asset uploads and metrics implemented in `sowilo_gpu_volumes`.
 The renderer passes only media and regions. Light bounds and upload share CPU
@@ -48,8 +49,10 @@ delayed-loading OpenVDB build, Boost iostreams.
 Alternatively set `SOWILO_BUILD_OPENVDB=ON` to build the pinned core, with those
 dependencies installed. Tools, tests, Python, AX and plugins are disabled in
 this mode. `SOWILO_ENABLE_OPENVDB=OFF` disables `.vdb` loading; homogeneous
-media, the NanoVDB reader and the interpreter transport tests remain available.
-No external `.nvdb` file loader is exposed.
+media, `.nvdb` loading, the NanoVDB reader and the interpreter transport tests
+remain available. zlib is required for ZIP-compressed `.nvdb` input even when
+OpenVDB is disabled. Uncompressed NanoVDB is also supported; Blosc-compressed
+NanoVDB files are not supported by this build.
 
 Windows libraries must match the configuration and CRT. The upstream FindOpenVDB
 module accepts `OpenVDB_openvdb_LIBRARY` to select the appropriate import library.
@@ -65,6 +68,9 @@ CMake enables `/Zc:__cplusplus` for MSVC consumers of NanoVDB. It also generates
 a build-directory copy of `CreateNanoGrid.h` with the three read-only reduction
 ranges made `const`, following upstream 12.1.1, for oneTBB's C++20 constraints.
 The pinned 12.0.1 submodule, grid layout and parallel conversion remain unchanged.
+The generated compatibility headers also restore stream state after a short
+named-grid raw probe in `GridHandle.h`. This lets the official reader fall back
+to container input for small compressed grids instead of looping on a failed stream.
 
 ## Scene interface
 
@@ -87,7 +93,8 @@ The pinned 12.0.1 submodule, grid layout and parallel conversion remain unchange
 **inverse world metres**. They are never multiplied by `meters_per_unit` or
 instance scale. `g` defaults to zero and must satisfy `-1 < g < 1`; positive
 values scatter forward. `density_scale` defaults to one and must be nonnegative.
-`filename` is relative to the JSON file; `grid` defaults to `density`.
+`filename` is relative to the JSON file and accepts `.vdb` or `.nvdb`;
+`grid` defaults to `density` and selects a named grid from either format.
 
 Volume transforms use the same affine matrix or TRS convention as mesh instances.
 `meters_per_unit` applies to the world side of both transforms. A grid's VDB
@@ -98,20 +105,117 @@ derived from the complete nonzero density support, including inactive values
 and the one-voxel trilinear halo; grid regions reject explicit bounds.
 
 Only affine, finite, nonnegative, zero-background **FloatGrid** inputs are
-supported. Quantized grids, flames/emission, motion, mesh interior/exterior media
-and unbounded non-vacuum `environment_medium` are deferred. A pure volume scene
+supported. Quantized grids, motion and unbounded non-vacuum `environment_medium`
+are deferred. A pure volume scene
 can omit geometry, instances and surfaces; no triangle acceleration structure
 is created, and the application does not require hardware ray tracing for them.
 Empty and vacuum regions produce no transport resources.
+
+## Mesh medium boundaries
+
+Each instance may name both `interior` and `exterior`; JSON `null` means vacuum.
+Sides follow the oriented geometric normal: interior is the negative side,
+exterior the positive side. Interpolated and mapped normals do not redefine
+these sides. Mesh reversal and source-orientation mirrored transforms are
+respected. Closed boundaries must be consistently wound. The built-in `box`
+primitive faces inward for room scenes; use `reverse_orientation: true` for a
+solid enclosing a medium.
+
+```json
+{
+  "media": [
+    {"id":"water", "type":"homogeneous", "ior":1.33,
+     "sigma_a":[0.45,0.08,0.015], "sigma_s":[0,0,0]},
+    {"id":"glass", "type":"vacuum", "ior":1.5}
+  ],
+  "surfaces": [{"id":"smooth", "type":"dielectric", "roughness":0}],
+  "instances": [
+    {"id":"water-surface", "geometry":"water-top", "surface":"smooth",
+     "interior":"water", "exterior":null},
+    {"id":"wet-glass", "geometry":"glass-inner-wall", "surface":"smooth",
+     "interior":"glass", "exterior":"water"}
+  ]
+}
+```
+
+`ior` on a medium defaults to 1 and must be finite and positive. With an explicit
+boundary, dielectric refraction and Fresnel use the ratio of the two medium IORs;
+the surface's legacy `ior` is used for instances without a boundary binding.
+Reflection and total internal reflection keep the current medium. Transmission
+changes it to the side reached by the outgoing ray. Nested shells therefore name
+their containing medium as `exterior`; ambiguous overlapping solids are not
+resolved by an automatic priority or containment stack.
+
+Set `camera.medium` to a medium ID when the camera starts inside one. It defaults
+to vacuum and is not inferred from mesh containment. Homogeneous boundary media
+extend until the next boundary hit. Grid boundary media are additionally clipped
+to their field support. A grid medium's own matrix/TRS places that field in world
+space, independently of the mesh instance transform; reuse an ID only when its
+field placement is shared. `meters_per_unit` also applies to this field transform.
+
+For a boundary with no surface scattering, use a surface with `type: "interface"`.
+Its two media must have equal IORs. Such crossings consume no scattering depth,
+preserve the preceding MIS event, and are traversed by shadow connections with
+transmittance integrated on every segment. Refractive glass blocks a straight
+shadow connection; its indirect and caustic paths rely on BSDF path sampling.
+Boundary instances reject alpha cutouts; null interfaces reject area emission.
+
+The existing `volumes` array continues to describe additive regions. A medium
+definition alone does not create one. Only the current boundary medium is active,
+in addition to any independent regions. Avoid adding the same physical volume
+through both mechanisms, which would count its coefficients twice.
+
+## Volume emission
+
+`emission: [r,g,b]` is a nonnegative linear RGB source coefficient per world metre,
+so a homogeneous segment contributes `integral(T(s) * emission ds)`. Absorption
+and emission are independent: zero extinction with positive emission is valid.
+In a grid medium the default source is `emission * density * density_scale`.
+An optional named `emission_grid` from the same file replaces that density factor;
+its values and support are independent of the density grid and `density_scale`.
+All fields retain their own affine VDB index-to-world transforms.
+
+```json
+{
+  "id":"fire", "type":"grid", "filename":"fire.nvdb", "grid":"density",
+  "sigma_a":[10,10,10], "sigma_s":[10,10,10],
+  "temperature_grid":"temperature", "temperature_scale":100,
+  "temperature_offset":1, "emission_scale":5
+}
+```
+
+Temperature emission uses `T = (field - temperature_offset) * temperature_scale`
+in kelvin and adds `sigma_a * density * density_scale * emission_scale * B(T)`.
+The scales default to 1 and the offset to 0. This matches PBRT's temperature
+offset/scale and `Lescale` convention. `B(T)` integrates a peak-normalized Planck
+spectrum against CIE 1931 XYZ functions in nanometres, then converts to linear
+sRGB, without reflectance normalization. Peak normalization makes this a
+relative source scale, not the absolute SI radiance of a physical blackbody. Values
+at or below 100 K emit zero; transformed temperatures above 50,000 K are rejected.
+Negative RGB components outside the sRGB gamut are clipped. A 5 nm spectral
+quadrature and interpolated temperature table approximate spectral transport.
+
+Homogeneous absorption/source segments use an analytic integral, including the
+zero-extinction limit. Heterogeneous sources use Poisson samples before the
+scattering/null decision. A source-only grid receives a positive proposal rate
+without artificial absorption, including emission outside density support.
+Empty heterogeneous cells still integrate overlapping homogeneous emission.
+Emitted radiance participates in the path and can illuminate surfaces and other
+media. Volume light importance sampling is not implemented, so small bright
+sources behind glass can require many samples. Emission along the terminal ray
+is evaluated at depth zero, just like directly visible surface emission.
 
 ## Sampling and validation
 
 The reader follows NanoVDB root tiles, upper/lower internal tiles and FP32 leaf
 values. Three cached node addresses accelerate adjacent lookups. Eight software
 reads use `floor`, including negative coordinates. The CPU uses official NanoVDB
-iterators on the in-process conversion, checking
-all stored densities and FP32 coordinate capacity before upload; it does not
-re-parse or validate serialized topology. The device layout is checked against
+iterators on the prepared grid, checking all stored densities and FP32 coordinate
+capacity before upload. The `.nvdb` importer checks node buffer bounds and uses
+upstream topology/checksum validation before preparing the grid. Empty and
+tile-only grids use upstream header checks plus full checksums and the importer's
+bounds traversal, avoiding null-node ranges in the pinned full validator.
+It accepts FP32 grids compatible with the pinned NanoVDB version. The device layout is checked against
 NanoVDB at compile time. Buffers must fit 32-bit byte addressing
 and the device's smaller storage-buffer limit. Nonzero support must stay strictly
 within approximately ±2²³ index coordinates so voxel neighbours remain representable.
@@ -157,7 +261,19 @@ round trips. `volume_transport_tests` checks
 Beer–Lambert transmission, weighted tracking, HG and mixed phase distributions,
 constant-grid interpolation support, additive overlap, camera placement and
 scale, pure-volume rendering, surface clipping, multiple-scattering energy,
-majorant failure propagation and batch/Film consistency. `volume_cli_tests.py`
+majorant failure propagation and batch/Film consistency. Boundary tests cover
+nested shells, camera media, mirrored winding, geometric/shading-normal
+disagreement, null-interface shadow segments, relative Fresnel IOR, total
+internal reflection and mesh-clipped grids. Source tests cover analytic
+absorption/emission, zero extinction, sparse empty-cell overlap, independent
+field support, temperature emission and blackbody source scale against
+independent 1 nm spectral integration. `volume_cli_tests.py`
 checks real VDB smoke through Film export, AOVs and preview, including exact
 preview/headless image equality. Run the native Vulkan/Metal variants and the
 complete existing regression suite as described in [validation.md](validation.md).
+
+The sibling `Sowilo-scene` repository contains Glass of Water (original plus
+clear/tinted/inside-water variants), PBRT Explosion and shadeops Matchbulb.
+Each package has source attribution, asset hashes, native settings and an
+independently rendered PBRT comparison. Their scene recipes remain local under
+ignored `_work/`; rendering the packaged assets requires no conversion tools.

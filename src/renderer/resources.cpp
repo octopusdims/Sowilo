@@ -1,6 +1,7 @@
 #include "renderer/resources.hpp"
 #include "camera/perspective.hpp"
 #include "geometry/boundary.hpp"
+#include <set>
 
 namespace sowilo {
 
@@ -13,7 +14,25 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     result.thin_lens = host.camera.lens_radius > 0.f;
     result.film = prepare_film_response(host.film);
     result.materials = upload_materials(device, host,metrics);
-    if (!host.volumes.empty()) result.volumes = upload_volumes(device, host.media, host.volumes, metrics);
+    auto regions = host.volumes;
+    std::set<std::uint32_t> boundary_media;
+    if (host.camera.medium_index) {
+        if (*host.camera.medium_index >= host.media.size())
+            throw std::invalid_argument("camera medium index out of range");
+        result.camera_medium = *host.camera.medium_index + 1u;
+        boundary_media.insert(*host.camera.medium_index);
+    }
+    for (const auto &instance : host.instances) if (instance.medium_interface) {
+        boundary_media.insert(instance.medium_interface->interior);
+        boundary_media.insert(instance.medium_interface->exterior);
+    }
+    boundary_media.erase(~0u);
+    for (auto id : boundary_media) {
+        if (id >= host.media.size()) throw std::invalid_argument("boundary/camera medium index out of range");
+        regions.push_back({.name=host.media[id].name,.medium_index=id,
+            .object_to_world=host.media[id].object_to_world,.boundary_medium=true});
+    }
+    if (!regions.empty()) result.volumes = upload_volumes(device, host.media, regions, metrics);
     StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};
     const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);

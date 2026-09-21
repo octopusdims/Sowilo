@@ -64,18 +64,20 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
     for (const auto &v : scene.volumes) {
         const auto &medium = scene.media.at(v.medium_index);
         if (medium.kind == MediumKind::Vacuum) continue;
-        if (maximum_extinction(medium) == 0.f || !has_volume_density(medium)) continue;
-        const auto box = volume_local_bounds(v,medium);
-        auto matrix = v.object_to_world;
-        if (medium.kind == MediumKind::Grid) {
-            matrix = matrix * medium.grid->index_to_object;
-        }
-        for (unsigned c=0;c<8;++c) {
-            const auto p = transform_point(matrix,volume_corner(box,c));
-            if (!finite(p)) throw std::invalid_argument("volume light bounds exceed finite world coordinates");
-            result.scene_lower = lower(result.scene_lower,p); result.scene_upper = upper(result.scene_upper,p);
-        }
-        has_bounds = true;
+        auto include = [&](const VolumeBounds &box,const Mat4 &matrix) {
+            for (unsigned c=0;c<8;++c) {
+                const auto p = transform_point(matrix,volume_corner(box,c));
+                if (!finite(p)) throw std::invalid_argument("volume light bounds exceed finite world coordinates");
+                result.scene_lower = lower(result.scene_lower,p); result.scene_upper = upper(result.scene_upper,p);
+            }
+            has_bounds = true;
+        };
+        const bool emission = std::max({medium.emission.x,medium.emission.y,medium.emission.z}) > 0.f;
+        if ((maximum_extinction(medium) > 0.f || (emission && !medium.emission_grid)) && has_volume_density(medium))
+            include(volume_local_bounds(v,medium),medium.kind == MediumKind::Grid ?
+                v.object_to_world*medium.grid->index_to_object : v.object_to_world);
+        if (emission && medium.emission_grid && !medium.emission_grid->empty())
+            include(medium.emission_grid->bounds,v.object_to_world*medium.emission_grid->index_to_object);
     }
     if (!has_bounds) { result.scene_lower = {-1,-1,-1}; result.scene_upper = {1,1,1}; }
     if (environment.enabled) {

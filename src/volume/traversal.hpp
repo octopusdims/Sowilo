@@ -9,6 +9,7 @@ struct Interval {
     Float end;
     Float majorant = 0.f;
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
+    Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
 };
 struct RegionRay {
@@ -18,8 +19,9 @@ struct RegionRay {
     Bool intersects = true;
     std::unique_ptr<NanoAccessor> reader;
     // Transform the direction without normalizing it: t remains world metres.
-    RegionRay(const GpuVolume &v, V3 o, V3 d, F limit) : region(&v), origin(transformed(v.world_to_local,o,true)),
+    RegionRay(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u}) : region(&v), origin(transformed(v.world_to_local,o,true)),
         direction(transformed(v.world_to_local,d,false)), exit(limit) {
+        if (v.medium_id) intersects = medium == v.medium_id;
         const float lo[]{v.bounds.min.x,v.bounds.min.y,v.bounds.min.z}, hi[]{v.bounds.max.x,v.bounds.max.y,v.bounds.max.z};
         auto axis = [&](F p, F w, unsigned a) {
             if_else(w == 0.f, [&] { if_((p < lo[a]) | (p > hi[a]), [&] { intersects = false; }); }, [&] {
@@ -27,9 +29,11 @@ struct RegionRay {
                 enter = maximum(enter, minimum(a0,a1)); exit = minimum(exit, maximum(a0,a1));
             });
         };
-        axis(extract<0>(origin),extract<0>(direction),0);
-        axis(extract<1>(origin),extract<1>(direction),1);
-        axis(extract<2>(origin),extract<2>(direction),2);
+        if (!v.unbounded) {
+            axis(extract<0>(origin),extract<0>(direction),0);
+            axis(extract<1>(origin),extract<1>(direction),1);
+            axis(extract<2>(origin),extract<2>(direction),2);
+        }
         intersects = intersects & (exit > enter);
         if (v.grid) reader = std::make_unique<NanoAccessor>(v.density, v.root_byte);
     }
@@ -50,16 +54,26 @@ struct RegionRay {
             if (!v.grid) {
                 segment.homogeneous_extinction = segment.homogeneous_extinction + Float3{to_runes(v.sigma_a + v.sigma_s)};
                 segment.homogeneous_scattering = segment.homogeneous_scattering + Float3{to_runes(v.sigma_s)};
+                segment.homogeneous_emission = segment.homogeneous_emission + Float3{to_runes(v.emission)};
             } else {
                 segment.heterogeneous = true;
                 UInt index = 0u;
                 Float3 lo = to_runes(v.bounds.min), hi = to_runes(v.bounds.max);
                 const auto p = origin + scale(direction,t);
                 // Lookup the cell immediately in front of the ray at a split plane.
+                // Native devices may flush nextafter(0) to zero; keep the side
+                // and forward progress representable without subnormals.
                 auto forward = [](F p, F d) {
                     Float q = p;
-                    if_(d > 0.f, [&] { q = next_float_up(q); });
-                    if_(d < 0.f, [&] { q = next_float_down(q); }); return q;
+                    if_(d > 0.f, [&] {
+                        q = next_float_up(q);
+                        if_(q == 0.f, [&] { q = 0x1p-126f; });
+                    });
+                    if_(d < 0.f, [&] {
+                        q = next_float_down(q);
+                        if_(q == 0.f, [&] { q = -0x1p-126f; });
+                    });
+                    return q;
                 };
                 const auto q = make_float3(forward(extract<0>(p),extract<0>(direction)),
                     forward(extract<1>(p),extract<1>(direction)), forward(extract<2>(p),extract<2>(direction)));
@@ -76,15 +90,19 @@ struct RegionRay {
                     index = extract<1>(node) + child; node = v.majorants->read(index);
                 });
                 auto end_axis = [&](F o, F d, F a, F b) {
-                    if_(d > 0.f, [&] { segment.end = minimum(segment.end, maximum(next_float_up(t),(b-o)/d)); });
-                    if_(d < 0.f, [&] { segment.end = minimum(segment.end, maximum(next_float_up(t),(a-o)/d)); });
+                    const auto next = maximum(next_float_up(t),0x1p-126f);
+                    if_(d > 0.f, [&] { segment.end = minimum(segment.end, maximum(next,(b-o)/d)); });
+                    if_(d < 0.f, [&] { segment.end = minimum(segment.end, maximum(next,(a-o)/d)); });
                 };
                 end_axis(extract<0>(origin),extract<0>(direction),extract<0>(lo),extract<0>(hi));
                 end_axis(extract<1>(origin),extract<1>(direction),extract<1>(lo),extract<1>(hi));
                 end_axis(extract<2>(origin),extract<2>(direction),extract<2>(lo),extract<2>(hi));
                 const auto st = v.sigma_a + v.sigma_s;
                 const float extinction = std::max({st.x,st.y,st.z});
-                const auto bound = bitcast<float>(extract<0>(node)) * v.density_scale * extinction;
+                const auto maximum_density = bitcast<float>(extract<0>(node));
+                Float bound = maximum_density * v.density_scale * extinction;
+                if (v.emission_sampling_rate > 0.f)
+                    if_(maximum_density > 0.f, [&] { bound = maximum(bound,v.emission_sampling_rate); });
                 if_(bound > 0.f, [&] { segment.majorant = next_float_up(segment.majorant + bound); });
             }
         });
@@ -93,8 +111,8 @@ struct RegionRay {
 class Walker {
     std::vector<std::unique_ptr<RegionRay>> rays;
 public:
-    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit) {
-        for (const auto &v : volumes.regions) rays.push_back(std::make_unique<RegionRay>(v,o,d,limit));
+    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}) {
+        for (const auto &v : volumes.regions) rays.push_back(std::make_unique<RegionRay>(v,o,d,limit,medium));
     }
     Interval interval(F t, F limit) {
         Interval result{Float{limit}};
@@ -109,6 +127,8 @@ public:
             const auto d = r->density(t);
             result.extinction = result.extinction + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)},d);
             result.scattering = result.scattering + scale(Float3{to_runes(r->region->sigma_s)},d);
+            if (r->region->emission.x > 0.f || r->region->emission.y > 0.f || r->region->emission.z > 0.f || r->region->thermal)
+                result.emission = result.emission + emission_at(*r->region,r->origin+scale(r->direction,t),d);
         }
         return result;
     }

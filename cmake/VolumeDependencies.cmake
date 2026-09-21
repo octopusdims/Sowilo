@@ -13,6 +13,33 @@ target_include_directories(sowilo_nanovdb SYSTEM INTERFACE
 # 199711L even in C++23, selecting the removed std::result_of branch instead.
 target_compile_options(sowilo_nanovdb INTERFACE
     "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:__cplusplus>")
+set(sowilo_nanovdb_compat "${CMAKE_CURRENT_BINARY_DIR}/generated/nanovdb-compat")
+target_include_directories(sowilo_nanovdb SYSTEM BEFORE INTERFACE "${sowilo_nanovdb_compat}")
+# The pinned named-grid raw probe leaves failbit set for compressed containers
+# smaller than GridData, causing io::readGrid's fallback loop to never advance.
+# Fix only that probe in a generated header; preserve the pinned source/license.
+set(sowilo_nanovdb_handle "${sowilo_openvdb_source}/nanovdb/nanovdb/GridHandle.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sowilo_nanovdb_handle}")
+file(READ "${sowilo_nanovdb_handle}" sowilo_nanovdb_handle_content)
+string(REPLACE "\r\n" "\n" sowilo_nanovdb_handle_content "${sowilo_nanovdb_handle_content}")
+set(sowilo_raw_probe [=[    GridData data;
+    is.read((char*)&data, byteSize);
+    is.seekg(-byteSize, std::ios::cur);// rewind]=])
+set(sowilo_checked_probe [=[    GridData data{};
+    const auto start = is.tellg();
+    is.read((char*)&data, byteSize);
+    const bool complete = bool(is);
+    is.clear();
+    is.seekg(start);
+    if (!complete) throw std::logic_error("Incomplete raw grid header; try container input");]=])
+string(FIND "${sowilo_nanovdb_handle_content}" "${sowilo_raw_probe}" sowilo_raw_probe_at)
+if(sowilo_raw_probe_at LESS 0)
+    message(FATAL_ERROR "Pinned NanoVDB raw-grid probe changed; review the compatibility patch")
+endif()
+string(REPLACE "${sowilo_raw_probe}" "${sowilo_checked_probe}"
+    sowilo_nanovdb_handle_content "${sowilo_nanovdb_handle_content}")
+file(CONFIGURE OUTPUT "${sowilo_nanovdb_compat}/nanovdb/GridHandle.h"
+    CONTENT "${sowilo_nanovdb_handle_content}" @ONLY)
 if(SOWILO_ENABLE_OPENVDB)
     # Backport the three read-only reduction ranges from OpenVDB v12.1.1:
     # https://github.com/AcademySoftwareFoundation/openvdb/blob/v12.1.1/nanovdb/nanovdb/tools/CreateNanoGrid.h
@@ -23,12 +50,10 @@ if(SOWILO_ENABLE_OPENVDB)
     file(READ "${sowilo_nanovdb_converter}" sowilo_nanovdb_converter_content)
     string(REPLACE "[&](util::Range1D &r," "[&](const util::Range1D &r,"
         sowilo_nanovdb_converter_content "${sowilo_nanovdb_converter_content}")
-    set(sowilo_nanovdb_compat "${CMAKE_CURRENT_BINARY_DIR}/generated/nanovdb-compat")
     file(MAKE_DIRECTORY "${sowilo_nanovdb_compat}/nanovdb/tools")
     file(CONFIGURE OUTPUT "${sowilo_nanovdb_compat}/nanovdb/tools/CreateNanoGrid.h"
         CONTENT "${sowilo_nanovdb_converter_content}" @ONLY)
 
-    target_include_directories(sowilo_nanovdb SYSTEM BEFORE INTERFACE "${sowilo_nanovdb_compat}")
     if(SOWILO_BUILD_OPENVDB)
         set(OPENVDB_BUILD_CORE ON CACHE BOOL "" FORCE)
         foreach(component BINARIES PYTHON_MODULE UNITTESTS DOCS HOUDINI_PLUGIN HOUDINI_ABITESTS MAYA_PLUGIN AX AX_UNITTESTS NANOVDB)

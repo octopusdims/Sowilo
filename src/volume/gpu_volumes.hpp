@@ -16,10 +16,23 @@ struct GpuVolume {
     runes::Buffer<runes::uint2> majorants;
     std::uint32_t root_byte{};
     bool grid{};
+    std::uint32_t medium_id{}; // Zero: additive region; otherwise host medium index + 1.
+    bool unbounded{}; // Homogeneous boundary media are clipped by mesh hits.
+    Vec3 emission{};
+    float emission_sampling_rate{};
+    runes::Buffer<std::uint32_t> temperature;
+    runes::Buffer<runes::float3> blackbody;
+    Mat4 local_to_temperature;
+    std::uint32_t temperature_root{};
+    float temperature_scale = 1.f, temperature_offset{}, emission_scale = 1.f;
+    bool thermal{};
+    bool temperature_varying{};
+    VolumeBounds temperature_bounds;
 };
 struct GpuVolumes {
     std::vector<GpuVolume> regions;
     std::uint64_t density_bytes{}, majorant_bytes{};
+    bool emissive{};
 };
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>,

@@ -1,6 +1,8 @@
 #include "volume/transport.hpp"
 #include "volume/density_grid.hpp"
+#include "volume/blackbody.hpp"
 #include "integrator/mega_path.hpp"
+#include "integrator/medium_boundary.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
@@ -407,6 +409,217 @@ void renders(Device &device,bool native) {
         near(actual.z/reference.z,std::exp(-1.6f),.004f,"area shadow metric distance/blue");
     }
 }
+void mesh_boundaries(Device &device) {
+    HostScene host;
+    host.camera={{0,0,-1},{0,0,6},{0,1,0},.001f};
+    Environment env; env.image={1,1,{{1,1,1}}}; host.environment=env;
+    host.media.push_back({.name="outer",.kind=MediumKind::Homogeneous,.sigma_a={.2f,.3f,.4f}});
+    host.media.push_back({.name="inner",.kind=MediumKind::Homogeneous,.sigma_a={.5f,.6f,.7f}});
+    host.materials.push_back({.name="boundary",.kind=MaterialKind::Interface});
+    host.meshes.push_back(make_box_mesh({-10,-10,0},{10,10,4}));
+    host.meshes.push_back(make_box_mesh({-8,-8,1},{8,8,3}));
+    // The built-in box is wound inward for Cornell rooms; reverse it for solids.
+    host.instances.push_back({.name="outer",.mesh_index=0,.reverse_orientation=true,.medium_interface=MediumInterface{0u,~0u}});
+    host.instances.push_back({.name="inner",.mesh_index=1,.reverse_orientation=true,.medium_interface=MediumInterface{1u,0u}});
+    RenderSettings settings{.seed=53,.depth=0,.validate_numerics=true};
+    auto geometry=upload_scene(device,host);
+    auto render=[&] {
+        auto resources=prepare_render_resources(device,host,settings);
+        MegaPathIntegrator integrator(device,geometry,resources,2,2,settings);
+        (void)integrator.render_batch(2);
+        return mean(integrator.film());
+    };
+    auto expected=[&](Vec3 actual,float outer,float inner,const char *label) {
+        near(actual.x,std::exp(-outer*.2f-inner*.5f),3e-5f,label);
+        near(actual.y,std::exp(-outer*.3f-inner*.6f),3e-5f,label);
+        near(actual.z,std::exp(-outer*.4f-inner*.7f),3e-5f,label);
+    };
+    expected(render(),2,2,"nested mesh absorption at zero scattering depth");
+    host.camera.position={0,0,2}; host.camera.medium_index=1u;
+    expected(render(),1,1,"camera inside inner mesh medium");
+    host.camera.position={0,0,.5f}; host.camera.medium_index=0u;
+    expected(render(),1.5f,2,"camera inside outer mesh medium");
+    host.camera.position={0,0,-1}; host.camera.medium_index.reset();
+    host.instances[0].object_to_world(0,0)=-1.f;
+    host.instances[0].source_orientation=true;
+    // Deliberately reversed vertex normals must not redefine geometric sides.
+    for (auto &v:host.meshes[0].vertices) { v.normal={0,0,1}; v.has_normal=true; }
+    geometry=upload_scene(device,host);
+    expected(render(),2,2,"mirrored boundary and misleading shading normals");
+    auto resources=prepare_render_resources(device,host,settings);
+    auto out=device.create_buffer<float3>(3);
+    auto errors=device.create_buffer<std::uint32_t>(3);
+    Kernel1D shadows=[=](BufferWrite<float3> output,BufferWrite<std::uint32_t> error) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        Float magnitude=1.f; if_(id==1u,[&]{magnitude=7.f;});
+        Float start=-1.f; UInt medium=0u;
+        if_(id==2u,[&]{start=2.f;medium=2u;});
+        UInt invalid=0u;
+        const Ray ray{make_float3(Float{0.f},Float{0.f},start),make_float3(Float{0.f},Float{0.f},magnitude),
+            Float{0.f},(6.f-start)/magnitude};
+        output.write(id,connection_transmittance(geometry,resources.materials,resources.volumes,ray,
+            Float{0.f},Float{0.f},UInt{17u},UInt{41u},medium,invalid));
+        error.write(id,invalid);
+    };
+    auto pipeline=require(device.compile(shadows)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(out,errors),3)); require(require(device.submit(std::move(commands))).wait());
+    auto values=require(out.download());
+    for (unsigned i=0;i<3;++i) expected({values[i][0],values[i][1],values[i][2]},i==2?1.f:2.f,i==2?1.f:2.f,
+        "segmented shadow transmission and metric length");
+    for (auto status:require(errors.download())) check(status==0,"boundary shadow numerical failure");
+
+    // Refraction uses the two media, overriding the legacy surface-to-air IOR.
+    host.instances.resize(1); host.meshes.resize(1);
+    host.instances[0].object_to_world={}; host.instances[0].source_orientation=false;
+    host.meshes[0]=make_box_mesh({-100,-100,0},{100,100,1});
+    host.materials[0].kind=MaterialKind::Dielectric; host.materials[0].roughness=0; host.materials[0].ior=4.f;
+    host.media[0].ior=2.f;
+    host.media[1]={.name="exterior",.kind=MediumKind::Vacuum,.ior=1.3333333f};
+    host.instances[0].medium_interface=MediumInterface{0u,1u}; host.camera.medium_index=1u;
+    settings.depth=32;
+    geometry=upload_scene(device,host); resources=prepare_render_resources(device,host,settings);
+    MegaPathIntegrator glass(device,geometry,resources,4,4,settings);
+    (void)glass.render_batch(4096);
+    const auto result=mean(glass.film());
+    const float r=.04f;
+    auto slab_reference=[&](float extinction) {
+        const float t=std::exp(-extinction);
+        // The constant environment illuminates both exits of the slab.
+        return r+(1-r)*(1-r)*t/(1-r*t);
+    };
+    near(result.x,slab_reference(.2f),.007f,"glass slab Fresnel and absorption/red");
+    near(result.y,slab_reference(.3f),.007f,"glass slab Fresnel and absorption/green");
+    near(result.z,slab_reference(.4f),.007f,"glass slab Fresnel and absorption/blue");
+
+    // A 60-degree internal ray must reflect and keep its absorbing medium.
+    host=HostScene{};
+    host.camera={{0,0,.5f},{.8660254f,0,1.f},{0,1,0},.001f};
+    host.camera.medium_index=0u;
+    host.media.push_back({.name="glass",.kind=MediumKind::Homogeneous,.sigma_a={.2f,.3f,.4f},.ior=1.5f});
+    host.materials.push_back({.name="glass",.kind=MaterialKind::Dielectric,.roughness=0});
+    host.materials.push_back({.name="receiver",.kind=MaterialKind::Matte,.color={}});
+    host.meshes.push_back(make_box_mesh({-100,-100,0},{100,100,1}));
+    host.meshes.push_back(make_quad_mesh({-100,-100,.05f},{100,-100,.05f},{100,100,.05f},{-100,100,.05f}));
+    host.emitters.push_back({"target",{1,1,1},true});
+    host.instances.push_back({.name="boundary",.mesh_index=0,.reverse_orientation=true,.medium_interface=MediumInterface{0u,~0u}});
+    host.instances.push_back({.name="target",.mesh_index=1,.material_index=1,.emitter_index=0u});
+    settings.depth=1; geometry=upload_scene(device,host);
+    const auto reflected=render();
+    near(reflected.x,std::exp(-.2f*2.9f),3e-5f,"total internal reflection preserves medium/red");
+    near(reflected.y,std::exp(-.3f*2.9f),3e-5f,"total internal reflection preserves medium/green");
+    near(reflected.z,std::exp(-.4f*2.9f),3e-5f,"total internal reflection preserves medium/blue");
+
+    // The active mesh medium clips a grid even when its field extends outside.
+    host=HostScene{}; host.camera={{3,3,-1},{3,3,7},{0,1,0},.001f}; host.environment=env;
+    host.media.push_back({.name="clipped",.kind=MediumKind::Grid,.sigma_a={.2f,.2f,.2f},.grid=constant_grid()});
+    host.materials.push_back({.name="boundary",.kind=MaterialKind::Interface});
+    host.meshes.push_back(make_box_mesh({0,0,1},{7,7,6}));
+    host.instances.push_back({.name="boundary",.mesh_index=0,.reverse_orientation=true,.medium_interface=MediumInterface{0u,~0u}});
+    settings.depth=0; geometry=upload_scene(device,host); resources=prepare_render_resources(device,host,settings);
+    MegaPathIntegrator clipped(device,geometry,resources,4,4,settings);
+    (void)clipped.render_batch(4096);
+    near(mean(clipped.film()).x,std::exp(-1.f),.006f,"mesh clips density support at the boundary");
+}
+void volume_emission(Device &device,unsigned count) {
+    // Independent 1 nm integration of the official CIE table and Planck law
+    // with SI constants: https://doi.org/10.25039/CIE.DS.xvudnb9b
+    // These source-scale values catch accidental reflectance normalization.
+    const std::array temperatures{1500.,3000.,6500.,15000.};
+    const std::array<Vec3,4> spectra{{{1.18953834f,.15818192f,0.f},
+        {78.7258190f,37.5311977f,12.0948831f},{98.7700699f,93.1080840f,97.9736396f},
+        {13.1955705f,16.6787474f,28.6600422f}}};
+    for (unsigned i=0;i<temperatures.size();++i) {
+        const auto rgb=blackbody_rgb(temperatures[i]);
+        near(rgb.x,spectra[i].x,.001f*std::max(spectra[i].x,1.f),"blackbody source scale/red");
+        near(rgb.y,spectra[i].y,.001f*std::max(spectra[i].y,1.f),"blackbody source scale/green");
+        near(rgb.z,spectra[i].z,.001f*std::max(spectra[i].z,1.f),"blackbody source scale/blue");
+    }
+    auto host=slab();
+    host.camera={{0,0,-1},{0,0,3},{0,1,0},.001f};
+    host.media[0].sigma_a={}; host.media[0].sigma_s={}; host.media[0].emission={.4f,.2f,.1f};
+    const auto geometry=upload_scene(device,host);
+    RenderSettings settings{.seed=7,.depth=0,.validate_numerics=true};
+    auto render=[&] {
+        const auto resources=prepare_render_resources(device,host,settings);
+        MegaPathIntegrator integrator(device,geometry,resources,2,2,settings);
+        (void)integrator.render_batch(2);
+        return mean(integrator.film());
+    };
+    auto value=render();
+    near(value.x,.8f,1e-6f,"zero-extinction source red");
+    near(value.y,.4f,1e-6f,"zero-extinction source green");
+    near(value.z,.2f,1e-6f,"zero-extinction source blue");
+    host.media[0].sigma_a={1e-8f,.3f,.4f};
+    value=render();
+    near(value.x,.8f,1e-6f,"emission small-extinction limit");
+    near(value.y,.2f*(1.f-std::exp(-.6f))/.3f,1e-6f,"absorbing source green");
+    near(value.z,.1f*(1.f-std::exp(-.8f))/.4f,1e-6f,"absorbing source blue");
+
+    // A sparse grid can overlap a homogeneous source while the ray only sees
+    // empty majorant cells; no Poisson events exist to estimate that source.
+    nanovdb::tools::build::FloatGrid sparse_source(0.f);
+    auto accessor=sparse_source.getAccessor();
+    accessor.setValue({-16,-16,-16},1.f); accessor.setValue({16,16,16},1.f);
+    auto handle=nanovdb::tools::createNanoGrid(sparse_source,nanovdb::tools::StatsMode::Disable);
+    host.media[0].sigma_a={};
+    host.media.push_back({.name="sparse",.kind=MediumKind::Grid,.sigma_a={1,1,1},
+        .grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}))});
+    host.volumes.push_back({.name="sparse",.medium_index=1});
+    value=render();
+    near(value.x,.8f,1e-6f,"homogeneous emission survives empty heterogeneous cells");
+    host.media.resize(1); host.volumes.resize(1);
+
+    host.media[0].sigma_a={.2f,.3f,.4f}; host.media[0].sigma_s={.4f,.2f,.1f};
+    const auto scattering=upload_volumes(device,host.media,host.volumes);
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    host.media[0].sigma_a={}; host.media[0].sigma_s={};
+    const auto grid=upload_volumes(device,host.media,host.volumes);
+    auto shifted=std::make_shared<DensityGrid>(*constant_grid());
+    shifted->index_to_object(0,3)=20; shifted->object_to_index=inverse_affine(shifted->index_to_object);
+    host.media[0].emission_grid=shifted;
+    host.media[0].density_scale=0;
+    const auto independent=upload_volumes(device,host.media,host.volumes);
+    check(independent.regions.size()==1 && independent.emissive,"independent emission support was culled with density");
+    const auto light_bounds=make_light_set(host,{});
+    check(light_bounds.scene_lower.x>18.f && light_bounds.scene_upper.x>=28.f,"emission support missing from scene light bounds");
+    host.media[0].emission_grid.reset(); host.media[0].density_scale=1.f; host.media[0].emission={};
+    host.media[0].sigma_a={.2f,.2f,.2f}; host.media[0].temperature_grid=constant_grid();
+    host.media[0].temperature_scale=3000; host.media[0].emission_scale=2;
+    const auto thermal=upload_volumes(device,host.media,host.volumes);
+    auto output=device.create_buffer<float3>(count*4);
+    auto status=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x; UInt invalid=0u;
+        const Float3 direction=float3{0,0,1};
+        auto integrate=[&](const GpuVolumes &volumes,V3 origin,F distance) {
+            Float3 beta=float3{1,1,1}, emitted=float3{};
+            (void)volume::sample(volumes,origin,direction,distance,beta,sampling::pcg_hash(id),invalid,UInt{0u},&emitted);
+            return emitted;
+        };
+        out.write(id*4u,integrate(scattering,Float3{float3{0,0,-1}},Float{4.f}));
+        out.write(id*4u+1u,integrate(grid,Float3{float3{3,3,-2}},Float{12.f}));
+        out.write(id*4u+2u,integrate(independent,Float3{float3{23,3,-2}},Float{12.f}));
+        out.write(id*4u+3u,integrate(thermal,Float3{float3{3,3,1}},Float{5.f}));
+        errors.write(id,invalid);
+    };
+    auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),count)); require(require(device.submit(std::move(commands))).wait());
+    std::array<Vec3,4> sums{};
+    const auto pixels=require(output.download());
+    for (unsigned i=0;i<count;++i) for (unsigned j=0;j<4;++j) {
+        const auto p=pixels[i*4+j]; sums[j]=sums[j]+Vec3{p[0],p[1],p[2]}/float(count);
+    }
+    for (auto error:require(status.download())) check(error==0,"emission numerical failure");
+    near(sums[0].x,.4f*(1-std::exp(-1.2f))/.6f,.015f,"source before first scattering");
+    near(sums[1].x,3.2f,.10f,"pure-emission grid integral includes interpolation halo");
+    near(sums[2].x,3.2f,.10f,"emission outside density support");
+    const auto reference=blackbody_rgb(3000)*float(2*(1-std::exp(-1.)));
+    near(sums[3].x,reference.x,.025f*reference.x,"temperature field emission/red");
+    near(sums[3].y,reference.y,.025f*reference.y,"temperature field emission/green");
+    near(sums[3].z,reference.z,.025f*reference.z,"temperature field emission/blue");
+}
 }
 int main(int argc,char **argv) {
     try {
@@ -419,6 +632,8 @@ int main(int argc,char **argv) {
         upload_contract(device);
         traversal_intervals(device);
         density_queries(device);
+        if (native) mesh_boundaries(device);
+        volume_emission(device,native?32768:4096);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

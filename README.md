@@ -13,8 +13,11 @@ and rotated latitude-longitude or equal-area HDR environments. Scene Film contro
 preserve ISO, per-sample XYZ clamping and daylight white balance.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
 Both backends also support headless rendering.
-Bounded homogeneous media and OpenVDB smoke support RGB absorption, multiple
-scattering, volume shadows and additive overlap; see [volume rendering](docs/volumes.md).
+Homogeneous media and OpenVDB/NanoVDB grids support RGB absorption, multiple
+scattering, volume shadows and additive regions. Mesh interior/exterior media,
+relative dielectric IORs, null boundaries and camera media support nested
+liquids and glass. Volume sources support constant emission, independent
+emission fields and temperature-driven fire; see [volume rendering](docs/volumes.md).
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).

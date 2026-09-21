@@ -1,5 +1,6 @@
 #include "volume/gpu_volumes.hpp"
 #include "volume/region.hpp"
+#include "volume/blackbody.hpp"
 #include "core/runes.hpp"
 #include "core/startup_metrics.hpp"
 #include <bit>
@@ -10,9 +11,17 @@ namespace sowilo {
 namespace {
 void validate_medium(const Medium &medium) {
     auto nonnegative = [](Vec3 v) { return finite(v) && v.x >= 0 && v.y >= 0 && v.z >= 0; };
-    if (!nonnegative(medium.sigma_a) || !nonnegative(medium.sigma_s) || !finite(medium.sigma_a + medium.sigma_s) ||
+    if (!nonnegative(medium.sigma_a) || !nonnegative(medium.sigma_s) || !nonnegative(medium.emission) || !finite(medium.sigma_a + medium.sigma_s) ||
         !std::isfinite(medium.g) || std::abs(medium.g) >= 1.f || !std::isfinite(medium.density_scale) || medium.density_scale < 0.f)
         throw std::invalid_argument("volume requires finite nonnegative coefficients and -1 < g < 1");
+    if (!std::isfinite(medium.temperature_scale) || medium.temperature_scale < 0.f ||
+        !std::isfinite(medium.temperature_offset) || !std::isfinite(medium.emission_scale) || medium.emission_scale < 0.f)
+        throw std::invalid_argument("temperature and emission scales must be finite and nonnegative");
+    if (medium.temperature_grid) {
+        const double field_maximum = medium.temperature_grid->empty() ? 0. : medium.temperature_grid->majorants.front().maximum;
+        const double maximum = (field_maximum-medium.temperature_offset)*medium.temperature_scale;
+        if (maximum > 50000.) throw std::invalid_argument("temperature exceeds supported 50000 kelvin");
+    }
 }
 
 struct GridBuffers {
@@ -36,46 +45,100 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
     StartupTimer timer{metrics, "volume_upload"};
     GpuVolumes result;
     std::map<const DensityGrid *, GridBuffers> shared;
+    runes::Buffer<runes::float3> blackbody;
+    bool blackbody_uploaded = false;
+    auto buffers = [&](const DensityGrid &grid) -> const GridBuffers & {
+        auto [it, inserted] = shared.try_emplace(&grid);
+        if (inserted) {
+            it->second = upload_density(device,grid);
+            result.density_bytes += grid.words.size()*4;
+            result.majorant_bytes += grid.majorants.size()*sizeof(runes::uint2);
+        }
+        return it->second;
+    };
     double total_bound = 0.;
-    for (const auto &region : regions) {
-        if (region.medium_index >= media.size()) throw std::invalid_argument("volume medium index out of range");
-        const auto &medium = media[region.medium_index];
-        if (medium.kind == MediumKind::Vacuum) continue;
+    auto upload_region = [&](const Volume &region,const Medium &medium) {
+        if (medium.kind == MediumKind::Vacuum) return;
         validate_medium(medium);
         const auto extinction = maximum_extinction(medium);
-        if (extinction == 0.f) continue;
+        const bool thermal = medium.temperature_grid && medium.emission_scale > 0.f &&
+            std::max({medium.sigma_a.x,medium.sigma_a.y,medium.sigma_a.z}) > 0.f;
+        const bool emissive = std::max({medium.emission.x,medium.emission.y,medium.emission.z}) > 0.f || thermal;
+        if (extinction == 0.f && !emissive) return;
         GpuVolume v;
         v.world_to_local = inverse_affine(region.object_to_world);
         v.bounds = region.bounds; v.sigma_a = medium.sigma_a; v.sigma_s = medium.sigma_s; v.g = medium.g;
         v.grid = medium.kind == MediumKind::Grid;
+        v.medium_id = region.boundary_medium ? region.medium_index + 1u : 0u;
+        v.unbounded = region.boundary_medium && !v.grid;
+        v.emission = medium.emission;
         double bound = extinction;
         if (v.grid) {
             if (!medium.grid) throw std::invalid_argument("grid medium has no density asset");
             const auto &grid = *medium.grid;
-            if (!has_volume_density(medium)) continue;
+            if (!has_volume_density(medium)) return;
             v.world_to_local = grid.object_to_index * v.world_to_local;
             (void)inverse_affine(v.world_to_local);
             v.bounds = volume_local_bounds(region,medium); v.root_byte = grid.root_byte; v.density_scale = medium.density_scale;
             bound *= double(grid.majorants.front().maximum) * medium.density_scale;
-            auto [it, inserted] = shared.try_emplace(&grid);
-            if (inserted) {
-                it->second = upload_density(device,grid);
-                result.density_bytes += grid.words.size() * 4;
-                result.majorant_bytes += grid.majorants.size() * sizeof(runes::uint2);
+            const auto &data = buffers(grid);
+            v.density = data.density; v.majorants = data.majorants;
+            if (thermal) {
+                const auto &temperature = *medium.temperature_grid;
+                v.temperature_varying = !temperature.empty();
+                if (v.temperature_varying) v.temperature = buffers(temperature).density;
+                v.temperature_root = temperature.root_byte;
+                v.temperature_bounds = temperature.bounds;
+                v.local_to_temperature = temperature.object_to_index*grid.index_to_object;
+                (void)inverse_affine(v.local_to_temperature);
+                v.temperature_scale = medium.temperature_scale; v.temperature_offset = medium.temperature_offset;
+                v.emission_scale = medium.emission_scale; v.thermal = true;
+                if (!blackbody_uploaded) {
+                    std::vector<runes::float3> samples; samples.reserve(8193);
+                    for (unsigned i=0;i<=8192;++i) samples.push_back(to_runes(blackbody_rgb(50000.*i/8192.)));
+                    blackbody = check_gpu(device.create_buffer<runes::float3>(samples));
+                    blackbody_uploaded = true;
+                }
+                v.blackbody = blackbody;
             }
-            v.density = it->second.density; v.majorants = it->second.majorants;
         }
-        if (!finite(v.bounds.min) || !finite(v.bounds.max) || !(v.bounds.max.x > v.bounds.min.x &&
-            v.bounds.max.y > v.bounds.min.y && v.bounds.max.z > v.bounds.min.z))
+        if (!v.unbounded && (!finite(v.bounds.min) || !finite(v.bounds.max) || !(v.bounds.max.x > v.bounds.min.x &&
+            v.bounds.max.y > v.bounds.min.y && v.bounds.max.z > v.bounds.min.z)))
             throw std::invalid_argument("volume bounds must be finite and have positive extent");
         const auto local_to_world = inverse_affine(v.world_to_local);
         for (unsigned c = 0; c < 8; ++c)
             if (!finite(transform_point(local_to_world,volume_corner(v.bounds,c))))
                 throw std::invalid_argument("volume transform exceeds finite world coordinates");
+        if (v.grid && extinction == 0.f && emissive) {
+            // Emission can have support where extinction is zero. A positive
+            // Poisson proposal there estimates the source without inventing absorption.
+            const auto extent = v.bounds.max-v.bounds.min;
+            const double diameter = double(length(transform_vector(local_to_world,{extent.x,0,0})))+
+                length(transform_vector(local_to_world,{0,extent.y,0}))+length(transform_vector(local_to_world,{0,0,extent.z}));
+            v.emission_sampling_rate = float(4./diameter);
+            if (!(v.emission_sampling_rate > 0.f) || !std::isfinite(v.emission_sampling_rate))
+                throw std::invalid_argument("emission sampling rate exceeds FP32 range");
+            bound = v.emission_sampling_rate;
+        }
         total_bound += bound;
         if (!(total_bound < double(std::numeric_limits<float>::max()) / 4.))
             throw std::invalid_argument("overlapping extinction majorants exceed FP32 capacity");
+        result.emissive |= emissive;
         result.regions.push_back(std::move(v));
+    };
+    for (const auto &region : regions) {
+        if (region.medium_index >= media.size()) throw std::invalid_argument("volume medium index out of range");
+        const auto &medium = media[region.medium_index];
+        Medium transport = medium;
+        if (medium.emission_grid) transport.emission = {};
+        upload_region(region,transport);
+        if (medium.emission_grid) {
+            Medium source = medium;
+            source.kind = MediumKind::Grid;
+            source.grid = medium.emission_grid; source.sigma_a = {}; source.sigma_s = {};
+            source.density_scale = 1.f; source.temperature_grid.reset(); source.emission_grid.reset();
+            upload_region(region,source);
+        }
     }
     if (metrics) {
         metrics->count("volume_regions", result.regions.size());

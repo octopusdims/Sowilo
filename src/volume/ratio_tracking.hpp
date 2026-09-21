@@ -3,8 +3,9 @@
 #include "volume/traversal.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, UInt &invalid) {
-    Walker walker(volumes,origin,direction,limit);
+inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, UInt &invalid,
+                           UInt medium = UInt{0u}) {
+    Walker walker(volumes,origin,direction,limit,medium);
     Float3 tr = runes::float3{1,1,1};
     UInt state = seed; Float t = 0.f;
     while_([&] { return (t < limit) & (invalid == 0u) & (maximum_component(tr) > 0.f); }, [&] {

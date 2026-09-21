@@ -22,6 +22,9 @@ struct GpuScene {
     runes::Buffer<runes::float4> transforms, inverses;
     runes::Buffer<runes::float3> traversal_error;
     runes::Buffer<std::uint32_t> instance_offsets, instance_materials, instance_flags;
+    // Interior/exterior IDs (host index + 1; zero vacuum), eta bits, flags.
+    runes::Buffer<runes::uint4> instance_media;
+    bool has_medium_interfaces{};
     std::uint32_t triangle_count{};
     double upload_build_ms{}; // Preparation, transfers and synchronous native builds.
     double as_build_ms{}; // CPU time inside the synchronous BLAS/TLAS factories.

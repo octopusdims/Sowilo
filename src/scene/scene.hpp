@@ -33,6 +33,7 @@ struct Instance {
     std::optional<FloatTextureRef> alpha_texture;
     bool source_orientation{};
     bool reverse_orientation{};
+    std::optional<MediumInterface> medium_interface;
 };
 struct HostScene {
     std::filesystem::path source_path;

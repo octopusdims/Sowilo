@@ -3,6 +3,8 @@
 #include "texture/image_loader.hpp"
 #include "texture/ranges.hpp"
 #include "volume/vdb_loader.hpp"
+#include "volume/nvdb_loader.hpp"
+#include "volume/density_grid.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -219,7 +221,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
     const auto &camera = required(document, "camera", root);
     const auto camera_where = root + "/camera";
-    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance"}, camera_where);
+    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium"}, camera_where);
     const auto camera_type = word(camera, "type", camera_where);
     if (camera_type != "pinhole" && camera_type != "perspective") fail(camera_where, "only perspective camera is supported");
     scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
@@ -263,31 +265,67 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         const auto where = root + "/media";
         Medium value; value.name = word(medium, "id", where);
         const auto type = word(medium, "type", where);
-        if (type == "vacuum") fields(medium, {"id", "type"}, where);
+        if (type == "vacuum") fields(medium, {"id", "type", "ior"}, where);
         else {
             if (type != "homogeneous" && type != "grid") fail(where, "medium type must be vacuum, homogeneous or grid");
-            if (type == "homogeneous") fields(medium, {"id", "type", "sigma_a", "sigma_s", "g"}, where);
-            else fields(medium, {"id", "type", "sigma_a", "sigma_s", "g", "filename", "grid", "density_scale"}, where);
+            if (type == "homogeneous") fields(medium, {"id", "type", "sigma_a", "sigma_s", "g", "ior", "emission"}, where);
+            else fields(medium, {"id", "type", "sigma_a", "sigma_s", "g", "ior", "filename", "grid", "density_scale",
+                "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "emission", "emission_grid",
+                "temperature_grid", "temperature_scale", "temperature_offset", "emission_scale"}, where);
             value.kind = type == "grid" ? MediumKind::Grid : MediumKind::Homogeneous;
             value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
             value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
+            if (medium.contains("emission")) value.emission = color(medium.at("emission"),where+"/emission",false);
             if (!finite(value.sigma_a + value.sigma_s)) fail(where, "extinction exceeds FP32 range");
             value.g = scalar(medium, "g", 0.f, where);
             if (std::abs(value.g) >= 1.f) fail(where + "/g", "must be strictly between -1 and 1");
             if (type == "grid") {
                 const auto path = asset_path(source, required(medium, "filename", where), where + "/filename");
-                if (path.extension() != ".vdb") fail(where, "grid input must be a .vdb file");
+                const bool nano = path.extension() == ".nvdb";
+                if (!nano && path.extension() != ".vdb") fail(where, "grid input must be a .vdb or .nvdb file");
                 const auto name = medium.contains("grid") ? word(medium, "grid", where) : "density";
                 value.density_scale = scalar(medium, "density_scale", 1.f, where);
                 if (value.density_scale < 0.f) fail(where, "density_scale must be nonnegative");
-                auto &cached = density_grids[{path, name}];
-                try { if (!cached) cached = load_vdb_density(path, name); }
-                catch (const std::exception &e) { fail(where, e.what()); }
-                value.grid = cached;
+                auto load_field = [&](const std::string &field) {
+                    auto &cached = density_grids[{path,field}];
+                    try { if (!cached) cached = nano ? load_nvdb_density(path,field) : load_vdb_density(path,field); }
+                    catch (const std::exception &e) { fail(where,e.what()); }
+                    return cached;
+                };
+                value.grid = load_field(name);
+                if (medium.contains("emission_grid")) {
+                    if (!medium.contains("emission")) fail(where,"emission_grid requires an emission coefficient");
+                    value.emission_grid = load_field(word(medium,"emission_grid",where));
+                }
+                if (medium.contains("temperature_grid")) {
+                    value.temperature_grid = load_field(word(medium,"temperature_grid",where));
+                    value.temperature_scale = scalar(medium,"temperature_scale",1.f,where);
+                    value.temperature_offset = scalar(medium,"temperature_offset",0.f,where);
+                    value.emission_scale = scalar(medium,"emission_scale",1.f,where);
+                    if (value.temperature_scale < 0.f || value.emission_scale < 0.f)
+                        fail(where,"temperature and emission scales must be nonnegative");
+                    const double field_maximum = value.temperature_grid->empty() ? 0. : value.temperature_grid->majorants.front().maximum;
+                    if ((field_maximum-value.temperature_offset)*value.temperature_scale > 50000.)
+                        fail(where,"temperature exceeds supported 50000 kelvin");
+                } else if (medium.contains("temperature_scale") || medium.contains("temperature_offset") || medium.contains("emission_scale"))
+                    fail(where,"temperature controls require temperature_grid");
+                const float unit = scene.source_meters_per_unit;
+                value.object_to_world = scale_matrix({unit,unit,unit}) * transform(medium,where);
+                try { (void)inverse_affine(value.object_to_world); }
+                catch (const std::exception &e) { fail(where,e.what()); }
             }
         }
+        value.ior = scalar(medium,"ior",1.f,where);
+        if (value.ior <= 0.f) fail(where,"medium IOR must be positive");
         insert(medium_names, value.name, scene.media.size(), where);
         scene.media.push_back(std::move(value));
+    }
+    auto medium_reference = [&](const Json &value, const std::string &where) {
+        return value.is_null() ? ~0u : reference(medium_names,text(value,where),where);
+    };
+    if (camera.contains("medium")) {
+        const auto id = medium_reference(camera.at("medium"),camera_where+"/medium");
+        if (id != ~0u) scene.camera.medium_index = id;
     }
     if (document.contains("environment_medium")) {
         const auto index = reference(medium_names, word(document, "environment_medium", root), root + "/environment_medium");
@@ -447,6 +485,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         else if (type == "plastic") fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness", "absorption", "thickness", "alpha_texture", "normal_texture", "bump_texture"}, where);
         else if (type == "conductor") fields(surface, {"id", "type", "eta", "k", "roughness", "roughness_texture", "remap_roughness", "alpha_texture", "normal_texture", "bump_texture"}, where);
         else if (type == "dielectric") fields(surface, {"id", "type", "ior", "roughness", "roughness_texture", "remap_roughness", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        else if (type == "interface") fields(surface, {"id", "type"}, where);
         else fail(where, "unsupported surface type '" + type + "'");
         Material material; material.name = word(surface, "id", where);
         if (type == "matte") material.kind = MaterialKind::Matte;
@@ -455,6 +494,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         else if (type == "coateddiffuse") material.kind = MaterialKind::CoatedDiffuse;
         else if (type == "coatedconductor") material.kind = MaterialKind::CoatedConductor;
         else if (type == "conductor") material.kind = MaterialKind::Conductor;
+        else if (type == "interface") material.kind = MaterialKind::Interface;
         else material.kind = MaterialKind::Dielectric;
         if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
         if (type == "diffusetransmission") {
@@ -591,7 +631,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     scene.instances.reserve(instance_records.size());
     instance_names.reserve(instance_records.size());
     for (const auto &instance : instance_records) {
-        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation"}, where);
+        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation", "interior", "exterior"}, where);
         Instance value; value.name = word(instance, "id", where);
         const auto orientation = instance.contains("orientation") ? word(instance,"orientation",where) : "winding";
         if (orientation != "winding" && orientation != "source") fail(where,"orientation must be winding or source");
@@ -601,6 +641,21 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
         if (instance.contains("area_emitter")) value.emitter_index = reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");
         if (instance.contains("alpha_texture")) value.alpha_texture = float_texture(instance, "alpha_texture", where);
+        const auto &material = scene.materials[value.material_index];
+        if (instance.contains("interior") || instance.contains("exterior")) {
+            MediumInterface boundary{
+                medium_reference(required(instance,"interior",where),where+"/interior"),
+                medium_reference(required(instance,"exterior",where),where+"/exterior")};
+            if (value.alpha_texture || material.alpha_texture) fail(where,"medium boundary cannot have cutout coverage");
+            auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
+            if (material.kind == MaterialKind::Interface && ior(boundary.interior) != ior(boundary.exterior))
+                fail(where,"interface surface requires matching medium IORs");
+            value.medium_interface = boundary;
+        }
+        if (material.kind == MaterialKind::Interface) {
+            if (!value.medium_interface) fail(where,"interface surface requires interior/exterior media");
+            if (value.emitter_index) fail(where,"interface surface cannot be an area emitter");
+        }
         const float unit = scene.source_meters_per_unit;
         value.object_to_world = scale_matrix({unit, unit, unit}) * transform(instance, where);
         try { value.world_to_object = inverse_affine(value.object_to_world); }

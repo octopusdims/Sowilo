@@ -31,10 +31,11 @@ class PhaseMixture {
     Float3 total = runes::float3{};
     Float proposal_total = 0.f;
 public:
-    PhaseMixture(const GpuVolumes &volumes, V3 position) {
+    PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
             const auto p = transformed(v.world_to_local,position,true);
-            const auto inside = contains(v.bounds,p);
+            Bool inside = v.unbounded ? Bool{true} : contains(v.bounds,p);
+            if (v.medium_id) inside = inside & (medium == v.medium_id);
             Float density = 0.f;
             if_(inside, [&] {
                 density = density_at(v,p);

@@ -2,6 +2,7 @@
 #include "geometry/bounds.hpp"
 
 #include <chrono>
+#include <bit>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -118,10 +119,35 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     std::vector<std::uint32_t> offsets, materials, flags;
     std::vector<runes::float4> transforms, inverses;
     std::vector<runes::float3> traversal;
+    std::vector<runes::uint4> media;
+    bool has_medium_interfaces = false;
     for (const auto &instance : scene.instances) {
         valid(instance.mesh_index < scene.meshes.size(), "instance mesh index is out of range");
         valid(instance.material_index < scene.materials.size(), "instance material index is out of range");
         valid(!instance.emitter_index || *instance.emitter_index < scene.emitters.size(), "instance emitter index is out of range");
+        const auto &material = scene.materials[instance.material_index];
+        const bool invisible = material.kind == MaterialKind::Interface;
+        auto medium_ior = [&](std::uint32_t id) {
+            if (id == ~0u) return 1.f;
+            valid(id < scene.media.size(), "boundary medium index is out of range");
+            const auto ior = scene.media[id].ior;
+            valid(std::isfinite(ior) && ior > 0.f, "medium IOR must be finite and positive");
+            return ior;
+        };
+        runes::uint4 boundary{};
+        if (instance.medium_interface) {
+            const auto &b = *instance.medium_interface;
+            const auto eta = medium_ior(b.interior) / medium_ior(b.exterior);
+            valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f/eta), "medium IOR ratio exceeds FP32 range");
+            valid(!invisible || eta == 1.f, "interface surface requires matching medium IORs");
+            valid(!instance.alpha_texture && !material.alpha_texture, "medium boundary cannot have cutout coverage");
+            boundary = {b.interior + 1u, b.exterior + 1u, std::bit_cast<std::uint32_t>(eta), 1u};
+        }
+        valid(!invisible || instance.medium_interface.has_value(), "interface surface requires interior/exterior media");
+        valid(!invisible || !instance.emitter_index, "interface surface cannot be an area emitter");
+        if (invisible) boundary[3] |= 2u;
+        has_medium_interfaces |= instance.medium_interface.has_value();
+        media.push_back(boundary);
         const auto &m = instance.object_to_world;
         const auto inverse = inverse_affine(m);
         const auto &range = ranges[instance.mesh_index];
@@ -152,6 +178,8 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     }
     instance_prepare.finish();
     GpuScene result;
+    result.has_medium_interfaces = has_medium_interfaces;
+    if (has_medium_interfaces) result.instance_media = upload(device, media, "instance medium interfaces",metrics);
     result.triangle_count = static_cast<std::uint32_t>(triangle_count);
     result.instance_offsets = upload(device, offsets, "instance triangle offsets",metrics);
     result.instance_materials = upload(device, materials, "instance materials",metrics);

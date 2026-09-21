@@ -1,14 +1,20 @@
 #include "volume/density_grid.hpp"
 #include "volume/vdb_loader.hpp"
+#include "volume/nvdb_loader.hpp"
 #include "volume/nano_reader.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
+#include <nanovdb/io/IO.h>
 #include <nanovdb/math/SampleFromVoxels.h>
 #include <chrono>
 #include <cstring>
 #include <iostream>
 #include <random>
 #include <span>
+#if defined(_WIN32)
+#include <cstdlib>
+#include <crtdbg.h>
+#endif
 #if SOWILO_HAS_OPENVDB
 #include <openvdb/io/File.h>
 #endif
@@ -76,6 +82,111 @@ void density_contract() {
         catch (const std::runtime_error &) { rejected = true; }
         check(rejected, "inactive tile violates the density/majorant contract");
     }
+}
+void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGrid &b) {
+    check(a.index_to_object.values == b.index_to_object.values &&
+          a.object_to_index.values == b.object_to_index.values, "density affine maps differ");
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto p = sowilo::volume_corner(a.bounds, i), q = sowilo::volume_corner(b.bounds, i);
+        check(p.x == q.x && p.y == q.y && p.z == q.z, "density interpolation bounds differ");
+    }
+    check(a.majorants.size() == b.majorants.size(), "density majorant topology differs");
+    for (std::size_t i = 0; i < a.majorants.size(); ++i)
+        check(a.majorants[i].maximum == b.majorants[i].maximum &&
+              a.majorants[i].children == b.majorants[i].children, "density majorants differ");
+}
+void nano_file_roundtrip(Device &device) {
+    const auto path = std::filesystem::temp_directory_path() / ("sowilo-nano-volume-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nvdb");
+    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code e; std::filesystem::remove(path, e); } } cleanup{path};
+    nanovdb::tools::build::FloatGrid source(0.f, "density");
+    source.getAccessor().setValue({-1,2,3}, .7f);
+    source.tree().root().addTile<2>({256,0,0}, .2f, false);
+    source.setTransform(.1, nanovdb::Vec3d(1e12, -2., 3.));
+    auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable, nanovdb::CheckMode::Full);
+    sowilo::Mat4 map;
+    for (unsigned i = 0; i < 3; ++i) {
+        map(i,i) = .1f;
+        map(i,3) = float(source.map().mVecD[i]);
+    }
+    const auto expected = sowilo::prepare_density_grid(handle, map);
+    for (const auto codec : {nanovdb::io::Codec::NONE, nanovdb::io::Codec::ZIP}) {
+        nanovdb::io::writeGrid(path.string(), handle, codec);
+        const auto loaded = sowilo::load_nvdb_density(path);
+        check(loaded->words == expected.words && loaded->root_byte == expected.root_byte,
+              "NanoVDB file roundtrip changed density serialization");
+        same_density_geometry(*loaded, expected);
+        check(loaded->bounds.max.x > 256.f, "NanoVDB inactive nonzero tile lost");
+        for (const auto c : std::array<int3,3>{{{-1,2,3},{256,0,0},{1000,1000,1000}}})
+            check(probe(device, *loaded, c) == source.tree().getValue({c[0],c[1],c[2]}),
+                  "imported device value differs from NanoVDB source");
+    }
+    auto rejects_file = [&] (const char *message, const std::string &name = "density") {
+        bool rejected = false;
+        try { (void)sowilo::load_nvdb_density(path, name); }
+        catch (const std::exception &) { rejected = true; }
+        check(rejected, message);
+    };
+    nanovdb::tools::build::FloatGrid auxiliary(0.f, "auxiliary");
+    auxiliary.getAccessor().setValue({-1,2,3}, .4f);
+    std::vector<nanovdb::GridHandle<>> handles;
+    handles.push_back(nanovdb::tools::createNanoGrid(auxiliary));
+    // Default statistics give the inactive-only upper node an empty active bbox.
+    // Its nonzero density still contributes at the location stored in the root tile.
+    handles.push_back(nanovdb::tools::createNanoGrid(source));
+    nanovdb::io::writeGrids(path.string(), handles, nanovdb::io::Codec::ZIP);
+    const auto named = sowilo::load_nvdb_density(path);
+    same_density_geometry(*named, expected);
+    check(probe(device, *named, {-1,2,3}) == .7f,
+          "default NanoVDB grid name selected the first grid instead of density");
+    check(probe(device, *sowilo::load_nvdb_density(path, "auxiliary"), {-1,2,3}) == .4f,
+          "explicit NanoVDB grid name was ignored");
+    rejects_file("unknown NanoVDB grid accepted", "missing");
+
+    // Valid empty and constant-tile-only files have no leaf nodes.
+    for (bool tiled : {false, true}) {
+        nanovdb::tools::build::FloatGrid sparse(0.f, "density");
+        if (tiled) sparse.tree().root().addTile<1>({256,0,0}, .2f, false);
+        const auto native = nanovdb::tools::createNanoGrid(sparse,
+            nanovdb::tools::StatsMode::All, nanovdb::CheckMode::Full);
+        nanovdb::io::writeGrid(path.string(), native, nanovdb::io::Codec::ZIP);
+        const auto loaded = sowilo::load_nvdb_density(path);
+        const auto no_stats = nanovdb::tools::createNanoGrid(sparse, nanovdb::tools::StatsMode::Disable);
+        same_density_geometry(*loaded, sowilo::prepare_density_grid(no_stats, {}));
+        check(loaded->empty() == !tiled, "empty or tile-only NanoVDB support changed");
+        for (const auto c : std::array<int3,3>{{{256,0,0},{263,7,7},{264,0,0}}})
+            check(probe(device, *loaded, c) == sparse.tree().getValue({c[0],c[1],c[2]}),
+                  "empty or tile-only NanoVDB device density changed");
+    }
+
+    nanovdb::tools::build::Int32Grid integers(0, "density");
+    nanovdb::io::writeGrid(path.string(), nanovdb::tools::createNanoGrid(integers));
+    rejects_file("non-FP32 NanoVDB density accepted");
+    nanovdb::tools::build::FloatGrid background(1.f, "density");
+    nanovdb::io::writeGrid(path.string(), nanovdb::tools::createNanoGrid(background));
+    rejects_file("nonzero NanoVDB background accepted");
+    for (float value : {-1.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        nanovdb::tools::build::FloatGrid invalid(0.f, "density");
+        invalid.tree().root().addTile<1>({0,0,0}, value, false);
+        invalid.getAccessor().setValue({0,16,0}, .25f);
+        nanovdb::io::writeGrid(path.string(), nanovdb::tools::createNanoGrid(invalid,
+            nanovdb::tools::StatsMode::Disable, nanovdb::CheckMode::Full));
+        rejects_file("invalid inactive NanoVDB density accepted from file");
+    }
+    nanovdb::io::writeGrid(path.string(), handle);
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) / 2);
+    rejects_file("truncated NanoVDB container accepted");
+    // Keep a structurally valid tree, but alter a voxel without updating its full checksum.
+    handle.grid<float>()->tree().getFirstLeaf()->setValueOnly(nanovdb::Coord(-1,2,3), .9f);
+    nanovdb::io::writeGrid(path.string(), handle);
+    rejects_file("NanoVDB checksum corruption accepted");
+    // A missing checksum must not let a bad child offset reach the tree validator.
+    handle.grid<float>()->data()->mChecksum.disable();
+    auto *tile = handle.grid<float>()->tree().root().data()->tile(0);
+    check(tile->isChild(), "NanoVDB corruption fixture has no child");
+    tile->child = std::int64_t(handle.bufferSize());
+    nanovdb::io::writeGrid(path.string(), handle);
+    rejects_file("out-of-buffer NanoVDB child accepted without a checksum");
 }
 void reader(Device &device) {
     nanovdb::tools::build::FloatGrid source(0.f, "density");
@@ -170,6 +281,20 @@ void file_roundtrip(Device &device) {
     const auto translated = sowilo::load_vdb_density(path);
     check(translated->index_to_object(0,0) == .1f &&
           translated->index_to_object(0,3) == float(1e12), "affine coefficient extraction lost voxel scale");
+    source->transform().preScale(openvdb::Vec3d(.5, 2., 3.));
+    source->transform().postRotate(.37, openvdb::math::Z_AXIS);
+    openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
+    const auto affine_vdb = sowilo::load_vdb_density(path);
+    const auto nano_path = std::filesystem::path(path).replace_extension(".nvdb");
+    Cleanup nano_cleanup{nano_path};
+    const auto nano = nanovdb::tools::createNanoGrid<openvdb::FloatGrid, float>(*source,
+        nanovdb::tools::StatsMode::Disable, nanovdb::CheckMode::Full);
+    nanovdb::io::writeGrid(nano_path.string(), nano, nanovdb::io::Codec::ZIP);
+    const auto affine_nano = sowilo::load_nvdb_density(nano_path);
+    same_density_geometry(*affine_vdb, *affine_nano);
+    for (const auto c : std::array<int3,3>{{{-1,2,3},{256,0,0},{1000,1000,1000}}})
+        check(probe(device, *affine_vdb, c) == probe(device, *affine_nano, c),
+              "VDB and NanoVDB file imports disagree on device density");
     bool rejected = false;
     try { (void)sowilo::load_vdb_density(path, "missing"); } catch (const std::exception &) { rejected = true; }
     check(rejected, "unknown VDB grid accepted");
@@ -192,11 +317,21 @@ void file_roundtrip(Device &device) {
 #endif
 }
 int main(int argc, char **argv) {
+#if defined(_WIN32)
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#if defined(_DEBUG)
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+#endif
+#endif
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         reader(device);
         addressing_and_tiles(device);
         density_contract();
+        nano_file_roundtrip(device);
 #if SOWILO_HAS_OPENVDB
         file_roundtrip(device);
 #endif

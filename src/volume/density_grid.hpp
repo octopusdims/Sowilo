@@ -23,7 +23,7 @@ struct DensityGrid {
     bool empty() const { return majorants.empty() || majorants.front().maximum == 0.f; }
 };
 
-// Accepts an official in-process FP32 conversion, not external serialized bytes.
+// Accepts an official FP32 conversion or a grid validated by the file importer.
 // Checks density semantics and builds conservative trilinear majorants.
 DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle,
                                  const Mat4 &index_to_object);

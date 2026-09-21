@@ -9,6 +9,7 @@
 #include "integrator/path_samples.hpp"
 #include "integrator/ray_cone.hpp"
 #include "integrator/visibility.hpp"
+#include "integrator/medium_boundary.hpp"
 #include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
 #include "surface/mapping.hpp"
@@ -27,12 +28,6 @@ using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 constexpr float ray_max = 0x1.fffffep127f;
 
-Float shadow_distance(const Ray &ray, F length) {
-    Float result = ray_max;
-    if_(ray.t_max < ray_max, [&] { result = minimum(ray.t_max * length,ray_max); });
-    return result;
-}
-
 Float scattering_broadening(std::uint32_t features, const BsdfParameters &material) {
     Float result = 1.f;
     if (has_feature(features,SceneFeature::Plastic)) if_(material.kind == 1u,[&] { result = 2.f*sqrt(material.alpha); });
@@ -43,7 +38,7 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
     V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
     F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug,
-    const GpuVolumes &volumes, UInt volume_seed) {
+    const GpuVolumes &volumes, UInt volume_seed, UInt medium) {
     const auto valid = finite3(shadow.origin) & finite3(shadow.direction) &
                        (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
@@ -52,16 +47,12 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
         });
         if_(has_measure(light_pdf, PdfMeasure::SolidAngle) &
             (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
-            const auto blocked = !unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed);
-            if_(!blocked, [&] {
+            const auto tr = connection_transmittance(scene,materials,volumes,shadow,cone_width,cone_spread,
+                cutout_seed,volume_seed,medium,invalid);
+            if_(maximum_component(tr) > 0.f, [&] {
                 const auto weight = power_heuristic(light_pdf, bsdf.pdf);
                 const auto cosine = absolute(dot3(surface.ns, wi));
-                Float3 connection = throughput;
-                if (!volumes.regions.empty()) {
-                    const auto length = sqrt(dot3(shadow.direction,shadow.direction));
-                    connection = connection * volume::transmittance(volumes,shadow.origin,
-                        scale(shadow.direction,1.f/length),shadow_distance(shadow,length),volume_seed,invalid);
-                }
+                Float3 connection = throughput * tr;
                 const auto contribution = scale(connection * bsdf.f * emitted,
                                                  cosine * weight / light_pdf.value);
                 radiance = radiance + contribution;
@@ -112,6 +103,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     const auto response = resources.film;
     const auto materials = resources.materials;
     const auto volumes = resources.volumes;
+    const auto camera_medium = resources.camera_medium;
     const auto lights = resources.lights;
     const auto light_sampler = resources.light_sampler;
     const auto prepared_sampler = resources.sampler;
@@ -128,7 +120,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, thin_lens, response, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
+    Kernel2D kernel = [scene, camera, camera_medium, thin_lens, response, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
                        aovs = impl_->aovs, mask = settings.aovs,
                        invalid_pixels = impl_->invalid, boundaries](BufferReadWrite<runes::float3> sums,
                        Uniform<runes::uint2> batch) {
@@ -152,6 +144,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
             Float eta_scale = 1.f;
+            UInt medium = camera_medium;
             Float cone_width = 0.f, cone_spread = primary.cone_spread;
             Float3 previous_position = runes::float3{};
             Pdf previous_pdf = solid_angle_pdf(Float{0.f});
@@ -160,7 +153,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             debug.boundaries = boundaries;
             // max_depth counts real surface and volume scattering events. The additional terminal
             // ray still evaluates emission/environment, completing both MIS strategies.
-            for_(0u, max_depth + 1u, 1u, [&](UInt bounce) {
+            UInt bounce = 0u;
+            while_([&] { return bounce <= max_depth; }, [&] {
                 const auto random = path_sampling::sample_bounce(sampler,
                     has_feature(materials.features, SceneFeature::Cutouts));
                 const auto hit = trace_accepted(scene, materials, Ray{origin, direction, Float{0.f}, Float{ray_max}},
@@ -171,14 +165,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     volume_shadow_seed = sampler.next_raw();
                     Float distance = ray_max;
                     if_(hit.hit, [&] { distance = hit.t; });
-                    const auto collision = volume::sample(volumes,origin,direction,distance,throughput,volume_seed,invalid);
+                    const auto collision = volume::sample(volumes,origin,direction,distance,throughput,volume_seed,invalid,medium,&radiance);
                     if_((invalid != 0u) | (maximum_component(throughput) <= 0.f), [&] { break_(); });
                     if_(collision.scattered, [&] {
                         if_(bounce == max_depth, [&] { break_(); });
                         const auto position = origin + scale(direction,collision.distance);
                         cone_width += collision.distance * cone_spread;
                         cone_spread = minimum(cone_spread + 1.f,2.f);
-                        volume::PhaseMixture phase(volumes,position);
+                        volume::PhaseMixture phase(volumes,position,medium);
                         if (lights.count) {
                             const auto light = sample_volume_light(lights,light_sampler,scene,position,random.selection_raw,
                                 random[dimension(Dimension::light_index)],random[dimension(Dimension::light_u)],
@@ -190,10 +184,9 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                     const Ray connection{position,light.wi,Float{0.f},Float{ray_max}};
                                     emitted = scale(emitted,cutout_coverage(scene,materials,light.endpoint,cone_width,cone_spread,connection));
                                 });
-                                if_(unoccluded(scene,materials,light.shadow,cone_width,cone_spread,random.shadow_cutout_raw), [&] {
-                                    const auto length = sqrt(dot3(light.shadow.direction,light.shadow.direction));
-                                    const auto tr = volume::transmittance(volumes,light.shadow.origin,scale(light.shadow.direction,1.f/length),
-                                        shadow_distance(light.shadow,length),volume_shadow_seed,invalid);
+                                const auto tr = connection_transmittance(scene,materials,volumes,light.shadow,cone_width,cone_spread,
+                                    random.shadow_cutout_raw,volume_shadow_seed,medium,invalid);
+                                if_(maximum_component(tr) > 0.f, [&] {
                                     radiance = radiance + scale(throughput * evaluation.value * emitted * tr,
                                         power_heuristic(light.pdf,evaluation.pdf)/light.pdf.value);
                                 });
@@ -212,6 +205,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         });
                         previous_position = position; previous_pdf = evaluation.pdf;
                         origin = position; direction = wi;
+                        bounce += 1u;
                         continue_();
                     });
                 }
@@ -230,6 +224,18 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     cone_width = cone_width + hit.t * cone_spread;
                     auto surface = surface_interaction(scene, hit, -direction, cone_width,
                         has_feature(materials.features, SceneFeature::SurfaceMapping));
+                    if (scene.has_medium_interfaces) {
+                        const auto b = scene.instance_media->read(hit.instance_index);
+                        if_((extract<3>(b) & 1u) != 0u, [&] {
+                            surface.ng = boundary_normal(scene,hit);
+                            if_(dot3(surface.ns,surface.ng) < 0.f, [&] { surface.ns = -surface.ns; });
+                        });
+                        if_((extract<3>(b) & 2u) != 0u, [&] {
+                            medium = medium_on_side(scene,hit,surface.ng,direction,medium);
+                            origin = offset_ray_origin(surface.position,surface.ng,direction,surface.position_error);
+                            continue_();
+                        });
+                    }
                     const auto material_index = scene.instance_materials->read(hit.instance_index);
                     map_surface(materials, material_index, surface);
                     if (materials.features & coating_features) surface.scattering_seed = sampler.next_raw();
@@ -239,7 +245,13 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             diagnostic_sums[i] = diagnostic_sums[i] + scale(normalized(normals[i-1]) + Float3{runes::float3{1,1,1}}, .5f);
                     });
                     if (debug.enabled) { debug.bounce = bounce; debug.instance = hit.instance_index; }
-                    const auto material = material_parameters(materials, material_index, surface);
+                    auto material = material_parameters(materials, material_index, surface);
+                    if (scene.has_medium_interfaces) {
+                        const auto b = scene.instance_media->read(hit.instance_index);
+                        if_(((extract<3>(b) & 1u) != 0u) & (material.kind == 3u), [&] {
+                            material.eta = bitcast<float>(extract<2>(b));
+                        });
+                    }
                     if (lights.count) {
                         const auto emitted = surface_radiance(lights, scene, hit, -direction);
                         Float weight = 1.f;
@@ -271,7 +283,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             });
                             direct_contribution(scene, materials, surface, throughput, bsdf, light.wi, emitted,
                                 light.pdf, light.shadow, cone_width, shadow_spread, random.shadow_cutout_raw,
-                                radiance, invalid, debug, volumes, volume_shadow_seed);
+                                radiance, invalid, debug, volumes, volume_shadow_seed,
+                                outgoing_medium(scene,hit,surface,light.wi,medium));
                         });
                     }
                     if_(invalid != 0u, [&] { break_(); });
@@ -298,10 +311,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     previous_position = surface.position;
                     previous_pdf = scattered.pdf;
                     direction = scale(scattered.wi, 1.f / sqrt(length_squared));
+                    if (scene.has_medium_interfaces) if_(transmits(scattered), [&] {
+                        medium = outgoing_medium(scene,hit,surface,direction,medium);
+                    });
                     origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
                     scatter_ray_cone(cone_width,cone_spread,surface,scattered,scattering_broadening(materials.features,material));
                     if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
                 }
+                bounce += 1u;
             });
             // Path termination preserves prior contributions. Check once for
             // non-finite radiance, sensor response and accumulation overflow.

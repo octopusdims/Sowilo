@@ -23,6 +23,7 @@ struct RenderResources {
     PreparedSampler sampler;
     runes::Buffer<std::uint32_t> boundaries;
     GpuVolumes volumes;
+    std::uint32_t camera_medium{};
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,

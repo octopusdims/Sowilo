@@ -512,6 +512,35 @@ void test_volumes(const std::filesystem::path &temp) {
     document=clean; document["environment_medium"]="fog"; rejects([&]{(void)load();},"unbounded media");
     document=clean; document["volumes"][0]["scale"]={1,0,1}; rejects([&]{(void)load();},"invertible");
     document=clean; document["media"].push_back(document["media"][0]); rejects([&]{(void)load();},"duplicate");
+    document=clean; document["media"][0]["emission"]={.1,.2,.3};
+    check(near(load().media[0].emission.y,.2f),"homogeneous emission parsed");
+    document["media"][0]["emission"]={-1,0,0}; rejects([&]{(void)load();},"nonnegative");
+}
+void test_medium_boundaries(const std::filesystem::path &source,const std::filesystem::path &temp) {
+    auto document=read_json(source/"scenes/cornell_box/scene.json");
+    document.erase("environment_medium");
+    document["media"]=Json::array({{{"id","water"},{"type","homogeneous"},{"sigma_a",{.1,.2,.3}},
+        {"sigma_s",{0,0,0}},{"ior",1.33}}});
+    document["camera"]["medium"]="water";
+    document["instances"][0]["interior"]="water";
+    document["instances"][0]["exterior"]=nullptr;
+    const auto path=temp/"medium-boundaries.json";
+    auto load=[&] { write_text(path,document.dump()); return load_scene(path); };
+    auto parsed=load();
+    check(parsed.camera.medium_index==0u && parsed.instances[0].medium_interface->interior==0u &&
+        parsed.instances[0].medium_interface->exterior==~0u && near(parsed.media[0].ior,1.33f),"medium interface references and IOR");
+    const auto clean=document;
+    document["camera"]["medium"]="missing"; rejects([&]{(void)load();},"unknown reference");
+    document=clean; document["instances"][0].erase("exterior"); rejects([&]{(void)load();},"exterior");
+    document=clean; document["media"][0]["ior"]=0; rejects([&]{(void)load();},"IOR");
+    document=clean;
+    document["surfaces"].push_back({{"id","boundary"},{"type","interface"}});
+    document["instances"][0]["surface"]="boundary";
+    rejects([&]{(void)load();},"matching medium IORs");
+    document["media"][0]["ior"]=1;
+    check(load().materials.back().kind==MaterialKind::Interface,"null interface surface parsed");
+    document["instances"][0].erase("interior"); document["instances"][0].erase("exterior");
+    rejects([&]{(void)load();},"requires interior/exterior");
 }
 } // namespace
 
@@ -523,6 +552,7 @@ int main() {
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_volumes(temp.path);
+        test_medium_boundaries(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

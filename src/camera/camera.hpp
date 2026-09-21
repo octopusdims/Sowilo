@@ -2,6 +2,7 @@
 
 #include "core/math.hpp"
 #include <array>
+#include <cstdint>
 #include <optional>
 
 namespace sowilo {
@@ -13,6 +14,7 @@ struct Camera {
     // Left, right, bottom, top in units of tan(fov/2); independent of raster size.
     std::optional<std::array<float,4>> screen_window;
     float lens_radius{}, focal_distance{1e6f};
+    std::optional<std::uint32_t> medium_index;
 };
 
 inline void validate_camera(const Camera &camera) {

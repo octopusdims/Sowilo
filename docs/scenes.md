@@ -8,7 +8,8 @@ checker and linear RGB image textures, area emitters, one PFM/EXR image environm
 bounded homogeneous/grid media and a perspective camera with an optional thin lens.
 Unsupported properties and types are errors; they are not discarded or approximated
 by the loader. Object and resource IDs must be unique within their respective arrays.
-The `media` and `volumes` schemas, coefficient units and OpenVDB restrictions
+The `media` and `volumes` schemas, instance `interior`/`exterior`, camera media,
+emission fields, coefficient units and OpenVDB/NanoVDB restrictions
 are documented in [volume rendering](volumes.md).
 
 JSON syntax failures include the scene filename and the JSON parser's line and

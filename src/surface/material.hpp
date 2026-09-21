@@ -9,7 +9,7 @@
 
 namespace sowilo {
 
-enum class MaterialKind { Matte, Plastic, Conductor, Dielectric, CoatedDiffuse, DiffuseTransmission, CoatedConductor };
+enum class MaterialKind { Matte, Plastic, Conductor, Dielectric, CoatedDiffuse, DiffuseTransmission, CoatedConductor, Interface };
 struct Material {
     std::string name;
     MaterialKind kind{MaterialKind::Matte};

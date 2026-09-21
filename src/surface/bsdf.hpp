@@ -13,7 +13,7 @@ namespace sowilo::gpu {
 
 inline constexpr auto coating_features = mask_of({SceneFeature::CoatedDiffuse,SceneFeature::CoatedConductor});
 inline constexpr auto non_matte_features = mask_of({SceneFeature::Plastic, SceneFeature::Conductor,
-    SceneFeature::Dielectric, SceneFeature::CoatedDiffuse, SceneFeature::DiffuseTransmission, SceneFeature::CoatedConductor});
+    SceneFeature::Dielectric, SceneFeature::CoatedDiffuse, SceneFeature::DiffuseTransmission, SceneFeature::CoatedConductor, SceneFeature::Interface});
 
 inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &material,
                                 const Surface &surface, V3 wi, TransportMode mode = TransportMode::Radiance) {

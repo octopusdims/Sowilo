@@ -25,17 +25,31 @@ static_assert(sizeof(Upper) == upper_size && sizeof(Lower) == lower_size);
 static_assert(offsetof(Leaf, mValues) == leaf_values && sizeof(Leaf) == leaf_size);
 
 [[noreturn]] void bad(const char *message) { throw std::runtime_error(std::string("NanoVDB density: ") + message); }
-// Use NanoVDB's typed iterators: the topology comes from createNanoGrid, while
-// density values (including inactive ones) still need our transport constraints.
+// Derive origins from root keys and child-table positions. NanoVDB statistics
+// can replace an inactive-only node's bbox with an empty box, so its bbox-based
+// iterator coordinates do not locate the nonzero inactive density stored there.
 template<class Node, class Visit>
-void visit_values(const Node &node, const Visit &visit) {
+void visit_values(const Node &node, const Visit &visit, const nanovdb::Coord &origin = {}) {
     constexpr int dim = [] {
         if constexpr (Node::LEVEL == 0) return 1;
         else return int(Node::ChildNodeType::DIM);
     }();
-    for (auto it = node.cbeginValueAll(); it; ++it) visit(it.getCoord(), dim, *it);
-    if constexpr (Node::LEVEL > 0)
-        for (auto it = node.cbeginChild(); it; ++it) visit_values(*it, visit);
+    if constexpr (Node::LEVEL == 3) {
+        for (auto it = node.cbeginValueAll(); it; ++it) visit(it.getCoord(), dim, *it);
+        for (auto it = node.cbeginChild(); it; ++it) visit_values(*it, visit, it.getCoord());
+    } else {
+        auto coordinate = [&](unsigned position) {
+            auto p = Node::OffsetToLocalCoord(position);
+            for (unsigned a = 0; a < 3; ++a) p[a] = origin[a] + dim * p[a];
+            return p;
+        };
+        if constexpr (Node::LEVEL == 0) {
+            for (unsigned i = 0; i < Node::SIZE; ++i) visit(coordinate(i), dim, node.getValue(i));
+        } else {
+            for (auto it = node.cbeginValueAll(); it; ++it) visit(coordinate(it.pos()), dim, *it);
+            for (auto it = node.cbeginChild(); it; ++it) visit_values(*it, visit, coordinate(it.pos()));
+        }
+    }
 }
 
 void build_majorants(DensityGrid &grid, const nanovdb::NanoGrid<float> &source) {

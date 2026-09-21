@@ -94,7 +94,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
               material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission ||
-              material.kind == MaterialKind::CoatedConductor,
+              material.kind == MaterialKind::CoatedConductor || material.kind == MaterialKind::Interface,
               where, "unsupported material kind");
         const bool conductor = material.kind == MaterialKind::Conductor;
         const bool dielectric = material.kind == MaterialKind::Dielectric;
@@ -171,6 +171,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         const auto substrate = std::max(material.substrate_roughness,.001f);
         substrates.push_back({material.remap_roughness ? substrate*substrate : substrate,material.conductor_reflectance ? 1.f : 0.f});
         const bool plastic = material.kind == MaterialKind::Plastic;
+        result.features |= material.kind == MaterialKind::Interface ? static_cast<std::uint32_t>(SceneFeature::Interface) : 0u;
         result.features |= plastic ? static_cast<std::uint32_t>(SceneFeature::Plastic) : 0u;
         result.features |= conductor ? static_cast<std::uint32_t>(SceneFeature::Conductor) : 0u;
         result.features |= dielectric ? static_cast<std::uint32_t>(SceneFeature::Dielectric) : 0u;
