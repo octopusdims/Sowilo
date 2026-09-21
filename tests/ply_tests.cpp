@@ -211,7 +211,7 @@ void filtered_area() {
 int main() {
     try {
         TemporaryDirectory directory;
-        loading(directory.path/std::filesystem::path{u8"树.ply"}); malformed(directory.path/"mesh.ply");
+        loading(directory.path/std::filesystem::path{u8"\u6811.ply"}); malformed(directory.path/"mesh.ply");
         chunked_loading(directory.path/"chunked.ply"); scene_integration(directory.path);
         filtered_area();
         parallel_loading(directory.path);

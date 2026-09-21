@@ -134,7 +134,8 @@ void nano_file_roundtrip(Device &device) {
     // Default statistics give the inactive-only upper node an empty active bbox.
     // Its nonzero density still contributes at the location stored in the root tile.
     handles.push_back(nanovdb::tools::createNanoGrid(source));
-    nanovdb::io::writeGrids(path.string(), handles, nanovdb::io::Codec::ZIP);
+    // MSVC cannot deduce NanoVDB's variadic container-template parameter here.
+    nanovdb::io::writeGrids<nanovdb::HostBuffer, std::vector>(path.string(), handles, nanovdb::io::Codec::ZIP);
     const auto named = sowilo::load_nvdb_density(path);
     same_density_geometry(*named, expected);
     check(probe(device, *named, {-1,2,3}) == .7f,
