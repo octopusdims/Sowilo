@@ -182,6 +182,52 @@ void scale_invariance(Device &device) {
     check(require(status.download())[0]==0,"scene scale overflowed angular PDF");
 }
 
+void sheared_pdf(Device &device) {
+    // det = 4097*4097 - 4096*4098 = 1. FP32 rounds both products
+    // to the same value. Exercise each cofactor, both signs, and a ray rate
+    // that would round the matrix coefficients before the compensated products.
+    constexpr unsigned count=12;
+    std::array<GpuVolumes,count> volumes;
+    std::array<float3,count> origins{},directions{};
+    std::array<float,count> expected{};
+    for (unsigned i=0;i<count;++i) {
+        const unsigned x=i%3,y=(x+1)%3,z=(x+2)%3;
+        const bool reverse=(i/3)%2;
+        const float stretch=i<6?1.f:3.f;
+        HostScene host;
+        host.media.push_back({.kind=MediumKind::Homogeneous,.emission={1,1,1}});
+        Volume region{.medium_index=0,.bounds={{0,0,0},{1,1,1}}};
+        region.object_to_world(x,x)=reverse?4096.f:4097.f;
+        region.object_to_world(x,y)=reverse?4097.f:4096.f;
+        region.object_to_world(y,x)=reverse?4097.f:4098.f;
+        region.object_to_world(y,y)=reverse?4098.f:4097.f;
+        region.object_to_world(z,z)=stretch;
+        host.volumes.push_back(region);
+        volumes[i]=upload_volumes(device,host.media,host.volumes);
+        origins[i][z]=-stretch; directions[i][z]=1.f;
+        expected[i]=stretch*stretch*7.f/3.f;
+    }
+    auto output=device.create_buffer<float>(count);
+    auto status=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        for (unsigned i=0;i<count;++i) {
+            UInt invalid=0u;
+            out.write(i,volume::emission_direction_pdf(volumes[i],Float3{origins[i]},
+                Float3{directions[i]},invalid).value);
+            errors.write(i,invalid);
+        }
+    };
+    submit(device,kernel,1,output,status);
+    const auto values=require(output.download());
+    const auto errors=require(status.download());
+    for (unsigned i=0;i<count;++i) {
+        const auto label="shear case "+std::to_string(i);
+        check(errors[i]==0,(label+" rejected by the angular PDF Jacobian").c_str());
+        near(values[i],expected[i],2e-5,(label+" changed the angular PDF Jacobian").c_str());
+    }
+}
+
 double reference_illumination(const HostScene &host,bool phase=false,float absorption=0.f) {
     const auto box=host.volumes[0].bounds;
     const auto extent=box.max-box.min;
@@ -380,7 +426,7 @@ int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
-        directional_pdf(device,native?32768:4096); octree_pdf(device); scale_invariance(device);
+        directional_pdf(device,native?32768:4096); octree_pdf(device); scale_invariance(device); sheared_pdf(device);
         mis_energy(device,native?32768:4096,.15f,false);
         mis_energy(device,native?32768:4096,2.f,false);
         mis_energy(device,native?32768:4096,.15f,true);

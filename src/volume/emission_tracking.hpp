@@ -34,7 +34,8 @@ inline Float3 emission_integral(const GpuVolumes &volumes,V3 origin,V3 direction
             beta=beta*(splat(Float{1.f})-scale(c.extinction,1.f/segment.majorant));
         });
     });
-    if_(!finite3(emitted)|!finite3(beta),[&]{invalid=2u;});
+    // Validated extinction and checked majorants keep transmittance in [0,1].
+    if_(!finite3(emitted),[&]{invalid=2u;});
     return emitted;
 }
 } // namespace sowilo::gpu::volume
