@@ -7,6 +7,17 @@ The Runes implementation supports static RGB absorption, HG scattering, multiple
 scattering, volume shadows and additive overlapping regions. Surface and volume
 events share the path depth; null collisions and region boundaries do not consume it.
 
+## Module boundaries
+
+`medium.hpp` and `bounds.hpp` describe CPU regions without depending on a scene
+or GPU runtime. `density_grid.hpp` holds prepared NanoVDB data and its preparation
+entry point; `vdb_loader.hpp` is the separate file-import interface.
+`gpu_volumes.hpp` exposes GPU resources and a span-based upload interface, with
+validation, shared asset uploads and metrics implemented in `sowilo_gpu_volumes`.
+The renderer passes only media and regions. Light bounds and upload share CPU
+region queries while retaining their existing validation policies and transform
+evaluation order.
+
 ## Dependencies
 
 `src/ext/openvdb` pins OpenVDB/NanoVDB **12.0.1** to

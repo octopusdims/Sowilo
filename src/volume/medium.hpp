@@ -1,7 +1,12 @@
 #pragma once
-#include "volume/density_grid.hpp"
+#include "volume/bounds.hpp"
+#include <cstdint>
+#include <memory>
+#include <string>
 
 namespace sowilo {
+struct DensityGrid;
+
 enum class MediumKind { Vacuum, Homogeneous, Grid };
 struct Medium {
     std::string name;

@@ -13,7 +13,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     result.thin_lens = host.camera.lens_radius > 0.f;
     result.film = prepare_film_response(host.film);
     result.materials = upload_materials(device, host,metrics);
-    if (!host.volumes.empty()) result.volumes = upload_volumes(device, host,metrics);
+    if (!host.volumes.empty()) result.volumes = upload_volumes(device, host.media, host.volumes, metrics);
     StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};
     const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);

@@ -1,4 +1,5 @@
 #include "volume/transport.hpp"
+#include "volume/density_grid.hpp"
 #include "integrator/mega_path.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
@@ -30,22 +31,22 @@ std::shared_ptr<DensityGrid> constant_grid() {
 void transport(Device &device, unsigned count) {
     const auto start = std::chrono::steady_clock::now();
     auto host = slab();
-    auto homogeneous = upload_volumes(device,host);
+    auto homogeneous = upload_volumes(device,host.media,host.volumes);
     host.media[0].sigma_a = host.media[0].sigma_a*.5f; host.media[0].sigma_s = host.media[0].sigma_s*.5f;
     host.volumes.push_back(host.volumes[0]);
-    auto overlap = upload_volumes(device,host);
+    auto overlap = upload_volumes(device,host.media,host.volumes);
     host = slab();
     host.media[0].kind = MediumKind::Grid; host.media[0].grid = constant_grid();
-    auto grid = upload_volumes(device,host);
+    auto grid = upload_volumes(device,host.media,host.volumes);
     auto scaled_host = host;
     scaled_host.media[0].density_scale = 2.f;
     scaled_host.volumes[0].object_to_world(1,1) = 2.f;
     scaled_host.volumes[0].object_to_world(2,2) = .25f;
-    const auto scaled_grid = upload_volumes(device,scaled_host);
+    const auto scaled_grid = upload_volumes(device,scaled_host.media,scaled_host.volumes);
     host.media[0].sigma_a=host.media[0].sigma_a*.5f; host.media[0].sigma_s=host.media[0].sigma_s*.5f;
     host.media.push_back({.name="homogeneous",.kind=MediumKind::Homogeneous,.sigma_a={.1f,.15f,.2f},.sigma_s={.2f,.1f,.05f}});
     host.volumes.push_back({.name="overlap",.medium_index=1,.bounds={{-10,-10,0},{10,10,8}}});
-    const auto mixed=upload_volumes(device,host);
+    const auto mixed=upload_volumes(device,host.media,host.volumes);
     auto output = device.create_buffer<float3>(count*9);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out,BufferWrite<std::uint32_t> error) {
@@ -125,7 +126,7 @@ void phase_mixture(Device &device,unsigned count) {
     host.media[0].sigma_a={}; host.media[0].sigma_s={1,0,0}; host.media[0].g=.7f;
     host.media.push_back({.name="blue",.kind=MediumKind::Homogeneous,.sigma_s={0,.5f,2},.g=-.4f});
     host.volumes.push_back(host.volumes[0]); host.volumes[1].medium_index=1;
-    const auto volumes=upload_volumes(device,host);
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
     auto output=device.create_buffer<float4>(count);
     Kernel1D kernel=[=](BufferWrite<float4> out) {
         using namespace sowilo::gpu;
@@ -155,7 +156,7 @@ void majorant_violation(Device &device) {
     for (auto &node:density->majorants) node.maximum*=.25f;
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
     host.media[0].sigma_a={4,4,4}; host.media[0].sigma_s={};
-    const auto volumes=upload_volumes(device,host);
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
     auto output=device.create_buffer<std::uint32_t>(64);
     Kernel1D kernel=[=](BufferWrite<std::uint32_t> out) {
         using namespace sowilo::gpu;
@@ -185,16 +186,56 @@ void inactive_regions(Device &device) {
     const auto environment=make_environment_distribution(env);
     const auto reference=make_light_set(HostScene{},environment);
     const auto density=constant_grid();
-    for (unsigned variant=0;variant<2;++variant) {
-        if (variant==0) { host.media[0].sigma_a={}; host.media[0].sigma_s={}; }
-        else { host.media[0].kind=MediumKind::Grid; host.media[0].sigma_a={1,1,1};
-            host.media[0].grid=density; host.media[0].density_scale=0.f; }
+    for (unsigned variant=0;variant<4;++variant) {
+        host=slab();
+        if (variant==0) host.media[0].kind=MediumKind::Vacuum;
+        if (variant==1) { host.media[0].sigma_a={}; host.media[0].sigma_s={}; }
+        if (variant>=2) {
+            host.media[0].kind=MediumKind::Grid;
+            host.media[0].grid=variant==2 ? std::make_shared<DensityGrid>() : density;
+            if (variant==3) host.media[0].density_scale=0.f;
+        }
         const auto lights=make_light_set(host,environment);
-        check(upload_volumes(device,host).regions.empty(),"inactive region produced transport resources");
+        check(upload_volumes(device,host.media,host.volumes).regions.empty(),"inactive region produced transport resources");
         near(lights.scene_lower.x,reference.scene_lower.x,0,"inactive volume changed light bounds");
         near(lights.scene_upper.z,reference.scene_upper.z,0,"inactive volume changed light bounds");
         check(lights.lights.back().power==reference.lights.back().power,"inactive volume changed light selection");
     }
+}
+void upload_contract(Device &device) {
+    auto host=slab();
+    const auto density=constant_grid();
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
+    host.volumes.push_back(host.volumes.front());
+    auto &matrix=host.volumes.back().object_to_world;
+    matrix(0,0)=2; matrix(1,1)=3; matrix(2,2)=.5f;
+    matrix(0,3)=3; matrix(1,3)=4; matrix(2,3)=5;
+    StartupMetrics metrics;
+    const auto uploaded=upload_volumes(device,host.media,host.volumes,&metrics);
+    check(uploaded.regions.size()==2,"shared grid lost a region");
+    check(uploaded.density_bytes==density->words.size()*sizeof(std::uint32_t) &&
+          uploaded.majorant_bytes==density->majorants.size()*sizeof(runes::uint2),
+          "shared density buffers uploaded more than once");
+    const auto counts=metrics.snapshot().counts;
+    check(counts.at("volume_regions")==2 && counts.at("volume_density_bytes")==uploaded.density_bytes &&
+          counts.at("volume_majorant_bytes")==uploaded.majorant_bytes,"volume upload metrics changed");
+    const auto local=transform_point(uploaded.regions.back().world_to_local,{5,7,6});
+    near(local.x,1,1e-6f,"uploaded region x transform"); near(local.y,1,1e-6f,"uploaded region y transform");
+    near(local.z,2,1e-6f,"uploaded region z transform");
+
+    auto rejects=[&](const char *message) {
+        bool rejected=false;
+        try { (void)upload_volumes(device,host.media,host.volumes); }
+        catch (const std::invalid_argument &e) { rejected=std::string(e.what()).find(message)!=std::string::npos; }
+        check(rejected,std::string("missing upload rejection: ")+message);
+    };
+    host.media[0].grid.reset(); rejects("no density asset");
+    const auto lights=make_light_set(host,{});
+    check(lights.scene_lower.x==-1 && lights.scene_upper.z==1,"missing grid no longer skipped in light bounds");
+    host=slab(); host.volumes[0].medium_index=1; rejects("medium index");
+    host=slab(); host.media[0].g=1; rejects("coefficients");
+    host=slab(); host.media[0].density_scale=-1; rejects("coefficients");
+    host=slab(); host.volumes[0].bounds.max.x=host.volumes[0].bounds.min.x; rejects("positive extent");
 }
 Vec3 mean(const Film &film) {
     Vec3 sum{}; for (std::size_t i=0;i<film.sums().size();++i) sum=sum+film.average(i);
@@ -281,6 +322,7 @@ int main(int argc,char **argv) {
         phase_mixture(device,native?32768:4096); renders(device,native);
         majorant_violation(device);
         inactive_regions(device);
+        upload_contract(device);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

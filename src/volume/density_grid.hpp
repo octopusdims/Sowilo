@@ -1,9 +1,6 @@
 #pragma once
-#include "core/math.hpp"
+#include "volume/bounds.hpp"
 #include <cstdint>
-#include <filesystem>
-#include <memory>
-#include <string>
 #include <vector>
 
 namespace nanovdb {
@@ -13,7 +10,6 @@ template<class BufferT> class GridHandle;
 
 namespace sowilo {
 
-struct VolumeBounds { Vec3 min{}, max{}; };
 struct MajorantNode {
     float maximum{};
     std::uint32_t children{}; // zero for a leaf, otherwise eight consecutive children
@@ -31,8 +27,4 @@ struct DensityGrid {
 // Checks density semantics and builds conservative trilinear majorants.
 DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle,
                                  const Mat4 &index_to_object);
-std::shared_ptr<const DensityGrid> load_vdb_density(const std::filesystem::path &path,
-                                                 const std::string &grid_name = "density");
-bool openvdb_enabled();
-
 } // namespace sowilo

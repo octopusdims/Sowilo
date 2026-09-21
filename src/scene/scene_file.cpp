@@ -2,6 +2,7 @@
 #include "geometry/ply_loader.hpp"
 #include "texture/image_loader.hpp"
 #include "texture/ranges.hpp"
+#include "volume/vdb_loader.hpp"
 
 #include <nlohmann/json.hpp>
 

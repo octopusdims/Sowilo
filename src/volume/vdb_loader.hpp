@@ -1,0 +1,14 @@
+#pragma once
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace sowilo {
+
+struct DensityGrid;
+
+std::shared_ptr<const DensityGrid> load_vdb_density(const std::filesystem::path &path,
+                                                 const std::string &grid_name = "density");
+bool openvdb_enabled();
+
+} // namespace sowilo
