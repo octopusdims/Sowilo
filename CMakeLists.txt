@@ -133,6 +133,10 @@ target_include_directories(sowilo PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated
 target_compile_definitions(sowilo PRIVATE
     SOWILO_VERSION="${PROJECT_VERSION}" SOWILO_PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_executable(sowilo_transmittance_queries tools/transmittance_queries.cpp)
+target_link_libraries(sowilo_transmittance_queries PRIVATE sowilo_volume_data sowilo_gpu_volumes
+    sowilo_film sowilo_device sowilo_nanovdb nlohmann_json::nlohmann_json)
+
 if(SOWILO_BUILD_TESTS)
     enable_testing()
     # Each public volume header must compile without another header preceding it
@@ -140,7 +144,7 @@ if(SOWILO_BUILD_TESTS)
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS bounds medium density_grid vdb_loader nvdb_loader region gpu_volumes blackbody nano_layout nano_reader
-            density_sampling traversal tracking_common delta_tracking ratio_tracking residual_ratio_tracking phase transport
+            density_sampling traversal tracking_common tracking_options residual_control delta_tracking ratio_tracking residual_ratio_tracking phase transport
             emitter_distribution emitter_sampling emission_tracking)
         set(header_check "${CMAKE_CURRENT_BINARY_DIR}/generated/volume_headers/${header}.cpp")
         file(GENERATE OUTPUT "${header_check}" CONTENT "#include \"volume/${header}.hpp\"\n")

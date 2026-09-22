@@ -170,7 +170,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     Float distance = ray_max;
                     if_(hit.hit, [&] { distance = hit.t; });
                     Float3 segment_emission = runes::float3{};
-                    const auto collision = volume::sample(volumes,origin,direction,distance,throughput,volume_seed,invalid,medium,
+                    volume::Collision collision;
+                    if (!volumes.scattering && !volumes.emissive)
+                        throughput = throughput * volume::transmittance(volumes,origin,direction,distance,volume_seed,invalid,medium,estimator);
+                    else collision = volume::sample(volumes,origin,direction,distance,throughput,volume_seed,invalid,medium,
                         volumes.emitters.empty() ? &radiance : &segment_emission);
                     if (!volumes.emitters.empty()) radiance = radiance + scale(segment_emission,emission_mis_weight);
                     if_((invalid != 0u) | (maximum_component(throughput) <= 0.f), [&] { break_(); });

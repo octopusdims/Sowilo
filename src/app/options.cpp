@@ -28,7 +28,7 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--transmittance", "NAME", "rrt (default), rt or dt for volume shadows", 1, true},
+    Option{"--transmittance", "NAME", "rrt (default), rt or dt for shadows and pure absorption", 1, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},

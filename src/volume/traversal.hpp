@@ -1,5 +1,6 @@
 #pragma once
 #include "volume/density_sampling.hpp"
+#include "volume/tracking_options.hpp"
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -10,6 +11,7 @@ struct Interval {
     Float majorant = 0.f;
     Float3 heterogeneous_extinction_bound = runes::float3{};
     Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
+    Float3 heterogeneous_extinction_control = runes::float3{};
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
@@ -125,6 +127,9 @@ struct RegionRay {
                     add_minimum(extract<1>(segment.heterogeneous_extinction_minimum),extract<1>(extinction_minimum)),
                     add_minimum(extract<2>(segment.heterogeneous_extinction_minimum),extract<2>(extinction_minimum)));
                 segment.heterogeneous_extinction_average = segment.heterogeneous_extinction_average + extinction_average;
+                if (!v.residual_control.empty())
+                    segment.heterogeneous_extinction_control = segment.heterogeneous_extinction_control + v.residual_control->read(index);
+                else segment.heterogeneous_extinction_control = segment.heterogeneous_extinction_control + extinction_minimum;
                 Float bound = maximum_density * v.density_scale * extinction;
                 if (v.emission_sampling_rate > 0.f)
                     if_(maximum_density > 0.f, [&] { bound = maximum(bound,v.emission_sampling_rate); });
@@ -136,9 +141,11 @@ struct RegionRay {
 class Walker {
     std::vector<std::unique_ptr<RegionRay>> rays;
     bool include_emission;
+    TrackingStatistics *statistics;
 public:
-    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
-        : include_emission(emission) {
+    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
+           TrackingStatistics *stats = nullptr)
+        : include_emission(emission), statistics(stats) {
         for (const auto &v : volumes.regions) {
             const auto extinction = v.sigma_a + v.sigma_s;
             // Select resources while recording the kernel. Source-only regions
@@ -148,6 +155,7 @@ public:
         }
     }
     Interval interval(F t, F limit) {
+        if (statistics) statistics->intervals += 1u;
         Interval result{Float{limit}};
         for (auto &r : rays) r->interval(t,result,include_emission);
         const auto h = maximum_component(result.homogeneous_extinction);
@@ -155,6 +163,7 @@ public:
         return result;
     }
     Coefficients coefficients(F t) {
+        if (statistics) statistics->extinction_queries += 1u;
         Coefficients result;
         for (auto &r : rays) {
             const auto d = r->density(t);
@@ -167,6 +176,7 @@ public:
         return result;
     }
     Float3 heterogeneous_extinction(F t) {
+        if (statistics) statistics->extinction_queries += 1u;
         Float3 result = runes::float3{};
         for (auto &r : rays) if (r->region->grid)
             result = result + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)},r->density(t));

@@ -14,6 +14,7 @@ struct GpuVolume {
     float g{}, density_scale = 1.f;
     runes::Buffer<std::uint32_t> density;
     runes::Buffer<runes::uint4> majorants; // max, children, min, average (float bits)
+    runes::Buffer<runes::float3> residual_control; // Per-cell RGB, in world inverse metres.
     std::uint32_t root_byte{};
     bool grid{};
     std::uint32_t medium_id{}; // Zero: additive region; otherwise host medium index + 1.
@@ -43,6 +44,8 @@ struct GpuVolumes {
     std::uint64_t density_bytes{}, majorant_bytes{};
     std::uint64_t emitter_bytes{};
     bool emissive{};
+    bool scattering{};
+    std::uint64_t residual_control_bytes{};
 };
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>,

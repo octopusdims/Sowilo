@@ -2,11 +2,13 @@
 #include "volume/region.hpp"
 #include "volume/blackbody.hpp"
 #include "volume/emitter_distribution.hpp"
+#include "volume/residual_control.hpp"
 #include "core/runes.hpp"
 #include "core/startup_metrics.hpp"
 #include <bit>
 #include <limits>
 #include <map>
+#include <tuple>
 
 namespace sowilo {
 namespace {
@@ -51,6 +53,8 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
     StartupTimer timer{metrics, "volume_upload"};
     GpuVolumes result;
     std::map<const DensityGrid *, GridBuffers> shared;
+    using ControlKey = std::tuple<const DensityGrid *,double,double,double,double>;
+    std::map<ControlKey,runes::Buffer<runes::float3>> controls;
     runes::Buffer<runes::float3> blackbody;
     bool blackbody_uploaded = false;
     auto buffers = [&](const DensityGrid &grid) -> const GridBuffers & {
@@ -116,6 +120,43 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         for (unsigned c = 0; c < 8; ++c)
             if (!finite(transform_point(local_to_world,volume_corner(v.bounds,c))))
                 throw std::invalid_argument("volume transform exceeds finite world coordinates");
+        if (v.grid) {
+            // Every octree child scales all three cell axes by 1/2. The longest
+            // transformed body diagonal also handles shear and nonuniform scale.
+            double diagonal = 0.;
+            for (unsigned corner=0;corner<8;++corner) {
+                double length_squared = 0.;
+                for (unsigned row=0;row<3;++row) {
+                    double component = 0.;
+                    const double extent[]{double(v.bounds.max.x)-v.bounds.min.x,
+                        double(v.bounds.max.y)-v.bounds.min.y,double(v.bounds.max.z)-v.bounds.min.z};
+                    for (unsigned axis=0;axis<3;++axis)
+                        component += local_to_world(row,axis)*extent[axis]*((corner & (1u<<axis)) ? 1. : -1.);
+                    length_squared += component*component;
+                }
+                diagonal = std::max(diagonal,std::sqrt(length_squared));
+            }
+            const auto st = v.sigma_a+v.sigma_s;
+            const double coefficient[]{double(st.x)*v.density_scale,double(st.y)*v.density_scale,double(st.z)*v.density_scale};
+            const ControlKey key{medium.grid.get(),diagonal,coefficient[0],coefficient[1],coefficient[2]};
+            auto [it,inserted] = controls.try_emplace(key);
+            if (inserted) {
+                const auto &nodes = medium.grid->majorants;
+                std::vector<runes::float3> values(nodes.size());
+                auto build = [&](auto &self,unsigned index,double size) -> void {
+                    const auto &node = nodes[index];
+                    for (unsigned channel=0;channel<3;++channel)
+                        values[index][channel] = float(residual_control(node.minimum*coefficient[channel],
+                            node.average*coefficient[channel],node.maximum*coefficient[channel],size));
+                    if (node.children) for (unsigned child=0;child<8;++child)
+                        self(self,node.children+child,size*.5);
+                };
+                build(build,0,diagonal);
+                it->second = check_gpu(device.create_buffer<runes::float3>(values));
+                result.residual_control_bytes += values.size()*sizeof(runes::float3);
+            }
+            v.residual_control = it->second;
+        }
         if (v.grid && extinction == 0.f && emissive) {
             // Emission can have support where extinction is zero. A positive
             // Poisson proposal there estimates the source without inventing absorption.
@@ -134,6 +175,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         if (!(total_bound < double(std::numeric_limits<float>::max()) / 4.))
             throw std::invalid_argument("overlapping extinction majorants exceed FP32 capacity");
         result.emissive |= emissive;
+        result.scattering |= std::max({v.sigma_s.x,v.sigma_s.y,v.sigma_s.z}) > 0.f;
         if (emissive) emission_proposals.push_back(make_volume_emission_proposal(v,medium));
         result.regions.push_back(std::move(v));
     };
@@ -156,6 +198,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         metrics->count("volume_regions", result.regions.size());
         metrics->count("volume_density_bytes", result.density_bytes);
         metrics->count("volume_majorant_bytes", result.majorant_bytes);
+        metrics->count("volume_residual_control_bytes", result.residual_control_bytes);
         metrics->count("volume_emitter_bytes", result.emitter_bytes);
         metrics->count("volume_emitters", result.emitters.size());
     }

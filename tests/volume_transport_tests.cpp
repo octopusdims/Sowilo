@@ -1,6 +1,7 @@
 #include "volume/transport.hpp"
 #include "volume/density_grid.hpp"
 #include "volume/blackbody.hpp"
+#include "volume/residual_control.hpp"
 #include "integrator/mega_path.hpp"
 #include "integrator/medium_boundary.hpp"
 #include "renderer/resources.hpp"
@@ -146,7 +147,7 @@ void residual_tracking(Device &device, unsigned count) {
     host.media[0].sigma_a={2e-38f,4e-38f,0};
     host.volumes[0].object_to_world(0,0)=5e36f;
     const auto dilute=upload_volumes(device,host.media,host.volumes);
-    constexpr unsigned fields=11;
+    constexpr unsigned fields=12;
     auto output=device.create_buffer<float3>(count*fields);
     auto status=device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
@@ -166,6 +167,10 @@ void residual_tracking(Device &device, unsigned count) {
         out.write(id*fields+8u,volume::transmittance(segmented,origin,direction,Float{7.f},seed,invalid));
         out.write(id*fields+9u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},TransmittanceKind::Ratio));
         out.write(id*fields+10u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},TransmittanceKind::Delta));
+        // The paper heuristic can make >1 outcomes too rare in this fixture.
+        // An explicit average control isolates preservation of signed residuals.
+        out.write(id*fields+11u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::ResidualRatio,{.control=volume::ResidualControl::Average,.roulette=false}));
         errors.write(id,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
@@ -177,7 +182,7 @@ void residual_tracking(Device &device, unsigned count) {
         const auto value=values[i*fields+j][c];
         check(std::isfinite(value) && value>=0,"invalid residual transmittance");
         sums[j][c]+=value; squares[j][c]+=double(value)*value;
-        if (j==1 && c==0 && value>1.f) above_one=true;
+        if (j==11 && c==0 && value>1.f) above_one=true;
         if (j==0) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,"constant grid interior has sample-wise analytic transmittance");
         if (j==10) check(value==0.f || value==1.f,"delta transmittance must be binary per channel");
         if (j==4) near(value,1.f,0,"inactive boundary grid is vacuum");
@@ -188,7 +193,7 @@ void residual_tracking(Device &device, unsigned count) {
     check(above_one,"signed residual compensation was clamped to physical transmittance");
     for (unsigned c=0;c<3;++c) {
         const double expected=std::exp(-(c==0?.1:c==1?.25:0.)*6.3);
-        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
+        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u,11u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
         near(float(sums[3][c]/count),float(expected)*std::exp(-float(c+1)*.03f*7),.018f,
             "homogeneous overlap preserves expected transmittance with roulette");
         const double variance=squares[0][c]/count-std::pow(sums[0][c]/count,2);
@@ -234,6 +239,73 @@ void shadow_roulette(Device &device, unsigned count) {
             check(std::abs(mean-expected)<6*std::sqrt(variance/count)+.0003,"roulette lost survival compensation");
         }
         check(zeros>count/4 && zeros<count,"opaque connections must terminate and retain nonzero survivors");
+    }
+}
+void paper_control(Device &device, unsigned count) {
+    near(float(residual_control(0,.8,1,1)),.8f,1e-7f,"paper control clamps to average");
+    near(float(residual_control(0,.8,1,std::sqrt(3.))),.49210624f,1e-7f,"paper control uses cell diagonal and full range");
+    check(residual_control(2,2,2,1)==2 && residual_control(0,0,0,1)==0,"constant control limits");
+    check(residual_control(0,1e-300,2e-300,1e-300)==1e-300,"dilute control avoids exponential overflow");
+    auto host=slab(); auto density=constant_grid();
+    density->majorants={{2.f,0u,0.f,1.f}};
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
+    host.media[0].sigma_a={.2f,.3f,.4f}; host.media[0].sigma_s={};
+    host.volumes.push_back(host.volumes.front());
+    auto shared=upload_volumes(device,host.media,host.volumes);
+    check(shared.residual_control_bytes==sizeof(float3),"identical instances must share controls");
+    check(!shared.scattering && !shared.emissive,"pure absorption classification");
+    host.volumes.resize(1);
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    const auto control=require(volumes.regions[0].residual_control.download())[0];
+    auto scaled=host; scaled.volumes[0].object_to_world(0,0)=2.f;
+    const auto scaled_volumes=upload_volumes(device,scaled.media,scaled.volumes);
+    const auto scaled_control=require(scaled_volumes.regions[0].residual_control.download())[0];
+    const auto extent=density->bounds.max-density->bounds.min;
+    const auto diagonal=std::hypot(double(extent.x)*2,extent.y,extent.z);
+    near(scaled_control[0],float(residual_control(0,.2,.4,diagonal)),1e-7f,"control uses transformed diagonal");
+    check(scaled_control[0]<control[0],"world scale must affect control");
+    constexpr unsigned fields=4;
+    auto output=device.create_buffer<float3>(count*fields);
+    auto counters=device.create_buffer<uint3>(count*fields);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<uint3> stats) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x, seed=sampling::pcg_hash(id+34819u);
+        for (unsigned method=0;method<fields;++method) {
+            UInt invalid=0u; volume::TrackingStatistics queries;
+            volume::TransmittanceOptions options{.control=method==1?volume::ResidualControl::Minimum:
+                method==2?volume::ResidualControl::Average:volume::ResidualControl::Paper,
+                .roulette=false,.statistics=&queries};
+            const auto estimator=method==3?TransmittanceKind::Ratio:TransmittanceKind::ResidualRatio;
+            const Float3 origin=float3{2,3,3},direction=float3{1,0,0};
+            const auto value=volume::transmittance(volumes,origin,direction,Float{3.f},seed,invalid,UInt{0u},estimator,options);
+            options.statistics=nullptr;
+            const auto plain=volume::transmittance(volumes,origin,direction,Float{3.f},seed,invalid,UInt{0u},estimator,options);
+            out.write(id*fields+method,value);
+            stats.write(id*fields+method,dsl::make_uint3(queries.extinction_queries,queries.intervals,
+                invalid+cast<unsigned>(maximum_component(abs(value-plain))>0.f)));
+        }
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,counters),count)); require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download()); const auto stats=require(counters.download());
+    for (unsigned method=0;method<fields;++method) {
+        double total_queries=0;
+        for (unsigned i=0;i<count;++i) {
+            const auto s=stats[i*fields+method]; total_queries+=s[0];
+            check(s[1]==1 && s[2]==0,"query instrumentation changes samples or interval count");
+        }
+        const double rate=method==2?.4:method==0?.8-control[2]:.8;
+        near(float(total_queries/count),float(3*rate),float(6*std::sqrt(3*rate/count)),"Poisson extinction query count");
+        for (unsigned c=0;c<3;++c) {
+            const double sigma=std::array{.2f,.3f,.4f}[c];
+            const double cv=method==2?sigma:method==0?control[c]:0.;
+            const double expected=std::exp(-3*sigma);
+            const double variance=expected*expected*std::expm1(3*(sigma-cv)*(sigma-cv)/rate);
+            double sum=0,squares=0;
+            for (unsigned i=0;i<count;++i) { const double v=values[i*fields+method][c]; sum+=v; squares+=v*v; }
+            near(float(sum/count),float(expected),float(6*std::sqrt(variance/count)+2e-6),"canonical tracker mean");
+            near(float(squares/count-std::pow(sum/count,2)),float(variance),float(.2*variance+1e-6),"canonical tracker second moment");
+        }
     }
 }
 void hg(Device &device,unsigned count) {
@@ -550,6 +622,34 @@ void renders(Device &device,bool native) {
         near(actual.z/reference.z,std::exp(-1.6f),.004f,"area shadow metric distance/blue");
     }
 }
+void absorption_primary(Device &device) {
+    auto host=slab(); host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    host.media[0].sigma_a={.2f,.3f,.4f}; host.media[0].sigma_s={};
+    host.camera={{2,2,2},{2,2,5},{0,1,0},.001f};
+    host.meshes.push_back(make_quad_mesh({0,0,5},{7,0,5},{7,7,5},{0,7,5}));
+    host.materials.push_back({.name="matte",.kind=MaterialKind::Matte});
+    host.emitters.push_back({"white",{1,1,1},true});
+    host.instances.push_back({.name="surface",.mesh_index=0,.material_index=0,.emitter_index=0u});
+    const auto geometry=upload_scene(device,host);
+    for (const auto estimator:{TransmittanceKind::Delta,TransmittanceKind::Ratio,TransmittanceKind::ResidualRatio}) {
+        RenderSettings settings{.seed=7541,.depth=0,.validate_numerics=true,.transmittance=estimator};
+        const auto resources=prepare_render_resources(device,host,settings);
+        MegaPathIntegrator integrator(device,geometry,resources,32,32,settings);
+        (void)integrator.render_batch(1); const auto film=integrator.film();
+        bool fractional=false;
+        for (std::size_t i=0;i<film.sums().size();++i) {
+            const auto v=film.average(i);
+            fractional |= v.x>0.f && v.x<1.f;
+            if (estimator==TransmittanceKind::Delta) check(v.x==0.f || v.x==1.f,"primary DT must be binary");
+            if (estimator==TransmittanceKind::ResidualRatio) {
+                near(v.x,std::exp(-.6f),2e-6f,"primary RRT constant interior is exact per sample");
+                near(v.y,std::exp(-.9f),2e-6f,"primary RRT RGB attenuation");
+            }
+        }
+        if (estimator==TransmittanceKind::Ratio) check(fractional,"primary RT must use fractional weights");
+        near(mean(film).x,std::exp(-.6f),.055f,"primary absorption estimator mean");
+    }
+}
 void mesh_boundaries(Device &device) {
     HostScene host;
     host.camera={{0,0,-1},{0,0,6},{0,1,0},.001f};
@@ -815,14 +915,14 @@ int main(int argc,char **argv) {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
         transport(device,native?32768:4096); residual_tracking(device,native?32768:4096);
-        shadow_roulette(device,native?32768:4096); hg(device,native?65536:4096);
+        shadow_roulette(device,native?32768:4096); paper_control(device,native?32768:4096); hg(device,native?65536:4096);
         phase_mixture(device,native?32768:4096); renders(device,native);
         majorant_violation(device);
         inactive_regions(device);
         upload_contract(device);
         traversal_intervals(device);
         density_queries(device);
-        if (native) mesh_boundaries(device);
+        if (native) { mesh_boundaries(device); absorption_primary(device); }
         volume_emission(device,native?32768:4096);
         emission_independent_transport(device);
         return 0;

@@ -23,7 +23,7 @@ Device-side `density_sampling.hpp` owns local transforms and cached/uncached
 density reads. `traversal.hpp` walks region and majorant intervals and sums
 overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
 samples collisions and updates path throughput; `residual_ratio_tracking.hpp`
-estimates shadow transmittance, including exact homogeneous attenuation.
+estimates segment transmittance, including exact homogeneous attenuation.
 `ratio_tracking.hpp` preserves the existing `transmittance` entry point. They retain
 separate estimator loops and share only basic operations in `tracking_common.hpp`.
 `phase.hpp` evaluates and samples HG phase mixtures. Integrators may continue
@@ -290,11 +290,17 @@ unstored zero background. Constant tiles are counted without voxel expansion.
 Each node occupies 16 bytes; repeated volume instances share the uploaded data.
 The mean is an average over stencil samples, not an exact ray integral.
 
-The cached mean chooses the control without a density lookup. To limit variance
-on rays grazing a dense cell, each RGB control is capped at `lower + ln(2)/d`,
-where `d` is the current segment length. This bounds the expected residual
-compensation by two per segment. This is a variant of the paper's diagonal-based
-heuristic, not its exact implementation. Homogeneous extinction is integrated
+Section 5.1's control is precomputed per RGB channel and octree cell:
+`range = upper - lower`,
+`control = clamp(lower + range * expm1(ln(2)/(D*range)), lower, average)`.
+Here `D` is the longest world-space body diagonal of the cell, including affine
+scale/shear, and `range` is the full extinction range before choosing the
+control. Constant cells use their constant extinction. The formula's asymptotic
+cases avoid overflowing the exponential. Controls are independent of ray length;
+identical grid/diagonal/extinction instances share a 16-byte-per-node RGB buffer
+(including the Runes vector's alignment padding).
+This implements the paper's approximate compensation heuristic with gamma 2,
+not a strict bound on individual stochastic weights. Homogeneous extinction is integrated
 analytically and does not contribute to the residual sampling rate. The common
 Poisson rate uses the maximum over all channels of `control - lower` and
 `upper - control`, with rounding headroom.
@@ -305,12 +311,17 @@ Event lookups validate both bounds. Constant grid interiors have zero residual
 up to floating-point rounding; heterogeneous intervals still use an unbiased
 Monte Carlo estimate. Preprocessing and traversal costs remain scene dependent.
 
-`--transmittance rrt|rt|dt` selects the shadow estimator; the default is `rrt`.
+`--transmittance rrt|rt|dt` selects the shadow estimator and, in scenes whose
+effective volumes are all nonemissive and purely absorbing, the path-segment
+estimator (including camera rays); the default is `rrt`.
 All modes use the same density hierarchy, collision sampler and analytic
 homogeneous attenuation. `dt` couples three binary RGB survival estimators using
 shared candidate events, while `rt` multiplies fractional survival weights.
 The option specializes the kernel at recording time and is saved in render JSON.
-It does not change volume-emission line integration or collision sampling.
+Scattering or emissive scenes retain the weighted collision sampler and emission
+line integral. The functional transmittance/PDF integration in paper Section 5.2
+is not implemented; multiplying RRT into the existing collision throughput
+would count attenuation twice.
 
 After stochastic events, RT and RRT apply Russian roulette when every RGB
 weight is below 0.05: terminate with probability 0.75, otherwise multiply the
@@ -318,6 +329,11 @@ weights by four. This preserves the conditional expectation while avoiding
 continued tracking of nearly opaque connections. No roulette is applied to
 analytic-only intervals. The fixed-probability strategy follows the approach
 in [PBRT's volume integrator](https://pbr-book.org/4ed/Light_Transport_II_Volume_Rendering/Volume_Scattering_Integrators).
+This is an additional engineering policy, distinct from the paper's RT-to-DT
+switch. `TransmittanceOptions` can disable it for isolated algorithm experiments,
+select paper/minimum/average controls, and count actual extinction evaluations
+and traversal intervals. One query evaluates the combined RGB extinction; it
+is not a count of individual voxel reads or overlapping grid lookups.
 
 Scenes with no effective regions keep the surface specialization and original
 sampler draws. Film, batching and preview consume the same sequential sample sums.
