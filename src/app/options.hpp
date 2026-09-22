@@ -24,6 +24,7 @@ struct RenderOptions {
     FilmFormat film{FilmFormat::Ppm};
     ToneSettings tone;
     bool preview{}, show_timing{}, size_set{}, validate_numerics{};
+    TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
 struct AovOutput { Aov kind; std::filesystem::path path; };

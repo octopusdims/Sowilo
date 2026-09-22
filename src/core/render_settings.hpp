@@ -6,6 +6,10 @@
 namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
+enum class TransmittanceKind { Delta, Ratio, ResidualRatio };
+inline constexpr std::string_view transmittance_name(TransmittanceKind kind) {
+    return kind == TransmittanceKind::Delta ? "dt" : kind == TransmittanceKind::Ratio ? "rt" : "rrt";
+}
 enum class Aov : unsigned { Shadow, Ng, Ns, NsRaw };
 inline constexpr std::array<std::string_view, 4> aov_names{"shadow", "ng", "ns", "ns-raw"};
 inline constexpr std::uint32_t aov_bit(Aov aov) { return 1u << static_cast<unsigned>(aov); }
@@ -21,5 +25,6 @@ struct RenderSettings {
     std::uint32_t aovs{};
     // Reject numerical failures at explicit checkpoints and host exports.
     bool validate_numerics{};
+    TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
 };
 } // namespace sowilo

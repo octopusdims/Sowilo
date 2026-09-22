@@ -82,6 +82,10 @@ int main() {
             diagnostics.aovs[1].path == "results/demo/demo_ng.exr", "AOV output paths");
         rejects({"a.json", "--aov", "ng,"}); rejects({"a.json", "--aov", "normal"});
         rejects({"a.json", "--sampler", "bad"}); rejects({"a.json", "--light-sampler", "bad"});
+        check(defaults.transmittance == sowilo::TransmittanceKind::ResidualRatio, "default residual tracking");
+        check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio, "ratio tracking option");
+        check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta, "delta tracking option");
+        rejects({"a.json", "--transmittance"}); rejects({"a.json", "--transmittance", "bad"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

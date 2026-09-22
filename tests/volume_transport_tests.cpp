@@ -129,6 +129,7 @@ void residual_tracking(Device &device, unsigned count) {
     // density is linear with midpoint .9 and integral 6.3. This forces both
     // positive and negative residuals in one interval, in either direction.
     density->majorants.resize(1); density->majorants[0].children=0;
+    density->majorants[0].average=.9f;
     const auto ramp=upload_volumes(device,host.media,host.volumes);
     host.media.push_back({.name="analytic",.kind=MediumKind::Homogeneous,.sigma_a={.03f,.06f,.09f}});
     host.volumes.push_back({.name="analytic",.medium_index=1,.bounds={{0,0,0},{7,7,7}}});
@@ -145,7 +146,7 @@ void residual_tracking(Device &device, unsigned count) {
     host.media[0].sigma_a={2e-38f,4e-38f,0};
     host.volumes[0].object_to_world(0,0)=5e36f;
     const auto dilute=upload_volumes(device,host.media,host.volumes);
-    constexpr unsigned fields=9;
+    constexpr unsigned fields=11;
     auto output=device.create_buffer<float3>(count*fields);
     auto status=device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
@@ -153,7 +154,7 @@ void residual_tracking(Device &device, unsigned count) {
         const auto id=dispatch_id().x, seed=sampling::pcg_hash(id+719u);
         UInt invalid=0u;
         const Float3 origin=float3{0,3,3}, direction=float3{1,0,0};
-        out.write(id*fields,volume::transmittance(constant,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields,volume::transmittance(constant,Float3{float3{2,3,3}},direction,Float{3.f},seed,invalid));
         out.write(id*fields+1u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid));
         out.write(id*fields+2u,volume::transmittance(ramp,Float3{float3{7,3,3}},
             Float3{float3{-1,0,0}},Float{7.f},seed,invalid));
@@ -163,6 +164,8 @@ void residual_tracking(Device &device, unsigned count) {
         out.write(id*fields+6u,volume::transmittance(overlap,origin,direction,Float{7.f},seed,invalid));
         out.write(id*fields+7u,volume::transmittance(dilute,Float3{float3{1e37f,3,3}},direction,Float{1e37f},seed,invalid));
         out.write(id*fields+8u,volume::transmittance(segmented,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields+9u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},TransmittanceKind::Ratio));
+        out.write(id*fields+10u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},TransmittanceKind::Delta));
         errors.write(id,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
@@ -175,7 +178,8 @@ void residual_tracking(Device &device, unsigned count) {
         check(std::isfinite(value) && value>=0,"invalid residual transmittance");
         sums[j][c]+=value; squares[j][c]+=double(value)*value;
         if (j==1 && c==0 && value>1.f) above_one=true;
-        if (j==0) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*7),2e-6f,"constant grid has sample-wise analytic transmittance");
+        if (j==0) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,"constant grid interior has sample-wise analytic transmittance");
+        if (j==10) check(value==0.f || value==1.f,"delta transmittance must be binary per channel");
         if (j==4) near(value,1.f,0,"inactive boundary grid is vacuum");
         if (j==7) near(value,std::exp(-(c==0?.2f:c==1?.4f:0.f)),2e-6f,"dilute residual tracking remains finite");
         if (j==3) near(value,values[i*fields+1][c]*std::exp(-float(c+1)*.03f*7),2e-6f,
@@ -186,7 +190,7 @@ void residual_tracking(Device &device, unsigned count) {
     check(above_one,"signed residual compensation was clamped to physical transmittance");
     for (unsigned c=0;c<3;++c) {
         const double expected=std::exp(-(c==0?.1:c==1?.25:0.)*6.3);
-        for (unsigned j : {1u,2u,5u,6u,8u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density residual mean");
+        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
         const double variance=squares[0][c]/count-std::pow(sums[0][c]/count,2);
         check(variance<1e-10,"constant grid residual variance exceeds rounding noise");
     }
@@ -243,30 +247,46 @@ void phase_mixture(Device &device,unsigned count) {
 void majorant_violation(Device &device) {
     auto host=slab();
     auto density=constant_grid();
-    for (auto &node:density->majorants) node.maximum*=.25f;
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
-    host.media[0].sigma_a={4,4,4}; host.media[0].sigma_s={};
+    host.media[0].sigma_a={8,8,8}; host.media[0].sigma_s={};
+    density->majorants[0].minimum=density->majorants[0].maximum*2.f;
+    bool malformed=false;
+    try { (void)upload_volumes(device,host.media,host.volumes); }
+    catch (const std::invalid_argument &) { malformed=true; }
+    check(malformed,"unordered density statistics were uploaded");
+    // Keep statistics internally ordered, but make the upper bound too small.
+    // A nonzero sampling rate exercises event validation without a control lookup.
+    for (auto &node:density->majorants) { node.maximum*=.25f; node.minimum=0.f; node.average=0.f; }
     const auto volumes=upload_volumes(device,host.media,host.volumes);
-    auto output=device.create_buffer<std::uint32_t>(128);
+    auto lower_host=host;
+    auto lower_density=constant_grid();
+    for (auto &node:lower_density->majorants) { node.maximum=2.f; node.minimum=1.5f; node.average=1.75f; }
+    lower_host.media[0].grid=lower_density;
+    const auto bad_lower=upload_volumes(device,lower_host.media,lower_host.volumes);
+    auto output=device.create_buffer<std::uint32_t>(192);
     Kernel1D kernel=[=](BufferWrite<std::uint32_t> out) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x; UInt invalid=0u;
         (void)volume::transmittance(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
             sampling::pcg_hash(id),invalid);
-        out.write(id*2u,invalid);
+        out.write(id*3u,invalid);
         invalid=0u; Float3 beta=float3{1,1,1};
         (void)volume::sample(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
             beta,sampling::pcg_hash(id),invalid);
-        out.write(id*2u+1u,invalid);
+        out.write(id*3u+1u,invalid);
+        invalid=0u;
+        (void)volume::transmittance(bad_lower,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
+            sampling::pcg_hash(id),invalid);
+        out.write(id*3u+2u,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
     require(commands.dispatch(pipeline(output),64)); require(require(device.submit(std::move(commands))).wait());
     const auto errors=require(output.download());
-    for (unsigned estimator=0;estimator<2;++estimator) {
+    for (unsigned estimator=0;estimator<3;++estimator) {
         unsigned failed=0;
-        for (unsigned i=0;i<64;++i) failed+=errors[i*2+estimator]==2u;
+        for (unsigned i=0;i<64;++i) failed+=errors[i*3+estimator]==2u;
         check(failed>60,estimator==0 ? "majorant violation did not fail ratio tracking" :
-                                      "majorant violation did not fail delta tracking");
+            estimator==1 ? "majorant violation did not fail delta tracking" : "minorant violation did not fail residual tracking");
     }
     host.camera={{2,2,1},{2,2,6},{0,1,0},.01f};
     RenderSettings settings{.seed=42,.depth=0};
@@ -282,12 +302,12 @@ void majorant_violation(Device &device) {
 void traversal_intervals(Device &device) {
     // A controlled octree with two x cells: bounds [0,2]^3, majorants 1 and 2.
     // Interval traversal never reads density; no serialized grid is needed.
-    std::vector<uint2> nodes{{std::bit_cast<std::uint32_t>(2.f),1u}};
+    std::vector<uint4> nodes{{std::bit_cast<std::uint32_t>(2.f),1u,0u,0u}};
     for (unsigned child=0;child<8;++child)
-        nodes.push_back({std::bit_cast<std::uint32_t>(child<4?1.f:2.f),0u});
+        nodes.push_back({std::bit_cast<std::uint32_t>(child<4?1.f:2.f),0u,0u,0u});
     GpuVolume region;
     region.grid=true; region.bounds={{0,0,0},{2,2,2}}; region.sigma_a={1,1,1};
-    region.majorants=require(device.create_buffer<uint2>(nodes));
+    region.majorants=require(device.create_buffer<uint4>(nodes));
     const GpuVolumes volumes{.regions={region}};
     struct Case { float3 origin, direction; std::vector<float> ends, majorants; };
     const std::vector<Case> cases{
@@ -393,7 +413,7 @@ void upload_contract(Device &device) {
     const auto uploaded=upload_volumes(device,host.media,host.volumes,&metrics);
     check(uploaded.regions.size()==2,"shared grid lost a region");
     check(uploaded.density_bytes==density->words.size()*sizeof(std::uint32_t) &&
-          uploaded.majorant_bytes==density->majorants.size()*sizeof(runes::uint2),
+          uploaded.majorant_bytes==density->majorants.size()*sizeof(runes::uint4),
           "shared density buffers uploaded more than once");
     const auto counts=metrics.snapshot().counts;
     check(counts.at("volume_regions")==2 && counts.at("volume_density_bytes")==uploaded.density_bytes &&

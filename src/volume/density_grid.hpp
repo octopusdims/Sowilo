@@ -13,6 +13,7 @@ namespace sowilo {
 struct MajorantNode {
     float maximum{};
     std::uint32_t children{}; // zero for a leaf, otherwise eight consecutive children
+    float minimum{}, average{}; // conservative lower bound and control proxy
 };
 struct DensityGrid {
     std::vector<std::uint32_t> words; // unchanged, contiguous NanoVDB serialization

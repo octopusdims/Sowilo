@@ -36,7 +36,8 @@ inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface
 
 inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials &materials,
     const GpuVolumes &volumes, const Ray &shadow, F cone_width, F cone_spread,
-    UInt cutout_seed, UInt volume_seed, UInt medium, UInt &invalid) {
+    UInt cutout_seed, UInt volume_seed, UInt medium, UInt &invalid,
+    TransmittanceKind estimator = TransmittanceKind::ResidualRatio) {
     Float3 tr = runes::float3{1,1,1};
     if (!scene.has_medium_interfaces && volumes.regions.empty()) {
         if_(!unoccluded(scene,materials,shadow,cone_width,cone_spread,cutout_seed), [&] { tr = runes::float3{}; });
@@ -49,7 +50,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
     if (!scene.has_medium_interfaces) {
         if_else(unoccluded(scene,materials,shadow,cone_width,cone_spread,cutout_seed), [&] {
             if (!volumes.regions.empty())
-                tr = volume::transmittance(volumes,shadow.origin,direction,limit,volume_seed,invalid,medium);
+                tr = volume::transmittance(volumes,shadow.origin,direction,limit,volume_seed,invalid,medium,estimator);
         }, [&] { tr = runes::float3{}; });
         return tr;
     }
@@ -61,7 +62,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
         if_(hit.hit, [&] { end = hit.t; });
         if (!volumes.regions.empty())
             tr = tr * volume::transmittance(volumes,shadow.origin+scale(direction,start),direction,
-                end-start,sampling::pcg_step(volume_seed),invalid,medium);
+                end-start,sampling::pcg_step(volume_seed),invalid,medium,estimator);
         if_(!hit.hit, [&] { break_(); });
         const auto boundary = scene.instance_media->read(hit.instance_index);
         // A refracting surface blocks a straight NEE connection. Only a null

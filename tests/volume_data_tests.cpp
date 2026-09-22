@@ -64,7 +64,7 @@ void addressing_and_tiles(Device &device) {
     tiled.tree().root().addTile<3>({4096,0,0}, .25f, true);
     auto tile = nanovdb::tools::createNanoGrid(tiled, nanovdb::tools::StatsMode::Disable);
     const auto compact = sowilo::prepare_density_grid(tile, {});
-    check(compact.words.size()*4 < 1024 && compact.majorants.size() == 1,
+    check(compact.words.size()*4 < 1024 && compact.majorants.size() * sizeof(sowilo::MajorantNode) < 4*1024*1024,
           "constant 4096-cubed tile lost compact storage or majorants");
 }
 void density_contract() {
@@ -83,6 +83,42 @@ void density_contract() {
         check(rejected, "inactive tile violates the density/majorant contract");
     }
 }
+void density_statistics() {
+    nanovdb::tools::build::FloatGrid source(0.f);
+    auto writer = source.getAccessor();
+    for (int x=0;x<32;++x) for (int y=0;y<32;++y) for (int z=0;z<32;++z)
+        writer.setValue({x-16,y-16,z-16},2.f+.01f*x);
+    writer.setValue({-3,-3,-3},0.f); // A zero inside otherwise positive support.
+    const auto handle = nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    const auto grid = sowilo::prepare_density_grid(handle,{});
+    auto accessor = handle.grid<float>()->getAccessor();
+    bool positive_lower = false, interior_zero = false;
+    auto visit = [&](auto &self,unsigned index,sowilo::VolumeBounds bounds) -> void {
+        const auto &node = grid.majorants[index];
+        check(node.minimum>=0.f && node.average>=node.minimum && node.average<=node.maximum,
+            "invalid density statistics ordering");
+        if (node.children) {
+            const auto mid = (bounds.min+bounds.max)*.5f;
+            for (unsigned c=0;c<8;++c) self(self,node.children+c,
+                {{c&4?mid.x:bounds.min.x,c&2?mid.y:bounds.min.y,c&1?mid.z:bounds.min.z},
+                 {c&4?bounds.max.x:mid.x,c&2?bounds.max.y:mid.y,c&1?bounds.max.z:mid.z}});
+            return;
+        }
+        // Every interpolated value is a convex combination of these corners.
+        // Check the full stencil independently of the builder's sparse coverage.
+        for (int x=int(std::floor(bounds.min.x));x<=int(std::ceil(bounds.max.x));++x)
+            for (int y=int(std::floor(bounds.min.y));y<=int(std::ceil(bounds.max.y));++y)
+                for (int z=int(std::floor(bounds.min.z));z<=int(std::ceil(bounds.max.z));++z) {
+                    const float value=accessor.getValue({x,y,z});
+                    check(value>=node.minimum && value<=node.maximum,"local bounds miss a trilinear corner");
+                }
+        positive_lower |= node.minimum>1.f;
+        if (bounds.min.x<=-3 && bounds.max.x>=-3 && bounds.min.y<=-3 && bounds.max.y>=-3 &&
+            bounds.min.z<=-3 && bounds.max.z>=-3) interior_zero |= node.minimum==0.f;
+    };
+    visit(visit,0,grid.bounds);
+    check(positive_lower && interior_zero,"local lower bounds lost positive interiors or zero holes");
+}
 void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGrid &b) {
     check(a.index_to_object.values == b.index_to_object.values &&
           a.object_to_index.values == b.object_to_index.values, "density affine maps differ");
@@ -93,7 +129,8 @@ void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGr
     check(a.majorants.size() == b.majorants.size(), "density majorant topology differs");
     for (std::size_t i = 0; i < a.majorants.size(); ++i)
         check(a.majorants[i].maximum == b.majorants[i].maximum &&
-              a.majorants[i].children == b.majorants[i].children, "density majorants differ");
+              a.majorants[i].children == b.majorants[i].children && a.majorants[i].minimum == b.majorants[i].minimum &&
+              a.majorants[i].average == b.majorants[i].average, "density statistics differ");
 }
 void nano_file_roundtrip(Device &device) {
     const auto path = std::filesystem::temp_directory_path() / ("sowilo-nano-volume-" +
@@ -245,6 +282,7 @@ void reader(Device &device) {
             at = grid.majorants[at].children + child;
         }
         check(results[2 * i + 1] <= grid.majorants[at].maximum, "majorant misses interpolation support");
+        check(results[2 * i + 1] >= grid.majorants[at].minimum, "minorant misses interpolation support/background");
     }
     nanovdb::tools::build::FloatGrid negative(0.f);
     negative.getAccessor().setValue({0,0,0}, -1.f);
@@ -332,6 +370,7 @@ int main(int argc, char **argv) {
         reader(device);
         addressing_and_tiles(device);
         density_contract();
+        density_statistics();
         nano_file_roundtrip(device);
 #if SOWILO_HAS_OPENVDB
         file_roundtrip(device);

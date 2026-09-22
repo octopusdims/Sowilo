@@ -9,6 +9,7 @@ struct Interval {
     Float end;
     Float majorant = 0.f;
     Float3 heterogeneous_extinction_bound = runes::float3{};
+    Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
@@ -103,6 +104,8 @@ struct RegionRay {
                 const float extinction = std::max({st.x,st.y,st.z});
                 const auto maximum_density = bitcast<float>(extract<0>(node));
                 const auto extinction_bound = scale(Float3{to_runes(st)},maximum_density * v.density_scale);
+                const auto extinction_minimum = scale(Float3{to_runes(st)},bitcast<float>(extract<2>(node)) * v.density_scale);
+                const auto extinction_average = scale(Float3{to_runes(st)},bitcast<float>(extract<3>(node)) * v.density_scale);
                 // Keep per-channel grid bounds separate from homogeneous media
                 // and emission proposals for residual transmittance tracking.
                 auto add_bound = [](F accumulated, F value) {
@@ -114,6 +117,14 @@ struct RegionRay {
                     add_bound(extract<0>(segment.heterogeneous_extinction_bound),extract<0>(extinction_bound)),
                     add_bound(extract<1>(segment.heterogeneous_extinction_bound),extract<1>(extinction_bound)),
                     add_bound(extract<2>(segment.heterogeneous_extinction_bound),extract<2>(extinction_bound)));
+                auto add_minimum = [](F accumulated, F value) {
+                    return maximum(next_float_down(accumulated + value),0.f);
+                };
+                segment.heterogeneous_extinction_minimum = make_float3(
+                    add_minimum(extract<0>(segment.heterogeneous_extinction_minimum),extract<0>(extinction_minimum)),
+                    add_minimum(extract<1>(segment.heterogeneous_extinction_minimum),extract<1>(extinction_minimum)),
+                    add_minimum(extract<2>(segment.heterogeneous_extinction_minimum),extract<2>(extinction_minimum)));
+                segment.heterogeneous_extinction_average = segment.heterogeneous_extinction_average + extinction_average;
                 Float bound = maximum_density * v.density_scale * extinction;
                 if (v.emission_sampling_rate > 0.f)
                     if_(maximum_density > 0.f, [&] { bound = maximum(bound,v.emission_sampling_rate); });

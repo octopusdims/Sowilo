@@ -12,25 +12,30 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
         const auto segment = walker.interval(t,limit);
         if_(!(segment.end > t), [&] { invalid = 2u; break_(); });
         const auto bound = segment.heterogeneous_extinction_bound;
+        const auto lower = segment.heterogeneous_extinction_minimum;
         if_(maximum_component(bound) == 0.f, [&] {
             tr = tr * exponential(segment.homogeneous_extinction,segment.end-t);
             t = segment.end; continue_();
         });
         auto checked_extinction = [&](F position) {
             const auto extinction = walker.heterogeneous_extinction(position);
-            // A bad bound fails the render, including at the control lookup.
-            if_(!finite3(extinction) | (maximum_component(extinction-bound) > 0.f), [&] { invalid = 2u; });
+            if_(!finite3(extinction) | (maximum_component(extinction-bound) > 0.f) |
+                (maximum_component(lower-extinction) > 0.f), [&] { invalid = 2u; });
             return extinction;
         };
-        // The deterministic midpoint defines a constant control for this entire
-        // interval. It need not be a lower bound: signed residuals are essential.
-        const auto midpoint = minimum(t+(segment.end-t)*.5f,next_float_down(segment.end));
-        const auto control = checked_extinction(maximum(t,midpoint));
-        if_(invalid != 0u, [&] { break_(); });
+        // Use the cached local mean. Limit overcompensation on grazing rays:
+        // exp((control-minimum)*length) <= 2 in each channel. Unlike the paper's
+        // super-voxel diagonal heuristic this uses the actual segment length.
+        const auto allowance = .6931471805599453f / (segment.end-t);
+        const auto average = segment.heterogeneous_extinction_average;
+        auto channel = [&](F lo, F mean, F hi) { return minimum(hi,maximum(lo,minimum(mean,lo+allowance))); };
+        const auto control = make_float3(channel(extract<0>(lower),extract<0>(average),extract<0>(bound)),
+            channel(extract<1>(lower),extract<1>(average),extract<1>(bound)),
+            channel(extract<2>(lower),extract<2>(average),extract<2>(bound)));
         const auto analytic = segment.homogeneous_extinction + control;
-        // Extinction is in [0,bound], so this rate bounds the absolute residual
+        // Extinction is in [lower,bound], so this rate bounds the absolute residual
         // in every RGB channel. Homogeneous extinction never inflates the rate.
-        const auto rate = next_float_up(maximum(maximum_component(control),maximum_component(bound-control)));
+        const auto rate = next_float_up(maximum(maximum_component(control-lower),maximum_component(bound-control)));
         while_([&] { return (t < segment.end) & (invalid == 0u) & (maximum_component(tr) > 0.f); }, [&] {
             const auto candidate = next_candidate(t,rate,state);
             // Interleave analytic attenuation and residual weights; multiplying

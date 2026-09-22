@@ -27,16 +27,21 @@ void validate_medium(const Medium &medium) {
 
 struct GridBuffers {
     runes::Buffer<std::uint32_t> density;
-    runes::Buffer<runes::uint2> majorants;
+    runes::Buffer<runes::uint4> majorants;
 };
 GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid) {
-    std::vector<runes::uint2> nodes;
+    std::vector<runes::uint4> nodes;
     nodes.reserve(grid.majorants.size());
-    for (const auto &node : grid.majorants)
-        nodes.push_back({std::bit_cast<std::uint32_t>(node.maximum), node.children});
+    for (const auto &node : grid.majorants) {
+        if (!std::isfinite(node.maximum) || !std::isfinite(node.minimum) || !std::isfinite(node.average) ||
+            node.minimum < 0.f || node.average < node.minimum || node.average > node.maximum)
+            throw std::invalid_argument("volume density statistics require 0 <= minimum <= average <= maximum");
+        nodes.push_back({std::bit_cast<std::uint32_t>(node.maximum), node.children,
+            std::bit_cast<std::uint32_t>(node.minimum), std::bit_cast<std::uint32_t>(node.average)});
+    }
     // Runes also checks the backend's actual maximum storage-buffer range.
     auto density = check_gpu(device.create_buffer<std::uint32_t>(grid.words));
-    auto majorants = check_gpu(device.create_buffer<runes::uint2>(nodes));
+    auto majorants = check_gpu(device.create_buffer<runes::uint4>(nodes));
     return {std::move(density), std::move(majorants)};
 }
 } // namespace
@@ -53,7 +58,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         if (inserted) {
             it->second = upload_density(device,grid);
             result.density_bytes += grid.words.size()*4;
-            result.majorant_bytes += grid.majorants.size()*sizeof(runes::uint2);
+            result.majorant_bytes += grid.majorants.size()*sizeof(runes::uint4);
         }
         return it->second;
     };

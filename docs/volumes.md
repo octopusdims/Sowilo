@@ -283,19 +283,34 @@ light segments whose direction is not normalized.
 Residual ratio tracking splits extinction into a constant control and a signed
 residual in each traversal interval, following
 [Novák, Selle and Jarosz (2014)](https://cs.dartmouth.edu/~wjarosz/publications/novak14residual.html).
-A deterministic midpoint density lookup chooses the grid control. Homogeneous
-extinction is integrated analytically and does not contribute to the residual
-sampling rate. The existing density majorants provide RGB upper bounds `M`;
-the common Poisson rate bounds `abs(extinction - control)` using the maximum
-over all channels of `control` and `M - control`, with rounding headroom.
+Loading builds a sparse octree of local minimum, maximum and mean-density
+proxies, targeting about eight source voxels per cell (4 to 128 cells per axis).
+The conservative bounds include every trilinear corner, inactive values and
+unstored zero background. Constant tiles are counted without voxel expansion.
+Each node occupies 16 bytes; repeated volume instances share the uploaded data.
+The mean is an average over stencil samples, not an exact ray integral.
+
+The cached mean chooses the control without a density lookup. To limit variance
+on rays grazing a dense cell, each RGB control is capped at `lower + ln(2)/d`,
+where `d` is the current segment length. This bounds the expected residual
+compensation by two per segment. This is a variant of the paper's diagonal-based
+heuristic, not its exact implementation. Homogeneous extinction is integrated
+analytically and does not contribute to the residual sampling rate. The common
+Poisson rate uses the maximum over all channels of `control - lower` and
+`upper - control`, with rounding headroom.
 Each event multiplies the estimate by `1 - residual / rate`. Negative residuals
 and estimates above one are valid and are not clamped. Analytic attenuation is
 applied between events to avoid premature underflow of the control factor.
-Control and event lookups both validate the bounds. Constant grid intervals
-have zero residual and only floating-point rounding noise; heterogeneous
-intervals still use an unbiased Monte Carlo estimate. The midpoint lookup adds
-one density query per nonempty interval, so this choice does not guarantee a
-speedup for every field. No additional density buffers or preprocessing are needed.
+Event lookups validate both bounds. Constant grid interiors have zero residual
+up to floating-point rounding; heterogeneous intervals still use an unbiased
+Monte Carlo estimate. Preprocessing and traversal costs remain scene dependent.
+
+`--transmittance rrt|rt|dt` selects the shadow estimator; the default is `rrt`.
+All modes use the same density hierarchy, collision sampler and analytic
+homogeneous attenuation. `dt` couples three binary RGB survival estimators using
+shared candidate events, while `rt` multiplies fractional survival weights.
+The option specializes the kernel at recording time and is saved in render JSON.
+It does not change volume-emission line integration or collision sampling.
 
 Scenes with no effective regions keep the surface specialization and original
 sampler draws. Film, batching and preview consume the same sequential sample sums.

@@ -13,7 +13,7 @@ struct GpuVolume {
     Vec3 sigma_a{}, sigma_s{};
     float g{}, density_scale = 1.f;
     runes::Buffer<std::uint32_t> density;
-    runes::Buffer<runes::uint2> majorants;
+    runes::Buffer<runes::uint4> majorants; // max, children, min, average (float bits)
     std::uint32_t root_byte{};
     bool grid{};
     std::uint32_t medium_id{}; // Zero: additive region; otherwise host medium index + 1.
