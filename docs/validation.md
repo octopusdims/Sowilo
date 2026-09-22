@@ -440,6 +440,25 @@ Run `validate`, `pilot`, `reference`, then `measure` with the same `--renderer`,
 Use `tools/analyze_transmittance.py` on that directory with `--reader` pointing
 to the matching `sowilo_exr_read`. Analysis requires NumPy and Matplotlib.
 
+### Isolated absorption checks
+
+Use fixed orthographic rays through volume grids with geometry, scattering,
+emission and lighting removed. Compare DT, RT and RRT with the same hierarchy
+and rays. The independent CPU reference reads upstream NanoVDB voxels and
+integrates trilinear density in FP64 along grid-Z rays; cross-check world-space
+rays against GPU midpoint integration. Calibrate query budgets in a separate
+pilot, then measure actual combined-RGB extinction queries. Report
+`mean_over_seeds(MSE_linear_RGB * actual_queries)` over unclipped full images;
+this measures query efficiency, not wall time. Keep pilot and measurement seeds
+independent and note when successive budgets reuse sample prefixes. Keep
+numerical and bound checks enabled and run correctness validation separately.
+
+Build `sowilo_transmittance_queries` and `sowilo_exr_read` in Release. Run
+`tools/benchmark_transmittance_queries.py` with `--executable`, `--scene-root`
+and a new `--output` directory; add `--validate` for correctness runs and use
+a separate output directory for measurements. Analyze it with
+`tools/analyze_transmittance_queries.py DIRECTORY --reader READER`.
+
 These volume benchmark scripts select Vulkan and do not exercise Metal. Run
 them with `python` in Windows PowerShell or `python3` in Linux Bash. Windows
 Ninja Release executables are `build-release/sowilo.exe` and

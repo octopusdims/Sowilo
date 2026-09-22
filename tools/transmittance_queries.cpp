@@ -99,6 +99,8 @@ int main(int argc,char **argv) {
             // Dataset-independent normalization: green peak-density optical
             // depth across the whole support is fixed; colored ratios are 1:4:8.
             const float scale=float(peak/(double(grid->majorants.front().maximum)*extent.z*dz));
+            if (!(scale>0.f) || !std::isfinite(scale*2.f))
+                throw std::runtime_error("normalized extinction is outside the FP32 coefficient range");
             const Vec3 sigma=colored?Vec3{scale*.25f,scale,scale*2}:Vec3{scale,scale,scale};
             const std::vector<Medium> media{{.name="absorption",.kind=MediumKind::Grid,.sigma_a=sigma,.grid=grid}};
             const std::vector<Volume> regions{{.name="grid",.medium_index=0}};
