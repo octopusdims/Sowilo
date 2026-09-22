@@ -22,8 +22,9 @@ evaluation order.
 Device-side `density_sampling.hpp` owns local transforms and cached/uncached
 density reads. `traversal.hpp` walks region and majorant intervals and sums
 overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
-samples collisions and updates path throughput; `ratio_tracking.hpp` estimates
-shadow transmittance, including exact homogeneous attenuation. They retain
+samples collisions and updates path throughput; `residual_ratio_tracking.hpp`
+estimates shadow transmittance, including exact homogeneous attenuation.
+`ratio_tracking.hpp` preserves the existing `transmittance` entry point. They retain
 separate estimator loops and share only basic operations in `tracking_common.hpp`.
 `phase.hpp` evaluates and samples HG phase mixtures. Integrators may continue
 including `transport.hpp`, which collects these entry points.
@@ -271,13 +272,30 @@ include FP32 rounding headroom. A measured density exceeding its extinction majo
 the render through numerical status, even without `--validate-numerics`.
 
 RGB weighted delta tracking uses a common extinction majorant and separate
-scattering/null weights. Shadow connections use an independent ratio-tracking
-stream; homogeneous intervals use exact exponential transmittance. Overlapping
-regions sum extinction and scattering. Their RGB phase functions are weighted
+scattering/null weights. Shadow connections use an independent residual
+ratio-tracking stream; homogeneous intervals use exact exponential transmittance.
+Overlapping regions sum extinction and scattering. Their RGB phase functions are weighted
 by scattering coefficients; direction sampling evaluates the full scalar
 mixture PDF for MIS. Phase connections have no surface cosine. Shadow rays are
 converted from their original parameterization to world metres, including area
 light segments whose direction is not normalized.
+
+Residual ratio tracking splits extinction into a constant control and a signed
+residual in each traversal interval, following
+[Novák, Selle and Jarosz (2014)](https://cs.dartmouth.edu/~wjarosz/publications/novak14residual.html).
+A deterministic midpoint density lookup chooses the grid control. Homogeneous
+extinction is integrated analytically and does not contribute to the residual
+sampling rate. The existing density majorants provide RGB upper bounds `M`;
+the common Poisson rate bounds `abs(extinction - control)` using the maximum
+over all channels of `control` and `M - control`, with rounding headroom.
+Each event multiplies the estimate by `1 - residual / rate`. Negative residuals
+and estimates above one are valid and are not clamped. Analytic attenuation is
+applied between events to avoid premature underflow of the control factor.
+Control and event lookups both validate the bounds. Constant grid intervals
+have zero residual and only floating-point rounding noise; heterogeneous
+intervals still use an unbiased Monte Carlo estimate. The midpoint lookup adds
+one density query per nonempty interval, so this choice does not guarantee a
+speedup for every field. No additional density buffers or preprocessing are needed.
 
 Scenes with no effective regions keep the surface specialization and original
 sampler draws. Film, batching and preview consume the same sequential sample sums.
@@ -300,8 +318,10 @@ including negative coordinates and relative offsets, all tile levels, inactive
 values, cache changes, compact root tiles, invalid density values and OpenVDB file
 round trips. `volume_transport_tests` checks
 Beer–Lambert transmission, weighted tracking, HG and mixed phase distributions,
-constant-grid interpolation support, additive overlap, camera placement and
-scale, pure-volume rendering, surface clipping, multiple-scattering energy,
+constant-grid interpolation support, sample-wise residual attenuation and its
+variance, signed residuals against analytic linear-density integrals in both
+directions, additive overlap, camera placement and scale, pure-volume rendering,
+surface clipping, multiple-scattering energy,
 majorant failure propagation and batch/Film consistency. Boundary tests cover
 nested shells, camera media, mirrored winding, geometric/shading-normal
 disagreement, null-interface shadow segments, relative Fresnel IOR, total

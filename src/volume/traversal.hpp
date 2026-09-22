@@ -8,6 +8,7 @@ namespace sowilo::gpu::volume {
 struct Interval {
     Float end;
     Float majorant = 0.f;
+    Float3 heterogeneous_extinction_bound = runes::float3{};
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
@@ -101,6 +102,18 @@ struct RegionRay {
                 const auto st = v.sigma_a + v.sigma_s;
                 const float extinction = std::max({st.x,st.y,st.z});
                 const auto maximum_density = bitcast<float>(extract<0>(node));
+                const auto extinction_bound = scale(Float3{to_runes(st)},maximum_density * v.density_scale);
+                // Keep per-channel grid bounds separate from homogeneous media
+                // and emission proposals for residual transmittance tracking.
+                auto add_bound = [](F accumulated, F value) {
+                    Float result = accumulated;
+                    if_(value > 0.f, [&] { result = next_float_up(accumulated + value); });
+                    return result;
+                };
+                segment.heterogeneous_extinction_bound = make_float3(
+                    add_bound(extract<0>(segment.heterogeneous_extinction_bound),extract<0>(extinction_bound)),
+                    add_bound(extract<1>(segment.heterogeneous_extinction_bound),extract<1>(extinction_bound)),
+                    add_bound(extract<2>(segment.heterogeneous_extinction_bound),extract<2>(extinction_bound)));
                 Float bound = maximum_density * v.density_scale * extinction;
                 if (v.emission_sampling_rate > 0.f)
                     if_(maximum_density > 0.f, [&] { bound = maximum(bound,v.emission_sampling_rate); });
@@ -140,6 +153,12 @@ public:
                 r->region->emission.z > 0.f || r->region->thermal))
                 result.emission = result.emission + emission_at(*r->region,r->origin+scale(r->direction,t),d);
         }
+        return result;
+    }
+    Float3 heterogeneous_extinction(F t) {
+        Float3 result = runes::float3{};
+        for (auto &r : rays) if (r->region->grid)
+            result = result + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)},r->density(t));
         return result;
     }
 };

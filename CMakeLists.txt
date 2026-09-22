@@ -140,7 +140,7 @@ if(SOWILO_BUILD_TESTS)
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS bounds medium density_grid vdb_loader nvdb_loader region gpu_volumes blackbody nano_layout nano_reader
-            density_sampling traversal tracking_common delta_tracking ratio_tracking phase transport
+            density_sampling traversal tracking_common delta_tracking ratio_tracking residual_ratio_tracking phase transport
             emitter_distribution emitter_sampling emission_tracking)
         set(header_check "${CMAKE_CURRENT_BINARY_DIR}/generated/volume_headers/${header}.cpp")
         file(GENERATE OUTPUT "${header_check}" CONTENT "#include \"volume/${header}.hpp\"\n")

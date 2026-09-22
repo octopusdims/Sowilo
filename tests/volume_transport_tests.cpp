@@ -111,6 +111,89 @@ void transport(Device &device, unsigned count) {
     std::cout << "transport samples=" << count << " density bytes=" << grid.density_bytes << " majorant bytes=" << grid.majorant_bytes
               << " elapsed_ms=" << std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count() << '\n';
 }
+void residual_tracking(Device &device, unsigned count) {
+    auto host=slab();
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    host.media[0].sigma_a={.1f,.25f,0}; host.media[0].sigma_s={};
+    const auto constant=upload_volumes(device,host.media,host.volumes);
+    nanovdb::tools::build::FloatGrid source(0.f);
+    auto accessor=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z)
+        accessor.setValue({x,y,z},.2f+.2f*x);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto density=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    host.media[0].grid=density;
+    check(density->majorants[0].children!=0,"linear density fixture needs interval subdivisions");
+    const auto segmented=upload_volumes(device,host.media,host.volumes);
+    // Retain a valid, deliberately loose single-cell bound. Along x in [0,7],
+    // density is linear with midpoint .9 and integral 6.3. This forces both
+    // positive and negative residuals in one interval, in either direction.
+    density->majorants.resize(1); density->majorants[0].children=0;
+    const auto ramp=upload_volumes(device,host.media,host.volumes);
+    host.media.push_back({.name="analytic",.kind=MediumKind::Homogeneous,.sigma_a={.03f,.06f,.09f}});
+    host.volumes.push_back({.name="analytic",.medium_index=1,.bounds={{0,0,0},{7,7,7}}});
+    const auto mixed=upload_volumes(device,host.media,host.volumes);
+    host.media.resize(1); host.volumes.resize(1);
+    host.volumes[0].boundary_medium=true;
+    const auto boundary=upload_volumes(device,host.media,host.volumes);
+    host.volumes[0].boundary_medium=false;
+    host.volumes.push_back(host.volumes[0]);
+    host.media[0].sigma_a={.05f,.125f,0};
+    const auto overlap=upload_volumes(device,host.media,host.volumes);
+    // Extremely dilute coefficients and long segments retain their metric scale.
+    host.volumes.resize(1); host.media[0].grid=constant_grid();
+    host.media[0].sigma_a={2e-38f,4e-38f,0};
+    host.volumes[0].object_to_world(0,0)=5e36f;
+    const auto dilute=upload_volumes(device,host.media,host.volumes);
+    constexpr unsigned fields=9;
+    auto output=device.create_buffer<float3>(count*fields);
+    auto status=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x, seed=sampling::pcg_hash(id+719u);
+        UInt invalid=0u;
+        const Float3 origin=float3{0,3,3}, direction=float3{1,0,0};
+        out.write(id*fields,volume::transmittance(constant,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields+1u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields+2u,volume::transmittance(ramp,Float3{float3{7,3,3}},
+            Float3{float3{-1,0,0}},Float{7.f},seed,invalid));
+        out.write(id*fields+3u,volume::transmittance(mixed,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields+4u,volume::transmittance(boundary,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields+5u,volume::transmittance(boundary,origin,direction,Float{7.f},seed,invalid,UInt{1u}));
+        out.write(id*fields+6u,volume::transmittance(overlap,origin,direction,Float{7.f},seed,invalid));
+        out.write(id*fields+7u,volume::transmittance(dilute,Float3{float3{1e37f,3,3}},direction,Float{1e37f},seed,invalid));
+        out.write(id*fields+8u,volume::transmittance(segmented,origin,direction,Float{7.f},seed,invalid));
+        errors.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),count)); require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    std::array<std::array<double,3>,fields> sums{}, squares{};
+    bool above_one=false;
+    for (unsigned i=0;i<count;++i) for (unsigned j=0;j<fields;++j) for (unsigned c=0;c<3;++c) {
+        const auto value=values[i*fields+j][c];
+        check(std::isfinite(value) && value>=0,"invalid residual transmittance");
+        sums[j][c]+=value; squares[j][c]+=double(value)*value;
+        if (j==1 && c==0 && value>1.f) above_one=true;
+        if (j==0) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*7),2e-6f,"constant grid has sample-wise analytic transmittance");
+        if (j==4) near(value,1.f,0,"inactive boundary grid is vacuum");
+        if (j==7) near(value,std::exp(-(c==0?.2f:c==1?.4f:0.f)),2e-6f,"dilute residual tracking remains finite");
+        if (j==3) near(value,values[i*fields+1][c]*std::exp(-float(c+1)*.03f*7),2e-6f,
+            "homogeneous overlap must not change residual sampling");
+        if (j==5) near(value,values[i*fields+1][c],0,"active boundary grid residual tracking");
+    }
+    for (auto error:require(status.download())) check(error==0,"residual tracking bound/numerical failure");
+    check(above_one,"signed residual compensation was clamped to physical transmittance");
+    for (unsigned c=0;c<3;++c) {
+        const double expected=std::exp(-(c==0?.1:c==1?.25:0.)*6.3);
+        for (unsigned j : {1u,2u,5u,6u,8u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density residual mean");
+        const double variance=squares[0][c]/count-std::pow(sums[0][c]/count,2);
+        check(variance<1e-10,"constant grid residual variance exceeds rounding noise");
+    }
+    std::cout << "residual samples=" << count << " constant_variance="
+              << squares[0][0]/count-std::pow(sums[0][0]/count,2)
+              << " ramp_mean=" << sums[1][0]/count << ',' << sums[1][1]/count << ',' << sums[1][2]/count << '\n';
+}
 void hg(Device &device,unsigned count) {
     auto output = device.create_buffer<float3>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
@@ -673,7 +756,7 @@ int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
-        transport(device,native?32768:4096); hg(device,native?65536:4096);
+        transport(device,native?32768:4096); residual_tracking(device,native?32768:4096); hg(device,native?65536:4096);
         phase_mixture(device,native?32768:4096); renders(device,native);
         majorant_violation(device);
         inactive_regions(device);
