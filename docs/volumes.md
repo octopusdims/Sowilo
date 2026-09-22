@@ -272,8 +272,8 @@ records, and the OpenVDB tree is released before majorant construction. Bounds
 include FP32 rounding headroom. A measured density exceeding its extinction majorant fails
 the render through numerical status, even without `--validate-numerics`.
 
-Functional distance sampling uses the realized transmittance function, local
-scattering proxies and an approximate fluence field. Shadow connections use an independent residual
+Functional distance sampling uses the realized transmittance function, point
+scattering coefficients and an approximate fluence field. Shadow connections use an independent residual
 ratio-tracking stream; homogeneous intervals use exact exponential transmittance.
 Overlapping regions sum extinction and scattering. Their RGB phase functions are weighted
 by scattering coefficients; direction sampling evaluates the full scalar
@@ -312,33 +312,41 @@ Event lookups validate both bounds. Constant grid interiors have zero residual
 up to floating-point rounding; heterogeneous intervals still use an unbiased
 Monte Carlo estimate. Preprocessing and traversal costs remain scene dependent.
 
-`--transmittance rrt|rt|dt` selects transmittance estimation for shadows, camera
-rays, volume scattering and emission; the default is `rrt`.
-All modes use the same density hierarchy, functional distance proposal and analytic
+`--transmittance rrt|rt|dt` selects transmittance estimation for shadows and pure
+absorption; the default is `rrt`. With functional distance sampling it also
+selects transmittance for volume scattering and emission.
+The functional comparisons use the same density hierarchy, distance proposal and analytic
 homogeneous attenuation. `dt` couples three binary RGB survival estimators using
 shared candidate events, while `rt` multiplies fractional survival weights.
 The option specializes the kernel at recording time and is saved in render JSON.
-`--volume-sampling functional` (default) implements the functional integration
-in paper Section 5.2. It streams piecewise exponential transmittance, samples
-`q(s) ∝ sum_RGB(T(s) * scattering_proxy(s)) * fluence_proxy(s)` and applies
-`T(s)*sigma_s(s)/q(s)` to path throughput. The normalized distribution includes
-an escape atom, weighted by the terminal transmittance. RRT reuses the sampled
-function; RT and DT use independent transmittance realizations at those same
-proposal locations. Fixed RGB weights and separate random streams keep the
-distance proposal independent of the chosen transmittance estimator.
-The scattering proxy is the existing local mean. Fluence uses constant
+`--volume-sampling functional` explicitly enables the functional integration
+in paper Section 5.2. It streams piecewise exponential transmittance and draws a
+random quadrature node on each scattering piece. Node weights are proportional
+to `sum_RGB(guide_color * T(s) * sigma_s(s)) * fluence_proxy(s)` divided by the
+within-piece node density. Weighted reservoir resampling selects one node, with
+an additional escape atom weighted by terminal transmittance. Path throughput
+uses `T(s)*sigma_s(s)/(node_density * selection_probability)`; this joint
+denominator is not the marginal PDF of the resampled distance.
+RRT reuses the sampled function; RT and DT estimate transmittance independently
+at the same nodes. The guide color follows the common RRT realization and
+surface/phase weights separately from actual throughput. Separate random
+streams and guide state preserve a common proposal across all three estimators.
+Actual scattering is queried at world points, consistently with phase sampling.
+Fluence uses constant
 environment illumination and up to eight unoccluded area-light clusters,
-evaluated once per exponential piece; it is a sampling approximation. With no
+evaluated at the quadrature nodes; it is a sampling approximation. With no
 external lights it uses unit fluence. This is our explicit implementation
 choice: the paper does not specify its fluence reconstruction.
 
-Weighted reservoir sampling integrates each piece analytically and retains
-the selected location, PDF and transmittance, so memory is independent of the
+The within-piece transmittance proposal integrates each exponential analytically
+and retains the selected location, denominator and transmittance, so memory is independent of the
 number of tracking events. There is no fixed event limit or fallback PDF.
 The functional representation uses no transmittance roulette. The existing
 shadow roulette described below remains separate.
-`--volume-sampling collision` preserves the earlier weighted delta collision
-and source integrators as an independent comparison. In that mode
+`--volume-sampling collision` is the default, preserving the earlier weighted delta
+collision and source integrators. The functional experiment has higher variance
+on some multiple-scattering scenes; see the
+[scattering comparison](residual-ratio-tracking-scattering.md). In collision mode
 `--transmittance` affects shadows and pure absorption only.
 
 `--volume-statistics` records combined RGB coefficient queries (including
