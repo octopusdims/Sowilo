@@ -50,6 +50,7 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
                 1.f-extract<1>(residual)/rate,1.f-extract<2>(residual)/rate);
             // Negative residuals produce factors above one. Never clamp them.
             if_(!finite3(tr), [&] { invalid = 2u; });
+            transmittance_roulette(tr,state);
         });
     });
     return tr;

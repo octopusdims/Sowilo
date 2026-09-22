@@ -182,8 +182,6 @@ void residual_tracking(Device &device, unsigned count) {
         if (j==10) check(value==0.f || value==1.f,"delta transmittance must be binary per channel");
         if (j==4) near(value,1.f,0,"inactive boundary grid is vacuum");
         if (j==7) near(value,std::exp(-(c==0?.2f:c==1?.4f:0.f)),2e-6f,"dilute residual tracking remains finite");
-        if (j==3) near(value,values[i*fields+1][c]*std::exp(-float(c+1)*.03f*7),2e-6f,
-            "homogeneous overlap must not change residual sampling");
         if (j==5) near(value,values[i*fields+1][c],0,"active boundary grid residual tracking");
     }
     for (auto error:require(status.download())) check(error==0,"residual tracking bound/numerical failure");
@@ -191,12 +189,52 @@ void residual_tracking(Device &device, unsigned count) {
     for (unsigned c=0;c<3;++c) {
         const double expected=std::exp(-(c==0?.1:c==1?.25:0.)*6.3);
         for (unsigned j : {1u,2u,5u,6u,8u,9u,10u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
+        near(float(sums[3][c]/count),float(expected)*std::exp(-float(c+1)*.03f*7),.018f,
+            "homogeneous overlap preserves expected transmittance with roulette");
         const double variance=squares[0][c]/count-std::pow(sums[0][c]/count,2);
         check(variance<1e-10,"constant grid residual variance exceeds rounding noise");
     }
     std::cout << "residual samples=" << count << " constant_variance="
               << squares[0][0]/count-std::pow(sums[0][0]/count,2)
               << " ramp_mean=" << sums[1][0]/count << ',' << sums[1][1]/count << ',' << sums[1][2]/count << '\n';
+}
+void shadow_roulette(Device &device, unsigned count) {
+    auto host=slab(); auto density=constant_grid();
+    density->majorants={{2.f,0u,0.f,.5f}}; // Deliberately loose but valid bounds.
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
+    host.media[0].sigma_a={.5f,.6f,.7f}; host.media[0].sigma_s={};
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    auto output=device.create_buffer<float3>(count*2);
+    auto status=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x; UInt invalid=0u;
+        for (unsigned method=0;method<2;++method)
+            out.write(id*2u+method,volume::transmittance(volumes,Float3{float3{0,3,3}},Float3{float3{1,0,0}},
+                Float{7.f},sampling::pcg_hash(id+9187u),invalid,UInt{0u},
+                method==0?TransmittanceKind::Ratio:TransmittanceKind::ResidualRatio));
+        errors.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),count)); require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    for (auto error:require(status.download())) check(error==0,"roulette tracking numerical failure");
+    for (unsigned method=0;method<2;++method) {
+        unsigned zeros=0;
+        const std::array sigma{.5f,.6f,.7f};
+        for (unsigned c=0;c<3;++c) {
+            double sum=0.,squares=0.;
+            for (unsigned i=0;i<count;++i) {
+                const double v=values[i*2+method][c]; sum+=v; squares+=v*v;
+                check(std::isfinite(v) && v>=0.,"invalid roulette weight");
+                if (c==0 && v==0.) ++zeros;
+            }
+            const double mean=sum/count, variance=std::max(0.,squares/count-mean*mean);
+            const double expected=std::exp(-double(sigma[c])*7);
+            check(std::abs(mean-expected)<6*std::sqrt(variance/count)+.0003,"roulette lost survival compensation");
+        }
+        check(zeros>count/4 && zeros<count,"opaque connections must terminate and retain nonzero survivors");
+    }
 }
 void hg(Device &device,unsigned count) {
     auto output = device.create_buffer<float3>(count);
@@ -776,7 +814,8 @@ int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
-        transport(device,native?32768:4096); residual_tracking(device,native?32768:4096); hg(device,native?65536:4096);
+        transport(device,native?32768:4096); residual_tracking(device,native?32768:4096);
+        shadow_roulette(device,native?32768:4096); hg(device,native?65536:4096);
         phase_mixture(device,native?32768:4096); renders(device,native);
         majorant_violation(device);
         inactive_regions(device);

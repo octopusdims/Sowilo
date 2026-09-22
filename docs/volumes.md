@@ -312,6 +312,13 @@ shared candidate events, while `rt` multiplies fractional survival weights.
 The option specializes the kernel at recording time and is saved in render JSON.
 It does not change volume-emission line integration or collision sampling.
 
+After stochastic events, RT and RRT apply Russian roulette when every RGB
+weight is below 0.05: terminate with probability 0.75, otherwise multiply the
+weights by four. This preserves the conditional expectation while avoiding
+continued tracking of nearly opaque connections. No roulette is applied to
+analytic-only intervals. The fixed-probability strategy follows the approach
+in [PBRT's volume integrator](https://pbr-book.org/4ed/Light_Transport_II_Volume_Rendering/Volume_Scattering_Integrators).
+
 Scenes with no effective regions keep the surface specialization and original
 sampler draws. Film, batching and preview consume the same sequential sample sums.
 

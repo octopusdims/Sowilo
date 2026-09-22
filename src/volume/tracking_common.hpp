@@ -6,6 +6,15 @@ namespace sowilo::gpu::volume {
 inline Float random(UInt &state) {
     return cast<float>(sampling::pcg_step(state) >> 8u) * 0x1p-24f;
 }
+inline void transmittance_roulette(Float3 &tr, UInt &state) {
+    // Preserve fractional estimates for ordinary rays while avoiding work on
+    // nearly opaque connections. Fixed 1/4 survival keeps the conditional mean
+    // unchanged without turning ratio tracking back into a binary estimator.
+    const auto weight = maximum_component(tr);
+    if_((weight > 0.f) & (weight < .05f), [&] {
+        if_else(random(state) < .75f, [&] { tr = runes::float3{}; }, [&] { tr = scale(tr,4.f); });
+    });
+}
 inline Float next_candidate(F t, F majorant, UInt &state) {
     const auto step = -log2(maximum(1.f-random(state),0x1p-24f)) * .6931471805599453f / majorant;
     return maximum(maximum(next_float_up(t),0x1p-126f),t+step);

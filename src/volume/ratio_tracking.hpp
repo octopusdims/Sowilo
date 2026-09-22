@@ -34,6 +34,7 @@ inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, 
                     cast<float>(u < extract<1>(weight)),cast<float>(u < extract<2>(weight)));
             }
             tr = tr * weight;
+            if (estimator == TransmittanceKind::Ratio) transmittance_roulette(tr,state);
         });
     });
     return tr;
