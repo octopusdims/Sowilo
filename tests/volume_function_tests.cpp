@@ -93,6 +93,42 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             << " samples=" << count << " passed\n";
     }
 }
+void phase_position_test(Device &device,unsigned count) {
+    nanovdb::tools::build::FloatGrid source(0.f); auto access=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z) access.setValue({x,y,z},1.f);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto density=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    density->majorants.resize(1); density->majorants[0].children=0; density->majorants[0].average=.9f;
+    const std::array media{Medium{.name="thin translated slab",.kind=MediumKind::Grid,.sigma_s={333,333,333},.grid=density}};
+    Volume region{.medium_index=0}; region.object_to_world(0,0)=.001f; region.object_to_world(0,3)=2048.f;
+    const std::array regions{region}; const auto volumes=upload_volumes(device,media,regions);
+    auto output=device.create_buffer<uint2>(count);
+    Kernel1D kernel=[=](BufferWrite<uint2> out) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x; UInt invalid=0u,witness=0u;
+        const Float3 origin=float3{2048.f-.002f,3,3},direction=float3{1,0,0};
+        Float3 beta=float3{1,1,1};
+        const auto sample=volume::sample_functional(volumes,origin,direction,Float{.02f},beta,
+            sampling::pcg_hash(id+389u),invalid);
+        if_(sample.collision.scattered,[&] {
+            volume::PhaseMixture phase(volumes,origin+scale(direction,sample.collision.distance));
+            const auto pdf=phase.evaluate(direction,direction).pdf;
+            if_((maximum_component(beta)>0.f)&!has_measure(pdf,PdfMeasure::SolidAngle),[&]{invalid=4u;});
+            volume::Walker ray(volumes,origin,direction,Float{.02f});
+            const auto local=ray.coefficients(sample.collision.distance).scattering;
+            if_((maximum_component(local)>0.f)&!has_measure(pdf,PdfMeasure::SolidAngle),[&]{witness=1u;});
+        });
+        out.write(id,make_uint2(invalid,witness));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
+    unsigned witnesses=0;
+    for (const auto value:require(output.download())) {
+        check(value[0]==0,"positive distance weight with an empty phase distribution"); witnesses+=value[1];
+    }
+    check(witnesses>0,"translated fixture did not expose local/world coordinate rounding disagreement");
+    std::cout << "phase position consistency witnesses=" << witnesses << '\n';
+}
 }
 int main(int argc,char **argv) {
     try {
@@ -101,6 +137,7 @@ int main(int argc,char **argv) {
         sampling_test(device,count,false,false); sampling_test(device,count,true,false);
         sampling_test(device,count,true,true);
         sampling_test(device,count,true,false,false);
+        phase_position_test(device,count);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

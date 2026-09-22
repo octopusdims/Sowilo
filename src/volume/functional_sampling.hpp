@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/transmittance_function.hpp"
 #include "volume/delta_tracking.hpp"
+#include "volume/phase.hpp"
 
 namespace sowilo::gpu::volume {
 inline Float component_sum(V3 value) { return extract<0>(value)+extract<1>(value)+extract<2>(value); }
@@ -117,8 +118,12 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
         });
     }
     if_else(result.collision.scattered,[&] {
-        const auto coefficients=walker.coefficients(result.collision.distance);
-        beta=scale(original*selected_tr*coefficients.scattering,1.f/result.distance_pdf);
+        // Evaluate at the same world-space point as the phase mixture. Forming
+        // o_local + t*d_local can round to a different side of a sparse-grid
+        // support boundary than transforming o_world + t*d_world.
+        const PhaseMixture phase(volumes,origin+scale(direction,result.collision.distance),medium);
+        if (statistics) statistics->extinction_queries+=1u;
+        beta=scale(original*selected_tr*phase.scattering_coefficient(),1.f/result.distance_pdf);
     },[&] {
         beta=runes::float3{};
         if_(result.escape_probability>0.f,[&] { beta=scale(original*selected_tr,1.f/result.escape_probability); });

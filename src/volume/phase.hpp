@@ -47,6 +47,7 @@ public:
         }
     }
     struct Evaluation { Float3 value; Pdf pdf; };
+    Float3 scattering_coefficient() const { return total; }
     Evaluation evaluate(V3 w, V3 wi) const {
         Float3 sum = runes::float3{}; Float pdf = 0.f;
         for (unsigned i = 0; i < scattering.size(); ++i) {
