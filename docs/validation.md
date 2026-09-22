@@ -424,3 +424,27 @@ do not infer speedups from functional tests or from one short run.
 
 Report time outside backend completion separately from GPU time: it includes
 CPU validation and completion waiting and does not isolate polling overhead.
+
+### Volume measurement tools
+
+`tools/benchmark_transmittance.py` compares DT, RT and RRT using the sibling
+`Sowilo-scene` repository. Keep the hierarchy, integrator, light sampler and
+scene settings fixed. Remove the Film sample clamp, retain all linear RGB pixels
+and use independent references. A separate pilot estimates a common cost budget;
+report measured GPU sampling time as well as the requested budget. Variance times
+GPU sampling seconds excludes loading, building, compilation and output. Report
+those separately, preserve reference disagreement and account for heavy tails.
+
+Run `validate`, `pilot`, `reference`, then `measure` with the same `--renderer`,
+`--scene-root` and a new `--output` directory; `validate` prepares the inputs.
+Use `tools/analyze_transmittance.py` on that directory with `--reader` pointing
+to the matching `sowilo_exr_read`. Analysis requires NumPy and Matplotlib.
+
+These volume benchmark scripts select Vulkan and do not exercise Metal. Run
+them with `python` in Windows PowerShell or `python3` in Linux Bash. Windows
+Ninja Release executables are `build-release/sowilo.exe` and
+`build-release/sowilo_exr_read.exe`; Linux uses `build-release/sowilo` and
+`build-release/sowilo_exr_read`. Set `$env:PYTHONUTF8 = '1'` in PowerShell or
+`export PYTHONUTF8=1` in Bash. Initialize the private scene repository and fetch
+its LFS assets first; validation requires the Vulkan SDK layers. Use the native
+Metal checks above for macOS; changing the shell does not change the backend.
