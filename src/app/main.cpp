@@ -93,7 +93,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"exposure_ev", o.tone.exposure_ev}, {"tone_mapping", tone_mapping_name(o.tone.mapping)},
             {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)},
-            {"transmittance", transmittance_name(o.transmittance)}};
+            {"transmittance", transmittance_name(o.transmittance)}, {"volume_sampling",volume_sampling_name(o.volume_sampling)}};
         configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
         if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
         if (host.film.resolution) configuration["scene_film"]["resolution"] = *host.film.resolution;
@@ -136,7 +136,8 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             }
         };
         stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
-            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance}, observe,&startup); });
+            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance,
+                o.volume_sampling, o.volume_statistics}, observe,&startup); });
         log.record("INFO","startup",startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
@@ -214,6 +215,11 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         });
         Json metadata = configuration;
         metadata["numerics"] = {{"failed_pixels", failed_pixels}};
+        if (o.volume_statistics) {
+            const auto counts=renderer->volume_statistics();
+            metadata["volume_statistics"]={{"coefficient_queries",counts.coefficient_queries},
+                {"emission_queries",counts.emission_queries},{"intervals",counts.intervals}};
+        }
         metadata.update({{"format", "sowilo.render"}, {"format_version", 2}, {"spp", completed}, {"submitted_spp", session_result.submitted_spp},
             {"displayed_spp", session_result.displayed_spp},
             {"device", device->name()}, {"cancelled", stopped || bool(cancelled)},

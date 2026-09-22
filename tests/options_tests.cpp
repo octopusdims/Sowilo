@@ -86,6 +86,11 @@ int main() {
         check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio, "ratio tracking option");
         check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta, "delta tracking option");
         rejects({"a.json", "--transmittance"}); rejects({"a.json", "--transmittance", "bad"});
+        check(defaults.volume_sampling==sowilo::VolumeSamplingKind::Functional,"default functional volume sampling");
+        check(parse({"a.json","--volume-sampling","collision"}).volume_sampling==sowilo::VolumeSamplingKind::Collision,
+            "legacy collision sampling option");
+        check(parse({"a.json","--volume-statistics"}).volume_statistics,"volume query statistics option");
+        rejects({"a.json","--volume-sampling","bad"}); rejects({"a.json","--volume-sampling"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

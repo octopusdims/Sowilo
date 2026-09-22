@@ -12,6 +12,8 @@ struct Interval {
     Float3 heterogeneous_extinction_bound = runes::float3{};
     Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
     Float3 heterogeneous_extinction_control = runes::float3{};
+    Float3 scattering_average = runes::float3{};
+    Float grid_source_bound = 0.f;
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
@@ -58,6 +60,7 @@ struct RegionRay {
             if (!v.grid) {
                 segment.homogeneous_extinction = segment.homogeneous_extinction + Float3{to_runes(v.sigma_a + v.sigma_s)};
                 segment.homogeneous_scattering = segment.homogeneous_scattering + Float3{to_runes(v.sigma_s)};
+                segment.scattering_average += Float3{to_runes(v.sigma_s)};
                 if (include_emission)
                     segment.homogeneous_emission = segment.homogeneous_emission + Float3{to_runes(v.emission)};
             } else {
@@ -108,6 +111,8 @@ struct RegionRay {
                 const auto extinction_bound = scale(Float3{to_runes(st)},maximum_density * v.density_scale);
                 const auto extinction_minimum = scale(Float3{to_runes(st)},bitcast<float>(extract<2>(node)) * v.density_scale);
                 const auto extinction_average = scale(Float3{to_runes(st)},bitcast<float>(extract<3>(node)) * v.density_scale);
+                segment.scattering_average += scale(Float3{to_runes(v.sigma_s)},bitcast<float>(extract<3>(node))*v.density_scale);
+                if (include_emission && v.emissive) segment.grid_source_bound += maximum_density*v.density_scale;
                 // Keep per-channel grid bounds separate from homogeneous media
                 // and emission proposals for residual transmittance tracking.
                 auto add_bound = [](F accumulated, F value) {
@@ -180,6 +185,16 @@ public:
         Float3 result = runes::float3{};
         for (auto &r : rays) if (r->region->grid)
             result = result + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)},r->density(t));
+        return result;
+    }
+    Float3 grid_emission(F t) {
+        if (statistics) statistics->emission_queries += 1u;
+        Float3 result = runes::float3{};
+        for (auto &r : rays) if (r->region->grid && r->region->emissive)
+            if_(r->active(t), [&] {
+                const auto density = r->density(t);
+                result += emission_at(*r->region,r->origin+scale(r->direction,t),density);
+            });
         return result;
     }
 };

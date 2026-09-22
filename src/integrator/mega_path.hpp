@@ -39,6 +39,7 @@ public:
     void validate() const;
     // Explicit readback of pixels with at least one numerical failure.
     [[nodiscard]] std::uint32_t numerical_failure_pixels() const;
+    [[nodiscard]] VolumeStatistics volume_statistics() const;
     [[nodiscard]] Film film() const;
     [[nodiscard]] GpuFilmView gpu_film() const;
     [[nodiscard]] Film aov(Aov) const;

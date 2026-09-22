@@ -5,8 +5,9 @@
 namespace sowilo::gpu::volume {
 struct Collision { Bool scattered = false; Float distance = 0.f; };
 inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
-                        Float3 &beta, UInt seed, UInt &invalid, UInt medium = UInt{0u}, Float3 *radiance = nullptr) {
-    Walker walker(volumes,origin,direction,limit,medium,radiance && volumes.emissive);
+                        Float3 &beta, UInt seed, UInt &invalid, UInt medium = UInt{0u}, Float3 *radiance = nullptr,
+                        TrackingStatistics *statistics=nullptr) {
+    Walker walker(volumes,origin,direction,limit,medium,radiance && volumes.emissive,statistics);
     Collision result;
     UInt state = seed; Float t = 0.f;
     while_([&] { return (t < limit) & (invalid == 0u) & !result.scattered & (maximum_component(beta) > 0.f); }, [&] {

@@ -25,6 +25,8 @@ struct RenderOptions {
     ToneSettings tone;
     bool preview{}, show_timing{}, size_set{}, validate_numerics{};
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
+    VolumeSamplingKind volume_sampling{VolumeSamplingKind::Functional};
+    bool volume_statistics{};
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
 struct AovOutput { Aov kind; std::filesystem::path path; };

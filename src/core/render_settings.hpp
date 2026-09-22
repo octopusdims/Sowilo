@@ -7,6 +7,10 @@ namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
 enum class TransmittanceKind { Delta, Ratio, ResidualRatio };
+enum class VolumeSamplingKind { Functional, Collision };
+inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) {
+    return kind==VolumeSamplingKind::Functional?"functional":"collision";
+}
 inline constexpr std::string_view transmittance_name(TransmittanceKind kind) {
     return kind == TransmittanceKind::Delta ? "dt" : kind == TransmittanceKind::Ratio ? "rt" : "rrt";
 }
@@ -26,5 +30,7 @@ struct RenderSettings {
     // Reject numerical failures at explicit checkpoints and host exports.
     bool validate_numerics{};
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
+    VolumeSamplingKind volume_sampling{VolumeSamplingKind::Functional};
+    bool volume_statistics{};
 };
 } // namespace sowilo

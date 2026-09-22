@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory(prefix="sowilo-volume-cli-") as temporary:
         return (directory / f"{name}.exr").read_bytes(), record
 
     expected, record = render("headless")
+    counted, counters = render("counted", ["--volume-statistics"])
+    assert counted == expected and counters["volume_statistics"]["coefficient_queries"] > 0
     assert render("aovs", ["--aov", "shadow,ng,ns,ns-raw"])[0] == expected
     if preview:
         actual, shown = render("preview", ["--preview"])

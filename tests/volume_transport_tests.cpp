@@ -1,4 +1,5 @@
 #include "volume/transport.hpp"
+#include "volume/functional_sampling.hpp"
 #include "volume/density_grid.hpp"
 #include "volume/blackbody.hpp"
 #include "volume/residual_control.hpp"
@@ -828,6 +829,7 @@ void volume_emission(Device &device,unsigned count) {
     host.media[0].sigma_a={.2f,.2f,.2f}; host.media[0].temperature_grid=constant_grid();
     host.media[0].temperature_scale=3000; host.media[0].emission_scale=2;
     const auto thermal=upload_volumes(device,host.media,host.volumes);
+    for (const bool functional:{false,true}) {
     auto output=device.create_buffer<float3>(count*4);
     auto status=device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
@@ -836,6 +838,8 @@ void volume_emission(Device &device,unsigned count) {
         const Float3 direction=float3{0,0,1};
         auto integrate=[&](const GpuVolumes &volumes,V3 origin,F distance) {
             Float3 beta=float3{1,1,1}, emitted=float3{};
+            if (functional) return volume::sample_functional(volumes,origin,direction,distance,beta,
+                sampling::pcg_hash(id),invalid,UInt{0u},TransmittanceKind::ResidualRatio,Bool{false}).emission;
             (void)volume::sample(volumes,origin,direction,distance,beta,sampling::pcg_hash(id),invalid,UInt{0u},&emitted);
             return emitted;
         };
@@ -860,6 +864,7 @@ void volume_emission(Device &device,unsigned count) {
     near(sums[3].x,reference.x,.025f*reference.x,"temperature field emission/red");
     near(sums[3].y,reference.y,.025f*reference.y,"temperature field emission/green");
     near(sums[3].z,reference.z,.025f*reference.z,"temperature field emission/blue");
+    }
 }
 void emission_independent_transport(Device &device) {
     auto host=slab();

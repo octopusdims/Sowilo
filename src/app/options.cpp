@@ -28,7 +28,9 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--transmittance", "NAME", "rrt (default), rt or dt for shadows and pure absorption", 1, true},
+    Option{"--transmittance", "NAME", "rrt (default), rt or dt transmittance estimator", 1, true},
+    Option{"--volume-sampling", "NAME", "functional (default) or collision distance sampling", 1, true},
+    Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
@@ -143,6 +145,13 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     else if (value == "dt") o.transmittance = TransmittanceKind::Delta;
                     else throw std::invalid_argument("--transmittance must be rrt, rt or dt");
                 }
+                else if (arg == "--volume-sampling") {
+                    const auto value=take();
+                    if (value=="functional") o.volume_sampling=VolumeSamplingKind::Functional;
+                    else if (value=="collision") o.volume_sampling=VolumeSamplingKind::Collision;
+                    else throw std::invalid_argument("--volume-sampling must be functional or collision");
+                }
+                else if (arg == "--volume-statistics") o.volume_statistics=true;
                 else if (arg == "--sampler") {
                     const auto value = take();
                     if (value == "independent") o.sampler = SamplerKind::Independent;

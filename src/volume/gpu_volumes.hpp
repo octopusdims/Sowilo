@@ -17,6 +17,7 @@ struct GpuVolume {
     runes::Buffer<runes::float3> residual_control; // Per-cell RGB, in world inverse metres.
     std::uint32_t root_byte{};
     bool grid{};
+    bool emissive{};
     std::uint32_t medium_id{}; // Zero: additive region; otherwise host medium index + 1.
     bool unbounded{}; // Homogeneous boundary media are clipped by mesh hits.
     Vec3 emission{};

@@ -77,6 +77,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         const bool emissive = std::max({medium.emission.x,medium.emission.y,medium.emission.z}) > 0.f || thermal;
         if (extinction == 0.f && !emissive) return;
         GpuVolume v;
+        v.emissive = emissive;
         v.world_to_local = inverse_affine(region.object_to_world);
         v.bounds = region.bounds; v.sigma_a = medium.sigma_a; v.sigma_s = medium.sigma_s; v.g = medium.g;
         v.grid = medium.kind == MediumKind::Grid;

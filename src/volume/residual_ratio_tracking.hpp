@@ -3,6 +3,17 @@
 #include "volume/traversal.hpp"
 
 namespace sowilo::gpu::volume {
+inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
+    const auto lower = segment.heterogeneous_extinction_minimum;
+    const auto bound = segment.heterogeneous_extinction_bound;
+    const auto selected = kind == ResidualControl::Minimum ? lower :
+        kind == ResidualControl::Average ? segment.heterogeneous_extinction_average :
+        segment.heterogeneous_extinction_control;
+    auto channel = [](F lo, F value, F hi) { return minimum(hi,maximum(lo,value)); };
+    return make_float3(channel(extract<0>(lower),extract<0>(selected),extract<0>(bound)),
+        channel(extract<1>(lower),extract<1>(selected),extract<1>(bound)),
+        channel(extract<2>(lower),extract<2>(selected),extract<2>(bound)));
+}
 inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
                                          UInt seed, UInt &invalid, UInt medium = UInt{0u},
                                          const TransmittanceOptions &options = {}) {
@@ -26,13 +37,7 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
         };
         // Controls depend on cell geometry, not the current ray length. Min/mean
         // variants are available for isolated comparisons using the same tracker.
-        const auto selected = options.control == ResidualControl::Minimum ? lower :
-            options.control == ResidualControl::Average ? segment.heterogeneous_extinction_average :
-            segment.heterogeneous_extinction_control;
-        auto channel = [](F lo, F value, F hi) { return minimum(hi,maximum(lo,value)); };
-        const auto control = make_float3(channel(extract<0>(lower),extract<0>(selected),extract<0>(bound)),
-            channel(extract<1>(lower),extract<1>(selected),extract<1>(bound)),
-            channel(extract<2>(lower),extract<2>(selected),extract<2>(bound)));
+        const auto control = residual_control(segment,options.control);
         const auto analytic = segment.homogeneous_extinction + control;
         // Extinction is in [lower,bound], so this rate bounds the absolute residual
         // in every RGB channel. Homogeneous extinction never inflates the rate.

@@ -1,4 +1,5 @@
 #pragma once
+#include "volume/fluence.hpp"
 
 #include "core/preparation.hpp"
 #include "core/render_settings.hpp"
@@ -23,6 +24,7 @@ struct RenderResources {
     PreparedSampler sampler;
     runes::Buffer<std::uint32_t> boundaries;
     GpuVolumes volumes;
+    VolumeFluence volume_fluence;
     std::uint32_t camera_medium{};
 };
 

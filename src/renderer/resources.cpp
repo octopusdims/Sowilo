@@ -53,6 +53,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};
     const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);
+    result.volume_fluence=prepare_volume_fluence(lights);
     result.lights = upload_light_set(device, lights, environment);
     result.light_sampler = prepare_light_sampler(device, lights, settings.light_sampler);
     result.sampler = prepare_sampler(device, settings.sampler, settings.seed);
