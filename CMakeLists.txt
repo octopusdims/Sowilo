@@ -136,6 +136,9 @@ target_compile_definitions(sowilo PRIVATE
 add_executable(sowilo_transmittance_queries tools/transmittance_queries.cpp)
 target_link_libraries(sowilo_transmittance_queries PRIVATE sowilo_volume_data sowilo_gpu_volumes
     sowilo_film sowilo_device sowilo_nanovdb nlohmann_json::nlohmann_json)
+add_executable(sowilo_volume_sampling_moments tools/volume_sampling_moments.cpp)
+target_link_libraries(sowilo_volume_sampling_moments PRIVATE sowilo_volume_data sowilo_gpu_volumes
+    sowilo_device sowilo_nanovdb nlohmann_json::nlohmann_json)
 
 if(SOWILO_BUILD_TESTS)
     enable_testing()

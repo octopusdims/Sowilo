@@ -92,6 +92,9 @@ int main() {
         check(parse({"a.json","--volume-sampling","collision"}).volume_sampling==sowilo::VolumeSamplingKind::Collision,
             "legacy collision sampling option");
         check(parse({"a.json","--volume-statistics"}).volume_statistics,"volume query statistics option");
+        check(parse({"a.json","--volume-guide-rate","4"}).functional.guide_rate==4,"functional guide rate option");
+        check(parse({"a.json","--volume-quadrature","3"}).functional.quadrature_samples==3,"functional quadrature option");
+        rejects({"a.json","--volume-guide-rate","0"}); rejects({"a.json","--volume-quadrature","0"});
         rejects({"a.json","--volume-sampling","bad"}); rejects({"a.json","--volume-sampling"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

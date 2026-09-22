@@ -94,6 +94,8 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)},
             {"transmittance", transmittance_name(o.transmittance)}, {"volume_sampling",volume_sampling_name(o.volume_sampling)}};
+        configuration["functional_sampling"]={{"guide_rate",o.functional.guide_rate},
+            {"quadrature_samples",o.functional.quadrature_samples}};
         configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
         if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
         if (host.film.resolution) configuration["scene_film"]["resolution"] = *host.film.resolution;
@@ -137,7 +139,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         };
         stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
             RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance,
-                o.volume_sampling, o.volume_statistics}, observe,&startup); });
+                o.volume_sampling, o.volume_statistics, o.functional}, observe,&startup); });
         log.record("INFO","startup",startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},

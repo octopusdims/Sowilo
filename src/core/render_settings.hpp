@@ -8,6 +8,10 @@ enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
 enum class TransmittanceKind { Delta, Ratio, ResidualRatio };
 enum class VolumeSamplingKind { Functional, Collision };
+struct FunctionalSamplingSettings {
+    std::uint32_t guide_rate{1};
+    std::uint32_t quadrature_samples{1};
+};
 inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) {
     return kind==VolumeSamplingKind::Functional?"functional":"collision";
 }
@@ -32,5 +36,6 @@ struct RenderSettings {
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
     VolumeSamplingKind volume_sampling{VolumeSamplingKind::Collision};
     bool volume_statistics{};
+    FunctionalSamplingSettings functional;
 };
 } // namespace sowilo

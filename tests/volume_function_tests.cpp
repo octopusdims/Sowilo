@@ -13,7 +13,8 @@ void check(bool ok,const std::string &why) { if (!ok) throw std::runtime_error(w
 void near(double a,double b,double tolerance,const std::string &why) {
     check(std::isfinite(a)&&std::abs(a-b)<=tolerance,why+": "+std::to_string(a)+" != "+std::to_string(b));
 }
-void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bool emit=true) {
+void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bool emit=true,
+    FunctionalSamplingSettings settings={}) {
     Medium medium{.name="test",.kind=grid?MediumKind::Grid:MediumKind::Homogeneous,
         .sigma_a={.12f,.24f,.36f},.sigma_s={.18f,.16f,.14f},.emission={.4f,.2f,.1f}};
     if (emission_only) { medium.sigma_a={}; medium.sigma_s={}; }
@@ -42,7 +43,7 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             Float3 beta=float3{1,1,1};
             const auto result=volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
                 Float{9.f},beta,sampling::pcg_hash(id+5297u),invalid,UInt{0u},mode,Bool{true},
-                [](F t) { return 1.f+.25f*t; },nullptr,Float3{float3{.01f,.5f,1.f}});
+                [](F t) { return 1.f+.25f*t; },nullptr,Float3{float3{.01f,.5f,1.f}},settings);
             Float3 escape=float3{},scatter=float3{};
             if_else(result.collision.scattered,[&]{scatter=beta;},[&]{escape=beta;});
             out.write(id*fields,escape); out.write(id*fields+1u,scatter); out.write(id*fields+2u,result.emission);
@@ -144,6 +145,7 @@ int main(int argc,char **argv) {
         sampling_test(device,count,false,false); sampling_test(device,count,true,false);
         sampling_test(device,count,true,true);
         sampling_test(device,count,true,false,false);
+        sampling_test(device,count,true,false,true,{4,3});
         phase_position_test(device,count);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

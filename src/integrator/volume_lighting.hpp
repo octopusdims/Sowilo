@@ -11,7 +11,8 @@ inline Float3 volume_light_radiance(const GpuScene &scene,const GpuMaterials &ma
     const GpuVolumes &volumes,V3 origin,V3 direction,F cone_width,F cone_spread,
     UInt cutout_seed,UInt volume_seed,UInt medium,UInt &invalid,
     TransmittanceKind estimator=TransmittanceKind::ResidualRatio,
-    VolumeSamplingKind distance_sampling=VolumeSamplingKind::Functional,volume::TrackingStatistics *statistics=nullptr) {
+    VolumeSamplingKind distance_sampling=VolumeSamplingKind::Functional,volume::TrackingStatistics *statistics=nullptr,
+    FunctionalSamplingSettings functional={}) {
     Float3 emitted=runes::float3{},beta=runes::float3{1,1,1};
     Float start=0.f,tmin=0.f;
     while_([&]{return (maximum_component(beta)>0.f)&(invalid==0u);},[&]{
@@ -21,7 +22,8 @@ inline Float3 volume_light_radiance(const GpuScene &scene,const GpuMaterials &ma
         if_(hit.hit,[&]{end=hit.t;});
         if (distance_sampling==VolumeSamplingKind::Functional) {
             const auto integral=volume::sample_functional(volumes,origin+scale(direction,start),direction,
-                end-start,beta,sampling::pcg_step(volume_seed),invalid,medium,estimator,Bool{false},volume::UnitFluence{},statistics);
+                end-start,beta,sampling::pcg_step(volume_seed),invalid,medium,estimator,Bool{false},volume::UnitFluence{},statistics,
+                Float3{runes::float3{1,1,1}},functional);
             emitted+=integral.emission;
         } else emitted=emitted+volume::emission_integral(volumes,origin+scale(direction,start),direction,
             end-start,beta,sampling::pcg_step(volume_seed),invalid,medium,statistics);

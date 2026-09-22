@@ -27,6 +27,7 @@ struct RenderOptions {
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
     VolumeSamplingKind volume_sampling{VolumeSamplingKind::Collision};
     bool volume_statistics{};
+    FunctionalSamplingSettings functional;
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
 struct AovOutput { Aov kind; std::filesystem::path path; };

@@ -14,7 +14,7 @@ struct TransmittancePiece {
 
 template<class Visitor>
 Float3 transmittance_function(Walker &walker, F limit, UInt seed, UInt &invalid,
-    TransmittanceKind estimator, ResidualControl control_kind, Visitor &&visit) {
+    TransmittanceKind estimator, ResidualControl control_kind, Visitor &&visit, float rate_scale=1.f) {
     Float3 tr=runes::float3{1,1,1};
     UInt state=seed; Float t=0.f;
     while_([&] { return (t<limit)&(invalid==0u); },[&] {
@@ -25,7 +25,7 @@ Float3 transmittance_function(Walker &walker, F limit, UInt seed, UInt &invalid,
         const auto analytic=segment.homogeneous_extinction+control;
         Float rate=maximum_component(segment.heterogeneous_extinction_bound);
         if (estimator==TransmittanceKind::ResidualRatio) if_(rate>0.f,[&] {
-            rate=next_float_up(maximum(maximum_component(control-segment.heterogeneous_extinction_minimum),
+            rate=next_float_up(rate_scale*maximum(maximum_component(control-segment.heterogeneous_extinction_minimum),
                 maximum_component(segment.heterogeneous_extinction_bound-control)));
         });
         while_([&] { return (t<segment.end)&(invalid==0u); },[&] {

@@ -51,23 +51,26 @@ struct DistanceReservoir {
     }
     template<class Scattering,class Fluence>
     void observe_scattering(const TransmittancePiece &piece,V3 importance,UInt &state,
-        Scattering &&coefficient,Fluence &&fluence) {
-        // A random quadrature node on every exponential piece avoids replacing
+        Scattering &&coefficient,Fluence &&fluence,unsigned samples) {
+        // Random quadrature nodes on every exponential piece avoid replacing
         // ray-local scattering by a volume-average density. Resampling the
         // weighted nodes preserves their Monte Carlo integral in expectation.
-        DistanceReservoir node;
-        node.observe(piece,importance,state);
-        if_(node.mass>0.f,[&] {
-            const auto sigma_s=coefficient(node.distance);
-            const auto base_pdf=node.unnormalized_pdf/node.mass;
-            const auto added=component_sum(importance*node.transmittance*sigma_s)*fluence(node.distance)/base_pdf;
-            if_(added>0.f,[&] {
-                mass+=added;
-                if_(open_random(state)*mass<added,[&] {
-                    distance=node.distance; transmittance=node.transmittance; scattering=sigma_s;
-                    // Joint quadrature/resampling denominator, not the marginal
-                    // distance PDF after integrating out all candidate nodes.
-                    unnormalized_pdf=base_pdf*added;
+        for_(samples,[&](UInt) {
+            DistanceReservoir node;
+            node.observe(piece,importance,state);
+            if_(node.mass>0.f,[&] {
+                const auto sigma_s=coefficient(node.distance);
+                const auto base_pdf=node.unnormalized_pdf/node.mass;
+                const auto value=component_sum(importance*node.transmittance*sigma_s)*fluence(node.distance);
+                const auto added=value/(base_pdf*float(samples));
+                if_(added>0.f,[&] {
+                    mass+=added;
+                    if_(open_random(state)*mass<added,[&] {
+                        distance=node.distance; transmittance=node.transmittance; scattering=sigma_s;
+                        // Joint quadrature/resampling denominator, not the marginal
+                        // distance PDF after integrating out all candidate nodes.
+                        unnormalized_pdf=value;
+                    });
                 });
             });
         });
@@ -82,8 +85,8 @@ struct FunctionalSample {
 };
 struct UnitFluence { Float operator()(F) const { return Float{1.f}; } };
 
-// Each piece contributes a random quadrature node with within-piece density b.
-// Resampling nodes with probabilities p and dividing by b*p preserves the sum
+// Each piece contributes N quadrature nodes with within-piece density b.
+// Resampling nodes with probabilities p and dividing by N*b*p preserves the sum
 // of their Monte Carlo integrals; averaging the guide recovers physical T.
 // RRT reuses that guide; RT/DT estimate T independently at the selected node.
 // Guide state, quadrature nodes and resampling probabilities are common to all
@@ -92,7 +95,8 @@ template<class Fluence=UnitFluence>
 FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direction,F limit,
     Float3 &beta,UInt seed,UInt &invalid,UInt medium=UInt{0u},
     TransmittanceKind estimator=TransmittanceKind::ResidualRatio,Bool scatter=Bool{true},
-    Fluence fluence={},TrackingStatistics *statistics=nullptr,V3 importance=Float3{runes::float3{1,1,1}}) {
+    Fluence fluence={},TrackingStatistics *statistics=nullptr,V3 importance=Float3{runes::float3{1,1,1}},
+    FunctionalSamplingSettings settings={}) {
     Walker walker(volumes,origin,direction,limit,medium,volumes.emissive,statistics);
     const auto original=Float3{beta};
     const auto guide_seed=sampling::pcg_hash(seed^0x82a2b175u);
@@ -106,7 +110,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
                     const PhaseMixture phase(volumes,origin+scale(direction,position),medium);
                     if (statistics) statistics->extinction_queries+=1u;
                     return phase.scattering_coefficient();
-                },fluence);
+                },fluence,settings.quadrature_samples);
             });
             if (volumes.emissive) {
                 homogeneous_emission+=piece.prefix*segment.homogeneous_emission*
@@ -115,7 +119,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
                     source.observe(piece,scale(importance,segment.grid_source_bound),source_state);
                 });
             }
-        });
+        },float(settings.guide_rate));
     FunctionalSample result;
     const auto escape=component_sum(importance*terminal);
     const auto total=collision.mass+escape;
