@@ -321,7 +321,8 @@ void native_integration(Device &device) {
     host.materials.push_back({.name="matte",.kind=MaterialKind::Matte,.color={1,1,1}});
     host.meshes.push_back(make_quad_mesh({-5,-5,0},{5,-5,0},{5,5,0},{-5,5,0}));
     host.instances.push_back({.mesh_index=0,.material_index=0});
-    RenderSettings settings{.seed=711,.depth=1,.validate_numerics=true};
+    RenderSettings settings{.seed=711,.depth=1,.validate_numerics=true,
+                            .volume_sampling=VolumeSamplingKind::Functional};
     auto geometry=upload_scene(device,host);
     auto resources=prepare_render_resources(device,host,settings);
     MegaPathIntegrator full(device,geometry,resources,4,4,settings),split(device,geometry,resources,4,4,settings);
@@ -425,7 +426,8 @@ void scattering_integration(Device &device) {
     host.media.push_back({.name="fog",.kind=MediumKind::Homogeneous,.sigma_s={.6f,.6f,.6f}});
     const VolumeBounds fog{{-1,-1,-1},{1,1,1}};
     host.volumes.push_back({.medium_index=1,.bounds=fog});
-    RenderSettings settings{.seed=918,.depth=1,.validate_numerics=true};
+    RenderSettings settings{.seed=918,.depth=1,.validate_numerics=true,
+                            .volume_sampling=VolumeSamplingKind::Functional};
     auto geometry=upload_scene(device,host);auto resources=prepare_render_resources(device,host,settings);
     MegaPathIntegrator render(device,geometry,resources,4,4,settings);
     (void)render.render_batch(2048);const auto film=render.film();double actual=0.;

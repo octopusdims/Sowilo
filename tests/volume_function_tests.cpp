@@ -31,10 +31,10 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
     const std::array media{medium};
     const std::array regions{Volume{.name="slab",.medium_index=0,.bounds={{0,0,0},{7,7,7}}}};
     const auto volumes=upload_volumes(device,media,regions);
-    constexpr unsigned fields=6;
+    constexpr unsigned fields=7;
     auto output=device.create_buffer<float3>(count*fields);
     auto errors=device.create_buffer<std::uint32_t>(count);
-    std::vector<float3> proposal;
+    std::vector<float3> proposal,guide;
     for (auto mode:{TransmittanceKind::ResidualRatio,TransmittanceKind::Ratio,TransmittanceKind::Delta}) {
         Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
             using namespace sowilo::gpu;
@@ -42,11 +42,11 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             Float3 beta=float3{1,1,1};
             const auto result=volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
                 Float{9.f},beta,sampling::pcg_hash(id+5297u),invalid,UInt{0u},mode,Bool{true},
-                [](F t) { return 1.f+.25f*t; });
+                [](F t) { return 1.f+.25f*t; },nullptr,Float3{float3{.01f,.5f,1.f}});
             Float3 escape=float3{},scatter=float3{};
             if_else(result.collision.scattered,[&]{scatter=beta;},[&]{escape=beta;});
             out.write(id*fields,escape); out.write(id*fields+1u,scatter); out.write(id*fields+2u,result.emission);
-            out.write(id*fields+3u,make_float3(result.collision.distance,result.distance_pdf,result.escape_probability));
+            out.write(id*fields+3u,make_float3(result.collision.distance,result.distance_denominator,result.escape_probability));
             // Independent functional evaluation must match endpoint tracking for
             // the same realization, including overlapping analytic attenuation.
             volume::Walker walker(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},Float{9.f});
@@ -58,20 +58,25 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             const auto prefix=volume::transmittance(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},Float{2.1f},
                 seed,invalid,UInt{0u},mode,{.roulette=false});
             out.write(id*fields+5u,values.first-prefix);
+            out.write(id*fields+6u,result.guide_factor);
             status.write(id,invalid);
         };
         const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
         require(commands.dispatch(pipeline(output,errors),count)); require(require(device.submit(std::move(commands))).wait());
         const auto pixels=require(output.download()); const auto flags=require(errors.download());
         std::array<std::array<double,3>,3> sums{},squares{};
-        if (proposal.empty()) proposal.resize(count);
+        if (proposal.empty()) { proposal.resize(count); guide.resize(count); }
         for (unsigned i=0;i<count;++i) {
             check(flags[i]==0,"functional sampling numerical failure at "+std::to_string(i));
             for (unsigned c=0;c<3;++c) {
                 near(pixels[i*fields+4][c],0,5e-6,"functional endpoint agrees with canonical tracking");
                 near(pixels[i*fields+5][c],0,5e-6,"functional interior agrees with canonical tracking");
-                if (mode==TransmittanceKind::ResidualRatio) proposal[i][c]=pixels[i*fields+3][c];
-                else near(pixels[i*fields+3][c],proposal[i][c],0,"all modes must use exactly the same distance PDF/sample");
+                if (mode==TransmittanceKind::ResidualRatio) {
+                    proposal[i][c]=pixels[i*fields+3][c]; guide[i][c]=pixels[i*fields+6][c];
+                } else {
+                    near(pixels[i*fields+3][c],proposal[i][c],0,"all modes must use exactly the same distance PDF/sample");
+                    near(pixels[i*fields+6][c],guide[i][c],0,"guide spectral propagation must be estimator independent");
+                }
                 for (unsigned f=0;f<3;++f) {
                     const auto value=pixels[i*fields+f][c]; check(std::isfinite(value)&&value>=0,"invalid contribution");
                     sums[f][c]+=value; squares[f][c]+=double(value)*value;
@@ -114,10 +119,12 @@ void phase_position_test(Device &device,unsigned count) {
             volume::PhaseMixture phase(volumes,origin+scale(direction,sample.collision.distance));
             const auto pdf=phase.evaluate(direction,direction).pdf;
             if_((maximum_component(beta)>0.f)&!has_measure(pdf,PdfMeasure::SolidAngle),[&]{invalid=4u;});
-            volume::Walker ray(volumes,origin,direction,Float{.02f});
-            const auto local=ray.coefficients(sample.collision.distance).scattering;
-            if_((maximum_component(local)>0.f)&!has_measure(pdf,PdfMeasure::SolidAngle),[&]{witness=1u;});
         });
+        const auto t=.02f*(cast<float>(id)+.5f)/float(count);
+        volume::PhaseMixture probe(volumes,origin+scale(direction,t));
+        volume::Walker ray(volumes,origin,direction,Float{.02f});
+        const auto local=ray.coefficients(t).scattering;
+        if_((maximum_component(local)>0.f)&(maximum_component(probe.scattering_coefficient())==0.f),[&]{witness=1u;});
         out.write(id,make_uint2(invalid,witness));
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;

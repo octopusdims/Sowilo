@@ -86,7 +86,9 @@ int main() {
         check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio, "ratio tracking option");
         check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta, "delta tracking option");
         rejects({"a.json", "--transmittance"}); rejects({"a.json", "--transmittance", "bad"});
-        check(defaults.volume_sampling==sowilo::VolumeSamplingKind::Functional,"default functional volume sampling");
+        check(defaults.volume_sampling==sowilo::VolumeSamplingKind::Collision,"default collision volume sampling");
+        check(parse({"a.json","--volume-sampling","functional"}).volume_sampling==sowilo::VolumeSamplingKind::Functional,
+            "functional integration option");
         check(parse({"a.json","--volume-sampling","collision"}).volume_sampling==sowilo::VolumeSamplingKind::Collision,
             "legacy collision sampling option");
         check(parse({"a.json","--volume-statistics"}).volume_statistics,"volume query statistics option");

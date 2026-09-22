@@ -154,6 +154,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 thin_lens,extract<0>(lens),extract<1>(lens));
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
+            Float3 volume_guide = runes::float3{1,1,1};
             Float eta_scale = 1.f;
             UInt medium = camera_medium;
             Float cone_width = 0.f, cone_spread = primary.cone_spread;
@@ -184,9 +185,12 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     if (!volumes.scattering && !volumes.emissive)
                         throughput = throughput * volume::transmittance(volumes,origin,direction,distance,volume_seed,invalid,medium,estimator,{.statistics=stats});
                     else if (volume_sampling==VolumeSamplingKind::Functional) {
+                        const auto norm=maximum_component(volume_guide);
+                        volume_guide=make_float3(extract<0>(volume_guide)/norm,extract<1>(volume_guide)/norm,extract<2>(volume_guide)/norm);
                         const auto sample=volume::sample_functional(volumes,origin,direction,distance,throughput,
                             volume_seed,invalid,medium,estimator,Bool{bounce<max_depth},
-                            [&](F t) { return fluence.at(origin+scale(direction,t)); },stats);
+                            [&](F t) { return fluence.at(origin+scale(direction,t)); },stats,volume_guide);
+                        volume_guide=volume_guide*sample.guide_factor;
                         collision=sample.collision;
                         segment_emission=sample.emission;
                         if (volumes.emitters.empty()) radiance+=segment_emission;
@@ -238,6 +242,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         const auto evaluation = phase.evaluate(direction,wi);
                         if_(!has_measure(evaluation.pdf,PdfMeasure::SolidAngle), [&] { invalid = 2u; break_(); });
                         throughput = scale(throughput * evaluation.value,1.f/evaluation.pdf.value);
+                        volume_guide=volume_guide*evaluation.value;
                         if_(!finite3(throughput) | (invalid != 0u), [&] { invalid = 2u; break_(); });
                         if_(bounce + 1u >= 3u, [&] {
                             const auto survival = clamp(maximum_component(scale(throughput,eta_scale)),.05f,.95f);
@@ -363,6 +368,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     const auto length_squared = dot3(scattered.wi, scattered.wi);
                     if_(!(length_squared > 0.f) | !isfinite(length_squared), [&] { invalid = 1u; break_(); });
                     throughput = throughput * scattered.weight;
+                    volume_guide=volume_guide*scattered.weight;
                     eta_scale = eta_scale * scattered.eta * scattered.eta;
                     if_(!finite3(throughput) | !isfinite(eta_scale), [&] { invalid = 1u; break_(); });
                     if_(maximum_component(throughput) <= 0.f, [&] { break_(); });

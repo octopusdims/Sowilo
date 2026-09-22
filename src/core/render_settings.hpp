@@ -30,7 +30,7 @@ struct RenderSettings {
     // Reject numerical failures at explicit checkpoints and host exports.
     bool validate_numerics{};
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
-    VolumeSamplingKind volume_sampling{VolumeSamplingKind::Functional};
+    VolumeSamplingKind volume_sampling{VolumeSamplingKind::Collision};
     bool volume_statistics{};
 };
 } // namespace sowilo

@@ -29,7 +29,7 @@ constexpr std::array options{
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
     Option{"--transmittance", "NAME", "rrt (default), rt or dt transmittance estimator", 1, true},
-    Option{"--volume-sampling", "NAME", "functional (default) or collision distance sampling", 1, true},
+    Option{"--volume-sampling", "NAME", "collision (default) or functional distance sampling", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},

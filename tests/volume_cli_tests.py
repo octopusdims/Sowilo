@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-volume-cli-") as temporary:
 
     def render(name, extra=()):
         scene.write_text(json.dumps(document), encoding="utf-8")
-        execute([binary, scene, "--backend", backend, "--size", "24", "24", "--spp", "8", "--depth", "5",
+        execute([binary, scene, "--backend", backend, "--volume-sampling", "functional", "--size", "24", "24", "--spp", "8", "--depth", "5",
                  "--seed", "128", "--film", "exr", "--path", directory, "--out", name, *extra])
         record = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
         assert record["spp"] == 8 and record["numerics"]["failed_pixels"] == 0

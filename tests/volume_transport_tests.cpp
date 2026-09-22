@@ -400,7 +400,7 @@ void majorant_violation(Device &device) {
             estimator==1 ? "majorant violation did not fail delta tracking" : "minorant violation did not fail residual tracking");
     }
     host.camera={{2,2,1},{2,2,6},{0,1,0},.01f};
-    RenderSettings settings{.seed=42,.depth=0};
+    RenderSettings settings{.seed=42,.depth=0,.volume_sampling=VolumeSamplingKind::Functional};
     const auto geometry=upload_scene(device,host);
     const auto resources=prepare_render_resources(device,host,settings);
     MegaPathIntegrator invalid_render(device,geometry,resources,1,1,settings);
@@ -555,7 +555,8 @@ void renders(Device &device,bool native) {
     auto host=slab(); host.camera={{0,0,-1},{0,0,1},{0,1,0},.01f};
     host.media[0].sigma_s={};
     Environment env; env.image={1,1,{{1,1,1}}}; host.environment=env;
-    RenderSettings settings{.seed=42,.depth=0,.validate_numerics=true};
+    RenderSettings settings{.seed=42,.depth=0,.validate_numerics=true,
+                            .volume_sampling=VolumeSamplingKind::Functional};
     auto geometry=upload_scene(device,host);
     check(!geometry.accel.valid(),"pure volume scene built an acceleration structure");
     auto resources=prepare_render_resources(device,host,settings);
@@ -633,7 +634,8 @@ void absorption_primary(Device &device) {
     host.instances.push_back({.name="surface",.mesh_index=0,.material_index=0,.emitter_index=0u});
     const auto geometry=upload_scene(device,host);
     for (const auto estimator:{TransmittanceKind::Delta,TransmittanceKind::Ratio,TransmittanceKind::ResidualRatio}) {
-        RenderSettings settings{.seed=7541,.depth=0,.validate_numerics=true,.transmittance=estimator};
+        RenderSettings settings{.seed=7541,.depth=0,.validate_numerics=true,.transmittance=estimator,
+                                .volume_sampling=VolumeSamplingKind::Functional};
         const auto resources=prepare_render_resources(device,host,settings);
         MegaPathIntegrator integrator(device,geometry,resources,32,32,settings);
         (void)integrator.render_batch(1); const auto film=integrator.film();
@@ -663,7 +665,8 @@ void mesh_boundaries(Device &device) {
     // The built-in box is wound inward for Cornell rooms; reverse it for solids.
     host.instances.push_back({.name="outer",.mesh_index=0,.reverse_orientation=true,.medium_interface=MediumInterface{0u,~0u}});
     host.instances.push_back({.name="inner",.mesh_index=1,.reverse_orientation=true,.medium_interface=MediumInterface{1u,0u}});
-    RenderSettings settings{.seed=53,.depth=0,.validate_numerics=true};
+    RenderSettings settings{.seed=53,.depth=0,.validate_numerics=true,
+                            .volume_sampling=VolumeSamplingKind::Functional};
     auto geometry=upload_scene(device,host);
     auto render=[&] {
         auto resources=prepare_render_resources(device,host,settings);
@@ -781,7 +784,8 @@ void volume_emission(Device &device,unsigned count) {
     host.camera={{0,0,-1},{0,0,3},{0,1,0},.001f};
     host.media[0].sigma_a={}; host.media[0].sigma_s={}; host.media[0].emission={.4f,.2f,.1f};
     const auto geometry=upload_scene(device,host);
-    RenderSettings settings{.seed=7,.depth=0,.validate_numerics=true};
+    RenderSettings settings{.seed=7,.depth=0,.validate_numerics=true,
+                            .volume_sampling=VolumeSamplingKind::Functional};
     auto render=[&] {
         const auto resources=prepare_render_resources(device,host,settings);
         MegaPathIntegrator integrator(device,geometry,resources,2,2,settings);
