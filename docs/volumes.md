@@ -319,13 +319,22 @@ The functional comparisons use the same density hierarchy, distance proposal and
 homogeneous attenuation. `dt` couples three binary RGB survival estimators using
 shared candidate events, while `rt` multiplies fractional survival weights.
 The option specializes the kernel at recording time and is saved in render JSON.
+`--volume-control constant|trilinear-continuous|trilinear-discontinuous` selects
+the control field; constant remains the default. `--volume-control-resolution N`
+selects a power-of-two super-grid resolution from 1 to 128. Trilinear controls
+use exactly integrated cubic extinction along rays and strictly bounded signed
+residuals. See the [control and sampling experiments](residual-ratio-tracking-refinement.md)
+for preparation choices, costs, and reproduction instructions.
+
 `--volume-sampling functional` explicitly enables the functional integration
-in paper Section 5.2. It streams piecewise exponential transmittance and draws a
-random quadrature node on each scattering piece. Node weights are proportional
+in paper Section 5.2. It streams functional transmittance and draws random
+quadrature nodes on each scattering piece. `--volume-guide-rate N` scales its
+Poisson guide rate and `--volume-quadrature N` selects nodes per piece (both
+default to 1). Node weights are proportional
 to `sum_RGB(guide_color * T(s) * sigma_s(s)) * fluence_proxy(s)` divided by the
 within-piece node density. Weighted reservoir resampling selects one node, with
 an additional escape atom weighted by terminal transmittance. Path throughput
-uses `T(s)*sigma_s(s)/(node_density * selection_probability)`; this joint
+uses `T(s)*sigma_s(s)/(nodes_per_piece * node_density * selection_probability)`; this joint
 denominator is not the marginal PDF of the resampled distance.
 RRT reuses the sampled function; RT and DT estimate transmittance independently
 at the same nodes. The guide color follows the common RRT realization and
@@ -338,8 +347,10 @@ evaluated at the quadrature nodes; it is a sampling approximation. With no
 external lights it uses unit fluence. This is our explicit implementation
 choice: the paper does not specify its fluence reconstruction.
 
-The within-piece transmittance proposal integrates each exponential analytically
-and retains the selected location, denominator and transmittance, so memory is independent of the
+The within-piece proposal integrates an exponential analytically; with trilinear
+control its rate matches the piece's integrated optical thickness. Weights retain
+the actual exponential-of-quartic transmittance. The sampler
+retains the selected location, denominator and transmittance, so memory is independent of the
 number of tracking events. There is no fixed event limit or fallback PDF.
 The functional representation uses no transmittance roulette. The existing
 shadow roulette described below remains separate.

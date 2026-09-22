@@ -73,7 +73,7 @@ endif()
 target_link_libraries(sowilo_scene PUBLIC sowilo_volume_data)
 
 add_library(sowilo_gpu_volumes STATIC src/volume/gpu_volumes.cpp src/volume/emitter_distribution.cpp)
-target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime)
+target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime PRIVATE sowilo_volume_data)
 
 include(cmake/ImageDependencies.cmake)
 target_sources(sowilo_scene PRIVATE src/texture/image_loader.cpp)
@@ -148,7 +148,7 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS bounds medium density_grid vdb_loader nvdb_loader region gpu_volumes blackbody nano_layout nano_reader
             density_sampling traversal tracking_common tracking_options residual_control delta_tracking ratio_tracking residual_ratio_tracking phase transport
-            emitter_distribution emitter_sampling emission_tracking transmittance_function functional_sampling fluence)
+            emitter_distribution emitter_sampling emission_tracking transmittance_function functional_sampling fluence control_polynomial)
         set(header_check "${CMAKE_CURRENT_BINARY_DIR}/generated/volume_headers/${header}.cpp")
         file(GENERATE OUTPUT "${header_check}" CONTENT "#include \"volume/${header}.hpp\"\n")
         target_sources(sowilo_volume_headers PRIVATE "${header_check}")

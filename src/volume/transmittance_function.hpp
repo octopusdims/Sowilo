@@ -3,13 +3,23 @@
 
 namespace sowilo::gpu::volume {
 // A realized tracking is a function, not just a terminal weight. On each open
-// piece T(t) = prefix * exp(-extinction * (t-begin)); Poisson events introduce
+// piece T(t) = prefix * exp(-integral(control)); Poisson events introduce
 // jumps between pieces. Streaming/replaying this representation avoids a fixed
 // event-array capacity (and therefore avoids overflow truncation on long rays).
 struct TransmittancePiece {
     Float begin, end;
     Float3 prefix, extinction;
-    Float3 at(F t) const { return prefix*exponential(extinction,t-begin); }
+    ControlPolynomial control;
+    Float3 at(F t) const { return prefix*exponential(control.average(begin,t),t-begin); }
+    Float3 source_integral(V3 emission,UInt &state) const {
+        // Multiply the source before the length: an empty tail may extend to
+        // FLT_MAX while a legitimate residual prefix is greater than one.
+        if (!control.varying) return prefix*emission*attenuation_integral(extinction,end-begin);
+        // exp(-quartic) has no elementary integral. An independent uniform
+        // source quadrature node preserves the emission integral in expectation.
+        const auto u=(cast<float>(sampling::pcg_step(state)>>9u)+.5f)*0x1p-23f;
+        return scale(at(begin+(end-begin)*u)*emission,end-begin);
+    }
 };
 
 template<class Visitor>
@@ -18,28 +28,32 @@ Float3 transmittance_function(Walker &walker, F limit, UInt seed, UInt &invalid,
     Float3 tr=runes::float3{1,1,1};
     UInt state=seed; Float t=0.f;
     while_([&] { return (t<limit)&(invalid==0u); },[&] {
-        const auto segment=walker.interval(t,limit);
+        const auto segment=walker.interval(t,limit,estimator==TransmittanceKind::ResidualRatio);
         if_(!(segment.end>t),[&] { invalid=2u; break_(); });
-        Float3 control=runes::float3{};
-        if (estimator==TransmittanceKind::ResidualRatio) control=residual_control(segment,control_kind);
-        const auto analytic=segment.homogeneous_extinction+control;
+        ControlPolynomial control;
+        if (estimator==TransmittanceKind::ResidualRatio) control=control_polynomial(segment,control_kind);
+        auto analytic=control;
+        analytic.c[0]+=segment.homogeneous_extinction;
         Float rate=maximum_component(segment.heterogeneous_extinction_bound);
         if (estimator==TransmittanceKind::ResidualRatio) if_(rate>0.f,[&] {
-            rate=next_float_up(rate_scale*maximum(maximum_component(control-segment.heterogeneous_extinction_minimum),
-                maximum_component(segment.heterogeneous_extinction_bound-control)));
+            rate=residual_rate(segment,control);
+            if (rate_scale!=1.f) rate=next_float_up(rate_scale*rate);
         });
         while_([&] { return (t<segment.end)&(invalid==0u); },[&] {
             Float candidate=segment.end;
             if_((rate>0.f)&(maximum_component(tr)>0.f),[&] { candidate=next_candidate(t,rate,state); });
             const auto end=minimum(candidate,segment.end);
-            visit(TransmittancePiece{Float{t},Float{end},tr,Float3{analytic}},segment);
-            tr=tr*exponential(analytic,end-t);
+            const auto average=analytic.average(t,end);
+            visit(TransmittancePiece{Float{t},Float{end},tr,Float3{average},analytic},segment);
+            tr=tr*exponential(average,end-t);
             t=end;
             if_(candidate>=segment.end,[&] { break_(); });
             const auto extinction=walker.heterogeneous_extinction(t);
             if_(!finite3(extinction) | (maximum_component(extinction-segment.heterogeneous_extinction_bound)>0.f) |
                 (maximum_component(segment.heterogeneous_extinction_minimum-extinction)>0.f),[&] { invalid=2u; break_(); });
-            const auto residual=extinction-control;
+            const auto residual=extinction-control.at(t);
+            if (control.varying) if_((maximum_component(residual-segment.residual_maximum)>0.f) |
+                (maximum_component(segment.residual_minimum-residual)>0.f),[&] { invalid=2u; break_(); });
             Float3 weight=make_float3(1.f-extract<0>(residual)/rate,1.f-extract<1>(residual)/rate,1.f-extract<2>(residual)/rate);
             if (estimator==TransmittanceKind::Delta) {
                 const auto u=random(state);
@@ -59,12 +73,12 @@ struct FunctionValues {
 inline FunctionValues evaluate_function(Walker &walker,F limit,UInt seed,UInt &invalid,
     TransmittanceKind estimator,F first,F second) {
     FunctionValues result;
+    UInt source_state=sampling::pcg_hash(seed^0x517cc1b7u);
     transmittance_function(walker,limit,seed,invalid,estimator,ResidualControl::Paper,
         [&](const TransmittancePiece &piece,const Interval &interval) {
             if_((first>=piece.begin)&(first<=piece.end),[&] { result.first=piece.at(first); });
             if_((second>=piece.begin)&(second<=piece.end),[&] { result.second=piece.at(second); });
-            result.homogeneous_emission+=piece.prefix*interval.homogeneous_emission*
-                attenuation_integral(piece.extinction,piece.end-piece.begin);
+            result.homogeneous_emission+=piece.source_integral(interval.homogeneous_emission,source_state);
         });
     return result;
 }

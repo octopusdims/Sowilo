@@ -355,6 +355,42 @@ void file_roundtrip(Device &device) {
 }
 #endif
 }
+void trilinear_control_bounds() {
+    using namespace sowilo;
+    nanovdb::tools::build::FloatGrid source(0.f); auto accessor=source.getAccessor();
+    for (int x=-9;x<8;++x) for (int y=-4;y<7;++y) for (int z=-2;z<6;++z)
+        if ((x*x+3*y*y+5*z*z)%7) accessor.setValue({x,y,z},float(.1+.007*(x+10)*(y+5)+.002*z*z));
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    const auto grid=prepare_density_grid(handle,{});
+    auto native=handle.grid<float>()->getAccessor();
+    auto sampler=nanovdb::math::createSampler<1>(native);
+    for (auto kind:{VolumeControlKind::TrilinearContinuous,VolumeControlKind::TrilinearDiscontinuous}) {
+        const auto prepared=prepare_control_grid(grid,{kind,4});
+        auto visit=[&](auto &self,unsigned index,Vec3 low,Vec3 high)->void {
+            const auto &node=prepared.majorants[index];
+            if (node.children) {
+                const auto mid=(low+high)*.5f;
+                for (unsigned c=0;c<8;++c) self(self,node.children+c,
+                    {(c&4)?mid.x:low.x,(c&2)?mid.y:low.y,(c&1)?mid.z:low.z},
+                    {(c&4)?high.x:mid.x,(c&2)?high.y:mid.y,(c&1)?high.z:mid.z});
+                return;
+            }
+            const auto &control=prepared.controls[index];
+            for (unsigned x=0;x<=4;++x) for (unsigned y=0;y<=4;++y) for (unsigned z=0;z<=4;++z) {
+                const double u[]{x*.25,y*.25,z*.25}; double value=0.;
+                for (unsigned c=0;c<8;++c) value+=control.corners[c]*((c&4)?u[0]:1-u[0])*
+                    ((c&2)?u[1]:1-u[1])*((c&1)?u[2]:1-u[2]);
+                const nanovdb::Vec3d p{low.x+(high.x-low.x)*u[0],low.y+(high.y-low.y)*u[1],low.z+(high.z-low.z)*u[2]};
+                const double actual=sampler(p),residual=actual-value;
+                check(residual>=control.residual_minimum && residual<=control.residual_maximum,"trilinear residual escaped signed bound");
+                if (kind==VolumeControlKind::TrilinearContinuous && (x==0 || x==4) && (y==0 || y==4) && (z==0 || z==4))
+                    check(std::abs(value-actual)<2e-7,"shared corner does not match native density interpolation");
+            }
+        };
+        visit(visit,0,grid.bounds.min,grid.bounds.max);
+    }
+    std::cout<<"trilinear signed bounds and shared corners passed\n";
+}
 int main(int argc, char **argv) {
 #if defined(_WIN32)
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
@@ -371,6 +407,7 @@ int main(int argc, char **argv) {
         addressing_and_tiles(device);
         density_contract();
         density_statistics();
+        trilinear_control_bounds();
         nano_file_roundtrip(device);
 #if SOWILO_HAS_OPENVDB
         file_roundtrip(device);

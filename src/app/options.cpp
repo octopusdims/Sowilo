@@ -33,6 +33,8 @@ constexpr std::array options{
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--volume-guide-rate", "N", "Functional guide Poisson rate multiplier (1)", 1, true},
     Option{"--volume-quadrature", "N", "Functional scattering nodes per piece (1)", 1, true},
+    Option{"--volume-control", "NAME", "constant, trilinear-continuous or trilinear-discontinuous", 1, true},
+    Option{"--volume-control-resolution", "N", "Super-grid cells/axis, power of two from 1 to 128", 1, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
@@ -156,6 +158,18 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 else if (arg == "--volume-statistics") o.volume_statistics=true;
                 else if (arg == "--volume-guide-rate") o.functional.guide_rate=integer(take(),arg);
                 else if (arg == "--volume-quadrature") o.functional.quadrature_samples=integer(take(),arg);
+                else if (arg == "--volume-control") {
+                    const auto value=take();
+                    if (value=="constant") o.volume_control.kind=VolumeControlKind::Constant;
+                    else if (value=="trilinear-continuous") o.volume_control.kind=VolumeControlKind::TrilinearContinuous;
+                    else if (value=="trilinear-discontinuous") o.volume_control.kind=VolumeControlKind::TrilinearDiscontinuous;
+                    else throw std::invalid_argument("unknown volume control");
+                }
+                else if (arg == "--volume-control-resolution") {
+                    const auto value=integer(take(),arg);
+                    if (value>128 || (value&(value-1))) throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
+                    o.volume_control.resolution=value;
+                }
                 else if (arg == "--sampler") {
                     const auto value = take();
                     if (value == "independent") o.sampler = SamplerKind::Independent;

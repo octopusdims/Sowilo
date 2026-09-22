@@ -8,6 +8,15 @@ enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
 enum class TransmittanceKind { Delta, Ratio, ResidualRatio };
 enum class VolumeSamplingKind { Functional, Collision };
+enum class VolumeControlKind { Constant, TrilinearContinuous, TrilinearDiscontinuous };
+struct VolumeControlSettings {
+    VolumeControlKind kind{VolumeControlKind::Constant};
+    std::uint32_t resolution{}; // Zero retains the automatic super-grid resolution.
+};
+inline constexpr std::string_view volume_control_name(VolumeControlKind kind) {
+    return kind==VolumeControlKind::Constant?"constant":
+        kind==VolumeControlKind::TrilinearContinuous?"trilinear-continuous":"trilinear-discontinuous";
+}
 struct FunctionalSamplingSettings {
     std::uint32_t guide_rate{1};
     std::uint32_t quadrature_samples{1};
@@ -37,5 +46,6 @@ struct RenderSettings {
     VolumeSamplingKind volume_sampling{VolumeSamplingKind::Collision};
     bool volume_statistics{};
     FunctionalSamplingSettings functional;
+    VolumeControlSettings volume_control;
 };
 } // namespace sowilo

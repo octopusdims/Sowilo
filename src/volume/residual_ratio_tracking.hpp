@@ -14,6 +14,16 @@ inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
         channel(extract<1>(lower),extract<1>(selected),extract<1>(bound)),
         channel(extract<2>(lower),extract<2>(selected),extract<2>(bound)));
 }
+inline ControlPolynomial control_polynomial(const Interval &segment,ResidualControl kind) {
+    if (segment.polynomial.varying && kind==ResidualControl::Paper) return segment.polynomial;
+    ControlPolynomial result; result.c[0]=residual_control(segment,kind); return result;
+}
+inline Float residual_rate(const Interval &segment,const ControlPolynomial &control) {
+    if (control.varying) return next_float_up(maximum(maximum_component(-segment.residual_minimum),
+        maximum_component(segment.residual_maximum)));
+    return next_float_up(maximum(maximum_component(control.c[0]-segment.heterogeneous_extinction_minimum),
+        maximum_component(segment.heterogeneous_extinction_bound-control.c[0])));
+}
 inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
                                          UInt seed, UInt &invalid, UInt medium = UInt{0u},
                                          const TransmittanceOptions &options = {}) {
@@ -37,19 +47,22 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
         };
         // Controls depend on cell geometry, not the current ray length. Min/mean
         // variants are available for isolated comparisons using the same tracker.
-        const auto control = residual_control(segment,options.control);
-        const auto analytic = segment.homogeneous_extinction + control;
+        const auto control = control_polynomial(segment,options.control);
         // Extinction is in [lower,bound], so this rate bounds the absolute residual
         // in every RGB channel. Homogeneous extinction never inflates the rate.
-        const auto rate = next_float_up(maximum(maximum_component(control-lower),maximum_component(bound-control)));
+        const auto rate = residual_rate(segment,control);
         while_([&] { return (t < segment.end) & (invalid == 0u) & (maximum_component(tr) > 0.f); }, [&] {
-            const auto candidate = next_candidate(t,rate,state);
+            Float candidate=segment.end;
+            if_(rate>0.f,[&] { candidate=next_candidate(t,rate,state); });
             // Interleave analytic attenuation and residual weights; multiplying
             // exp(-control * full_length) first can underflow before compensation.
-            tr = tr * exponential(analytic,minimum(candidate,segment.end)-t);
+            const auto end=minimum(candidate,segment.end);
+            tr = tr * exponential(segment.homogeneous_extinction+control.average(t,end),end-t);
             if_(candidate >= segment.end, [&] { t = segment.end; break_(); });
             t = candidate;
-            const auto residual = checked_extinction(t)-control;
+            const auto residual = checked_extinction(t)-control.at(t);
+            if (control.varying) if_((maximum_component(residual-segment.residual_maximum)>0.f) |
+                (maximum_component(segment.residual_minimum-residual)>0.f),[&] { invalid=2u; });
             if_(invalid != 0u, [&] { break_(); });
             // Divide directly to avoid overflowing 1/rate for dilute media.
             tr = tr * make_float3(1.f-extract<0>(residual)/rate,

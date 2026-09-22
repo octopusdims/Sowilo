@@ -14,7 +14,7 @@ void near(double a,double b,double tolerance,const std::string &why) {
     check(std::isfinite(a)&&std::abs(a-b)<=tolerance,why+": "+std::to_string(a)+" != "+std::to_string(b));
 }
 void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bool emit=true,
-    FunctionalSamplingSettings settings={}) {
+    FunctionalSamplingSettings settings={},VolumeControlSettings controls={}) {
     Medium medium{.name="test",.kind=grid?MediumKind::Grid:MediumKind::Homogeneous,
         .sigma_a={.12f,.24f,.36f},.sigma_s={.18f,.16f,.14f},.emission={.4f,.2f,.1f}};
     if (emission_only) { medium.sigma_a={}; medium.sigma_s={}; }
@@ -31,7 +31,7 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
     }
     const std::array media{medium};
     const std::array regions{Volume{.name="slab",.medium_index=0,.bounds={{0,0,0},{7,7,7}}}};
-    const auto volumes=upload_volumes(device,media,regions);
+    const auto volumes=upload_volumes(device,media,regions,nullptr,controls);
     constexpr unsigned fields=7;
     auto output=device.create_buffer<float3>(count*fields);
     auto errors=device.create_buffer<std::uint32_t>(count);
@@ -137,6 +137,93 @@ void phase_position_test(Device &device,unsigned count) {
     check(witnesses>0,"translated fixture did not expose local/world coordinate rounding disagreement");
     std::cout << "phase position consistency witnesses=" << witnesses << '\n';
 }
+void trilinear_integral_test(Device &device,bool tiny=false) {
+    const float density_unit=tiny?1e-20f:1.f,world_unit=tiny?1e-20f:1.f;
+    auto density=[](Vec3 p) { return 1.+.05*p.x+.1*p.y+.02*p.z+.03*p.x*p.y*p.z; };
+    nanovdb::tools::build::FloatGrid source(0.f); auto accessor=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z)
+        accessor.setValue({x,y,z},density_unit*float(density({float(x),float(y),float(z)})));
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    const std::array media{Medium{.kind=MediumKind::Grid,.sigma_a=Vec3{.1f,.2f,.3f}/world_unit,.density_scale=1.f/density_unit,.grid=grid},
+        Medium{.kind=MediumKind::Homogeneous,.sigma_a=Vec3{.01f,.02f,.03f}/world_unit}};
+    Volume transformed{.medium_index=0};
+    transformed.object_to_world(0,0)=2.f; transformed.object_to_world(0,1)=.3f;
+    transformed.object_to_world(1,1)=.5f; transformed.object_to_world(2,2)=1.5f;
+    transformed.object_to_world(0,3)=7.f;
+    for (unsigned row=0;row<3;++row) for (unsigned column=0;column<4;++column)
+        transformed.object_to_world(row,column)*=world_unit;
+    const std::array regions{transformed,transformed,Volume{.medium_index=1,.bounds={{-20,-20,-20},{20,20,20}}}};
+    const Vec3 local_origin{1.5f,1.6f,1.7f},local_direction=normalize(Vec3{.7f,.5f,.4f});
+    constexpr float local_length=1.8f;
+    const auto world_delta=transform_vector(transformed.object_to_world,local_direction);
+    const auto world_origin=transform_point(transformed.object_to_world,local_origin);
+    const auto world_direction=normalize(world_delta); const float limit=local_length*length(world_delta);
+    // Simpson integrates the cubic restriction of the trilinear field exactly.
+    const double integral=limit*(density(local_origin)+4*density(local_origin+local_direction*(local_length*.5f))+
+        density(local_origin+local_direction*local_length))/6.;
+    for (auto kind:{VolumeControlKind::TrilinearContinuous,VolumeControlKind::TrilinearDiscontinuous}) {
+        const auto volumes=upload_volumes(device,media,regions,nullptr,{kind,4});
+        auto output=device.create_buffer<float3>(1024); auto errors=device.create_buffer<std::uint32_t>(1024);
+        Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
+            using namespace sowilo::gpu;
+            const auto id=dispatch_id().x; UInt invalid=0u;
+            out.write(id,volume::transmittance(volumes,Float3{to_runes(world_origin)},Float3{to_runes(world_direction)},
+                Float{limit},sampling::pcg_hash(id+671u),invalid,UInt{0u},TransmittanceKind::ResidualRatio,{.roulette=false}));
+            status.write(id,invalid);
+        };
+        const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+        require(commands.dispatch(pipeline(output,errors),1024)); require(require(device.submit(std::move(commands))).wait());
+        for (auto code:require(errors.download())) check(code==0,"trilinear residual bound violated");
+        for (const auto value:require(output.download())) for (unsigned c=0;c<3;++c)
+            near(value[c],std::exp(-double(c+1)*(.2*integral+.01*limit)/world_unit),3e-6,"trilinear exact integral with transformed overlap");
+    }
+    std::cout<<"trilinear cubic integration and transformed overlap passed\n";
+}
+void homogeneous_source_test(Device &device,unsigned count) {
+    nanovdb::tools::build::FloatGrid source(0.f); auto accessor=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z)
+        accessor.setValue({x,y,z},.2f+.2f*x);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    const std::array media{Medium{.kind=MediumKind::Grid,.sigma_a={.1f,.2f,.3f},.grid=grid},
+        Medium{.kind=MediumKind::Homogeneous,.emission={.4f,.2f,.1f}}};
+    const std::array regions{Volume{.medium_index=0},Volume{.medium_index=1,.bounds={{0,0,0},{7,7,7}}}};
+    const auto volumes=upload_volumes(device,media,regions,nullptr,{VolumeControlKind::TrilinearContinuous,4});
+    auto output=device.create_buffer<float3>(count);auto flags=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;UInt invalid=0u;Float3 beta=float3{1,1,1};
+        const auto result=volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
+            Float{0x1.fffffep127f},beta,sampling::pcg_hash(id+313u),invalid,UInt{0u},TransmittanceKind::ResidualRatio,Bool{false});
+        volume::ControlPolynomial control;
+        for (bool varying:{false,true}) {
+            control.varying=varying;control.length=0x1.fffffep127f;
+            const volume::TransmittancePiece empty{Float{0.f},Float{0x1.fffffep127f},Float3{float3{2,2,2}},Float3{float3{}},control};
+            UInt source_state=13u;
+            const auto value=empty.source_integral(Float3{float3{}},source_state);
+            if_(!finite3(value) | (maximum_component(value)!=0.f),[&]{invalid=2u;});
+        }
+        out.write(id,result.emission);errors.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,flags),count));require(require(device.submit(std::move(commands))).wait());
+    for (auto v:require(flags.download())) check(v==0,"polynomial homogeneous-source numerical failure");
+    const auto values=require(output.download());
+    for (unsigned c=0;c<3;++c) {
+        double expected=0.,sum=0.,squares=0.;
+        constexpr unsigned steps=65536;
+        for (unsigned i=0;i<steps;++i) {
+            const double x=7.*(i+.5)/steps;
+            expected+=std::exp(-(.1*(c+1))*(.1+.2*x+.1*x*x))*7./steps;
+        }
+        expected*=std::array{.4,.2,.1}[c];
+        for (auto v:values) { sum+=v[c];squares+=double(v[c])*v[c]; }
+        const double mean=sum/count,variance=squares/count-mean*mean;
+        near(mean,expected,6*std::sqrt(variance/count)+2e-5,"homogeneous emission under varying control");
+    }
+    std::cout<<"homogeneous source under trilinear attenuation passed\n";
+}
 }
 int main(int argc,char **argv) {
     try {
@@ -146,7 +233,12 @@ int main(int argc,char **argv) {
         sampling_test(device,count,true,true);
         sampling_test(device,count,true,false,false);
         sampling_test(device,count,true,false,true,{4,3});
+        sampling_test(device,count,true,false,true,{2,1},{VolumeControlKind::TrilinearContinuous,4});
+        sampling_test(device,count,true,false,true,{2,1},{VolumeControlKind::TrilinearDiscontinuous,4});
         phase_position_test(device,count);
+        trilinear_integral_test(device);
+        trilinear_integral_test(device,true);
+        homogeneous_source_test(device,count);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

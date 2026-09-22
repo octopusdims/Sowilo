@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/density_sampling.hpp"
 #include "volume/tracking_options.hpp"
+#include "volume/control_polynomial.hpp"
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -12,6 +13,8 @@ struct Interval {
     Float3 heterogeneous_extinction_bound = runes::float3{};
     Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
     Float3 heterogeneous_extinction_control = runes::float3{};
+    ControlPolynomial polynomial;
+    Float3 residual_minimum=runes::float3{}, residual_maximum=runes::float3{};
     Float3 scattering_average = runes::float3{};
     Float grid_source_bound = 0.f;
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
@@ -24,6 +27,8 @@ struct RegionRay {
     Float enter = 0.f, exit;
     Bool intersects = true;
     std::unique_ptr<NanoAccessor> reader;
+    Float3 cell_low=runes::float3{},cell_high=runes::float3{};
+    UInt cell_index=0u;
     // Transform the direction without normalizing it: t remains world metres.
     RegionRay(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u}) : region(&v), origin(transformed(v.world_to_local,o,true)),
         direction(transformed(v.world_to_local,d,false)), exit(limit) {
@@ -105,6 +110,7 @@ struct RegionRay {
                 end_axis(extract<0>(origin),extract<0>(direction),extract<0>(lo),extract<0>(hi));
                 end_axis(extract<1>(origin),extract<1>(direction),extract<1>(lo),extract<1>(hi));
                 end_axis(extract<2>(origin),extract<2>(direction),extract<2>(lo),extract<2>(hi));
+                if (!v.trilinear_control.empty()) { cell_low=lo; cell_high=hi; cell_index=index; }
                 const auto st = v.sigma_a + v.sigma_s;
                 const float extinction = std::max({st.x,st.y,st.z});
                 const auto maximum_density = bitcast<float>(extract<0>(node));
@@ -142,15 +148,45 @@ struct RegionRay {
             }
         });
     }
+    void polynomial(F t,Interval &segment) {
+        const auto &v=*region;
+        if (!v.grid || v.trilinear_control.empty()) return;
+        if_(active(t),[&] {
+            const auto extent=cell_high-cell_low;
+            const auto offset=origin+scale(direction,t)-cell_low;
+            const auto delta=scale(direction,segment.polynomial.length);
+            const auto px=extract<0>(offset)/extract<0>(extent),qx=extract<0>(delta)/extract<0>(extent);
+            const auto py=extract<1>(offset)/extract<1>(extent),qy=extract<1>(delta)/extract<1>(extent);
+            const auto pz=extract<2>(offset)/extract<2>(extent),qz=extract<2>(delta)/extract<2>(extent);
+            auto along_y=[&](const runes::Float4 &values) {
+                const auto dz0=extract<1>(values)-extract<0>(values),dz1=extract<3>(values)-extract<2>(values);
+                const auto a0=extract<0>(values)+dz0*pz,a1=dz0*qz;
+                const auto b0=extract<2>(values)+dz1*pz,b1=dz1*qz;
+                return std::array<Float,3>{Float{a0+(b0-a0)*py},Float{a1+(b1-a1)*py+(b0-a0)*qy},Float{(b1-a1)*qy}};
+            };
+            const auto a=along_y(v.trilinear_control->read(cell_index*3u));
+            const auto b=along_y(v.trilinear_control->read(cell_index*3u+1u));
+            const std::array<Float,4> c{Float{a[0]+(b[0]-a[0])*px},Float{a[1]+(b[1]-a[1])*px+(b[0]-a[0])*qx},
+                Float{a[2]+(b[2]-a[2])*px+(b[1]-a[1])*qx},Float{(b[2]-a[2])*qx}};
+            const Float3 st=to_runes(v.sigma_a+v.sigma_s);
+            for (unsigned i=0;i<4;++i) segment.polynomial.c[i]+=scale(st,c[i]*v.density_scale);
+            const auto bounds=v.trilinear_control->read(cell_index*3u+2u);
+            const auto lo=segment.residual_minimum+scale(st,extract<0>(bounds)*v.density_scale);
+            const auto hi=segment.residual_maximum+scale(st,extract<1>(bounds)*v.density_scale);
+            segment.residual_minimum=make_float3(next_float_down(extract<0>(lo)),next_float_down(extract<1>(lo)),next_float_down(extract<2>(lo)));
+            segment.residual_maximum=make_float3(next_float_up(extract<0>(hi)),next_float_up(extract<1>(hi)),next_float_up(extract<2>(hi)));
+        });
+    }
 };
 class Walker {
     std::vector<std::unique_ptr<RegionRay>> rays;
     bool include_emission;
     TrackingStatistics *statistics;
+    bool trilinear;
 public:
     Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
-           TrackingStatistics *stats = nullptr)
-        : include_emission(emission), statistics(stats) {
+           TrackingStatistics *stats = nullptr,bool control=true)
+        : include_emission(emission), statistics(stats),trilinear(volumes.trilinear&&control) {
         for (const auto &v : volumes.regions) {
             const auto extinction = v.sigma_a + v.sigma_s;
             // Select resources while recording the kernel. Source-only regions
@@ -159,10 +195,15 @@ public:
             rays.push_back(std::make_unique<RegionRay>(v,o,d,limit,medium));
         }
     }
-    Interval interval(F t, F limit) {
+    Interval interval(F t, F limit,bool control=true) {
         if (statistics) statistics->intervals += 1u;
         Interval result{Float{limit}};
         for (auto &r : rays) r->interval(t,result,include_emission);
+        if (trilinear && control) {
+            result.polynomial.varying=true;
+            result.polynomial.begin=t; result.polynomial.length=result.end-t;
+            for (auto &r:rays) r->polynomial(t,result);
+        }
         const auto h = maximum_component(result.homogeneous_extinction);
         if_((result.majorant > 0.f) | (h > 0.f), [&] { result.majorant = next_float_up(result.majorant + h); });
         return result;

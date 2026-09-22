@@ -8,7 +8,7 @@ namespace sowilo::gpu::volume {
 // beta is retained across null mesh interfaces by the integrator.
 inline Float3 emission_integral(const GpuVolumes &volumes,V3 origin,V3 direction,F limit,
                                Float3 &beta,UInt seed,UInt &invalid,UInt medium=UInt{0u},TrackingStatistics *statistics=nullptr) {
-    Walker walker(volumes,origin,direction,limit,medium,true,statistics);
+    Walker walker(volumes,origin,direction,limit,medium,true,statistics,false);
     Float3 emitted=runes::float3{};
     UInt state=seed; Float t=0.f;
     while_([&]{return (t<limit)&(invalid==0u)&(maximum_component(beta)>0.f);},[&]{

@@ -28,6 +28,7 @@ struct RenderOptions {
     VolumeSamplingKind volume_sampling{VolumeSamplingKind::Collision};
     bool volume_statistics{};
     FunctionalSamplingSettings functional;
+    VolumeControlSettings volume_control;
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
 struct AovOutput { Aov kind; std::filesystem::path path; };

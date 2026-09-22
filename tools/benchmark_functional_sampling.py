@@ -9,6 +9,7 @@ import subprocess
 import numpy as np
 import benchmark_transmittance as base
 from benchmark_scattering import CASES
+from benchmark_scattering import render as reference_render
 from compare_exr import read_exr
 
 def main():
@@ -22,16 +23,40 @@ def main():
     parser.add_argument('--cases',nargs='+',default=['teapot-cloud','teapot-rgb'])
     parser.add_argument('--seeds',nargs='+',type=int,default=[7,19,43])
     parser.add_argument('--budget-spp',type=int,default=128)
+    parser.add_argument('--reference-spp',type=int,default=0,help='Generate two fresh collision references instead of reusing EXRs')
     args=parser.parse_args();root=args.output.resolve();reference_root=args.reference.resolve()
     root.mkdir(parents=True);base.EXE=args.renderer.resolve();base.SCENES=args.scene_root.resolve()/'scenes'
     base.provenance(root);binary_hash=base.sha(base.EXE)
+    inputs=json.loads((reference_root/'inputs.json').read_text())
+    for case in args.cases:
+        source_case={'teapot-rgb':'teapot-cloud','smoke-volume':'smoke-plume'}.get(case,case)
+        for path,digest in inputs[source_case]['inputs'].items():
+            assert base.sha(path)==digest,'Scene asset changed: '+path
+    shutil.copyfile(reference_root/'inputs.json',root/'inputs.json')
     variants=json.loads(args.variants.read_text());shutil.copyfile(args.variants,root/'variants.json')
     records=[];summary={}
     for case in args.cases:
         shutil.copyfile(reference_root/(case+'.json'),root/(case+'.json'))
         width,height,depth=CASES[case]
-        reference=sum(read_exr(reference_root/f'ref-{case}-{name}'/'image.exr',args.reader.resolve())
-                      for name in ('collision','collision-check'))*.5
+        ref_root=reference_root
+        if args.reference_spp:
+            ref_root=root
+            for label,seed in [('collision',190739),('collision-check',590839)]:
+                assert base.sha(base.EXE)==binary_hash,'Renderer changed during reference rendering'
+                reference_render(root,case,'rrt',args.reference_spp,seed,f'ref-{case}-{label}','collision')
+        reference_images=[];reference_records=[]
+        for name in ('collision','collision-check'):
+            folder=ref_root/f'ref-{case}-{name}'
+            record=json.loads((folder/'record.json').read_text())
+            assert record['image_sha256']==base.sha(folder/'image.exr'),'Reference image changed'
+            assert record['input_sha256']==base.sha(root/(case+'.json')),'Reference scene differs'
+            reference_records.append(record)
+            reference_images.append(read_exr(folder/'image.exr',args.reader.resolve()))
+        reference=sum(reference_images)*.5
+        # Difference/2 estimates the noise in the average of two independent refs.
+        reference_noise=float(np.mean(((reference_images[0]-reference_images[1])*.5)**2))
+        (root/f'{case}-reference.json').write_text(json.dumps({'records':reference_records,
+            'noise_mse_estimate':reference_noise,'noise_rmse_estimate':math.sqrt(reference_noise)},indent=2))
         old_pilot=json.loads((reference_root/f'pilot-{case}-rrt'/'record.json').read_text())
         budget=old_pilot['queries_per_pixel']/old_pilot['spp']*args.budget_spp
         summary[case]={}
@@ -56,14 +81,23 @@ def main():
             (folder/'record.json').write_text(json.dumps(record,indent=2));records.append(record)
             print(label,f'spp={spp} mse={mse:.6g} queries/px={queries:.1f} gpu={milliseconds/1000:.3f}s',flush=True)
             return record
+        samples={};measured={v['name']:[] for v in variants}
         for variant in variants:
             pilot=render(variant,16,982451653,f'pilot-{case}-{variant["name"]}')
-            spp=max(1,math.floor(budget*16/pilot['queries_per_pixel']+.5))
-            rows=[render(variant,spp,seed,f'measure-{case}-{variant["name"]}-{seed}') for seed in args.seeds]
-            summary[case][variant['name']]={key:float(np.mean([row[key] for row in rows])) for key in
-                ('mse','queries_per_pixel','gpu_ms','query_error_product','gpu_error_product')}
-            summary[case][variant['name']]['mse_range']=[min(r['mse'] for r in rows),max(r['mse'] for r in rows)]
+            samples[variant['name']]=max(1,math.floor(budget*16/pilot['queries_per_pixel']+.5))
+        for seed_index,seed in enumerate(args.seeds):
+            # Rotate mode order to distribute warm-up and thermal drift.
+            for index in range(len(variants)):
+                variant=variants[(index+seed_index)%len(variants)];name=variant['name']
+                measured[name].append(render(variant,samples[name],seed,f'measure-{case}-{name}-{seed}'))
+            for name,rows in measured.items():
+                summary[case][name]={key:float(np.mean([row[key] for row in rows])) for key in
+                    ('mse','queries_per_pixel','gpu_ms','query_error_product','gpu_error_product')}
+                summary[case][name]['mse_range']=[min(r['mse'] for r in rows),max(r['mse'] for r in rows)]
+                if len(rows)>1:
+                    summary[case][name]['mse_standard_error']=float(np.std([r['mse'] for r in rows],ddof=1)/math.sqrt(len(rows)))
             (root/'summary.json').write_text(json.dumps(summary,indent=2))
+            (root/'records.json').write_text(json.dumps(records,indent=2))
     (root/'records.json').write_text(json.dumps(records,indent=2))
 
 if __name__=='__main__': main()

@@ -95,6 +95,10 @@ int main() {
         check(parse({"a.json","--volume-guide-rate","4"}).functional.guide_rate==4,"functional guide rate option");
         check(parse({"a.json","--volume-quadrature","3"}).functional.quadrature_samples==3,"functional quadrature option");
         rejects({"a.json","--volume-guide-rate","0"}); rejects({"a.json","--volume-quadrature","0"});
+        check(parse({"a.json","--volume-control","trilinear-continuous"}).volume_control.kind==sowilo::VolumeControlKind::TrilinearContinuous,"continuous control option");
+        check(parse({"a.json","--volume-control","trilinear-discontinuous","--volume-control-resolution","16"}).volume_control.resolution==16,"control resolution option");
+        rejects({"a.json","--volume-control","bad"}); rejects({"a.json","--volume-control-resolution","3"});
+        rejects({"a.json","--volume-control-resolution","256"}); rejects({"a.json","--volume-control-resolution","0"});
         rejects({"a.json","--volume-sampling","bad"}); rejects({"a.json","--volume-sampling"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

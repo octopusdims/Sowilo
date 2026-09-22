@@ -44,7 +44,7 @@ struct DistanceReservoir {
                 const auto offset=truncated_exponential(rate,length,open_random(state));
                 distance=maximum(piece.begin,minimum(next_float_down(piece.end),piece.begin+offset));
                 const auto actual_offset=distance-piece.begin;
-                transmittance=piece.prefix*exponential(piece.extinction,actual_offset);
+                transmittance=piece.at(distance);
                 unnormalized_pdf=component_sum(guided*exponential(piece.extinction,actual_offset));
             });
         });
@@ -113,8 +113,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
                 },fluence,settings.quadrature_samples);
             });
             if (volumes.emissive) {
-                homogeneous_emission+=piece.prefix*segment.homogeneous_emission*
-                    attenuation_integral(piece.extinction,piece.end-piece.begin);
+                homogeneous_emission+=piece.source_integral(segment.homogeneous_emission,source_state);
                 if_(segment.grid_source_bound>0.f,[&] {
                     source.observe(piece,scale(importance,segment.grid_source_bound),source_state);
                 });

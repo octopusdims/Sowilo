@@ -49,7 +49,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
         }
         regions.push_back(region);
     }
-    if (!regions.empty()) result.volumes = upload_volumes(device, host.media, regions, metrics);
+    if (!regions.empty()) result.volumes = upload_volumes(device, host.media, regions, metrics,settings.volume_control);
     StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};
     const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);

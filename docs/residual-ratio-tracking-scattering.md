@@ -153,10 +153,6 @@ and retains numerical/bound checking. Analysis needs NumPy and Matplotlib.
 Source archives, revisions, binary/DLL hashes, input hashes, exact commands,
 render logs, per-submission timings and linear EXRs are retained in the output.
 
-The optional trilinearly varying control experiment in Figure 13 remains
-separate from this piecewise-constant implementation. No result here implies
-a universal sixfold or 2.3-fold improvement.
-
 On macOS use the Metal build and validation procedures in
 [validation](validation.md#repeating-checks). These specialized benchmark tools
 select Vulkan; their Bash commands target Linux and do not provide a Metal run.

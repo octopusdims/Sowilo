@@ -30,11 +30,17 @@ void validate_medium(const Medium &medium) {
 struct GridBuffers {
     runes::Buffer<std::uint32_t> density;
     runes::Buffer<runes::uint4> majorants;
+    runes::Buffer<runes::float4> trilinear;
+    std::vector<MajorantNode> nodes;
 };
-GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid) {
+GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,VolumeControlSettings settings) {
+    DensityGrid control_grid;
+    const bool rebuild=settings.resolution || settings.kind!=VolumeControlKind::Constant;
+    if (rebuild) control_grid=prepare_control_grid(grid,settings);
+    const auto &tree=rebuild?control_grid.majorants:grid.majorants;
     std::vector<runes::uint4> nodes;
-    nodes.reserve(grid.majorants.size());
-    for (const auto &node : grid.majorants) {
+    nodes.reserve(tree.size());
+    for (const auto &node : tree) {
         if (!std::isfinite(node.maximum) || !std::isfinite(node.minimum) || !std::isfinite(node.average) ||
             node.minimum < 0.f || node.average < node.minimum || node.average > node.maximum)
             throw std::invalid_argument("volume density statistics require 0 <= minimum <= average <= maximum");
@@ -44,14 +50,25 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid)
     // Runes also checks the backend's actual maximum storage-buffer range.
     auto density = check_gpu(device.create_buffer<std::uint32_t>(grid.words));
     auto majorants = check_gpu(device.create_buffer<runes::uint4>(nodes));
-    return {std::move(density), std::move(majorants)};
+    runes::Buffer<runes::float4> trilinear;
+    if (!control_grid.controls.empty()) {
+        std::vector<runes::float4> values;
+        for (const auto &c:control_grid.controls) {
+            values.push_back({c.corners[0],c.corners[1],c.corners[2],c.corners[3]});
+            values.push_back({c.corners[4],c.corners[5],c.corners[6],c.corners[7]});
+            values.push_back({c.residual_minimum,c.residual_maximum,0,0});
+        }
+        trilinear=check_gpu(device.create_buffer<runes::float4>(values));
+    }
+    return {std::move(density), std::move(majorants),std::move(trilinear),tree};
 }
 } // namespace
 
 GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> media,
-                          std::span<const Volume> regions, StartupMetrics *metrics) {
+                          std::span<const Volume> regions, StartupMetrics *metrics,VolumeControlSettings settings) {
     StartupTimer timer{metrics, "volume_upload"};
     GpuVolumes result;
+    result.trilinear=settings.kind!=VolumeControlKind::Constant;
     std::map<const DensityGrid *, GridBuffers> shared;
     using ControlKey = std::tuple<const DensityGrid *,double,double,double,double>;
     std::map<ControlKey,runes::Buffer<runes::float3>> controls;
@@ -60,9 +77,10 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
     auto buffers = [&](const DensityGrid &grid) -> const GridBuffers & {
         auto [it, inserted] = shared.try_emplace(&grid);
         if (inserted) {
-            it->second = upload_density(device,grid);
+            it->second = upload_density(device,grid,settings);
             result.density_bytes += grid.words.size()*4;
-            result.majorant_bytes += grid.majorants.size()*sizeof(runes::uint4);
+            result.majorant_bytes += it->second.nodes.size()*sizeof(runes::uint4);
+            if (!it->second.trilinear.empty()) result.residual_control_bytes+=it->second.nodes.size()*3*sizeof(runes::float4);
         }
         return it->second;
     };
@@ -95,6 +113,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             bound *= double(grid.majorants.front().maximum) * medium.density_scale;
             const auto &data = buffers(grid);
             v.density = data.density; v.majorants = data.majorants;
+            v.trilinear_control=data.trilinear;
             if (thermal) {
                 const auto &temperature = *medium.temperature_grid;
                 v.temperature_varying = !temperature.empty();
@@ -142,7 +161,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             const ControlKey key{medium.grid.get(),diagonal,coefficient[0],coefficient[1],coefficient[2]};
             auto [it,inserted] = controls.try_emplace(key);
             if (inserted) {
-                const auto &nodes = medium.grid->majorants;
+                const auto &nodes = buffers(*medium.grid).nodes;
                 std::vector<runes::float3> values(nodes.size());
                 auto build = [&](auto &self,unsigned index,double size) -> void {
                     const auto &node = nodes[index];

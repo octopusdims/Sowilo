@@ -1,5 +1,6 @@
 #pragma once
 #include "volume/medium.hpp"
+#include "core/render_settings.hpp"
 #include <runes/runtime.hpp>
 #include <span>
 #include <vector>
@@ -15,6 +16,7 @@ struct GpuVolume {
     runes::Buffer<std::uint32_t> density;
     runes::Buffer<runes::uint4> majorants; // max, children, min, average (float bits)
     runes::Buffer<runes::float3> residual_control; // Per-cell RGB, in world inverse metres.
+    runes::Buffer<runes::float4> trilinear_control; // Three entries/node: 8 corners, signed residual bounds.
     std::uint32_t root_byte{};
     bool grid{};
     bool emissive{};
@@ -47,9 +49,10 @@ struct GpuVolumes {
     bool emissive{};
     bool scattering{};
     std::uint64_t residual_control_bytes{};
+    bool trilinear{};
 };
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>,
-    std::span<const Volume>, StartupMetrics * = nullptr);
+    std::span<const Volume>, StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

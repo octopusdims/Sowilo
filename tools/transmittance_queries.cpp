@@ -31,12 +31,21 @@ constexpr Method methods[]{
 }
 int main(int argc,char **argv) {
     try {
-        if (argc<3 || argc>8) throw std::runtime_error(
-            "usage: sowilo_transmittance_queries GRID OUTPUT [WIDTH=192] [HEIGHT=192] [MAX_QUERIES_PER_PIXEL=64] [BACKEND=auto] [PEAK_OPTICAL_DEPTH=8]");
+        if (argc<3 || argc>10) throw std::runtime_error(
+            "usage: sowilo_transmittance_queries GRID OUTPUT [WIDTH=192] [HEIGHT=192] [MAX_QUERIES_PER_PIXEL=64] [BACKEND=auto] [PEAK_OPTICAL_DEPTH=8] [CONTROL] [RESOLUTION]");
         const std::filesystem::path input=argv[1],output=argv[2];
         const unsigned width=argc>3?std::stoul(argv[3]):192,height=argc>4?std::stoul(argv[4]):192;
         const double budget=argc>5?std::stod(argv[5]):64.;
         const double peak=argc>7?std::stod(argv[7]):8.;
+        VolumeControlSettings control;
+        const bool control_experiment=argc>8;
+        if (control_experiment) {
+            const std::string name=argv[8];
+            if (name=="trilinear-continuous") control.kind=VolumeControlKind::TrilinearContinuous;
+            else if (name=="trilinear-discontinuous") control.kind=VolumeControlKind::TrilinearDiscontinuous;
+            else if (name!="constant") throw std::runtime_error("unknown control");
+            if (argc>9) control.resolution=std::stoul(argv[9]);
+        }
         if (!width || !height || width>4096 || height>4096 || !(budget>=16 && budget<=1024) || !(peak>0 && peak<=256))
             throw std::runtime_error("invalid dimensions or query budget");
         if (std::filesystem::exists(output)) throw std::runtime_error("output must be a new directory");
@@ -93,6 +102,7 @@ int main(int argc,char **argv) {
             {"camera","fixed pixel centres, orthographic along index Z, 5% XY support padding"},
             {"density_bytes",grid->words.size()*4},{"majorant_nodes",grid->majorants.size()},
             {"results",Json::array()}};
+        manifest["control"]={{"kind",volume_control_name(control.kind)},{"resolution",control.resolution}};
         for (bool colored:{false,true}) {
             const std::string color=colored?"rgb":"gray";
             const auto dir=output/color; std::filesystem::create_directory(dir);
@@ -104,10 +114,12 @@ int main(int argc,char **argv) {
             const Vec3 sigma=colored?Vec3{scale*.25f,scale,scale*2}:Vec3{scale,scale,scale};
             const std::vector<Medium> media{{.name="absorption",.kind=MediumKind::Grid,.sigma_a=sigma,.grid=grid}};
             const std::vector<Volume> regions{{.name="grid",.medium_index=0}};
-            const auto volumes=upload_volumes(device,media,regions);
+            const auto preparation=Clock::now();
+            const auto volumes=upload_volumes(device,media,regions,nullptr,control);
+            const double preparation_ms=elapsed(preparation);
             const auto controls=check_gpu(volumes.regions[0].residual_control.download());
             unsigned leaf_channels=0,capped_channels=0;
-            for (unsigned i=0;i<grid->majorants.size();++i) if (!grid->majorants[i].children) {
+            for (unsigned i=0;!control_experiment && i<grid->majorants.size();++i) if (!grid->majorants[i].children) {
                 for (unsigned c=0;c<3;++c) {
                     ++leaf_channels;
                     const double average=double(grid->majorants[i].average)*to_runes(sigma)[c];
@@ -135,9 +147,28 @@ int main(int argc,char **argv) {
                 reference_error=std::max(reference_error,std::abs(double(gpu_reference[i][c])-to_runes(reference[i])[c]));
             if (!(reference_error<1e-4)) throw std::runtime_error("CPU/GPU reference mismatch: "+std::to_string(reference_error));
             manifest[color]={{"sigma",{sigma.x,sigma.y,sigma.z}},{"cpu_gpu_reference_max_abs",reference_error},
+                {"preparation_ms",preparation_ms},{"majorant_bytes",volumes.majorant_bytes},
                 {"control_bytes",volumes.residual_control_bytes},{"leaf_control_channels",leaf_channels},
                 {"paper_control_below_average_channels",capped_channels}};
+            if (control_experiment) {
+                Kernel1D control_kernel=[=](BufferWrite<float3> out) {
+                    using namespace sowilo::gpu;
+                    volume::Walker walker(volumes,rays->read(dispatch_id().x),Float3{to_runes(direction)},Float{limit});
+                    Float t=0.f; Float3 optical=float3{};
+                    while_([&]{return t<limit;},[&] {
+                        const auto segment=walker.interval(t,Float{limit});
+                        const auto polynomial=volume::control_polynomial(segment,volume::ResidualControl::Paper);
+                        optical+=gpu::scale(polynomial.average(t,segment.end),segment.end-t); t=segment.end;
+                    });
+                    out.write(dispatch_id().x,volume::exponential(optical,Float{1.f}));
+                };
+                const auto pipeline=check_gpu(device.compile(control_kernel)); CommandEncoder commands;
+                check_gpu(commands.dispatch(pipeline(image),pixels)); check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+                std::vector<Vec3> values; for (auto v:check_gpu(image.download())) values.push_back(from_runes(v));
+                const Film film(width,height,std::move(values),1); write_exr(dir/"control.exr",film); write_png(dir/"control.png",film);
+            }
             for (const auto method:methods) {
+                if (control_experiment && std::string_view(method.name)!="rrt-paper") continue;
                 Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<uint3> stats,Uniform<uint2> parameters) {
                     using namespace sowilo::gpu;
                     const auto id=dispatch_id().x;
@@ -172,11 +203,13 @@ int main(int argc,char **argv) {
                 dispatch(32,982451653u); const auto pilot=counts();
                 const double qps=double(pilot[0])/(32.*pixels);
                 if (!(qps>0)) throw std::runtime_error("zero-query pilot; needs a different cost metric");
-                for (const double target:{budget/16,budget/4,budget}) {
+                const auto targets=control_experiment?std::vector<double>{budget}:std::vector<double>{budget/16,budget/4,budget};
+                const auto seeds=control_experiment?std::vector<unsigned>{101,211,307,401,503,601,701,809}:std::vector<unsigned>{7,19,43};
+                for (const double target:targets) {
                     const double samples=std::round(target/qps);
                     if (!(samples>=1 && samples<=8192)) throw std::runtime_error("query budget outside 1..8192 SPP range");
                     const auto spp=unsigned(samples);
-                    for (unsigned seed:{7u,19u,43u}) {
+                    for (unsigned seed:seeds) {
                         dispatch(spp,seed); // Warm up independently of reported timings.
                         std::array<double,3> times{dispatch(spp,seed),dispatch(spp,seed),dispatch(spp,seed)};
                         const auto total=counts(); const auto values=check_gpu(image.download());
