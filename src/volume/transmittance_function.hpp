@@ -14,11 +14,21 @@ struct TransmittancePiece {
     Float3 source_integral(V3 emission,UInt &state) const {
         // Multiply the source before the length: an empty tail may extend to
         // FLT_MAX while a legitimate residual prefix is greater than one.
-        if (!control.varying) return prefix*emission*attenuation_integral(extinction,end-begin);
+        auto analytic=[&] { return prefix*emission*attenuation_integral(extinction,end-begin); };
+        if (!control.varying) return analytic();
+        auto nonzero=[](V3 value) {
+            return maximum(maximum_component(value),maximum_component(-value))>0.f;
+        };
+        const auto varying=nonzero(control.c[1]) | nonzero(control.c[2]) | nonzero(control.c[3]);
+        Float3 integral=runes::float3{};
         // exp(-quartic) has no elementary integral. An independent uniform
         // source quadrature node preserves the emission integral in expectation.
-        const auto u=(cast<float>(sampling::pcg_step(state)>>9u)+.5f)*0x1p-23f;
-        return scale(at(begin+(end-begin)*u)*emission,end-begin);
+        // A trilinear mode may also traverse constant pieces; integrate those exactly.
+        if_else(varying,[&] {
+            const auto u=(cast<float>(sampling::pcg_step(state)>>9u)+.5f)*0x1p-23f;
+            integral=scale(at(begin+(end-begin)*u)*emission,end-begin);
+        },[&] { integral=analytic(); });
+        return integral;
     }
 };
 

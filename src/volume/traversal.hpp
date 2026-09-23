@@ -138,9 +138,7 @@ struct RegionRay {
                     add_minimum(extract<1>(segment.heterogeneous_extinction_minimum),extract<1>(extinction_minimum)),
                     add_minimum(extract<2>(segment.heterogeneous_extinction_minimum),extract<2>(extinction_minimum)));
                 segment.heterogeneous_extinction_average = segment.heterogeneous_extinction_average + extinction_average;
-                if (!v.residual_control.empty())
-                    segment.heterogeneous_extinction_control = segment.heterogeneous_extinction_control + v.residual_control->read(index);
-                else segment.heterogeneous_extinction_control = segment.heterogeneous_extinction_control + extinction_minimum;
+                segment.heterogeneous_extinction_control = segment.heterogeneous_extinction_control + v.residual_control->read(index);
                 Float bound = maximum_density * v.density_scale * extinction;
                 if (v.emission_sampling_rate > 0.f)
                     if_(maximum_density > 0.f, [&] { bound = maximum(bound,v.emission_sampling_rate); });

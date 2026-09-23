@@ -419,6 +419,7 @@ void traversal_intervals(Device &device) {
     GpuVolume region;
     region.grid=true; region.bounds={{0,0,0},{2,2,2}}; region.sigma_a={1,1,1};
     region.majorants=require(device.create_buffer<uint4>(nodes));
+    region.residual_control=require(device.create_buffer<float3>(std::vector<float3>(nodes.size())));
     const GpuVolumes volumes{.regions={region}};
     struct Case { float3 origin, direction; std::vector<float> ends, majorants; };
     const std::vector<Case> cases{

@@ -224,6 +224,35 @@ void homogeneous_source_test(Device &device,unsigned count) {
     }
     std::cout<<"homogeneous source under trilinear attenuation passed\n";
 }
+void long_homogeneous_source_test(Device &device) {
+    constexpr float distance=1e10f;
+    const std::array media{Medium{.kind=MediumKind::Homogeneous,.sigma_a={1,1,1},.emission={1,1,1}}};
+    const std::array regions{Volume{.medium_index=0,.bounds={{0,0,0},{distance,1,1}}}};
+    constexpr unsigned count=16;
+    for (auto kind:{VolumeControlKind::TrilinearContinuous,VolumeControlKind::TrilinearDiscontinuous}) {
+        const auto volumes=upload_volumes(device,media,regions,nullptr,{kind,4});
+        auto output=device.create_buffer<float3>(count);
+        auto errors=device.create_buffer<std::uint32_t>(count);
+        Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
+            using namespace sowilo::gpu;
+            const auto id=dispatch_id().x;
+            UInt invalid=0u;
+            Float3 beta=float3{1,1,1};
+            const auto result=volume::sample_functional(volumes,Float3{float3{0,.5f,.5f}},
+                Float3{float3{1,0,0}},Float{distance},beta,sampling::pcg_hash(id+421u),invalid,
+                UInt{0u},TransmittanceKind::ResidualRatio,Bool{false});
+            out.write(id,result.emission);
+            status.write(id,invalid);
+        };
+        const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+        require(commands.dispatch(pipeline(output,errors),count));
+        require(require(device.submit(std::move(commands))).wait());
+        for (const auto code:require(errors.download())) check(code==0,"long homogeneous source numerical failure");
+        for (const auto value:require(output.download())) for (unsigned c=0;c<3;++c)
+            near(value[c],1.,1e-6,"long homogeneous source integral with trilinear control");
+    }
+    std::cout<<"long homogeneous source with trilinear control passed\n";
+}
 }
 int main(int argc,char **argv) {
     try {
@@ -239,6 +268,7 @@ int main(int argc,char **argv) {
         trilinear_integral_test(device);
         trilinear_integral_test(device,true);
         homogeneous_source_test(device,count);
+        long_homogeneous_source_test(device);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
