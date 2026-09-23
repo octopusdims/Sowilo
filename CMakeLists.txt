@@ -192,6 +192,8 @@ if(SOWILO_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/exr_comparison_tests.py)
     add_test(NAME sowilo.baseline.contract COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_baseline_tests.py)
+    add_test(NAME sowilo.benchmark.backend COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmark_backend_tests.py)
     add_executable(sowilo_display_tests tests/display_tests.cpp)
     target_link_libraries(sowilo_display_tests PRIVATE sowilo_display sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.display.interpreter COMMAND sowilo_display_tests interpreter)

@@ -22,18 +22,17 @@ def render(root,case,mode,spp,seed,label,sampling='functional',validation=False,
     dest.mkdir(parents=True,exist_ok=True)
     width,height,depth=CASES[case]
     if small: width,height=32,24
-    command=[str(base.EXE),str(root/(case+'.json')),'--backend','vulkan','--size',str(width),str(height),
+    command=[str(base.EXE),str(root/(case+'.json')),'--backend',base.BACKEND,'--size',str(width),str(height),
         '--depth',str(depth),'--spp',str(spp),'--seed',str(seed),'--sampler','independent','--film','exr',
         '--path',str(dest),'--out','image','--log',str(dest/'render.log'),'--time','--validate-numerics',
         '--transmittance',mode,'--volume-sampling',sampling,'--volume-statistics']
-    env=base.ENV.copy()
-    if validation: env.update(RUNES_VULKAN_VALIDATION='1',VK_LAYER_VALIDATE_SYNC='1')
+    env=base.run_environment(base.BACKEND, validation)
     print(label, 'spp='+str(spp),flush=True)
     with (dest/'console.log').open('w') as log:
         subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
     metadata=json.loads((dest/'image.json').read_text())
     text=(dest/'console.log').read_text()
-    assert not metadata['numerics']['failed_pixels'] and 'Vulkan validation error:' not in text and 'SYNC-HAZARD' not in text
+    base.check_render_result(metadata, text, base.BACKEND)
     cost=metadata['volume_statistics']['coefficient_queries']
     gpu_ms=sum(s['gpu_ms'] for s in metadata['timing']['submissions'])
     record={'case':case,'mode':mode,'sampling':sampling,'spp':spp,'seed':seed,'command':command,
@@ -46,6 +45,7 @@ def render(root,case,mode,spp,seed,label,sampling='functional',validation=False,
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    base.add_backend_argument(parser)
     parser.add_argument('phase',choices=['prepare','validate','pilot','reference','measure','baseline'])
     parser.add_argument('--renderer',type=Path,required=True)
     parser.add_argument('--scene-root',type=Path,required=True)
@@ -54,6 +54,7 @@ def main():
     parser.add_argument('--functional-check-spp',type=int,default=1024)
     parser.add_argument('--target-spp',type=int,default=128,help='RRT-equivalent query budget, calibrated by pilot')
     args=parser.parse_args(); root=args.output.resolve()
+    base.BACKEND=args.backend
     base.EXE=args.renderer.resolve(); base.SCENES=args.scene_root.resolve()/'scenes'
     if args.phase=='prepare':
         base.CONFIG={k:v for k,v in CASES.items() if k not in ('teapot-rgb','smoke-volume')}
@@ -72,7 +73,7 @@ def main():
             'smoke_volume_variant':'Original smoke density, coefficients, camera and environment; remove all surface geometry to isolate volume transport from specular sun reflections.',
             'cost':'combined coefficient evaluations in guide, actual T, scattering/phase and shadows; excludes source queries and cell metadata'},indent=2))
         return
-    assert json.loads((root/'provenance.json').read_text())['binary_sha256']==base.sha(base.EXE),'Use the recorded renderer binary'
+    base.check_provenance(root)
     for case in CASES:
         if args.phase=='validate':
             for mode in MODES: render(root,case,mode,8,11,f'validate-{case}-{mode}',validation=True,small=True)

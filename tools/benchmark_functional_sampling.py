@@ -14,6 +14,8 @@ from compare_exr import read_exr
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    base.add_backend_argument(parser)
+    parser.add_argument('--validate',action='store_true',help='Enable native validation; timings are not performance measurements')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--reference',type=Path,required=True)
     parser.add_argument('--budget-reference',type=Path,help='Independent source of the original RRT query budget')
@@ -26,6 +28,7 @@ def main():
     parser.add_argument('--budget-spp',type=int,default=128)
     parser.add_argument('--reference-spp',type=int,default=0,help='Generate two fresh collision references instead of reusing EXRs')
     args=parser.parse_args();root=args.output.resolve();reference_root=args.reference.resolve()
+    base.BACKEND=args.backend
     root.mkdir(parents=True);base.EXE=args.renderer.resolve();base.SCENES=args.scene_root.resolve()/'scenes'
     base.provenance(root);binary_hash=base.sha(base.EXE)
     inputs=json.loads((reference_root/'inputs.json').read_text())
@@ -44,7 +47,7 @@ def main():
             ref_root=root
             for label,seed in [('collision',190739),('collision-check',590839)]:
                 assert base.sha(base.EXE)==binary_hash,'Renderer changed during reference rendering'
-                reference_render(root,case,'rrt',args.reference_spp,seed,f'ref-{case}-{label}','collision')
+                reference_render(root,case,'rrt',args.reference_spp,seed,f'ref-{case}-{label}','collision',validation=args.validate)
         reference_images=[];reference_records=[]
         for name in ('collision','collision-check'):
             folder=ref_root/f'ref-{case}-{name}'
@@ -68,19 +71,20 @@ def main():
         def render(variant,spp,seed,label):
             assert base.sha(base.EXE)==binary_hash,'Renderer changed during experiment'
             folder=root/label;folder.mkdir()
-            command=[str(base.EXE),str(root/(case+'.json')),'--backend','vulkan','--size',str(width),str(height),
+            command=[str(base.EXE),str(root/(case+'.json')),'--backend',base.BACKEND,'--size',str(width),str(height),
                 '--depth',str(depth),'--spp',str(spp),'--seed',str(seed),'--sampler','independent',
                 '--film','exr','--path',str(folder),'--out','image','--log',str(folder/'render.log'),
                 '--time','--validate-numerics','--volume-statistics','--volume-sampling','functional',
                 '--transmittance',variant['mode'],*variant['args']]
             with (folder/'console.log').open('w') as log:
-                subprocess.run(command,env=base.ENV,stdout=log,stderr=subprocess.STDOUT,check=True)
-            metadata=json.loads((folder/'image.json').read_text());assert not metadata['numerics']['failed_pixels']
+                subprocess.run(command,env=base.run_environment(args.backend,args.validate),stdout=log,stderr=subprocess.STDOUT,check=True)
+            metadata=json.loads((folder/'image.json').read_text())
+            base.check_render_result(metadata,(folder/'console.log').read_text(),args.backend)
             mse=float(np.mean((read_exr(folder/'image.exr',args.reader.resolve())-reference)**2))
             queries=metadata['volume_statistics']['coefficient_queries']/(width*height)
             milliseconds=sum(x['gpu_ms'] for x in metadata['timing']['submissions'])
             record={'case':case,'variant':variant['name'],'spp':spp,'seed':seed,'command':command,
-                'mse':mse,'queries_per_pixel':queries,'gpu_ms':milliseconds,
+                'validation':args.validate,'mse':mse,'queries_per_pixel':queries,'gpu_ms':milliseconds,
                 'query_error_product':mse*queries,'gpu_error_product':mse*milliseconds,
                 'image_sha256':base.sha(folder/'image.exr'),'binary_sha256':binary_hash,'metadata':metadata}
             (folder/'record.json').write_text(json.dumps(record,indent=2));records.append(record)

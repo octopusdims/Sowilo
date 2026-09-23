@@ -459,11 +459,33 @@ and a new `--output` directory; add `--validate` for correctness runs and use
 a separate output directory for measurements. Analyze it with
 `tools/analyze_transmittance_queries.py DIRECTORY --reader READER`.
 
-These volume benchmark scripts select Vulkan and do not exercise Metal. Run
-them with `python` in Windows PowerShell or `python3` in Linux Bash. Windows
-Ninja Release executables are `build-release/sowilo.exe` and
-`build-release/sowilo_exr_read.exe`; Linux uses `build-release/sowilo` and
-`build-release/sowilo_exr_read`. Set `$env:PYTHONUTF8 = '1'` in PowerShell or
-`export PYTHONUTF8=1` in Bash. Initialize the private scene repository and fetch
-its LFS assets first; validation requires the Vulkan SDK layers. Use the native
-Metal checks above for macOS; changing the shell does not change the backend.
+The volume benchmark scripts accept `--backend vulkan|metal` and default to
+Vulkan for existing workflows. Runes compiles the same renderer/query kernels
+for the selected backend; the Python runners select the device and validation
+environment. Use one backend and binary throughout a multi-phase output directory.
+Validation enables Vulkan SDK layers or Metal API/shader checks; Metal shader
+faults report to stderr and abort. Measurements clear both backends' validation
+variables. NVIDIA telemetry is optional and is not collected on Metal.
+
+Initialize the private `Sowilo-scene` repository and fetch its LFS assets first;
+a small LFS pointer file is not a usable VDB/NanoVDB grid. Run with `python` in
+Windows PowerShell or `python3` in Linux/macOS shells. Windows Ninja Release
+executables have an `.exe` suffix. Set `$env:PYTHONUTF8 = '1'` in PowerShell or
+`export PYTHONUTF8=1` in Bash/zsh. NumPy and Matplotlib are needed for analysis.
+
+macOS Bash/zsh (Metal), after the Release build above; commands run at the
+repository root and assume the scene repository is at `../Sowilo-scene`:
+
+```sh
+cmake --build build-metal-release --parallel 6 --target sowilo sowilo_transmittance_queries sowilo_exr_read
+python3 tools/benchmark_transmittance.py validate --backend metal --renderer build-metal-release/sowilo --scene-root ../Sowilo-scene --output out/measurements/metal-transmittance
+python3 tools/benchmark_transmittance_queries.py --backend metal --validate --executable build-metal-release/sowilo_transmittance_queries --scene-root ../Sowilo-scene --output out/measurements/metal-absorption-check --size 32
+```
+
+Continue transmittance with `pilot`, `reference`, then `measure`, passing the
+same backend, renderer, scene root and output. For absorption measurements,
+omit `--validate` and choose another new output directory. The small absorption
+image above is a correctness check, not a converged performance comparison.
+See the [scattering workflow](residual-ratio-tracking-scattering.md#reproduce)
+and [control/functional workflow](residual-ratio-tracking-refinement.md#reproduce)
+for the other Metal commands.

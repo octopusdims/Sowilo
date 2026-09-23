@@ -92,7 +92,7 @@ Linux does not enable this backend by default. For Visual Studio generators,
 use the configuration subdirectory for executables and pass `--config Release`
 to the build and `-C Release` to CTest (or `Debug` for the debug configuration).
 
-Use a Vulkan-enabled Release build and
+Use a Release build with the chosen native backend and
 `Sowilo-scene` at `../Sowilo-scene`. Run the scattering reproduction
 first to create the independent reference and query budget under
 `out/measurements/rrt-scattering/new`.
@@ -119,13 +119,24 @@ python3 tools/benchmark_functional_sampling.py --output out/rrt-new-combined --r
 python3 tools/plot_functional_sampling.py out/rrt-new-scattering --refinement out/rrt-new-combined --reader build-release/sowilo_exr_read
 ```
 
-Use new output directories. On Windows set `PYTHONUTF8=1`; plotting
-requires NumPy and Matplotlib. The control-grid and functional
-benchmark tools currently run Vulkan; they do not select Metal.
+macOS Bash/zsh (Metal), after the Release build in
+[validation](validation.md#repeating-checks) and the Metal scattering workflow:
 
-On macOS use the Metal build and validation procedures in
-[validation](validation.md#repeating-checks). These specialized benchmark tools
-select Vulkan; their Bash commands target Linux and do not provide a Metal run.
+```sh
+export PYTHONUTF8=1
+cmake --build build-metal-release --parallel 4 --target sowilo sowilo_transmittance_queries sowilo_exr_read
+python3 tools/benchmark_control_grid.py ../Sowilo-scene/scenes/smoke-plume/volumes/density.vdb out/metal-controls --backend metal --scene-root ../Sowilo-scene --renderer build-metal-release/sowilo --queries build-metal-release/sowilo_transmittance_queries
+python3 tools/plot_control_grid.py out/metal-controls --reader build-metal-release/sowilo_exr_read
+python3 tools/benchmark_functional_sampling.py --backend metal --output out/metal-refinement --reference out/measurements/metal-scattering --variants tools/rrt_refinement_variants.json --reference-spp 16384 --cases teapot-cloud teapot-rgb bunny-cloud smoke-volume --renderer build-metal-release/sowilo --reader build-metal-release/sowilo_exr_read --scene-root ../Sowilo-scene
+python3 tools/benchmark_functional_sampling.py --backend metal --output out/metal-combined --reference out/metal-refinement --budget-reference out/measurements/metal-scattering --variants tools/rrt_combined_variants.json --cases teapot-cloud teapot-rgb bunny-cloud smoke-volume --renderer build-metal-release/sowilo --reader build-metal-release/sowilo_exr_read --scene-root ../Sowilo-scene
+python3 tools/plot_functional_sampling.py out/metal-refinement --refinement out/metal-combined --reader build-metal-release/sowilo_exr_read
+```
+
+Use new output directories. On Windows set `PYTHONUTF8=1`; plotting requires
+NumPy and Matplotlib. Both runners accept `--backend vulkan|metal` (default
+Vulkan). Add `--validate` for separate correctness runs with native validation;
+do not use their timings as performance measurements. Grid inputs must be
+downloaded VDB/NanoVDB data, not Git LFS pointer files.
 
 Executable and scene locations are explicit CLI inputs: pass `--renderer`,
 `--queries` or `--reader`, and `--scene-root` where applicable. The paths above

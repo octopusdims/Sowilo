@@ -49,6 +49,11 @@ named `joint_distance_denominator`) stores
 the joint quadrature/resampling denominator, **not** the marginal distance PDF.
 No distance MIS uses that denominator. Directional MIS is unchanged.
 
+Within-piece sampling cancels the common positive magnitude of `C * prefix`
+before computing `b_i`. This leaves the normalized density unchanged while
+avoiding underflow of its unnormalized point weight. Quadrature contributions
+still use the actual transmittance; source reservoirs retain their absolute mass.
+
 All modes use the same RRT guide, quadrature/proposal seeds and spectral guide
 state. The guide color follows the common RRT realization and surface/phase
 weights, independently of actual estimator-dependent throughput. Scalar path
@@ -115,9 +120,9 @@ Linux does not enable this backend by default. For Visual Studio generators,
 use the configuration subdirectory for executables and pass `--config Release`
 to the build and `-C Release` to CTest (or `Debug` for the debug configuration).
 
-Use a Vulkan-enabled Release build and the
-`Sowilo-scene` repository at `../Sowilo-scene`. The benchmark runner
-selects Vulkan; its commands do not exercise Metal.
+Use a Release build with the chosen native backend and the `Sowilo-scene`
+repository at `../Sowilo-scene`, including its Git LFS assets. The runner
+defaults to Vulkan; pass `--backend metal` for every phase on macOS.
 
 Windows PowerShell:
 
@@ -147,13 +152,31 @@ python3 tools/benchmark_scattering.py baseline --renderer build-release/sowilo -
 python3 tools/analyze_scattering.py out/measurements/rrt-scattering/new --reader build-release/sowilo_exr_read
 ```
 
-On Windows, set `PYTHONUTF8=1` for the source-archive Git output. Validation
+On Windows, set `PYTHONUTF8=1` for the source-archive Git output. Vulkan validation
 requires discoverable Vulkan SDK layers. Measurement removes native
 validation variables, uses GPU sampling timestamps (excluding setup/export),
 and retains numerical/bound checking. Analysis needs NumPy and Matplotlib.
 Source archives, revisions, binary/DLL hashes, input hashes, exact commands,
 render logs, per-submission timings and linear EXRs are retained in the output.
 
-On macOS use the Metal build and validation procedures in
-[validation](validation.md#repeating-checks). These specialized benchmark tools
-select Vulkan; their Bash commands target Linux and do not provide a Metal run.
+macOS Bash/zsh (Metal), after the Release build in
+[validation](validation.md#repeating-checks):
+
+```sh
+export PYTHONUTF8=1
+(
+set -e
+cmake --build build-metal-release --parallel 4
+for phase in prepare validate pilot reference measure baseline; do
+  python3 tools/benchmark_scattering.py "$phase" --backend metal \
+    --renderer build-metal-release/sowilo --scene-root ../Sowilo-scene \
+    --output out/measurements/metal-scattering
+done
+python3 tools/analyze_scattering.py out/measurements/metal-scattering --reader build-metal-release/sowilo_exr_read
+)
+```
+
+The `validate` phase enables Metal API/shader validation and aborts on shader
+faults. The other phases disable native validation for measurement; their
+records identify Metal and retain numerical checking. Analyze only after all
+phases succeed. Keep references and query budgets for the refinement workflow.

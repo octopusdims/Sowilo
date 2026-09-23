@@ -10,11 +10,48 @@ from pathlib import Path
 import argparse, hashlib, json, os, platform, re, statistics, subprocess, time, threading, zipfile
 
 EXE = BASELINE = SCENES = None
+BACKEND = 'vulkan'
 CONFIG = {'smoke-plume': (256,256,5), 'teapot-cloud': (320,180,50), 'bunny-cloud': (320,180,50)}
-ENV = os.environ.copy()
-for name in ('RUNES_VULKAN_VALIDATION','VK_LAYER_VALIDATE_SYNC','MTL_DEBUG_LAYER','MTL_SHADER_VALIDATION'):
-    ENV.pop(name, None)
-ENV['SOWILO_NO_PROGRESS'] = '1'
+VALIDATION_ENV = {
+    'vulkan': ('RUNES_VULKAN_VALIDATION', 'VK_LAYER_VALIDATE_SYNC'),
+    'metal': ('MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION',
+              'MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING',
+              'MTL_SHADER_VALIDATION_REPORT_TO_STDERR',
+              'MTL_SHADER_VALIDATION_ABORT_ON_FAULT'),
+}
+
+def add_backend_argument(parser):
+    parser.add_argument('--backend', choices=('vulkan', 'metal'), default='vulkan',
+                        help='Native backend (default: vulkan; use metal on macOS)')
+
+def run_environment(backend, validation=False):
+    env = os.environ.copy()
+    for names in VALIDATION_ENV.values():
+        for name in names:
+            env.pop(name, None)
+    env['SOWILO_NO_PROGRESS'] = '1'
+    if validation:
+        env.update(dict.fromkeys(VALIDATION_ENV[backend], '1'))
+    return env
+
+def check_native_result(metadata, log, backend):
+    if metadata['backend'] != backend:
+        raise RuntimeError('Result backend does not match requested ' + backend)
+    if re.search(
+            r'Vulkan validation error:|SYNC-HAZARD|Shader Validation (?:Error|error)|'
+            r'AGX:.*(?:Error|error)|\bvalidate\w*:.*failed assertion', log):
+        raise RuntimeError('Native validation failure')
+
+def check_render_result(metadata, log, backend):
+    check_native_result(metadata, log, backend)
+    if metadata['numerics']['failed_pixels']:
+        raise RuntimeError('Numerical validation failure')
+
+def check_provenance(folder):
+    record = json.loads((folder/'provenance.json').read_text())
+    # Older benchmark archives implicitly used Vulkan.
+    if record['binary_sha256'] != sha(EXE) or record.get('backend', 'vulkan') != BACKEND:
+        raise RuntimeError('Renderer or backend changed; use a new output directory.')
 
 def sha(path):
     h=hashlib.sha256()
@@ -49,9 +86,10 @@ def provenance(folder):
     root=Path(__file__).resolve().parents[1]
     def git(path,*args):
         return subprocess.check_output(['git','-C',str(path),*args],text=True).strip()
-    record={'platform':platform.platform(),'renderer':str(EXE),'binary_sha256':sha(EXE),
+    record={'platform':platform.platform(),'backend':BACKEND,'renderer':str(EXE),'binary_sha256':sha(EXE),
             'version':subprocess.check_output([str(EXE),'--version'],text=True).strip(),
             'scene_revision':git(SCENES.parent,'rev-parse','HEAD'),
+            'scene_status':git(SCENES.parent,'status','--porcelain'),
             'submodules':git(root,'submodule','status','--recursive'),'sources':{}}
     record['runtime_dll_sha256']={p.name:sha(p) for p in EXE.parent.glob('*.dll')}
     if BASELINE:
@@ -77,14 +115,14 @@ def provenance(folder):
         record['sources'][name]={'revision':git(path,'rev-parse','HEAD'),'status':git(path,'status','--porcelain'),
                                  'file_sha256':hashes,'archive_sha256':sha(folder/(name+'-source.zip'))}
         (folder/(name+'-source.diff')).write_text(git(path,'diff','HEAD','--binary'))
-    record['device_info']=subprocess.check_output([str(EXE),'--device-info','--backend','vulkan'],text=True)
+    record['device_info']=subprocess.check_output([str(EXE),'--device-info','--backend',BACKEND],text=True)
     (folder/'provenance.json').write_text(json.dumps(record,indent=2))
 
 def render(folder, scene, mode, spp, seed, label, validation=False):
     dest=folder/label; dest.mkdir(parents=True,exist_ok=True)
     exe=BASELINE if mode=='old-rrt' else EXE
     width,height,depth=CONFIG[scene]
-    cmd=[str(exe),str(folder/(scene+'.json')),'--backend','vulkan','--size',str(width),str(height),
+    cmd=[str(exe),str(folder/(scene+'.json')),'--backend',BACKEND,'--size',str(width),str(height),
          '--depth',str(depth),'--spp',str(spp),'--seed',str(seed),'--sampler','independent',
          '--film','exr','--path',str(dest),'--out','image','--log',str(dest/'render.log'),'--time']
     if mode!='old-rrt': cmd+=['--transmittance',mode]
@@ -96,9 +134,7 @@ def render(folder, scene, mode, spp, seed, label, validation=False):
             saved['input_sha256']!=sha(folder/(scene+'.json')) or saved['image_sha256']!=sha(dest/'image.exr')):
             raise RuntimeError('Existing run has different settings or binary: '+str(dest))
         return saved
-    env=ENV.copy()
-    if validation:
-        env.update(RUNES_VULKAN_VALIDATION='1', VK_LAYER_VALIDATE_SYNC='1')
+    env=run_environment(BACKEND, validation)
     print(label, 'starting', flush=True)
     telemetry=[]; stop=threading.Event()
     def monitor():
@@ -110,18 +146,20 @@ def render(folder, scene, mode, spp, seed, label, validation=False):
             except (OSError,subprocess.TimeoutExpired) as e:
                 telemetry.append({'time':time.time(),'unavailable':str(e)})
             stop.wait(1)
-    monitor_thread=threading.Thread(target=monitor,daemon=True); monitor_thread.start()
+    monitor_thread=threading.Thread(target=monitor,daemon=True) if BACKEND=='vulkan' else None
+    if monitor_thread: monitor_thread.start()
+    else: telemetry.append({'unavailable':'NVIDIA telemetry is not collected for Metal.'})
     start=time.perf_counter()
     try:
         with (dest/'console.log').open('w') as log:
             subprocess.run(cmd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
         wall=time.perf_counter()-start
     finally:
-        stop.set(); monitor_thread.join()
+        stop.set()
+        if monitor_thread: monitor_thread.join()
         (dest/'telemetry.json').write_text(json.dumps(telemetry,indent=2))
     meta=json.loads((dest/'image.json').read_text())
-    if meta['numerics']['failed_pixels'] or re.search(r'Vulkan validation error:|SYNC-HAZARD', (dest/'console.log').read_text()):
-        raise RuntimeError('Numerical or native validation failure: '+str(dest))
+    check_render_result(meta, (dest/'console.log').read_text(), BACKEND)
     submissions=meta['timing']['submissions']
     warmup=max(8,spp//4)
     steady=[s for s in submissions if s['first_sample']>=warmup]
@@ -137,8 +175,8 @@ def render(folder, scene, mode, spp, seed, label, validation=False):
             'binary_sha256':sha(exe),'version':subprocess.check_output([str(exe),'--version'],text=True).strip(),
             'input_sha256':sha(folder/(scene+'.json')),'image_sha256':sha(dest/'image.exr'),
             'validation':validation,'warmup_spp':warmup,'metadata':meta,
-            'process_environment':{k:env.get(k) for k in ('RUNES_VULKAN_VALIDATION','VK_LAYER_VALIDATE_SYNC','VK_LAYER_PATH','VK_ICD_FILENAMES','SOWILO_NO_PROGRESS')},
-            'power_conditions':'Laptop power/thermal conditions uncontrolled; nvidia-smi series in telemetry.json. Driver caches not cleared.',
+            'process_environment':{k:env.get(k) for k in (*VALIDATION_ENV['vulkan'],*VALIDATION_ENV['metal'],'VK_LAYER_PATH','VK_ICD_FILENAMES','SOWILO_NO_PROGRESS')},
+            'power_conditions':'Power/thermal conditions uncontrolled; telemetry availability recorded in telemetry.json. Driver caches not cleared.',
             'sampling_cpu_ms':sum(s['cpu_ms'] for s in submissions),
             'sampling_gpu_ms':sum(s['gpu_ms'] for s in submissions),
             'steady_cpu':timing('cpu_ms',steady),'steady_gpu':timing('gpu_ms',steady)}
@@ -147,8 +185,9 @@ def render(folder, scene, mode, spp, seed, label, validation=False):
     return result
 
 def main():
-    global EXE, BASELINE, SCENES
+    global EXE, BASELINE, SCENES, BACKEND
     parser=argparse.ArgumentParser(description=__doc__)
+    add_backend_argument(parser)
     parser.add_argument('phase',choices=['pilot','validate','measure','reference'])
     parser.add_argument('--renderer',type=Path,required=True)
     parser.add_argument('--scene-root',type=Path,required=True,help='Sowilo-scene repository root')
@@ -157,14 +196,14 @@ def main():
     parser.add_argument('--reference-spp',type=int,default=2048)
     parser.add_argument('--target-spp',type=int,default=128)
     args=parser.parse_args(); folder=args.output.resolve()
+    BACKEND=args.backend
     EXE=args.renderer.resolve(); BASELINE=args.baseline.resolve() if args.baseline else None
     SCENES=args.scene_root.resolve()/'scenes'
     modes=['dt','rt','rrt']+(['old-rrt'] if BASELINE else [])
     if args.target_spp<16 or args.reference_spp<16: parser.error('sample counts must be at least 16')
     if not (folder/'inputs.json').exists(): prepare(folder)
     if not (folder/'provenance.json').exists(): provenance(folder)
-    if json.loads((folder/'provenance.json').read_text())['binary_sha256']!=sha(EXE):
-        parser.error('Renderer changed; use a new output directory.')
+    check_provenance(folder)
     for entry in json.loads((folder/'inputs.json').read_text()).values():
         if sha(entry['prepared'])!=entry['prepared_sha256']:
             parser.error('Prepared scene changed: '+entry['prepared'])
