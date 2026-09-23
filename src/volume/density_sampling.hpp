@@ -2,6 +2,7 @@
 #include "core/runes.hpp"
 #include "volume/gpu_volumes.hpp"
 #include "volume/vdb/nano_reader.hpp"
+#include <memory>
 
 namespace sowilo::gpu::volume {
 inline Float3 transformed(const Mat4 &m, V3 p, bool point) {
@@ -30,6 +31,48 @@ inline Float density_at(const GpuVolume &region, V3 local, NanoAccessor *cached 
     NanoAccessor reader(region.density,region.root_byte);
     return reader.trilinear(local) * region.density_scale;
 }
+// A sampled point retains its ray parameterization. Reconstructing a world
+// point and transforming it back can lose thin-volume support at large offsets.
+struct RayPoint {
+    Float3 origin, direction;
+    Float distance, limit;
+};
+// Shared by traversal and event-local phase queries. Directions are transformed
+// without normalization, so t stays in world metres and support is [enter,exit).
+struct RayDensityQuery {
+    const GpuVolume *region;
+    Float3 origin, direction;
+    Float enter = 0.f, exit;
+    Bool intersects = true;
+    std::unique_ptr<NanoAccessor> reader;
+    RayDensityQuery(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
+        : region(&v), origin(transformed(v.world_to_local,o,true)),
+          direction(transformed(v.world_to_local,d,false)), exit(limit) {
+        if (v.medium_id) intersects = medium == v.medium_id;
+        const float lo[]{v.bounds.min.x,v.bounds.min.y,v.bounds.min.z}, hi[]{v.bounds.max.x,v.bounds.max.y,v.bounds.max.z};
+        auto axis = [&](F p, F w, unsigned a) {
+            if_else(w == 0.f, [&] { if_((p < lo[a]) | (p > hi[a]), [&] { intersects = false; }); }, [&] {
+                const auto a0 = (lo[a] - p) / w, a1 = (hi[a] - p) / w;
+                enter = maximum(enter, minimum(a0,a1)); exit = minimum(exit, maximum(a0,a1));
+            });
+        };
+        if (!v.unbounded) {
+            axis(extract<0>(origin),extract<0>(direction),0);
+            axis(extract<1>(origin),extract<1>(direction),1);
+            axis(extract<2>(origin),extract<2>(direction),2);
+        }
+        intersects = intersects & (exit > enter);
+        if (v.grid) reader = std::make_unique<NanoAccessor>(v.density, v.root_byte);
+    }
+    Bool active(F t) const { return intersects & (t >= enter) & (t < exit); }
+    Float density(F t) {
+        Float result = 0.f;
+        if_(active(t), [&] {
+            result = density_at(*region,origin + scale(direction,t),reader.get());
+        });
+        return result;
+    }
+};
 inline Float3 emission_at(const GpuVolume &region, V3 local, F density) {
     Float3 result = scale(Float3{to_runes(region.emission)},density);
     if (region.thermal) {

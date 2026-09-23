@@ -31,7 +31,20 @@ class PhaseMixture {
     std::vector<float> anisotropy;
     Float3 total = runes::float3{};
     Float proposal_total = 0.f;
+    void add(const GpuVolume &v,F density) {
+        scattering.push_back(scale(Float3{to_runes(v.sigma_s)},density)); anisotropy.push_back(v.g);
+        total = total + scattering.back(); proposal_total += maximum_component(scattering.back());
+    }
 public:
+    // Use a RayPoint for sampled events so distance weights and phase support
+    // share exactly the same coordinate arithmetic and half-open ray interval.
+    PhaseMixture(const GpuVolumes &volumes, const RayPoint &point, UInt medium = UInt{0u}) {
+        for (const auto &v : volumes.regions) {
+            if (std::max({v.sigma_s.x,v.sigma_s.y,v.sigma_s.z}) == 0.f) continue;
+            RayDensityQuery query(v,point.origin,point.direction,point.limit,medium);
+            add(v,query.density(point.distance));
+        }
+    }
     PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
             if (std::max({v.sigma_s.x,v.sigma_s.y,v.sigma_s.z}) == 0.f) continue;
@@ -42,8 +55,7 @@ public:
             if_(inside, [&] {
                 density = density_at(v,p);
             });
-            scattering.push_back(scale(Float3{to_runes(v.sigma_s)},density)); anisotropy.push_back(v.g);
-            total = total + scattering.back(); proposal_total += maximum_component(scattering.back());
+            add(v,density);
         }
     }
     struct Evaluation { Float3 value; Pdf pdf; };

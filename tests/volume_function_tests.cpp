@@ -99,7 +99,7 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             << " samples=" << count << " passed\n";
     }
 }
-void phase_position_test(Device &device,unsigned count) {
+void phase_position_test(Device &device,unsigned count,bool functional) {
     nanovdb::tools::build::FloatGrid source(0.f); auto access=source.getAccessor();
     for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z) access.setValue({x,y,z},1.f);
     auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
@@ -114,12 +114,16 @@ void phase_position_test(Device &device,unsigned count) {
         const auto id=dispatch_id().x; UInt invalid=0u,witness=0u;
         const Float3 origin=float3{2048.f-.002f,3,3},direction=float3{1,0,0};
         Float3 beta=float3{1,1,1};
-        const auto sample=volume::sample_functional(volumes,origin,direction,Float{.02f},beta,
+        const auto collision=functional ? volume::sample_functional(volumes,origin,direction,Float{.02f},beta,
+            sampling::pcg_hash(id+389u),invalid).collision : volume::sample(volumes,origin,direction,Float{.02f},beta,
             sampling::pcg_hash(id+389u),invalid);
-        if_(sample.collision.scattered,[&] {
-            volume::PhaseMixture phase(volumes,origin+scale(direction,sample.collision.distance));
+        if_(collision.scattered,[&] {
+            volume::PhaseMixture phase(volumes,volume::RayPoint{origin,direction,collision.distance,Float{.02f}});
             const auto pdf=phase.evaluate(direction,direction).pdf;
             if_((maximum_component(beta)>0.f)&!has_measure(pdf,PdfMeasure::SolidAngle),[&]{invalid=4u;});
+            volume::Walker event(volumes,origin,direction,Float{.02f});
+            if_(maximum_component(abs(phase.scattering_coefficient()-event.coefficients(collision.distance).scattering))>0.f,
+                [&]{invalid=4u;});
         });
         const auto t=.02f*(cast<float>(id)+.5f)/float(count);
         volume::PhaseMixture probe(volumes,origin+scale(direction,t));
@@ -135,7 +139,7 @@ void phase_position_test(Device &device,unsigned count) {
         check(value[0]==0,"positive distance weight with an empty phase distribution"); witnesses+=value[1];
     }
     check(witnesses>0,"translated fixture did not expose local/world coordinate rounding disagreement");
-    std::cout << "phase position consistency witnesses=" << witnesses << '\n';
+    std::cout << "phase position consistency functional=" << functional << " witnesses=" << witnesses << '\n';
 }
 void trilinear_integral_test(Device &device,bool tiny=false) {
     const float density_unit=tiny?1e-20f:1.f,world_unit=tiny?1e-20f:1.f;
@@ -264,7 +268,8 @@ int main(int argc,char **argv) {
         sampling_test(device,count,true,false,true,{4,3});
         sampling_test(device,count,true,false,true,{2,1},{VolumeControlKind::TrilinearContinuous,4});
         sampling_test(device,count,true,false,true,{2,1},{VolumeControlKind::TrilinearDiscontinuous,4});
-        phase_position_test(device,count);
+        phase_position_test(device,count,false);
+        phase_position_test(device,count,true);
         trilinear_integral_test(device);
         trilinear_integral_test(device,true);
         homogeneous_source_test(device,count);

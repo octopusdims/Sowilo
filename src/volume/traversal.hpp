@@ -21,42 +21,10 @@ struct Interval {
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
 };
-struct RegionRay {
-    const GpuVolume *region;
-    Float3 origin, direction;
-    Float enter = 0.f, exit;
-    Bool intersects = true;
-    std::unique_ptr<NanoAccessor> reader;
+struct RegionRay : RayDensityQuery {
+    using RayDensityQuery::RayDensityQuery;
     Float3 cell_low=runes::float3{},cell_high=runes::float3{};
     UInt cell_index=0u;
-    // Transform the direction without normalizing it: t remains world metres.
-    RegionRay(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u}) : region(&v), origin(transformed(v.world_to_local,o,true)),
-        direction(transformed(v.world_to_local,d,false)), exit(limit) {
-        if (v.medium_id) intersects = medium == v.medium_id;
-        const float lo[]{v.bounds.min.x,v.bounds.min.y,v.bounds.min.z}, hi[]{v.bounds.max.x,v.bounds.max.y,v.bounds.max.z};
-        auto axis = [&](F p, F w, unsigned a) {
-            if_else(w == 0.f, [&] { if_((p < lo[a]) | (p > hi[a]), [&] { intersects = false; }); }, [&] {
-                const auto a0 = (lo[a] - p) / w, a1 = (hi[a] - p) / w;
-                enter = maximum(enter, minimum(a0,a1)); exit = minimum(exit, maximum(a0,a1));
-            });
-        };
-        if (!v.unbounded) {
-            axis(extract<0>(origin),extract<0>(direction),0);
-            axis(extract<1>(origin),extract<1>(direction),1);
-            axis(extract<2>(origin),extract<2>(direction),2);
-        }
-        intersects = intersects & (exit > enter);
-        if (v.grid) reader = std::make_unique<NanoAccessor>(v.density, v.root_byte);
-    }
-    Bool active(F t) const { return intersects & (t >= enter) & (t < exit); }
-    Float density(F t) {
-        Float result = 0.f;
-        if_(active(t), [&] {
-            if (region->grid) result = density_at(*region,origin + scale(direction,t),reader.get());
-            else result = 1.f;
-        });
-        return result;
-    }
     void interval(F t, Interval &segment, bool include_emission) {
         const auto &v = *region;
         if_(intersects & (enter > t), [&] { segment.end = minimum(segment.end,enter); });

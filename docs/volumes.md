@@ -47,7 +47,12 @@ caller; forwarding functions do not need a second public entry point.
 
 Traversal transforms directions without normalization so distances stay in
 world metres. Ray activity uses half-open intervals, while phase point queries
-include both bounds. Density cache lifetimes, region accumulation order and
+include both bounds. Sampled scattering events pass a `RayPoint` to the phase
+mixture: collision and functional weights use the same `RayDensityQuery` as
+traversal, preserving half-open support and coordinate arithmetic. This avoids
+losing a thin volume when a large world-space translation rounds the event
+position onto a different voxel or outside its support. Standalone world-point
+phase queries remain available. Density cache lifetimes, region accumulation order and
 random draw order remain part of the transport contract. Every volume header
 is compiled independently in test builds without upstream VDB include paths.
 

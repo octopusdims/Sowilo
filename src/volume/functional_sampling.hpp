@@ -107,7 +107,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
         ResidualControl::Paper,[&](const TransmittancePiece &piece,const Interval &segment) {
             if_(scatter & (maximum_component(segment.scattering_average)>0.f),[&] {
                 collision.observe_scattering(piece,importance,proposal_state,[&](F position) {
-                    const PhaseMixture phase(volumes,origin+scale(direction,position),medium);
+                    const PhaseMixture phase(volumes,RayPoint{origin,direction,Float{position},Float{limit}},medium);
                     if (statistics) statistics->extinction_queries+=1u;
                     return phase.scattering_coefficient();
                 },fluence,settings.quadrature_samples);

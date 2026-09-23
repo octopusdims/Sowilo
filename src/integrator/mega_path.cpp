@@ -203,7 +203,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         const auto position = origin + scale(direction,collision.distance);
                         cone_width += collision.distance * cone_spread;
                         cone_spread = minimum(cone_spread + 1.f,2.f);
-                        volume::PhaseMixture phase(volumes,position,medium);
+                        volume::PhaseMixture phase(volumes,volume::RayPoint{origin,direction,collision.distance,distance},medium);
                         if (stats) stats->extinction_queries+=1u;
                         if (lights.count) {
                             const auto light = sample_volume_light(lights,light_sampler,scene,position,random.selection_raw,
