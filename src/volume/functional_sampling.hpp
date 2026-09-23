@@ -28,9 +28,9 @@ struct DistanceReservoir {
     Float mass=0.f, distance=0.f, point_weight=0.f;
     Float3 transmittance=runes::float3{};
     Float3 scattering=runes::float3{};
-    void observe(const TransmittancePiece &piece,V3 weight,UInt &state,UInt &invalid) {
+    // guided is the RGB weight at the start of this piece, including its prefix.
+    void observe(const TransmittancePiece &piece,V3 guided,UInt &state,UInt &invalid) {
         const auto length=piece.end-piece.begin;
-        const auto guided=weight*piece.prefix;
         const auto a=guided*attenuation_integral(piece.extinction,length);
         const auto added=component_sum(a);
         if_(!isfinite(added) | (added<0.f),[&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
@@ -60,9 +60,16 @@ struct DistanceReservoir {
         // Random quadrature nodes on every exponential piece avoid replacing
         // ray-local scattering by a volume-average density. Resampling the
         // weighted nodes preserves their Monte Carlo integral in expectation.
+        Float3 guided=importance*piece.prefix;
+        const auto scale=maximum_component(guided);
+        // Only the within-piece PDF cancels this scale; physical contributions
+        // below and source reservoirs keep their absolute transmittance.
+        if_(scale>0.f,[&] {
+            guided=make_float3(extract<0>(guided)/scale,extract<1>(guided)/scale,extract<2>(guided)/scale);
+        });
         for_(samples,[&](UInt) {
             DistanceReservoir node;
-            node.observe(piece,importance,state,invalid);
+            node.observe(piece,guided,state,invalid);
             if_((node.mass>0.f)&(invalid==0u),[&] {
                 const auto sigma_s=coefficient(node.distance);
                 const auto base_pdf=node.point_weight/node.mass;
@@ -128,7 +135,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
             if (volumes.emissive) {
                 homogeneous_emission+=piece.source_integral(segment.homogeneous_emission,source_state);
                 if_(segment.grid_source_bound>0.f,[&] {
-                    source.observe(piece,scale(importance,segment.grid_source_bound),source_state,invalid);
+                    source.observe(piece,scale(importance,segment.grid_source_bound)*piece.prefix,source_state,invalid);
                 });
             }
         },float(settings.guide_rate));

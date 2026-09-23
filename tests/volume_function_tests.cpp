@@ -13,6 +13,37 @@ void check(bool ok,const std::string &why) { if (!ok) throw std::runtime_error(w
 void near(double a,double b,double tolerance,const std::string &why) {
     check(std::isfinite(a)&&std::abs(a-b)<=tolerance,why+": "+std::to_string(a)+" != "+std::to_string(b));
 }
+void tiny_proposal_test(Device &device) {
+    constexpr unsigned count=256;
+    auto output=device.create_buffer<float3>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        UInt state=sampling::pcg_hash(id+71u),invalid=0u;
+        volume::ControlPolynomial control;
+        control.c[0]=float3{4,4,4};
+        const volume::TransmittancePiece piece{Float{0.f},Float{1.f},
+            Float3{float3{4e-38f,4e-38f,4e-38f}},Float3{float3{4,4,4}},control};
+        volume::DistanceReservoir reservoir;
+        reservoir.observe_scattering(piece,Float3{float3{1,1,1}},state,invalid,
+            [](F) { return Float3{float3{1,1,1}}; },volume::UnitFluence{},1);
+        out.write(id,make_float3(cast<float>(invalid),reservoir.mass/4e-38f,reservoir.distance));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
+    unsigned positive=0;
+    for (const auto value:require(output.download())) {
+        check(value[0]==0,"tiny absolute transmittance must not invalidate a normalized distance proposal");
+        check(std::isfinite(value[1])&&value[1]>=0,"tiny proposal contribution must remain finite and nonnegative");
+        if (value[1]>0) {
+            ++positive;
+            near(value[1],3*(1-std::exp(-4.))/4,.001,"proposal must retain absolute scattering mass");
+            check(value[2]>=0&&value[2]<1,"proposal distance must remain in the piece");
+        }
+    }
+    check(positive>count/2,"tiny proposals must retain representable contributions");
+    std::cout<<"tiny transmittance proposal passed\n";
+}
 void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bool emit=true,
     FunctionalSamplingSettings settings={},VolumeControlSettings controls={}) {
     Medium medium{.name="test",.kind=grid?MediumKind::Grid:MediumKind::Homogeneous,
@@ -262,6 +293,7 @@ int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const unsigned count=backend=="interpreter"?2048:32768;
+        tiny_proposal_test(device);
         sampling_test(device,count,false,false); sampling_test(device,count,true,false);
         sampling_test(device,count,true,true);
         sampling_test(device,count,true,false,false);
