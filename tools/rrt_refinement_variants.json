@@ -1,0 +1,58 @@
+[
+  {
+    "name": "constant-rate4",
+    "mode": "rrt",
+    "args": [
+      "--volume-guide-rate",
+      "4"
+    ]
+  },
+  {
+    "name": "continuous",
+    "mode": "rrt",
+    "args": [
+      "--volume-control",
+      "trilinear-continuous",
+      "--volume-control-resolution",
+      "16"
+    ]
+  },
+  {
+    "name": "discontinuous",
+    "mode": "rrt",
+    "args": [
+      "--volume-control",
+      "trilinear-discontinuous",
+      "--volume-control-resolution",
+      "16"
+    ]
+  },
+  {
+    "name": "continuous-rt",
+    "mode": "rt",
+    "args": [
+      "--volume-control",
+      "trilinear-continuous",
+      "--volume-control-resolution",
+      "16"
+    ]
+  },
+  {
+    "name": "continuous-dt",
+    "mode": "dt",
+    "args": [
+      "--volume-control",
+      "trilinear-continuous",
+      "--volume-control-resolution",
+      "16"
+    ]
+  },
+  {
+    "name": "collision",
+    "mode": "rrt",
+    "args": [
+      "--volume-sampling",
+      "collision"
+    ]
+  }
+]

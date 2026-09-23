@@ -7,6 +7,7 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.ticker import NullLocator
 from compare_exr import read_exr
 from benchmark_transmittance import sha
 
@@ -49,6 +50,8 @@ def main():
             ax.errorbar(resolutions,ratios,yerr=errors,marker='o',capsize=3,label=label)
         ax.set(xscale='log',yscale='log',xlabel='Super-grid cells per axis',ylabel='Relative MSE x coefficient queries',title=color.upper())
         ax.set_xticks(resolutions,[str(x) for x in resolutions]);ax.grid(alpha=.2);ax.legend(fontsize=8)
+        ax.xaxis.set_minor_locator(NullLocator());ax.yaxis.set_minor_locator(NullLocator())
+        ax.set_yticks([.25,.5,1,2],['0.25','0.5','1','2']);ax.set_ylim(.25,2.4)
     fig.suptitle('Trilinear controls vs constant control | 8 seeds, exact ray reference',fontsize=12)
     fig.savefig(root/'control-efficiency.png',dpi=180);fig.savefig(root/'control-efficiency.pdf');plt.close(fig)
     fig,axes=plt.subplots(2,3,figsize=(11,7.3),layout='constrained')
@@ -62,9 +65,9 @@ def main():
         residual=total/control
         im=axes[1,col].imshow(residual,cmap='coolwarm',vmin=0,vmax=2)
         axes[0,col].set_title(label)
-        axes[1,col].set_title(f'Residual | MSE {row["mse"]:.3g}, queries/px {row["queries_per_pixel"]:.1f}',fontsize=9)
+        axes[1,col].set_title(f'Total-T MSE {row["mse"]:.3g} | queries/px {row["queries_per_pixel"]:.1f}',fontsize=9)
         for ax in axes[:,col]:ax.set_xticks([]);ax.set_yticks([])
-    axes[0,0].set_ylabel('Control transmittance');axes[1,0].set_ylabel('Realized residual transmittance')
+    axes[0,0].set_ylabel('Control transmittance');axes[1,0].set_ylabel('Estimated residual transmittance')
     fig.colorbar(im,ax=axes[1,:],location='bottom',shrink=.6,label='Residual display range (raw estimates retained)')
     fig.suptitle(f'Figure-13-style decomposition | resolution {args.resolution}, seed 101',fontsize=13)
     fig.savefig(root/'control-decomposition.png',dpi=180);fig.savefig(root/'control-decomposition.pdf');plt.close(fig)

@@ -28,6 +28,14 @@ The selected scattering denominator includes `N*b*p`, where b is the node's
 within-piece density and p its resampling probability. These are joint
 quadrature/resampling weights, not a marginal distance PDF for distance MIS.
 
+For a single gray conservative medium, collision sampling has exactly unit
+scattering/escape throughput. A randomly estimated functional normalization
+adds variance to this particular distance problem. Thus an improvement over
+independent RT/DT with the common functional PDF need not improve on the
+existing collision sampler. The paper's reported 2.3x comparison also holds
+the in-scattering PDF fixed; it is not a universal claim against collision
+sampling.
+
 ## Trilinear control implementation
 
 Figure 13 of [Novak et al.](https://cs.dartmouth.edu/~wjarosz/publications/novak14residual.html)
@@ -72,3 +80,53 @@ seeds, separately calibrated query budgets, and an exact FP64 NanoVDB reference
 for fixed orthographic rays. `tools/plot_control_grid.py` produces the control /
 residual decomposition and relative MSE-times-query curves. Source data is the
 available smoke plume, not the authors' unpublished production scene.
+
+## Reproduce
+
+Run commands from the repository root. Install the dependencies and initialize
+the submodules described in the README first. These examples use separate
+single-configuration Ninja build directories: configure `build-release` with
+`-DCMAKE_BUILD_TYPE=Release` and `build-debug` with `-DCMAKE_BUILD_TYPE=Debug`.
+For the Vulkan commands, explicitly configure `-DSOWILO_ENABLE_VULKAN=ON`;
+Linux does not enable this backend by default. For Visual Studio generators,
+use the configuration subdirectory for executables and pass `--config Release`
+to the build and `-C Release` to CTest (or `Debug` for the debug configuration).
+
+Use a Vulkan-enabled Release build and
+`Sowilo-scene` at `../Sowilo-scene`. Run the scattering reproduction
+first to create the independent reference and query budget under
+`out/measurements/rrt-scattering/new`.
+
+Windows PowerShell:
+
+```powershell
+$env:PYTHONUTF8 = '1'
+python tools/benchmark_control_grid.py ../Sowilo-scene/scenes/smoke-plume/volumes/density.vdb out/rrt-new-controls --scene-root ../Sowilo-scene --renderer build-release/sowilo.exe --queries build-release/sowilo_transmittance_queries.exe
+python tools/plot_control_grid.py out/rrt-new-controls --reader build-release/sowilo_exr_read.exe
+python tools/benchmark_functional_sampling.py --output out/rrt-new-scattering --reference out/measurements/rrt-scattering/new --variants tools/rrt_refinement_variants.json --reference-spp 16384 --cases teapot-cloud teapot-rgb bunny-cloud smoke-volume --seeds 101 211 307 401 503 601 701 809 --scene-root ../Sowilo-scene --renderer build-release/sowilo.exe --reader build-release/sowilo_exr_read.exe
+python tools/benchmark_functional_sampling.py --output out/rrt-new-combined --reference out/rrt-new-scattering --budget-reference out/measurements/rrt-scattering/new --variants tools/rrt_combined_variants.json --cases teapot-cloud teapot-rgb bunny-cloud smoke-volume --seeds 101 211 307 401 503 601 701 809 --scene-root ../Sowilo-scene --renderer build-release/sowilo.exe --reader build-release/sowilo_exr_read.exe
+python tools/plot_functional_sampling.py out/rrt-new-scattering --refinement out/rrt-new-combined --reader build-release/sowilo_exr_read.exe
+```
+
+Linux Bash (Vulkan):
+
+```bash
+export PYTHONUTF8=1
+python3 tools/benchmark_control_grid.py ../Sowilo-scene/scenes/smoke-plume/volumes/density.vdb out/rrt-new-controls --renderer build-release/sowilo --queries build-release/sowilo_transmittance_queries --scene-root ../Sowilo-scene
+python3 tools/plot_control_grid.py out/rrt-new-controls --reader build-release/sowilo_exr_read
+python3 tools/benchmark_functional_sampling.py --output out/rrt-new-scattering --reference out/measurements/rrt-scattering/new --variants tools/rrt_refinement_variants.json --reference-spp 16384 --cases teapot-cloud teapot-rgb bunny-cloud smoke-volume --seeds 101 211 307 401 503 601 701 809 --renderer build-release/sowilo --reader build-release/sowilo_exr_read --scene-root ../Sowilo-scene
+python3 tools/benchmark_functional_sampling.py --output out/rrt-new-combined --reference out/rrt-new-scattering --budget-reference out/measurements/rrt-scattering/new --variants tools/rrt_combined_variants.json --cases teapot-cloud teapot-rgb bunny-cloud smoke-volume --seeds 101 211 307 401 503 601 701 809 --renderer build-release/sowilo --reader build-release/sowilo_exr_read --scene-root ../Sowilo-scene
+python3 tools/plot_functional_sampling.py out/rrt-new-scattering --refinement out/rrt-new-combined --reader build-release/sowilo_exr_read
+```
+
+Use new output directories. On Windows set `PYTHONUTF8=1`; plotting
+requires NumPy and Matplotlib. The control-grid and functional
+benchmark tools currently run Vulkan; they do not select Metal.
+
+On macOS use the Metal build and validation procedures in
+[validation](validation.md#repeating-checks). These specialized benchmark tools
+select Vulkan; their Bash commands target Linux and do not provide a Metal run.
+
+Executable and scene locations are explicit CLI inputs: pass `--renderer`,
+`--queries` or `--reader`, and `--scene-root` where applicable. The paths above
+are example layouts; the scripts do not assume a build directory or sibling checkout.

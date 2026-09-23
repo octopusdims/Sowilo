@@ -16,6 +16,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--reference',type=Path,required=True)
+    parser.add_argument('--budget-reference',type=Path,help='Independent source of the original RRT query budget')
     parser.add_argument('--variants',type=Path,required=True,help='JSON array: name, mode, args')
     parser.add_argument('--renderer',type=Path,required=True)
     parser.add_argument('--reader',type=Path,required=True)
@@ -57,8 +58,12 @@ def main():
         reference_noise=float(np.mean(((reference_images[0]-reference_images[1])*.5)**2))
         (root/f'{case}-reference.json').write_text(json.dumps({'records':reference_records,
             'noise_mse_estimate':reference_noise,'noise_rmse_estimate':math.sqrt(reference_noise)},indent=2))
-        old_pilot=json.loads((reference_root/f'pilot-{case}-rrt'/'record.json').read_text())
+        budget_root=args.budget_reference.resolve() if args.budget_reference else reference_root
+        budget_record=budget_root/f'pilot-{case}-rrt'/'record.json'
+        old_pilot=json.loads(budget_record.read_text())
         budget=old_pilot['queries_per_pixel']/old_pilot['spp']*args.budget_spp
+        (root/f'{case}-budget.json').write_text(json.dumps({'queries_per_pixel':budget,
+            'rrt_equivalent_spp':args.budget_spp,'record':str(budget_record),'sha256':base.sha(budget_record)},indent=2))
         summary[case]={}
         def render(variant,spp,seed,label):
             assert base.sha(base.EXE)==binary_hash,'Renderer changed during experiment'
