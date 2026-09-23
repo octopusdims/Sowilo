@@ -26,8 +26,8 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
         auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
         auto density=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
         // One loose cell forces both positive and negative residuals.
-        density->majorants.resize(1); density->majorants[0].children=0;
-        density->majorants[0].average=.9f; medium.grid=density;
+        density->hierarchy.majorants.resize(1); density->hierarchy.majorants[0].children=0;
+        density->hierarchy.majorants[0].average=.9f; medium.grid=density;
     }
     const std::array media{medium};
     const std::array regions{Volume{.name="slab",.medium_index=0,.bounds={{0,0,0},{7,7,7}}}};
@@ -104,7 +104,7 @@ void phase_position_test(Device &device,unsigned count) {
     for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z) access.setValue({x,y,z},1.f);
     auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
     auto density=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
-    density->majorants.resize(1); density->majorants[0].children=0; density->majorants[0].average=.9f;
+    density->hierarchy.majorants.resize(1); density->hierarchy.majorants[0].children=0; density->hierarchy.majorants[0].average=.9f;
     const std::array media{Medium{.name="thin translated slab",.kind=MediumKind::Grid,.sigma_s={333,333,333},.grid=density}};
     Volume region{.medium_index=0}; region.object_to_world(0,0)=.001f; region.object_to_world(0,3)=2048.f;
     const std::array regions{region}; const auto volumes=upload_volumes(device,media,regions);

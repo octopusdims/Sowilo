@@ -60,18 +60,21 @@ target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlo
 
 include(cmake/VolumeDependencies.cmake)
 find_package(ZLIB REQUIRED)
-add_library(sowilo_volume_data STATIC src/volume/density_grid.cpp src/volume/vdb_loader.cpp src/volume/nvdb_loader.cpp)
-target_link_libraries(sowilo_volume_data PUBLIC sowilo_core PRIVATE sowilo_nanovdb ZLIB::ZLIB)
-target_compile_definitions(sowilo_volume_data PRIVATE NANOVDB_USE_ZIP)
-target_compile_definitions(sowilo_volume_data PRIVATE SOWILO_HAS_OPENVDB=$<BOOL:${SOWILO_ENABLE_OPENVDB}>)
+add_library(sowilo_volume_data STATIC
+    src/volume/majorant_tree.cpp
+    src/volume/density_grid.cpp)
+target_link_libraries(sowilo_volume_data PUBLIC sowilo_core PRIVATE sowilo_nanovdb)
+add_library(sowilo_volume_io STATIC src/volume/vdb/vdb_loader.cpp src/volume/vdb/nvdb_loader.cpp)
+target_link_libraries(sowilo_volume_io PUBLIC sowilo_volume_data PRIVATE sowilo_nanovdb ZLIB::ZLIB)
+target_compile_definitions(sowilo_volume_io PRIVATE NANOVDB_USE_ZIP)
+target_compile_definitions(sowilo_volume_io PRIVATE SOWILO_HAS_OPENVDB=$<BOOL:${SOWILO_ENABLE_OPENVDB}>)
+target_link_libraries(sowilo_scene PUBLIC sowilo_volume_data PRIVATE sowilo_volume_io)
 if(SOWILO_ENABLE_OPENVDB)
-    target_link_libraries(sowilo_volume_data PRIVATE OpenVDB::openvdb)
-    target_compile_definitions(sowilo_volume_data PRIVATE NANOVDB_USE_OPENVDB NANOVDB_USE_TBB)
+    target_link_libraries(sowilo_volume_io PRIVATE OpenVDB::openvdb)
+    target_compile_definitions(sowilo_volume_io PRIVATE NANOVDB_USE_OPENVDB NANOVDB_USE_TBB)
     add_executable(sowilo_volume_fixture tools/volume_fixture.cpp)
     target_link_libraries(sowilo_volume_fixture PRIVATE OpenVDB::openvdb)
 endif()
-target_link_libraries(sowilo_scene PUBLIC sowilo_volume_data)
-
 add_library(sowilo_gpu_volumes STATIC src/volume/gpu_volumes.cpp src/volume/emitter_distribution.cpp)
 target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime PRIVATE sowilo_volume_data)
 
@@ -134,7 +137,7 @@ target_compile_definitions(sowilo PRIVATE
     SOWILO_VERSION="${PROJECT_VERSION}" SOWILO_PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(sowilo_transmittance_queries tools/transmittance_queries.cpp)
-target_link_libraries(sowilo_transmittance_queries PRIVATE sowilo_volume_data sowilo_gpu_volumes
+target_link_libraries(sowilo_transmittance_queries PRIVATE sowilo_volume_io sowilo_gpu_volumes
     sowilo_film sowilo_device sowilo_nanovdb nlohmann_json::nlohmann_json)
 add_executable(sowilo_volume_sampling_moments tools/volume_sampling_moments.cpp)
 target_link_libraries(sowilo_volume_sampling_moments PRIVATE sowilo_volume_data sowilo_gpu_volumes
@@ -146,15 +149,20 @@ if(SOWILO_BUILD_TESTS)
     # or NanoVDB/OpenVDB include directories leaking in from a scene consumer.
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
-    foreach(header IN ITEMS bounds medium density_grid vdb_loader nvdb_loader region gpu_volumes blackbody nano_layout nano_reader
-            density_sampling traversal tracking_common tracking_options residual_control delta_tracking ratio_tracking residual_ratio_tracking phase transport
-            emitter_distribution emitter_sampling emission_tracking transmittance_function functional_sampling fluence control_polynomial)
-        set(header_check "${CMAKE_CURRENT_BINARY_DIR}/generated/volume_headers/${header}.cpp")
-        file(GENERATE OUTPUT "${header_check}" CONTENT "#include \"volume/${header}.hpp\"\n")
+    foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
+            volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
+            volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
+            volume/tracking_common volume/tracking_options volume/residual_control volume/delta_tracking
+            volume/ratio_tracking volume/residual_ratio_tracking volume/phase volume/transport
+            volume/emitter_distribution volume/emitter_sampling volume/emission_tracking
+            volume/transmittance_function volume/functional_sampling volume/fluence volume/control_polynomial)
+        string(REPLACE "/" "_" header_name "${header}")
+        set(header_check "${CMAKE_CURRENT_BINARY_DIR}/generated/volume_headers/${header_name}.cpp")
+        file(GENERATE OUTPUT "${header_check}" CONTENT "#include \"${header}.hpp\"\n")
         target_sources(sowilo_volume_headers PRIVATE "${header_check}")
     endforeach()
     add_executable(sowilo_volume_data_tests tests/volume_data_tests.cpp)
-    target_link_libraries(sowilo_volume_data_tests PRIVATE sowilo_volume_data sowilo_nanovdb sowilo_device Runes::Interpreter ZLIB::ZLIB)
+    target_link_libraries(sowilo_volume_data_tests PRIVATE sowilo_volume_io sowilo_nanovdb sowilo_device Runes::Interpreter ZLIB::ZLIB)
     target_compile_definitions(sowilo_volume_data_tests PRIVATE NANOVDB_USE_ZIP)
     target_compile_definitions(sowilo_volume_data_tests PRIVATE SOWILO_HAS_OPENVDB=$<BOOL:${SOWILO_ENABLE_OPENVDB}>)
     if(SOWILO_ENABLE_OPENVDB)

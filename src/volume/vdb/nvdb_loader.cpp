@@ -1,4 +1,4 @@
-#include "volume/nvdb_loader.hpp"
+#include "volume/vdb/loaders.hpp"
 #include "volume/density_grid.hpp"
 #include <nanovdb/io/IO.h>
 #include <nanovdb/tools/GridValidator.h>

@@ -1,4 +1,4 @@
-#include "volume/vdb_loader.hpp"
+#include "volume/vdb/loaders.hpp"
 #include "volume/density_grid.hpp"
 #include <stdexcept>
 #if SOWILO_HAS_OPENVDB

@@ -19,7 +19,7 @@ int main(int argc,char **argv) {
             accessor.setValue({x,y,z},.2f+.2f*x);
         auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
         auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
-        grid->majorants.resize(1); grid->majorants[0].children=0; grid->majorants[0].average=.9f;
+        grid->hierarchy.majorants.resize(1); grid->hierarchy.majorants[0].children=0; grid->hierarchy.majorants[0].average=.9f;
         constexpr unsigned count=131072;
         auto weights=device.create_buffer<float3>(count);
         auto counts=device.create_buffer<uint2>(count);

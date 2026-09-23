@@ -10,11 +10,23 @@ events share the path depth; null collisions and region boundaries do not consum
 
 ## Module boundaries
 
-`medium.hpp` and `bounds.hpp` describe CPU regions without depending on a scene
-or GPU runtime. `density_grid.hpp` holds prepared NanoVDB data and its preparation
-entry point; `vdb_loader.hpp` and `nvdb_loader.hpp` are the file-import interfaces.
-`gpu_volumes.hpp` exposes GPU resources and a span-based upload interface, with
-validation, shared asset uploads and metrics implemented in `sowilo_gpu_volumes`.
+`src/volume/` owns density assets, majorant/control hierarchies, media and
+regions, GPU upload and transport. Its `vdb/` directory groups the concrete
+NanoVDB storage, layout and device reader with the `.vdb` and `.nvdb` importers.
+`vdb/loaders.hpp` is the shared import interface; `sowilo_volume_io` provides
+both loaders without depending on scene parsing. OpenVDB and file compression
+dependencies stay on that target. The scene loader only assembles volume assets.
+
+`density_grid.cpp` validates and prepares each asset in one place, including
+serialization and layout checks. `DensityGrid::bounds()` and `maximum()` expose
+field queries without requiring callers to know the hierarchy's root layout.
+The hierarchy remains available to algorithms that traverse it. Rebuilding it
+uses `rebuild_density_hierarchy` directly and returns only `DensityHierarchy`,
+leaving the original voxel storage and default hierarchy unchanged.
+
+`gpu_volumes.hpp` exposes GPU resources
+and a span-based upload interface, with validation, shared asset uploads and
+metrics implemented in `sowilo_gpu_volumes`.
 The renderer passes only media and regions. Light bounds and upload share CPU
 region queries while retaining their existing validation policies and transform
 evaluation order.
@@ -28,6 +40,10 @@ estimates segment transmittance, including exact homogeneous attenuation.
 separate estimator loops and share only basic operations in `tracking_common.hpp`.
 `phase.hpp` evaluates and samples HG phase mixtures. Integrators may continue
 including `transport.hpp`, which collects these entry points.
+
+Keep separate files for independent algorithms, shared data contracts or
+different dependency requirements. Single-use preparation steps stay with their
+caller; forwarding functions do not need a second public entry point.
 
 Traversal transforms directions without normalization so distances stay in
 world metres. Ray activity uses half-open intervals, while phase point queries

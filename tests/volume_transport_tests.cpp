@@ -125,13 +125,13 @@ void residual_tracking(Device &device, unsigned count) {
     auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
     auto density=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
     host.media[0].grid=density;
-    check(density->majorants[0].children!=0,"linear density fixture needs interval subdivisions");
+    check(density->hierarchy.majorants[0].children!=0,"linear density fixture needs interval subdivisions");
     const auto segmented=upload_volumes(device,host.media,host.volumes);
     // Retain a valid, deliberately loose single-cell bound. Along x in [0,7],
     // density is linear with midpoint .9 and integral 6.3. This forces both
     // positive and negative residuals in one interval, in either direction.
-    density->majorants.resize(1); density->majorants[0].children=0;
-    density->majorants[0].average=.9f;
+    density->hierarchy.majorants.resize(1); density->hierarchy.majorants[0].children=0;
+    density->hierarchy.majorants[0].average=.9f;
     const auto ramp=upload_volumes(device,host.media,host.volumes);
     host.media.push_back({.name="analytic",.kind=MediumKind::Homogeneous,.sigma_a={.03f,.06f,.09f}});
     host.volumes.push_back({.name="analytic",.medium_index=1,.bounds={{0,0,0},{7,7,7}}});
@@ -206,7 +206,7 @@ void residual_tracking(Device &device, unsigned count) {
 }
 void shadow_roulette(Device &device, unsigned count) {
     auto host=slab(); auto density=constant_grid();
-    density->majorants={{2.f,0u,0.f,.5f}}; // Deliberately loose but valid bounds.
+    density->hierarchy.majorants={{2.f,0u,0.f,.5f}}; // Deliberately loose but valid bounds.
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
     host.media[0].sigma_a={.5f,.6f,.7f}; host.media[0].sigma_s={};
     const auto volumes=upload_volumes(device,host.media,host.volumes);
@@ -248,7 +248,7 @@ void paper_control(Device &device, unsigned count) {
     check(residual_control(2,2,2,1)==2 && residual_control(0,0,0,1)==0,"constant control limits");
     check(residual_control(0,1e-300,2e-300,1e-300)==1e-300,"dilute control avoids exponential overflow");
     auto host=slab(); auto density=constant_grid();
-    density->majorants={{2.f,0u,0.f,1.f}};
+    density->hierarchy.majorants={{2.f,0u,0.f,1.f}};
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
     host.media[0].sigma_a={.2f,.3f,.4f}; host.media[0].sigma_s={};
     host.volumes.push_back(host.volumes.front());
@@ -261,7 +261,7 @@ void paper_control(Device &device, unsigned count) {
     auto scaled=host; scaled.volumes[0].object_to_world(0,0)=2.f;
     const auto scaled_volumes=upload_volumes(device,scaled.media,scaled.volumes);
     const auto scaled_control=require(scaled_volumes.regions[0].residual_control.download())[0];
-    const auto extent=density->bounds.max-density->bounds.min;
+    const auto extent=density->hierarchy.bounds.max-density->hierarchy.bounds.min;
     const auto diagonal=std::hypot(double(extent.x)*2,extent.y,extent.z);
     near(scaled_control[0],float(residual_control(0,.2,.4,diagonal)),1e-7f,"control uses transformed diagonal");
     check(scaled_control[0]<control[0],"world scale must affect control");
@@ -360,18 +360,18 @@ void majorant_violation(Device &device) {
     auto density=constant_grid();
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=density;
     host.media[0].sigma_a={8,8,8}; host.media[0].sigma_s={};
-    density->majorants[0].minimum=density->majorants[0].maximum*2.f;
+    density->hierarchy.majorants[0].minimum=density->hierarchy.majorants[0].maximum*2.f;
     bool malformed=false;
     try { (void)upload_volumes(device,host.media,host.volumes); }
     catch (const std::invalid_argument &) { malformed=true; }
     check(malformed,"unordered density statistics were uploaded");
     // Keep statistics internally ordered, but make the upper bound too small.
     // A nonzero sampling rate exercises event validation without a control lookup.
-    for (auto &node:density->majorants) { node.maximum*=.25f; node.minimum=0.f; node.average=0.f; }
+    for (auto &node:density->hierarchy.majorants) { node.maximum*=.25f; node.minimum=0.f; node.average=0.f; }
     const auto volumes=upload_volumes(device,host.media,host.volumes);
     auto lower_host=host;
     auto lower_density=constant_grid();
-    for (auto &node:lower_density->majorants) { node.maximum=2.f; node.minimum=1.5f; node.average=1.75f; }
+    for (auto &node:lower_density->hierarchy.majorants) { node.maximum=2.f; node.minimum=1.5f; node.average=1.75f; }
     lower_host.media[0].grid=lower_density;
     const auto bad_lower=upload_volumes(device,lower_host.media,lower_host.volumes);
     auto output=device.create_buffer<std::uint32_t>(192);
@@ -524,8 +524,8 @@ void upload_contract(Device &device) {
     StartupMetrics metrics;
     const auto uploaded=upload_volumes(device,host.media,host.volumes,&metrics);
     check(uploaded.regions.size()==2,"shared grid lost a region");
-    check(uploaded.density_bytes==density->words.size()*sizeof(std::uint32_t) &&
-          uploaded.majorant_bytes==density->majorants.size()*sizeof(runes::uint4),
+    check(uploaded.density_bytes==density->nano.words.size()*sizeof(std::uint32_t) &&
+          uploaded.majorant_bytes==density->hierarchy.majorants.size()*sizeof(runes::uint4),
           "shared density buffers uploaded more than once");
     const auto counts=metrics.snapshot().counts;
     check(counts.at("volume_regions")==2 && counts.at("volume_density_bytes")==uploaded.density_bytes &&
@@ -914,7 +914,7 @@ void emission_independent_transport(Device &device) {
         auto &matrix=host.volumes[0].object_to_world;
         matrix(0,0)=scale; matrix(1,1)=scale; matrix(2,2)=scale;
         const auto volumes=upload_volumes(device,host.media,host.volumes);
-        const auto extent=host.media[0].grid->bounds.max-host.media[0].grid->bounds.min;
+        const auto extent=host.media[0].grid->hierarchy.bounds.max-host.media[0].grid->hierarchy.bounds.min;
         const auto expected=float(4./((double(extent.x)+extent.y+extent.z)*scale));
         near(volumes.regions[0].emission_sampling_rate/expected,1.f,2e-6f,"scaled emission proposal rate");
     }

@@ -2,8 +2,7 @@
 #include "geometry/ply_loader.hpp"
 #include "texture/image_loader.hpp"
 #include "texture/ranges.hpp"
-#include "volume/vdb_loader.hpp"
-#include "volume/nvdb_loader.hpp"
+#include "volume/vdb/loaders.hpp"
 #include "volume/density_grid.hpp"
 
 #include <nlohmann/json.hpp>
@@ -304,7 +303,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
                     value.emission_scale = scalar(medium,"emission_scale",1.f,where);
                     if (value.temperature_scale < 0.f || value.emission_scale < 0.f)
                         fail(where,"temperature and emission scales must be nonnegative");
-                    const double field_maximum = value.temperature_grid->empty() ? 0. : value.temperature_grid->majorants.front().maximum;
+                    const double field_maximum = value.temperature_grid->maximum();
                     if ((field_maximum-value.temperature_offset)*value.temperature_scale > 50000.)
                         fail(where,"temperature exceeds supported 50000 kelvin");
                 } else if (medium.contains("temperature_scale") || medium.contains("temperature_offset") || medium.contains("emission_scale"))

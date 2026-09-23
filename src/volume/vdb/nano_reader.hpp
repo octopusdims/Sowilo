@@ -1,6 +1,6 @@
 #pragma once
 #include "core/dsl_math.hpp"
-#include "volume/nano_layout.hpp"
+#include "volume/vdb/nano_layout.hpp"
 #include <runes/runtime.hpp>
 
 namespace sowilo::gpu {

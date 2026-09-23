@@ -26,14 +26,14 @@ float temperature_max(const DensityGrid &grid, VolumeBounds query) {
     auto visit=[&](auto &&self,unsigned index,VolumeBounds bounds)->float {
         if (bounds.max.x<query.min.x || bounds.max.y<query.min.y || bounds.max.z<query.min.z ||
             bounds.min.x>query.max.x || bounds.min.y>query.max.y || bounds.min.z>query.max.z) return 0.f;
-        const auto &node=grid.majorants[index];
+        const auto &node=grid.hierarchy.majorants[index];
         if (!node.children || (query.min.x<=bounds.min.x && query.min.y<=bounds.min.y && query.min.z<=bounds.min.z &&
             query.max.x>=bounds.max.x && query.max.y>=bounds.max.y && query.max.z>=bounds.max.z)) return node.maximum;
         float result=0.f;
         for (unsigned c=0;c<8;++c) result=std::max(result,self(self,node.children+c,child_bounds(bounds,c)));
         return result;
     };
-    return visit(visit,0,grid.bounds);
+    return visit(visit,0,grid.hierarchy.bounds);
 }
 }
 
@@ -50,7 +50,7 @@ VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v,const Me
     result.unit_to_world=inverse_affine(v.world_to_local)*unit_to_local;
     (void)inverse_affine(result.unit_to_world);
     const auto volume=std::abs(determinant(result.unit_to_world));
-    result.topology=v.grid?medium.grid->majorants:std::vector<MajorantNode>{{1.f,0u}};
+    result.topology=v.grid?medium.grid->hierarchy.majorants:std::vector<MajorantNode>{{1.f,0u}};
     result.mass.resize(result.topology.size());
     // Tabulate the same relative blackbody spectrum used at runtime. The bound
     // is only a proposal: its accuracy cannot change the rendered expectation.

@@ -1,7 +1,6 @@
 #include "volume/density_grid.hpp"
-#include "volume/vdb_loader.hpp"
-#include "volume/nvdb_loader.hpp"
-#include "volume/nano_reader.hpp"
+#include "volume/vdb/loaders.hpp"
+#include "volume/vdb/nano_reader.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/io/IO.h>
@@ -23,10 +22,10 @@ using sowilo::test::require;
 namespace {
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 float probe(Device &device, const sowilo::DensityGrid &grid, int3 coordinate) {
-    auto data = require(device.create_buffer<std::uint32_t>(grid.words));
+    auto data = require(device.create_buffer<std::uint32_t>(grid.nano.words));
     auto output = device.create_buffer<float>(1);
     Kernel1D kernel = [=](BufferWrite<float> out) {
-        sowilo::gpu::NanoAccessor reader(data, grid.root_byte);
+        sowilo::gpu::NanoAccessor reader(data, grid.nano.root_byte);
         out.write(0u, reader.get(Int3{coordinate}));
     };
     const auto pipeline = require(device.compile(kernel)); CommandEncoder commands;
@@ -41,7 +40,7 @@ void addressing_and_tiles(Device &device) {
     const auto data = reinterpret_cast<const std::byte *>(handle.data());
     const auto original = sowilo::prepare_density_grid(handle, {});
     // Put the root after its children to exercise legal negative 64-bit offsets.
-    const auto old_root = original.root_byte, new_root = std::uint32_t(handle.bufferSize());
+    const auto old_root = original.nano.root_byte, new_root = std::uint32_t(handle.bufferSize());
     constexpr unsigned root_bytes = sowilo::nano_layout::root_size + sowilo::nano_layout::root_tile_size;
     std::vector<std::byte> reordered(data, data + handle.bufferSize());
     reordered.resize(new_root + root_bytes);
@@ -64,14 +63,14 @@ void addressing_and_tiles(Device &device) {
     tiled.tree().root().addTile<3>({4096,0,0}, .25f, true);
     auto tile = nanovdb::tools::createNanoGrid(tiled, nanovdb::tools::StatsMode::Disable);
     const auto compact = sowilo::prepare_density_grid(tile, {});
-    check(compact.words.size()*4 < 1024 && compact.majorants.size() * sizeof(sowilo::MajorantNode) < 4*1024*1024,
+    check(compact.nano.words.size()*4 < 1024 && compact.hierarchy.majorants.size() * sizeof(sowilo::MajorantNode) < 4*1024*1024,
           "constant 4096-cubed tile lost compact storage or majorants");
 }
 void density_contract() {
     nanovdb::tools::build::FloatGrid empty(0.f);
     const auto handle = nanovdb::tools::createNanoGrid(empty);
     const auto grid = sowilo::prepare_density_grid(handle, {});
-    check(grid.empty() && grid.majorants.size() == 1, "empty grid has nonzero support");
+    check(grid.empty() && grid.hierarchy.majorants.size() == 1, "empty grid has nonzero support");
     for (float value : {-1.f, std::numeric_limits<float>::quiet_NaN(),
                         std::numeric_limits<float>::infinity(), std::numeric_limits<float>::max()}) {
         nanovdb::tools::build::FloatGrid source(0.f);
@@ -94,7 +93,7 @@ void density_statistics() {
     auto accessor = handle.grid<float>()->getAccessor();
     bool positive_lower = false, interior_zero = false;
     auto visit = [&](auto &self,unsigned index,sowilo::VolumeBounds bounds) -> void {
-        const auto &node = grid.majorants[index];
+        const auto &node = grid.hierarchy.majorants[index];
         check(node.minimum>=0.f && node.average>=node.minimum && node.average<=node.maximum,
             "invalid density statistics ordering");
         if (node.children) {
@@ -116,21 +115,21 @@ void density_statistics() {
         if (bounds.min.x<=-3 && bounds.max.x>=-3 && bounds.min.y<=-3 && bounds.max.y>=-3 &&
             bounds.min.z<=-3 && bounds.max.z>=-3) interior_zero |= node.minimum==0.f;
     };
-    visit(visit,0,grid.bounds);
+    visit(visit,0,grid.hierarchy.bounds);
     check(positive_lower && interior_zero,"local lower bounds lost positive interiors or zero holes");
 }
 void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGrid &b) {
     check(a.index_to_object.values == b.index_to_object.values &&
           a.object_to_index.values == b.object_to_index.values, "density affine maps differ");
     for (unsigned i = 0; i < 8; ++i) {
-        const auto p = sowilo::volume_corner(a.bounds, i), q = sowilo::volume_corner(b.bounds, i);
+        const auto p = sowilo::volume_corner(a.hierarchy.bounds, i), q = sowilo::volume_corner(b.hierarchy.bounds, i);
         check(p.x == q.x && p.y == q.y && p.z == q.z, "density interpolation bounds differ");
     }
-    check(a.majorants.size() == b.majorants.size(), "density majorant topology differs");
-    for (std::size_t i = 0; i < a.majorants.size(); ++i)
-        check(a.majorants[i].maximum == b.majorants[i].maximum &&
-              a.majorants[i].children == b.majorants[i].children && a.majorants[i].minimum == b.majorants[i].minimum &&
-              a.majorants[i].average == b.majorants[i].average, "density statistics differ");
+    check(a.hierarchy.majorants.size() == b.hierarchy.majorants.size(), "density majorant topology differs");
+    for (std::size_t i = 0; i < a.hierarchy.majorants.size(); ++i)
+        check(a.hierarchy.majorants[i].maximum == b.hierarchy.majorants[i].maximum &&
+              a.hierarchy.majorants[i].children == b.hierarchy.majorants[i].children && a.hierarchy.majorants[i].minimum == b.hierarchy.majorants[i].minimum &&
+              a.hierarchy.majorants[i].average == b.hierarchy.majorants[i].average, "density statistics differ");
 }
 void nano_file_roundtrip(Device &device) {
     const auto path = std::filesystem::temp_directory_path() / ("sowilo-nano-volume-" +
@@ -150,10 +149,10 @@ void nano_file_roundtrip(Device &device) {
     for (const auto codec : {nanovdb::io::Codec::NONE, nanovdb::io::Codec::ZIP}) {
         nanovdb::io::writeGrid(path.string(), handle, codec);
         const auto loaded = sowilo::load_nvdb_density(path);
-        check(loaded->words == expected.words && loaded->root_byte == expected.root_byte,
+        check(loaded->nano.words == expected.nano.words && loaded->nano.root_byte == expected.nano.root_byte,
               "NanoVDB file roundtrip changed density serialization");
         same_density_geometry(*loaded, expected);
-        check(loaded->bounds.max.x > 256.f, "NanoVDB inactive nonzero tile lost");
+        check(loaded->hierarchy.bounds.max.x > 256.f, "NanoVDB inactive nonzero tile lost");
         for (const auto c : std::array<int3,3>{{{-1,2,3},{256,0,0},{1000,1000,1000}}})
             check(probe(device, *loaded, c) == source.tree().getValue({c[0],c[1],c[2]}),
                   "imported device value differs from NanoVDB source");
@@ -250,11 +249,11 @@ void reader(Device &device) {
     std::uniform_real_distribution<float> random(-260.f, 260.f);
     for (unsigned i = 0; i < 96; ++i) points.push_back({random(rng), random(rng), random(rng)});
     auto input = require(device.create_buffer<float3>(points));
-    auto data = require(device.create_buffer<std::uint32_t>(grid.words));
+    auto data = require(device.create_buffer<std::uint32_t>(grid.nano.words));
     auto output = device.create_buffer<float>(points.size() * 2);
     // One lane deliberately jumps among all node levels to exercise cache replacement.
     Kernel1D kernel = [=](BufferWrite<float> out) {
-        sowilo::gpu::NanoAccessor cached(data, grid.root_byte);
+        sowilo::gpu::NanoAccessor cached(data, grid.nano.root_byte);
         for_(std::uint32_t(points.size()), [&](UInt i) {
             const auto p = input->read(i);
             out.write(i * 2u, cached.get(cast<int3>(floor(p))));
@@ -272,17 +271,17 @@ void reader(Device &device) {
         check(results[2 * i] == native.getValue(c), "cached FP32/tile read differs from NanoVDB");
         check(std::abs(results[2 * i + 1] - sample(nanovdb::Vec3f(p[0], p[1], p[2]))) < 2e-6f,
               "trilinear read differs from NanoVDB");
-        auto at = 0u; auto lo = grid.bounds.min, hi = grid.bounds.max;
-        while (grid.majorants[at].children) {
+        auto at = 0u; auto lo = grid.hierarchy.bounds.min, hi = grid.hierarchy.bounds.max;
+        while (grid.hierarchy.majorants[at].children) {
             const auto mid = (lo + hi) * .5f;
             unsigned child = 0;
             if (p[0] >= mid.x) { child |= 4; lo.x = mid.x; } else hi.x = mid.x;
             if (p[1] >= mid.y) { child |= 2; lo.y = mid.y; } else hi.y = mid.y;
             if (p[2] >= mid.z) { child |= 1; lo.z = mid.z; } else hi.z = mid.z;
-            at = grid.majorants[at].children + child;
+            at = grid.hierarchy.majorants[at].children + child;
         }
-        check(results[2 * i + 1] <= grid.majorants[at].maximum, "majorant misses interpolation support");
-        check(results[2 * i + 1] >= grid.majorants[at].minimum, "minorant misses interpolation support/background");
+        check(results[2 * i + 1] <= grid.hierarchy.majorants[at].maximum, "majorant misses interpolation support");
+        check(results[2 * i + 1] >= grid.hierarchy.majorants[at].minimum, "minorant misses interpolation support/background");
     }
     nanovdb::tools::build::FloatGrid negative(0.f);
     negative.getAccessor().setValue({0,0,0}, -1.f);
@@ -291,7 +290,7 @@ void reader(Device &device) {
     try { (void)sowilo::prepare_density_grid(invalid_grid, {}); }
     catch (const std::runtime_error &) { rejected = true; }
     check(rejected, "negative density accepted");
-    std::cout << "NanoVDB bytes=" << bytes.size() << " majorant bytes=" << grid.majorants.size() * sizeof(sowilo::MajorantNode)
+    std::cout << "NanoVDB bytes=" << bytes.size() << " majorant bytes=" << grid.hierarchy.majorants.size() * sizeof(sowilo::MajorantNode)
               << " queries=" << points.size() << '\n';
 }
 #if SOWILO_HAS_OPENVDB
@@ -307,7 +306,7 @@ void file_roundtrip(Device &device) {
     openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
     const auto loaded = sowilo::load_vdb_density(path);
     check(loaded->index_to_object(0,0) == .125f, "OpenVDB affine transform lost");
-    check(loaded->bounds.max.x > 256.f, "inactive nonzero tile lost");
+    check(loaded->hierarchy.bounds.max.x > 256.f, "inactive nonzero tile lost");
     check(!loaded->empty(), "VDB density disappeared");
     for (const auto c : std::array<int3,3>{{{-1,2,3},{256,0,0},{1000,1000,1000}}})
         check(probe(device, *loaded, c) == source->tree().getValue({c[0],c[1],c[2]}),
@@ -365,7 +364,7 @@ void trilinear_control_bounds() {
     auto native=handle.grid<float>()->getAccessor();
     auto sampler=nanovdb::math::createSampler<1>(native);
     for (auto kind:{VolumeControlKind::TrilinearContinuous,VolumeControlKind::TrilinearDiscontinuous}) {
-        const auto prepared=prepare_control_grid(grid,{kind,4});
+        const auto prepared=rebuild_density_hierarchy(grid.nano,{kind,4});
         auto visit=[&](auto &self,unsigned index,Vec3 low,Vec3 high)->void {
             const auto &node=prepared.majorants[index];
             if (node.children) {
@@ -387,7 +386,7 @@ void trilinear_control_bounds() {
                     check(std::abs(value-actual)<2e-7,"shared corner does not match native density interpolation");
             }
         };
-        visit(visit,0,grid.bounds.min,grid.bounds.max);
+        visit(visit,0,grid.hierarchy.bounds.min,grid.hierarchy.bounds.max);
     }
     std::cout<<"trilinear signed bounds and shared corners passed\n";
 }

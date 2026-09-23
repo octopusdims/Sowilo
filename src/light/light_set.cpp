@@ -77,7 +77,7 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             include(volume_local_bounds(v,medium),medium.kind == MediumKind::Grid ?
                 v.object_to_world*medium.grid->index_to_object : v.object_to_world);
         if (emission && medium.emission_grid && !medium.emission_grid->empty())
-            include(medium.emission_grid->bounds,v.object_to_world*medium.emission_grid->index_to_object);
+            include(medium.emission_grid->bounds(),v.object_to_world*medium.emission_grid->index_to_object);
     }
     if (!has_bounds) { result.scene_lower = {-1,-1,-1}; result.scene_upper = {1,1,1}; }
     if (environment.enabled) {

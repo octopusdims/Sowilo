@@ -21,7 +21,7 @@ void validate_medium(const Medium &medium) {
         !std::isfinite(medium.temperature_offset) || !std::isfinite(medium.emission_scale) || medium.emission_scale < 0.f)
         throw std::invalid_argument("temperature and emission scales must be finite and nonnegative");
     if (medium.temperature_grid) {
-        const double field_maximum = medium.temperature_grid->empty() ? 0. : medium.temperature_grid->majorants.front().maximum;
+        const double field_maximum = medium.temperature_grid->maximum();
         const double maximum = (field_maximum-medium.temperature_offset)*medium.temperature_scale;
         if (maximum > 50000.) throw std::invalid_argument("temperature exceeds supported 50000 kelvin");
     }
@@ -34,10 +34,10 @@ struct GridBuffers {
     std::vector<MajorantNode> nodes;
 };
 GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,VolumeControlSettings settings) {
-    DensityGrid control_grid;
+    DensityHierarchy control_hierarchy;
     const bool rebuild=settings.resolution || settings.kind!=VolumeControlKind::Constant;
-    if (rebuild) control_grid=prepare_control_grid(grid,settings);
-    const auto &tree=rebuild?control_grid.majorants:grid.majorants;
+    if (rebuild) control_hierarchy=rebuild_density_hierarchy(grid.nano,settings);
+    const auto &tree=rebuild?control_hierarchy.majorants:grid.hierarchy.majorants;
     std::vector<runes::uint4> nodes;
     nodes.reserve(tree.size());
     for (const auto &node : tree) {
@@ -48,12 +48,12 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
             std::bit_cast<std::uint32_t>(node.minimum), std::bit_cast<std::uint32_t>(node.average)});
     }
     // Runes also checks the backend's actual maximum storage-buffer range.
-    auto density = check_gpu(device.create_buffer<std::uint32_t>(grid.words));
+    auto density = check_gpu(device.create_buffer<std::uint32_t>(grid.nano.words));
     auto majorants = check_gpu(device.create_buffer<runes::uint4>(nodes));
     runes::Buffer<runes::float4> trilinear;
-    if (!control_grid.controls.empty()) {
+    if (!control_hierarchy.controls.empty()) {
         std::vector<runes::float4> values;
-        for (const auto &c:control_grid.controls) {
+        for (const auto &c:control_hierarchy.controls) {
             values.push_back({c.corners[0],c.corners[1],c.corners[2],c.corners[3]});
             values.push_back({c.corners[4],c.corners[5],c.corners[6],c.corners[7]});
             values.push_back({c.residual_minimum,c.residual_maximum,0,0});
@@ -78,7 +78,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         auto [it, inserted] = shared.try_emplace(&grid);
         if (inserted) {
             it->second = upload_density(device,grid,settings);
-            result.density_bytes += grid.words.size()*4;
+            result.density_bytes += grid.nano.words.size()*4;
             result.majorant_bytes += it->second.nodes.size()*sizeof(runes::uint4);
             if (!it->second.trilinear.empty()) result.residual_control_bytes+=it->second.nodes.size()*3*sizeof(runes::float4);
         }
@@ -109,8 +109,8 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             if (!has_volume_density(medium)) return;
             v.world_to_local = grid.object_to_index * v.world_to_local;
             (void)inverse_affine(v.world_to_local);
-            v.bounds = volume_local_bounds(region,medium); v.root_byte = grid.root_byte; v.density_scale = medium.density_scale;
-            bound *= double(grid.majorants.front().maximum) * medium.density_scale;
+            v.bounds = volume_local_bounds(region,medium); v.root_byte = grid.nano.root_byte; v.density_scale = medium.density_scale;
+            bound *= double(grid.maximum()) * medium.density_scale;
             const auto &data = buffers(grid);
             v.density = data.density; v.majorants = data.majorants;
             v.trilinear_control=data.trilinear;
@@ -118,8 +118,8 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
                 const auto &temperature = *medium.temperature_grid;
                 v.temperature_varying = !temperature.empty();
                 if (v.temperature_varying) v.temperature = buffers(temperature).density;
-                v.temperature_root = temperature.root_byte;
-                v.temperature_bounds = temperature.bounds;
+                v.temperature_root = temperature.nano.root_byte;
+                v.temperature_bounds = temperature.bounds();
                 v.local_to_temperature = temperature.object_to_index*grid.index_to_object;
                 (void)inverse_affine(v.local_to_temperature);
                 v.temperature_scale = medium.temperature_scale; v.temperature_offset = medium.temperature_offset;

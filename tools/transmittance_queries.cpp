@@ -1,8 +1,7 @@
 #include "app/device.hpp"
 #include "volume/ratio_tracking.hpp"
 #include "volume/density_grid.hpp"
-#include "volume/vdb_loader.hpp"
-#include "volume/nvdb_loader.hpp"
+#include "volume/vdb/loaders.hpp"
 #include "film/film.hpp"
 #include <nanovdb/GridHandle.h>
 #include <nlohmann/json.hpp>
@@ -56,7 +55,7 @@ int main(int argc,char **argv) {
         if (grid->empty()) throw std::runtime_error("benchmark needs a nonempty density grid");
         std::filesystem::create_directories(output);
         const unsigned pixels=width*height;
-        const auto lo=grid->bounds.min,hi=grid->bounds.max;
+        const auto lo=grid->hierarchy.bounds.min,hi=grid->hierarchy.bounds.max;
         const auto extent=hi-lo;
         const float dz=length(transform_vector(grid->index_to_object,{0,0,1}));
         const auto direction=normalize(transform_vector(grid->index_to_object,{0,0,1}));
@@ -68,8 +67,8 @@ int main(int argc,char **argv) {
         const float ysize=1.05f*std::max(extent.y,extent.x*height/width),xsize=ysize*width/height;
         std::vector<float3> origins; origins.reserve(pixels);
         std::vector<double> integrals; integrals.reserve(pixels);
-        auto buffer=nanovdb::HostBuffer::create(grid->words.size()*sizeof(std::uint32_t));
-        std::memcpy(buffer.data(),grid->words.data(),grid->words.size()*sizeof(std::uint32_t));
+        auto buffer=nanovdb::HostBuffer::create(grid->nano.words.size()*sizeof(std::uint32_t));
+        std::memcpy(buffer.data(),grid->nano.words.data(),grid->nano.words.size()*sizeof(std::uint32_t));
         nanovdb::GridHandle<> native(std::move(buffer));
         auto reader=native.grid<float>()->getAccessor();
         for (unsigned py=0;py<height;++py) for (unsigned px=0;px<width;++px) {
@@ -100,7 +99,7 @@ int main(int argc,char **argv) {
             {"width",width},{"height",height},{"max_queries_per_pixel",budget},{"peak_optical_depth",peak},
             {"roulette",false},{"reference","CPU FP64 exact trilinear Z integral, upstream NanoVDB accessor"},
             {"camera","fixed pixel centres, orthographic along index Z, 5% XY support padding"},
-            {"density_bytes",grid->words.size()*4},{"majorant_nodes",grid->majorants.size()},
+            {"density_bytes",grid->nano.words.size()*4},{"majorant_nodes",grid->hierarchy.majorants.size()},
             {"results",Json::array()}};
         manifest["control"]={{"kind",volume_control_name(control.kind)},{"resolution",control.resolution}};
         for (bool colored:{false,true}) {
@@ -108,7 +107,7 @@ int main(int argc,char **argv) {
             const auto dir=output/color; std::filesystem::create_directory(dir);
             // Dataset-independent normalization: green peak-density optical
             // depth across the whole support is fixed; colored ratios are 1:4:8.
-            const float scale=float(peak/(double(grid->majorants.front().maximum)*extent.z*dz));
+            const float scale=float(peak/(double(grid->hierarchy.majorants.front().maximum)*extent.z*dz));
             if (!(scale>0.f) || !std::isfinite(scale*2.f))
                 throw std::runtime_error("normalized extinction is outside the FP32 coefficient range");
             const Vec3 sigma=colored?Vec3{scale*.25f,scale,scale*2}:Vec3{scale,scale,scale};
@@ -119,10 +118,10 @@ int main(int argc,char **argv) {
             const double preparation_ms=elapsed(preparation);
             const auto controls=check_gpu(volumes.regions[0].residual_control.download());
             unsigned leaf_channels=0,capped_channels=0;
-            for (unsigned i=0;!control_experiment && i<grid->majorants.size();++i) if (!grid->majorants[i].children) {
+            for (unsigned i=0;!control_experiment && i<grid->hierarchy.majorants.size();++i) if (!grid->hierarchy.majorants[i].children) {
                 for (unsigned c=0;c<3;++c) {
                     ++leaf_channels;
-                    const double average=double(grid->majorants[i].average)*to_runes(sigma)[c];
+                    const double average=double(grid->hierarchy.majorants[i].average)*to_runes(sigma)[c];
                     if (controls[i][c]<average*(1.-1e-6)) ++capped_channels;
                 }
             }

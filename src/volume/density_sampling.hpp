@@ -1,7 +1,7 @@
 #pragma once
 #include "core/runes.hpp"
 #include "volume/gpu_volumes.hpp"
-#include "volume/nano_reader.hpp"
+#include "volume/vdb/nano_reader.hpp"
 
 namespace sowilo::gpu::volume {
 inline Float3 transformed(const Mat4 &m, V3 p, bool point) {
