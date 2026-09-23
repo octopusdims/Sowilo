@@ -43,7 +43,7 @@ inline Pdf emission_direction_pdf(const GpuVolumes &volumes,V3 reference,V3 wi,U
                 // overflow/underflow FP32 even when the angular Jacobian fits.
                 const auto scaled_rate=rate*emitter.volume_scale;
                 const auto jacobian=scaled_rate*scaled_rate*scaled_rate;
-                if_(!(jacobian>0.f)|!isfinite(jacobian),[&]{invalid=2u;});
+                if_(!(jacobian>0.f)|!isfinite(jacobian),[&]{tracking_failure(invalid,NumericalFailure::VolumeProposal);});
                 Float t=enter;
                 while_([&]{return (t<exit)&(invalid==0u);},[&] {
                     const auto p=origin+scale(d,t);
@@ -76,9 +76,9 @@ inline Pdf emission_direction_pdf(const GpuVolumes &volumes,V3 reference,V3 wi,U
                     t=maximum(end,maximum(next_float_up(t),0x1p-126f));
                 });
             });
-        },[&]{invalid=2u;});
+        },[&]{tracking_failure(invalid,NumericalFailure::VolumeProposal);});
     }
-    if_(!isfinite(pdf),[&]{invalid=2u;});
+    if_(!isfinite(pdf),[&]{tracking_failure(invalid,NumericalFailure::VolumeProposal);});
     return solid_angle_pdf(pdf);
 }
 
@@ -103,7 +103,7 @@ inline EmissionDirectionSample sample_emission_direction(const GpuVolumes &volum
             const auto point=lo+(hi-lo)*make_float3(x,y,z);
             const auto delta=transformed(emitter.unit_to_world,point,true)-reference;
             const auto magnitude=emission_max_abs(delta);
-            if_(!finite3(delta),[&]{invalid=2u;});
+            if_(!finite3(delta),[&]{tracking_failure(invalid,NumericalFailure::VolumeProposal);});
             if_(magnitude>0.f,[&]{
                 result.wi=normalized(scale(delta,1.f/magnitude)); result.valid=true;
             });

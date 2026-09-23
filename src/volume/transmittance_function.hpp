@@ -39,16 +39,13 @@ Float3 transmittance_function(Walker &walker, F limit, UInt seed, UInt &invalid,
     UInt state=seed; Float t=0.f;
     while_([&] { return (t<limit)&(invalid==0u); },[&] {
         const auto segment=walker.interval(t,limit,estimator==TransmittanceKind::ResidualRatio);
-        if_(!(segment.end>t),[&] { invalid=2u; break_(); });
-        ControlPolynomial control;
-        if (estimator==TransmittanceKind::ResidualRatio) control=control_polynomial(segment,control_kind);
+        check_interval(t,segment.end,invalid);
+        if_(invalid!=0u,[&] { break_(); });
+        const auto parameters=tracking_segment(segment,estimator,control_kind,invalid,rate_scale);
+        const auto &control=parameters.control;
         auto analytic=control;
         analytic.c[0]+=segment.homogeneous_extinction;
-        Float rate=maximum_component(segment.heterogeneous_extinction_bound);
-        if (estimator==TransmittanceKind::ResidualRatio) if_(rate>0.f,[&] {
-            rate=residual_rate(segment,control);
-            if (rate_scale!=1.f) rate=next_float_up(rate_scale*rate);
-        });
+        const auto rate=parameters.candidate_rate;
         while_([&] { return (t<segment.end)&(invalid==0u); },[&] {
             Float candidate=segment.end;
             if_((rate>0.f)&(maximum_component(tr)>0.f),[&] { candidate=next_candidate(t,rate,state); });
@@ -58,21 +55,13 @@ Float3 transmittance_function(Walker &walker, F limit, UInt seed, UInt &invalid,
             tr=tr*exponential(average,end-t);
             t=end;
             if_(candidate>=segment.end,[&] { break_(); });
-            const auto extinction=walker.heterogeneous_extinction(t);
-            if_(!finite3(extinction) | (maximum_component(extinction-segment.heterogeneous_extinction_bound)>0.f) |
-                (maximum_component(segment.heterogeneous_extinction_minimum-extinction)>0.f),[&] { invalid=2u; break_(); });
-            const auto residual=extinction-control.at(t);
-            if (control.varying) if_((maximum_component(residual-segment.residual_maximum)>0.f) |
-                (maximum_component(segment.residual_minimum-residual)>0.f),[&] { invalid=2u; break_(); });
-            Float3 weight=make_float3(1.f-extract<0>(residual)/rate,1.f-extract<1>(residual)/rate,1.f-extract<2>(residual)/rate);
-            if (estimator==TransmittanceKind::Delta) {
-                const auto u=random(state);
-                weight=make_float3(cast<float>(u<extract<0>(weight)),cast<float>(u<extract<1>(weight)),cast<float>(u<extract<2>(weight)));
-            }
-            tr=tr*weight;
-            if_(!finite3(tr),[&] { invalid=2u; });
+            const auto residual=checked_residual(walker,segment,control,t,invalid);
+            if_(invalid!=0u,[&] { break_(); });
+            tr=tr*transmittance_event_weight(residual,rate,state,estimator);
+            check_tracking_weight(tr,invalid);
         });
     });
+    check_tracking_weight(tr,invalid);
     return tr;
 }
 

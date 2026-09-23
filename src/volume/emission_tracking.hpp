@@ -13,29 +13,31 @@ inline Float3 emission_integral(const GpuVolumes &volumes,V3 origin,V3 direction
     UInt state=seed; Float t=0.f;
     while_([&]{return (t<limit)&(invalid==0u)&(maximum_component(beta)>0.f);},[&]{
         const auto segment=walker.interval(t,limit);
-        if_(!(segment.end>t),[&]{invalid=2u;break_();});
+        check_interval(t,segment.end,invalid);
+        check_tracking_rate(segment.candidate_rate,invalid);
+        if_(invalid!=0u,[&]{break_();});
         if_(!segment.heterogeneous,[&]{
             emitted=emitted+beta*segment.homogeneous_emission*attenuation_integral(segment.homogeneous_extinction,segment.end-t);
             beta=beta*exponential(segment.homogeneous_extinction,segment.end-t);
             t=segment.end;continue_();
         });
-        if_(segment.majorant==0.f,[&]{
+        if_(segment.candidate_rate==0.f,[&]{
             emitted=emitted+scale(beta*segment.homogeneous_emission,segment.end-t);
             t=segment.end;continue_();
         });
         while_([&]{return (t<segment.end)&(invalid==0u);},[&]{
-            const auto candidate=next_candidate(t,segment.majorant,state);
+            const auto candidate=next_candidate(t,segment.candidate_rate,state);
             if_(candidate>=segment.end,[&]{t=segment.end;break_();});
             t=candidate;
             const auto c=walker.coefficients(t);
-            check_majorant(c,segment.majorant,invalid);
+            check_majorant(c,segment.extinction_majorant,invalid);
             if_(invalid!=0u,[&]{break_();});
-            emitted=emitted+scale(beta*c.emission,1.f/segment.majorant);
-            beta=beta*(splat(Float{1.f})-scale(c.extinction,1.f/segment.majorant));
+            emitted=emitted+scale(beta*c.emission,1.f/segment.candidate_rate);
+            beta=beta*(splat(Float{1.f})-scale(c.extinction,1.f/segment.candidate_rate));
         });
     });
     // Validated extinction and checked majorants keep transmittance in [0,1].
-    if_(!finite3(emitted),[&]{invalid=2u;});
+    check_tracking_weight(emitted,invalid);
     return emitted;
 }
 } // namespace sowilo::gpu::volume

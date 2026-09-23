@@ -36,8 +36,12 @@ density reads. `traversal.hpp` walks region and majorant intervals and sums
 overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
 samples collisions and updates path throughput; `residual_ratio_tracking.hpp`
 estimates segment transmittance, including exact homogeneous attenuation.
-`ratio_tracking.hpp` preserves the existing `transmittance` entry point. They retain
-separate estimator loops and share only basic operations in `tracking_common.hpp`.
+`ratio_tracking.hpp` preserves the existing `transmittance` entry point. Terminal
+estimates and streamed functions retain separate loops: termination/roulette
+and functional proposal support have different requirements. They share event
+weights and validation in `tracking_common.hpp`, and control/rate preparation
+and checked residual evaluation in `tracking_segment.hpp`. Host policy selection
+still specializes the recorded kernel; it adds no per-ray estimator switch.
 `phase.hpp` evaluates and samples HG phase mixtures. Integrators may continue
 including `transport.hpp`, which collects these entry points.
 
@@ -52,9 +56,30 @@ mixture: collision and functional weights use the same `RayDensityQuery` as
 traversal, preserving half-open support and coordinate arithmetic. This avoids
 losing a thin volume when a large world-space translation rounds the event
 position onto a different voxel or outside its support. Standalone world-point
-phase queries remain available. Density cache lifetimes, region accumulation order and
-random draw order remain part of the transport contract. Every volume header
+phase queries remain available. Density cache lifetimes, region accumulation
+order and random draw order remain part of the transport contract. Every volume header
 is compiled independently in test builds without upstream VDB include paths.
+
+`Interval::extinction_majorant` bounds physical extinction only, whereas
+`candidate_rate` also includes source-only emission proposals. Collision and
+source estimators draw events at the latter rate and validate extinction against
+the former. Heterogeneous RGB bounds and signed residual bounds remain separate;
+RT/RRT rates exclude homogeneous extinction and emission proposals. Density means
+and source bounds are importance/support proxies, not physical coefficients.
+
+`Collision::distance` is meaningful only when `scattered` is true. Collision
+sampling updates throughput to a weighted scattering/escape contribution.
+Functional sampling exposes `joint_distance_denominator` for its selected
+quadrature/resampling event and a separate discrete `escape_probability`.
+The joint denominator is not a marginal distance PDF and cannot be used in
+distance MIS; directional MIS still uses the existing typed `Pdf` contract.
+
+Numerical status accumulates reason bits across events and samples. Film export
+reports the pixel and distinguishes interval progress, non-finite extinction,
+extinction/residual bound violations, non-finite tracking weights or sources,
+invalid proposals and missing phase support. Later arithmetic failures preserve
+earlier causes. Volume validation remains mandatory even without the general
+numerical-validation option; failed bounds never trigger contribution clamping.
 
 ## Dependencies
 

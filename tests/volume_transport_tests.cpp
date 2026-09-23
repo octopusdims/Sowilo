@@ -12,6 +12,7 @@
 #include <bit>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <numbers>
 using namespace runes;
 using namespace sowilo;
@@ -374,30 +375,61 @@ void majorant_violation(Device &device) {
     for (auto &node:lower_density->hierarchy.majorants) { node.maximum=2.f; node.minimum=1.5f; node.average=1.75f; }
     lower_host.media[0].grid=lower_density;
     const auto bad_lower=upload_volumes(device,lower_host.media,lower_host.volumes);
-    auto output=device.create_buffer<std::uint32_t>(192);
+    auto residual_host=host;
+    residual_host.media[0].grid=constant_grid();
+    auto bad_residual=upload_volumes(device,residual_host.media,residual_host.volumes,nullptr,
+        {VolumeControlKind::TrilinearContinuous,1});
+    // Physical extinction stays inside its bounds, but the control's signed
+    // residual bounds deliberately exclude it. A positive rate forces checks.
+    const std::array<float4,3> controls{float4{},float4{},float4{-.5f,.5f,0,0}};
+    bad_residual.regions[0].trilinear_control=require(device.create_buffer<float4>(controls));
+    constexpr unsigned cases=9;
+    auto output=device.create_buffer<std::uint32_t>(64*cases);
     Kernel1D kernel=[=](BufferWrite<std::uint32_t> out) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x; UInt invalid=0u;
         (void)volume::transmittance(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
             sampling::pcg_hash(id),invalid);
-        out.write(id*3u,invalid);
+        out.write(id*cases,invalid);
         invalid=0u; Float3 beta=float3{1,1,1};
         (void)volume::sample(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
             beta,sampling::pcg_hash(id),invalid);
-        out.write(id*3u+1u,invalid);
+        out.write(id*cases+1u,invalid);
         invalid=0u;
         (void)volume::transmittance(bad_lower,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
             sampling::pcg_hash(id),invalid);
-        out.write(id*3u+2u,invalid);
+        out.write(id*cases+2u,invalid);
+        unsigned index=3;
+        for (auto mode:{TransmittanceKind::Ratio,TransmittanceKind::Delta}) {
+            invalid=0u;
+            (void)volume::transmittance(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
+                sampling::pcg_hash(id),invalid,UInt{0u},mode);
+            out.write(id*cases+index++,invalid);
+        }
+        for (auto mode:{TransmittanceKind::Ratio,TransmittanceKind::Delta}) {
+            invalid=0u;
+            volume::Walker walker(volumes,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f});
+            (void)volume::evaluate_function(walker,Float{5.f},sampling::pcg_hash(id),invalid,mode,Float{2.f},Float{5.f});
+            out.write(id*cases+index++,invalid);
+        }
+        invalid=0u;
+        (void)volume::transmittance(bad_residual,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f},
+            sampling::pcg_hash(id),invalid);
+        out.write(id*cases+7u,invalid);
+        invalid=0u;
+        volume::Walker walker(bad_residual,Float3{float3{2,2,1}},Float3{float3{0,0,1}},Float{5.f});
+        (void)volume::evaluate_function(walker,Float{5.f},sampling::pcg_hash(id),invalid,
+            TransmittanceKind::ResidualRatio,Float{2.f},Float{5.f});
+        out.write(id*cases+8u,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
     require(commands.dispatch(pipeline(output),64)); require(require(device.submit(std::move(commands))).wait());
     const auto errors=require(output.download());
-    for (unsigned estimator=0;estimator<3;++estimator) {
+    for (unsigned estimator=0;estimator<cases;++estimator) {
         unsigned failed=0;
-        for (unsigned i=0;i<64;++i) failed+=errors[i*3+estimator]==2u;
-        check(failed>60,estimator==0 ? "majorant violation did not fail ratio tracking" :
-            estimator==1 ? "majorant violation did not fail delta tracking" : "minorant violation did not fail residual tracking");
+        const auto reason=estimator>=7?NumericalFailure::VolumeResidualBounds:NumericalFailure::VolumeExtinctionBounds;
+        for (unsigned i=0;i<64;++i) failed+=errors[i*cases+estimator]==(volume_failure_flag|failure_bit(reason));
+        check(failed>60,"tracking bound failure lost its classification, case "+std::to_string(estimator));
     }
     host.camera={{2,2,1},{2,2,6},{0,1,0},.01f};
     RenderSettings settings{.seed=42,.depth=0,.volume_sampling=VolumeSamplingKind::Functional};
@@ -407,8 +439,75 @@ void majorant_violation(Device &device) {
     (void)invalid_render.render_batch(64);
     bool rejected=false;
     try { (void)invalid_render.film(); }
-    catch (const std::runtime_error &e) { rejected=std::string(e.what()).find("volume majorant")!=std::string::npos; }
+    catch (const std::runtime_error &e) {
+        rejected=std::string(e.what()).find("volume extinction outside conservative bounds at pixel 0")!=std::string::npos;
+    }
     check(rejected,"majorant failure did not reject the Film without opt-in numerical validation");
+}
+void tracking_contracts(Device &device) {
+    auto host=slab();
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    host.media[0].sigma_a={}; host.media[0].sigma_s={}; host.media[0].emission={1,1,1};
+    const auto source=upload_volumes(device,host.media,host.volumes);
+    host.media.push_back({.kind=MediumKind::Homogeneous,.sigma_a={.01f,.02f,.03f}});
+    host.volumes.push_back({.medium_index=1,.bounds={{0,0,0},{8,8,8}}});
+    const auto mixed=upload_volumes(device,host.media,host.volumes);
+    const auto scattering_host=slab();
+    const auto scattering=upload_volumes(device,scattering_host.media,scattering_host.volumes);
+    auto output=device.create_buffer<float3>(2);
+    auto errors=device.create_buffer<std::uint32_t>(8);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
+        using namespace sowilo::gpu;
+        const Float3 origin=float3{2,2,2},direction=float3{0,0,1};
+        unsigned index=0;
+        for (const auto &volumes:{source,mixed}) {
+            UInt invalid=0u;
+            volume::Walker walker(volumes,origin,direction,Float{2.f},UInt{0u},true);
+            const auto interval=walker.interval(Float{0.f},Float{2.f});
+            const auto tracking=volume::tracking_segment(interval,TransmittanceKind::ResidualRatio,volume::ResidualControl::Paper,invalid);
+            out.write(index,make_float3(interval.extinction_majorant,interval.candidate_rate,tracking.candidate_rate));
+            status.write(index++,invalid);
+        }
+        UInt invalid=0u;
+        volume::check_interval(Float{1.f},Float{1.f},invalid);
+        status.write(2u,invalid);
+        // Accumulating a later arithmetic failure must preserve the first cause.
+        const Float3 infinite=float3{std::numeric_limits<float>::infinity(),0,0};
+        volume::check_tracking_weight(infinite,invalid);
+        status.write(3u,invalid);
+        invalid=0u;
+        volume::check_extinction(infinite,Float3{float3{}},Float3{float3{1,1,1}},invalid);
+        status.write(4u,invalid);
+        invalid=0u;
+        volume::check_tracking_rate(Float{-1.f},invalid);
+        status.write(5u,invalid);
+        invalid=0u; Float3 beta=float3{1,1,1};
+        (void)volume::sample_functional(mixed,origin,direction,Float{2.f},beta,UInt{17u},invalid,
+            UInt{0u},TransmittanceKind::ResidualRatio,Bool{true},volume::UnitFluence{},nullptr,Float3{float3{}});
+        status.write(6u,invalid);
+        invalid=0u; beta=float3{1,1,1};
+        (void)volume::sample_functional(scattering,Float3{float3{0,0,1}},direction,Float{.5f},beta,UInt{19u},invalid,
+            UInt{0u},TransmittanceKind::ResidualRatio,Bool{true},[](F) { return Float{std::numeric_limits<float>::quiet_NaN()}; });
+        status.write(7u,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,errors),1)); require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    check(values[0][0]==0.f && values[0][1]>0.f && values[0][2]==0.f,"source proposals invented extinction or residual events");
+    near(values[1][0],.03f,1e-7f,"pure extinction majorant includes source proposal");
+    check(values[1][1]>values[1][0] && values[1][2]==0.f,"homogeneous extinction inflated residual rate");
+    const auto codes=require(errors.download());
+    const std::array expected{0u,0u,volume_failure_flag|failure_bit(NumericalFailure::VolumeInterval),
+        volume_failure_flag|failure_bit(NumericalFailure::VolumeInterval)|failure_bit(NumericalFailure::VolumeWeightNonFinite),
+        volume_failure_flag|failure_bit(NumericalFailure::VolumeExtinctionNonFinite),
+        volume_failure_flag|failure_bit(NumericalFailure::VolumeProposal),volume_failure_flag|failure_bit(NumericalFailure::VolumeProposal),
+        volume_failure_flag|failure_bit(NumericalFailure::VolumeProposal)};
+    for (unsigned i=0;i<expected.size();++i) check(codes[i]==expected[i],"tracking diagnostic classification "+std::to_string(i));
+    const auto message=numerical_failure_description(codes[3]);
+    check(message.find("interval")!=std::string::npos && message.find("weight")!=std::string::npos,"host diagnostics lost combined failure reasons");
+    const auto legacy=numerical_failure_description(volume_failure_flag|failure_bit(NumericalFailure::PathArithmetic));
+    check(legacy.find("path arithmetic")!=std::string::npos && legacy.find("volume tracking")!=std::string::npos,
+        "legacy volume status was hidden by a path failure");
 }
 void traversal_intervals(Device &device) {
     // A controlled octree with two x cells: bounds [0,2]^3, majorants 1 and 2.
@@ -447,7 +546,7 @@ void traversal_intervals(Device &device) {
         Float t=0.f; UInt step=0u;
         while_([&] { return (t<4.f) & (step<max_steps); },[&] {
             const auto interval=walker.interval(t,Float{4.f});
-            out.write(id*max_steps+step,make_float3(t,interval.end,interval.majorant));
+            out.write(id*max_steps+step,make_float3(t,interval.end,interval.extinction_majorant));
             t=interval.end; step+=1u;
         });
         count.write(id,step);
@@ -928,6 +1027,7 @@ int main(int argc,char **argv) {
         shadow_roulette(device,native?32768:4096); paper_control(device,native?32768:4096); hg(device,native?65536:4096);
         phase_mixture(device,native?32768:4096); renders(device,native);
         majorant_violation(device);
+        tracking_contracts(device);
         inactive_regions(device);
         upload_contract(device);
         traversal_intervals(device);

@@ -44,7 +44,8 @@ to incoming throughput. Escape applies `T_actual(L) / p_escape`. The first
 expectation over categorical selection cancels `p_i`; the expectation over
 quadrature nodes cancels `b_i` and recovers the integral on every piece. RRT
 then averages its reused function to physical transmittance; RT/DT estimate
-transmittance independently at the selected node. `distance_denominator` stores
+transmittance independently at the selected node. `distance_denominator` (now
+named `joint_distance_denominator`) stores
 the joint quadrature/resampling denominator, **not** the marginal distance PDF.
 No distance MIS uses that denominator. Directional MIS is unchanged.
 

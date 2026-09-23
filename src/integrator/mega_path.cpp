@@ -240,10 +240,13 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         const auto wi = phase.sample(direction,random[dimension(Dimension::bsdf_component)],
                             random[dimension(Dimension::bsdf_u)],random[dimension(Dimension::bsdf_v)]);
                         const auto evaluation = phase.evaluate(direction,wi);
-                        if_(!has_measure(evaluation.pdf,PdfMeasure::SolidAngle), [&] { invalid = 2u; break_(); });
+                        if_(!has_measure(evaluation.pdf,PdfMeasure::SolidAngle), [&] {
+                            volume::tracking_failure(invalid,NumericalFailure::VolumePhaseSupport); break_();
+                        });
                         throughput = scale(throughput * evaluation.value,1.f/evaluation.pdf.value);
                         volume_guide=volume_guide*evaluation.value;
-                        if_(!finite3(throughput) | (invalid != 0u), [&] { invalid = 2u; break_(); });
+                        volume::check_tracking_weight(throughput,invalid);
+                        if_(invalid != 0u, [&] { break_(); });
                         if_(bounce + 1u >= 3u, [&] {
                             const auto survival = clamp(maximum_component(scale(throughput,eta_scale)),.05f,.95f);
                             if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
@@ -402,7 +405,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             // Path termination preserves prior contributions. Check once for
             // non-finite radiance, sensor response and accumulation overflow.
             const auto next = sum + film_response(response,radiance);
-            if_else(finite3(next), [&] { sum = next; }, [&] { invalid = 1u; });
+            if_else(finite3(next), [&] { sum = next; }, [&] { invalid = invalid | failure_bit(NumericalFailure::PathArithmetic); });
             numerical_status = numerical_status | invalid;
             if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + debug.color;
         });

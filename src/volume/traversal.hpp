@@ -9,12 +9,16 @@
 namespace sowilo::gpu::volume {
 struct Interval {
     Float end;
-    Float majorant = 0.f;
+    // Pure extinction bound and actual collision/source Poisson rate are
+    // distinct: source-only grids need candidates even with zero extinction.
+    Float extinction_majorant = 0.f, candidate_rate = 0.f;
+    // Conservative heterogeneous RGB bounds, excluding homogeneous terms.
     Float3 heterogeneous_extinction_bound = runes::float3{};
     Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
     Float3 heterogeneous_extinction_control = runes::float3{};
     ControlPolynomial polynomial;
     Float3 residual_minimum=runes::float3{}, residual_maximum=runes::float3{};
+    // Importance/support proxies, never substitutes for physical coefficients.
     Float3 scattering_average = runes::float3{};
     Float grid_source_bound = 0.f;
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
@@ -108,9 +112,10 @@ struct RegionRay : RayDensityQuery {
                 segment.heterogeneous_extinction_average = segment.heterogeneous_extinction_average + extinction_average;
                 segment.heterogeneous_extinction_control = segment.heterogeneous_extinction_control + v.residual_control->read(index);
                 Float bound = maximum_density * v.density_scale * extinction;
+                if_(bound > 0.f, [&] { segment.extinction_majorant = next_float_up(segment.extinction_majorant + bound); });
                 if (v.emission_sampling_rate > 0.f)
                     if_(maximum_density > 0.f, [&] { bound = maximum(bound,v.emission_sampling_rate); });
-                if_(bound > 0.f, [&] { segment.majorant = next_float_up(segment.majorant + bound); });
+                if_(bound > 0.f, [&] { segment.candidate_rate = next_float_up(segment.candidate_rate + bound); });
             }
         });
     }
@@ -171,7 +176,8 @@ public:
             for (auto &r:rays) r->polynomial(t,result);
         }
         const auto h = maximum_component(result.homogeneous_extinction);
-        if_((result.majorant > 0.f) | (h > 0.f), [&] { result.majorant = next_float_up(result.majorant + h); });
+        if_((result.extinction_majorant > 0.f) | (h > 0.f), [&] { result.extinction_majorant = next_float_up(result.extinction_majorant + h); });
+        if_((result.candidate_rate > 0.f) | (h > 0.f), [&] { result.candidate_rate = next_float_up(result.candidate_rate + h); });
         return result;
     }
     Coefficients coefficients(F t) {

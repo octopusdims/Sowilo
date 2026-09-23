@@ -47,7 +47,7 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             Float3 escape=float3{},scatter=float3{};
             if_else(result.collision.scattered,[&]{scatter=beta;},[&]{escape=beta;});
             out.write(id*fields,escape); out.write(id*fields+1u,scatter); out.write(id*fields+2u,result.emission);
-            out.write(id*fields+3u,make_float3(result.collision.distance,result.distance_denominator,result.escape_probability));
+            out.write(id*fields+3u,make_float3(result.collision.distance,result.joint_distance_denominator,result.escape_probability));
             // Independent functional evaluation must match endpoint tracking for
             // the same realization, including overlapping analytic attenuation.
             volume::Walker walker(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},Float{9.f});

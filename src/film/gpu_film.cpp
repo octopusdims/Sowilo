@@ -1,5 +1,6 @@
 #include "film/gpu_film.hpp"
 #include "core/runes.hpp"
+#include "core/numerical_status.hpp"
 
 namespace sowilo {
 GpuFilmView::GpuFilmView(runes::Buffer<runes::float3> sums, std::shared_ptr<Validity> validity,
@@ -19,8 +20,7 @@ void GpuFilmView::validate_numerics() const {
     if (numerical_status_.empty()) return;
     const auto status = check_gpu(numerical_status_.download());
     for (std::size_t i = 0; i < status.size(); ++i)
-        if (status[i]) throw std::runtime_error((status[i] & 2u ? "volume majorant or tracking failure at pixel " :
-                                                               "non-finite path arithmetic at pixel ") + std::to_string(i));
+        if (status[i]) throw std::runtime_error(numerical_failure_description(status[i]) + " at pixel " + std::to_string(i));
 }
 Film GpuFilmView::download() const {
     validate_numerics();

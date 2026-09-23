@@ -152,7 +152,7 @@ if(SOWILO_BUILD_TESTS)
     foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
             volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
-            volume/tracking_common volume/tracking_options volume/residual_control volume/delta_tracking
+            volume/tracking_common volume/tracking_options volume/tracking_segment volume/residual_control volume/delta_tracking
             volume/ratio_tracking volume/residual_ratio_tracking volume/phase volume/transport
             volume/emitter_distribution volume/emitter_sampling volume/emission_tracking
             volume/transmittance_function volume/functional_sampling volume/fluence volume/control_polynomial)
