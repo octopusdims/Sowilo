@@ -14,6 +14,7 @@ enum class SceneFeature : std::uint32_t {
     SurfaceMapping = 1u << 8, DiffuseTransmission = 1u << 9,
     CoatedConductor = 1u << 10, LayerScattering = 1u << 11,
     Interface = 1u << 12,
+    Anisotropic = 1u << 13, ThinDielectric = 1u << 14, Mix = 1u << 15,
 };
 [[nodiscard]] inline constexpr std::uint32_t mask_of(std::initializer_list<SceneFeature> features) noexcept {
     std::uint32_t mask = 0;

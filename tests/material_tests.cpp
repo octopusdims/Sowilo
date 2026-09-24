@@ -406,12 +406,79 @@ void layered_values(Device &device) {
     host.materials[0].layer_albedo.x = 0; host.materials[1].substrate_roughness = 0;
     rejects([&] { (void)upload_materials(device,host); },"rough substrate");
 }
+void extended_materials(Device &device) {
+    HostScene host;
+    Material metal{.kind=MaterialKind::Conductor,.eta={.2f,.5f,.9f},.k={3,3,3},.roughness=.3f};
+    metal.u_roughness=.2f; metal.v_roughness=.8f;
+    host.materials={metal,Material{.kind=MaterialKind::ThinDielectric},Material{.kind=MaterialKind::Mix}};
+    host.materials[2].first_material=0; host.materials[2].second_material=1; host.materials[2].mix_amount=.25f;
+    const auto materials=upload_materials(device,host);
+    auto output=device.create_buffer<float4>(4096);
+    Kernel1D kernel=[&](BufferWrite<float4> out) {
+        const auto i=dispatch_id().x;
+        const auto u=(cast<float>(i)+.5f)/4096.f;
+        auto surface=gpu::coating::bottom_surface(Float3{float3{0,0,1}});
+        const auto m=gpu::material_parameters(materials,UInt{0u},surface);
+        const auto thin=gpu::material_parameters(materials,UInt{1u},surface);
+        const auto event=gpu::sample_thin_dielectric(thin,surface,u);
+        const auto branch=gpu::resolve_material(materials,UInt{2u},surface,u);
+        const auto wm=gpu::normalized(gpu::make_float3(.4f,.2f,1.f));
+        out.write(i,gpu::make_float4(gpu::ggx_D(wm,m.alpha,gpu::alpha_y(m)),
+            event.pdf.value,extract<2>(event.wi),cast<float>(branch)));
+        if_(!gpu::valid_scatter_pdf(event) | (event.eta != 1.f) | (extract<0>(event.weight) != 1.f),[&] {
+            out.write(i,float4{-1,-1,0,0});
+        });
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),4096u)); require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    const double n=std::sqrt(1.2),x=.4/n,y=.2/n,z=1/n,ax=.04,ay=.64;
+    const double denominator=x*x/(ax*ax)+y*y/(ay*ay)+z*z;
+    const double expected=1/(std::acos(-1.)*ax*ay*denominator*denominator);
+    unsigned reflected=0,mixed=0;
+    for (const auto &v:values) {
+        near(v[0],expected,"anisotropic GGX independent density");
+        const bool reflection=v[2]>0;
+        near(v[1],reflection ? 1./13 : 12./13,"thin sheet sums repeated internal reflections");
+        reflected+=reflection; mixed+=v[3]==1;
+    }
+    check(std::abs(double(reflected)/4096-1./13)<1./4096,"thin glass energy split");
+    check(mixed==1024,"mix coefficient selects the second material");
+    host.materials[2].first_material=2;
+    rejects([&] { (void)upload_materials(device,host); },"cycle");
+}
+void anisotropic_normal_moments(Device &device) {
+    constexpr unsigned count=32768;
+    auto output=device.create_buffer<float4>(count);
+    Kernel1D kernel=[](BufferWrite<float4> out) {
+        const auto i=dispatch_id().x;
+        const auto u=cast<float>(sowilo::sampling::pcg_hash(i*2u)>>8u)*0x1p-24f;
+        const auto v=cast<float>(sowilo::sampling::pcg_hash(i*2u+1u)>>8u)*0x1p-24f;
+        const auto normal=gpu::ggx_visible_normal(Float3{float3{0,0,1}},Float{.2f},Float{.7f},u,v);
+        out.write(i,gpu::pack(normal*normal,extract<2>(normal)));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
+    std::array<double,4> actual{},expected{};
+    for (auto v:require(output.download())) for (unsigned k=0;k<4;++k) actual[k]+=double(v[k])/count;
+    // Independent hemisphere quadrature of D(m)*cos(theta), valid for wo=(0,0,1).
+    constexpr unsigned n=1024;
+    for (unsigned i=0;i<n;++i) for (unsigned j=0;j<n;++j) {
+        const double z=(i+.5)/n,phi=2*std::acos(-1.)*(j+.5)/n;
+        const double x=std::sqrt(1-z*z)*std::cos(phi),y=std::sqrt(1-z*z)*std::sin(phi);
+        const double q=x*x/.04+y*y/.49+z*z;
+        const double density=z/(std::acos(-1.)*.2*.7*q*q)*2*std::acos(-1.)/(n*n);
+        const std::array moment{x*x,y*y,z*z,z};
+        for (unsigned k=0;k<4;++k) expected[k]+=moment[k]*density;
+    }
+    for (unsigned k=0;k<4;++k) check(std::abs(actual[k]-expected[k])<.008,"anisotropic VNDF agrees with independent moment integrals");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        host_validation(device); device_values(device); image_values(device); mip_values(device); transmission_values(device); layered_values(device);
+        host_validation(device); device_values(device); image_values(device); mip_values(device); transmission_values(device); layered_values(device); extended_materials(device); anisotropic_normal_moments(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

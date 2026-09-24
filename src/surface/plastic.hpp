@@ -20,7 +20,7 @@ inline Float substrate_probability(const BsdfParameters &m, F cosine_o) {
 
 inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surface, V3 wi,
                                    TransportMode mode = TransportMode::Radiance) {
-    auto frame = shading_frame(surface);
+    auto frame = microfacet_frame(surface,m);
     auto wo_l = frame.local(surface.wo);
     auto wi_l = frame.local(wi);
     auto co = extract<2>(wo_l);
@@ -30,9 +30,9 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
     if_((co > 1e-8f) & (ci > 1e-8f) & reflection_hemisphere(surface, wi), [&] {
         auto wm = normalized(wo_l + wi_l);
         auto wo_wm = maximum(absolute(dot3(wo_l, wm)), 1e-8f);
-        auto d = ggx_D(wm, m.alpha);
-        auto go = 1.f / (1.f + ggx_lambda(wo_l, m.alpha));
-        auto g = 1.f / (1.f + ggx_lambda(wo_l, m.alpha) + ggx_lambda(wi_l, m.alpha));
+        auto d = ggx_D(wm, m.alpha, alpha_y(m));
+        auto go = 1.f / (1.f + ggx_lambda(wo_l, m.alpha, alpha_y(m)));
+        auto g = 1.f / (1.f + ggx_lambda(wo_l, m.alpha, alpha_y(m)) + ggx_lambda(wi_l, m.alpha, alpha_y(m)));
         auto coat = dielectric_fresnel(wo_wm, m.eta) * d * g / (4.f * co * ci);
         auto fi = dielectric_fresnel(ci, m.eta);
         auto fo = dielectric_fresnel(co, m.eta);
@@ -55,14 +55,14 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
 
 inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F component, F u, F v,
                               TransportMode mode = TransportMode::Radiance) {
-    auto frame = shading_frame(surface);
+    auto frame = microfacet_frame(surface,m);
     auto wo = frame.local(surface.wo);
     auto result = null_scatter();
     if_(extract<2>(wo) > 1e-8f, [&] {
         Float3 wi_local = cosine_hemisphere(u, v);
         auto probability = substrate_probability(m, extract<2>(wo));
         if_(component >= probability, [&] {
-            auto wm = ggx_visible_normal(wo, m.alpha, u, v);
+            auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
             wi_local = normalized(scale(wm, 2.f * dot3(wo, wm)) - wo);
         });
         // VNDF reflection can land below the surface. It is a null sample,

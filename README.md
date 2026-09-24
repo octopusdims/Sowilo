@@ -8,7 +8,8 @@ next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static triangle instances, pinhole and thin-lens cameras, matte, dielectric-coated plastic,
 smooth/rough conductor, smooth/rough dielectric, diffuse transmission and scattering
 layered coated diffuse/conductor, typed texture graphs, filtered checker textures, mipmapped image
-textures, normal and bump maps, stochastic alpha cutouts, point/spot/directional lights, triangle emitters
+textures, anisotropic plastic/conductor/dielectric, thin glass and stochastic material mixtures,
+normal and bump maps, stochastic alpha cutouts, point/spot/directional lights, triangle emitters
 and rotated latitude-longitude or equal-area HDR environments. Scene Film controls
 preserve ISO, per-sample XYZ clamping and daylight white balance.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.

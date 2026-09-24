@@ -30,6 +30,38 @@ surface and volume direct lighting, and shadow transmittance; they have no
 camera-visible geometry. Discrete light probabilities do not compete with BSDF
 solid-angle densities in MIS.
 
+### Anisotropy, thin sheets and material mixtures
+
+Plastic, conductor and dielectric accept `u_roughness`, `v_roughness`, and the
+float texture references `u_roughness_texture` and `v_roughness_texture`. Each
+axis defaults to the existing `roughness`/`roughness_texture`; axis textures
+override axis constants. `remap_roughness` applies to both axes. Both zero axes
+give a smooth conductor/dielectric; if just one axis is zero it is clamped to
+alpha 1e-6. The GGX distribution, masking, visible-normal proposal and PDFs use
+both axes. The U tangent follows mesh UV derivatives, with a stable geometric
+frame for meshes without usable UVs. Coated materials retain isotropic layers.
+
+`{"id":"pane","type":"thindielectric","ior":1.5}` models a lossless,
+infinitesimally thin parallel glass sheet. It includes repeated internal
+reflections, transmits straight through and leaves the surrounding IOR unchanged.
+Its only scattering is specular; there is no roughness or absorption parameter.
+Like smooth dielectric, it blocks ordinary straight NEE shadow connections;
+specular paths continue through it. Normal/bump and outer alpha maps are supported.
+
+```json
+{"id":"blend","type":"mix","first":"paint","second":"metal","amount":0.4}
+```
+
+The BSDF is `(1-amount)*first + amount*second`, with optional float
+`amount_texture` overriding `amount` (default 0.5). Forward references and nested
+mixtures are supported, with cycles and nesting beyond 32 rejected. The integrator
+selects a constituent independently at each surface vertex and uses that same
+constituent for direct-light evaluation and continuation. This is an unbiased
+stochastic material mixture, including delta/continuous pairs, rather than a blend
+of material parameters. Children may have their own normal/bump maps. Put cutout
+coverage on the outer mixture; child alpha and null-interface materials are rejected.
+Mixtures and thin sheets cannot define interior/exterior medium boundaries.
+
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.
 Semantic failures identify the filename and property path, such as

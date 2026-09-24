@@ -136,6 +136,8 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         };
         runes::uint4 boundary{};
         if (instance.medium_interface) {
+            valid(material.kind!=MaterialKind::Mix && material.kind!=MaterialKind::ThinDielectric,
+                "mix and thin dielectric cannot define medium boundaries");
             const auto &b = *instance.medium_interface;
             const auto eta = medium_ior(b.interior) / medium_ior(b.exterior);
             valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f/eta), "medium IOR ratio exceeds FP32 range");

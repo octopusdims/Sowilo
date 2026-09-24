@@ -22,7 +22,7 @@ struct Surface {
     // from the direction proposal used by the integrator's MIS estimator.
     UInt scattering_seed = 0u;
     // Shading derivatives in the source UV parameterization. Only reconstructed
-    // for materials with normal/bump maps; geometric normals remain unchanged.
+    // for normal/bump maps or anisotropic materials; geometric normals remain unchanged.
     Float3 dpdu = runes::float3{}, dpdv = runes::float3{};
     Float3 dndu = runes::float3{}, dndv = runes::float3{};
 };
@@ -40,6 +40,8 @@ struct BsdfParameters {
     Float substrate_alpha = .1f;
     Float3 layer_albedo = runes::float3{};
     Float phase_g = 0.f;
+    // Negative means isotropic, retaining legacy callers' alpha semantics.
+    Float alpha_v = -1.f;
 };
 
 struct Evaluation {
@@ -143,6 +145,23 @@ inline Frame shading_frame(const Surface &surface) {
     Float3 normal = surface.ns;
     if_(dot3(normal, surface.wo) < 0.f, [&] { normal = -normal; });
     return Frame{normal};
+}
+
+inline Frame microfacet_frame(const Surface &surface, const BsdfParameters &m) {
+    auto frame = shading_frame(surface);
+    if_((m.alpha_v >= 0.f) & (m.alpha_v != m.alpha),[&] {
+        const auto tangent = surface.dpdu-scale(frame.normal,dot3(surface.dpdu,frame.normal));
+        if_(dot3(tangent,tangent)>1e-20f,[&] {
+            frame.tangent = normalized(tangent);
+            frame.bitangent = cross3(frame.normal,frame.tangent);
+        });
+    });
+    return frame;
+}
+inline Float alpha_y(const BsdfParameters &m) {
+    Float result = m.alpha;
+    if_(m.alpha_v >= 0.f,[&] { result = m.alpha_v; });
+    return result;
 }
 
 inline Float shading_correction(const Surface &surface, V3 wi, TransportMode mode = TransportMode::Radiance) {

@@ -30,6 +30,10 @@ struct GpuMaterials {
     // count == 0 means the instance is always opaque.
     runes::Buffer<runes::uint2> alpha_roots;
     std::uint32_t features{};
+    unsigned mix_depth{};
+    runes::Buffer<runes::float2> axis_roughness;
+    runes::Buffer<runes::uint4> axis_roots, mix_roots;
+    runes::Buffer<float> mix_amounts;
 };
 inline GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics = nullptr) {
     StartupTimer total{metrics,"materials_prepare"};
@@ -46,6 +50,8 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
                value.z >= 0.f && value.z <= 1.f;
     };
     GpuMaterials result;
+    result.mix_depth = validate_material_graph(scene.materials);
+    if (result.mix_depth) result.features |= static_cast<std::uint32_t>(SceneFeature::Mix);
     auto image_resource = [&](std::uint32_t i) { return image_pixel_owner(scene.images, i); };
     for (std::uint32_t i = 0; i < scene.images.size(); ++i) (void)image_resource(i);
     const auto statistics = prepare_image_statistics(scene.images,metrics);
@@ -89,15 +95,35 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
     std::vector<runes::float2> alpha_eta;
     std::vector<std::uint32_t> kinds, checkers;
     std::vector<std::uint32_t> images;
+    std::vector<runes::float2> axis_roughness;
+    std::vector<runes::uint4> axis_roots, mix_roots;
+    std::vector<float> mix_amounts;
     for (const auto &material : scene.materials) {
         const auto where = "material '" + material.name + "'";
         valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
               material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission ||
-              material.kind == MaterialKind::CoatedConductor || material.kind == MaterialKind::Interface,
+              material.kind == MaterialKind::CoatedConductor || material.kind == MaterialKind::Interface ||
+              material.kind == MaterialKind::ThinDielectric || material.kind == MaterialKind::Mix,
               where, "unsupported material kind");
         const bool conductor = material.kind == MaterialKind::Conductor;
-        const bool dielectric = material.kind == MaterialKind::Dielectric;
+        const bool thin = material.kind == MaterialKind::ThinDielectric;
+        const bool dielectric = material.kind == MaterialKind::Dielectric || thin;
+        if (thin) result.features |= static_cast<std::uint32_t>(SceneFeature::ThinDielectric);
+        const bool anisotropic = material.u_roughness || material.v_roughness || material.u_roughness_texture || material.v_roughness_texture;
+        valid(!anisotropic || material.kind == MaterialKind::Plastic || material.kind == MaterialKind::Conductor ||
+            material.kind == MaterialKind::Dielectric,where,"axis roughness requires plastic, conductor or dielectric");
+        if (anisotropic) result.features |= static_cast<std::uint32_t>(SceneFeature::Anisotropic);
+        for (auto value : {material.u_roughness,material.v_roughness})
+            valid(!value || (std::isfinite(*value) && *value >= 0 && *value <= 1),where,"axis roughness must be in [0,1]");
+        axis_roughness.push_back({material.u_roughness.value_or(-1.f),material.v_roughness.value_or(-1.f)});
+        std::pair<std::uint32_t,std::uint32_t> up{},vp{},mp{};
+        if (material.u_roughness_texture) up = compile_texture(material.u_roughness_texture->index,TextureValue::Float,where);
+        if (material.v_roughness_texture) vp = compile_texture(material.v_roughness_texture->index,TextureValue::Float,where);
+        if (material.mix_texture) mp = compile_texture(material.mix_texture->index,TextureValue::Float,where);
+        axis_roots.push_back({up.first,up.second,vp.first,vp.second});
+        mix_roots.push_back({material.first_material,material.second_material,mp.first,mp.second});
+        mix_amounts.push_back(material.mix_amount);
         const bool coated_conductor = material.kind == MaterialKind::CoatedConductor;
         const bool metal = conductor || coated_conductor;
         const bool coated = material.kind == MaterialKind::CoatedDiffuse || coated_conductor;
@@ -174,7 +200,7 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         result.features |= material.kind == MaterialKind::Interface ? static_cast<std::uint32_t>(SceneFeature::Interface) : 0u;
         result.features |= plastic ? static_cast<std::uint32_t>(SceneFeature::Plastic) : 0u;
         result.features |= conductor ? static_cast<std::uint32_t>(SceneFeature::Conductor) : 0u;
-        result.features |= dielectric ? static_cast<std::uint32_t>(SceneFeature::Dielectric) : 0u;
+        result.features |= dielectric && !thin ? static_cast<std::uint32_t>(SceneFeature::Dielectric) : 0u;
         result.features |= coated ? static_cast<std::uint32_t>(coated_conductor ? SceneFeature::CoatedConductor : SceneFeature::CoatedDiffuse) : 0u;
         result.features |= diffuse_transmission ? static_cast<std::uint32_t>(SceneFeature::DiffuseTransmission) : 0u;
         if (metal) {
@@ -239,7 +265,16 @@ inline GpuMaterials upload_materials(const runes::Device &device, const HostScen
         result.texture_nodes = check_gpu(device.create_buffer<runes::uint4>(program_nodes));
         result.texture_values = check_gpu(device.create_buffer<runes::float3>(program_values));
         result.texture_roots = check_gpu(device.create_buffer<runes::uint4>(roots));
+    }
+    if (has_texture_graph || has_feature(result.features,SceneFeature::Anisotropic))
         result.roughness_remaps = check_gpu(device.create_buffer<std::uint32_t>(remaps));
+    if (has_feature(result.features,SceneFeature::Anisotropic)) {
+        result.axis_roughness = check_gpu(device.create_buffer<runes::float2>(axis_roughness));
+        result.axis_roots = check_gpu(device.create_buffer<runes::uint4>(axis_roots));
+    }
+    if (result.mix_depth) {
+        result.mix_roots = check_gpu(device.create_buffer<runes::uint4>(mix_roots));
+        result.mix_amounts = check_gpu(device.create_buffer<float>(mix_amounts));
     }
     if (has_feature(result.features, SceneFeature::Cutouts))
         result.alpha_roots = check_gpu(device.create_buffer<runes::uint2>(alpha_roots));
@@ -305,6 +340,26 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, V2
     });
     return values.read(count - 1u);
 }
+inline UInt resolve_material(const GpuMaterials &materials,U root,const Surface &surface,F random) {
+    UInt index = root;
+    if (!materials.mix_depth) return index;
+    Float draw = random;
+    for_(0u,materials.mix_depth,1u,[&](UInt) {
+        if_(materials.kinds->read(index) != static_cast<unsigned>(MaterialKind::Mix),[&] { break_(); });
+        const auto node = materials.mix_roots->read(index);
+        Float amount = materials.mix_amounts->read(index);
+        if (has_feature(materials.features,SceneFeature::TextureGraph)) if_(extract<3>(node) != 0u,[&] {
+            amount = extract<0>(texture_value(materials,extract<2>(node),extract<3>(node),surface.uv,surface.footprint_u,surface.footprint_v));
+        });
+        if_else(draw < amount,[&] {
+            index = extract<1>(node); draw = draw/amount;
+        },[&] {
+            index = extract<0>(node); draw = (draw-amount)/(1.f-amount);
+        });
+        draw = clamp(draw,0.f,0x1.fffffep-1f);
+    });
+    return index;
+}
 inline BsdfParameters material_parameters(const GpuMaterials &materials, U index, const Surface &surface) {
     Float3 color = materials.colors->read(index);
     if (has_feature(materials.features, SceneFeature::Checkers)) {
@@ -338,6 +393,27 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
     }
     BsdfParameters result{materials.kinds->read(index), color, xyz(absorption), alpha,
         extract<1>(parameters), extract<3>(absorption)};
+    if (has_feature(materials.features,SceneFeature::Anisotropic)) {
+        const auto axes = materials.axis_roughness->read(index);
+        const auto roots = materials.axis_roots->read(index);
+        auto axis = [&](F constant,U offset,U count) {
+            Float a = alpha, r = constant;
+            if (has_feature(materials.features,SceneFeature::TextureGraph)) if_(count > 0u,[&] {
+                r = extract<0>(texture_value(materials,offset,count,surface.uv,surface.footprint_u,surface.footprint_v));
+            });
+            if_(r >= 0.f,[&] {
+                a = maximum(r,.001f);
+                if_(materials.roughness_remaps->read(index)!=0u,[&] { a=a*a; });
+                if_((r==0.f) & (result.kind != 1u),[&] { a=0.f; });
+            });
+            return a;
+        };
+        result.alpha = axis(extract<0>(axes),extract<0>(roots),extract<1>(roots));
+        result.alpha_v = axis(extract<1>(axes),extract<2>(roots),extract<3>(roots));
+        if_((result.alpha > 0.f) | (result.alpha_v > 0.f),[&] {
+            result.alpha = maximum(result.alpha,1e-6f); result.alpha_v=maximum(result.alpha_v,1e-6f);
+        });
+    }
     if (materials.features & coating_features) if_((result.kind == 4u) | (result.kind == 6u),[&] {
         const auto layer = materials.layer_albedo_phase->read(index);
         result.layer_albedo = xyz(layer); result.phase_g = extract<3>(layer);

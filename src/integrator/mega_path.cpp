@@ -31,8 +31,10 @@ constexpr float ray_max = 0x1.fffffep127f;
 
 Float scattering_broadening(std::uint32_t features, const BsdfParameters &material) {
     Float result = 1.f;
-    if (has_feature(features,SceneFeature::Plastic)) if_(material.kind == 1u,[&] { result = 2.f*sqrt(material.alpha); });
-    if (has_feature(features,SceneFeature::Conductor)) if_(material.kind == 2u,[&] { result = 2.f*sqrt(material.alpha); });
+    Float alpha=material.alpha;
+    if (has_feature(features,SceneFeature::Anisotropic)) alpha=maximum(alpha,alpha_y(material));
+    if (has_feature(features,SceneFeature::Plastic)) if_(material.kind == 1u,[&] { result = 2.f*sqrt(alpha); });
+    if (has_feature(features,SceneFeature::Conductor)) if_(material.kind == 2u,[&] { result = 2.f*sqrt(alpha); });
     return result;
 }
 
@@ -275,7 +277,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                 if (scene.accel.valid()) {
                     cone_width = cone_width + hit.t * cone_spread;
                     auto surface = surface_interaction(scene, hit, -direction, cone_width,
-                        has_feature(materials.features, SceneFeature::SurfaceMapping));
+                        (materials.features & mask_of({SceneFeature::SurfaceMapping,SceneFeature::Anisotropic})) != 0);
                     if (scene.has_medium_interfaces) {
                         const auto b = scene.instance_media->read(hit.instance_index);
                         if_((extract<3>(b) & 1u) != 0u, [&] {
@@ -288,7 +290,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             continue_();
                         });
                     }
-                    const auto material_index = scene.instance_materials->read(hit.instance_index);
+                    UInt material_index = scene.instance_materials->read(hit.instance_index);
+                    if (materials.mix_depth) material_index = resolve_material(materials,material_index,surface,sampler.next_1d());
                     map_surface(materials, material_index, surface);
                     if (materials.features & coating_features) surface.scattering_seed = sampler.next_raw();
                     if (mask) if_(bounce == 0u, [&] {

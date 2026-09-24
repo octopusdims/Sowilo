@@ -137,6 +137,14 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     write_text(path,document.dump());
     check(load_scene(path).lights.size()==3,"analytic light types load");
     document["lights"][1]["inner_angle"]=40; bad(document,"spot angles");
+    document=clean;
+    document["surfaces"]=Json::array({{{"id","metal"},{"type","conductor"},{"eta",{.2,.5,.9}},{"k",{3,3,3}},{"u_roughness",.2},{"v_roughness",.8}},
+        {{"id","glass"},{"type","thindielectric"},{"ior",1.5}},
+        {{"id","blend"},{"type","mix"},{"first","metal"},{"second","glass"},{"amount",.25}}});
+    for (auto &i:document["instances"]) i["surface"]="blend";
+    write_text(path,document.dump());
+    check(load_scene(path).materials[2].kind==MaterialKind::Mix,"extended materials load");
+    document["surfaces"][2]["first"]="blend"; bad(document,"cycle");
     document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
     write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
     rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");

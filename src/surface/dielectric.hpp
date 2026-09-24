@@ -9,7 +9,7 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
                                       TransportMode mode = TransportMode::Radiance) {
     Evaluation result{Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
     if_((m.alpha > 0.f) & (m.eta != 1.f), [&] {
-        const auto frame = shading_frame(surface);
+        const auto frame = microfacet_frame(surface,m);
         const auto wo = frame.local(surface.wo), incoming = frame.local(wi);
         const auto co = extract<2>(wo), ci = extract<2>(incoming);
         const auto reflection = ci > 0.f;
@@ -25,8 +25,8 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
                 if_(extract<2>(wm) < 0.f, [&] { wm = -wm; });
                 const auto om = dot3(wo, wm), im = dot3(incoming, wm);
                 if_((om > 0.f) & (im * ci > 0.f), [&] {
-                    const auto d = ggx_D(wm, m.alpha);
-                    const auto lo = ggx_lambda(wo, m.alpha), li = ggx_lambda(incoming, m.alpha);
+                    const auto d = ggx_D(wm, m.alpha, alpha_y(m));
+                    const auto lo = ggx_lambda(wo, m.alpha, alpha_y(m)), li = ggx_lambda(incoming, m.alpha, alpha_y(m));
                     const auto g = 1.f / (1.f + lo + li);
                     const auto normal_pdf = d * om / ((1.f + lo) * co);
                     const auto r = dielectric_fresnel(om, eta);
@@ -100,12 +100,12 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
     if_else((m.alpha == 0.f) | (m.eta == 1.f), [&] {
         result = sample_smooth_dielectric(m, surface, component, mode);
     }, [&] {
-        const auto frame = shading_frame(surface);
+        const auto frame = microfacet_frame(surface,m);
         const auto wo = frame.local(surface.wo);
         Float eta = m.eta;
         if_(dot3(surface.wo, surface.ng) < 0.f, [&] { eta = 1.f / eta; });
         if_(extract<2>(wo) > 1e-8f, [&] {
-            const auto wm = ggx_visible_normal(wo, m.alpha, u, v);
+            const auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
             const auto cosine = clamp(dot3(wo, wm), 0.f, 1.f);
             const auto r = dielectric_fresnel(cosine, eta);
             if_else((component < r) | (r >= 1.f), [&] {

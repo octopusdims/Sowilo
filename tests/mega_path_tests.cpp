@@ -87,6 +87,17 @@ void analytic_paths(runes::Device &device) {
         near(average(integrator.film()),Vec3{.4f,.6f,.8f}*Vec3{4,8,2}*scale,1e-5f,"analytic Lambertian lighting");
     }
 }
+void mixed_paths(runes::Device &device) {
+    auto host=environment_plane(); host.environment.reset();
+    host.lights.push_back({.kind=AnalyticLightKind::Directional,.direction={0,0,-1},.intensity={1,1,1}});
+    host.materials[0].color={1,0,0}; host.materials.push_back(Material{.color={0,0,1}});
+    Material mix{.kind=MaterialKind::Mix}; mix.second_material=1; mix.mix_amount=.25f; host.materials.push_back(mix);
+    host.instances[0].material_index=2;
+    const auto scene=upload_scene(device,host);
+    auto integrator=make_integrator(device,host,scene,1,1,RenderSettings{.depth=1,.validate_numerics=true});
+    (void)integrator.render_batch(8192);
+    near(average(integrator.film()),Vec3{.75f,0,.25f}/std::acos(-1.f),.01f,"mixed materials shade with their coefficients");
+}
 void batch_and_group(runes::Device &device) {
     const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
     const auto gpu = upload_scene(device, host);
@@ -627,6 +638,7 @@ int main(int argc, char **argv) {
             {"geometric scales",geometric_scale_regression}, {"depth one",depth_one_reference},
             {"thin lens",thin_lens_paths},
             {"analytic lights",analytic_paths},
+            {"mixed materials",mixed_paths},
             {"film response",film_response_paths},
             {"specular paths",specular_path_regression}, {"finite failure",finite_failure},
             {"area PDF overflow",area_pdf_overflow_failure}, {"sampled AOVs",sampled_aovs},

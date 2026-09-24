@@ -5,7 +5,7 @@ ray queries: static triangle instances, pinhole/thin-lens cameras, matte, coated
 smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/conductor,
 Lambertian diffuse transmission,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
-normal and bump mapping,
+normal and bump mapping, anisotropic plastic/conductor/dielectric, thin glass and material mixtures,
 point/spot/directional lights, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
@@ -289,6 +289,9 @@ before publishing Sowilo commits that reference them.
 
 Native path tests check delta-light Lambertian illumination; light tests verify
 inverse-square falloff, directional irradiance and spot cone transitions.
+Material tests compare anisotropic GGX density and thin-sheet reflection
+probabilities to independent expectations, reject cyclic mixtures, and check
+material-mixture means in the path tracer.
 
 ## Measurement methods
 
