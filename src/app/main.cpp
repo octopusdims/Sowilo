@@ -106,7 +106,9 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         configuration["scene_film"]["filter"]={{"type",filter_names.at(static_cast<unsigned>(filter.kind))},
             {"radius",filter.radius},{"alpha",filter.alpha},{"b",filter.b},{"c",filter.c}};
         const std::array camera_names{"perspective","orthographic","panorama"};
-        configuration["camera"]={{"type",camera_names.at(static_cast<unsigned>(host.camera.kind))}};
+        configuration["camera"]={{"type",camera_names.at(static_cast<unsigned>(host.camera.kind))},
+            {"shutter_open",host.camera.shutter_open},{"shutter_close",host.camera.shutter_close},
+            {"velocity",{host.camera.velocity.x,host.camera.velocity.y,host.camera.velocity.z}}};
         configuration["scheduling"] = {
             {"mode", "automatic"}, {"first_spp", 1}, {"max_spp", AutoBatchPolicy::max_samples},
             {"target_ms", AutoBatchPolicy::budget(o.preview)}, {"smoothing", AutoBatchPolicy::smoothing},

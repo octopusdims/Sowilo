@@ -5,7 +5,8 @@ a practical workload for improving Runes's compiler and GPU runtime.
 
 The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
-static triangle instances, perspective/thin-lens, orthographic and panorama cameras, Box/Tent/Gaussian/Mitchell reconstruction, matte, dielectric-coated plastic,
+static and linearly translating triangle instances, perspective/thin-lens, orthographic
+and panorama cameras, Box/Tent/Gaussian/Mitchell reconstruction, matte, dielectric-coated plastic,
 smooth/rough conductor, smooth/rough dielectric, diffuse transmission and scattering
 layered coated diffuse/conductor, typed texture graphs, filtered checker textures, mipmapped image
 textures, anisotropic plastic/conductor/dielectric, thin glass and stochastic material mixtures,
@@ -198,7 +199,12 @@ separate CPU timings; GPU sampling times include uniform transfers. The separate
 `check_numerics` stage reads numerical status once before output, including on
 cancellation. Strict mode uses `validate_result` instead.
 
-Motion blur, curves, denoising, wavefront scheduling and neural rendering remain
+`scene_film.filter` records the reconstruction kernel and parameters; `camera`
+records projection, shutter interval and camera velocity. See
+[scene contracts](docs/scenes.md) and the combined `scenes/features/scene.json` fixture
+for analytic lights, anisotropic/mixed materials and motion settings.
+
+Rotation/deformation motion blur, animated media, curves, denoising, wavefront scheduling and neural rendering remain
 unsupported. Numerical path failures stop continuation while preserving earlier
 contributions. Non-finite Film
 additions are discarded; every attempted sample still counts toward SPP. Numerical

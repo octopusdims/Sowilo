@@ -146,16 +146,18 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     check(load_scene(path).materials[2].kind==MaterialKind::Mix,"extended materials load");
     document["surfaces"][2]["first"]="blend"; bad(document,"cycle");
     document=clean;
+    document["camera"]["type"]="orthographic"; document["camera"]["scale"]=4;
+    document["camera"]["shutter_open"]=0; document["camera"]["shutter_close"]=1;
+    document["camera"]["velocity"]={1,0,0}; document["instances"][0]["velocity"]={2,0,0};
     document["film"]["filter"]={{"type","mitchell"},{"radius",2}};
     write_text(path,document.dump());
-    check(load_scene(path).film.filter.kind==FilterKind::Mitchell,"filter contract");
-    document["film"]["filter"]["radius"]=0; bad(document,"filter");
-    document=clean;
-    document["camera"]["type"]="orthographic"; document["camera"]["scale"]=4;
-    write_text(path,document.dump());
-    check(load_scene(path).camera.kind==CameraKind::Orthographic,"orthographic camera loads");
+    const auto moving=load_scene(path);
+    check(moving.camera.kind==CameraKind::Orthographic && moving.camera.shutter_close==1 &&
+        moving.instances[0].velocity.x==2 && moving.film.filter.kind==FilterKind::Mitchell,"camera, motion and filter contract");
     document["camera"]["type"]="panorama"; write_text(path,document.dump());
     check(load_scene(path).camera.kind==CameraKind::Panorama,"panorama camera loads");
+    document["camera"]["shutter_open"]=2; bad(document,"shutter");
+    document["camera"]["shutter_open"]=0; document["film"]["filter"]["radius"]=0; bad(document,"filter");
     document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
     write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
     rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");

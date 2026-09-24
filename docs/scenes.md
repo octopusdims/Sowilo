@@ -5,8 +5,8 @@ Scenes use static triangle meshes or generated quads/boxes,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, one PFM/EXR image environment,
-bounded homogeneous/grid media, perspective/thin-lens, orthographic and panorama cameras
-and pixel reconstruction filters.
+bounded homogeneous/grid media, perspective/thin-lens, orthographic and panorama cameras,
+pixel reconstruction filters and continuous translation motion blur.
 Unsupported properties and types are errors; they are not discarded or approximated
 by the loader. Object and resource IDs must be unique within their respective arrays.
 The `media` and `volumes` schemas, instance `interior`/`exterior`, camera media,
@@ -83,6 +83,29 @@ uses a 360° by 180° latitude-longitude projection: the image centre looks towa
 `target`, the top/bottom are the poles, and the left/right edges share the rear
 seam. Both preserve `origin`, `target`, `up` and `horizontal_flip`; lens radius
 requires perspective, and panorama rejects `screen_window`.
+
+### Continuous translation motion blur
+
+Camera accepts `shutter_open` and `shutter_close` in seconds (both default zero),
+and camera/instances accept `velocity:[x,y,z]` in scene units per second. Authored
+transforms and camera positions describe time zero; each path samples one uniform
+shutter time and uses it for every bounce, shadow, cutout and emitter connection.
+A zero-width shutter freezes the scene at that time. Motion of area emitters is
+included in sampling and their selection bounds cover the shutter interval.
+Camera motion translates its entire viewing frame. The standalone geometry AOV
+utility evaluates the midpoint; progressive AOVs integrate the full shutter.
+
+Translation uses native static acceleration structures with rays shifted into
+each moving instance's reference frame. It is continuous, without time slices or
+interpolated images, and costs an extra native query per moving instance. Rotation,
+deformation, moving medium boundaries and animated volume fields are not supported;
+analytic lights remain fixed. Static scenes retain their single-acceleration path.
+
+See [the combined feature fixture](../scenes/features/scene.json). For example:
+`sowilo scenes/features/scene.json --spp 256 --depth 8 --film png --path out/features`.
+The delta-light and thin-sheet conventions follow the
+[PBRT light models](https://pbr-book.org/4ed/Light_Sources/Point_Lights) and
+[thin dielectric model](https://pbr-book.org/4ed/Reflection_Models/Dielectric_BSDF).
 
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.

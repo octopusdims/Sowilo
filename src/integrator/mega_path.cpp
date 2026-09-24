@@ -128,7 +128,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, camera_settings, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
+    Kernel2D kernel = [scene_template=scene, camera, camera_settings, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
                        aovs = impl_->aovs, mask = settings.aovs, estimator = settings.transmittance,
                        volume_sampling=settings.volume_sampling, fluence=resources.volume_fluence, functional=settings.functional,
                        counts=impl_->volume_counts,
@@ -151,6 +151,11 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         for_(0u, sample_count, 1u, [&](UInt offset) {
             UInt invalid = 0u;
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
+            auto scene=scene_template;
+            Float time=camera_settings.shutter_open;
+            if (camera_settings.shutter_close>camera_settings.shutter_open)
+                time=time+sampler.next_1d()*(camera_settings.shutter_close-camera_settings.shutter_open);
+            if (!scene.moving.empty()) scene.time=time;
             const auto jitter = sampler.next_2d();
             const auto filter_x = sample_filter(filter,extract<0>(jitter)), filter_y = sample_filter(filter,extract<1>(jitter));
             const auto jitter_x = filter_x.offset, jitter_y = filter_y.offset;
@@ -160,6 +165,9 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             const auto primary = camera_ray(camera_settings.kind,camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y,
                 thin_lens,extract<0>(lens),extract<1>(lens));
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
+            const auto velocity=camera_settings.velocity;
+            if (velocity.x!=0 || velocity.y!=0 || velocity.z!=0)
+                origin=origin+scale(Float3{to_runes(velocity)},time);
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
             Float3 volume_guide = runes::float3{1,1,1};
             Float eta_scale = 1.f;

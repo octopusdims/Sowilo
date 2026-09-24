@@ -1,12 +1,14 @@
 # Validation and current limits
 
 Sowilo implements RGB FP32 surface and volume path tracing through Runes Vulkan and Metal
-ray queries: static triangle instances, perspective/thin-lens, orthographic and panorama cameras, reconstruction filters, matte, coated plastic,
+ray queries: static/translating triangle instances, perspective/thin-lens, orthographic
+and panorama cameras, reconstruction filters, matte, coated plastic,
 smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/conductor,
 Lambertian diffuse transmission,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
-normal and bump mapping, anisotropic plastic/conductor/dielectric, thin glass and material mixtures,
-point/spot/directional lights, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
+normal and bump mapping,
+anisotropic plastic/conductor/dielectric, thin glass, material mixtures, point/spot/directional
+lights, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
 Volume contracts, dependency configuration and native reader/transport tests
@@ -277,7 +279,7 @@ recorded native runs; enabling a build option is not
 evidence of a passing backend.
 Complete representative-scene agreement with an independent renderer remains
 an open acceptance item; unit checks and a rendered image alone do not establish
-that agreement. Motion blur, curves, wavefront scheduling,
+that agreement. Rotation/deformation motion blur, animated media, curves, wavefront scheduling,
 denoising and neural rendering remain outside this version.
 
 See [measurement protocol](#measurement-methods) for performance scopes and
@@ -287,14 +289,14 @@ before publishing Sowilo commits that reference them.
 
 ## Renderer extension checks
 
-Native path tests check delta-light Lambertian illumination; light tests verify
-inverse-square falloff, directional irradiance and spot cone transitions.
-Material tests compare anisotropic GGX density and thin-sheet reflection
-probabilities to independent expectations, reject cyclic mixtures, and check
-material-mixture means in the path tracer.
-The camera suite checks reconstruction-filter normalization, symmetry, moments
-and signed Mitchell lobes.
-It also checks orthographic ray origins/footprints and panorama directions.
+The camera suite also checks orthographic ray origins/footprints, panorama
+longitude/latitude directions, and reconstruction-filter normalization, symmetry,
+moments and signed Mitchell lobes. Material tests compare anisotropic GGX density
+and thin-sheet reflection probabilities to independent numeric expectations and
+reject cyclic mixtures. Native path tests check delta-light Lambertian illumination,
+material-mixture means, translating-emitter shutter coverage, frozen shutter times,
+equivalent camera motion and exact accumulation across motion batches.
+These checks do not establish rotating/deforming geometry or moving-volume support.
 
 ## Measurement methods
 

@@ -28,7 +28,7 @@ struct ShadowDiagnostic {
 inline void record_shadow(const GpuScene &scene, const Surface &surface, const Ray &ray, ShadowDiagnostic &debug) {
     if (!debug.enabled) return;
     if_(debug.bounce == 0u, [&] {
-        const auto hit = scene.accel->trace_closest(ray);
+        const auto hit = trace_scene(scene,ray);
         Bool same = false, near = false, backface = false, boundary = false;
         if_(hit.hit, [&] {
             same = hit.instance_index == debug.instance;

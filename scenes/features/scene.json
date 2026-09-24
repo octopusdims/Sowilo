@@ -1,0 +1,424 @@
+{
+  "format": "sowilo.scene",
+  "meters_per_unit": 1.0,
+  "integrator": {
+    "type": "path"
+  },
+  "environment_medium": "medium::vacuum",
+  "camera": {
+    "type": "orthographic",
+    "origin": [
+      0,
+      1,
+      3.35
+    ],
+    "target": [
+      0,
+      1,
+      0
+    ],
+    "fov": 40,
+    "scale": 2.3,
+    "shutter_open": 0,
+    "shutter_close": 1
+  },
+  "meta": [
+    {
+      "name": "purpose",
+      "value": "Analytic lighting, anisotropic metal, thin glass, mixture, Mitchell filter and translating geometry"
+    },
+    {
+      "name": "license",
+      "value": "Project test fixture"
+    }
+  ],
+  "textures": [],
+  "surfaces": [
+    {
+      "id": "surface::white",
+      "type": "matte",
+      "color": [
+        0.73,
+        0.73,
+        0.73
+      ]
+    },
+    {
+      "id": "surface::red",
+      "type": "matte",
+      "color": [
+        0.63,
+        0.065,
+        0.05
+      ]
+    },
+    {
+      "id": "surface::green",
+      "type": "matte",
+      "color": [
+        0.14,
+        0.45,
+        0.091
+      ]
+    },
+    {
+      "id": "metal",
+      "type": "conductor",
+      "eta": [
+        0.2,
+        0.9,
+        1.1
+      ],
+      "k": [
+        3,
+        2,
+        1.5
+      ],
+      "u_roughness": 0.15,
+      "v_roughness": 0.65
+    },
+    {
+      "id": "glass",
+      "type": "thindielectric",
+      "ior": 1.5
+    },
+    {
+      "id": "blend",
+      "type": "mix",
+      "first": "surface::white",
+      "second": "metal",
+      "amount": 0.4
+    }
+  ],
+  "media": [
+    {
+      "id": "medium::vacuum",
+      "type": "vacuum"
+    }
+  ],
+  "geometry": [
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        0,
+        1
+      ],
+      "p1": [
+        1,
+        0,
+        1
+      ],
+      "p2": [
+        1,
+        0,
+        -1
+      ],
+      "p3": [
+        -1,
+        0,
+        -1
+      ],
+      "id": "geometry::floor"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        2,
+        -1
+      ],
+      "p1": [
+        1,
+        2,
+        -1
+      ],
+      "p2": [
+        1,
+        2,
+        1
+      ],
+      "p3": [
+        -1,
+        2,
+        1
+      ],
+      "id": "geometry::ceiling"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        0,
+        -1
+      ],
+      "p1": [
+        1,
+        0,
+        -1
+      ],
+      "p2": [
+        1,
+        2,
+        -1
+      ],
+      "p3": [
+        -1,
+        2,
+        -1
+      ],
+      "id": "geometry::back_wall"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -1,
+        0,
+        1
+      ],
+      "p1": [
+        -1,
+        0,
+        -1
+      ],
+      "p2": [
+        -1,
+        2,
+        -1
+      ],
+      "p3": [
+        -1,
+        2,
+        1
+      ],
+      "id": "geometry::left_wall"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        1,
+        0,
+        -1
+      ],
+      "p1": [
+        1,
+        0,
+        1
+      ],
+      "p2": [
+        1,
+        2,
+        1
+      ],
+      "p3": [
+        1,
+        2,
+        -1
+      ],
+      "id": "geometry::right_wall"
+    },
+    {
+      "type": "box",
+      "min": [
+        -0.55,
+        0,
+        -0.15
+      ],
+      "max": [
+        -0.15,
+        0.6,
+        0.35
+      ],
+      "id": "geometry::short_box"
+    },
+    {
+      "type": "box",
+      "min": [
+        0.2,
+        0,
+        -0.55
+      ],
+      "max": [
+        0.6,
+        1.2,
+        -0.05
+      ],
+      "id": "geometry::tall_box"
+    },
+    {
+      "type": "quad",
+      "p0": [
+        -0.25,
+        1.99,
+        -0.25
+      ],
+      "p1": [
+        0.25,
+        1.99,
+        -0.25
+      ],
+      "p2": [
+        0.25,
+        1.99,
+        0.25
+      ],
+      "p3": [
+        -0.25,
+        1.99,
+        0.25
+      ],
+      "id": "geometry::ceiling_light"
+    },
+    {
+      "id": "pane",
+      "type": "quad",
+      "p0": [
+        -0.9,
+        0.05,
+        0.65
+      ],
+      "p1": [
+        -0.05,
+        0.05,
+        0.65
+      ],
+      "p2": [
+        -0.05,
+        0.9,
+        0.65
+      ],
+      "p3": [
+        -0.9,
+        0.9,
+        0.65
+      ]
+    }
+  ],
+  "instances": [
+    {
+      "id": "floor",
+      "geometry": "geometry::floor",
+      "surface": "surface::white"
+    },
+    {
+      "id": "ceiling",
+      "geometry": "geometry::ceiling",
+      "surface": "surface::white"
+    },
+    {
+      "id": "back_wall",
+      "geometry": "geometry::back_wall",
+      "surface": "surface::white"
+    },
+    {
+      "id": "left_wall",
+      "geometry": "geometry::left_wall",
+      "surface": "surface::red"
+    },
+    {
+      "id": "right_wall",
+      "geometry": "geometry::right_wall",
+      "surface": "surface::green"
+    },
+    {
+      "id": "short_box",
+      "geometry": "geometry::short_box",
+      "surface": "blend",
+      "velocity": [
+        0.25,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "tall_box",
+      "geometry": "geometry::tall_box",
+      "surface": "metal"
+    },
+    {
+      "id": "ceiling_light",
+      "geometry": "geometry::ceiling_light",
+      "surface": "surface::white",
+      "area_emitter": "emitter::__shape_7"
+    },
+    {
+      "id": "pane",
+      "geometry": "pane",
+      "surface": "glass",
+      "rotate_y": -8
+    }
+  ],
+  "area_emitters": [
+    {
+      "id": "emitter::__shape_7",
+      "type": "area",
+      "radiance": [
+        2,
+        2,
+        2
+      ],
+      "double_sided": false
+    }
+  ],
+  "film": {
+    "resolution": [
+      384,
+      384
+    ],
+    "filter": {
+      "type": "mitchell",
+      "radius": 2
+    }
+  },
+  "lights": [
+    {
+      "id": "bulb",
+      "type": "point",
+      "position": [
+        -0.6,
+        1.6,
+        0.3
+      ],
+      "intensity": [
+        0.7,
+        0.4,
+        0.2
+      ]
+    },
+    {
+      "id": "spot",
+      "type": "spot",
+      "position": [
+        0.5,
+        1.8,
+        0.5
+      ],
+      "direction": [
+        0,
+        -1,
+        -0.25
+      ],
+      "intensity": [
+        1,
+        1.3,
+        2
+      ],
+      "inner_angle": 20,
+      "outer_angle": 45
+    },
+    {
+      "id": "sun",
+      "type": "directional",
+      "direction": [
+        0.3,
+        -0.4,
+        -1
+      ],
+      "irradiance": [
+        0.15,
+        0.15,
+        0.15
+      ]
+    }
+  ]
+}

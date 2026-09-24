@@ -1,5 +1,6 @@
 #include "scene/scene.hpp"
 #include "geometry/ply_loader.hpp"
+#include "geometry/bounds.hpp"
 #include "texture/image_loader.hpp"
 #include "texture/ranges.hpp"
 #include "volume/vdb/loaders.hpp"
@@ -220,12 +221,15 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
     const auto &camera = required(document, "camera", root);
     const auto camera_where = root + "/camera";
-    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium", "scale"}, camera_where);
+    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium", "scale", "shutter_open", "shutter_close", "velocity"}, camera_where);
     const auto camera_type = word(camera, "type", camera_where);
     if (camera_type=="orthographic") scene.camera.kind=CameraKind::Orthographic;
     else if (camera_type=="panorama" || camera_type=="spherical") scene.camera.kind=CameraKind::Panorama;
     else if (camera_type!="pinhole" && camera_type!="perspective") fail(camera_where,"unsupported camera type");
     scene.camera.orthographic_scale=scalar(camera,"scale",2.f,camera_where)*scene.source_meters_per_unit;
+    scene.camera.shutter_open=scalar(camera,"shutter_open",0.f,camera_where);
+    scene.camera.shutter_close=scalar(camera,"shutter_close",0.f,camera_where);
+    if (camera.contains("velocity")) scene.camera.velocity=vec3(camera.at("velocity"),camera_where+"/velocity")*scene.source_meters_per_unit;
     scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
     scene.camera.target = vec3(required(camera, "target", camera_where), camera_where + "/target") * scene.source_meters_per_unit;
     if (camera.contains("up")) scene.camera.up = vec3(camera.at("up"), camera_where + "/up");
@@ -694,8 +698,9 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     scene.instances.reserve(instance_records.size());
     instance_names.reserve(instance_records.size());
     for (const auto &instance : instance_records) {
-        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation", "interior", "exterior"}, where);
+        fields(instance, {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation", "interior", "exterior", "velocity"}, where);
         Instance value; value.name = word(instance, "id", where);
+        if (instance.contains("velocity")) value.velocity=vec3(instance.at("velocity"),where+"/velocity")*scene.source_meters_per_unit;
         const auto orientation = instance.contains("orientation") ? word(instance,"orientation",where) : "winding";
         if (orientation != "winding" && orientation != "source") fail(where,"orientation must be winding or source");
         value.source_orientation = orientation == "source";
@@ -709,6 +714,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             MediumInterface boundary{
                 medium_reference(required(instance,"interior",where),where+"/interior"),
                 medium_reference(required(instance,"exterior",where),where+"/exterior")};
+            if (value.velocity.x!=0 || value.velocity.y!=0 || value.velocity.z!=0) fail(where,"moving medium boundaries are unsupported");
             if (material.kind==MaterialKind::Mix || material.kind==MaterialKind::ThinDielectric) fail(where,"mix and thin dielectric cannot define medium boundaries");
             if (value.alpha_texture || material.alpha_texture) fail(where,"medium boundary cannot have cutout coverage");
             auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
@@ -724,6 +730,13 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         value.object_to_world = scale_matrix({unit, unit, unit}) * transform(instance, where);
         try { value.world_to_object = inverse_affine(value.object_to_world); }
         catch (const std::exception &error) { fail(where, error.what()); }
+        if (!finite(value.velocity)) fail(where,"instance velocity must be finite");
+        if (value.velocity.x!=0 || value.velocity.y!=0 || value.velocity.z!=0) {
+            const auto bounds=mesh_bounds(scene.meshes[value.mesh_index]).transformed(value.object_to_world);
+            for (float time:{scene.camera.shutter_open,scene.camera.shutter_close})
+                if (!finite(bounds.lower+value.velocity*time) || !finite(bounds.upper+value.velocity*time))
+                    fail(where,"instance motion endpoints must be finite");
+        }
         insert(instance_names, value.name, scene.instances.size(), where); scene.instances.push_back(value);
     }
     instances.finish();

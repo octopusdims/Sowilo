@@ -87,6 +87,28 @@ void analytic_paths(runes::Device &device) {
         near(average(integrator.film()),Vec3{.4f,.6f,.8f}*Vec3{4,8,2}*scale,1e-5f,"analytic Lambertian lighting");
     }
 }
+void motion_paths(runes::Device &device) {
+    auto host=environment_plane(); host.environment.reset();
+    host.camera.position={1,0,2}; host.camera.target={1,0,0}; host.camera.fov_degrees=.001f;
+    host.camera.shutter_close=1;
+    host.meshes[0]=make_quad_mesh({-.25f,-1,0},{.25f,-1,0},{.25f,1,0},{-.25f,1,0});
+    host.instances[0].velocity={2,0,0}; host.instances[0].emitter_index=0u;
+    host.emitters.push_back({"moving",{4,2,1},false});
+    const auto scene=upload_scene(device,host);
+    auto whole=make_integrator(device,host,scene,1,1,RenderSettings{.seed=731,.depth=0,.validate_numerics=true});
+    (void)whole.render_batch(16384);
+    near(average(whole.film()),{1,.5f,.25f},.025f,"continuous shutter exposure of translating emitter");
+    auto split=make_integrator(device,host,scene,1,1,RenderSettings{.seed=731,.depth=0,.validate_numerics=true});
+    (void)split.render_batch(7000); (void)split.render_batch(9384); same(whole.film(),split.film());
+    host.camera.shutter_open=.5f; host.camera.shutter_close=.5f;
+    auto frozen=make_integrator(device,host,scene,1,1,RenderSettings{.depth=0,.validate_numerics=true});
+    (void)frozen.render_batch(8); near(average(frozen.film()),{4,2,1},1e-6f,"zero shutter interval freezes moving geometry");
+    host.camera.shutter_open=0; host.camera.shutter_close=1;
+    host.camera.velocity={-2,0,0}; host.instances[0].velocity={};
+    const auto static_scene=upload_scene(device,host);
+    auto camera=make_integrator(device,host,static_scene,1,1,RenderSettings{.seed=731,.depth=0,.validate_numerics=true});
+    (void)camera.render_batch(16384); same(whole.film(),camera.film());
+}
 void mixed_paths(runes::Device &device) {
     auto host=environment_plane(); host.environment.reset();
     host.lights.push_back({.kind=AnalyticLightKind::Directional,.direction={0,0,-1},.intensity={1,1,1}});
@@ -638,7 +660,7 @@ int main(int argc, char **argv) {
             {"geometric scales",geometric_scale_regression}, {"depth one",depth_one_reference},
             {"thin lens",thin_lens_paths},
             {"analytic lights",analytic_paths},
-            {"mixed materials",mixed_paths},
+            {"motion blur",motion_paths}, {"mixed materials",mixed_paths},
             {"film response",film_response_paths},
             {"specular paths",specular_path_regression}, {"finite failure",finite_failure},
             {"area PDF overflow",area_pdf_overflow_failure}, {"sampled AOVs",sampled_aovs},

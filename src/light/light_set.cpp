@@ -26,8 +26,13 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             const auto world = bounds.at(instance.mesh_index).transformed(instance.object_to_world);
             if (!finite(world.lower) || !finite(world.upper))
                 throw std::invalid_argument("light bounds require finite world-space positions");
-            result.scene_lower = lower(result.scene_lower,world.lower);
-            result.scene_upper = upper(result.scene_upper,world.upper);
+            for (float time:{scene.camera.shutter_open,scene.camera.shutter_close}) {
+                const auto offset=instance.velocity*time;
+                if (!finite(world.lower+offset) || !finite(world.upper+offset))
+                    throw std::invalid_argument("light motion bounds must be finite");
+                result.scene_lower = lower(result.scene_lower,world.lower+offset);
+                result.scene_upper = upper(result.scene_upper,world.upper+offset);
+            }
             has_bounds = true;
         }
         if (!instance.emitter_index) continue;
@@ -49,7 +54,8 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             if (!(area > 0.f) || !std::isfinite(area) || !std::isfinite(1.f/area))
                 throw std::invalid_argument("area emitter has invalid world-space area");
             const auto p = transform_point(m,a), q = transform_point(m,b), r = transform_point(m,c);
-            const auto lo = lower(p,lower(q,r)), hi = upper(p,upper(q,r));
+            const auto offset0=instance.velocity*scene.camera.shutter_open,offset1=instance.velocity*scene.camera.shutter_close;
+            const auto lo = lower(p,lower(q,r))+lower(offset0,offset1), hi = upper(p,upper(q,r))+upper(offset0,offset1);
             const auto light_id = static_cast<std::uint32_t>(result.lights.size());
             const auto area_index = static_cast<std::uint32_t>(result.area_triangles.size());
             result.area_triangles.push_back({instance_id,primitive});

@@ -44,7 +44,13 @@ inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primiti
     const auto indices = scene.triangles->read(scene.instance_offsets->read(instance)+primitive);
     const auto a = scene.positions->read(extract<0>(indices)), b = scene.positions->read(extract<1>(indices)),
                c = scene.positions->read(extract<2>(indices));
-    const auto transform = affine(scene.transforms,instance);
+    auto transform = affine(scene.transforms,instance);
+    if (!scene.velocities.empty() && scene.time) {
+        const auto offset=scale(scene.velocities->read(instance),*scene.time);
+        transform.x=pack(xyz(transform.x),extract<3>(transform.x)+extract<0>(offset));
+        transform.y=pack(xyz(transform.y),extract<3>(transform.y)+extract<1>(offset));
+        transform.z=pack(xyz(transform.z),extract<3>(transform.z)+extract<2>(offset));
+    }
     return {indices,a,b,c,transform,transform.vector(b-a),transform.vector(c-a)};
 }
 // Conservative reconstruction, affine-transform and native traversal bounds.

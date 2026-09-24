@@ -19,6 +19,8 @@ struct Camera {
     CameraKind kind{CameraKind::Perspective};
     // Vertical span in metres; screen_window replaces the aspect-based bounds.
     float orthographic_scale{2.f};
+    float shutter_open{}, shutter_close{};
+    Vec3 velocity{};
 };
 
 inline void validate_camera(const Camera &camera) {
@@ -30,6 +32,10 @@ inline void validate_camera(const Camera &camera) {
         throw std::invalid_argument("lens radius requires a perspective camera");
     if (camera.kind == CameraKind::Panorama && camera.screen_window)
         throw std::invalid_argument("panorama camera does not support screen_window");
+    if (!std::isfinite(camera.shutter_open) || !std::isfinite(camera.shutter_close) ||
+        camera.shutter_close < camera.shutter_open || !std::isfinite(camera.shutter_close-camera.shutter_open) || !finite(camera.velocity) ||
+        !finite(camera.position+camera.velocity*camera.shutter_open) || !finite(camera.position+camera.velocity*camera.shutter_close))
+        throw std::invalid_argument("camera shutter must be finite and ordered, with finite motion endpoints");
     if (!finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
         !std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f)
         throw std::invalid_argument("perspective camera requires finite vectors and a field of view in (0, 180)");

@@ -29,7 +29,7 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
 inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, Ray ray,
                           F cone_width, F cone_spread, UInt cutout_seed) {
     if (!scene.accel.valid()) return {Bool{false},Float{ray.t_max},UInt{0u},UInt{0u},Float2{runes::float2{}}};
-    auto hit = scene.accel->trace_closest(ray);
+    auto hit = trace_scene(scene,ray);
     if (has_feature(materials.features, SceneFeature::Cutouts)) {
         auto state = cutout_seed;
         while_([&] { return hit.hit; }, [&] {
@@ -40,7 +40,7 @@ inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, 
             // Keep progress at t=0 even when the ray unit flushes subnormals.
             const auto tmin = maximum(next_float_up(hit.t), 0x1p-126f);
             if_(tmin > ray.t_max, [&] { hit.hit = false; break_(); });
-            hit = scene.accel->trace_closest(Ray{ray.origin, ray.direction, tmin, ray.t_max});
+            hit = trace_scene(scene,Ray{ray.origin, ray.direction, tmin, ray.t_max});
         });
     }
     return hit;
@@ -52,7 +52,7 @@ inline Bool unoccluded(const GpuScene &scene, const GpuMaterials &materials, Ray
                        F cone_width, F cone_spread, UInt cutout_seed) {
     if (!scene.accel.valid()) return Bool{true};
     if (!has_feature(materials.features, SceneFeature::Cutouts))
-        return !scene.accel->occluded(shadow);
+        return !occluded_scene(scene,shadow);
     const auto hit = trace_accepted(scene, materials, shadow, cone_width, cone_spread, cutout_seed);
     return !hit.hit;
 }

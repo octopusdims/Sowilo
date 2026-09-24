@@ -39,7 +39,7 @@ template<typename T> runes::Buffer<T> upload(const runes::Device &device, const 
     }
     return result;
 }
-runes::float3 gpu(Vec3 value) { return {value.x, value.y, value.z}; }
+runes::float3 pack_vector(Vec3 value) { return {value.x, value.y, value.z}; }
 void valid(bool condition, const std::string &message) {
     if (!condition) throw std::invalid_argument("GPU scene: " + message);
 }
@@ -176,10 +176,29 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         flags.push_back((mesh.preserve_normal_magnitude ? WeightedNormals : 0u) |
             (mesh.triangle_uvs ? TriangleUVs : 0u) | (instance.source_orientation ? SourceOrientation : 0u) |
             (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u));
-        append_rows(transforms, m); append_rows(inverses, inverse); traversal.push_back(gpu(traversal_error));
+        append_rows(transforms, m); append_rows(inverses, inverse); traversal.push_back(pack_vector(traversal_error));
     }
     instance_prepare.finish();
     GpuScene result;
+    if (!std::isfinite(scene.camera.shutter_open) || !std::isfinite(scene.camera.shutter_close) ||
+        scene.camera.shutter_close<scene.camera.shutter_open)
+        throw std::invalid_argument("motion shutter must be finite and ordered");
+    std::vector<runes::float3> velocities;
+    bool has_motion=false;
+    for (const auto &instance:scene.instances) {
+        if (!finite(instance.velocity)) throw std::invalid_argument("instance velocity must be finite");
+        if (instance.medium_interface && (instance.velocity.x!=0 || instance.velocity.y!=0 || instance.velocity.z!=0))
+            throw std::invalid_argument("moving medium boundaries are unsupported");
+        if (instance.velocity.x!=0 || instance.velocity.y!=0 || instance.velocity.z!=0) {
+            const auto bounds=mesh_bounds(scene.meshes.at(instance.mesh_index)).transformed(instance.object_to_world);
+            for (float time:{scene.camera.shutter_open,scene.camera.shutter_close})
+                if (!finite(bounds.lower+instance.velocity*time) || !finite(bounds.upper+instance.velocity*time))
+                    throw std::invalid_argument("instance motion endpoints must be finite");
+        }
+        velocities.push_back({instance.velocity.x,instance.velocity.y,instance.velocity.z});
+        has_motion |= instance.velocity.x!=0 || instance.velocity.y!=0 || instance.velocity.z!=0;
+    }
+    if (has_motion) result.velocities=upload(device,velocities,"instance velocities",metrics);
     result.has_medium_interfaces = has_medium_interfaces;
     if (has_medium_interfaces) result.instance_media = upload(device, media, "instance medium interfaces",metrics);
     result.triangle_count = static_cast<std::uint32_t>(triangle_count);
@@ -193,7 +212,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     {
         StartupTimer pack{metrics,"geometry_attribute_pack"};
         std::vector<runes::float3> positions; positions.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) positions.push_back(gpu(v.position));
+        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) positions.push_back(pack_vector(v.position));
         pack.finish();
         result.positions = upload(device, positions, "positions",metrics,runes::BufferUsage::acceleration_build_input);
     }
@@ -253,6 +272,13 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
         runes::raytracing::Instance instance{.mesh = result.meshes[source.mesh_index]};
         for (unsigned r = 0; r < 4; ++r) for (unsigned c = 0; c < 4; ++c)
             instance.object_to_world.columns[c][r] = source.object_to_world(r,c);
+        if (source.velocity.x!=0 || source.velocity.y!=0 || source.velocity.z!=0) {
+            const auto build_start=std::chrono::steady_clock::now();
+            const auto accel=require(rt.create_accel(std::span{&instance,1}),"build moving instance");
+            result.as_build_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-build_start).count();
+            result.moving.push_back({accel,static_cast<std::uint32_t>(instances.size()),source.velocity});
+            instance.mask=0u;
+        }
         instances.push_back(std::move(instance));
     }
     instances_prepare.finish();
