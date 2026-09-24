@@ -67,7 +67,7 @@ inline Float3 transmittance_event_weight(V3 residual,F rate,UInt &state,Transmit
     // media; negative residuals legitimately produce weights greater than one.
     Float3 weight=make_float3(1.f-extract<0>(residual)/rate,
         1.f-extract<1>(residual)/rate,1.f-extract<2>(residual)/rate);
-    if (estimator==TransmittanceKind::Delta) {
+    if (estimator==TransmittanceKind::Delta || estimator==TransmittanceKind::ResidualDelta) {
         const auto u=random(state);
         weight=make_float3(cast<float>(u<extract<0>(weight)),cast<float>(u<extract<1>(weight)),cast<float>(u<extract<2>(weight)));
     }

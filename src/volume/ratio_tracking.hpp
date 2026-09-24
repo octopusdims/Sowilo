@@ -16,8 +16,8 @@ inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, 
         const auto segment = walker.interval(t,limit);
         check_interval(t,segment.end,invalid);
         if_(invalid != 0u, [&] { break_(); });
-        tr = tr * exponential(segment.homogeneous_extinction,segment.end-t);
         const auto parameters = tracking_segment(segment,estimator,options.control,invalid);
+        tr = tr * exponential(segment.homogeneous_extinction+parameters.control.c[0],segment.end-t);
         const auto rate = parameters.candidate_rate;
         if_(invalid != 0u, [&] { break_(); });
         if_(rate == 0.f, [&] { t = segment.end; continue_(); });

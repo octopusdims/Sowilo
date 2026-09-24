@@ -40,7 +40,11 @@ inline TrackingSegment tracking_segment(const Interval &segment,TransmittanceKin
         throw std::invalid_argument("tracking rate scale must be finite and at least one");
     TrackingSegment result;
     if (estimator==TransmittanceKind::ResidualRatio) result.control=control_polynomial(segment,kind);
+    if (estimator==TransmittanceKind::ResidualDelta)
+        result.control.c[0]=segment.heterogeneous_extinction_minimum;
     result.candidate_rate=maximum_component(segment.heterogeneous_extinction_bound);
+    if (estimator==TransmittanceKind::ResidualDelta)
+        result.candidate_rate=maximum_component(segment.heterogeneous_extinction_bound-result.control.c[0]);
     if (estimator==TransmittanceKind::ResidualRatio) if_(result.candidate_rate>0.f,[&] {
         result.candidate_rate=residual_rate(segment,result.control);
         if (rate_scale!=1.f) result.candidate_rate=next_float_up(rate_scale*result.candidate_rate);

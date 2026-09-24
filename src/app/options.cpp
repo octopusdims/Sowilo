@@ -28,7 +28,7 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--transmittance", "NAME", "rrt (default), rt or dt transmittance estimator", 1, true},
+    Option{"--transmittance", "NAME", "rrt (default), rdt, rt or dt transmittance estimator", 1, true},
     Option{"--volume-sampling", "NAME", "collision (default) or functional distance sampling", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--volume-guide-rate", "N", "Functional guide Poisson rate multiplier (1)", 1, true},
@@ -145,9 +145,10 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 else if (arg == "--transmittance") {
                     const auto value = take();
                     if (value == "rrt") o.transmittance = TransmittanceKind::ResidualRatio;
+                    else if (value == "rdt") o.transmittance = TransmittanceKind::ResidualDelta;
                     else if (value == "rt") o.transmittance = TransmittanceKind::Ratio;
                     else if (value == "dt") o.transmittance = TransmittanceKind::Delta;
-                    else throw std::invalid_argument("--transmittance must be rrt, rt or dt");
+                    else throw std::invalid_argument("--transmittance must be rrt, rdt, rt or dt");
                 }
                 else if (arg == "--volume-sampling") {
                     const auto value=take();

@@ -6,7 +6,7 @@
 namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
-enum class TransmittanceKind { Delta, Ratio, ResidualRatio };
+enum class TransmittanceKind { Delta, Ratio, ResidualDelta, ResidualRatio };
 enum class VolumeSamplingKind { Functional, Collision };
 enum class VolumeControlKind { Constant, TrilinearContinuous, TrilinearDiscontinuous };
 struct VolumeControlSettings {
@@ -25,7 +25,13 @@ inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) 
     return kind==VolumeSamplingKind::Functional?"functional":"collision";
 }
 inline constexpr std::string_view transmittance_name(TransmittanceKind kind) {
-    return kind == TransmittanceKind::Delta ? "dt" : kind == TransmittanceKind::Ratio ? "rt" : "rrt";
+    switch (kind) {
+        case TransmittanceKind::Delta: return "dt";
+        case TransmittanceKind::Ratio: return "rt";
+        case TransmittanceKind::ResidualDelta: return "rdt";
+        case TransmittanceKind::ResidualRatio: return "rrt";
+    }
+    return "rrt";
 }
 enum class Aov : unsigned { Shadow, Ng, Ns, NsRaw };
 inline constexpr std::array<std::string_view, 4> aov_names{"shadow", "ng", "ns", "ns-raw"};

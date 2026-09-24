@@ -85,6 +85,7 @@ int main() {
         check(defaults.transmittance == sowilo::TransmittanceKind::ResidualRatio, "default residual tracking");
         check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio, "ratio tracking option");
         check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta, "delta tracking option");
+        check(parse({"a.json", "--transmittance", "rdt"}).transmittance == sowilo::TransmittanceKind::ResidualDelta, "residual delta tracking option");
         rejects({"a.json", "--transmittance"}); rejects({"a.json", "--transmittance", "bad"});
         check(defaults.volume_sampling==sowilo::VolumeSamplingKind::Collision,"default collision volume sampling");
         check(parse({"a.json","--volume-sampling","functional"}).volume_sampling==sowilo::VolumeSamplingKind::Functional,

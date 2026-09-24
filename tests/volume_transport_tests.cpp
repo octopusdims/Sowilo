@@ -149,7 +149,7 @@ void residual_tracking(Device &device, unsigned count) {
     host.media[0].sigma_a={2e-38f,4e-38f,0};
     host.volumes[0].object_to_world(0,0)=5e36f;
     const auto dilute=upload_volumes(device,host.media,host.volumes);
-    constexpr unsigned fields=12;
+    constexpr unsigned fields=14;
     auto output=device.create_buffer<float3>(count*fields);
     auto status=device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
@@ -173,6 +173,10 @@ void residual_tracking(Device &device, unsigned count) {
         // An explicit average control isolates preservation of signed residuals.
         out.write(id*fields+11u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
             TransmittanceKind::ResidualRatio,{.control=volume::ResidualControl::Average,.roulette=false}));
+        out.write(id*fields+12u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::ResidualDelta));
+        out.write(id*fields+13u,volume::transmittance(constant,Float3{float3{2,3,3}},direction,Float{3.f},seed,invalid,
+            UInt{0u},TransmittanceKind::ResidualDelta));
         errors.write(id,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
@@ -186,7 +190,9 @@ void residual_tracking(Device &device, unsigned count) {
         sums[j][c]+=value; squares[j][c]+=double(value)*value;
         if (j==11 && c==0 && value>1.f) above_one=true;
         if (j==0) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,"constant grid interior has sample-wise analytic transmittance");
+        if (j==13) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,"constant grid residual delta analytic transmittance");
         if (j==10) check(value==0.f || value==1.f,"delta transmittance must be binary per channel");
+        if (j==12) check(value==0.f || (value>0.f && value<=1.f),"residual delta transmittance range");
         if (j==4) near(value,1.f,0,"inactive boundary grid is vacuum");
         if (j==7) near(value,std::exp(-(c==0?.2f:c==1?.4f:0.f)),2e-6f,"dilute residual tracking remains finite");
         if (j==5) near(value,values[i*fields+1][c],0,"active boundary grid residual tracking");
@@ -195,7 +201,7 @@ void residual_tracking(Device &device, unsigned count) {
     check(above_one,"signed residual compensation was clamped to physical transmittance");
     for (unsigned c=0;c<3;++c) {
         const double expected=std::exp(-(c==0?.1:c==1?.25:0.)*6.3);
-        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u,11u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
+        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u,11u,12u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
         near(float(sums[3][c]/count),float(expected)*std::exp(-float(c+1)*.03f*7),.018f,
             "homogeneous overlap preserves expected transmittance with roulette");
         const double variance=squares[0][c]/count-std::pow(sums[0][c]/count,2);
