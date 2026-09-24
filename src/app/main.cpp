@@ -101,6 +101,10 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
         if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
         if (host.film.resolution) configuration["scene_film"]["resolution"] = *host.film.resolution;
+        const auto &filter=host.film.filter;
+        const std::array filter_names{"box","tent","gaussian","mitchell"};
+        configuration["scene_film"]["filter"]={{"type",filter_names.at(static_cast<unsigned>(filter.kind))},
+            {"radius",filter.radius},{"alpha",filter.alpha},{"b",filter.b},{"c",filter.c}};
         configuration["scheduling"] = {
             {"mode", "automatic"}, {"first_spp", 1}, {"max_spp", AutoBatchPolicy::max_samples},
             {"target_ms", AutoBatchPolicy::budget(o.preview)}, {"smoothing", AutoBatchPolicy::smoothing},

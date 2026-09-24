@@ -145,6 +145,11 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     write_text(path,document.dump());
     check(load_scene(path).materials[2].kind==MaterialKind::Mix,"extended materials load");
     document["surfaces"][2]["first"]="blend"; bad(document,"cycle");
+    document=clean;
+    document["film"]["filter"]={{"type","mitchell"},{"radius",2}};
+    write_text(path,document.dump());
+    check(load_scene(path).film.filter.kind==FilterKind::Mitchell,"filter contract");
+    document["film"]["filter"]["radius"]=0; bad(document,"filter");
     document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
     write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
     rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");

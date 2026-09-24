@@ -106,6 +106,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     const auto camera = resources.camera;
     const auto thin_lens = resources.thin_lens;
     const auto response = resources.film;
+    const auto filter = resources.filter;
     const auto materials = resources.materials;
     const auto volumes = resources.volumes;
     const auto camera_medium = resources.camera_medium;
@@ -126,7 +127,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, camera_medium, thin_lens, response, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
+    Kernel2D kernel = [scene, camera, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
                        aovs = impl_->aovs, mask = settings.aovs, estimator = settings.transmittance,
                        volume_sampling=settings.volume_sampling, fluence=resources.volume_fluence, functional=settings.functional,
                        counts=impl_->volume_counts,
@@ -150,7 +151,9 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             UInt invalid = 0u;
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
             const auto jitter = sampler.next_2d();
-            const auto jitter_x = extract<0>(jitter), jitter_y = extract<1>(jitter);
+            const auto filter_x = sample_filter(filter,extract<0>(jitter)), filter_y = sample_filter(filter,extract<1>(jitter));
+            const auto jitter_x = filter_x.offset, jitter_y = filter_y.offset;
+            const auto filter_weight = filter_x.weight*filter_y.weight;
             Float2 lens = runes::float2{.5f,.5f};
             if (thin_lens) lens = sampler.next_2d();
             const auto primary = perspective_ray(camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y,
@@ -297,7 +300,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     if (mask) if_(bounce == 0u, [&] {
                         const std::array normals{surface.ng, surface.ns, surface.raw_ns};
                         for (unsigned i = 1; i < 4; ++i) if (mask & (1u << i))
-                            diagnostic_sums[i] = diagnostic_sums[i] + scale(normalized(normals[i-1]) + Float3{runes::float3{1,1,1}}, .5f);
+                            diagnostic_sums[i] = diagnostic_sums[i] + scale(normalized(normals[i-1]) + Float3{runes::float3{1,1,1}}, .5f*filter_weight);
                     });
                     if (debug.enabled) { debug.bounce = bounce; debug.instance = hit.instance_index; }
                     auto material = material_parameters(materials, material_index, surface);
@@ -408,10 +411,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             });
             // Path termination preserves prior contributions. Check once for
             // non-finite radiance, sensor response and accumulation overflow.
-            const auto next = sum + film_response(response,radiance);
+            const auto next = sum + scale(film_response(response,radiance),filter_weight);
             if_else(finite3(next), [&] { sum = next; }, [&] { invalid = invalid | failure_bit(NumericalFailure::PathArithmetic); });
             numerical_status = numerical_status | invalid;
-            if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + debug.color;
+            if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + scale(debug.color,filter_weight);
         });
         sums.write(pixel, sum);
         invalid_pixels->write(pixel, numerical_status);

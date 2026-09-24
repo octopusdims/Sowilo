@@ -1,5 +1,6 @@
 #include "camera/perspective.hpp"
 #include "sampling/pcg.hpp"
+#include "film/filter_sampling.hpp"
 #include "test_device.hpp"
 #include <iostream>
 #include <limits>
@@ -84,11 +85,43 @@ void invalid() {
         auto bad = good; bad.screen_window = window; rejects([&] { (void)perspective_data(bad); });
     }
 }
+void filters(runes::Device &device) {
+    using namespace runes;
+    constexpr unsigned count=32768;
+    for (const auto settings:{FilterSettings{.kind=FilterKind::Box,.radius=2},
+        FilterSettings{.kind=FilterKind::Tent,.radius=2},FilterSettings{.kind=FilterKind::Gaussian,.radius=2},
+        FilterSettings{.kind=FilterKind::Mitchell,.radius=2},FilterSettings{.kind=FilterKind::Gaussian,.radius=.001f,.alpha=.001f}}) {
+        const auto kind=settings.kind;
+        const auto filter=prepare_filter(device,settings);
+        auto output=device.create_buffer<float2>(count);
+        Kernel1D kernel=[&](BufferWrite<float2> out) {
+            const auto i=dispatch_id().x;
+            const auto sample=gpu::sample_filter(filter,(cast<float>(i)+.5f)/float(count));
+            out.write(i,gpu::make_float2(sample.offset-.5f,sample.weight));
+        };
+        const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+        require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
+        const auto values=require(output.download());
+        double mean=0,weight=0,second=0; bool negative=false;
+        for (auto v:values) {
+            check(std::isfinite(v[0]) && std::isfinite(v[1]) && std::abs(v[0])<=2,"finite filter support");
+            weight+=v[1]; mean+=v[0]*v[1]; second+=v[0]*v[0]*v[1]; negative|=v[1]<0;
+        }
+        near(float(weight/count),1,"filter integrates constants",.001f);
+        near(float(mean/count),0,"even filter mean",.001f);
+        if (kind==FilterKind::Box) near(float(second/count),4.f/3,"box second moment");
+        if (kind==FilterKind::Tent) near(float(second/count),2.f/3,"tent second moment");
+        if (kind==FilterKind::Mitchell) {
+            check(negative,"Mitchell preserves negative lobes");
+            near(float(second/count),1.f/9,"Mitchell second moment",.002f);
+        }
+    }
+}
 }
 int main(int argc,char **argv) {
     try {
         auto device = sowilo::test::device(argc>1 ? argv[1] : "interpreter");
-        invalid(); rays(device);
+        invalid(); rays(device); filters(device);
         std::cout << "camera orientation, crop, lens distribution and focal plane passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

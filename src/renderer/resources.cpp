@@ -14,6 +14,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     result.camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));
     result.thin_lens = host.camera.lens_radius > 0.f;
     result.film = prepare_film_response(host.film);
+    result.filter = prepare_filter(device,host.film.filter);
     result.materials = upload_materials(device, host,metrics);
     auto regions = host.volumes;
     std::set<std::uint32_t> boundary_media;

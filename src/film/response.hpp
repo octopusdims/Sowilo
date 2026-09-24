@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "film/filter.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -13,9 +14,11 @@ struct FilmSettings {
     // Zero disables adaptation; otherwise a daylight white point in kelvin.
     float white_balance{};
     float max_component{std::numeric_limits<float>::infinity()};
+    FilterSettings filter;
 };
 
 inline void validate_film(const FilmSettings &film) {
+    validate_filter(film.filter);
     if (!std::isfinite(film.iso) || !(film.iso/100.f > 0.f))
         throw std::invalid_argument("film ISO must produce a finite positive scale");
     if (film.white_balance != 0.f && (!std::isfinite(film.white_balance) ||

@@ -5,7 +5,7 @@ a practical workload for improving Runes's compiler and GPU runtime.
 
 The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
-static triangle instances, pinhole and thin-lens cameras, matte, dielectric-coated plastic,
+static triangle instances, pinhole and thin-lens cameras, Box/Tent/Gaussian/Mitchell reconstruction, matte, dielectric-coated plastic,
 smooth/rough conductor, smooth/rough dielectric, diffuse transmission and scattering
 layered coated diffuse/conductor, typed texture graphs, filtered checker textures, mipmapped image
 textures, anisotropic plastic/conductor/dielectric, thin glass and stochastic material mixtures,

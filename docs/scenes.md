@@ -62,6 +62,19 @@ of material parameters. Children may have their own normal/bump maps. Put cutout
 coverage on the outer mixture; child alpha and null-interface materials are rejected.
 Mixtures and thin sheets cannot define interior/exterior medium boundaries.
 
+### Reconstruction filters
+
+Film accepts `"filter":{"type":"box|tent|gaussian|mitchell","radius":2}`.
+Radius is in pixels, in [0.001,16], and defaults to 0.5 for Box, 1 for Tent and 2
+for Gaussian/Mitchell. Gaussian accepts `alpha` (default 2, in [0.001,64]); Mitchell
+accepts `b` and `c` (both default 1/3, in [0,1]). The default half-pixel Box
+preserves the original pixel sample sequence. The separable filter is integrated
+by sampling camera positions around each output pixel; Gaussian/Mitchell use
+importance sampling with explicit density compensation. Mitchell's negative
+lobes are retained. Beauty and sampled AOVs use the same filter, with deterministic
+accumulation across batches. Filter support can extend beyond the raster boundary;
+the camera continues into that region instead of clipping and renormalizing it.
+
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.
 Semantic failures identify the filename and property path, such as

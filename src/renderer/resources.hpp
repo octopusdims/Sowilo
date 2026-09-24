@@ -4,6 +4,7 @@
 #include "core/preparation.hpp"
 #include "core/render_settings.hpp"
 #include "film/response.hpp"
+#include "film/filter_sampling.hpp"
 #include "light/light_set.hpp"
 #include "light/light_sampler.hpp"
 #include "sampler/sampler.hpp"
@@ -26,6 +27,7 @@ struct RenderResources {
     GpuVolumes volumes;
     VolumeFluence volume_fluence;
     std::uint32_t camera_medium{};
+    GpuFilter filter;
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,

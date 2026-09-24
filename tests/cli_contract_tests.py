@@ -122,7 +122,8 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     assert not (root / "strict/strict.ppm").exists()
     # A native film supplies the raster default; --size remains an explicit override.
     film_scene = json.loads(scene.read_text(encoding="utf-8"))
-    film_scene["film"] = {"resolution": [3, 5], "iso": 150, "white_balance": 9000, "max_component": 20}
+    film_scene["film"] = {"resolution": [3, 5], "iso": 150, "white_balance": 9000, "max_component": 20,
+                          "filter": {"type": "gaussian", "radius": 1.5, "alpha": 2, "b": .25, "c": .5}}
     film_path = root / "film-scene.json"
     film_path.write_text(json.dumps(film_scene), encoding="utf-8")
     for name, size, expected in (("scene-size", [], (3, 5)), ("override-size", ["--size", "2", "4"], (2, 4))):

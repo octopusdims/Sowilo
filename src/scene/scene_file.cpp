@@ -238,7 +238,20 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     if (document.contains("film")) {
         const auto &film = document.at("film");
         const auto where = root+"/film";
-        fields(film,{"resolution","iso","white_balance","max_component"},where);
+        fields(film,{"resolution","iso","white_balance","max_component","filter"},where);
+        if (film.contains("filter")) {
+            const auto &filter=film.at("filter");
+            fields(filter,{"type","radius","alpha","b","c"},where+"/filter");
+            const auto type=word(filter,"type",where+"/filter");
+            auto &f=scene.film.filter;
+            if (type=="box") f.kind=FilterKind::Box;
+            else if (type=="tent") f.kind=FilterKind::Tent;
+            else if (type=="gaussian") f.kind=FilterKind::Gaussian;
+            else if (type=="mitchell") f.kind=FilterKind::Mitchell;
+            else fail(where+"/filter","unsupported filter type");
+            f.radius=scalar(filter,"radius",type=="box"?.5f:type=="tent"?1.f:2.f,where);
+            f.alpha=scalar(filter,"alpha",2.f,where); f.b=scalar(filter,"b",1.f/3.f,where); f.c=scalar(filter,"c",1.f/3.f,where);
+        }
         scene.film.iso = scalar(film,"iso",100.f,where);
         scene.film.white_balance = scalar(film,"white_balance",0.f,where);
         scene.film.max_component = scalar(film,"max_component",std::numeric_limits<float>::infinity(),where);
