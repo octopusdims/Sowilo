@@ -28,6 +28,7 @@ struct RenderResources {
     VolumeFluence volume_fluence;
     std::uint32_t camera_medium{};
     GpuFilter filter;
+    Camera camera_settings;
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,

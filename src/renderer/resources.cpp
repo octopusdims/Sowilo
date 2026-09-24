@@ -12,6 +12,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     RenderResources result;
     const auto camera_data = perspective_data(host.camera);
     result.camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));
+    result.camera_settings = host.camera;
     result.thin_lens = host.camera.lens_radius > 0.f;
     result.film = prepare_film_response(host.film);
     result.filter = prepare_filter(device,host.film.filter);

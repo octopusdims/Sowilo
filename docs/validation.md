@@ -1,7 +1,7 @@
 # Validation and current limits
 
 Sowilo implements RGB FP32 surface and volume path tracing through Runes Vulkan and Metal
-ray queries: static triangle instances, pinhole/thin-lens cameras, reconstruction filters, matte, coated plastic,
+ray queries: static triangle instances, perspective/thin-lens, orthographic and panorama cameras, reconstruction filters, matte, coated plastic,
 smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/conductor,
 Lambertian diffuse transmission,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
@@ -294,6 +294,7 @@ probabilities to independent expectations, reject cyclic mixtures, and check
 material-mixture means in the path tracer.
 The camera suite checks reconstruction-filter normalization, symmetry, moments
 and signed Mitchell lobes.
+It also checks orthographic ray origins/footprints and panorama directions.
 
 ## Measurement methods
 

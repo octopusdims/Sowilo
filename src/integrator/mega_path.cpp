@@ -104,6 +104,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         throw std::invalid_argument("path tracing scattering depth must leave room for the terminal ray");
     PreparationPhase upload{observer,"upload_integrator"};
     const auto camera = resources.camera;
+    const auto camera_settings = resources.camera_settings;
     const auto thin_lens = resources.thin_lens;
     const auto response = resources.film;
     const auto filter = resources.filter;
@@ -127,7 +128,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
-    Kernel2D kernel = [scene, camera, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
+    Kernel2D kernel = [scene, camera, camera_settings, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
                        aovs = impl_->aovs, mask = settings.aovs, estimator = settings.transmittance,
                        volume_sampling=settings.volume_sampling, fluence=resources.volume_fluence, functional=settings.functional,
                        counts=impl_->volume_counts,
@@ -156,14 +157,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             const auto filter_weight = filter_x.weight*filter_y.weight;
             Float2 lens = runes::float2{.5f,.5f};
             if (thin_lens) lens = sampler.next_2d();
-            const auto primary = perspective_ray(camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y,
+            const auto primary = camera_ray(camera_settings.kind,camera, x, y, UInt{width}, UInt{height}, jitter_x, jitter_y,
                 thin_lens,extract<0>(lens),extract<1>(lens));
             Float3 origin = primary.ray.origin, direction = primary.ray.direction;
             Float3 radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
             Float3 volume_guide = runes::float3{1,1,1};
             Float eta_scale = 1.f;
             UInt medium = camera_medium;
-            Float cone_width = 0.f, cone_spread = primary.cone_spread;
+            Float cone_width = primary.cone_width, cone_spread = primary.cone_spread;
             Float3 previous_position = runes::float3{};
             Pdf previous_pdf = solid_angle_pdf(Float{0.f});
             // Angular MIS applies to the entire source integral until the next

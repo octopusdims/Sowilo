@@ -6,6 +6,7 @@
 #include <optional>
 
 namespace sowilo {
+enum class CameraKind { Perspective, Orthographic, Panorama };
 
 struct Camera {
     Vec3 position{}, target{}, up{0.f, 1.f, 0.f};
@@ -15,9 +16,20 @@ struct Camera {
     std::optional<std::array<float,4>> screen_window;
     float lens_radius{}, focal_distance{1e6f};
     std::optional<std::uint32_t> medium_index;
+    CameraKind kind{CameraKind::Perspective};
+    // Vertical span in metres; screen_window replaces the aspect-based bounds.
+    float orthographic_scale{2.f};
 };
 
 inline void validate_camera(const Camera &camera) {
+    if (camera.kind!=CameraKind::Perspective && camera.kind!=CameraKind::Orthographic && camera.kind!=CameraKind::Panorama)
+        throw std::invalid_argument("unsupported camera kind");
+    if (!std::isfinite(camera.orthographic_scale) || camera.orthographic_scale <= 0.f)
+        throw std::invalid_argument("orthographic scale must be positive and finite");
+    if (camera.kind != CameraKind::Perspective && camera.lens_radius != 0.f)
+        throw std::invalid_argument("lens radius requires a perspective camera");
+    if (camera.kind == CameraKind::Panorama && camera.screen_window)
+        throw std::invalid_argument("panorama camera does not support screen_window");
     if (!finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
         !std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f)
         throw std::invalid_argument("perspective camera requires finite vectors and a field of view in (0, 180)");

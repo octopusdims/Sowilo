@@ -150,6 +150,12 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     write_text(path,document.dump());
     check(load_scene(path).film.filter.kind==FilterKind::Mitchell,"filter contract");
     document["film"]["filter"]["radius"]=0; bad(document,"filter");
+    document=clean;
+    document["camera"]["type"]="orthographic"; document["camera"]["scale"]=4;
+    write_text(path,document.dump());
+    check(load_scene(path).camera.kind==CameraKind::Orthographic,"orthographic camera loads");
+    document["camera"]["type"]="panorama"; write_text(path,document.dump());
+    check(load_scene(path).camera.kind==CameraKind::Panorama,"panorama camera loads");
     document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
     write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
     rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");

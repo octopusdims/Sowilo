@@ -220,9 +220,12 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
     const auto &camera = required(document, "camera", root);
     const auto camera_where = root + "/camera";
-    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium"}, camera_where);
+    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium", "scale"}, camera_where);
     const auto camera_type = word(camera, "type", camera_where);
-    if (camera_type != "pinhole" && camera_type != "perspective") fail(camera_where, "only perspective camera is supported");
+    if (camera_type=="orthographic") scene.camera.kind=CameraKind::Orthographic;
+    else if (camera_type=="panorama" || camera_type=="spherical") scene.camera.kind=CameraKind::Panorama;
+    else if (camera_type!="pinhole" && camera_type!="perspective") fail(camera_where,"unsupported camera type");
+    scene.camera.orthographic_scale=scalar(camera,"scale",2.f,camera_where)*scene.source_meters_per_unit;
     scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
     scene.camera.target = vec3(required(camera, "target", camera_where), camera_where + "/target") * scene.source_meters_per_unit;
     if (camera.contains("up")) scene.camera.up = vec3(camera.at("up"), camera_where + "/up");

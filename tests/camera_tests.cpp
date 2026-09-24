@@ -85,6 +85,35 @@ void invalid() {
         auto bad = good; bad.screen_window = window; rejects([&] { (void)perspective_data(bad); });
     }
 }
+void projections(runes::Device &device) {
+    using namespace runes;
+    for (auto kind:{CameraKind::Orthographic,CameraKind::Panorama}) {
+        Camera camera{{1,2,3},{1,2,4},{0,1,0},45}; camera.kind=kind; camera.orthographic_scale=4;
+        const auto data=perspective_data(camera);
+        const auto buffer=require(device.create_buffer<float4>(std::span{data}));
+        auto output=device.create_buffer<float4>(16);
+        Kernel1D kernel=[&](BufferWrite<float4> out) {
+            const auto i=dispatch_id().x;
+            const auto sample=gpu::camera_ray(kind,buffer,i%4u,i/4u,UInt{4u},UInt{2u},Float{.5f},Float{.5f});
+            out.write(2u*i,gpu::pack(sample.ray.origin,sample.cone_width));
+            out.write(2u*i+1u,gpu::pack(sample.ray.direction,sample.cone_spread));
+        };
+        const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+        require(commands.dispatch(pipeline(output),8u)); require(require(device.submit(std::move(commands))).wait());
+        const auto values=require(output.download());
+        for (unsigned i=0;i<8;++i) {
+            Vec3 o{values[2*i][0],values[2*i][1],values[2*i][2]},d{values[2*i+1][0],values[2*i+1][1],values[2*i+1][2]};
+            if (kind==CameraKind::Orthographic) {
+                near(o,{float(2*int(i%4)-2),float(3-2*int(i/4)),3},"orthographic origin");
+                near(d,{0,0,1},"orthographic rays parallel"); near(values[2*i][3],2,"orthographic finite footprint");
+            } else {
+                const double longitude=2*std::acos(-1.)*((i%4+.5)/4-.5),latitude=std::acos(-1.)*(.5-(i/4+.5)/2);
+                near(o,camera.position,"panorama origin");
+                near(d,{float(std::cos(latitude)*std::sin(longitude)),float(std::sin(latitude)),float(std::cos(latitude)*std::cos(longitude))},"panorama longitude latitude");
+            }
+        }
+    }
+}
 void filters(runes::Device &device) {
     using namespace runes;
     constexpr unsigned count=32768;
@@ -121,7 +150,7 @@ void filters(runes::Device &device) {
 int main(int argc,char **argv) {
     try {
         auto device = sowilo::test::device(argc>1 ? argv[1] : "interpreter");
-        invalid(); rays(device); filters(device);
+        invalid(); rays(device); projections(device); filters(device);
         std::cout << "camera orientation, crop, lens distribution and focal plane passed\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

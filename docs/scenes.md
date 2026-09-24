@@ -5,7 +5,8 @@ Scenes use static triangle meshes or generated quads/boxes,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, one PFM/EXR image environment,
-bounded homogeneous/grid media and a perspective camera with an optional thin lens.
+bounded homogeneous/grid media, perspective/thin-lens, orthographic and panorama cameras
+and pixel reconstruction filters.
 Unsupported properties and types are errors; they are not discarded or approximated
 by the loader. Object and resource IDs must be unique within their respective arrays.
 The `media` and `volumes` schemas, instance `interior`/`exterior`, camera media,
@@ -62,7 +63,7 @@ of material parameters. Children may have their own normal/bump maps. Put cutout
 coverage on the outer mixture; child alpha and null-interface materials are rejected.
 Mixtures and thin sheets cannot define interior/exterior medium boundaries.
 
-### Reconstruction filters
+### Reconstruction filters and camera projections
 
 Film accepts `"filter":{"type":"box|tent|gaussian|mitchell","radius":2}`.
 Radius is in pixels, in [0.001,16], and defaults to 0.5 for Box, 1 for Tent and 2
@@ -74,6 +75,14 @@ importance sampling with explicit density compensation. Mitchell's negative
 lobes are retained. Beauty and sampled AOVs use the same filter, with deterministic
 accumulation across batches. Filter support can extend beyond the raster boundary;
 the camera continues into that region instead of clipping and renormalizing it.
+
+`"type":"orthographic"` accepts `scale`, the vertical view span in scene units
+(default 2), and `screen_window` in units of half that span. It emits parallel
+rays with a finite initial footprint. `"type":"panorama"` (alias `spherical`)
+uses a 360° by 180° latitude-longitude projection: the image centre looks toward
+`target`, the top/bottom are the poles, and the left/right edges share the rear
+seam. Both preserve `origin`, `target`, `up` and `horizontal_flip`; lens radius
+requires perspective, and panorama rejects `screen_window`.
 
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.

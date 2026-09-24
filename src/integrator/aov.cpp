@@ -19,12 +19,12 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
     auto texcoords = device.create_buffer<runes::float2>(count);
     auto identifiers = device.create_buffer<runes::uint2>(count);
     using namespace gpu;
-    Kernel1D kernel = [scene, camera_buffer, width, height](
+    Kernel1D kernel = [scene, camera_buffer, settings=camera, width, height](
         BufferWrite<runes::float4> positions, BufferWrite<runes::float3> geometric_normals,
         BufferWrite<runes::float3> shading_normals, BufferWrite<runes::float2> texcoords,
         BufferWrite<runes::uint2> identifiers) {
         const auto index = dispatch_id().x;
-        const auto sample = perspective_ray(camera_buffer, index % width, index / width,
+        const auto sample = camera_ray(settings.kind,camera_buffer, index % width, index / width,
             UInt{width}, UInt{height}, Float{.5f}, Float{.5f});
         const auto hit = scene.accel->trace_closest(sample.ray);
         positions.write(index, pack(Float3{runes::float3{}}, hit.t));
