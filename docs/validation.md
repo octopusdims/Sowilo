@@ -6,7 +6,7 @@ smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/condu
 Lambertian diffuse transmission,
 typed texture graphs, filtered checkers, mipmapped image textures, stochastic alpha cutouts,
 normal and bump mapping,
-area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
+point/spot/directional lights, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
 Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
 Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
 Volume contracts, dependency configuration and native reader/transport tests
@@ -284,6 +284,11 @@ See [measurement protocol](#measurement-methods) for performance scopes and
 [ray origins](ray-spawning.md) for geometric error bounds. Scene and asset
 licenses remain attached to their inputs. Publish required Runes revisions
 before publishing Sowilo commits that reference them.
+
+## Renderer extension checks
+
+Native path tests check delta-light Lambertian illumination; light tests verify
+inverse-square falloff, directional irradiance and spot cone transitions.
 
 ## Measurement methods
 

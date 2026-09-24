@@ -130,6 +130,13 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     document["instances"][0]["translate"] = {1,2,3}; bad(document, "cannot be combined");
     document = clean; document["camera"]["target"] = document["camera"]["origin"]; bad(document, "nondegenerate frame");
     document = clean; document["unknown"] = 1; bad(document, "unsupported property");
+    document = clean;
+    document["lights"] = Json::array({{{"id","point"},{"type","point"},{"position",{1,2,3}},{"intensity",{4,5,6}}},
+        {{"id","spot"},{"type","spot"},{"position",{0,2,0}},{"direction",{0,-1,0}},{"intensity",{8,8,8}}},
+        {{"id","sun"},{"type","directional"},{"direction",{0,-1,0}},{"irradiance",{1,1,1}}}});
+    write_text(path,document.dump());
+    check(load_scene(path).lights.size()==3,"analytic light types load");
+    document["lights"][1]["inner_angle"]=40; bad(document,"spot angles");
     document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
     write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
     rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");

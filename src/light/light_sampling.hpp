@@ -8,7 +8,8 @@
 namespace sowilo::gpu {
 
 // The light layer combines discrete light selection and conditional direction
-// sampling. Integrators receive a solid-angle PDF for either light type.
+// sampling. Extended lights use solid-angle PDFs; analytic lights use discrete
+// probabilities, retaining their incompatible measure through MIS.
 inline Pdf selected_light_pdf(const Pdf &conditional, F pmf) {
     Float density = 0.f;
     if_(has_measure(conditional, PdfMeasure::SolidAngle), [&] { density = conditional.value * pmf; });
@@ -74,10 +75,46 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
         result.shadow = Ray{offset_ray_origin(reference.position, reference.ng, light.wi, reference.position_error),
             light.wi, Float{0.f}, Float{0x1.fffffep127f}};
     };
-    if (lights.area.count && lights.environment.enabled)
-        if_else(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Area), area, environment);
-    else if (lights.area.count) area();
-    else environment();
+    if (lights.area.count) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Area),area);
+    if (lights.environment.enabled) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Environment),environment);
+    if (lights.analytic_count) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Analytic),[&] {
+        const auto id = extract<1>(source);
+        const auto p = lights.analytic_position->read(id), d = lights.analytic_direction->read(id);
+        const auto intensity = lights.analytic_intensity->read(id);
+        const auto kind = extract<3>(p);
+        result.pdf = discrete_pdf(selected.pmf);
+        if_else(kind == float(AnalyticLightKind::Directional),[&] {
+            result.valid = true;
+            result.wi = -xyz(d);
+            result.radiance = xyz(intensity);
+            result.shadow = Ray{offset_ray_origin(reference.position,reference.ng,result.wi,reference.position_error),
+                result.wi,Float{0.f},Float{0x1.fffffep127f}};
+        },[&] {
+            const auto delta = xyz(p)-reference.position;
+            const auto distance2 = dot3(delta,delta);
+            if_(!isfinite(distance2),[&] { invalid = 1u; });
+            if_((distance2 > 0.f) & isfinite(distance2),[&] {
+                result.wi = scale(delta,1.f/sqrt(distance2));
+                Float falloff = 1.f;
+                if_(kind == float(AnalyticLightKind::Spot),[&] {
+                    const auto cosine = dot3(-result.wi,xyz(d));
+                    if_else(extract<3>(intensity) == extract<3>(d),[&] {
+                        falloff = 0.f;
+                        if_(cosine >= extract<3>(d),[&] { falloff = 1.f; });
+                    },[&] {
+                        const auto t = clamp((cosine-extract<3>(d))/(extract<3>(intensity)-extract<3>(d)),0.f,1.f);
+                        falloff = t*t*t*t;
+                    });
+                });
+                result.valid = falloff > 0.f;
+                result.radiance = scale(xyz(intensity),falloff/distance2);
+                const auto origin = offset_ray_origin(reference.position,reference.ng,result.wi,reference.position_error);
+                const auto connection = xyz(p)-origin;
+                const auto distance = sqrt(dot3(connection,connection));
+                result.shadow = Ray{origin,scale(connection,1.f/distance),Float{0.f},next_float_down(distance)};
+            });
+        });
+    });
     return result;
 }
 

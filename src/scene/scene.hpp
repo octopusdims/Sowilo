@@ -7,6 +7,7 @@
 #include "geometry/mesh.hpp"
 #include "geometry/obj_loader.hpp"
 #include "light/area_emitter.hpp"
+#include "light/analytic.hpp"
 #include "light/environment.hpp"
 #include "light/environment_image_loader.hpp"
 #include "surface/material.hpp"
@@ -51,6 +52,7 @@ struct HostScene {
     std::vector<ImageTexture> images;
     std::vector<TextureNode> textures;
     std::vector<AreaEmitter> emitters;
+    std::vector<AnalyticLight> lights;
     std::optional<Environment> environment;
 };
 

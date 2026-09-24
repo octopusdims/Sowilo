@@ -510,6 +510,58 @@ void reordered_light_dispatch(Device &device) {
         check(metadata[2] == static_cast<float>(gpu::PdfMeasure::SolidAngle),"light facade returns solid-angle density");
     }
 }
+void analytic_lights(Device &device) {
+    for (auto kind : {AnalyticLightKind::Point,AnalyticLightKind::Spot,AnalyticLightKind::Directional}) {
+        HostScene host;
+        host.lights.push_back({.kind=kind,.position={0,0,2},.direction={0,0,-1},.intensity={8,4,2}});
+        const auto set = make_light_set(host,{});
+        const auto lights = upload_light_set(device,set,{});
+        const auto sampler = prepare_light_sampler(device,set,LightSamplerKind::Power);
+        auto output = device.create_buffer<float4>(4);
+        Kernel1D kernel = [=](BufferWrite<float4> out) {
+            const auto i = dispatch_id().x;
+            gpu::Surface reference;
+            reference.position = gpu::make_float3(0.f,0.f,-cast<float>(i)*2.f);
+            reference.ng = float3{0,0,1};
+            UInt invalid = 0u;
+            const auto sample = gpu::sample_light(lights,sampler,GpuScene{},reference,UInt{0u},Float{.5f},Float{.5f},Float{.5f},invalid);
+            out.write(i,gpu::pack(sample.radiance,sample.pdf.value));
+            if_(!sample.valid | !gpu::has_measure(sample.pdf,gpu::PdfMeasure::Discrete) | (invalid != 0u),[&] {
+                out.write(i,float4{-1,-1,-1,-1});
+            });
+        };
+        const auto pipeline = require(device.compile(kernel));
+        CommandEncoder commands; require(commands.dispatch(pipeline(output),4u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (unsigned i=0;i<4;++i) {
+            const double factor = kind == AnalyticLightKind::Directional ? 1. : 1./((2.+2*i)*(2.+2*i));
+            near(values[i][0],8*factor,"analytic intensity and distance law");
+            near(values[i][1],4*factor,"analytic green channel");
+            near(values[i][3],1,"delta light selection probability");
+        }
+    }
+    rejects([&] { HostScene s; s.lights.push_back({.kind=AnalyticLightKind::Spot,.inner_angle=40,.outer_angle=20});
+        (void)make_light_set(s,{}); },"reversed cone accepted");
+    HostScene host;
+    host.lights.push_back({.kind=AnalyticLightKind::Spot,.direction={0,0,1},.intensity={1,1,1},.inner_angle=30,.outer_angle=60});
+    const auto set=make_light_set(host,{});
+    const auto lights=upload_light_set(device,set,{});
+    const auto sampler=prepare_light_sampler(device,set,LightSamplerKind::Uniform);
+    const double transition=(std::cos(std::acos(-1.)/6)+.5)/2;
+    std::vector<float3> positions{{0,0,1},{1,0,0},{float(std::sqrt(1-transition*transition)),0,float(transition)}};
+    const auto input=require(device.create_buffer<float3>(positions)); auto output=device.create_buffer<float>(3);
+    Kernel1D kernel=[&](BufferWrite<float> out) {
+        const auto i=dispatch_id().x;
+        UInt invalid=0u;
+        const auto sample=gpu::sample_volume_light(lights,sampler,GpuScene{},input->read(i),UInt{0u},Float{.5f},Float{.5f},Float{.5f},invalid);
+        out.write(i,extract<0>(sample.radiance));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),3u)); require(require(device.submit(std::move(commands))).wait());
+    const auto actual=require(output.download());
+    near(actual[0],1,"spot cone core"); near(actual[1],0,"spot cone exterior"); near(actual[2],1./16,"spot quartic transition");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -519,6 +571,7 @@ int main(int argc, char **argv) {
         const bool native = device.capabilities().ray_tracing;
         check(backend == "interpreter" || native, "native area visibility tests require hardware ray queries");
         host_tables(device);
+        analytic_lights(device);
         sampled_values(device, native);
         source_selection(device);
         weighted_sources(device);

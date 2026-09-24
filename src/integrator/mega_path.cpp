@@ -43,10 +43,11 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
     const auto valid = finite3(shadow.origin) & finite3(shadow.direction) &
                        (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
-        if_(has_measure(light_pdf, PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f), [&] {
+        const auto supported = has_measure(light_pdf, PdfMeasure::SolidAngle) | has_measure(light_pdf, PdfMeasure::Discrete);
+        if_(supported & (maximum_component(emitted) > 0.f), [&] {
             record_shadow(scene, surface, shadow, debug);
         });
-        if_(has_measure(light_pdf, PdfMeasure::SolidAngle) &
+        if_(supported &
             (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             const auto tr = connection_transmittance(scene,materials,volumes,shadow,cone_width,cone_spread,
                 cutout_seed,volume_seed,medium,invalid,estimator,statistics);
@@ -209,7 +210,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             const auto light = sample_volume_light(lights,light_sampler,scene,position,random.selection_raw,
                                 random[dimension(Dimension::light_index)],random[dimension(Dimension::light_u)],
                                 random[dimension(Dimension::light_v)],invalid);
-                            if_(light.valid & has_measure(light.pdf,PdfMeasure::SolidAngle), [&] {
+                            if_(light.valid & (has_measure(light.pdf,PdfMeasure::SolidAngle) | has_measure(light.pdf,PdfMeasure::Discrete)), [&] {
                                 const auto evaluation = phase.evaluate(direction,light.wi);
                                 Float3 emitted = light.radiance;
                                 if (lights.area.count && has_feature(materials.features,SceneFeature::Cutouts)) if_(light.endpoint.hit,[&] {

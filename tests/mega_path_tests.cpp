@@ -76,6 +76,17 @@ MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene 
     const GpuScene &scene, unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
 }
+void analytic_paths(runes::Device &device) {
+    for (auto kind : {AnalyticLightKind::Point,AnalyticLightKind::Spot,AnalyticLightKind::Directional}) {
+        auto host = environment_plane(); host.environment.reset(); host.camera.fov_degrees = .01f;
+        host.lights.push_back({.kind=kind,.position={0,0,2},.direction={0,0,-1},.intensity={4,8,2}});
+        const auto scene = upload_scene(device,host);
+        auto integrator = make_integrator(device,host,scene,1,1,RenderSettings{.depth=1,.validate_numerics=true});
+        (void)integrator.render_batch(8);
+        const float scale = (kind == AnalyticLightKind::Directional ? 1.f : .25f)/std::acos(-1.f);
+        near(average(integrator.film()),Vec3{.4f,.6f,.8f}*Vec3{4,8,2}*scale,1e-5f,"analytic Lambertian lighting");
+    }
+}
 void batch_and_group(runes::Device &device) {
     const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
     const auto gpu = upload_scene(device, host);
@@ -615,6 +626,7 @@ int main(int argc, char **argv) {
             {"batch/group",batch_and_group}, {"self-intersection",self_intersection_regression},
             {"geometric scales",geometric_scale_regression}, {"depth one",depth_one_reference},
             {"thin lens",thin_lens_paths},
+            {"analytic lights",analytic_paths},
             {"film response",film_response_paths},
             {"specular paths",specular_path_regression}, {"finite failure",finite_failure},
             {"area PDF overflow",area_pdf_overflow_failure}, {"sampled AOVs",sampled_aovs},

@@ -67,6 +67,8 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &
     const auto lo = lights.scene_lower, hi = lights.scene_upper;
     result.coordinate_scale = std::max({std::abs(lo.x),std::abs(lo.y),std::abs(lo.z),
         std::abs(hi.x),std::abs(hi.y),std::abs(hi.z),1e-10f});
+    for (const auto &light:lights.lights) for (const auto p:{light.lower,light.upper})
+        result.coordinate_scale=std::max({result.coordinate_scale,std::abs(p.x),std::abs(p.y),std::abs(p.z)});
     const auto power = normalized_power(lights);
     struct Item { Vec3 lower, upper; double power; std::uint32_t id; };
     std::vector<Item> items;

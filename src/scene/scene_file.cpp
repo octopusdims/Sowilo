@@ -349,7 +349,33 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         catch (const std::exception &e) { fail(where, e.what()); }
         insert(volume_names, value.name, scene.volumes.size(), where); scene.volumes.push_back(std::move(value));
     }
-    if (!list(document, "lights", root).empty()) fail(root + "/lights", "only area emitters and image environment are supported");
+    Names light_names;
+    for (const auto &light : list(document,"lights",root)) {
+        const auto where = root+"/lights/"+word(light,"id",root+"/lights");
+        const auto type = word(light,"type",where);
+        AnalyticLight value;
+        value.name = word(light,"id",where);
+        if (type == "point") fields(light,{"id","type","position","intensity"},where);
+        else if (type == "spot") {
+            fields(light,{"id","type","position","direction","intensity","inner_angle","outer_angle"},where);
+            value.kind = AnalyticLightKind::Spot;
+            value.inner_angle = scalar(light,"inner_angle",20.f,where);
+            value.outer_angle = scalar(light,"outer_angle",30.f,where);
+        } else if (type == "directional" || type == "distant") {
+            fields(light,{"id","type","direction","irradiance"},where);
+            value.kind = AnalyticLightKind::Directional;
+        } else fail(where,"unsupported light type '"+type+"'");
+        if (value.kind != AnalyticLightKind::Directional)
+            value.position = vec3(required(light,"position",where),where+"/position")*scene.source_meters_per_unit;
+        if (value.kind != AnalyticLightKind::Point)
+            value.direction = vec3(required(light,"direction",where),where+"/direction");
+        const auto quantity = value.kind == AnalyticLightKind::Directional ? "irradiance" : "intensity";
+        value.intensity = vec3(required(light,quantity,where),where+"/"+quantity);
+        try { validate_analytic_light(value); }
+        catch (const std::invalid_argument &error) { fail(where,error.what()); }
+        insert(light_names,value.name,scene.lights.size(),where);
+        scene.lights.push_back(value);
+    }
 
     Names checker_names, image_names, texture_names, material_names, emitter_names, mesh_names, instance_names;
     const auto &texture_list = list(document, "textures", root);

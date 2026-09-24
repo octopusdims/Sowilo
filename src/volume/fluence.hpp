@@ -35,7 +35,10 @@ inline VolumeFluence prepare_volume_fluence(const HostLightSet &lights) {
     struct Group { double power{}; Vec3 lower{},upper{}; bool used{}; };
     std::array<Group,8> groups;
     for (const auto &light:lights.lights) {
-        if (light.kind==LightKind::Environment) { environment+=light.power; continue; }
+        if (light.kind==LightKind::Environment || (light.kind==LightKind::Analytic &&
+            lights.analytic_position[light.index][3]==float(AnalyticLightKind::Directional))) {
+            environment+=light.power; continue;
+        }
         if (light.power==0) continue;
         const auto p=(light.lower+light.upper)*.5f;
         auto &group=groups[(p.x>=result.center.x?4:0)+(p.y>=result.center.y?2:0)+(p.z>=result.center.z?1:0)];
@@ -50,7 +53,7 @@ inline VolumeFluence prepare_volume_fluence(const HostLightSet &lights) {
     for (const auto &group:groups) if (group.used) {
         const auto radius=(group.upper-group.lower)*(.5f*result.inverse_extent);
         result.clusters.push_back({((group.lower+group.upper)*.5f-result.center)*result.inverse_extent,
-            dot(radius,radius),float(group.power/total)});
+            std::max(dot(radius,radius),1e-8f),float(group.power/total)});
     }
     return result;
 }

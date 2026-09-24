@@ -80,6 +80,28 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             include(medium.emission_grid->bounds(),v.object_to_world*medium.emission_grid->index_to_object);
     }
     if (!has_bounds) { result.scene_lower = {-1,-1,-1}; result.scene_upper = {1,1,1}; }
+    for (const auto &light : scene.lights) {
+        validate_analytic_light(light);
+        const double luminance = .2126*light.intensity.x + .7152*light.intensity.y + .0722*light.intensity.z;
+        if (luminance == 0) continue;
+        const auto direction = light.kind == AnalyticLightKind::Point ? Vec3{} : normalize(light.direction);
+        const float inner = std::cos(light.inner_angle*std::numbers::pi_v<float>/180.f);
+        const float outer = std::cos(light.outer_angle*std::numbers::pi_v<float>/180.f);
+        double power = 4*std::numbers::pi*luminance;
+        auto lo = light.position, hi = light.position;
+        if (light.kind == AnalyticLightKind::Spot)
+            power = 2*std::numbers::pi*luminance*(1-inner+(inner-outer)/5);
+        if (light.kind == AnalyticLightKind::Directional) {
+            lo = result.scene_lower; hi = result.scene_upper;
+            const double dx = double(hi.x)-lo.x, dy = double(hi.y)-lo.y, dz = double(hi.z)-lo.z;
+            power = std::numbers::pi*std::max((dx*dx+dy*dy+dz*dz)*.25,1e-12)*luminance;
+        }
+        const auto index = static_cast<std::uint32_t>(result.analytic_position.size());
+        result.lights.push_back({LightKind::Analytic,index,lo,hi,power});
+        result.analytic_position.push_back({light.position.x,light.position.y,light.position.z,float(light.kind)});
+        result.analytic_direction.push_back({direction.x,direction.y,direction.z,outer});
+        result.analytic_intensity.push_back({light.intensity.x,light.intensity.y,light.intensity.z,inner});
+    }
     if (environment.enabled) {
         const double dx = static_cast<double>(result.scene_upper.x)-result.scene_lower.x;
         const double dy = static_cast<double>(result.scene_upper.y)-result.scene_lower.y;
@@ -102,6 +124,12 @@ GpuLightSet upload_light_set(const runes::Device &device, const HostLightSet &ho
     result.count = static_cast<std::uint32_t>(host.lights.size());
     result.environment_id = host.environment_id;
     result.environment = upload_environment(device,environment);
+    result.analytic_count = static_cast<std::uint32_t>(host.analytic_position.size());
+    if (result.analytic_count) {
+        result.analytic_position = check_gpu(device.create_buffer<runes::float4>(host.analytic_position));
+        result.analytic_direction = check_gpu(device.create_buffer<runes::float4>(host.analytic_direction));
+        result.analytic_intensity = check_gpu(device.create_buffer<runes::float4>(host.analytic_intensity));
+    }
     result.area.count = static_cast<std::uint32_t>(host.area_triangles.size());
     if (result.area.count) {
         result.area.instance_offsets = check_gpu(device.create_buffer<std::uint32_t>(host.instance_offsets));

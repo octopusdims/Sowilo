@@ -12,6 +12,24 @@ The `media` and `volumes` schemas, instance `interior`/`exterior`, camera media,
 emission fields, coefficient units and OpenVDB/NanoVDB restrictions
 are documented in [volume rendering](volumes.md).
 
+The optional `lights` array accepts analytic delta lights:
+
+```json
+{"id":"bulb","type":"point","position":[0,2,0],"intensity":[10,10,10]}
+{"id":"spot","type":"spot","position":[0,2,0],"direction":[0,-1,0],"intensity":[10,10,10],"inner_angle":20,"outer_angle":30}
+{"id":"sun","type":"directional","direction":[0,-1,0],"irradiance":[1,1,1]}
+```
+
+`direction` points from the source into the scene; `distant` aliases `directional`.
+Positions use scene units. Point/spot intensity is RGB radiant intensity in W/sr
+and decays with squared distance in metres; directional irradiance is W/m² on a
+plane perpendicular to the light. Spot cone half angles are degrees, with a
+quartic falloff between inner and outer cones (defaults 20 and 30). Equal angles
+give a hard edge. These lights participate in every light-selection strategy,
+surface and volume direct lighting, and shadow transmittance; they have no
+camera-visible geometry. Discrete light probabilities do not compete with BSDF
+solid-angle densities in MIS.
+
 JSON syntax failures include the scene filename and the JSON parser's line and
 column, for example `scene.json: ... parse error at line 2, column 4 ...`.
 Semantic failures identify the filename and property path, such as
