@@ -13,7 +13,7 @@ inline std::array<runes::float4,5> perspective_data(const Camera &camera) {
     const auto up = normalize(cross(forward,right));
     const auto horizontal = right*(camera.horizontal_flip ? -1.f : 1.f);
     const auto tangent = camera.kind==CameraKind::Orthographic ? camera.orthographic_scale*.5f :
-        std::tan(camera.fov_degrees*std::numbers::pi_v<float>/360.f);
+        camera.kind==CameraKind::Perspective ? std::tan(camera.fov_degrees*std::numbers::pi_v<float>/360.f) : 0.f;
     const auto window = camera.screen_window.value_or(std::array<float,4>{});
     return {runes::float4{camera.position.x,camera.position.y,camera.position.z,tangent},
         runes::float4{forward.x,forward.y,forward.z,camera.lens_radius},

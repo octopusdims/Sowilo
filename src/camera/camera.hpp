@@ -26,7 +26,8 @@ struct Camera {
 inline void validate_camera(const Camera &camera) {
     if (camera.kind!=CameraKind::Perspective && camera.kind!=CameraKind::Orthographic && camera.kind!=CameraKind::Panorama)
         throw std::invalid_argument("unsupported camera kind");
-    if (!std::isfinite(camera.orthographic_scale) || camera.orthographic_scale <= 0.f)
+    if (camera.kind == CameraKind::Orthographic &&
+        (!std::isfinite(camera.orthographic_scale) || camera.orthographic_scale <= 0.f))
         throw std::invalid_argument("orthographic scale must be positive and finite");
     if (camera.kind != CameraKind::Perspective && camera.lens_radius != 0.f)
         throw std::invalid_argument("lens radius requires a perspective camera");
@@ -36,9 +37,11 @@ inline void validate_camera(const Camera &camera) {
         camera.shutter_close < camera.shutter_open || !std::isfinite(camera.shutter_close-camera.shutter_open) || !finite(camera.velocity) ||
         !finite(camera.position+camera.velocity*camera.shutter_open) || !finite(camera.position+camera.velocity*camera.shutter_close))
         throw std::invalid_argument("camera shutter must be finite and ordered, with finite motion endpoints");
-    if (!finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
-        !std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f)
-        throw std::invalid_argument("perspective camera requires finite vectors and a field of view in (0, 180)");
+    if (!finite(camera.position) || !finite(camera.target) || !finite(camera.up))
+        throw std::invalid_argument("camera requires finite position, target and up vectors");
+    if (camera.kind == CameraKind::Perspective &&
+        (!std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f))
+        throw std::invalid_argument("perspective camera field of view must be in (0, 180)");
     try { (void)normalize(cross(normalize(camera.target-camera.position),normalize(camera.up))); }
     catch (const std::exception &) { throw std::invalid_argument("camera origin/target/up must define a nondegenerate frame"); }
     if (!std::isfinite(camera.lens_radius) || camera.lens_radius < 0.f ||

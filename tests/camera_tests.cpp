@@ -89,6 +89,7 @@ void projections(runes::Device &device) {
     using namespace runes;
     for (auto kind:{CameraKind::Orthographic,CameraKind::Panorama}) {
         Camera camera{{1,2,3},{1,2,4},{0,1,0},45}; camera.kind=kind; camera.orthographic_scale=4;
+        camera.fov_degrees=0; // Neither projection uses a perspective field of view.
         const auto data=perspective_data(camera);
         const auto buffer=require(device.create_buffer<float4>(std::span{data}));
         auto output=device.create_buffer<float4>(16);
@@ -121,7 +122,11 @@ void filters(runes::Device &device) {
         FilterSettings{.kind=FilterKind::Tent,.radius=2},FilterSettings{.kind=FilterKind::Gaussian,.radius=2},
         FilterSettings{.kind=FilterKind::Mitchell,.radius=2},FilterSettings{.kind=FilterKind::Gaussian,.radius=.001f,.alpha=.001f}}) {
         const auto kind=settings.kind;
-        const auto filter=prepare_filter(device,settings);
+        auto active=settings;
+        // Unused parameters must not constrain the selected reconstruction kernel.
+        if (kind != FilterKind::Gaussian) active.alpha=0;
+        if (kind != FilterKind::Mitchell) active.b=active.c=-1;
+        const auto filter=prepare_filter(device,active);
         auto output=device.create_buffer<float2>(count);
         Kernel1D kernel=[&](BufferWrite<float2> out) {
             const auto i=dispatch_id().x;

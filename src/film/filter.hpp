@@ -12,10 +12,13 @@ struct FilterSettings {
 inline void validate_filter(const FilterSettings &f) {
     if (f.kind!=FilterKind::Box && f.kind!=FilterKind::Tent && f.kind!=FilterKind::Gaussian && f.kind!=FilterKind::Mitchell)
         throw std::invalid_argument("unknown reconstruction filter");
-    if (!std::isfinite(f.radius) || f.radius < .001f || f.radius > 16 ||
-        !std::isfinite(f.alpha) || f.alpha < .001f || f.alpha > 64 ||
-        !std::isfinite(f.b) || !std::isfinite(f.c) || f.b < 0 || f.b > 1 || f.c < 0 || f.c > 1)
-        throw std::invalid_argument("filter requires radius in [0.001,16], alpha in [0.001,64], and B/C in [0,1]");
+    if (!std::isfinite(f.radius) || f.radius < .001f || f.radius > 16)
+        throw std::invalid_argument("filter radius must be in [0.001,16]");
+    if (f.kind == FilterKind::Gaussian && (!std::isfinite(f.alpha) || f.alpha < .001f || f.alpha > 64))
+        throw std::invalid_argument("Gaussian filter alpha must be in [0.001,64]");
+    if (f.kind == FilterKind::Mitchell &&
+        (!std::isfinite(f.b) || !std::isfinite(f.c) || f.b < 0 || f.b > 1 || f.c < 0 || f.c > 1))
+        throw std::invalid_argument("Mitchell filter B/C must be in [0,1]");
 }
 inline double filter_value(const FilterSettings &f,double x) {
     x=std::abs(x);

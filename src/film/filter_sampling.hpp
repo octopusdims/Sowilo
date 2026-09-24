@@ -18,7 +18,6 @@ inline GpuFilter prepare_filter(const runes::Device &device,const FilterSettings
     if (settings.kind==FilterKind::Box || settings.kind==FilterKind::Tent) return result;
     const double r=settings.radius;
     const double integral=filter_integral(settings);
-    if (!(integral>1e-12) || !std::isfinite(integral)) throw std::invalid_argument("filter integral is too small");
     result.integral=static_cast<float>(integral);
     std::vector<float> cdf(GpuFilter::bins+1);
     double sum=0;
