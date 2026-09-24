@@ -16,6 +16,9 @@ are described in [volumes.md](volumes.md).
 
 ## Repeating checks
 
+For the investigated intermittent native-test stall and its mitigation, see
+[Vulkan submission retirement](vulkan-retirement.md).
+
 Run commands from the repository root. Install the dependencies and initialize
 the submodules described in the README first. These examples use separate
 single-configuration Ninja build directories: configure `build-release` with
@@ -97,8 +100,8 @@ use a separate preview-disabled build for headless environments.
 Also build without Vulkan, Metal and preview, and run the CPU CLI/options and
 preview-stub checks.
 Keep test logs and generated AOVs, PNGs, EXRs and render metadata under ignored
-`out/`. Record the actually tested Sowilo and Runes commits and configurations;
-this document does not transfer historical pass counts onto rewritten commits.
+`out/`. Record the tested Sowilo and Runes commits and configurations
+with each result.
 
 ## Covered contracts
 

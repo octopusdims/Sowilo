@@ -308,6 +308,9 @@ if(SOWILO_BUILD_TESTS)
                     COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
             endforeach()
             set_tests_properties(sowilo.mega_path.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
+            if(sowilo_backend STREQUAL "Vulkan")
+                set_tests_properties(sowilo.volume_transport.vulkan PROPERTIES TIMEOUT 180)
+            endif()
             set(sowilo_cli_preview_argument)
             if(SOWILO_BUILD_PREVIEW AND
                ((sowilo_backend STREQUAL "Vulkan" AND NOT APPLE) OR

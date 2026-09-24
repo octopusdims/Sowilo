@@ -1023,18 +1023,30 @@ int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
-        transport(device,native?32768:4096); residual_tracking(device,native?32768:4096);
-        shadow_roulette(device,native?32768:4096); paper_control(device,native?32768:4096); hg(device,native?65536:4096);
-        phase_mixture(device,native?32768:4096); renders(device,native);
-        majorant_violation(device);
-        tracking_contracts(device);
-        inactive_regions(device);
-        upload_contract(device);
-        traversal_intervals(device);
-        density_queries(device);
-        if (native) { mesh_boundaries(device); absorption_primary(device); }
-        volume_emission(device,native?32768:4096);
-        emission_independent_transport(device);
+        auto run=[&](const char *name,auto test) {
+            std::cout << name << " started" << std::endl;
+            const auto start=std::chrono::steady_clock::now();
+            test();
+            std::cout << name << " passed in " <<
+                std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count() << " s" << std::endl;
+        };
+        run("transport",[&] { transport(device,native?32768:4096); });
+        run("residual_tracking",[&] { residual_tracking(device,native?32768:4096); });
+        run("shadow_roulette",[&] { shadow_roulette(device,native?32768:4096); });
+        run("paper_control",[&] { paper_control(device,native?32768:4096); });
+        run("hg",[&] { hg(device,native?65536:4096); });
+        run("phase_mixture",[&] { phase_mixture(device,native?32768:4096); });
+        run("renders",[&] { renders(device,native); });
+        run("majorant_violation",[&] { majorant_violation(device); });
+        run("tracking_contracts",[&] { tracking_contracts(device); });
+        run("inactive_regions",[&] { inactive_regions(device); });
+        run("upload_contract",[&] { upload_contract(device); });
+        run("traversal_intervals",[&] { traversal_intervals(device); });
+        run("density_queries",[&] { density_queries(device); });
+        if (native) run("mesh_boundaries",[&] { mesh_boundaries(device); });
+        if (native) run("absorption_primary",[&] { absorption_primary(device); });
+        run("volume_emission",[&] { volume_emission(device,native?32768:4096); });
+        run("emission_independent_transport",[&] { emission_independent_transport(device); });
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
