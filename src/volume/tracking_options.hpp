@@ -39,7 +39,6 @@ struct TransmittanceOptions {
     TrackingStatistics *statistics = nullptr;
     unsigned ray_marching_steps = 16;
     SeriesOrderDistribution series_order = SeriesOrderDistribution::Poisson;
-    float rate_scale = 1.f;
     const RayOpticalDepth *optical_depth = nullptr;
 };
 } // namespace sowilo::gpu::volume

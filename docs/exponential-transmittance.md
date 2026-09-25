@@ -118,7 +118,8 @@ Source: [Kettunen et al. 2021, Algorithms 1, 2, 4, 5 and 6](https://arxiv.org/ht
 \(G(t;\omega)\): the same ray seed and floating-point position give the same
 realization. Candidate positions and reservoir selection use an independent
 random stream. For \(m\) uniform candidates over length \(L\), \(b=1/L\).
-Candidate mass is \(\sum_c|\beta_cG_c(t)\sigma_{s,c}(t)|/(mb)\); escape
+Candidate mass is \(\phi(t)\sum_c|\beta_cG_c(t)\sigma_{s,c}(t)|/(mb)\),
+where \(\phi(t)\) is the supplied light-fluence guide; escape
 mass is \(\sum_c|\beta_cG_c(t_{end})|\). Selecting candidate \(i\) with
 conditional probability \(p_i\) yields signed contribution
 \(\beta G(t_i)\sigma_s(t_i)/(mbp_i)\). Escape divides by its discrete

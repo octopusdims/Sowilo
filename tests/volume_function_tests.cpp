@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
@@ -349,9 +350,12 @@ void functional_parameters_test(Device &device) {
         .sigma_s={.18f,.16f,.14f},.grid=grid}};
     const std::array regions{Volume{.medium_index=0}};
     const auto volumes=upload_volumes(device,media,regions);
-    constexpr unsigned count=16,variants=3;
+    // Baseline, guide rate, fluence, control, then invalid callback values.
+    constexpr std::array fluence_values{1.f,1.f,10.f,1.f,std::numeric_limits<float>::quiet_NaN(),-1.f};
+    constexpr unsigned count=16,variants=fluence_values.size();
     auto output=device.create_buffer<float3>(count*variants);
-    for (auto method:{TransmittanceKind::ResidualRatio,TransmittanceKind::PowerSeriesCmf}) {
+    for (auto method:{TransmittanceKind::ResidualRatio,TransmittanceKind::PowerSeriesCmf})
+    for (auto guide:{FunctionalGuideKind::Rrt,FunctionalGuideKind::Estimator}) {
         unsigned fluence_calls=0;
         Kernel1D kernel=[=,&fluence_calls](BufferWrite<float3> out) {
             using namespace sowilo::gpu;
@@ -360,8 +364,11 @@ void functional_parameters_test(Device &device) {
                 UInt invalid=0u; Float3 beta=float3{1,1,1};
                 const auto sample=volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
                     Float{9.f},beta,sampling::pcg_hash(id+1531u),invalid,UInt{0u},method,Bool{true},
-                    [&](F) { ++fluence_calls; return Float{variant==2?10.f:1.f}; },
-                    Float3{float3{1,1,1}},FunctionalSamplingSettings{variant==1?4u:1u,2});
+                    [&](F) {
+                        ++fluence_calls;
+                        return Float{fluence_values[variant]};
+                    },Float3{float3{1,1,1}},FunctionalSamplingSettings{variant==1?4u:1u,2,guide},
+                    {.control=variant==3?volume::ResidualControl::Minimum:volume::ResidualControl::Paper});
                 out.write(id*variants+variant,make_float3(sample.collision.distance,extract<0>(beta),cast<float>(invalid)));
             }
         };
@@ -369,16 +376,22 @@ void functional_parameters_test(Device &device) {
         require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
         check(fluence_calls>0,"functional method discarded the fluence callback");
         const auto values=require(output.download());
-        bool rate_changed=false,fluence_changed=false;
+        bool rate_changed=false,fluence_changed=false,control_changed=false;
         for (unsigned i=0;i<count;++i) {
             auto differs=[&](unsigned v) {
                 return values[i*variants][0]!=values[i*variants+v][0] ||
                     values[i*variants][1]!=values[i*variants+v][1];
             };
-            rate_changed|=differs(1); fluence_changed|=differs(2);
-            for (unsigned v=0;v<variants;++v) check(values[i*variants+v][2]==0,"functional parameters numerical failure");
+            rate_changed|=differs(1); fluence_changed|=differs(2); control_changed|=differs(3);
+            for (unsigned v=0;v<4;++v) check(values[i*variants+v][2]==0,"functional parameters numerical failure");
+            for (unsigned v=4;v<variants;++v)
+                check(values[i*variants+v][2]==float(volume_failure_flag|failure_bit(NumericalFailure::VolumeProposal)),
+                    "functional method swallowed invalid fluence");
         }
-        check(rate_changed && fluence_changed,"functional method ignored guide rate or fluence");
+        if (guide==FunctionalGuideKind::Rrt) check(rate_changed,"functional method ignored guide rate");
+        if (guide==FunctionalGuideKind::Rrt || method==TransmittanceKind::ResidualRatio)
+            check(control_changed,"functional method ignored residual control");
+        check(fluence_changed,"functional method ignored fluence");
     }
 }
 void homogeneous_estimator_extension_test(Device &device) {

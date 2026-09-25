@@ -6,6 +6,9 @@
 
 namespace sowilo::gpu::volume {
 inline Float component_sum(V3 value) { return extract<0>(value)+extract<1>(value)+extract<2>(value); }
+inline void check_proposal_mass(F mass,UInt &invalid) {
+    if_(!isfinite(mass) | (mass<0.f),[&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
+}
 inline Float truncated_exponential(F extinction,F length,F u) {
     const auto x=extinction*length;
     Float distance=length*u;
@@ -31,7 +34,7 @@ struct DistanceReservoir {
         const auto length=piece.end-piece.begin;
         const auto a=guided*attenuation_integral(piece.extinction,length);
         const auto added=component_sum(a);
-        if_(!isfinite(added) | (added<0.f),[&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
+        check_proposal_mass(added,invalid);
         if_((added>0.f)&(invalid==0u),[&] {
             mass+=added;
             if_(open_random(state)*mass<added,[&] {
@@ -73,7 +76,7 @@ struct DistanceReservoir {
                 const auto base_pdf=node.point_weight/node.mass;
                 const auto value=component_sum(importance*node.transmittance*sigma_s)*fluence(node.distance);
                 const auto added=value/(base_pdf*float(samples));
-                if_(!isfinite(added) | (added<0.f),[&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
+                check_proposal_mass(added,invalid);
                 if_((added>0.f)&(invalid==0u),[&] {
                     mass+=added;
                     if_(open_random(state)*mass<added,[&] {
@@ -133,19 +136,23 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
         check_interval(t,segment.end,invalid);
         if_(invalid!=0u,[&] { break_(); });
         const auto length=segment.end-t;
-        auto value_at=[&](F position,TransmittanceMethod selected,UInt key,bool proposal=false) {
+        auto value_at=[&](F position,UInt key,bool proposal=false) {
+            const auto random=sampling::pcg_hash(key^bitcast<unsigned>(position));
+            auto evaluation=options;
+            if (proposal) {
+                evaluation.roulette=false;
+                return residual_ratio_transmittance(volumes,origin,direction,position,random,invalid,medium,
+                    evaluation,float(settings.guide_rate));
+            }
             // Reuse deterministic prefix integrals from the candidate traversal.
             // Each position still uses its original independent estimator stream.
             auto ray=prefix;
             accumulate_optical_depth(ray,segment,position-t);
-            const auto random=sampling::pcg_hash(key^bitcast<unsigned>(position));
-            auto evaluation=options;
             evaluation.optical_depth=&ray;
-            if (proposal) { evaluation.roulette=false; evaluation.rate_scale=float(settings.guide_rate); }
-            return transmittance(volumes,origin,direction,position,random,invalid,medium,selected,evaluation);
+            return transmittance(volumes,origin,direction,position,random,invalid,medium,method,evaluation);
         };
         auto guide_at=[&](F position) {
-            return value_at(position,settings.guide==FunctionalGuideKind::Estimator?method:TransmittanceMethod{},
+            return value_at(position,
                 settings.guide==FunctionalGuideKind::Estimator?function_seed:guide_seed,
                 settings.guide==FunctionalGuideKind::Rrt);
         };
@@ -156,7 +163,7 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
             const auto prefix_guide=guide_at(t);
             Float3 prefix_target=prefix_guide;
             if (settings.guide==FunctionalGuideKind::Rrt)
-                prefix_target=value_at(t,method,function_seed);
+                prefix_target=value_at(t,function_seed);
             const auto attenuation=attenuation_integral(segment.homogeneous_extinction,length);
             if (volumes.emissive)
                 analytic_emission+=original*prefix_target*segment.homogeneous_emission*attenuation;
@@ -168,11 +175,12 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
                 DistanceReservoir node;
                 node.observe(piece,proposal_importance*absolute_components(prefix_guide)*
                     segment.homogeneous_scattering,candidate_state,invalid);
-                if_(node.mass>0.f,[&] {
+                if_((node.mass>0.f)&(invalid==0u),[&] {
                     const auto illumination=fluence(node.distance);
                     const auto mass=node.mass*illumination;
+                    check_proposal_mass(mass,invalid);
                     collision_mass+=mass;
-                    if_(open_random(candidate_state)*collision_mass<mass,[&] {
+                    if_((invalid==0u)&(open_random(candidate_state)*collision_mass<mass),[&] {
                         selected_distance=node.distance;
                         selected_numerator=original*prefix_target*
                             exponential(segment.homogeneous_extinction,node.distance-t)*segment.homogeneous_scattering;
@@ -189,8 +197,9 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
                         const auto source=walker.grid_emission(node.distance);
                         const auto weight=component_sum(proposal_importance*node.transmittance*source);
                         const auto mass=weight*node.mass/(node.point_weight*float(settings.quadrature_samples));
+                        check_proposal_mass(mass,invalid);
                         emission_mass+=mass;
-                        if_(open_random(emission_state)*emission_mass<mass,[&] {
+                        if_((invalid==0u)&(open_random(emission_state)*emission_mass<mass),[&] {
                             emission_numerator=original*prefix_target*
                                 exponential(segment.homogeneous_extinction,node.distance-t)*source;
                             emission_weight=weight;
@@ -214,12 +223,13 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
                 const auto guide=guide_at(position);
                 Float3 target=guide;
                 if (settings.guide==FunctionalGuideKind::Rrt)
-                    target=value_at(position,method,function_seed);
+                    target=value_at(position,function_seed);
                 const auto numerator=original*target*sigma;
                 const auto weight=component_sum(proposal_importance*absolute_components(guide*sigma))*fluence(position);
                 const auto mass=weight*length/float(settings.quadrature_samples);
+                check_proposal_mass(mass,invalid);
                 collision_mass+=mass;
-                if_(open_random(candidate_state)*collision_mass<mass,[&] {
+                if_((invalid==0u)&(open_random(candidate_state)*collision_mass<mass),[&] {
                     selected_distance=position; selected_numerator=numerator;
                     selected_guide=absolute_components(guide*sigma);
                     selected_weight=weight;
@@ -235,12 +245,13 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
                 const auto guide=guide_at(position);
                 Float3 target=guide;
                 if (settings.guide==FunctionalGuideKind::Rrt)
-                    target=value_at(position,method,function_seed);
+                    target=value_at(position,function_seed);
                 const auto numerator=original*target*source;
                 const auto weight=component_sum(proposal_importance*absolute_components(guide*source));
                 const auto mass=weight*length/float(settings.quadrature_samples);
+                check_proposal_mass(mass,invalid);
                 emission_mass+=mass;
-                if_(open_random(emission_state)*emission_mass<mass,[&] {
+                if_((invalid==0u)&(open_random(emission_state)*emission_mass<mass),[&] {
                     emission_numerator=numerator; emission_weight=weight;
                 });
             });
@@ -249,20 +260,23 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin
             terminal_guide=guide_at(limit);
             terminal_target=terminal_guide;
             if (settings.guide==FunctionalGuideKind::Rrt)
-                terminal_target=value_at(limit,method,function_seed);
+                terminal_target=value_at(limit,function_seed);
         });
         accumulate_optical_depth(prefix,segment,length);
         t=segment.end;
     });
     FunctionalSample result;
-    result.emission=analytic_emission;
-    if_(emission_mass>0.f,[&] {
-        result.emission+=scale(emission_numerator,emission_mass/emission_weight);
-    });
     const auto escape_mass=component_sum(proposal_importance*absolute_components(terminal_guide));
     const auto total=collision_mass+escape_mass;
+    check_proposal_mass(escape_mass,invalid);
+    check_proposal_mass(total,invalid);
+    check_proposal_mass(emission_mass,invalid);
+    result.emission=analytic_emission;
+    if_((emission_mass>0.f)&(invalid==0u),[&] {
+        result.emission+=scale(emission_numerator,emission_mass/emission_weight);
+    });
     beta=runes::float3{};
-    if_(total>0.f,[&] {
+    if_((total>0.f)&(invalid==0u),[&] {
         result.escape_probability=escape_mass/total;
         if_else(open_random(candidate_state)*total<collision_mass,[&] {
             result.collision.scattered=true;
@@ -294,6 +308,8 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
     FunctionalSamplingSettings settings={},const TransmittanceOptions &options={}) {
     if (!settings.guide_rate || !settings.quadrature_samples)
         throw std::invalid_argument("functional guide rate and quadrature count must be positive");
+    if_(!finite3(importance) | (maximum_component(-importance)>0.f) | !(maximum_component(importance)>0.f),
+        [&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
     bool has_grid=false;
     for (const auto &region:volumes.regions) has_grid|=region.grid;
     auto estimator=method.kind();
@@ -305,8 +321,6 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
     // Without grids, every method has the same analytic homogeneous pieces.
     if (!tracking) estimator=TransmittanceKind::ResidualRatio;
     auto *statistics=options.statistics;
-    if_(!finite3(importance) | (maximum_component(-importance)>0.f) | !(maximum_component(importance)>0.f),
-        [&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
     Walker walker(volumes,origin,direction,limit,medium,volumes.emissive,statistics);
     const auto original=Float3{beta};
     const auto guide_seed=sampling::pcg_hash(seed^0x82a2b175u);
@@ -314,7 +328,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
     DistanceReservoir collision,source;
     Float3 homogeneous_emission=runes::float3{};
     const auto terminal=transmittance_function(walker,limit,guide_seed,invalid,TransmittanceKind::ResidualRatio,
-        ResidualControl::Paper,[&](const TransmittancePiece &piece,const Interval &segment) {
+        options.control,[&](const TransmittancePiece &piece,const Interval &segment) {
             if_(scatter & (maximum_component(segment.scattering_average)>0.f),[&] {
                 collision.observe_scattering(piece,importance,proposal_state,invalid,[&](F position) {
                     const PhaseMixture phase(volumes,RayPoint{origin,direction,Float{position},Float{limit}},medium);
