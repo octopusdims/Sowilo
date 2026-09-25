@@ -45,9 +45,9 @@ inline UInt urm_order(UInt &state) {
 inline void urm_update_means(UrmWorkspace &workspace,U base,U n,V3 residual) {
     for_(n,[&](UInt reverse) {
         const auto k=n-reverse;
-        const auto current=workspace.means->read(base+k);
-        const auto previous=workspace.means->read(base+k-1u);
-        workspace.means->write(base+k,current+
+        const auto current=workspace.means.read(base+k);
+        const auto previous=workspace.means.read(base+k-1u);
+        workspace.means.write(base+k,current+
             scale(previous*residual-current,cast<float>(k)/cast<float>(n)));
     });
 }
@@ -55,14 +55,14 @@ inline Float3 urm_series(UrmWorkspace &workspace,U order) {
     const auto base=workspace.pixel*workspace.capacity,needed=order+1u;
     Float3 total=runes::float3{};
     for_(needed,[&](UInt pivot_index) {
-        Float3 pivot=workspace.samples->read(base+pivot_index);
-        workspace.means->write(base,Float3{runes::float3{1,1,1}});
-        for_(order,[&](UInt k) { workspace.means->write(base+k+1u,Float3{runes::float3{}}); });
+        Float3 pivot=workspace.samples.read(base+pivot_index);
+        workspace.means.write(base,Float3{runes::float3{1,1,1}});
+        for_(order,[&](UInt k) { workspace.means.write(base+k+1u,Float3{runes::float3{}}); });
         UInt n=0u;
         for_(needed,[&](UInt i) {
             if_(i!=pivot_index,[&] {
                 n+=1u;
-                const auto residual=workspace.samples->read(base+i)-pivot;
+                const auto residual=workspace.samples.read(base+i)-pivot;
                 urm_update_means(workspace,base,n,residual);
             });
         });
@@ -70,7 +70,7 @@ inline Float3 urm_series(UrmWorkspace &workspace,U order) {
         // 1/(k! Q_k) = 10 * 2^(1-k), k>=1.
         Float coefficient=10.f;
         for_(order,[&](UInt previous) {
-            series+=scale(workspace.means->read(base+previous+1u),coefficient);
+            series+=scale(workspace.means.read(base+previous+1u),coefficient);
             coefficient*=.5f;
         });
         total+=scale(urm_exp(pivot)*series,1.f/cast<float>(needed));
@@ -107,12 +107,12 @@ inline Float3 urm_endpoint_difference(Walker &walker,F limit,F guide_mass,UInt &
 }
 inline Float3 urm_tuple(Walker &walker,F limit,F guide_mass,UInt taps,UInt &state,
     UInt &invalid,V3 endpoint_difference) {
-    const auto offset=optical_depth_random(state);
+    const auto offset=open_random(state);
     Float3 estimate=runes::float3{};
     OpticalDepthCursor cursor;
     for_(taps,[&](UInt j) {
         const auto u=(offset+cast<float>(j))/cast<float>(taps);
-        const auto sample=cursor.sample(walker,limit,guide_mass,u,true,invalid,true);
+        const auto sample=cursor.sample(walker,limit,guide_mass,u,OpticalDepthMeasure::Mean,invalid);
         estimate-=scale(sample,1.f/cast<float>(taps));
     });
     if_(taps>=6u,[&] {
@@ -148,7 +148,7 @@ inline Float3 unbiased_ray_marching(const GpuVolumes &volumes,V3 origin,V3 direc
                 },[&] {
                     const auto base=workspace->pixel*workspace->capacity;
                     for_(needed,[&](UInt i) {
-                        workspace->samples->write(base+i,
+                        workspace->samples.write(base+i,
                             urm_tuple(walker,limit,ray.mean_mass,taps,state,invalid,
                                 endpoint_difference));
                     });
@@ -158,8 +158,8 @@ inline Float3 unbiased_ray_marching(const GpuVolumes &volumes,V3 origin,V3 direc
         };
         if (biased) evaluate();
         else if_else(needed>workspace->capacity,[&] {
-            const auto previous=workspace->required->read(workspace->pixel);
-            if_(needed>previous,[&] { workspace->required->write(workspace->pixel,needed); });
+            const auto previous=workspace->required.read(workspace->pixel);
+            if_(needed>previous,[&] { workspace->required.write(workspace->pixel,needed); });
         },evaluate);
     });
     const auto result=estimate*exponential(ray.homogeneous,Float{1.f});

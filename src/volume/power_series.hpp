@@ -26,7 +26,7 @@ inline UInt poisson_order(F lambda,UInt &state) {
     UInt order=0u;
     Float clock=0.f;
     while_([&] { return clock<lambda; },[&] {
-        clock-=series_log(optical_depth_random(state));
+        clock-=series_log(open_random(state));
         if_(clock<lambda,[&] { order+=1u; });
     });
     return order;
@@ -45,13 +45,13 @@ inline Float3 single_term_series(const GpuVolumes &volumes,V3 origin,V3 directio
         if (distribution==SeriesOrderDistribution::Poisson) {
             order=poisson_order(ray.majorant,state);
         } else {
-            order=cast<unsigned>(log2(optical_depth_random(state))/log2(q));
+            order=cast<unsigned>(log2(open_random(state))/log2(q));
             const auto p=1.f/(1.f+ray.majorant);
             log_coefficient=-ray.majorant-log2(p)*.6931471805599453f;
         }
         for_(order,[&](UInt i) {
             const auto sample=optical_depth_sample(walker,limit,ray.majorant,
-                optical_depth_random(state),true,invalid);
+                open_random(state),OpticalDepthMeasure::Majorant,invalid);
             const auto ratio=make_float3(1.f-extract<0>(sample)/ray.majorant,
                 1.f-extract<1>(sample)/ray.majorant,1.f-extract<2>(sample)/ray.majorant);
             if (distribution==SeriesOrderDistribution::Poisson) factors=factors*ratio;
@@ -141,9 +141,9 @@ inline Float3 truncated_series(const GpuVolumes &volumes,V3 origin,V3 direction,
             // pivot after it: those are equivalent only for the majorant PDF.
             if (scheme==TransmittanceKind::PowerSeriesCmf)
                 return optical_depth_sample(walker,limit,ray.mean_mass,
-                    optical_depth_random(state),true,invalid,true,OpticalDepthIntegrand::MajorantResidual);
+                    open_random(state),OpticalDepthMeasure::Mean,invalid,OpticalDepthIntegrand::MajorantResidual);
             return splat(ray.majorant)-optical_depth_sample(walker,limit,ray.majorant,
-                optical_depth_random(state),true,invalid);
+                open_random(state),OpticalDepthMeasure::Majorant,invalid);
         };
         if (scheme==TransmittanceKind::PowerSeriesTruncated) {
             // Georgiev et al. 2019, Eq. 28: Poisson prefix length and Q_k.
@@ -175,7 +175,7 @@ inline Float3 truncated_series(const GpuVolumes &volumes,V3 origin,V3 direction,
                 const auto next=log_term+series_log_components(sample_residual())-
                     splat(series_log(cast<float>(order)));
                 const auto log_probability=minimum(maximum_component(next),0.f);
-                if_else(series_log(optical_depth_random(state))<log_probability,[&] {
+                if_else(series_log(open_random(state))<log_probability,[&] {
                     log_term=next-splat(log_probability);
                 },[&] { running=false; });
             });
@@ -189,7 +189,7 @@ inline Float3 truncated_series(const GpuVolumes &volumes,V3 origin,V3 direction,
             while_([&] { return running&(invalid==0u); },[&] {
                 Float continuation=1.f;
                 if_(order>=guaranteed,[&] { continuation=ray.majorant/cast<float>(order+1u); });
-                if_else(optical_depth_random(state)<continuation,[&] {
+                if_else(open_random(state)<continuation,[&] {
                     order+=1u;
                     log_term+=series_log_components(sample_residual())-
                         splat(series_log(cast<float>(order)*continuation));

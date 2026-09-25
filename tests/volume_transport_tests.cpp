@@ -519,7 +519,7 @@ void tracking_contracts(Device &device) {
         status.write(5u,invalid);
         invalid=0u; Float3 beta=float3{1,1,1};
         (void)volume::sample_functional(mixed,origin,direction,Float{2.f},beta,UInt{17u},invalid,
-            UInt{0u},TransmittanceKind::ResidualRatio,Bool{true},volume::UnitFluence{},nullptr,Float3{float3{}});
+            UInt{0u},TransmittanceKind::ResidualRatio,Bool{true},volume::UnitFluence{},Float3{float3{}});
         status.write(6u,invalid);
         invalid=0u; beta=float3{1,1,1};
         (void)volume::sample_functional(scattering,Float3{float3{0,0,1}},direction,Float{.5f},beta,UInt{19u},invalid,
@@ -1268,8 +1268,8 @@ void cmf_guiding(Device &device,unsigned count) {
             const auto ray=volume::measure_optical_depth(walker,Float{3.f},invalid);
             const auto u=(cast<float>(id%4u)+.5f)/4.f;
             out.write(id*fields,volume::optical_depth_sample(walker,Float{3.f},
-                mean_guide?ray.mean_mass:ray.majorant,u,true,
-                invalid,mean_guide,volume::OpticalDepthIntegrand::MajorantResidual));
+                mean_guide?ray.mean_mass:ray.majorant,u,mean_guide?volume::OpticalDepthMeasure::Mean:volume::OpticalDepthMeasure::Majorant,
+                invalid,volume::OpticalDepthIntegrand::MajorantResidual));
             out.write(id*fields+1u,make_float3(ray.majorant,ray.mean_mass,extract<2>(ray.homogeneous)));
             const auto seed=sampling::pcg_hash(id+947u);
             const auto full=volume::transmittance(volumes,origin,direction,Float{3.f},seed,invalid,
@@ -1341,7 +1341,7 @@ void marching_common_shift(Device &device,unsigned count) {
     Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
         using namespace sowilo::gpu;const auto id=dispatch_id().x;
         const auto seed=sampling::pcg_hash(id+1337u);UInt invalid=0u,state=seed;
-        const auto offset=volume::optical_depth_random(state);
+        const auto offset=volume::open_random(state);
         const auto result=volume::ray_marching(volumes,Float3{float3{0,3,3}},Float3{float3{1,0,0}},
             Float{7.f},seed,invalid,UInt{0u},4,true);
         out.write(id,make_float3(extract<0>(result.optical_depth),extract<0>(result.transmittance),offset));
@@ -1392,13 +1392,15 @@ void optical_depth_reuse(Device &device) {
             volume::Walker fast(volumes,origin,direction,limit,UInt{0u},false,&fast_cost,false);
             volume::OpticalDepthCursor cursor;
             const auto total=mode==0?ray.heterogeneous_length:mode==1?ray.majorant:ray.mean_mass;
+            const auto measure=mode==0?volume::OpticalDepthMeasure::Length:mode==1?
+                volume::OpticalDepthMeasure::Majorant:volume::OpticalDepthMeasure::Mean;
             Float error=0.f;
             for_(taps,[&](UInt i) {
                 // Include the exact lower endpoint and approach the upper one.
                 const auto u=minimum((cast<float>(i)+cast<float>(id)/8.f)/float(taps-1),
                     next_float_down(Float{1.f}));
-                const auto expected=volume::optical_depth_sample(slow,limit,total,u,mode!=0,invalid,mode==2);
-                const auto actual=cursor.sample(fast,limit,total,u,mode!=0,invalid,mode==2);
+                const auto expected=volume::optical_depth_sample(slow,limit,total,u,measure,invalid);
+                const auto actual=cursor.sample(fast,limit,total,u,measure,invalid);
                 error=maximum(error,maximum_component(volume::absolute_components(actual-expected))/
                     (1.f+maximum_component(volume::absolute_components(expected))));
             });
@@ -1471,14 +1473,15 @@ void physical_optical_depth_range(Device &device) {
         BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,BufferReadWrite<std::uint32_t> needed) {
         using namespace sowilo::gpu;const auto id=dispatch_id().x;
         UInt invalid=0u;needed.write(id,0u);
-        volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,id,UInt{capacity}};
+        volume::UrmWorkspace workspace{tuples,symmetric,needed,id,UInt{capacity}};
         for(unsigned d=0;d<depths.size();++d) {
             unsigned method=0;
             for(auto kind:{TransmittanceKind::RayMarchingMidpoint,TransmittanceKind::PowerSeriesCmf,
                 TransmittanceKind::UnbiasedRayMarching}) {
                 out.write((id*unsigned(depths.size())+d)*3u+method++,volume::transmittance(volumes[d],
                     Float3{float3{2,2,2}},Float3{float3{0,0,1}},Float{1.f},sampling::pcg_hash(id+17u),
-                    invalid,UInt{0u},kind,{.urm_workspace=&workspace}));
+                    invalid,UInt{0u},kind==TransmittanceKind::UnbiasedRayMarching?
+                        volume::TransmittanceMethod{workspace}:volume::TransmittanceMethod{kind}));
             }
         }
         errors.write(id,invalid);
@@ -1522,7 +1525,7 @@ void urm_tail_and_polynomial(Device &device) {
             draw+=1u;
             return bits;
         });
-        volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,id,UInt{capacity}};
+        volume::UrmWorkspace workspace{tuples,symmetric,needed,id,UInt{capacity}};
         for_(order+1u,[&](UInt i) { tuples.write(id*capacity+i,Float3{float3{-1,-1,-1}}); });
         out.write(id,volume::urm_series(workspace,order));
         counts.write(id,make_uint2(order,draw));
@@ -1543,7 +1546,7 @@ void urm_tail_and_polynomial(Device &device) {
     Kernel1D finite=[=](BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,
         BufferReadWrite<std::uint32_t> needed,BufferWrite<float3> out) {
         using namespace sowilo::gpu;
-        volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,UInt{0u},UInt{capacity}};
+        volume::UrmWorkspace workspace{tuples,symmetric,needed,UInt{0u},UInt{capacity}};
         symmetric.write(0u,Float3{float3{1,1,1}});
         for(unsigned k=1;k<=3;++k)symmetric.write(k,Float3{float3{}});
         unsigned n=0;
@@ -1585,6 +1588,15 @@ void urm_scratch_replay(Device &device,unsigned count) {
     auto host=slab();
     host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
     const auto volumes=upload_volumes(device,host.media,host.volumes);
+    Kernel1D missing_workspace=[=](BufferWrite<float3> out) {
+        using namespace sowilo::gpu;
+        UInt invalid=0u;
+        out.write(0u,volume::transmittance(volumes,Float3{float3{2,2,2}},Float3{float3{0,0,1}},
+            Float{2.f},UInt{911u},invalid,UInt{0u},TransmittanceKind::UnbiasedRayMarching));
+    };
+    const auto rejected=device.compile(missing_workspace);
+    check(!rejected && rejected.error().describe().find("workspace")!=std::string::npos,
+        "URM without its required workspace was not rejected at recording");
     auto output=device.create_buffer<float3>(count);
     auto required=device.create_buffer<std::uint32_t>(count);
     auto errors=device.create_buffer<std::uint32_t>(count);
@@ -1596,10 +1608,9 @@ void urm_scratch_replay(Device &device,unsigned count) {
         const auto id=dispatch_id().x;
         need.write(id,0u);
         UInt invalid=0u;
-        volume::UrmWorkspace workspace{&samples,&means,&need,id,cap.value()};
+        volume::UrmWorkspace workspace{samples,means,need,id,cap.value()};
         const auto value=volume::transmittance(volumes,Float3{float3{2,2,2}},Float3{float3{0,0,1}},
-            Float{2.f},sampling::pcg_hash(id+911u),invalid,UInt{0u},TransmittanceKind::UnbiasedRayMarching,
-            {.urm_workspace=&workspace});
+            Float{2.f},sampling::pcg_hash(id+911u),invalid,UInt{0u},volume::TransmittanceMethod{workspace});
         out.write(id,value); error.write(id,invalid);
     };
     const auto pipeline=require(device.compile(kernel));

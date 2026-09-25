@@ -1,5 +1,5 @@
 #pragma once
-#include "volume/ratio_tracking.hpp"
+#include "volume/tracking_segment.hpp"
 
 namespace sowilo::gpu::volume {
 // A realized tracking is a function, not just a terminal weight. On each open

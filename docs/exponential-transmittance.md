@@ -140,3 +140,12 @@ contributions; proposal roulette is disabled to preserve support. The stored
 denominator is the conditional selection denominator, not a marginal distance
 PDF. This distance-sampling extension is separate from the cited transmittance
 algorithms.
+
+Both guide choices use the supplied light-fluence weights when selecting
+scattering candidates. `--volume-guide-rate` scales the RRT guide's Poisson
+rate, including when the contribution uses a series or marching estimator.
+
+The C++ entry point is `volume/transmittance.hpp`. A `TransmittanceMethod`
+selects the algorithm; construct it from `UrmWorkspace` for `urm` so its required
+scratch buffers are explicit. `TransmittanceOptions` carries numerical options
+and statistics unchanged through shadow connections and distance sampling.

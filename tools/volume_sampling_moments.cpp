@@ -39,7 +39,7 @@ int main(int argc,char **argv) {
                         Float3 beta=float3{1,1,1}; volume::TrackingStatistics cost;
                         (void)volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
                             Float{11.f},beta,sampling::pcg_hash(id+5297u),invalid,UInt{0u},mode,Bool{true},
-                            volume::UnitFluence{},&cost,Float3{float3{1,1,1}},settings);
+                            volume::UnitFluence{},Float3{float3{1,1,1}},settings,{.statistics=&cost});
                         out.write(id,beta); counters.write(id,make_uint2(cost.extinction_queries,invalid));
                     };
                     const auto pipeline=check_gpu(device.compile(kernel)); CommandEncoder commands;

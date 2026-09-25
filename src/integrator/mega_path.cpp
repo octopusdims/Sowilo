@@ -41,8 +41,8 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
     V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
     F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug,
-    const GpuVolumes &volumes, UInt volume_seed, UInt medium, TransmittanceKind estimator,volume::TrackingStatistics *statistics,
-    unsigned ray_steps,SeriesOrderDistribution series_order,volume::UrmWorkspace *workspace) {
+    const GpuVolumes &volumes, UInt volume_seed, UInt medium,volume::TransmittanceMethod method,
+    const volume::TransmittanceOptions &options) {
     const auto valid = finite3(shadow.origin) & finite3(shadow.direction) &
                        (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
@@ -53,7 +53,7 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
         if_(supported &
             (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             const auto tr = connection_transmittance(scene,materials,volumes,shadow,cone_width,cone_spread,
-                cutout_seed,volume_seed,medium,invalid,estimator,statistics,ray_steps,series_order,workspace);
+                cutout_seed,volume_seed,medium,invalid,method,options);
             if_(volume::absolute_max_component(tr) > 0.f, [&] {
                 const auto weight = power_heuristic(light_pdf, bsdf.pdf);
                 const auto cosine = absolute(dot3(surface.ns, wi));
@@ -197,11 +197,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds),
             capacity=extract<2>(bounds);
         if (estimator==TransmittanceKind::UnbiasedRayMarching) required.write(pixel,0u);
-        volume::UrmWorkspace workspace{&samples_scratch,&means_scratch,&required,pixel,capacity};
+        volume::UrmWorkspace workspace{samples_scratch,means_scratch,required,pixel,capacity};
         Float3 sum = sums.read(pixel);
         UInt numerical_status = invalid_pixels->read(pixel);
         volume::TrackingStatistics statistics;
         auto *stats=counts.empty()?nullptr:&statistics;
+        const auto method=estimator==TransmittanceKind::UnbiasedRayMarching?
+            volume::TransmittanceMethod{workspace}:volume::TransmittanceMethod{estimator};
+        const volume::TransmittanceOptions options{.statistics=stats,.ray_marching_steps=ray_steps,.series_order=series_order};
         if (stats) {
             const auto prior=counts->read(pixel);
             stats->extinction_queries=extract<0>(prior); stats->emission_queries=extract<1>(prior); stats->intervals=extract<2>(prior);
@@ -258,8 +261,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     Float3 segment_emission = runes::float3{};
                     volume::Collision collision;
                     if (!volumes.scattering && !volumes.emissive)
-                        throughput = throughput * volume::transmittance(volumes,origin,direction,distance,volume_seed,invalid,medium,estimator,
-                            {.statistics=stats,.ray_marching_steps=ray_steps,.series_order=series_order,.urm_workspace=&workspace});
+                        throughput = throughput * volume::transmittance(volumes,origin,direction,distance,volume_seed,invalid,medium,method,options);
                     else if (volume_sampling==VolumeSamplingKind::Functional) {
                         if (functional.guide==FunctionalGuideKind::Rrt) {
                             const auto norm=maximum_component(volume_guide);
@@ -269,9 +271,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             });
                         }
                         const auto sample=volume::sample_functional(volumes,origin,direction,distance,throughput,
-                            volume_seed,invalid,medium,estimator,Bool{bounce<max_depth},
-                            [&](F t) { return fluence.at(origin+scale(direction,t)); },stats,volume_guide,functional,
-                            &workspace,ray_steps,series_order);
+                            volume_seed,invalid,medium,method,Bool{bounce<max_depth},
+                            [&](F t) { return fluence.at(origin+scale(direction,t)); },volume_guide,functional,options);
                         volume_guide=volume_guide*sample.guide_factor;
                         collision=sample.collision;
                         segment_emission=sample.emission;
@@ -299,7 +300,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                     emitted = scale(emitted,cutout_coverage(scene,materials,light.endpoint,cone_width,cone_spread,connection));
                                 });
                                 const auto tr = connection_transmittance(scene,materials,volumes,light.shadow,cone_width,cone_spread,
-                                    random.shadow_cutout_raw,volume_shadow_seed,medium,invalid,estimator,stats,ray_steps,series_order,&workspace);
+                                    random.shadow_cutout_raw,volume_shadow_seed,medium,invalid,method,options);
                                 if_(volume::absolute_max_component(tr) > 0.f, [&] {
                                     radiance = radiance + scale(throughput * evaluation.value * emitted * tr,
                                         power_heuristic(light.pdf,evaluation.pdf)/light.pdf.value);
@@ -314,8 +315,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                 const auto cutout_seed = sampling::pcg_step(source_state);
                                 const auto source_seed = sampling::pcg_step(source_state);
                                 const auto emitted = volume_light_radiance(scene,materials,volumes,position,light.wi,
-                                    cone_width,cone_spread,cutout_seed,source_seed,medium,invalid,estimator,volume_sampling,stats,
-                                    functional,&workspace,ray_steps,series_order);
+                                    cone_width,cone_spread,cutout_seed,source_seed,medium,invalid,method,volume_sampling,functional,options);
                                 radiance = radiance + scale(throughput*evaluation.value*emitted,
                                     power_heuristic(light.pdf,evaluation.pdf)/light.pdf.value);
                             });
@@ -419,7 +419,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             direct_contribution(scene, materials, surface, throughput, bsdf, light.wi, emitted,
                                 light.pdf, light.shadow, cone_width, shadow_spread, random.shadow_cutout_raw,
                                 radiance, invalid, debug, volumes, volume_shadow_seed,
-                                outgoing_medium(scene,hit,surface,light.wi,medium),estimator,stats,ray_steps,series_order,&workspace);
+                                outgoing_medium(scene,hit,surface,light.wi,medium),method,options);
                         });
                     }
                     if (!volumes.emitters.empty()) {
@@ -438,8 +438,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                     const auto source_seed = sampling::pcg_step(source_state);
                                     const auto emitted = volume_light_radiance(scene,materials,volumes,shadow_origin,light.wi,
                                         cone_width,shadow_spread,cutout_seed,source_seed,
-                                        outgoing_medium(scene,hit,surface,light.wi,medium),invalid,estimator,volume_sampling,stats,
-                                        functional,&workspace,ray_steps,series_order);
+                                        outgoing_medium(scene,hit,surface,light.wi,medium),invalid,method,volume_sampling,functional,options);
                                     radiance = radiance + scale(throughput*bsdf.f*emitted,
                                         absolute(dot3(surface.ns,light.wi))*power_heuristic(light.pdf,bsdf.pdf)/light.pdf.value);
                                 });

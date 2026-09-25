@@ -1,5 +1,5 @@
 #include "app/device.hpp"
-#include "volume/ratio_tracking.hpp"
+#include "volume/transmittance.hpp"
 #include "volume/density_grid.hpp"
 #include "volume/vdb/loaders.hpp"
 #include "film/film.hpp"

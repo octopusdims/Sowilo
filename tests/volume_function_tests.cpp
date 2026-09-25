@@ -74,7 +74,7 @@ void sampling_test(Device &device,unsigned count,bool grid,bool emission_only,bo
             Float3 beta=float3{1,1,1};
             const auto result=volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
                 Float{9.f},beta,sampling::pcg_hash(id+5297u),invalid,UInt{0u},mode,Bool{true},
-                [](F t) { return 1.f+.25f*t; },nullptr,Float3{float3{.01f,.5f,1.f}},settings);
+                [](F t) { return 1.f+.25f*t; },Float3{float3{.01f,.5f,1.f}},settings);
             Float3 escape=float3{},scatter=float3{};
             if_else(result.collision.scattered,[&]{scatter=beta;},[&]{escape=beta;});
             out.write(id*fields,escape); out.write(id*fields+1u,scatter); out.write(id*fields+2u,result.emission);
@@ -286,13 +286,15 @@ void estimator_guided_sampling_test(Device &device,unsigned count) {
                     using namespace sowilo::gpu;
                     const auto id=dispatch_id().x;
                     needed.write(id,0u);
-                    volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,id,capacity};
+                    volume::UrmWorkspace workspace{tuples,symmetric,needed,id,capacity};
+                    const auto method=estimator==TransmittanceKind::UnbiasedRayMarching?
+                        volume::TransmittanceMethod{workspace}:volume::TransmittanceMethod{estimator};
                     UInt invalid=0u;
                     Float3 beta=float3{1,1,1};
                     const auto result=volume::sample_functional(volumes,Float3{float3{-2,3,3}},
                         Float3{float3{1,0,0}},Float{9.f},beta,sampling::pcg_hash(id+1531u),invalid,
-                        UInt{0u},estimator,Bool{true},volume::UnitFluence{},nullptr,
-                        Float3{float3{1,1,1}},FunctionalSamplingSettings{1,2,guide},&workspace);
+                        UInt{0u},method,Bool{true},volume::UnitFluence{},
+                        Float3{float3{1,1,1}},FunctionalSamplingSettings{1,2,guide});
                     Float3 escape=float3{},scatter=float3{};
                     if_else(result.collision.scattered,[&] { scatter=beta; },[&] { escape=beta; });
                     out.write(id*fields,escape);
@@ -337,6 +339,48 @@ void estimator_guided_sampling_test(Device &device,unsigned count) {
                 <<" guide="<<functional_guide_name(guide)<<" samples="<<count<<" passed\n";
         }
 }
+void functional_parameters_test(Device &device) {
+    nanovdb::tools::build::FloatGrid source(0.f); auto access=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z)
+        access.setValue({x,y,z},.2f+.2f*x);
+    const auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    const std::array media{Medium{.kind=MediumKind::Grid,.sigma_a={.12f,.24f,.36f},
+        .sigma_s={.18f,.16f,.14f},.grid=grid}};
+    const std::array regions{Volume{.medium_index=0}};
+    const auto volumes=upload_volumes(device,media,regions);
+    constexpr unsigned count=16,variants=3;
+    auto output=device.create_buffer<float3>(count*variants);
+    for (auto method:{TransmittanceKind::ResidualRatio,TransmittanceKind::PowerSeriesCmf}) {
+        unsigned fluence_calls=0;
+        Kernel1D kernel=[=,&fluence_calls](BufferWrite<float3> out) {
+            using namespace sowilo::gpu;
+            const auto id=dispatch_id().x;
+            for (unsigned variant=0;variant<variants;++variant) {
+                UInt invalid=0u; Float3 beta=float3{1,1,1};
+                const auto sample=volume::sample_functional(volumes,Float3{float3{-2,3,3}},Float3{float3{1,0,0}},
+                    Float{9.f},beta,sampling::pcg_hash(id+1531u),invalid,UInt{0u},method,Bool{true},
+                    [&](F) { ++fluence_calls; return Float{variant==2?10.f:1.f}; },
+                    Float3{float3{1,1,1}},FunctionalSamplingSettings{variant==1?4u:1u,2});
+                out.write(id*variants+variant,make_float3(sample.collision.distance,extract<0>(beta),cast<float>(invalid)));
+            }
+        };
+        const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+        require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
+        check(fluence_calls>0,"functional method discarded the fluence callback");
+        const auto values=require(output.download());
+        bool rate_changed=false,fluence_changed=false;
+        for (unsigned i=0;i<count;++i) {
+            auto differs=[&](unsigned v) {
+                return values[i*variants][0]!=values[i*variants+v][0] ||
+                    values[i*variants][1]!=values[i*variants+v][1];
+            };
+            rate_changed|=differs(1); fluence_changed|=differs(2);
+            for (unsigned v=0;v<variants;++v) check(values[i*variants+v][2]==0,"functional parameters numerical failure");
+        }
+        check(rate_changed && fluence_changed,"functional method ignored guide rate or fluence");
+    }
+}
 void homogeneous_estimator_extension_test(Device &device) {
     nanovdb::tools::build::FloatGrid source(0.f);auto access=source.getAccessor();
     for(int x=0;x<8;++x)for(int y=0;y<8;++y)for(int z=0;z<8;++z)access.setValue({x,y,z},1.f);
@@ -367,18 +411,20 @@ void homogeneous_estimator_extension_test(Device &device) {
                 using namespace sowilo::gpu;
                 const auto id=dispatch_id().x;
                 UInt invalid=0u;required.write(id,0u);
-                volume::UrmWorkspace workspace{&tuples,&symmetric,&required,id,UInt{1u}};
+                volume::UrmWorkspace workspace{tuples,symmetric,required,id,UInt{1u}};
+                const auto method=estimator==TransmittanceKind::UnbiasedRayMarching?
+                    volume::TransmittanceMethod{workspace}:volume::TransmittanceMethod{estimator};
                 Float3 beta=float3{-1,2,-3};
                 const auto result=volume::sample_functional(volumes,Float3{float3{0,0,0}},
                     Float3{float3{1,0,0}},Float{1e10f},beta,sampling::pcg_hash(id+71u),invalid,
-                    UInt{0u},estimator,Bool{true},volume::UnitFluence{},nullptr,
-                    Float3{float3{1,1,1}},FunctionalSamplingSettings{1,1,guide},&workspace);
+                    UInt{0u},method,Bool{true},volume::UnitFluence{},
+                    Float3{float3{1,1,1}},FunctionalSamplingSettings{1,1,guide});
                 out.write(id*3u,beta);out.write(id*3u+1u,result.emission);
                 if_(!result.collision.scattered,[&] { invalid=1u; });
                 volume::sample_functional(volumes,Float3{float3{0,0,0}},
                     Float3{float3{1,0,0}},Float{0.f},beta,sampling::pcg_hash(id+71u),invalid,
-                    UInt{0u},estimator,Bool{true},volume::UnitFluence{},nullptr,
-                    Float3{float3{1,1,1}},FunctionalSamplingSettings{1,1,guide},&workspace);
+                    UInt{0u},method,Bool{true},volume::UnitFluence{},
+                    Float3{float3{1,1,1}},FunctionalSamplingSettings{1,1,guide});
                 out.write(id*3u+2u,beta);status.write(id,invalid);
             };
             const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
@@ -440,6 +486,7 @@ int main(int argc,char **argv) {
         trilinear_integral_test(device,true);
         homogeneous_source_test(device,count);
         estimator_guided_sampling_test(device,backend=="interpreter"?512:4096);
+        functional_parameters_test(device);
         homogeneous_estimator_extension_test(device);
         long_homogeneous_source_test(device);
         return 0;

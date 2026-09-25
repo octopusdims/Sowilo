@@ -19,7 +19,7 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
         });
         // Controls depend on cell geometry, not the current ray length. Min/mean
         // variants are available for isolated comparisons using the same tracker.
-        const auto parameters = tracking_segment(segment,TransmittanceKind::ResidualRatio,options.control,invalid);
+        const auto parameters = tracking_segment(segment,TransmittanceKind::ResidualRatio,options.control,invalid,options.rate_scale);
         const auto &control = parameters.control;
         // Extinction is in [lower,bound], so this rate bounds the absolute residual
         // in every RGB channel. Homogeneous extinction never inflates the rate.

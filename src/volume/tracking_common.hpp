@@ -7,6 +7,9 @@ namespace sowilo::gpu::volume {
 inline Float random(UInt &state) {
     return cast<float>(sampling::pcg_step(state) >> 8u) * 0x1p-24f;
 }
+inline Float open_random(UInt &state) {
+    return (cast<float>(sampling::pcg_step(state)>>9u)+.5f)*0x1p-23f;
+}
 inline void transmittance_roulette(Float3 &tr, UInt &state) {
     // Preserve fractional estimates for ordinary rays while avoiding work on
     // nearly opaque connections. Fixed 1/4 survival keeps the conditional mean

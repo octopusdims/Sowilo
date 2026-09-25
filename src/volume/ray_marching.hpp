@@ -17,11 +17,11 @@ inline RayMarchingResult ray_marching(const GpuVolumes &volumes,V3 origin,V3 dir
     if_(ray.heterogeneous_length>0.f,[&] {
         Float3 estimate=runes::float3{};
         Float offset=.5f;
-        if (jittered) offset=optical_depth_random(state);
+        if (jittered) offset=open_random(state);
         OpticalDepthCursor cursor;
         for_(steps,[&](UInt i) {
             const auto u=(cast<float>(i)+offset)/float(steps);
-            estimate+=cursor.sample(walker,limit,ray.heterogeneous_length,u,false,invalid);
+            estimate+=cursor.sample(walker,limit,ray.heterogeneous_length,u,OpticalDepthMeasure::Length,invalid);
         });
         result.optical_depth+=scale(estimate,1.f/float(steps));
     });
