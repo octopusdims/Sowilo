@@ -163,6 +163,30 @@ void voxel_aligned_statistics() {
     catch (const std::invalid_argument &) { rejected=true; }
     check(rejected,"voxel8 silently accepted a conflicting cell resolution");
 }
+void sparse_voxel_statistics() {
+    using namespace sowilo;
+    nanovdb::tools::build::FloatGrid source(0.f);
+    auto writer=source.getAccessor();
+    writer.setValue({0,0,0},1.f); writer.setValue({4096,0,0},2.f);
+    const auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    for (auto kind:{VolumeControlKind::Constant,VolumeControlKind::TrilinearContinuous,
+                   VolumeControlKind::TrilinearDiscontinuous}) {
+        const auto tree=build_density_hierarchy(handle,{.kind=kind,.grid=VolumeControlGrid::Voxel8});
+        check(tree.majorants.size()<1024,"sparse voxel control tree expanded empty space");
+        const auto &root=tree.majorants.front();
+        const double extent=tree.bounds.max.x-tree.bounds.min.x;
+        check(std::abs(double(root.average)*extent*extent*extent-3.)<1e-6,
+            "sparse voxel mean lost owned density");
+        check(root.minimum==0.f && root.maximum>=2.f,"sparse voxel bounds lost empty space or density");
+    }
+    nanovdb::tools::build::FloatGrid tiled(0.f);
+    tiled.tree().root().addTile<2>({0,0,0},2.f,false);
+    const auto tile=nanovdb::tools::createNanoGrid(tiled,nanovdb::tools::StatsMode::Disable);
+    const auto tree=build_density_hierarchy(tile,{.grid=VolumeControlGrid::Voxel8});
+    const double extent=tree.bounds.max.x-tree.bounds.min.x;
+    check(std::abs(double(tree.majorants.front().average)*extent*extent*extent-2.*128*128*128)<1e-6,
+        "sparse voxel tree lost an inactive constant tile");
+}
 void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGrid &b) {
     check(a.index_to_object.values == b.index_to_object.values &&
           a.object_to_index.values == b.object_to_index.values, "density affine maps differ");
@@ -452,6 +476,7 @@ int main(int argc, char **argv) {
         density_contract();
         density_statistics();
         voxel_aligned_statistics();
+        sparse_voxel_statistics();
         trilinear_control_bounds();
         nano_file_roundtrip(device);
 #if SOWILO_HAS_OPENVDB

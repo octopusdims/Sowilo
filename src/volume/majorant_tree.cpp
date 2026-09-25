@@ -39,36 +39,101 @@ void visit_values(const Node &node, const Visit &visit, const nanovdb::Coord &or
     }
 }
 
-void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float> &source, VolumeControlSettings settings={}) {
-    nanovdb::CoordBBox support;
-    visit_values(source.tree().root(), [&](const nanovdb::Coord &p, int dim, float v) {
-        if (!std::isfinite(v) || v < 0.f) bad("densities must be finite and nonnegative");
-        if (v == 0.f) return;
-        for (unsigned a = 0; a < 3; ++a)
-            if (p[a] <= -8388608 || p[a] >= 8388608 - dim)
-                bad("index coordinates exceed FP32 interpolation capacity");
-        support.expand(p - nanovdb::Coord(1));
-        support.expand(p + nanovdb::Coord(dim));
+MajorantNode bounded_node(float low,float high,double average) {
+    const float bound=high==0.f?0.f:std::nextafter(high*(1.f+16.f*std::numeric_limits<float>::epsilon()),INFINITY);
+    if (!std::isfinite(bound)) bad("density leaves no finite majorant headroom");
+    const float minimum=low==0.f?0.f:std::max(0.f,std::nextafter(low*(1.f-16.f*std::numeric_limits<float>::epsilon()),0.f));
+    return {bound,0,minimum,float(average)};
+}
+
+// Stream source tiles into the octree. Empty space and tile interiors never
+// expand into an array of 8^3 cells; only intersecting boundaries are refined.
+void build_voxel_majorants(DensityHierarchy &hierarchy,const nanovdb::NanoGrid<float> &source,
+    const nanovdb::Coord &origin,unsigned cells,VolumeControlKind kind,std::vector<bool> &constant) {
+    struct Node {
+        float minimum=INFINITY,maximum{};
+        double mean{};
+        unsigned positive_count{},children{};
+    };
+    std::vector<Node> nodes(1);
+    visit_values(source.tree().root(),[&](const nanovdb::Coord &p,int dim,float value) {
+        if (value==0.f) return;
+        auto add=[&](auto &self,unsigned index,nanovdb::Coord low,unsigned size)->void {
+            unsigned stencil=1,owned=1;
+            bool covered=true;
+            for (unsigned a=0;a<3;++a) {
+                const int high=low[a]+int(size);
+                const int begin=std::max(low[a]-1,p[a]),end=std::min(high+1,p[a]+dim-1);
+                if (end<begin) return;
+                covered &= p[a]<=low[a]-1 && p[a]+dim-1>=high+1;
+                if (size==8) {
+                    stencil*=unsigned(end-begin+1);
+                    owned*=unsigned(std::max(0,std::min(high-1,p[a]+dim-1)-std::max(low[a],p[a])+1));
+                }
+            }
+            if (size==8) {
+                auto &node=nodes[index];
+                node.minimum=std::min(node.minimum,value); node.maximum=std::max(node.maximum,value);
+                node.positive_count+=stencil; node.mean+=double(value)*owned;
+                return;
+            }
+            if (covered) {
+                nodes[index].minimum=nodes[index].maximum=value;
+                nodes[index].mean=value;
+                return;
+            }
+            if (!nodes[index].children) {
+                const auto first=unsigned(nodes.size());
+                nodes[index].children=first; nodes.resize(first+8);
+            }
+            const auto first=nodes[index].children;
+            for (unsigned c=0;c<8;++c) {
+                auto child=low;
+                for (unsigned a=0;a<3;++a) child[a]+=int(((c>>(2-a))&1)*size/2);
+                self(self,first+c,child,size/2);
+            }
+        };
+        add(add,0,origin,8*cells);
     });
-    if (support.empty()) { hierarchy.majorants.push_back({}); return; }
-    auto lo = support.min(), hi = support.max();
-    unsigned res = 1;
-    const int extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    // About eight source voxels per cell balances tracking and traversal cost.
-    while (res < 128 && res < std::max(4u, (unsigned(extent) + 7u) / 8u)) res *= 2;
-    if (settings.resolution) res=settings.resolution;
-    const bool voxel8=settings.grid==VolumeControlGrid::Voxel8;
-    if (voxel8) {
-        if (settings.resolution) throw std::invalid_argument("voxel8 fixes cell size; omit control resolution");
-        unsigned cells=1;
-        for (unsigned a=0;a<3;++a) {
-            lo[a]=int(std::floor(double(lo[a])/8.))*8;
-            cells=std::max(cells,unsigned(hi[a]-lo[a]+7)/8);
+    auto summarize=[&](auto &self,unsigned index,unsigned size)->void {
+        auto &node=nodes[index];
+        if (!node.children) {
+            if (size==8) {
+                if (node.positive_count<11*11*11) node.minimum=0.f;
+                node.mean/=512.;
+            } else if (node.maximum==0.f) node.minimum=0.f;
+            return;
         }
-        res=std::bit_ceil(cells);
-        for (unsigned a=0;a<3;++a) hi[a]=lo[a]+int(8*res);
-    }
-    hierarchy.bounds = {{float(lo[0]), float(lo[1]), float(lo[2])}, {float(hi[0]), float(hi[1]), float(hi[2])}};
+        bool uniform=true;
+        const auto first=node.children;
+        for (unsigned c=0;c<8;++c) {
+            self(self,first+c,size/2);
+            const auto &child=nodes[first+c],&reference=nodes[first];
+            node.minimum=std::min(node.minimum,child.minimum);
+            node.maximum=std::max(node.maximum,child.maximum); node.mean+=child.mean/8.;
+            uniform &= !child.children && child.minimum==reference.minimum &&
+                child.maximum==reference.maximum && child.mean==reference.mean;
+        }
+        if (uniform && (kind==VolumeControlKind::Constant || node.minimum==node.maximum)) node.children=0;
+    };
+    summarize(summarize,0,8*cells);
+    hierarchy.majorants.emplace_back(); constant.resize(1);
+    auto emit=[&](auto &self,unsigned source_index,unsigned index)->void {
+        const auto &node=nodes[source_index];
+        hierarchy.majorants[index]=bounded_node(node.minimum,node.maximum,node.mean);
+        constant[index]=node.minimum==node.maximum;
+        if (!node.children) return;
+        const auto first=unsigned(hierarchy.majorants.size());
+        hierarchy.majorants[index].children=first;
+        hierarchy.majorants.resize(first+8); constant.resize(first+8);
+        for (unsigned c=0;c<8;++c) self(self,node.children+c,first+c);
+    };
+    emit(emit,0,0);
+}
+
+void build_bounds_majorants(DensityHierarchy &hierarchy,const nanovdb::NanoGrid<float> &source,
+    const nanovdb::Coord &lo,const nanovdb::Coord &hi,unsigned res,VolumeControlKind kind,
+    std::vector<bool> &constant) {
     struct Statistics {
         float minimum = std::numeric_limits<float>::infinity(), maximum{};
         double sum{};
@@ -112,14 +177,7 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
                     const auto n = count(0,x) * count(1,y) * count(2,z);
                     v.minimum = std::min(v.minimum, value); v.maximum = std::max(v.maximum, value);
                     v.positive_count += n;
-                    // VDB-aligned 8^3 means use the owned integer voxels. The
-                    // wider interpolation stencil is only for conservative bounds.
-                    auto owned = [&](unsigned a,unsigned cell) {
-                        const int first=lo[a]+int(8*cell);
-                        return std::uint64_t(std::max(0,std::min(first+7,p[a]+dim-1)-std::max(first,p[a])+1));
-                    };
-                    const auto mean_count=voxel8?owned(0,x)*owned(1,y)*owned(2,z):n;
-                    v.sum += double(value) * double(mean_count);
+                    v.sum += double(value) * double(n);
                 }
     });
     for (unsigned x = 0; x < res; ++x) for (unsigned y = 0; y < res; ++y) for (unsigned z = 0; z < res; ++z) {
@@ -129,10 +187,10 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
         // Unstored background and inactive zero values also belong to the
         // stencil. Counting only positive coverage avoids expanding sparse tiles.
         if (v.positive_count < count) v.minimum = 0.f;
-        v.sum /= voxel8?512.:double(count);
+        v.sum /= double(count);
     }
     hierarchy.majorants.push_back({});
-    std::vector<bool> constant(1);
+    constant.resize(1);
     auto build = [&](auto &self, unsigned index, unsigned x, unsigned y, unsigned z, unsigned size) -> void {
         float low = std::numeric_limits<float>::infinity(), high = 0.f;
         double average = 0.;
@@ -144,17 +202,11 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
                 low = std::min(low, v.minimum); high = std::max(high, v.maximum); average += v.sum;
                 uniform &= v.minimum == first_cell.minimum && v.maximum == first_cell.maximum && v.sum == first_cell.sum;
             }
-        const float bound = high == 0.f ? 0.f : std::nextafter(high * (1.f + 16.f * std::numeric_limits<float>::epsilon()),
-                                                            std::numeric_limits<float>::infinity());
-        if (!std::isfinite(bound)) bad("density leaves no finite majorant headroom");
-        hierarchy.majorants[index].maximum = bound;
-        hierarchy.majorants[index].minimum = low == 0.f ? 0.f : std::max(0.f, std::nextafter(
-            low * (1.f - 16.f * std::numeric_limits<float>::epsilon()), 0.f));
-        hierarchy.majorants[index].average = float(average / (double(size) * size * size));
+        hierarchy.majorants[index]=bounded_node(low,high,average/(double(size)*size*size));
         constant[index]=low==high;
         // Shared corner samples remain continuous across a collapsed constant
         // cell and its finer neighbours. Equal statistics alone do not ensure it.
-        if (size == 1 || (uniform && (settings.kind==VolumeControlKind::Constant || low==high))) return;
+        if (size == 1 || (uniform && (kind==VolumeControlKind::Constant || low==high))) return;
         const auto first = static_cast<unsigned>(hierarchy.majorants.size());
         hierarchy.majorants[index].children = first; hierarchy.majorants.resize(first + 8); constant.resize(first+8);
         for (unsigned c = 0; c < 8; ++c)
@@ -162,6 +214,41 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
                  y + ((c >> 1) & 1) * size / 2, z + (c & 1) * size / 2, size / 2);
     };
     build(build, 0, 0, 0, 0, res);
+}
+
+void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float> &source, VolumeControlSettings settings={}) {
+    nanovdb::CoordBBox support;
+    visit_values(source.tree().root(), [&](const nanovdb::Coord &p, int dim, float v) {
+        if (!std::isfinite(v) || v < 0.f) bad("densities must be finite and nonnegative");
+        if (v == 0.f) return;
+        for (unsigned a = 0; a < 3; ++a)
+            if (p[a] <= -8388608 || p[a] >= 8388608 - dim)
+                bad("index coordinates exceed FP32 interpolation capacity");
+        support.expand(p - nanovdb::Coord(1));
+        support.expand(p + nanovdb::Coord(dim));
+    });
+    if (support.empty()) { hierarchy.majorants.push_back({}); return; }
+    auto lo = support.min(), hi = support.max();
+    unsigned res = 1;
+    const int extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    // About eight source voxels per cell balances tracking and traversal cost.
+    while (res < 128 && res < std::max(4u, (unsigned(extent) + 7u) / 8u)) res *= 2;
+    if (settings.resolution) res=settings.resolution;
+    const bool voxel8=settings.grid==VolumeControlGrid::Voxel8;
+    if (voxel8) {
+        if (settings.resolution) throw std::invalid_argument("voxel8 fixes cell size; omit control resolution");
+        unsigned cells=1;
+        for (unsigned a=0;a<3;++a) {
+            lo[a]=int(std::floor(double(lo[a])/8.))*8;
+            cells=std::max(cells,unsigned(hi[a]-lo[a]+7)/8);
+        }
+        res=std::bit_ceil(cells);
+        for (unsigned a=0;a<3;++a) hi[a]=lo[a]+int(8*res);
+    }
+    hierarchy.bounds = {{float(lo[0]), float(lo[1]), float(lo[2])}, {float(hi[0]), float(hi[1]), float(hi[2])}};
+    std::vector<bool> constant;
+    if (voxel8) build_voxel_majorants(hierarchy,source,lo,res,settings.kind,constant);
+    else build_bounds_majorants(hierarchy,source,lo,hi,res,settings.kind,constant);
     if (settings.kind==VolumeControlKind::Constant) return;
     hierarchy.controls.resize(hierarchy.majorants.size());
     auto accessor=source.getAccessor();
