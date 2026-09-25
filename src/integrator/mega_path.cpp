@@ -69,7 +69,7 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
 } // namespace
 
 struct MegaPathIntegrator::Impl {
-    using Pipeline = runes::ComputePipeline<2, std::tuple<runes::BufferReadWrite<runes::float3>,
+    using Pipeline = runes::ComputePipeline<2, std::tuple<runes::BufferRead<runes::float3>,runes::BufferWrite<runes::float3>,
         runes::Uniform<runes::uint3>,runes::BufferReadWrite<runes::float3>,
         runes::BufferReadWrite<runes::float3>,runes::BufferReadWrite<std::uint32_t>>>;
     runes::Device device;
@@ -92,32 +92,27 @@ struct MegaPathIntegrator::Impl {
     double compile_ms{};
     struct Pending {
         runes::Submission submission;
+        runes::Readback<std::uint32_t> required;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
         runes::ThreadgroupSize group;
         std::optional<double> gpu_ms{0.};
         double elapsed_ms{};
+        bool committing{};
     };
     std::optional<Pending> pending;
     ~Impl() { if (pending) (void)pending->submission.wait(); }
 
-    runes::Submission submit_attempt(std::uint32_t first,std::uint32_t count,runes::ThreadgroupSize group) {
-        const std::size_t pixels=std::size_t(width)*height;
+    void submit_attempt(Pending &pending) {
         runes::CommandEncoder commands;
-        if (urm) {
-            check_gpu(commands.copy(sums,candidate_sums,pixels));
-            check_gpu(commands.copy(invalid,candidate_invalid,pixels));
-            if (!volume_counts.empty()) check_gpu(commands.copy(volume_counts,candidate_counts,pixels));
-            for (unsigned i=0;i<4;++i) if (aov_mask & (1u<<i))
-                check_gpu(commands.copy(aovs[i],candidate_aovs[i],pixels));
-        }
-        check_gpu(commands.update(batch,runes::uint3{first,count,urm_capacity}));
-        check_gpu(commands.dispatch(pipeline(urm?candidate_sums:sums,batch,urm_samples,urm_means,urm_required),
-            runes::DispatchSize::two(width,height),group));
-        return check_gpu(device.submit(std::move(commands)));
+        check_gpu(commands.update(batch,runes::uint3{pending.first,pending.count,urm_capacity}));
+        check_gpu(commands.dispatch(pipeline(sums,urm?candidate_sums:sums,batch,urm_samples,urm_means,urm_required),
+            runes::DispatchSize::two(width,height),pending.group));
+        if (urm) pending.required=check_gpu(commands.download(urm_required));
+        pending.submission=check_gpu(device.submit(std::move(commands)));
     }
 
-    std::pair<std::optional<double>,double> commit_candidate() {
+    runes::Submission submit_commit() {
         const std::size_t pixels=std::size_t(width)*height;
         runes::CommandEncoder commands;
         check_gpu(commands.copy(candidate_sums,sums,pixels));
@@ -125,10 +120,7 @@ struct MegaPathIntegrator::Impl {
         if (!volume_counts.empty()) check_gpu(commands.copy(candidate_counts,volume_counts,pixels));
         for (unsigned i=0;i<4;++i) if (aov_mask & (1u<<i))
             check_gpu(commands.copy(candidate_aovs[i],aovs[i],pixels));
-        auto submission=check_gpu(device.submit(std::move(commands)));
-        check_gpu(submission.wait());
-        const auto profile=check_gpu(submission.profile());
-        return {profile.gpu_ms,profile.elapsed_ms};
+        return check_gpu(device.submit(std::move(commands)));
     }
 
 };
@@ -184,11 +176,12 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
     Kernel2D kernel = [scene_template=scene, camera, camera_settings, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
-                       aovs = render_aovs, mask = settings.aovs, estimator = settings.transmittance,
+                       aovs = render_aovs, prior_aovs=impl_->aovs, mask = settings.aovs, estimator = settings.transmittance,
                        volume_sampling=settings.volume_sampling, fluence=resources.volume_fluence, functional=settings.functional,
                        ray_steps=settings.ray_marching_steps,series_order=settings.series_order,
-                       counts=render_counts,
-                       invalid_pixels = render_invalid, boundaries](BufferReadWrite<runes::float3> sums,
+                       counts=render_counts, prior_counts=impl_->volume_counts,
+                       invalid_pixels = render_invalid, prior_invalid=impl_->invalid, boundaries](BufferRead<runes::float3> prior_sums,
+                       BufferWrite<runes::float3> sums,
                        Uniform<runes::uint3> batch,BufferReadWrite<runes::float3> samples_scratch,
                        BufferReadWrite<runes::float3> means_scratch,BufferReadWrite<std::uint32_t> required) {
         const auto x = dispatch_id().x, y = dispatch_id().y;
@@ -198,19 +191,19 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             capacity=extract<2>(bounds);
         if (estimator==TransmittanceKind::UnbiasedRayMarching) required.write(pixel,0u);
         volume::UrmWorkspace workspace{samples_scratch,means_scratch,required,pixel,capacity};
-        Float3 sum = sums.read(pixel);
-        UInt numerical_status = invalid_pixels->read(pixel);
+        Float3 sum = prior_sums.read(pixel);
+        UInt numerical_status = prior_invalid->read(pixel);
         volume::TrackingStatistics statistics;
         auto *stats=counts.empty()?nullptr:&statistics;
         const auto method=estimator==TransmittanceKind::UnbiasedRayMarching?
             volume::TransmittanceMethod{workspace}:volume::TransmittanceMethod{estimator};
         const volume::TransmittanceOptions options{.statistics=stats,.ray_marching_steps=ray_steps,.series_order=series_order};
         if (stats) {
-            const auto prior=counts->read(pixel);
+            const auto prior=prior_counts->read(pixel);
             stats->extinction_queries=extract<0>(prior); stats->emission_queries=extract<1>(prior); stats->intervals=extract<2>(prior);
         }
         std::array<Float3,4> diagnostic_sums{Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}},Float3{runes::float3{}}};
-        for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) diagnostic_sums[i] = aovs[i]->read(pixel);
+        for (unsigned i = 0; i < 4; ++i) if (mask & (1u << i)) diagnostic_sums[i] = prior_aovs[i]->read(pixel);
         for_(0u, sample_count, 1u, [&](UInt offset) {
             UInt invalid = 0u;
             auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
@@ -526,9 +519,10 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
     if (impl_->film_validity) impl_->film_validity->valid = false;
     impl_->film_validity.reset();
     try {
-        auto submission=impl_->submit_attempt(impl_->completed,count,group);
-        impl_->pending.emplace(std::move(submission),start,impl_->completed,count,group);
-    } catch (...) { impl_->failed = true; throw; }
+        auto &pending=impl_->pending.emplace();
+        pending.start=start; pending.first=impl_->completed; pending.count=count; pending.group=group;
+        impl_->submit_attempt(pending);
+    } catch (...) { impl_->pending.reset(); impl_->failed = true; throw; }
 }
 
 std::optional<BatchStatistics> MegaPathIntegrator::poll_batch() {
@@ -546,21 +540,20 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
         if (pending.gpu_ms && profile.gpu_ms) *pending.gpu_ms+=*profile.gpu_ms;
         else pending.gpu_ms.reset();
         pending.elapsed_ms+=profile.elapsed_ms;
-        if (impl_->urm) {
+        if (impl_->urm && !pending.committing) {
             std::uint32_t needed=0;
-            for (const auto count:check_gpu(impl_->urm_required.download())) needed=std::max(needed,count);
+            for (const auto count:check_gpu(pending.required.wait())) needed=std::max(needed,count);
             if (needed>impl_->urm_capacity) {
                 impl_->urm_capacity=needed;
                 const std::size_t entries=std::size_t(impl_->width)*impl_->height*needed;
                 impl_->urm_samples=impl_->device.create_buffer<runes::float3>(entries);
                 impl_->urm_means=impl_->device.create_buffer<runes::float3>(entries);
-                pending.submission=impl_->submit_attempt(pending.first,pending.count,pending.group);
+                impl_->submit_attempt(pending);
                 return {};
             }
-            const auto [copy_gpu_ms,copy_elapsed_ms]=impl_->commit_candidate();
-            if (pending.gpu_ms && copy_gpu_ms) *pending.gpu_ms+=*copy_gpu_ms;
-            else pending.gpu_ms.reset();
-            pending.elapsed_ms+=copy_elapsed_ms;
+            pending.submission=impl_->submit_commit();
+            pending.committing=true;
+            return {};
         }
         auto validity = std::make_shared<GpuFilmView::Validity>();
         impl_->completed += pending.count;
@@ -580,7 +573,7 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
 BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     submit_batch(count, group);
     for (;;) {
-        // A scratch overflow resubmits exactly the same sample range and seed.
+        // Advance scratch retries and result publication to completion.
         (void)impl_->pending->submission.wait();
         if (auto result=poll_batch()) return *result;
     }

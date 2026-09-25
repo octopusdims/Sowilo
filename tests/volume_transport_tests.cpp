@@ -761,6 +761,63 @@ void renders(Device &device,bool native) {
         near(actual.z/reference.z,std::exp(-1.6f),.004f,"area shadow metric distance/blue");
     }
 }
+void urm_batch_publication(Device &device,bool native) {
+    auto host=slab();
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    host.media[0].sigma_s={};
+    host.camera={{2,2,2},{2,2,5},{0,1,0},.01f};
+    Environment environment; environment.image={1,1,{{1,2,.5f}}}; host.environment=environment;
+    if (native) {
+        host.meshes.push_back(make_quad_mesh({0,0,5},{7,0,5},{7,7,5},{0,7,5}));
+        host.materials.push_back({.name="matte",.kind=MaterialKind::Matte});
+        host.emitters.push_back({"light",{1,2,.5f},true});
+        host.instances.push_back({.name="surface",.mesh_index=0,.material_index=0,.emitter_index=0u});
+    }
+    RenderSettings settings{.seed=7541,.depth=0,.aovs=15u,.validate_numerics=true,
+        .transmittance=TransmittanceKind::UnbiasedRayMarching,
+        .volume_sampling=VolumeSamplingKind::Functional,.volume_statistics=true};
+    const auto geometry=upload_scene(device,host);
+    const auto resources=prepare_render_resources(device,host,settings);
+    MegaPathIntegrator whole(device,geometry,resources,4,4,settings);
+    auto stream=require(device.default_stream());
+    auto complete=[&](MegaPathIntegrator &integrator,unsigned count) {
+        const auto first=integrator.completed_spp();
+        integrator.submit_batch(count);
+        for (unsigned stages=1;stages<=8;++stages) {
+            // Finish queued GPU work before polling so the assertion observes
+            // submission boundaries without relying on wall-clock latency.
+            require(stream.synchronize());
+            if (const auto result=integrator.poll_batch()) {
+                check(stages>=2,"URM polling waited internally for result publication");
+                check(result->first_sample==first && result->sample_count==count &&
+                    result->completed_spp==first+count,"URM replay changed the sample range");
+                return stages;
+            }
+            check(integrator.completed_spp()==first,"URM published an unfinished attempt");
+        }
+        throw std::runtime_error("URM batch did not finish after scratch replay and publication");
+    };
+    check(complete(whole,16)>=3,"URM publication fixture did not exercise scratch growth");
+    MegaPathIntegrator split(device,geometry,resources,4,4,settings);
+    (void)complete(split,5);
+    (void)split.render_batch(11);
+    auto same=[&](const Film &a,const Film &b) {
+        check(a.samples_per_pixel()==16 && b.samples_per_pixel()==16,"URM film sample count");
+        for (std::size_t i=0;i<a.sums().size();++i) {
+            const auto x=a.sums()[i],y=b.sums()[i];
+            check(x.x==y.x && x.y==y.y && x.z==y.z,"URM replay accumulated an incomplete attempt");
+        }
+    };
+    same(whole.film(),split.gpu_film().download());
+    check(mean(whole.film()).x>0.f,"URM publication produced a black film");
+    for (auto aov:{Aov::Shadow,Aov::Ng,Aov::Ns,Aov::NsRaw}) same(whole.aov(aov),split.aov(aov));
+    if (native) check(mean(whole.aov(Aov::Ng)).x>0.f,"URM publication lost surface AOVs");
+    const auto a=whole.volume_statistics(),b=split.volume_statistics();
+    check(a.coefficient_queries>0 && a.coefficient_queries==b.coefficient_queries &&
+        a.emission_queries==b.emission_queries && a.intervals==b.intervals,
+        "URM statistics included discarded attempts");
+    check(whole.numerical_failure_pixels()==0 && split.numerical_failure_pixels()==0,"URM batch numerical status");
+}
 void absorption_primary(Device &device) {
     auto host=slab(); host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
     host.media[0].sigma_a={.2f,.3f,.4f}; host.media[0].sigma_s={};
@@ -1708,6 +1765,7 @@ int main(int argc,char **argv) {
         run("physical_optical_depth_range",[&] { physical_optical_depth_range(device); });
         run("urm_tail_and_polynomial",[&] { urm_tail_and_polynomial(device); });
         run("urm_scratch_replay",[&] { urm_scratch_replay(device,native?4096:256); });
+        run("urm_batch_publication",[&] { urm_batch_publication(device,native); });
         run("signed_collision_and_emission",[&] { signed_collision_and_emission(device); });
         run("shadow_roulette",[&] { shadow_roulette(device,native?32768:4096); });
         run("paper_control",[&] { paper_control(device,native?32768:4096); });
