@@ -1,8 +1,9 @@
 # HDR environment sampling
 
 The latitude/longitude image uses +Y at the north pole and atan2(z,x) for
-azimuth. Radiance is nearest-texel RGB, with the inherited orthonormal transform
-(either handedness) applied between local and world directions. Evaluation,
+azimuth. Radiance is bilinear RGB, with wrapping across the azimuth seam and
+clamping at the polar rows. The inherited orthonormal transform
+(either handedness) is applied between local and world directions. Evaluation,
 sampling and the solid-angle PDF use the same mapping.
 
 `projection: "equal_area"` reads the PBRT/Clarberg square map directly from
@@ -15,7 +16,11 @@ separable `[1/8, 3/4, 1/8]` tent kernel, so light samples also cover radiance
 spilling into otherwise black cells. The proposal PDF remains constant inside
 each cell. The same orthonormal transform applies to both projections.
 
-An alias table samples luminance times each cell's exact spherical area.
+An alias table samples the integral of reconstructed luminance over each cell.
+Latitude/longitude weights integrate the bilinear tent against `sin(theta)`;
+horizontal tent weights are `[1/8, 3/4, 1/8]`. This includes support in dark
+neighbor cells and gives the light's power the same spherical integral as its
+reconstructed radiance. The proposal PDF stays constant inside each cell.
 Within a latitude/longitude cell, azimuth and cosine of elevation are uniform. A black
 map falls back to a uniform sphere PDF with zero radiance. PDF values are
 reconstructed from the stored FP32 table to account for threshold rounding.
@@ -23,7 +28,7 @@ reconstructed from the stored FP32 table to account for threshold rounding.
 Three independent 24-bit uniforms choose the alias bucket, alias branch and
 azimuth residual, and row cosine. Splitting the bucket draw's fractional part
 loses too much precision for large maps: the 2048×1024 regression would change
-an expected 0.3 column probability to about 0.333.
+an expected 0.4 column probability to about 0.413.
 
 The alias table is padded to a power of two, with zero-weight padding that
 aliases actual pixels. Every bucket therefore has the same number of possible
@@ -33,6 +38,8 @@ Maps are limited to 2^24 actual pixels; extra table storage is less than 2×.
 
 The shared environment suite checks normalization, rotations, black and disabled
 maps, boundary draws, radiance/PDF agreement, and both large-map precision cases.
+Latitude/longitude tests cover interpolated texels, wrapped seams, polar clamps,
+sparse-map support, and independent spherical quadrature of the filtered energy.
 Equal-area tests also check axes, inverse mapping, the spherical Jacobian, seam
 filtering, importance-sampled energy recovery and an analytic Lambert path
 integral with both MIS strategies.

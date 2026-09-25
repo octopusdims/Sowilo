@@ -34,7 +34,19 @@ inline Float4 lookup(const GpuEnvironment &env, V3 world) {
     if_(phi < 0.f, [&] { phi = phi + 2.f * pi; });
     const auto column = cast<std::uint32_t>(minimum(phi * (static_cast<float>(env.width) / (2.f * pi)), static_cast<float>(env.width - 1)));
     const auto row = cast<std::uint32_t>(minimum(acos(clamp(extract<1>(local), -1.f, 1.f)) * (static_cast<float>(env.height) / pi), static_cast<float>(env.height - 1)));
-    return env.radiance_pdf->read(row * env.width + column);
+    const auto density = extract<3>(env.radiance_pdf->read(row * env.width + column));
+    const auto x = phi * (float(env.width) / (2.f*pi)) - .5f;
+    const auto y = acos(clamp(extract<1>(local), -1.f, 1.f)) * (float(env.height) / pi) - .5f;
+    const auto ix = cast<int>(floor(x)), iy = cast<int>(floor(y));
+    const auto fx = x-floor(x), fy = y-floor(y);
+    auto pixel = [&](Int px, Int py) {
+        const auto u = cast<std::uint32_t>((px + int(env.width)) % int(env.width));
+        const auto v = cast<std::uint32_t>(clamp(cast<float>(py), 0.f, float(env.height)-1.f));
+        return xyz(env.radiance_pdf->read(v*env.width+u));
+    };
+    const auto top = scale(pixel(ix,iy),1.f-fx)+scale(pixel(ix+1,iy),fx);
+    const auto bottom = scale(pixel(ix,iy+1),1.f-fx)+scale(pixel(ix+1,iy+1),fx);
+    return pack(scale(top,1.f-fy)+scale(bottom,fy),density);
 }
 } // namespace environment_detail
 

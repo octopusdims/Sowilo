@@ -362,9 +362,12 @@ use `atan2(z,x)` for azimuth and `acos(y)` for polar angle. Orthonormal bases wi
 negative determinant are valid: the inherited Shaderball basis has determinant
 `-1` and must not be silently replaced with a right-handed rotation. Apply the
 same basis to sampling, radiance lookup and PDF evaluation. The default
-`projection: "latlong"` retains nearest-texel lookup. `projection: "equal_area"`
-uses the PBRT square map (+Z center, -Z corners), seamless bilinear radiance,
-and uniform UV samples per cell with a piecewise constant solid-angle PDF.
+`projection: "latlong"` uses bilinear radiance with azimuth wrapping and
+clamped polar rows. Its cell probabilities integrate the reconstruction against
+solid angle, including radiance filtered into neighboring cells.
+`projection: "equal_area"` uses the PBRT square map (+Z center, -Z corners),
+seamless bilinear radiance, and uniform UV samples per cell. Both projections
+use a piecewise constant solid-angle PDF matching their alias distributions.
 See [environment sampling](environment-sampling.md) for the sampling contract.
 
 The fixture's separate geometry and environment licenses are retained in

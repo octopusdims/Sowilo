@@ -43,6 +43,39 @@ double area(unsigned y, unsigned width, unsigned height, EnvironmentProjection p
     if (projection == EnvironmentProjection::EqualArea) return 4.*pi/(double(width)*height);
     return (2. * pi / width) * (std::cos(pi * y / height) - std::cos(pi * (y + 1.) / height));
 }
+Vec3 latitude_direction(double u, double v) {
+    return {float(std::sin(pi*v)*std::cos(2*pi*u)), float(std::cos(pi*v)),
+            float(std::sin(pi*v)*std::sin(2*pi*u))};
+}
+std::array<double,3> latitude_reference(const sowilo::Environment &source, double u, double v) {
+    const auto w = int(source.image.width), h = int(source.image.height);
+    const double x = u*w-.5, y = v*h-.5;
+    const int ix = int(std::floor(x)), iy = int(std::floor(y));
+    const double fx = x-ix, fy = y-iy;
+    std::array<double,3> result{};
+    for (int dy=0;dy<2;++dy) for (int dx=0;dx<2;++dx) {
+        const auto p = source.image.pixels[std::clamp(iy+dy,0,h-1)*w+(ix+dx+w)%w] * source.scale;
+        const double weight = (dx?fx:1-fx)*(dy?fy:1-fy);
+        result[0]+=weight*p.x; result[1]+=weight*p.y; result[2]+=weight*p.z;
+    }
+    return result;
+}
+std::array<double,3> latitude_cell_integral(const sowilo::Environment &source, unsigned x, unsigned y) {
+    // Independent quadrature of reconstructed radiance against spherical area.
+    constexpr std::array nodes{-.9602898564975363,-.7966664774136267,-.5255324099163290,-.1834346424956498,
+                               .1834346424956498, .5255324099163290, .7966664774136267, .9602898564975363};
+    constexpr std::array weights{.1012285362903763,.2223810344533745,.3137066458778873,.3626837833783620,
+                                .3626837833783620,.3137066458778873,.2223810344533745,.1012285362903763};
+    std::array<double,3> result{};
+    for (double dx : {.25,.75}) for (int half=0;half<2;++half) for (unsigned i=0;i<nodes.size();++i) {
+        const double u=(x+dx)/source.image.width, v=(y+half*.5+(nodes[i]+1)*.25)/source.image.height;
+        const auto value=latitude_reference(source,u,v);
+        const double weight=weights[i]*pi*pi*std::sin(pi*v)/(4.*source.image.width*source.image.height);
+        for (unsigned c=0;c<3;++c) result[c]+=value[c]*weight;
+    }
+    return result;
+}
+double luminance(const std::array<double,3> &v) { return .2126*v[0]+.7152*v[1]+.0722*v[2]; }
 sowilo::Environment fixture() {
     sowilo::Environment source;
     source.image.width = 8; source.image.height = 6; source.scale = {2, .5f, 1};
@@ -61,24 +94,26 @@ void host_contracts(EnvironmentProjection projection) {
     double expected_integral = 0., normalization = 0.;
     for (unsigned y = 0; y != env.height; ++y) for (unsigned x = 0; x != env.width; ++x) {
         const auto value = source.image.pixels[y * env.width + x] * source.scale;
-        expected_integral += (.2126 * value.x + .7152 * value.y + .0722 * value.z) * area(y, env.width, env.height,projection);
+        expected_integral += projection == EnvironmentProjection::LatLong ? luminance(latitude_cell_integral(source,x,y)) :
+            (.2126 * value.x + .7152 * value.y + .0722 * value.z) * area(y, env.width, env.height,projection);
         normalization += env.radiance_pdf[y * env.width + x][3] * area(y, env.width, env.height,projection);
     }
     near(env.integral, expected_integral, "exact spherical luminance integral", 1e-12);
     near(normalization, 1., "PDF integral", 1e-7);
     for (unsigned i = 0; i != env.radiance_pdf.size(); ++i) {
         const auto p = env.radiance_pdf[i];
-        double luminance = .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
+        double cell_luminance = luminance(latitude_cell_integral(source,i%env.width,i/env.width)) /
+                                area(i/env.width,env.width,env.height);
         if (projection == EnvironmentProjection::EqualArea) {
             // Midpoint quadrature is exact on each bilinear quarter-cell.
-            luminance = 0.;
+            cell_luminance = 0.;
             for (float dy : {.25f, .75f}) for (float dx : {.25f, .75f}) {
                 const auto value = sowilo::environment_eval(env, sowilo::equal_area_direction(
                     {(i % env.width + dx) / env.width, (i / env.width + dy) / env.height}));
-                luminance += (.2126 * value.x + .7152 * value.y + .0722 * value.z) / 4.;
+                cell_luminance += (.2126 * value.x + .7152 * value.y + .0722 * value.z) / 4.;
             }
         }
-        near(p[3], luminance / expected_integral, "conditional PDF follows cell-average luminance", 2e-7);
+        near(p[3], cell_luminance / expected_integral, "conditional PDF follows cell-average luminance", 2e-7);
     }
 
     const std::array<std::array<float, 9>, 3> rotations{{
@@ -100,6 +135,10 @@ void host_contracts(EnvironmentProjection projection) {
     const auto spot = sowilo::make_environment_distribution(bright);
     sowilo::sampling::Pcg32 rng{7, 3, 1};
     double phi_mean = 0., cosine_mean = 0., energy = 0.;
+    double expected_cosine = 0.;
+    for (unsigned y=0;y<6;++y) for (unsigned x=0;x<8;++x)
+        expected_cosine += spot.radiance_pdf[y*8+x][3]*area(y,8,6)*
+                           .5*(std::cos(pi*y/6)+std::cos(pi*(y+1)/6));
     for (unsigned i = 0; i != 20000; ++i) {
         const auto sample = sowilo::environment_sample(spot, rng.next(), rng.next(), rng.next());
         if (projection == EnvironmentProjection::EqualArea) {
@@ -113,9 +152,11 @@ void host_contracts(EnvironmentProjection projection) {
             near(sample.radiance,{value,value,value},"bilinear radiance inside the sampled cell");
             phi_mean += uv.x; cosine_mean += uv.y;
         } else {
-            near(sample.pdf, 1. / area(4, 8, 6, projection), "sample uses exact conditional solid-angle PDF");
-            near(sample.radiance, {7, 7, 7}, "alias selects the only emitting cell");
-            phi_mean += std::atan2(sample.wi.z, sample.wi.x); cosine_mean += sample.wi.y;
+            double phi = std::atan2(sample.wi.z, sample.wi.x); if (phi<0) phi+=2*pi;
+            const auto value=latitude_reference(bright,phi/(2*pi),std::acos(std::clamp(double(sample.wi.y),-1.,1.))/pi);
+            near(sample.radiance,{float(value[0]),float(value[1]),float(value[2])},"latitude sample reconstructs the bright texel tent");
+            check(sample.pdf>0.,"filtered latitude samples have positive PDF");
+            phi_mean += phi; cosine_mean += sample.wi.y;
         }
         energy += sample.radiance.x / sample.pdf;
     }
@@ -123,7 +164,7 @@ void host_contracts(EnvironmentProjection projection) {
     near(phi_mean / 20000, projection == EnvironmentProjection::EqualArea ? 3.5/8 : 2.*pi*3.5/8,
          "alias residual uniform horizontal coordinate", .004);
     near(cosine_mean / 20000, projection == EnvironmentProjection::EqualArea ? 4.5/6 :
-         .5*(std::cos(pi*4/6)+std::cos(pi*5/6)), "uniform vertical sampling coordinate", .004);
+         expected_cosine, "solid-angle vertical sampling coordinate", .004);
 
     for (const bool black : {false, true}) {
         auto uniform = fixture(); uniform.scale = {1, 1, 1};
@@ -153,9 +194,10 @@ void host_contracts(EnvironmentProjection projection) {
 }
 
 void filtered_sampling_support() {
+    for (auto projection : {EnvironmentProjection::LatLong,EnvironmentProjection::EqualArea})
     for (const auto [width, height] : {std::pair{8u, 6u}, {1u, 4u}, {4u, 1u}, {1u, 1u}}) {
         sowilo::Environment source;
-        source.projection = EnvironmentProjection::EqualArea;
+        source.projection = projection;
         source.image = {width, height, std::vector<Vec3>(width * height)};
         // Sparse maps exercise reflected seams and filtering into dark neighbors.
         for (const auto bright : {0u, width - 1, width * (height - 1), width * height - 1, width * height / 2}) {
@@ -164,14 +206,19 @@ void filtered_sampling_support() {
             double integral = 0., normalization = 0.;
             for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x)
                 for (float dy : {.25f, .75f}) for (float dx : {.25f, .75f}) {
-                    const auto direction = sowilo::equal_area_direction({(x + dx) / width, (y + dy) / height});
+                    const auto direction = projection == EnvironmentProjection::EqualArea ?
+                        sowilo::equal_area_direction({(x + dx) / width, (y + dy) / height}) :
+                        latitude_direction((x+dx)/width,(y+dy)/height);
                     const auto radiance = sowilo::environment_eval(env, direction).x;
                     const auto pdf = sowilo::environment_pdf(env, direction);
                     check(radiance == 0.f || pdf > 0.f, "filtered radiance must have sampling support");
-                    integral += radiance * pi / (width * height);
-                    normalization += pdf * pi / (width * height);
+                    if (projection == EnvironmentProjection::EqualArea) integral += radiance * pi / (width * height);
+                    normalization += pdf * area(y,width,height,projection)/4.;
                 }
-            near(integral, env.integral, "filter preserves energy across reflected seams");
+            if (projection == EnvironmentProjection::LatLong)
+                for (unsigned y=0;y<height;++y) for (unsigned x=0;x<width;++x)
+                    integral += luminance(latitude_cell_integral(source,x,y));
+            near(integral, env.integral, "filtered energy agrees with spherical quadrature");
             near(normalization, 1., "filtered sparse-map PDF normalization", 1e-7);
             source.image.pixels[bright] = {};
         }
@@ -221,6 +268,37 @@ void equal_area_mapping(runes::Device &device) {
         const Vec3 value{expected[i],.3f*expected[i],2.f*expected[i]};
         near(sowilo::environment_eval(distribution,sowilo::equal_area_direction(seams[i])),value,"host seam reflects adjacent texels");
         near({values[i][0],values[i][1],values[i][2]},value,"device seam reflects adjacent texels");
+    }
+}
+
+void latitude_reconstruction(runes::Device &device) {
+    using namespace runes;
+    sowilo::Environment source;
+    source.image.width=4; source.image.height=2;
+    for (unsigned i=0;i<8;++i) source.image.pixels.push_back({float(i),float(i),float(i)});
+    const auto distribution=sowilo::make_environment_distribution(source);
+    const auto env=sowilo::upload_environment(device,distribution);
+    const std::array<sowilo::Vec2,8> uv{{{0,.25f},{1,.25f},{.25f,.25f},{.125f,.5f},
+                                      {.125f,.01f},{.125f,.99f},{0,.75f},{.25f,.5f}}};
+    const std::array<float,8> expected{{1.5f,1.5f,.5f,2,0,4,5.5f,2.5f}};
+    std::vector<float3> directions;
+    for (auto p:uv) { const auto d=latitude_direction(p.x,p.y); directions.push_back({d.x,d.y,d.z}); }
+    const auto input=require(device.create_buffer<float3>(directions));
+    auto output=device.create_buffer<float3>(uv.size());
+    Kernel1D kernel=[&](BufferRead<float3> in,BufferWrite<float3> out) {
+        const auto id=dispatch_id().x;
+        out.write(id,sowilo::gpu::environment_eval(env,in.read(id)));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(input,output),static_cast<unsigned>(uv.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    for (unsigned i=0;i<uv.size();++i) {
+        const Vec3 value{expected[i],expected[i],expected[i]};
+        near(sowilo::environment_eval(distribution,latitude_direction(uv[i].x,uv[i].y)),value,
+             "latitude host interpolation, wrapped seam and clamped poles");
+        near({values[i][0],values[i][1],values[i][2]},value,
+             "latitude device interpolation, wrapped seam and clamped poles");
     }
 }
 
@@ -302,7 +380,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
     using namespace runes;
     // Cover both the Shaderball HDR's power-of-two cell count and a larger
     // non-power-of-two image. Alternating azimuthal columns have identical
-    // spherical areas, so their exact probability is 0.3/0.7.
+    // spherical areas. Bilinear cell averages have probability 0.4/0.6.
     sowilo::Environment source;
     source.image.width = width; source.image.height = height;
     const std::uint32_t count = source.image.width * source.image.height;
@@ -349,7 +427,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
             correct_mass += (1. - q) / distribution.alias_count; old_split_mass += (1. - old_q) / distribution.alias_count;
         }
     }
-    near(correct_mass, .3, "stored alias table low-column probability", 1e-7);
+    near(correct_mass, .4, "stored alias table low-column probability", 1e-7);
     check(std::abs(old_split_mass - correct_mass) > .01, "large-map fixture does not expose the old residual split bias");
     constexpr std::uint32_t samples = 65536;
     std::vector<float3> randoms;
@@ -361,25 +439,25 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
         const float u_index = rng.next(), u_alias_phi = rng.next(), v_cos = rng.next();
         randoms.push_back({u_index, u_alias_phi, v_cos});
         const auto sampled = sowilo::environment_sample(distribution, u_index, u_alias_phi, v_cos);
-        host_low += sampled.radiance.x == .3f;
+        host_low += sampled.pdf < 1./(4*pi);
     }
     const auto environment = sowilo::upload_environment(device, distribution);
     auto input = require(device.create_buffer<float3>(randoms));
-    auto output = device.create_buffer<float>(samples);
-    Kernel1D kernel = [&](BufferRead<float3> uniforms, BufferWrite<float> radiance) {
+    auto output = device.create_buffer<float2>(samples);
+    Kernel1D kernel = [&](BufferRead<float3> uniforms, BufferWrite<float2> radiance) {
         const auto id = dispatch_id().x;
         const auto u = uniforms.read(id);
         const auto sampled = sowilo::gpu::environment_sample(environment, extract<0>(u), extract<1>(u), extract<2>(u));
-        radiance.write(id, extract<0>(sampled.radiance));
+        radiance.write(id, make_float2(extract<0>(sampled.radiance),sampled.pdf.value));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), samples, 64u));
     require(require(device.submit(std::move(commands))).wait());
     std::uint32_t device_low = 0;
-    for (float value : require(output.download())) {
-        check(value == .3f || value == .7f, "large-map sample returned invalid radiance");
-        device_low += value == .3f;
+    for (auto value : require(output.download())) {
+        check(value[0] >= .3f-1e-6f && value[0] <= .7f+1e-6f, "large-map sample returned invalid radiance");
+        device_low += value[1] < 1./(4*pi);
     }
     const double host_mass = static_cast<double>(host_low) / samples;
     const double device_mass = static_cast<double>(device_low) / samples;
@@ -397,6 +475,7 @@ int main(int argc, char **argv) {
             host_contracts(projection); device_contracts(device,projection);
         }
         equal_area_mapping(device);
+        latitude_reconstruction(device);
         large_map_alias_precision(device, 2048, 1024);
         large_map_alias_precision(device, 3000, 2000);
         std::cout << "environment normalization, alias sampling, rotations, solid-angle PDFs and CPU/device agreement passed\n";

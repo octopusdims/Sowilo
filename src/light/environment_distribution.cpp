@@ -31,6 +31,24 @@ Vec3 local_direction(const EnvironmentDistribution &env, Vec3 world) {
     valid(finite(world) && length(world) > 0.f, "lookup direction must be finite and nonzero");
     return normalize(rotate(env.rotation,normalize(world),true));
 }
+std::size_t latlong_texel(int x, int y, std::uint32_t width, std::uint32_t height) {
+    x = (x + static_cast<int>(width)) % static_cast<int>(width);
+    y = std::clamp(y, 0, static_cast<int>(height) - 1);
+    return std::size_t(y) * width + x;
+}
+// Integrals of the three vertical reconstruction weights over a latitude cell.
+// Include sin(theta), and avoid cancellation for narrow cells near the poles.
+std::array<double, 3> latitude_weights(std::uint32_t y, std::uint32_t height) {
+    const double step = pi / height, half = step / 2., center = (y + .5) * step;
+    const double a = (half * std::sin(half) - 2. * std::pow(std::sin(half / 2.), 2)) / step;
+    const double h2 = half * half;
+    const double b = (half < .01 ? half * h2 * (1./3. - h2/30. + h2*h2/840.) :
+                      std::sin(half) - half * std::cos(half)) / step;
+    const double previous = std::sin(center) * a - std::cos(center) * b;
+    const double next = std::sin(center) * a + std::cos(center) * b;
+    const double total = 2. * std::sin(center) * std::sin(half);
+    return {previous, total - previous - next, next};
+}
 std::size_t cell(const EnvironmentDistribution &env, Vec3 world) {
     const auto local = local_direction(env,world);
     if (env.projection == EnvironmentProjection::EqualArea) {
@@ -93,6 +111,24 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
                         weights[equal_area_texel(x + dx, y + dy, env.width, env.height)];
         weights = std::move(filtered);
     }
+    if (env.projection == EnvironmentProjection::LatLong && env.integral > 0.) {
+        // Bilinear reconstruction has support in adjacent cells. Integrate its
+        // tent against solid angle so both the alias PDF and light power match it.
+        constexpr std::array horizontal{.125, .75, .125};
+        for (std::size_t i = 0; i < count; ++i)
+            weights[i] /= solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height, env.projection);
+        std::vector<double> filtered(env.alias_count);
+        for (int y = 0; y < static_cast<int>(env.height); ++y) {
+            const auto vertical = latitude_weights(y, env.height);
+            for (int x = 0; x < static_cast<int>(env.width); ++x)
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
+                    filtered[std::size_t(y) * env.width + x] += (2. * pi / env.width) *
+                        horizontal[dx + 1] * vertical[dy + 1] *
+                        weights[latlong_texel(x + dx, y + dy, env.width, env.height)];
+        }
+        weights = std::move(filtered);
+        env.integral = std::accumulate(weights.begin(), weights.end(), 0.);
+    }
     if (env.integral == 0.) {
         for (std::size_t i = 0; i != count; ++i) weights[i] = solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height,env.projection);
     }
@@ -147,7 +183,19 @@ Vec3 environment_eval(const EnvironmentDistribution &env, Vec3 world) {
         return (pixel(ix,iy)*(1.f-fx)+pixel(ix+1,iy)*fx)*(1.f-fy) +
                (pixel(ix,iy+1)*(1.f-fx)+pixel(ix+1,iy+1)*fx)*fy;
     }
-    const auto &p = env.radiance_pdf[cell(env, world)]; return {p[0], p[1], p[2]};
+    const auto local = local_direction(env, world);
+    double phi = std::atan2(static_cast<double>(local.z), static_cast<double>(local.x));
+    if (phi < 0.) phi += 2. * pi;
+    const double x = phi / (2. * pi) * env.width - .5;
+    const double y = std::acos(std::clamp(static_cast<double>(local.y), -1., 1.)) / pi * env.height - .5;
+    const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
+    const float fx = static_cast<float>(x - std::floor(x)), fy = static_cast<float>(y - std::floor(y));
+    auto pixel = [&](int u, int v) {
+        const auto p = env.radiance_pdf[latlong_texel(u, v, env.width, env.height)];
+        return Vec3{p[0], p[1], p[2]};
+    };
+    return (pixel(ix,iy)*(1.f-fx)+pixel(ix+1,iy)*fx)*(1.f-fy) +
+           (pixel(ix,iy+1)*(1.f-fx)+pixel(ix+1,iy+1)*fx)*fy;
 }
 float environment_pdf(const EnvironmentDistribution &env, Vec3 world) {
     return env.enabled ? env.radiance_pdf[cell(env, world)][3] : 0.f;
