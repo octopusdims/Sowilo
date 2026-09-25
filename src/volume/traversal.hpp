@@ -43,7 +43,7 @@ struct RegionRay : RayDensityQuery {
             } else {
                 segment.heterogeneous = true;
                 UInt index = 0u;
-                Float3 lo = to_runes(v.bounds.min), hi = to_runes(v.bounds.max);
+                Float3 lo = to_runes(v.control_bounds.min), hi = to_runes(v.control_bounds.max);
                 const auto p = origin + scale(direction,t);
                 // Lookup the cell immediately in front of the ray at a split plane.
                 // Native devices may flush nextafter(0) to zero; keep the side

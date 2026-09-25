@@ -38,6 +38,7 @@ constexpr std::array options{
     Option{"--volume-quadrature", "N", "Functional scattering nodes per piece (1)", 1, true},
     Option{"--volume-control", "NAME", "constant, trilinear-continuous or trilinear-discontinuous", 1, true},
     Option{"--volume-control-resolution", "N", "Super-grid cells/axis, power of two from 1 to 128", 1, true},
+    Option{"--volume-control-grid", "bounds|voxel8", "Bounds-fitted grid or voxel-aligned 8^3 cells", 1, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
@@ -196,6 +197,12 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     if (value>128 || (value&(value-1))) throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
                     o.volume_control.resolution=value;
                 }
+                else if (arg == "--volume-control-grid") {
+                    const auto value=take();
+                    if (value=="bounds") o.volume_control.grid=VolumeControlGrid::Bounds;
+                    else if (value=="voxel8") o.volume_control.grid=VolumeControlGrid::Voxel8;
+                    else throw std::invalid_argument("--volume-control-grid must be bounds or voxel8");
+                }
                 else if (arg == "--sampler") {
                     const auto value = take();
                     if (value == "independent") o.sampler = SamplerKind::Independent;
@@ -258,6 +265,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
     if (pixels > std::numeric_limits<std::uint32_t>::max() || o.width > std::numeric_limits<int>::max() / 3 ||
         o.height > std::numeric_limits<int>::max()) throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
     if (o.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
+    if (o.volume_control.grid==VolumeControlGrid::Voxel8 && o.volume_control.resolution)
+        throw std::invalid_argument("voxel8 fixes cell size; omit --volume-control-resolution");
     if (o.output_name && !safe_name(*o.output_name)) throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
     return cli;
 }

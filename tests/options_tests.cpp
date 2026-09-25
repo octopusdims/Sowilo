@@ -116,6 +116,9 @@ int main() {
         rejects({"a.json","--volume-guide-rate","0"}); rejects({"a.json","--volume-quadrature","0"});
         rejects({"a.json","--volume-guide","bad"});
         check(parse({"a.json","--volume-control","trilinear-continuous"}).volume_control.kind==sowilo::VolumeControlKind::TrilinearContinuous,"continuous control option");
+        check(parse({"a.json","--volume-control-grid","voxel8"}).volume_control.grid==sowilo::VolumeControlGrid::Voxel8,"voxel aligned control grid option");
+        rejects({"a.json","--volume-control-grid","bad"});
+        rejects({"a.json","--volume-control-grid","voxel8","--volume-control-resolution","16"});
         check(parse({"a.json","--volume-control","trilinear-discontinuous","--volume-control-resolution","16"}).volume_control.resolution==16,"control resolution option");
         rejects({"a.json","--volume-control","bad"}); rejects({"a.json","--volume-control-resolution","3"});
         rejects({"a.json","--volume-control-resolution","256"}); rejects({"a.json","--volume-control-resolution","0"});

@@ -11,6 +11,7 @@ class StartupMetrics;
 struct GpuVolume {
     Mat4 world_to_local;
     VolumeBounds bounds;
+    VolumeBounds control_bounds; // Octree extent; physical support remains bounds.
     Vec3 sigma_a{}, sigma_s{};
     float g{}, density_scale = 1.f;
     runes::Buffer<std::uint32_t> density;

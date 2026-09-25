@@ -32,10 +32,12 @@ struct GridBuffers {
     runes::Buffer<runes::uint4> majorants;
     runes::Buffer<runes::float4> trilinear;
     std::vector<MajorantNode> nodes;
+    VolumeBounds bounds;
 };
 GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,VolumeControlSettings settings) {
     DensityHierarchy control_hierarchy;
-    const bool rebuild=settings.resolution || settings.kind!=VolumeControlKind::Constant;
+    const bool rebuild=settings.resolution || settings.kind!=VolumeControlKind::Constant ||
+        settings.grid!=VolumeControlGrid::Bounds;
     if (rebuild) control_hierarchy=rebuild_density_hierarchy(grid.nano,settings);
     const auto &tree=rebuild?control_hierarchy.majorants:grid.hierarchy.majorants;
     std::vector<runes::uint4> nodes;
@@ -60,7 +62,8 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
         }
         trilinear=check_gpu(device.create_buffer<runes::float4>(values));
     }
-    return {std::move(density), std::move(majorants),std::move(trilinear),tree};
+    return {std::move(density), std::move(majorants),std::move(trilinear),tree,
+        rebuild?control_hierarchy.bounds:grid.hierarchy.bounds};
 }
 } // namespace
 
@@ -112,6 +115,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             v.bounds = volume_local_bounds(region,medium); v.root_byte = grid.nano.root_byte; v.density_scale = medium.density_scale;
             bound *= double(grid.maximum()) * medium.density_scale;
             const auto &data = buffers(grid);
+            v.control_bounds=data.bounds;
             v.density = data.density; v.majorants = data.majorants;
             v.trilinear_control=data.trilinear;
             if (thermal) {
@@ -148,8 +152,8 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
                 double length_squared = 0.;
                 for (unsigned row=0;row<3;++row) {
                     double component = 0.;
-                    const double extent[]{double(v.bounds.max.x)-v.bounds.min.x,
-                        double(v.bounds.max.y)-v.bounds.min.y,double(v.bounds.max.z)-v.bounds.min.z};
+                    const double extent[]{double(v.control_bounds.max.x)-v.control_bounds.min.x,
+                        double(v.control_bounds.max.y)-v.control_bounds.min.y,double(v.control_bounds.max.z)-v.control_bounds.min.z};
                     for (unsigned axis=0;axis<3;++axis)
                         component += local_to_world(row,axis)*extent[axis]*((corner & (1u<<axis)) ? 1. : -1.);
                     length_squared += component*component;

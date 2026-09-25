@@ -553,6 +553,7 @@ void traversal_intervals(Device &device) {
         nodes.push_back({std::bit_cast<std::uint32_t>(child<4?1.f:2.f),0u,0u,0u});
     GpuVolume region;
     region.grid=true; region.bounds={{0,0,0},{2,2,2}}; region.sigma_a={1,1,1};
+    region.control_bounds=region.bounds;
     region.majorants=require(device.create_buffer<uint4>(nodes));
     region.residual_control=require(device.create_buffer<float3>(std::vector<float3>(nodes.size())));
     const GpuVolumes volumes{.regions={region}};
@@ -1177,6 +1178,38 @@ void paper_series_statistics(Device &device,unsigned count) {
     near(float(query_sums[1]/count),float(std::exp(a)),.08f,"cumulative roulette expected cost");
     near(float(query_sums[2]/count),5.1938194f,.08f,"CMF expected cost including compulsory term");
 }
+void voxel_aligned_controls(Device &device) {
+    const auto grid=constant_grid();
+    const std::array media{Medium{.kind=MediumKind::Grid,.sigma_a={1,1,1},.grid=grid}};
+    const std::array regions{Volume{.medium_index=0}};
+    for (const auto kind:{VolumeControlKind::Constant,VolumeControlKind::TrilinearContinuous}) {
+        const auto volumes=upload_volumes(device,media,regions,nullptr,{.kind=kind,.grid=VolumeControlGrid::Voxel8});
+        const auto &v=volumes.regions[0];
+        check(v.bounds.min.z==-1.f && v.bounds.max.z==8.f,"control padding changed physical support");
+        check(v.control_bounds.min.z==-8.f && v.control_bounds.max.z==8.f,"uploaded control bounds mismatch");
+        auto output=device.create_buffer<float3>(4);
+        Kernel1D kernel=[=](BufferWrite<float3> out) {
+            using namespace sowilo::gpu;
+            for (unsigned i=0;i<4;++i) {
+                const float z=i%2?2.f:-.5f;
+                volume::RegionRay ray(volumes.regions[0],Float3{float3{2,2,z}},
+                    Float3{float3{0,0,i<2?1.f:-1.f}},Float{32.f});
+                volume::Interval interval; interval.end=32.f;
+                ray.interval(Float{0.f},interval,false);
+                out.write(i,make_float3(extract<0>(interval.heterogeneous_extinction_average),
+                    extract<0>(interval.heterogeneous_extinction_bound),ray.density(Float{0.f})));
+            }
+        };
+        const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+        require(commands.dispatch(pipeline(output),1)); require(require(device.submit(std::move(commands))).wait());
+        const auto values=require(output.download());
+        for (unsigned i=0;i<4;++i) {
+            near(values[i][0],i%2?1.f:0.f,1e-6f,"aligned control traversal mean");
+            check(values[i][1]>=1.f,"aligned boundary lost conservative halo");
+            near(values[i][2],i%2?1.f:.5f,1e-6f,"control padding changed density interpolation");
+        }
+    }
+}
 void urm_physical_endpoints(Device &device) {
     auto grid=constant_grid();
     grid->hierarchy.majorants={{2.f,1u,0.f,1.f}};
@@ -1657,6 +1690,7 @@ int main(int argc,char **argv) {
         run("loose_majorant_series",[&] { loose_majorant_series(device); });
         run("paper_series_statistics",[&] { paper_series_statistics(device,native?32768:4096); });
         run("cmf_guiding",[&] { cmf_guiding(device,native?32768:4096); });
+        run("voxel_aligned_controls",[&] { voxel_aligned_controls(device); });
         run("urm_physical_endpoints",[&] { urm_physical_endpoints(device); });
         run("marching_common_shift",[&] { marching_common_shift(device,native?16384:2048); });
         run("optical_depth_reuse",[&] { optical_depth_reuse(device); });

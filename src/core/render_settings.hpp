@@ -17,10 +17,15 @@ inline constexpr std::string_view series_order_name(SeriesOrderDistribution kind
 enum class VolumeSamplingKind { Functional, Collision };
 enum class FunctionalGuideKind { Rrt, Estimator };
 enum class VolumeControlKind { Constant, TrilinearContinuous, TrilinearDiscontinuous };
+enum class VolumeControlGrid { Bounds, Voxel8 };
 struct VolumeControlSettings {
     VolumeControlKind kind{VolumeControlKind::Constant};
     std::uint32_t resolution{}; // Zero retains the automatic super-grid resolution.
+    VolumeControlGrid grid{VolumeControlGrid::Bounds};
 };
+inline constexpr std::string_view volume_control_grid_name(VolumeControlGrid grid) {
+    return grid==VolumeControlGrid::Bounds?"bounds":"voxel8";
+}
 inline constexpr std::string_view volume_control_name(VolumeControlKind kind) {
     return kind==VolumeControlKind::Constant?"constant":
         kind==VolumeControlKind::TrilinearContinuous?"trilinear-continuous":"trilinear-discontinuous";

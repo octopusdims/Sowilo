@@ -100,7 +100,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"quadrature_samples",o.functional.quadrature_samples},
             {"guide",functional_guide_name(o.functional.guide)}};
         configuration["volume_control"]={{"kind",volume_control_name(o.volume_control.kind)},
-            {"resolution",o.volume_control.resolution}};
+            {"resolution",o.volume_control.resolution},{"grid",volume_control_grid_name(o.volume_control.grid)}};
         configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
         if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
         if (host.film.resolution) configuration["scene_film"]["resolution"] = *host.film.resolution;

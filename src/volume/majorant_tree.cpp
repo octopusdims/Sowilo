@@ -51,19 +51,30 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
         support.expand(p + nanovdb::Coord(dim));
     });
     if (support.empty()) { hierarchy.majorants.push_back({}); return; }
-    const auto lo = support.min(), hi = support.max();
-    hierarchy.bounds = {{float(lo[0]), float(lo[1]), float(lo[2])}, {float(hi[0]), float(hi[1]), float(hi[2])}};
+    auto lo = support.min(), hi = support.max();
     unsigned res = 1;
     const int extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
     // About eight source voxels per cell balances tracking and traversal cost.
     while (res < 128 && res < std::max(4u, (unsigned(extent) + 7u) / 8u)) res *= 2;
     if (settings.resolution) res=settings.resolution;
+    const bool voxel8=settings.grid==VolumeControlGrid::Voxel8;
+    if (voxel8) {
+        if (settings.resolution) throw std::invalid_argument("voxel8 fixes cell size; omit control resolution");
+        unsigned cells=1;
+        for (unsigned a=0;a<3;++a) {
+            lo[a]=int(std::floor(double(lo[a])/8.))*8;
+            cells=std::max(cells,unsigned(hi[a]-lo[a]+7)/8);
+        }
+        res=std::bit_ceil(cells);
+        for (unsigned a=0;a<3;++a) hi[a]=lo[a]+int(8*res);
+    }
+    hierarchy.bounds = {{float(lo[0]), float(lo[1]), float(lo[2])}, {float(hi[0]), float(hi[1]), float(hi[2])}};
     struct Statistics {
         float minimum = std::numeric_limits<float>::infinity(), maximum{};
         double sum{};
         std::uint64_t positive_count{};
     };
-    std::vector<Statistics> coarse(res * res * res);
+    std::vector<Statistics> coarse(std::size_t(res) * res * res);
     std::array<std::vector<int>, 3> begin, end;
     for (unsigned a = 0; a < 3; ++a) {
         begin[a].resize(res); end[a].resize(res);
@@ -100,7 +111,15 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
                     auto &v = coarse[(x * res + y) * res + z];
                     const auto n = count(0,x) * count(1,y) * count(2,z);
                     v.minimum = std::min(v.minimum, value); v.maximum = std::max(v.maximum, value);
-                    v.positive_count += n; v.sum += double(value) * double(n);
+                    v.positive_count += n;
+                    // VDB-aligned 8^3 means use the owned integer voxels. The
+                    // wider interpolation stencil is only for conservative bounds.
+                    auto owned = [&](unsigned a,unsigned cell) {
+                        const int first=lo[a]+int(8*cell);
+                        return std::uint64_t(std::max(0,std::min(first+7,p[a]+dim-1)-std::max(first,p[a])+1));
+                    };
+                    const auto mean_count=voxel8?owned(0,x)*owned(1,y)*owned(2,z):n;
+                    v.sum += double(value) * double(mean_count);
                 }
     });
     for (unsigned x = 0; x < res; ++x) for (unsigned y = 0; y < res; ++y) for (unsigned z = 0; z < res; ++z) {
@@ -110,7 +129,7 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
         // Unstored background and inactive zero values also belong to the
         // stencil. Counting only positive coverage avoids expanding sparse tiles.
         if (v.positive_count < count) v.minimum = 0.f;
-        v.sum /= double(count);
+        v.sum /= voxel8?512.:double(count);
     }
     hierarchy.majorants.push_back({});
     std::vector<bool> constant(1);

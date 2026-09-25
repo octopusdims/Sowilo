@@ -23,7 +23,7 @@ struct TrilinearControlNode {
     float residual_minimum{}, residual_maximum{};
 };
 struct DensityHierarchy {
-    VolumeBounds bounds; // trilinear support in index space, including inactive values
+    VolumeBounds bounds; // Control-tree extent in index space; may pad trilinear support.
     std::vector<MajorantNode> majorants;
     std::vector<TrilinearControlNode> controls;
     bool empty() const { return majorants.empty() || majorants.front().maximum == 0.f; }
