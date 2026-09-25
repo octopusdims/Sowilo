@@ -36,32 +36,64 @@ std::size_t latlong_texel(int x, int y, std::uint32_t width, std::uint32_t heigh
     y = std::clamp(y, 0, static_cast<int>(height) - 1);
     return std::size_t(y) * width + x;
 }
+std::size_t texel(const EnvironmentDistribution &env, int x, int y) {
+    return env.projection == EnvironmentProjection::EqualArea ?
+        equal_area_texel(x, y, env.width, env.height) : latlong_texel(x, y, env.width, env.height);
+}
 // Integrals of the three vertical reconstruction weights over a latitude cell.
-// Include sin(theta), and avoid cancellation for narrow cells near the poles.
+// For t measured from the cell center, the next-row tent is t/step on [0, half].
+// Its integral against sin(center+t) splits into cosine and sine moments;
+// the previous-row tent has the opposite sine moment.
 std::array<double, 3> latitude_weights(std::uint32_t y, std::uint32_t height) {
     const double step = pi / height, half = step / 2., center = (y + .5) * step;
-    const double a = (half * std::sin(half) - 2. * std::pow(std::sin(half / 2.), 2)) / step;
+    const double cosine_moment = (half * std::sin(half) - 2. * std::pow(std::sin(half / 2.), 2)) / step;
     const double h2 = half * half;
-    const double b = (half < .01 ? half * h2 * (1./3. - h2/30. + h2*h2/840.) :
-                      std::sin(half) - half * std::cos(half)) / step;
-    const double previous = std::sin(center) * a - std::cos(center) * b;
-    const double next = std::sin(center) * a + std::cos(center) * b;
+    // sin(h)-h*cos(h) loses precision for small h. Below .01, the omitted
+    // Taylor term has relative magnitude h^6/15120 < 7e-17.
+    const double sine_moment = (half < .01 ? half * h2 * (1./3. - h2/30. + h2*h2/840.) :
+                                std::sin(half) - half * std::cos(half)) / step;
+    const double previous = std::sin(center) * cosine_moment - std::cos(center) * sine_moment;
+    const double next = std::sin(center) * cosine_moment + std::cos(center) * sine_moment;
     const double total = 2. * std::sin(center) * std::sin(half);
     return {previous, total - previous - next, next};
 }
-std::size_t cell(const EnvironmentDistribution &env, Vec3 world) {
+std::array<double, 2> image_position(const EnvironmentDistribution &env, Vec3 world) {
     const auto local = local_direction(env,world);
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto uv = equal_area_uv(local);
-        const auto x = std::min(static_cast<std::uint32_t>(uv.x*env.width),env.width-1);
-        const auto y = std::min(static_cast<std::uint32_t>(uv.y*env.height),env.height-1);
-        return std::size_t(y)*env.width+x;
+        return {uv.x * env.width, uv.y * env.height};
     }
     double phi = std::atan2(static_cast<double>(local.z), static_cast<double>(local.x));
     if (phi < 0.) phi += 2. * pi;
-    const auto x = std::min(static_cast<std::uint32_t>(phi / (2. * pi) * env.width), env.width - 1);
-    const auto y = std::min(static_cast<std::uint32_t>(std::acos(std::clamp(static_cast<double>(local.y), -1., 1.)) / pi * env.height), env.height - 1);
+    return {phi / (2. * pi) * env.width,
+            std::acos(std::clamp(static_cast<double>(local.y), -1., 1.)) / pi * env.height};
+}
+std::size_t cell(const EnvironmentDistribution &env, Vec3 world) {
+    const auto [u, v] = image_position(env, world);
+    const auto x = std::min(static_cast<std::uint32_t>(u), env.width - 1);
+    const auto y = std::min(static_cast<std::uint32_t>(v), env.height - 1);
     return static_cast<std::size_t>(y) * env.width + x;
+}
+
+std::vector<double> integrated_luminance(const EnvironmentDistribution &env) {
+    std::vector<double> luminance(env.radiance_pdf.size());
+    for (std::size_t i = 0; i < luminance.size(); ++i) {
+        const auto &p = env.radiance_pdf[i];
+        luminance[i] = .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
+    }
+    // Integrate each bilinear tent over the cell, including neighboring texels.
+    constexpr std::array horizontal{.125, .75, .125};
+    const bool latlong = env.projection == EnvironmentProjection::LatLong;
+    const double area_scale = latlong ? 2. * pi / env.width : 4. * pi / luminance.size();
+    std::vector<double> weights(env.alias_count);
+    for (int y = 0; y < static_cast<int>(env.height); ++y) {
+        const auto vertical = latlong ? latitude_weights(y, env.height) : horizontal;
+        for (int x = 0; x < static_cast<int>(env.width); ++x)
+            for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
+                weights[std::size_t(y) * env.width + x] += area_scale * horizontal[dx + 1] *
+                    vertical[dy + 1] * luminance[texel(env, x + dx, y + dy)];
+    }
+    return weights;
 }
 template<typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values) {
     auto result = device.create_buffer<T>(std::span<const T>{values});
@@ -90,45 +122,14 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
     env.projection = source.projection;
     env.alias_count = std::bit_ceil(static_cast<std::uint32_t>(count));
     env.radiance_pdf.resize(count); env.alias_probability.resize(env.alias_count, 1.f); env.alias.resize(env.alias_count);
-    std::vector<double> weights(env.alias_count);
     for (std::size_t i = 0; i != count; ++i) {
         const Vec3 value = source.image.pixels[i] * source.scale;
         valid(finite(value) && value.x >= 0.f && value.y >= 0.f && value.z >= 0.f,
               "scaled radiance must be finite and nonnegative");
         env.radiance_pdf[i] = {value.x, value.y, value.z, 0.f};
-        weights[i] = (.2126 * value.x + .7152 * value.y + .0722 * value.z) * solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height,env.projection);
-        env.integral += weights[i];
     }
-    if (env.projection == EnvironmentProjection::EqualArea && env.integral > 0.) {
-        // Integrate the bilinear tent over each cell, including reflected seams.
-        // Center-only weights would miss radiance filtered into dark neighbors.
-        constexpr std::array kernel{.125, .75, .125};
-        std::vector<double> filtered(env.alias_count);
-        for (int y = 0; y < static_cast<int>(env.height); ++y)
-            for (int x = 0; x < static_cast<int>(env.width); ++x)
-                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
-                    filtered[std::size_t(y) * env.width + x] += kernel[dx + 1] * kernel[dy + 1] *
-                        weights[equal_area_texel(x + dx, y + dy, env.width, env.height)];
-        weights = std::move(filtered);
-    }
-    if (env.projection == EnvironmentProjection::LatLong && env.integral > 0.) {
-        // Bilinear reconstruction has support in adjacent cells. Integrate its
-        // tent against solid angle so both the alias PDF and light power match it.
-        constexpr std::array horizontal{.125, .75, .125};
-        for (std::size_t i = 0; i < count; ++i)
-            weights[i] /= solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height, env.projection);
-        std::vector<double> filtered(env.alias_count);
-        for (int y = 0; y < static_cast<int>(env.height); ++y) {
-            const auto vertical = latitude_weights(y, env.height);
-            for (int x = 0; x < static_cast<int>(env.width); ++x)
-                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
-                    filtered[std::size_t(y) * env.width + x] += (2. * pi / env.width) *
-                        horizontal[dx + 1] * vertical[dy + 1] *
-                        weights[latlong_texel(x + dx, y + dy, env.width, env.height)];
-        }
-        weights = std::move(filtered);
-        env.integral = std::accumulate(weights.begin(), weights.end(), 0.);
-    }
+    auto weights = integrated_luminance(env);
+    env.integral = std::accumulate(weights.begin(), weights.end(), 0.);
     if (env.integral == 0.) {
         for (std::size_t i = 0; i != count; ++i) weights[i] = solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height,env.projection);
     }
@@ -171,27 +172,12 @@ GpuEnvironment upload_environment(const runes::Device &device, const Environment
 }
 Vec3 environment_eval(const EnvironmentDistribution &env, Vec3 world) {
     if (!env.enabled) return {};
-    if (env.projection == EnvironmentProjection::EqualArea) {
-        const auto uv = equal_area_uv(local_direction(env,world));
-        const auto x = uv.x*env.width-.5f, y = uv.y*env.height-.5f;
-        const auto ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
-        const auto fx = x-ix, fy = y-iy;
-        auto pixel = [&](int u, int v) {
-            const auto p = env.radiance_pdf[equal_area_texel(u,v,env.width,env.height)];
-            return Vec3{p[0],p[1],p[2]};
-        };
-        return (pixel(ix,iy)*(1.f-fx)+pixel(ix+1,iy)*fx)*(1.f-fy) +
-               (pixel(ix,iy+1)*(1.f-fx)+pixel(ix+1,iy+1)*fx)*fy;
-    }
-    const auto local = local_direction(env, world);
-    double phi = std::atan2(static_cast<double>(local.z), static_cast<double>(local.x));
-    if (phi < 0.) phi += 2. * pi;
-    const double x = phi / (2. * pi) * env.width - .5;
-    const double y = std::acos(std::clamp(static_cast<double>(local.y), -1., 1.)) / pi * env.height - .5;
+    const auto [u, v] = image_position(env, world);
+    const double x = u - .5, y = v - .5;
     const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
-    const float fx = static_cast<float>(x - std::floor(x)), fy = static_cast<float>(y - std::floor(y));
-    auto pixel = [&](int u, int v) {
-        const auto p = env.radiance_pdf[latlong_texel(u, v, env.width, env.height)];
+    const float fx = static_cast<float>(x - ix), fy = static_cast<float>(y - iy);
+    auto pixel = [&](int px, int py) {
+        const auto &p = env.radiance_pdf[texel(env, px, py)];
         return Vec3{p[0], p[1], p[2]};
     };
     return (pixel(ix,iy)*(1.f-fx)+pixel(ix+1,iy)*fx)*(1.f-fy) +

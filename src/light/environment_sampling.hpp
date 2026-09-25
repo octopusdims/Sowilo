@@ -13,36 +13,33 @@ inline Float3 rotate(const std::array<float, 9> &r, V3 v, bool transpose) {
     return make_float3(r[0] * x + r[1] * y + r[2] * z,
         r[3] * x + r[4] * y + r[5] * z, r[6] * x + r[7] * y + r[8] * z);
 }
-inline Float4 lookup(const GpuEnvironment &env, V3 world) {
-    if (!env.enabled) return Float4{runes::float4{}};
+inline Float2 image_position(const GpuEnvironment &env, V3 world) {
     const auto local = normalized(rotate(env.rotation, normalized(world), true));
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto uv = equal_area_uv(local);
-        const auto u = extract<0>(uv), v = extract<1>(uv);
-        const auto column = cast<std::uint32_t>(minimum(u*float(env.width),float(env.width-1)));
-        const auto row = cast<std::uint32_t>(minimum(v*float(env.height),float(env.height-1)));
-        const auto density = extract<3>(env.radiance_pdf->read(row*env.width+column));
-        const auto x = u*float(env.width)-.5f, y = v*float(env.height)-.5f;
-        const auto ix = cast<int>(floor(x)), iy = cast<int>(floor(y));
-        const auto fx = x-floor(x), fy = y-floor(y);
-        auto pixel = [&](Int px, Int py) { return xyz(env.radiance_pdf->read(equal_area_texel(px,py,env.width,env.height))); };
-        const auto top = scale(pixel(ix,iy),1.f-fx)+scale(pixel(ix+1,iy),fx);
-        const auto bottom = scale(pixel(ix,iy+1),1.f-fx)+scale(pixel(ix+1,iy+1),fx);
-        return pack(scale(top,1.f-fy)+scale(bottom,fy),density);
+        return make_float2(extract<0>(uv) * float(env.width), extract<1>(uv) * float(env.height));
     }
     Float phi = atan2(extract<2>(local), extract<0>(local));
     if_(phi < 0.f, [&] { phi = phi + 2.f * pi; });
-    const auto column = cast<std::uint32_t>(minimum(phi * (static_cast<float>(env.width) / (2.f * pi)), static_cast<float>(env.width - 1)));
-    const auto row = cast<std::uint32_t>(minimum(acos(clamp(extract<1>(local), -1.f, 1.f)) * (static_cast<float>(env.height) / pi), static_cast<float>(env.height - 1)));
+    return make_float2(phi * (float(env.width) / (2.f * pi)),
+                       acos(clamp(extract<1>(local), -1.f, 1.f)) * (float(env.height) / pi));
+}
+inline Float4 lookup(const GpuEnvironment &env, V3 world) {
+    if (!env.enabled) return Float4{runes::float4{}};
+    const auto position = image_position(env, world);
+    const auto u = extract<0>(position), v = extract<1>(position);
+    const auto column = cast<std::uint32_t>(minimum(u, float(env.width - 1)));
+    const auto row = cast<std::uint32_t>(minimum(v, float(env.height - 1)));
     const auto density = extract<3>(env.radiance_pdf->read(row * env.width + column));
-    const auto x = phi * (float(env.width) / (2.f*pi)) - .5f;
-    const auto y = acos(clamp(extract<1>(local), -1.f, 1.f)) * (float(env.height) / pi) - .5f;
+    const auto x = u - .5f, y = v - .5f;
     const auto ix = cast<int>(floor(x)), iy = cast<int>(floor(y));
     const auto fx = x-floor(x), fy = y-floor(y);
     auto pixel = [&](Int px, Int py) {
-        const auto u = cast<std::uint32_t>((px + int(env.width)) % int(env.width));
-        const auto v = cast<std::uint32_t>(clamp(cast<float>(py), 0.f, float(env.height)-1.f));
-        return xyz(env.radiance_pdf->read(v*env.width+u));
+        if (env.projection == EnvironmentProjection::EqualArea)
+            return xyz(env.radiance_pdf->read(equal_area_texel(px, py, env.width, env.height)));
+        const auto column = cast<std::uint32_t>((px + int(env.width)) % int(env.width));
+        const auto row = cast<std::uint32_t>(clamp(cast<float>(py), 0.f, float(env.height) - 1.f));
+        return xyz(env.radiance_pdf->read(row * env.width + column));
     };
     const auto top = scale(pixel(ix,iy),1.f-fx)+scale(pixel(ix+1,iy),fx);
     const auto bottom = scale(pixel(ix,iy+1),1.f-fx)+scale(pixel(ix+1,iy+1),fx);

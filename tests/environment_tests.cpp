@@ -225,6 +225,34 @@ void filtered_sampling_support() {
     }
 }
 
+void latitude_polar_integrals() {
+    // 157/158 straddle the analytic/Taylor switch; tall maps stress polar precision.
+    for (const unsigned height : {157u, 158u, 4096u, 65536u}) {
+        sowilo::Environment source;
+        source.image = {1, height, std::vector<Vec3>(height)};
+        for (const unsigned bright : {0u, 1u, height - 2, height - 1}) {
+            source.image.pixels[bright] = {1, 1, 1};
+            const auto env = sowilo::make_environment_distribution(source);
+            const unsigned first = bright == 0 ? 0 : bright - 1;
+            const unsigned last = std::min(bright + 1, height - 1);
+            double integral = 0.;
+            for (unsigned y = first; y <= last; ++y)
+                integral += luminance(latitude_cell_integral(source, 0, y));
+            near(env.integral / integral, 1., "polar energy relative to independent quadrature", 1e-10);
+            double normalization = 0.;
+            for (unsigned y = 0; y < height; ++y) {
+                const double mass = env.radiance_pdf[y][3] * area(y, 1, height);
+                const double expected = y >= first && y <= last ?
+                    luminance(latitude_cell_integral(source, 0, y)) / integral : 0.;
+                near(mass, expected, "polar cell probability agrees with quadrature", 1e-7);
+                normalization += mass;
+            }
+            near(normalization, 1., "polar PDF normalization", 1e-7);
+            source.image.pixels[bright] = {};
+        }
+    }
+}
+
 void equal_area_mapping(runes::Device &device) {
     using namespace runes;
     const std::array<sowilo::Vec2,6> axes{{{.5f,.5f},{1,1},{1,.5f},{0,.5f},{.5f,1},{.5f,0}}};
@@ -476,6 +504,7 @@ int main(int argc, char **argv) {
         }
         equal_area_mapping(device);
         latitude_reconstruction(device);
+        latitude_polar_integrals();
         large_map_alias_precision(device, 2048, 1024);
         large_map_alias_precision(device, 3000, 2000);
         std::cout << "environment normalization, alias sampling, rotations, solid-angle PDFs and CPU/device agreement passed\n";
