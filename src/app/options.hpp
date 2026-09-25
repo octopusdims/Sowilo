@@ -29,6 +29,8 @@ struct RenderOptions {
     bool volume_statistics{};
     FunctionalSamplingSettings functional;
     VolumeControlSettings volume_control;
+    std::uint32_t ray_marching_steps{16};
+    SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
 };
 struct CliOptions { Command command{Command::Render}; RenderOptions render; };
 struct AovOutput { Aov kind; std::filesystem::path path; };

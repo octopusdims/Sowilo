@@ -12,10 +12,11 @@ inline Float3 volume_light_radiance(const GpuScene &scene,const GpuMaterials &ma
     UInt cutout_seed,UInt volume_seed,UInt medium,UInt &invalid,
     TransmittanceKind estimator=TransmittanceKind::ResidualRatio,
     VolumeSamplingKind distance_sampling=VolumeSamplingKind::Functional,volume::TrackingStatistics *statistics=nullptr,
-    FunctionalSamplingSettings functional={}) {
+    FunctionalSamplingSettings functional={},volume::UrmWorkspace *workspace=nullptr,
+    unsigned ray_steps=16,SeriesOrderDistribution series_order=SeriesOrderDistribution::Poisson) {
     Float3 emitted=runes::float3{},beta=runes::float3{1,1,1};
     Float start=0.f,tmin=0.f;
-    while_([&]{return (maximum_component(beta)>0.f)&(invalid==0u);},[&]{
+    while_([&]{return (volume::absolute_max_component(beta)>0.f)&(invalid==0u);},[&]{
         const auto hit=trace_accepted(scene,materials,Ray{origin,direction,tmin,Float{0x1.fffffep127f}},
             cone_width,cone_spread,sampling::pcg_step(cutout_seed));
         Float end=0x1.fffffep127f;
@@ -23,7 +24,7 @@ inline Float3 volume_light_radiance(const GpuScene &scene,const GpuMaterials &ma
         if (distance_sampling==VolumeSamplingKind::Functional) {
             const auto integral=volume::sample_functional(volumes,origin+scale(direction,start),direction,
                 end-start,beta,sampling::pcg_step(volume_seed),invalid,medium,estimator,Bool{false},volume::UnitFluence{},statistics,
-                Float3{runes::float3{1,1,1}},functional);
+                Float3{runes::float3{1,1,1}},functional,workspace,ray_steps,series_order);
             emitted+=integral.emission;
         } else emitted=emitted+volume::emission_integral(volumes,origin+scale(direction,start),direction,
             end-start,beta,sampling::pcg_step(volume_seed),invalid,medium,statistics);

@@ -259,6 +259,140 @@ void homogeneous_source_test(Device &device,unsigned count) {
     }
     std::cout<<"homogeneous source under trilinear attenuation passed\n";
 }
+void estimator_guided_sampling_test(Device &device,unsigned count) {
+    nanovdb::tools::build::FloatGrid source(0.f); auto access=source.getAccessor();
+    for (int x=0;x<8;++x) for (int y=0;y<8;++y) for (int z=0;z<8;++z)
+        access.setValue({x,y,z},.2f+.2f*x);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto density=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    const std::array media{Medium{.kind=MediumKind::Grid,.sigma_a={.12f,.24f,.36f},
+        .sigma_s={.18f,.16f,.14f},.grid=density,.emission={.4f,.2f,.1f}}};
+    const std::array regions{Volume{.medium_index=0,.bounds={{0,0,0},{7,7,7}}}};
+    const auto volumes=upload_volumes(device,media,regions);
+    constexpr unsigned fields=3;
+    for (const auto estimator:{TransmittanceKind::PowerSeriesCmf,TransmittanceKind::PowerSeriesCmfMajorant,
+        TransmittanceKind::UnbiasedRayMarching})
+        for (const auto guide:{FunctionalGuideKind::Estimator,FunctionalGuideKind::Rrt}) {
+            unsigned capacity=1;
+            auto output=device.create_buffer<float3>(count*fields);
+            auto errors=device.create_buffer<std::uint32_t>(count);
+            for (;;) {
+                auto samples=device.create_buffer<float3>(count*capacity);
+                auto means=device.create_buffer<float3>(count*capacity);
+                auto required=device.create_buffer<std::uint32_t>(count);
+                Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status,
+                    BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,
+                    BufferReadWrite<std::uint32_t> needed) {
+                    using namespace sowilo::gpu;
+                    const auto id=dispatch_id().x;
+                    needed.write(id,0u);
+                    volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,id,capacity};
+                    UInt invalid=0u;
+                    Float3 beta=float3{1,1,1};
+                    const auto result=volume::sample_functional(volumes,Float3{float3{-2,3,3}},
+                        Float3{float3{1,0,0}},Float{9.f},beta,sampling::pcg_hash(id+1531u),invalid,
+                        UInt{0u},estimator,Bool{true},volume::UnitFluence{},nullptr,
+                        Float3{float3{1,1,1}},FunctionalSamplingSettings{1,2,guide},&workspace);
+                    Float3 escape=float3{},scatter=float3{};
+                    if_else(result.collision.scattered,[&] { scatter=beta; },[&] { escape=beta; });
+                    out.write(id*fields,escape);
+                    out.write(id*fields+1u,scatter);
+                    out.write(id*fields+2u,result.emission);
+                    status.write(id,invalid);
+                };
+                const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+                require(commands.dispatch(pipeline(output,errors,samples,means,required),count));
+                require(require(device.submit(std::move(commands))).wait());
+                unsigned next=capacity;
+                for (const auto value:require(required.download())) next=std::max(next,value);
+                if (next==capacity) break;
+                capacity=next;
+            }
+            const auto values=require(output.download());
+            const auto flags=require(errors.download());
+            std::array<std::array<double,3>,fields> sums{},squares{};
+            for (unsigned i=0;i<count;++i) {
+                check(flags[i]==0,"estimator-guided functional numerical failure");
+                for (unsigned f=0;f<fields;++f) for (unsigned c=0;c<3;++c) {
+                    const auto value=values[i*fields+f][c];
+                    check(std::isfinite(value),"nonfinite estimator-guided contribution");
+                    sums[f][c]+=value;
+                    squares[f][c]+=double(value)*value;
+                }
+            }
+            for (unsigned c=0;c<3;++c) {
+                const double extinction=std::array{.3,.4,.5}[c];
+                const double tr=std::exp(-extinction*6.4);
+                const double integral=(1-tr)/extinction;
+                const std::array expected{tr,std::array{.18,.16,.14}[c]*integral,
+                    std::array{.4,.2,.1}[c]*integral};
+                for (unsigned f=0;f<fields;++f) {
+                    const double mean=sums[f][c]/count;
+                    const double variance=std::max(0.,squares[f][c]/count-mean*mean);
+                    near(mean,expected[f],6*std::sqrt(variance/count)+.002,
+                        "estimator-guided functional analytic mean");
+                }
+            }
+            std::cout<<"estimator-guided functional estimator="<<transmittance_name(estimator)
+                <<" guide="<<functional_guide_name(guide)<<" samples="<<count<<" passed\n";
+        }
+}
+void homogeneous_estimator_extension_test(Device &device) {
+    nanovdb::tools::build::FloatGrid source(0.f);auto access=source.getAccessor();
+    for(int x=0;x<8;++x)for(int y=0;y<8;++y)for(int z=0;z<8;++z)access.setValue({x,y,z},1.f);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    const std::array media{Medium{.kind=MediumKind::Homogeneous,.sigma_s={1,1,1},.emission={1,1,1}},
+        Medium{.kind=MediumKind::Grid,.sigma_s={.1f,.1f,.1f},.grid=grid}};
+    Volume remote_grid{.medium_index=1};remote_grid.object_to_world(1,3)=1000.f;
+    const std::array regions{Volume{.medium_index=0,.bounds={{0,-1,-1},{1e10f,1,1}}},remote_grid};
+    auto inert_media=media;inert_media[1].sigma_s={};
+    auto inert_regions=regions;inert_regions[1].object_to_world=Mat4{};
+    inert_regions[1].object_to_world(0,0)=1e10f;
+    auto source_media=inert_media;source_media[1].emission={1,1,1};
+    const std::array configurations{upload_volumes(device,media,regions),
+        upload_volumes(device,inert_media,inert_regions),upload_volumes(device,source_media,inert_regions)};
+    constexpr unsigned count=16;
+    auto output=device.create_buffer<float3>(count*3);
+    auto errors=device.create_buffer<std::uint32_t>(count);
+    auto samples=device.create_buffer<float3>(count),means=device.create_buffer<float3>(count);
+    auto needed=device.create_buffer<std::uint32_t>(count);
+    for(unsigned configuration=0;configuration<configurations.size();++configuration)
+      for(auto estimator:{TransmittanceKind::Ratio,TransmittanceKind::UnbiasedRayMarching})
+        for(auto guide:{FunctionalGuideKind::Estimator,FunctionalGuideKind::Rrt}) {
+            const auto volumes=configurations[configuration];
+            Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status,
+                BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,
+                BufferReadWrite<std::uint32_t> required) {
+                using namespace sowilo::gpu;
+                const auto id=dispatch_id().x;
+                UInt invalid=0u;required.write(id,0u);
+                volume::UrmWorkspace workspace{&tuples,&symmetric,&required,id,UInt{1u}};
+                Float3 beta=float3{-1,2,-3};
+                const auto result=volume::sample_functional(volumes,Float3{float3{0,0,0}},
+                    Float3{float3{1,0,0}},Float{1e10f},beta,sampling::pcg_hash(id+71u),invalid,
+                    UInt{0u},estimator,Bool{true},volume::UnitFluence{},nullptr,
+                    Float3{float3{1,1,1}},FunctionalSamplingSettings{1,1,guide},&workspace);
+                out.write(id*3u,beta);out.write(id*3u+1u,result.emission);
+                if_(!result.collision.scattered,[&] { invalid=1u; });
+                volume::sample_functional(volumes,Float3{float3{0,0,0}},
+                    Float3{float3{1,0,0}},Float{0.f},beta,sampling::pcg_hash(id+71u),invalid,
+                    UInt{0u},estimator,Bool{true},volume::UnitFluence{},nullptr,
+                    Float3{float3{1,1,1}},FunctionalSamplingSettings{1,1,guide},&workspace);
+                out.write(id*3u+2u,beta);status.write(id,invalid);
+            };
+            const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+            require(commands.dispatch(pipeline(output,errors,samples,means,needed),count));
+            require(require(device.submit(std::move(commands))).wait());
+            for(auto code:require(errors.download()))check(code==0,"homogeneous estimator extension numerical failure");
+            for(auto value:require(needed.download()))check(value==0,"irrelevant grid consumed URM workspace");
+            const auto values=require(output.download());
+            for(unsigned i=0;i<values.size();++i)for(unsigned c=0;c<3;++c)
+                near(values[i][c],std::array{-1.,2.,-3.}[c]*(configuration==2 && i%3==1?2:1),
+                    1e-5,"homogeneous signed scatter/emission or empty segment changed with unrelated grid");
+        }
+    std::cout<<"homogeneous estimator-guided segments with unrelated grid passed\n";
+}
 void long_homogeneous_source_test(Device &device) {
     constexpr float distance=1e10f;
     const std::array media{Medium{.kind=MediumKind::Homogeneous,.sigma_a={1,1,1},.emission={1,1,1}}};
@@ -305,6 +439,8 @@ int main(int argc,char **argv) {
         trilinear_integral_test(device);
         trilinear_integral_test(device,true);
         homogeneous_source_test(device,count);
+        estimator_guided_sampling_test(device,backend=="interpreter"?512:4096);
+        homogeneous_estimator_extension_test(device);
         long_homogeneous_source_test(device);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

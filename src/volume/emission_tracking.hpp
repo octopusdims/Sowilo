@@ -11,7 +11,7 @@ inline Float3 emission_integral(const GpuVolumes &volumes,V3 origin,V3 direction
     Walker walker(volumes,origin,direction,limit,medium,true,statistics,false);
     Float3 emitted=runes::float3{};
     UInt state=seed; Float t=0.f;
-    while_([&]{return (t<limit)&(invalid==0u)&(maximum_component(beta)>0.f);},[&]{
+    while_([&]{return (t<limit)&(invalid==0u)&(absolute_max_component(beta)>0.f);},[&]{
         const auto segment=walker.interval(t,limit);
         check_interval(t,segment.end,invalid);
         check_tracking_rate(segment.candidate_rate,invalid);

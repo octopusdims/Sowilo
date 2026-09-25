@@ -12,7 +12,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
     Walker walker(volumes,origin,direction,limit,medium,radiance && volumes.emissive,statistics,false);
     Collision result;
     UInt state = seed; Float t = 0.f;
-    while_([&] { return (t < limit) & (invalid == 0u) & !result.scattered & (maximum_component(beta) > 0.f); }, [&] {
+    while_([&] { return (t < limit) & (invalid == 0u) & !result.scattered & (absolute_max_component(beta) > 0.f); }, [&] {
         const auto segment = walker.interval(t,limit);
         check_interval(t,segment.end,invalid);
         check_tracking_rate(segment.candidate_rate,invalid);
@@ -40,7 +40,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
             // scattering/null continuation, including absorption-only sources.
             if (radiance && volumes.emissive) *radiance = *radiance + scale(beta*c.emission,1.f/segment.candidate_rate);
             const auto null = splat(segment.candidate_rate) - c.extinction;
-            const auto s = maximum_component(beta*c.scattering), n = maximum_component(beta*null);
+            const auto s = absolute_max_component(beta*c.scattering), n = absolute_max_component(beta*null);
             if_(s+n <= 0.f, [&] { beta = runes::float3{}; break_(); });
             const auto p = s/(s+n);
             if_else(random(state) < p, [&] {

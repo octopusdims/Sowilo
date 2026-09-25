@@ -37,7 +37,9 @@ inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface
 inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials &materials,
     const GpuVolumes &volumes, const Ray &shadow, F cone_width, F cone_spread,
     UInt cutout_seed, UInt volume_seed, UInt medium, UInt &invalid,
-    TransmittanceKind estimator = TransmittanceKind::ResidualRatio,volume::TrackingStatistics *statistics=nullptr) {
+    TransmittanceKind estimator = TransmittanceKind::ResidualRatio,volume::TrackingStatistics *statistics=nullptr,
+    unsigned ray_steps=16,SeriesOrderDistribution series_order=SeriesOrderDistribution::Poisson,
+    volume::UrmWorkspace *workspace=nullptr) {
     Float3 tr = runes::float3{1,1,1};
     if (!scene.has_medium_interfaces && volumes.regions.empty()) {
         if_(!unoccluded(scene,materials,shadow,cone_width,cone_spread,cutout_seed), [&] { tr = runes::float3{}; });
@@ -50,19 +52,21 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
     if (!scene.has_medium_interfaces) {
         if_else(unoccluded(scene,materials,shadow,cone_width,cone_spread,cutout_seed), [&] {
             if (!volumes.regions.empty())
-                tr = volume::transmittance(volumes,shadow.origin,direction,limit,volume_seed,invalid,medium,estimator,{.statistics=statistics});
+                tr = volume::transmittance(volumes,shadow.origin,direction,limit,volume_seed,invalid,medium,estimator,
+                    {.statistics=statistics,.ray_marching_steps=ray_steps,.series_order=series_order,.urm_workspace=workspace});
         }, [&] { tr = runes::float3{}; });
         return tr;
     }
     Float start = 0.f, tmin = shadow.t_min*length;
-    while_([&] { return (tmin < limit) & (maximum_component(tr) > 0.f) & (invalid == 0u); }, [&] {
+    while_([&] { return (tmin < limit) & (volume::absolute_max_component(tr) > 0.f) & (invalid == 0u); }, [&] {
         const auto hit = trace_accepted(scene,materials,Ray{shadow.origin,direction,tmin,limit},
             cone_width,cone_spread,sampling::pcg_step(cutout_seed));
         Float end = limit;
         if_(hit.hit, [&] { end = hit.t; });
         if (!volumes.regions.empty())
             tr = tr * volume::transmittance(volumes,shadow.origin+scale(direction,start),direction,
-                end-start,sampling::pcg_step(volume_seed),invalid,medium,estimator,{.statistics=statistics});
+                end-start,sampling::pcg_step(volume_seed),invalid,medium,estimator,
+                {.statistics=statistics,.ray_marching_steps=ray_steps,.series_order=series_order,.urm_workspace=workspace});
         if_(!hit.hit, [&] { break_(); });
         const auto boundary = scene.instance_media->read(hit.instance_index);
         // A refracting surface blocks a straight NEE connection. Only a null

@@ -28,10 +28,13 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--transmittance", "NAME", "rrt (default), rdt, rt or dt transmittance estimator", 1, true},
+    Option{"--transmittance", "NAME", "rrt (default), dt, rt, rdt, rm-*, ps-*, urm or urm-biased", 1, true},
+    Option{"--ray-steps", "N", "Ray-marching samples across heterogeneous support (16)", 1, true},
+    Option{"--series-order", "NAME", "Single-term order: poisson (default) or geometric", 1, true},
     Option{"--volume-sampling", "NAME", "collision (default) or functional distance sampling", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--volume-guide-rate", "N", "Functional guide Poisson rate multiplier (1)", 1, true},
+    Option{"--volume-guide", "NAME", "Functional guide: rrt (default) or estimator", 1, true},
     Option{"--volume-quadrature", "N", "Functional scattering nodes per piece (1)", 1, true},
     Option{"--volume-control", "NAME", "constant, trilinear-continuous or trilinear-discontinuous", 1, true},
     Option{"--volume-control-resolution", "N", "Super-grid cells/axis, power of two from 1 to 128", 1, true},
@@ -148,7 +151,23 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     else if (value == "rdt") o.transmittance = TransmittanceKind::ResidualDelta;
                     else if (value == "rt") o.transmittance = TransmittanceKind::Ratio;
                     else if (value == "dt") o.transmittance = TransmittanceKind::Delta;
-                    else throw std::invalid_argument("--transmittance must be rrt, rdt, rt or dt");
+                    else if (value == "rm-midpoint") o.transmittance = TransmittanceKind::RayMarchingMidpoint;
+                    else if (value == "rm-jittered") o.transmittance = TransmittanceKind::RayMarchingJittered;
+                    else if (value == "ps-single") o.transmittance = TransmittanceKind::PowerSeriesSingle;
+                    else if (value == "ps-truncated") o.transmittance = TransmittanceKind::PowerSeriesTruncated;
+                    else if (value == "ps-recursive") o.transmittance = TransmittanceKind::PowerSeriesRecursive;
+                    else if (value == "ps-cmf") o.transmittance = TransmittanceKind::PowerSeriesCmf;
+                    else if (value == "ps-cmf-majorant") o.transmittance = TransmittanceKind::PowerSeriesCmfMajorant;
+                    else if (value == "urm") o.transmittance = TransmittanceKind::UnbiasedRayMarching;
+                    else if (value == "urm-biased") o.transmittance = TransmittanceKind::BiasedRayMarching;
+                    else throw std::invalid_argument("unknown transmittance estimator");
+                }
+                else if (arg == "--ray-steps") o.ray_marching_steps=integer(take(),arg);
+                else if (arg == "--series-order") {
+                    const auto value=take();
+                    if (value=="poisson") o.series_order=SeriesOrderDistribution::Poisson;
+                    else if (value=="geometric") o.series_order=SeriesOrderDistribution::Geometric;
+                    else throw std::invalid_argument("--series-order must be poisson or geometric");
                 }
                 else if (arg == "--volume-sampling") {
                     const auto value=take();
@@ -158,6 +177,12 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 }
                 else if (arg == "--volume-statistics") o.volume_statistics=true;
                 else if (arg == "--volume-guide-rate") o.functional.guide_rate=integer(take(),arg);
+                else if (arg == "--volume-guide") {
+                    const auto value=take();
+                    if (value=="rrt") o.functional.guide=FunctionalGuideKind::Rrt;
+                    else if (value=="estimator") o.functional.guide=FunctionalGuideKind::Estimator;
+                    else throw std::invalid_argument("--volume-guide must be rrt or estimator");
+                }
                 else if (arg == "--volume-quadrature") o.functional.quadrature_samples=integer(take(),arg);
                 else if (arg == "--volume-control") {
                     const auto value=take();

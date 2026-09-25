@@ -2,6 +2,7 @@
 #include "volume/transmittance_function.hpp"
 #include "volume/delta_tracking.hpp"
 #include "volume/phase.hpp"
+#include "volume/ratio_tracking.hpp"
 
 namespace sowilo::gpu::volume {
 inline Float component_sum(V3 value) { return extract<0>(value)+extract<1>(value)+extract<2>(value); }
@@ -100,6 +101,181 @@ struct FunctionalSample {
     Float escape_probability=1.f; // Discrete probability, meaningful on escape.
 };
 struct UnitFluence { Float operator()(F) const { return Float{1.f}; } };
+inline Float3 absolute_components(V3 value) {
+    return make_float3(absolute(extract<0>(value)),absolute(extract<1>(value)),absolute(extract<2>(value)));
+}
+
+// Sowilo extension: select uniform quadrature nodes with a replayable random
+// transmittance function. The function seed depends only on ray seed and t bits;
+// candidate locations and reservoir decisions use disjoint streams. Selection
+// retains the exact G realization used for the numerator.
+inline FunctionalSample sample_functional_estimator(const GpuVolumes &volumes,V3 origin,V3 direction,F limit,
+    Float3 &beta,UInt seed,UInt &invalid,UInt medium,TransmittanceKind estimator,Bool scatter,
+    TrackingStatistics *statistics,V3 importance,FunctionalSamplingSettings settings,UrmWorkspace *workspace,
+    unsigned ray_steps,SeriesOrderDistribution series_order) {
+    Walker walker(volumes,origin,direction,limit,medium,volumes.emissive,statistics,false);
+    const auto original=Float3{beta};
+    const Float3 proposal_importance=settings.guide==FunctionalGuideKind::Rrt?
+        Float3{importance}:absolute_components(original);
+    UInt candidate_state=sampling::pcg_hash(seed^0x7f4a7c15u);
+    UInt emission_state=sampling::pcg_hash(seed^0xc2b2ae35u);
+    const auto function_seed=sampling::pcg_hash(seed^0x82a2b175u);
+    const auto guide_seed=sampling::pcg_hash(seed^0x9e3779b9u);
+    RayOpticalDepth prefix;
+    Float collision_mass=0.f,selected_weight=0.f;
+    Float selected_distance=limit;
+    Float3 selected_numerator=runes::float3{},selected_guide=runes::float3{};
+    Float emission_mass=0.f,emission_weight=0.f;
+    Float3 emission_numerator=runes::float3{};
+    Float3 analytic_emission=runes::float3{};
+    Float3 terminal_guide=runes::float3{1,1,1},terminal_target=runes::float3{1,1,1};
+    Float t=0.f;
+    while_([&] { return (t<limit)&(invalid==0u); },[&] {
+        const auto segment=walker.interval(t,limit,false);
+        check_interval(t,segment.end,invalid);
+        if_(invalid!=0u,[&] { break_(); });
+        const auto length=segment.end-t;
+        auto value_at=[&](F position,TransmittanceKind kind,UInt key,bool proposal=false) {
+            // Reuse deterministic prefix integrals from the candidate traversal.
+            // Each position still uses its original independent estimator stream.
+            auto ray=prefix;
+            accumulate_optical_depth(ray,segment,position-t);
+            const auto random=sampling::pcg_hash(key^bitcast<unsigned>(position));
+            return transmittance(volumes,origin,direction,position,random,invalid,medium,kind,
+                {.roulette=!proposal,.statistics=statistics,.ray_marching_steps=ray_steps,
+                    .series_order=series_order,.urm_workspace=workspace,.optical_depth=&ray});
+        };
+        auto guide_at=[&](F position) {
+            return value_at(position,settings.guide==FunctionalGuideKind::Estimator?estimator:TransmittanceKind::ResidualRatio,
+                settings.guide==FunctionalGuideKind::Estimator?function_seed:guide_seed,
+                settings.guide==FunctionalGuideKind::Rrt);
+        };
+        if_(maximum_component(segment.heterogeneous_extinction_bound)==0.f,[&] {
+            // Extend a single replayable prefix analytically over a homogeneous
+            // interval. Uniform nodes on a long tail can have no representable
+            // sample in its nonzero-transmittance region.
+            const auto prefix_guide=guide_at(t);
+            Float3 prefix_target=prefix_guide;
+            if (settings.guide==FunctionalGuideKind::Rrt)
+                prefix_target=value_at(t,estimator,function_seed);
+            const auto attenuation=attenuation_integral(segment.homogeneous_extinction,length);
+            if (volumes.emissive)
+                analytic_emission+=original*prefix_target*segment.homogeneous_emission*attenuation;
+            ControlPolynomial control;
+            control.c[0]=segment.homogeneous_extinction;
+            const TransmittancePiece piece{Float{t},segment.end,absolute_components(prefix_guide),
+                segment.homogeneous_extinction,control};
+            if_(scatter & (maximum_component(segment.homogeneous_scattering)>0.f),[&] {
+                DistanceReservoir node;
+                node.observe(piece,proposal_importance*absolute_components(prefix_guide)*
+                    segment.homogeneous_scattering,candidate_state,invalid);
+                collision_mass+=node.mass;
+                if_(open_random(candidate_state)*collision_mass<node.mass,[&] {
+                    selected_distance=node.distance;
+                    selected_numerator=original*prefix_target*
+                        exponential(segment.homogeneous_extinction,node.distance-t)*segment.homogeneous_scattering;
+                    selected_guide=node.transmittance*segment.homogeneous_scattering;
+                    selected_weight=node.point_weight;
+                });
+            });
+            if (volumes.emissive) if_(segment.grid_source_bound>0.f,[&] {
+                for_(settings.quadrature_samples,[&](UInt) {
+                    DistanceReservoir node;
+                    node.observe(piece,proposal_importance*absolute_components(prefix_guide),emission_state,invalid);
+                    if_(node.mass>0.f,[&] {
+                        const auto source=walker.grid_emission(node.distance);
+                        const auto weight=component_sum(proposal_importance*node.transmittance*source);
+                        const auto mass=weight*node.mass/(node.point_weight*float(settings.quadrature_samples));
+                        emission_mass+=mass;
+                        if_(open_random(emission_state)*emission_mass<mass,[&] {
+                            emission_numerator=original*prefix_target*
+                                exponential(segment.homogeneous_extinction,node.distance-t)*source;
+                            emission_weight=weight;
+                        });
+                    });
+                });
+            });
+            terminal_guide=prefix_guide*exponential(segment.homogeneous_extinction,length);
+            terminal_target=prefix_target*exponential(segment.homogeneous_extinction,length);
+            accumulate_optical_depth(prefix,segment,length);
+            t=segment.end;
+            continue_();
+        });
+        if_(scatter & ((maximum_component(segment.scattering_average)>0.f) |
+            (maximum_component(segment.heterogeneous_extinction_bound)>0.f)),[&] {
+            for_(settings.quadrature_samples,[&](UInt) {
+                const auto position=minimum(next_float_down(segment.end),t+length*open_random(candidate_state));
+                const PhaseMixture phase(volumes,RayPoint{origin,direction,Float{position},Float{limit}},medium);
+                if (statistics) statistics->extinction_queries+=1u;
+                const auto sigma=phase.scattering_coefficient();
+                const auto guide=guide_at(position);
+                Float3 target=guide;
+                if (settings.guide==FunctionalGuideKind::Rrt)
+                    target=value_at(position,estimator,function_seed);
+                const auto numerator=original*target*sigma;
+                const auto weight=component_sum(proposal_importance*absolute_components(guide*sigma));
+                const auto mass=weight*length/float(settings.quadrature_samples);
+                collision_mass+=mass;
+                if_(open_random(candidate_state)*collision_mass<mass,[&] {
+                    selected_distance=position; selected_numerator=numerator;
+                    selected_guide=absolute_components(guide*sigma);
+                    selected_weight=weight;
+                });
+            });
+        });
+        if (volumes.emissive) if_((maximum_component(segment.homogeneous_emission)>0.f) |
+            (segment.grid_source_bound>0.f),[&] {
+            for_(settings.quadrature_samples,[&](UInt) {
+                const auto position=minimum(next_float_down(segment.end),t+length*open_random(emission_state));
+                const auto source=walker.coefficients(position).emission;
+                if (statistics) statistics->emission_queries+=1u;
+                const auto guide=guide_at(position);
+                Float3 target=guide;
+                if (settings.guide==FunctionalGuideKind::Rrt)
+                    target=value_at(position,estimator,function_seed);
+                const auto numerator=original*target*source;
+                const auto weight=component_sum(proposal_importance*absolute_components(guide*source));
+                const auto mass=weight*length/float(settings.quadrature_samples);
+                emission_mass+=mass;
+                if_(open_random(emission_state)*emission_mass<mass,[&] {
+                    emission_numerator=numerator; emission_weight=weight;
+                });
+            });
+        });
+        if_(segment.end==limit,[&] {
+            terminal_guide=guide_at(limit);
+            terminal_target=terminal_guide;
+            if (settings.guide==FunctionalGuideKind::Rrt)
+                terminal_target=value_at(limit,estimator,function_seed);
+        });
+        accumulate_optical_depth(prefix,segment,length);
+        t=segment.end;
+    });
+    FunctionalSample result;
+    result.emission=analytic_emission;
+    if_(emission_mass>0.f,[&] {
+        result.emission+=scale(emission_numerator,emission_mass/emission_weight);
+    });
+    const auto escape_mass=component_sum(proposal_importance*absolute_components(terminal_guide));
+    const auto total=collision_mass+escape_mass;
+    beta=runes::float3{};
+    if_(total>0.f,[&] {
+        result.escape_probability=escape_mass/total;
+        if_else(open_random(candidate_state)*total<collision_mass,[&] {
+            result.collision.scattered=true;
+            result.collision.distance=selected_distance;
+            result.joint_distance_denominator=selected_weight/total;
+            beta=scale(selected_numerator,1.f/result.joint_distance_denominator);
+            result.guide_factor=selected_guide;
+        },[&] {
+            beta=scale(original*terminal_target,1.f/result.escape_probability);
+            result.guide_factor=absolute_components(terminal_guide);
+        });
+    });
+    check_tracking_weight(beta,invalid);
+    check_tracking_weight(result.emission,invalid);
+    return result;
+}
 
 // Each piece contributes N quadrature nodes with within-piece density b.
 // Resampling nodes with probabilities p and dividing by N*b*p preserves the sum
@@ -112,9 +288,18 @@ FunctionalSample sample_functional(const GpuVolumes &volumes,V3 origin,V3 direct
     Float3 &beta,UInt seed,UInt &invalid,UInt medium=UInt{0u},
     TransmittanceKind estimator=TransmittanceKind::ResidualRatio,Bool scatter=Bool{true},
     Fluence fluence={},TrackingStatistics *statistics=nullptr,V3 importance=Float3{runes::float3{1,1,1}},
-    FunctionalSamplingSettings settings={}) {
+    FunctionalSamplingSettings settings={},UrmWorkspace *workspace=nullptr,
+    unsigned ray_steps=16,SeriesOrderDistribution series_order=SeriesOrderDistribution::Poisson) {
     if (!settings.guide_rate || !settings.quadrature_samples)
         throw std::invalid_argument("functional guide rate and quadrature count must be positive");
+    bool has_grid=false;
+    for (const auto &region:volumes.regions) has_grid|=region.grid;
+    const bool old_estimator=estimator==TransmittanceKind::Delta || estimator==TransmittanceKind::Ratio ||
+        estimator==TransmittanceKind::ResidualDelta || estimator==TransmittanceKind::ResidualRatio;
+    if (has_grid && (settings.guide==FunctionalGuideKind::Estimator || !old_estimator))
+        return sample_functional_estimator(volumes,origin,direction,limit,beta,seed,invalid,medium,
+            estimator,scatter,statistics,importance,settings,workspace,ray_steps,series_order);
+    if (!old_estimator) estimator=TransmittanceKind::ResidualRatio;
     if_(!finite3(importance) | (maximum_component(-importance)>0.f) | !(maximum_component(importance)>0.f),
         [&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
     Walker walker(volumes,origin,direction,limit,medium,volumes.emissive,statistics);

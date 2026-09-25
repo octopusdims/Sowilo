@@ -1,5 +1,6 @@
 #include "volume/transport.hpp"
 #include "volume/functional_sampling.hpp"
+#include "volume/emission_tracking.hpp"
 #include "volume/density_grid.hpp"
 #include "volume/blackbody.hpp"
 #include "volume/residual_control.hpp"
@@ -149,7 +150,7 @@ void residual_tracking(Device &device, unsigned count) {
     host.media[0].sigma_a={2e-38f,4e-38f,0};
     host.volumes[0].object_to_world(0,0)=5e36f;
     const auto dilute=upload_volumes(device,host.media,host.volumes);
-    constexpr unsigned fields=14;
+    constexpr unsigned fields=24;
     auto output=device.create_buffer<float3>(count*fields);
     auto status=device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
@@ -177,6 +178,26 @@ void residual_tracking(Device &device, unsigned count) {
             TransmittanceKind::ResidualDelta));
         out.write(id*fields+13u,volume::transmittance(constant,Float3{float3{2,3,3}},direction,Float{3.f},seed,invalid,
             UInt{0u},TransmittanceKind::ResidualDelta));
+        out.write(id*fields+14u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::RayMarchingMidpoint));
+        out.write(id*fields+15u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::RayMarchingJittered));
+        out.write(id*fields+16u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::PowerSeriesSingle));
+        out.write(id*fields+17u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::PowerSeriesSingle,{.series_order=SeriesOrderDistribution::Geometric}));
+        out.write(id*fields+18u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::PowerSeriesTruncated));
+        out.write(id*fields+19u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::PowerSeriesRecursive));
+        out.write(id*fields+20u,volume::transmittance(ramp,origin,direction,Float{7.f},seed,invalid,UInt{0u},
+            TransmittanceKind::PowerSeriesCmf));
+        out.write(id*fields+21u,volume::transmittance(constant,Float3{float3{2,3,3}},direction,Float{3.f},seed,invalid,
+            UInt{0u},TransmittanceKind::PowerSeriesTruncated));
+        out.write(id*fields+22u,volume::transmittance(constant,Float3{float3{2,3,3}},direction,Float{3.f},seed,invalid,
+            UInt{0u},TransmittanceKind::PowerSeriesRecursive));
+        out.write(id*fields+23u,volume::transmittance(constant,Float3{float3{2,3,3}},direction,Float{3.f},seed,invalid,
+            UInt{0u},TransmittanceKind::PowerSeriesCmf));
         errors.write(id,invalid);
     };
     const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
@@ -190,7 +211,10 @@ void residual_tracking(Device &device, unsigned count) {
         sums[j][c]+=value; squares[j][c]+=double(value)*value;
         if (j==11 && c==0 && value>1.f) above_one=true;
         if (j==0) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,"constant grid interior has sample-wise analytic transmittance");
-        if (j==13) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,"constant grid residual delta analytic transmittance");
+        if (j==13) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),2e-6f,
+            "constant grid residual delta analytic transmittance");
+        if (j==14) near(value,std::exp(-(c==0?.1f:c==1?.25f:0.f)*6.3f),2e-5f,
+            "midpoint ray marching integrates a linear extinction exactly");
         if (j==10) check(value==0.f || value==1.f,"delta transmittance must be binary per channel");
         if (j==12) check(value==0.f || (value>0.f && value<=1.f),"residual delta transmittance range");
         if (j==4) near(value,1.f,0,"inactive boundary grid is vacuum");
@@ -201,7 +225,13 @@ void residual_tracking(Device &device, unsigned count) {
     check(above_one,"signed residual compensation was clamped to physical transmittance");
     for (unsigned c=0;c<3;++c) {
         const double expected=std::exp(-(c==0?.1:c==1?.25:0.)*6.3);
-        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u,11u,12u}) near(float(sums[j][c]/count),float(expected),.018f,"linear density tracking mean");
+        for (unsigned j : {1u,2u,5u,6u,8u,9u,10u,11u,12u,14u,15u,16u,17u})
+            near(float(sums[j][c]/count),float(expected),.018f,"linear density estimator mean");
+        for (unsigned j : {18u,19u,20u})
+            near(float(sums[j][c]/count),float(expected),.035f,"linear density truncated-series mean");
+        for (unsigned j : {21u,22u,23u})
+            near(float(sums[j][c]/count),std::exp(-(c==0?.1f:c==1?.25f:0.f)*3),.035f,
+                "constant density truncated-series mean with a loose majorant");
         near(float(sums[3][c]/count),float(expected)*std::exp(-float(c+1)*.03f*7),.018f,
             "homogeneous overlap preserves expected transmittance with roulette");
         const double variance=squares[0][c]/count-std::pow(sums[0][c]/count,2);
@@ -1024,12 +1054,597 @@ void emission_independent_transport(Device &device) {
         near(volumes.regions[0].emission_sampling_rate/expected,1.f,2e-6f,"scaled emission proposal rate");
     }
 }
+void poisson_cmf_orders(Device &device) {
+    constexpr std::array<double,4> means{.1,1.,8.,128.};
+    auto output=device.create_buffer<std::uint32_t>(means.size());
+    Kernel1D kernel=[=](BufferWrite<std::uint32_t> out) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        Float mean=0.f;
+        for (unsigned i=0;i<means.size();++i)
+            if_(id==i,[&] { mean=float(means[i]); });
+        out.write(id,volume::poisson_cmf_99(mean));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),means.size()));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto orders=require(output.download());
+    for (unsigned i=0;i<means.size();++i) {
+        const auto lambda=means[i];
+        double probability=std::exp(-lambda),cdf=probability;
+        unsigned expected=0;
+        while (cdf<.99) { ++expected; probability*=lambda/expected; cdf+=probability; }
+        check(orders[i]==expected,"Poisson CMF 99% order differs from FP64 reference");
+    }
+}
+void loose_majorant_series(Device &device) {
+    auto host=slab();
+    auto density=constant_grid();
+    density->hierarchy.majorants={{64.f,0u,0.f,1.f}};
+    host.media[0].kind=MediumKind::Grid;
+    host.media[0].grid=density;
+    host.media[0].sigma_a={1.f,1.f,1.f};
+    host.media[0].sigma_s={};
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    constexpr unsigned count=256,fields=3;
+    auto output=device.create_buffer<float3>(count*fields);
+    auto status=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> error) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x,seed=sampling::pcg_hash(id+901u);
+        UInt invalid=0u;
+        const Float3 origin=float3{2,2,2},direction=float3{0,0,1};
+        out.write(id*fields,volume::transmittance(volumes,origin,direction,Float{2.f},seed,invalid,
+            UInt{0u},TransmittanceKind::PowerSeriesSingle));
+        out.write(id*fields+1u,volume::transmittance(volumes,origin,direction,Float{2.f},seed,invalid,
+            UInt{0u},TransmittanceKind::PowerSeriesSingle,
+            {.series_order=SeriesOrderDistribution::Geometric}));
+        out.write(id*fields+2u,volume::transmittance(volumes,origin,direction,Float{2.f},seed,invalid,
+            UInt{0u},TransmittanceKind::PowerSeriesCmf));
+        error.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    const auto errors=require(status.download());
+    std::array<double,fields> sums{};
+    for (unsigned i=0;i<count;++i) {
+        check(errors[i]==0,"high-depth series numerical failure");
+        for (unsigned field=0;field<fields;++field) {
+            const auto value=values[i*fields+field][0];
+            check(std::isfinite(value) && value>=0,"high-depth series produced nonfinite estimate");
+            sums[field]+=value;
+        }
+    }
+    near(float(sums[0]/count),std::exp(-2.f),.035f,"high-depth Poisson series mean");
+    near(float(sums[2]/count),std::exp(-2.f),.035f,"high-depth CMF series mean");
+}
+void paper_series_statistics(Device &device,unsigned count) {
+    auto host=slab();auto density=constant_grid();
+    density->hierarchy.majorants={{2.f,0u,0.f,1.f}};
+    host.media[0].kind=MediumKind::Grid;host.media[0].grid=density;
+    host.media[0].sigma_a={.5f,.5f,.5f};host.media[0].sigma_s={};
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    constexpr std::array methods{TransmittanceKind::PowerSeriesTruncated,
+        TransmittanceKind::PowerSeriesRecursive,TransmittanceKind::PowerSeriesCmf};
+    auto output=device.create_buffer<float3>(count);
+    auto queries=device.create_buffer<uint3>(count);auto errors=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<uint3> cost,BufferWrite<std::uint32_t> status) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;UInt invalid=0u;
+        std::array<Float,3> values{Float{0.f},Float{0.f},Float{0.f}};
+        std::array<UInt,3> counts{UInt{0u},UInt{0u},UInt{0u}};
+        for(unsigned m=0;m<3;++m) {
+            volume::TrackingStatistics statistics;
+            values[m]=extract<0>(volume::transmittance(volumes,Float3{float3{2,2,2}},
+                Float3{float3{0,0,1}},Float{1.f},sampling::pcg_hash(id+713u+7919u*m),invalid,
+                UInt{0u},methods[m],{.statistics=&statistics}));
+            counts[m]=statistics.extinction_queries;
+        }
+        out.write(id,make_float3(values[0],values[1],values[2]));
+        cost.write(id,make_uint3(counts[0],counts[1],counts[2]));status.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,queries,errors),count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());const auto costs=require(queries.download());
+    for(auto error:require(errors.download()))check(error==0,"paper series numerical failure");
+    std::array<double,3> sums{},squares{},query_sums{};
+    std::array<unsigned,5> histogram{};
+    for(unsigned i=0;i<count;++i) {
+        if(costs[i][0]<histogram.size())++histogram[costs[i][0]];
+        check(costs[i][2]>=5,"CMF omitted the compulsory post-crossing term");
+        for(unsigned m=0;m<3;++m) {
+            sums[m]+=values[i][m];squares[m]+=double(values[i][m])*values[i][m];query_sums[m]+=costs[i][m];
+        }
+    }
+    for(unsigned m=0;m<3;++m) {
+        const double mean=sums[m]/count,variance=(squares[m]-sums[m]*mean)/(count-1);
+        near(float(mean),std::exp(-.5f),float(6*std::sqrt(variance/count)+2e-5),"paper series analytic mean");
+    }
+    double probability=std::exp(-1.);
+    for(unsigned k=0;k<histogram.size();++k) {
+        if(k)probability/=k;
+        near(float(histogram[k])/count,float(probability),float(6*std::sqrt(probability*(1-probability)/count)),
+            "Poisson prefix query PMF");
+    }
+    constexpr double a=.5;
+    const auto expected_variance=std::exp(-2.)*((2*a+1)*std::exp(a)-std::exp(2*a));
+    const auto variance=(squares[1]-sums[1]*sums[1]/count)/(count-1);
+    near(float(variance/expected_variance),1.f,.18f,"cumulative roulette uniform-medium variance");
+    near(float(query_sums[0]/count),1.f,float(6/std::sqrt(double(count))),"Poisson prefix expected cost");
+    near(float(query_sums[1]/count),float(std::exp(a)),.08f,"cumulative roulette expected cost");
+    near(float(query_sums[2]/count),5.1938194f,.08f,"CMF expected cost including compulsory term");
+}
+void urm_physical_endpoints(Device &device) {
+    auto grid=constant_grid();
+    grid->hierarchy.majorants={{2.f,1u,0.f,1.f}};
+    for(unsigned child=0;child<8;++child)
+        grid->hierarchy.majorants.push_back({2.f,0u,0.f,child&1u?1e-9f:2.f});
+    const std::array media{Medium{.kind=MediumKind::Grid,.sigma_a={1,1,1},.grid=grid}};
+    const std::array regions{Volume{.medium_index=0}};
+    const auto volumes=upload_volumes(device,media,regions);
+    auto output=device.create_buffer<float3>(3);auto status=device.create_buffer<std::uint32_t>(3);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        for(unsigned i=0;i<3;++i) {
+            const Float3 origin=float3{2,2,i==0?2.f:i==1?7.f:-2.f};
+            const Float3 direction=float3{0,0,i==1?-1.f:1.f};
+            const Float limit=i<2?5.f:12.f;UInt invalid=0u;
+            volume::Walker walker(volumes,origin,direction,limit,UInt{0u},false,nullptr,false);
+            const auto ray=volume::measure_optical_depth(walker,limit,invalid);
+            const auto difference=volume::urm_endpoint_difference(walker,limit,ray.mean_mass,invalid);
+            const auto expected=i<2?(i==0?1.f:-1.f)*(1e9f-.5f):0.f;
+            out.write(i,make_float3(extract<0>(difference)/ray.mean_mass,Float{expected},
+                extract<0>(difference)));errors.write(i,invalid);
+        }
+    };
+    const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),1));require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());for(auto code:require(status.download()))check(code==0,"endpoint traversal failure");
+    for(unsigned i=0;i<2;++i)near(values[i][0]/values[i][1],1.f,2e-6f,"warped endpoint missed low-mass terminal cell");
+    near(values[2][2],0.f,0.f,"complete compact support has nonzero endpoint correction");
+}
+void cmf_guiding(Device &device,unsigned count) {
+    // Exact constant extinction, but different conservative bounds and guide
+    // proxies in the two cells. This isolates the CDF and 1/p compensation.
+    for (const auto estimator:{TransmittanceKind::PowerSeriesCmf,TransmittanceKind::PowerSeriesCmfMajorant})
+      for (bool zero_mean:{false,true}) {
+        const bool mean_guide=estimator==TransmittanceKind::PowerSeriesCmf;
+        auto grid=constant_grid();
+        grid->hierarchy.majorants={{4.f,1u,0.f,1.f}};
+        for (unsigned child=0;child<8;++child)
+            grid->hierarchy.majorants.push_back(child&1u?MajorantNode{4.f,0u,0.f,1.5f}:
+                MajorantNode{1.f,0u,0.f,zero_mean?0.f:.25f});
+        const float split=(grid->hierarchy.bounds.min.z+grid->hierarchy.bounds.max.z)*.5f;
+        const std::array media{
+            Medium{.kind=MediumKind::Grid,.sigma_a={.1f,.25f,.5f},.grid=grid},
+            Medium{.kind=MediumKind::Homogeneous,.sigma_a={.02f,.03f,.04f}}};
+        const std::array regions{Volume{.medium_index=0},
+            Volume{.medium_index=1,.bounds={{0,0,0},{7,7,7}}}};
+        const auto volumes=upload_volumes(device,media,regions);
+        constexpr unsigned fields=4;
+        auto output=device.create_buffer<float3>(count*fields);
+        auto errors=device.create_buffer<std::uint32_t>(count);
+        Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
+            using namespace sowilo::gpu;const auto id=dispatch_id().x;
+            const Float3 origin=float3{2,2,split-1.5f},direction=float3{0,0,1};
+            UInt invalid=0u;
+            volume::Walker walker(volumes,origin,direction,Float{3.f},UInt{0u},false,nullptr,false);
+            const auto ray=volume::measure_optical_depth(walker,Float{3.f},invalid);
+            const auto u=(cast<float>(id%4u)+.5f)/4.f;
+            out.write(id*fields,volume::optical_depth_sample(walker,Float{3.f},
+                mean_guide?ray.mean_mass:ray.majorant,u,true,
+                invalid,mean_guide,volume::OpticalDepthIntegrand::MajorantResidual));
+            out.write(id*fields+1u,make_float3(ray.majorant,ray.mean_mass,extract<2>(ray.homogeneous)));
+            const auto seed=sampling::pcg_hash(id+947u);
+            const auto full=volume::transmittance(volumes,origin,direction,Float{3.f},seed,invalid,
+                UInt{0u},estimator);
+            out.write(id*fields+2u,full);
+            const auto prepared=volume::transmittance(volumes,origin,direction,Float{3.f},seed,invalid,
+                UInt{0u},estimator,{.optical_depth=&ray});
+            const auto reverse=volume::transmittance(volumes,Float3{float3{2,2,split+1.5f}},
+                Float3{float3{0,0,-1}},Float{3.f},seed,invalid,UInt{0u},estimator);
+            out.write(id*fields+3u,make_float3(volume::absolute_max_component(prepared-full),
+                extract<0>(reverse),extract<2>(reverse)));
+            status.write(id,invalid);
+        };
+        const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+        require(commands.dispatch(pipeline(output,errors),count));
+        require(require(device.submit(std::move(commands))).wait());
+        for (auto error:require(errors.download()))check(error==0,"CMF numerical failure");
+        const auto values=require(output.download());
+        const double low_rate=mean_guide?(zero_mean?.5:.125):.5,high_rate=mean_guide?.75:2.;
+        const double mass=1.5*(low_rate+high_rate);
+        const std::array<double,3> sigma{.1,.25,.5},homogeneous{.02,.03,.04};
+        std::array<double,5> sums{},squares{};
+        unsigned zeroth_only=0;
+        for (unsigned i=0;i<count;++i) {
+            const double u=(i%4+.5)/4;
+            const bool low=u<low_rate/(low_rate+high_rate);
+            for (unsigned c=0;c<3;++c) {
+                const double expected=((low?.5:2.)-sigma[c])*mass/(low?low_rate:high_rate);
+                near(values[i*fields][c],float(expected),4e-6f,"CMF local residual / guide PDF");
+                if (!mean_guide) check(values[i*fields][c]<=values[i*fields+1][0],
+                    "majorant-guided residual exceeded the roulette scale");
+                const auto v=values[i*fields+2][c];
+                check(v>=0,"majorant-residual CMF must stay nonnegative");
+                sums[c]+=v;squares[c]+=double(v)*v;
+            }
+            near(values[i*fields+1][0],3.75f,2e-6f,"CMF pivot must remain integrated majorant");
+            near(values[i*fields+1][1],float(1.5*((zero_mean?.5:.125)+.75)),2e-6f,
+                "CMF mean guide mass / zero-mean support");
+            near(values[i*fields+1][2],.12f,2e-6f,"CMF homogeneous overlap");
+            near(values[i*fields+3][0],0.f,0.f,"CMF prepared interval changed the random function");
+            // In blue the low cell has zero residual (up to outward rounding).
+            // The whole series collapses iff its first lookup picks that cell.
+            // Distinguish the selected CDF through the production estimator.
+            if (std::abs(values[i*fields+2][2]-std::exp(-3.87))<2e-6)++zeroth_only;
+            for (unsigned c=0;c<2;++c) {
+                const auto v=values[i*fields+3][c+1];sums[c+3]+=v;squares[c+3]+=double(v)*v;
+            }
+        }
+        const double probability=low_rate/(low_rate+high_rate);
+        near(float(zeroth_only)/count,float(probability),float(6*std::sqrt(probability*(1-probability)/count)),
+            "CMF did not use the selected CDF for its first residual sample");
+        for (unsigned c=0;c<5;++c) {
+            const unsigned channel=c<3?c:(c-3)*2;
+            const double mean=sums[c]/count,variance=(squares[c]-sums[c]*mean)/(count-1);
+            near(float(mean),float(std::exp(-3*(sigma[channel]+homogeneous[channel]))),
+                float(6*std::sqrt(variance/count)+2e-5),"CMF analytic RGB mean");
+        }
+    }
+}
+void marching_common_shift(Device &device,unsigned count) {
+    nanovdb::tools::build::FloatGrid source(0.f);auto access=source.getAccessor();
+    for(int x=0;x<8;++x)for(int y=0;y<8;++y)for(int z=0;z<8;++z)access.setValue({x,y,z},.2f+.2f*x);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    auto host=slab();host.media[0].kind=MediumKind::Grid;host.media[0].grid=grid;
+    host.media[0].sigma_a={1,1,1};host.media[0].sigma_s={};
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    auto output=device.create_buffer<float3>(count);auto errors=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
+        using namespace sowilo::gpu;const auto id=dispatch_id().x;
+        const auto seed=sampling::pcg_hash(id+1337u);UInt invalid=0u,state=seed;
+        const auto offset=volume::optical_depth_random(state);
+        const auto result=volume::ray_marching(volumes,Float3{float3{0,3,3}},Float3{float3{1,0,0}},
+            Float{7.f},seed,invalid,UInt{0u},4,true);
+        out.write(id,make_float3(extract<0>(result.optical_depth),extract<0>(result.transmittance),offset));
+        status.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,errors),count));require(require(device.submit(std::move(commands))).wait());
+    double sum=0.,squares=0.,sum_t=0.;
+    for(const auto value:require(output.download())) {
+        near(value[0],6.3f+2.45f*(value[2]-.5f),5e-6f,"ray marching did not reuse a common shift");
+        sum+=value[0];squares+=double(value[0])*value[0];sum_t+=value[1];
+    }
+    for(auto error:require(errors.download()))check(error==0,"common-shift marching numerical failure");
+    const double variance=(squares-sum*sum/count)/(count-1),expected=2.45*2.45/12;
+    near(float(variance/expected),1.f,.12f,"common-shift optical-depth variance");
+    const double t=std::exp(-6.3)*std::sinh(1.225)/1.225;
+    near(float(sum_t/count),float(t),float(.12*t),"common-shift exponential bias");
+}
+void optical_depth_reuse(Device &device) {
+    nanovdb::tools::build::FloatGrid source(0.f);auto access=source.getAccessor();
+    for(int x=0;x<16;++x)for(int y=0;y<8;++y)for(int z=0;z<8;++z)
+        if(x<4 || x>=12)access.setValue({x,y,z},.2f+.05f*x);
+    auto handle=nanovdb::tools::createNanoGrid(source,nanovdb::tools::StatsMode::Disable);
+    auto grid=std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    const std::array media{
+        Medium{.kind=MediumKind::Grid,.sigma_a={.1f,.2f,.3f},.grid=grid},
+        Medium{.kind=MediumKind::Homogeneous,.sigma_a={.03f,.07f,.11f}},
+        Medium{.kind=MediumKind::Homogeneous,.emission={1,1,1}}};
+    const std::array regions{
+        Volume{.medium_index=0,.bounds={{-1,-1,-1},{16,8,8}}},
+        Volume{.medium_index=1,.bounds={{1.125f,0,0},{14.375f,7,7}}},
+        Volume{.medium_index=2,.bounds={{4.125f,0,0},{10.25f,7,7}}}};
+    const auto volumes=upload_volumes(device,media,regions,nullptr,{VolumeControlKind::Constant,8});
+    constexpr unsigned count=8,taps=32;
+    auto output=device.create_buffer<float3>(count*4);
+    auto costs=device.create_buffer<uint3>(count*3);
+    auto errors=device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<uint3> queries,BufferWrite<std::uint32_t> status) {
+        using namespace sowilo::gpu;const auto id=dispatch_id().x;
+        Float3 origin=float3{-2,3,3},direction=float3{1,0,0};
+        if_((id&1u)!=0u,[&] { origin=float3{18,3,3};direction=float3{-1,0,0}; });
+        const Float limit=20.f;UInt invalid=0u;
+        volume::Walker measure(volumes,origin,direction,limit,UInt{0u},false,nullptr,false);
+        const auto ray=volume::measure_optical_depth(measure,limit,invalid);
+        for(unsigned mode=0;mode<3;++mode) {
+            volume::TrackingStatistics slow_cost,fast_cost;
+            volume::Walker slow(volumes,origin,direction,limit,UInt{0u},false,&slow_cost,false);
+            volume::Walker fast(volumes,origin,direction,limit,UInt{0u},false,&fast_cost,false);
+            volume::OpticalDepthCursor cursor;
+            const auto total=mode==0?ray.heterogeneous_length:mode==1?ray.majorant:ray.mean_mass;
+            Float error=0.f;
+            for_(taps,[&](UInt i) {
+                // Include the exact lower endpoint and approach the upper one.
+                const auto u=minimum((cast<float>(i)+cast<float>(id)/8.f)/float(taps-1),
+                    next_float_down(Float{1.f}));
+                const auto expected=volume::optical_depth_sample(slow,limit,total,u,mode!=0,invalid,mode==2);
+                const auto actual=cursor.sample(fast,limit,total,u,mode!=0,invalid,mode==2);
+                error=maximum(error,maximum_component(volume::absolute_components(actual-expected))/
+                    (1.f+maximum_component(volume::absolute_components(expected))));
+            });
+            out.write(id*4u+mode,make_float3(error,cast<float>(slow_cost.extinction_queries),
+                cast<float>(fast_cost.extinction_queries)));
+            queries.write(id*3u+mode,make_uint3(slow_cost.intervals,fast_cost.intervals,invalid));
+        }
+        volume::Walker walk(volumes,origin,direction,limit,UInt{0u},true,nullptr,false);
+        volume::RayOpticalDepth prefix;
+        Float t=0.f,error=0.f;
+        while_([&] { return (t<limit)&(invalid==0u); },[&] {
+            const auto segment=walk.interval(t,limit,false);
+            volume::check_interval(t,segment.end,invalid);
+            if_(invalid!=0u,[&] { break_(); });
+            // Emission-only boundaries subdivide this traversal, but not the
+            // independent visibility traversal. Check interior and boundary prefixes.
+            for_(2u,[&](UInt endpoint) {
+                Float position=t+.37f*(segment.end-t);
+                if_(endpoint==1u,[&] { position=segment.end; });
+                auto prepared=prefix;
+                volume::accumulate_optical_depth(prepared,segment,position-t);
+                volume::Walker fresh(volumes,origin,direction,position,UInt{0u},false,nullptr,false);
+                const auto expected=volume::measure_optical_depth(fresh,position,invalid);
+                auto compare=[&](F a,F b) { error=maximum(error,absolute(a-b)/(1.f+absolute(b))); };
+                compare(prepared.majorant,expected.majorant);
+                compare(prepared.mean_mass,expected.mean_mass);
+                compare(prepared.residual_mass,expected.residual_mass);
+                compare(prepared.heterogeneous_length,expected.heterogeneous_length);
+                compare(maximum_component(volume::absolute_components(prepared.homogeneous-expected.homogeneous)),Float{0.f});
+            });
+            volume::accumulate_optical_depth(prefix,segment,segment.end-t);
+            t=segment.end;
+        });
+        out.write(id*4u+3u,make_float3(error,prefix.majorant,ray.majorant));
+        status.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,costs,errors),count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    for(auto error:require(errors.download()))check(error==0,"reused optical-depth traversal numerical failure");
+    for(unsigned i=0;i<count;++i) {
+        for(unsigned mode=0;mode<3;++mode) {
+            near(values[i*4+mode][0],0.f,2e-5f,"ordered optical-depth lookup differs from independent lookup");
+            near(values[i*4+mode][1],float(taps),0.f,"independent lookup missed an endpoint sample");
+            near(values[i*4+mode][2],float(taps),0.f,"ordered lookup missed an endpoint sample");
+        }
+        near(values[i*4+3][0],0.f,2e-6f,"cached prefix differs from full traversal");
+        near(values[i*4+3][1],values[i*4+3][2],2e-6f,"partial prefix queries changed the running integral");
+    }
+    for(auto cost:require(costs.download())) {
+        check(cost[2]==0,"ordered optical-depth bounds failure");
+        check(cost[1]*4<cost[0],"ordered sampling still repeats prefix interval traversal");
+    }
+}
+void physical_optical_depth_range(Device &device) {
+    constexpr std::array depths{0.f,.01f,.1f,1.f,8.f,64.f,128.f};
+    constexpr unsigned count=16,capacity=16;
+    auto host=slab();host.media[0].kind=MediumKind::Grid;host.media[0].grid=constant_grid();
+    host.media[0].sigma_s={};
+    std::vector<GpuVolumes> volumes;
+    for(float tau:depths) {
+        host.media[0].sigma_a={tau,tau,tau};
+        volumes.push_back(upload_volumes(device,host.media,host.volumes));
+    }
+    auto output=device.create_buffer<float3>(count*depths.size()*3);
+    auto status=device.create_buffer<std::uint32_t>(count),required=device.create_buffer<std::uint32_t>(count);
+    auto samples=device.create_buffer<float3>(count*capacity),means=device.create_buffer<float3>(count*capacity);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> errors,
+        BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,BufferReadWrite<std::uint32_t> needed) {
+        using namespace sowilo::gpu;const auto id=dispatch_id().x;
+        UInt invalid=0u;needed.write(id,0u);
+        volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,id,UInt{capacity}};
+        for(unsigned d=0;d<depths.size();++d) {
+            unsigned method=0;
+            for(auto kind:{TransmittanceKind::RayMarchingMidpoint,TransmittanceKind::PowerSeriesCmf,
+                TransmittanceKind::UnbiasedRayMarching}) {
+                out.write((id*unsigned(depths.size())+d)*3u+method++,volume::transmittance(volumes[d],
+                    Float3{float3{2,2,2}},Float3{float3{0,0,1}},Float{1.f},sampling::pcg_hash(id+17u),
+                    invalid,UInt{0u},kind,{.urm_workspace=&workspace}));
+            }
+        }
+        errors.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel));CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status,samples,means,required),count));
+    require(require(device.submit(std::move(commands))).wait());
+    for(auto error:require(status.download()))check(error==0,"physical optical-depth range numerical failure");
+    for(auto n:require(required.download()))check(n==0,"physical-depth fixture needs scratch replay");
+    const auto values=require(output.download());
+    for(unsigned i=0;i<count;++i)for(unsigned d=0;d<depths.size();++d)for(unsigned m=0;m<3;++m)
+        for(unsigned c=0;c<3;++c) {
+            const double exact=std::exp(-double(depths[d]));
+            const auto value=values[(i*depths.size()+d)*3+m][c];
+            // exp(-128) is below even the smallest FP32 subnormal. Do not
+            // mistake an absolute-tolerance pass for a relative-accuracy test.
+            if(exact<std::numeric_limits<float>::denorm_min())near(value,0.f,0.f,"FP32 underflow classification");
+            else near(float(value/exact),1.f,3e-4f,"physical-depth relative accuracy tau="+
+                std::to_string(depths[d])+" method="+std::to_string(m)+" channel="+std::to_string(c));
+        }
+}
+void urm_tail_and_polynomial(Device &device) {
+    constexpr unsigned capacity=65;
+    auto samples=device.create_buffer<float3>(2*capacity);
+    auto means=device.create_buffer<float3>(2*capacity);
+    auto required=device.create_buffer<std::uint32_t>(2);
+    auto output=device.create_buffer<float3>(2);
+    auto orders=device.create_buffer<uint2>(2);
+    Kernel1D tail=[=](BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,
+        BufferReadWrite<std::uint32_t> needed,BufferWrite<float3> out,BufferWrite<uint2> counts) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        UInt target=14u;
+        if_(id==1u,[&] { target=64u; });
+        UInt draw=0u;
+        const auto order=volume::urm_order_from_bits([&] {
+            UInt bits=draw;
+            if_(draw==1u,[&] { bits=5u; });
+            if_(draw==2u,[&] { bits=10u; });
+            if_(draw==target+1u,[&] { bits=draw+2u; });
+            draw+=1u;
+            return bits;
+        });
+        volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,id,UInt{capacity}};
+        for_(order+1u,[&](UInt i) { tuples.write(id*capacity+i,Float3{float3{-1,-1,-1}}); });
+        out.write(id,volume::urm_series(workspace,order));
+        counts.write(id,make_uint2(order,draw));
+    };
+    const auto tail_pipeline=require(device.compile(tail));CommandEncoder tail_commands;
+    require(tail_commands.dispatch(tail_pipeline(samples,means,required,output,orders),2));
+    require(require(device.submit(std::move(tail_commands))).wait());
+    const auto actual_orders=require(orders.download());const auto values=require(output.download());
+    for(unsigned i=0;i<2;++i) {
+        const unsigned expected=i==0?14:64;
+        check(actual_orders[i][0]==expected && actual_orders[i][1]==expected+2,
+            "URM deep roulette tail or rejected random-word replay failed");
+        near(values[i][0],std::exp(-1.f),2e-6f,"URM deep-order coefficient became nonfinite");
+    }
+
+    const std::array<float,5> points{-.2f,-.8f,-1.6f,-.4f,-1.1f};
+    auto polynomial=device.create_buffer<float3>(6);
+    Kernel1D finite=[=](BufferReadWrite<float3> tuples,BufferReadWrite<float3> symmetric,
+        BufferReadWrite<std::uint32_t> needed,BufferWrite<float3> out) {
+        using namespace sowilo::gpu;
+        volume::UrmWorkspace workspace{&tuples,&symmetric,&needed,UInt{0u},UInt{capacity}};
+        symmetric.write(0u,Float3{float3{1,1,1}});
+        for(unsigned k=1;k<=3;++k)symmetric.write(k,Float3{float3{}});
+        unsigned n=0;
+        for(float value:{.5f,1.f,-2.f})volume::urm_update_means(workspace,UInt{0u},UInt{++n},splat(Float{value}));
+        for(unsigned k=0;k<=3;++k)out.write(k,symmetric.read(k));
+        for(unsigned i=0;i<points.size();++i)tuples.write(i,splat(Float{points[i]}));
+        out.write(4u,volume::urm_series(workspace,UInt{2u}));
+        out.write(5u,volume::urm_series(workspace,UInt{4u}));
+    };
+    const auto finite_pipeline=require(device.compile(finite));CommandEncoder finite_commands;
+    require(finite_commands.dispatch(finite_pipeline(samples,means,required,polynomial),1));
+    require(require(device.submit(std::move(finite_commands))).wait());
+    const auto actual=require(polynomial.download());
+    constexpr std::array expected_means{1.f,-1.f/6.f,-5.f/6.f,-1.f};
+    for(unsigned k=0;k<4;++k)near(actual[k][0],expected_means[k],2e-6f,"URM elementary means subset enumeration");
+    // Enumerate every subset of these tiny fixed arrays, not a second estimator.
+    for(unsigned count:{3u,5u}) {
+        double expected=0;
+        for(unsigned pivot=0;pivot<count;++pivot) {
+            std::vector<double> residual;
+            for(unsigned i=0;i<count;++i)if(i!=pivot)residual.push_back(double(points[i])-points[pivot]);
+            double series=1.;
+            for(unsigned k=1;k<count;++k) {
+                double sum=0.;unsigned subsets=0;
+                for(unsigned mask=1;mask<(1u<<residual.size());++mask)if(std::popcount(mask)==int(k)) {
+                    double product=1.;
+                    for(unsigned i=0;i<residual.size();++i)if(mask&(1u<<i))product*=residual[i];
+                    sum+=product;++subsets;
+                }
+                series+=std::ldexp(10.,1-int(k))*sum/subsets;
+            }
+            expected+=std::exp(double(points[pivot]))*series/count;
+        }
+        near(actual[count==3?4:5][0],float(expected),3e-6f,"URM leave-one-out pivot subset enumeration");
+    }
+    check(actual[4][0]<0.f,"URM negative finite series was clipped");
+}
+void urm_scratch_replay(Device &device,unsigned count) {
+    auto host=slab();
+    host.media[0].kind=MediumKind::Grid; host.media[0].grid=constant_grid();
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    auto output=device.create_buffer<float3>(count);
+    auto required=device.create_buffer<std::uint32_t>(count);
+    auto errors=device.create_buffer<std::uint32_t>(count);
+    auto capacity=device.create_uniform(std::uint32_t{1});
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferReadWrite<std::uint32_t> need,
+        BufferReadWrite<float3> samples,BufferReadWrite<float3> means,
+        BufferWrite<std::uint32_t> error,Uniform<std::uint32_t> cap) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        need.write(id,0u);
+        UInt invalid=0u;
+        volume::UrmWorkspace workspace{&samples,&means,&need,id,cap.value()};
+        const auto value=volume::transmittance(volumes,Float3{float3{2,2,2}},Float3{float3{0,0,1}},
+            Float{2.f},sampling::pcg_hash(id+911u),invalid,UInt{0u},TransmittanceKind::UnbiasedRayMarching,
+            {.urm_workspace=&workspace});
+        out.write(id,value); error.write(id,invalid);
+    };
+    const auto pipeline=require(device.compile(kernel));
+    auto evaluate=[&](unsigned size) {
+        auto samples=device.create_buffer<float3>(std::size_t(count)*size);
+        auto means=device.create_buffer<float3>(std::size_t(count)*size);
+        CommandEncoder commands;
+        require(commands.update(capacity,size));
+        require(commands.dispatch(pipeline(output,required,samples,means,errors,capacity),count));
+        require(require(device.submit(std::move(commands))).wait());
+        for (const auto value:require(errors.download())) check(value==0u,"URM numerical status");
+        unsigned needed=0;
+        for (const auto value:require(required.download())) needed=std::max(needed,value);
+        return std::pair{require(output.download()),needed};
+    };
+    const auto [insufficient,needed]=evaluate(1);
+    check(needed>=3u,"URM test did not sample a nonzero correction order");
+    const auto [replayed,replay_needed]=evaluate(needed);
+    check(replay_needed==0u,"URM workspace did not grow to the sampled order");
+    const auto [ample,ample_needed]=evaluate(needed+8u);
+    check(ample_needed==0u,"ample URM workspace overflowed");
+    for (unsigned i=0;i<count;++i) for (unsigned channel=0;channel<3;++channel) {
+        near(replayed[i][channel],ample[i][channel],1e-6f,"URM replay differs from ample workspace");
+        near(replayed[i][channel],std::exp(-(channel==0?1.2f:1.f)),2e-5f,
+            "uniform URM transmittance");
+    }
+}
+void signed_collision_and_emission(Device &device) {
+    auto host=slab();
+    host.media[0].kind=MediumKind::Grid;
+    host.media[0].grid=constant_grid();
+    host.media[0].emission={.3f,.2f,.1f};
+    const auto volumes=upload_volumes(device,host.media,host.volumes);
+    constexpr unsigned count=256,fields=4;
+    auto output=device.create_buffer<float3>(count*fields);
+    auto status=device.create_buffer<uint2>(count);
+    Kernel1D kernel=[=](BufferWrite<float3> out,BufferWrite<uint2> flags) {
+        using namespace sowilo::gpu;
+        const auto id=dispatch_id().x;
+        UInt invalid=0u;
+        const Float3 origin=float3{2,2,2},direction=float3{0,0,1};
+        Float3 positive=float3{1,2,3},negative=float3{-1,-2,-3};
+        const auto seed=sampling::pcg_hash(id+1861u);
+        const auto a=volume::sample(volumes,origin,direction,Float{2.f},positive,seed,invalid);
+        const auto b=volume::sample(volumes,origin,direction,Float{2.f},negative,seed,invalid);
+        if_((a.scattered!=b.scattered)|(a.distance!=b.distance),[&] { invalid=1u; });
+        out.write(id*fields,positive);
+        out.write(id*fields+1u,negative);
+        positive=float3{1,2,3}; negative=float3{-1,-2,-3};
+        out.write(id*fields+2u,volume::emission_integral(volumes,origin,direction,Float{2.f},positive,seed,invalid));
+        out.write(id*fields+3u,volume::emission_integral(volumes,origin,direction,Float{2.f},negative,seed,invalid));
+        flags.write(id,make_uint2(invalid,cast<unsigned>(a.scattered)));
+    };
+    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
+    require(commands.dispatch(pipeline(output,status),count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    const auto flags=require(status.download());
+    unsigned scattered=0;
+    for (unsigned i=0;i<count;++i) {
+        check(flags[i][0]==0,"signed collision/emission numerical failure");
+        scattered+=flags[i][1];
+        for (unsigned channel=0;channel<3;++channel) {
+            near(values[i*fields][channel]+values[i*fields+1u][channel],0.f,1e-6f,
+                "signed collision weight lost");
+            near(values[i*fields+2u][channel]+values[i*fields+3u][channel],0.f,1e-6f,
+                "signed emission integral lost");
+        }
+    }
+    check(scattered>0,"signed collision fixture did not scatter");
+}
 }
 int main(int argc,char **argv) {
     try {
         const std::string backend=argc>1?argv[1]:"interpreter";
         auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
         auto run=[&](const char *name,auto test) {
+            if(argc>2 && std::string_view{argv[2]}!=name)return;
             std::cout << name << " started" << std::endl;
             const auto start=std::chrono::steady_clock::now();
             test();
@@ -1038,6 +1653,17 @@ int main(int argc,char **argv) {
         };
         run("transport",[&] { transport(device,native?32768:4096); });
         run("residual_tracking",[&] { residual_tracking(device,native?32768:4096); });
+        run("poisson_cmf_orders",[&] { poisson_cmf_orders(device); });
+        run("loose_majorant_series",[&] { loose_majorant_series(device); });
+        run("paper_series_statistics",[&] { paper_series_statistics(device,native?32768:4096); });
+        run("cmf_guiding",[&] { cmf_guiding(device,native?32768:4096); });
+        run("urm_physical_endpoints",[&] { urm_physical_endpoints(device); });
+        run("marching_common_shift",[&] { marching_common_shift(device,native?16384:2048); });
+        run("optical_depth_reuse",[&] { optical_depth_reuse(device); });
+        run("physical_optical_depth_range",[&] { physical_optical_depth_range(device); });
+        run("urm_tail_and_polynomial",[&] { urm_tail_and_polynomial(device); });
+        run("urm_scratch_replay",[&] { urm_scratch_replay(device,native?4096:256); });
+        run("signed_collision_and_emission",[&] { signed_collision_and_emission(device); });
         run("shadow_roulette",[&] { shadow_roulette(device,native?32768:4096); });
         run("paper_control",[&] { paper_control(device,native?32768:4096); });
         run("hg",[&] { hg(device,native?65536:4096); });

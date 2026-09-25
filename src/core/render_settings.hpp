@@ -6,8 +6,16 @@
 namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
-enum class TransmittanceKind { Delta, Ratio, ResidualDelta, ResidualRatio };
+enum class TransmittanceKind { Delta, Ratio, ResidualDelta, ResidualRatio,
+    RayMarchingMidpoint, RayMarchingJittered, PowerSeriesSingle,
+    PowerSeriesTruncated, PowerSeriesRecursive, PowerSeriesCmf,
+    UnbiasedRayMarching, BiasedRayMarching, PowerSeriesCmfMajorant };
+enum class SeriesOrderDistribution { Poisson, Geometric };
+inline constexpr std::string_view series_order_name(SeriesOrderDistribution kind) {
+    return kind==SeriesOrderDistribution::Poisson?"poisson":"geometric";
+}
 enum class VolumeSamplingKind { Functional, Collision };
+enum class FunctionalGuideKind { Rrt, Estimator };
 enum class VolumeControlKind { Constant, TrilinearContinuous, TrilinearDiscontinuous };
 struct VolumeControlSettings {
     VolumeControlKind kind{VolumeControlKind::Constant};
@@ -20,7 +28,11 @@ inline constexpr std::string_view volume_control_name(VolumeControlKind kind) {
 struct FunctionalSamplingSettings {
     std::uint32_t guide_rate{1};
     std::uint32_t quadrature_samples{1};
+    FunctionalGuideKind guide{FunctionalGuideKind::Rrt};
 };
+inline constexpr std::string_view functional_guide_name(FunctionalGuideKind guide) {
+    return guide==FunctionalGuideKind::Estimator?"estimator":"rrt";
+}
 inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) {
     return kind==VolumeSamplingKind::Functional?"functional":"collision";
 }
@@ -30,6 +42,15 @@ inline constexpr std::string_view transmittance_name(TransmittanceKind kind) {
         case TransmittanceKind::Ratio: return "rt";
         case TransmittanceKind::ResidualDelta: return "rdt";
         case TransmittanceKind::ResidualRatio: return "rrt";
+        case TransmittanceKind::RayMarchingMidpoint: return "rm-midpoint";
+        case TransmittanceKind::RayMarchingJittered: return "rm-jittered";
+        case TransmittanceKind::PowerSeriesSingle: return "ps-single";
+        case TransmittanceKind::PowerSeriesTruncated: return "ps-truncated";
+        case TransmittanceKind::PowerSeriesRecursive: return "ps-recursive";
+        case TransmittanceKind::PowerSeriesCmf: return "ps-cmf";
+        case TransmittanceKind::PowerSeriesCmfMajorant: return "ps-cmf-majorant";
+        case TransmittanceKind::UnbiasedRayMarching: return "urm";
+        case TransmittanceKind::BiasedRayMarching: return "urm-biased";
     }
     return "rrt";
 }
@@ -53,5 +74,7 @@ struct RenderSettings {
     bool volume_statistics{};
     FunctionalSamplingSettings functional;
     VolumeControlSettings volume_control;
+    std::uint32_t ray_marching_steps{16};
+    SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
 };
 } // namespace sowilo

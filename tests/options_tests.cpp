@@ -86,6 +86,20 @@ int main() {
         check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio, "ratio tracking option");
         check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta, "delta tracking option");
         check(parse({"a.json", "--transmittance", "rdt"}).transmittance == sowilo::TransmittanceKind::ResidualDelta, "residual delta tracking option");
+        check(parse({"a.json", "--transmittance", "rm-midpoint", "--ray-steps", "32"}).ray_marching_steps==32,
+            "ray-marching step count");
+        check(parse({"a.json", "--transmittance", "ps-single", "--series-order", "geometric"}).series_order==
+            sowilo::SeriesOrderDistribution::Geometric,"single-term order distribution");
+        check(parse({"a.json","--transmittance","ps-cmf"}).transmittance==
+            sowilo::TransmittanceKind::PowerSeriesCmf,"CMF series option");
+        check(parse({"a.json","--transmittance","ps-cmf-majorant"}).transmittance==
+            sowilo::TransmittanceKind::PowerSeriesCmfMajorant,"majorant-guided CMF option");
+        check(parse({"a.json","--transmittance","ps-single","--volume-sampling","functional"}).transmittance==
+            sowilo::TransmittanceKind::PowerSeriesSingle,"single-term functional option");
+        check(parse({"a.json","--transmittance","urm"}).transmittance==
+            sowilo::TransmittanceKind::UnbiasedRayMarching,"URM option");
+        check(parse({"a.json","--transmittance","urm-biased"}).transmittance==
+            sowilo::TransmittanceKind::BiasedRayMarching,"biased URM control option");
         rejects({"a.json", "--transmittance"}); rejects({"a.json", "--transmittance", "bad"});
         check(defaults.volume_sampling==sowilo::VolumeSamplingKind::Collision,"default collision volume sampling");
         check(parse({"a.json","--volume-sampling","functional"}).volume_sampling==sowilo::VolumeSamplingKind::Functional,
@@ -94,8 +108,13 @@ int main() {
             "legacy collision sampling option");
         check(parse({"a.json","--volume-statistics"}).volume_statistics,"volume query statistics option");
         check(parse({"a.json","--volume-guide-rate","4"}).functional.guide_rate==4,"functional guide rate option");
+        check(parse({"a.json","--volume-guide","estimator"}).functional.guide==
+            sowilo::FunctionalGuideKind::Estimator,"estimator functional guide option");
+        check(parse({"a.json","--volume-guide","rrt"}).functional.guide==
+            sowilo::FunctionalGuideKind::Rrt,"RRT functional guide option");
         check(parse({"a.json","--volume-quadrature","3"}).functional.quadrature_samples==3,"functional quadrature option");
         rejects({"a.json","--volume-guide-rate","0"}); rejects({"a.json","--volume-quadrature","0"});
+        rejects({"a.json","--volume-guide","bad"});
         check(parse({"a.json","--volume-control","trilinear-continuous"}).volume_control.kind==sowilo::VolumeControlKind::TrilinearContinuous,"continuous control option");
         check(parse({"a.json","--volume-control","trilinear-discontinuous","--volume-control-resolution","16"}).volume_control.resolution==16,"control resolution option");
         rejects({"a.json","--volume-control","bad"}); rejects({"a.json","--volume-control-resolution","3"});

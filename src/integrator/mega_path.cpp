@@ -41,7 +41,8 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
     V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
     F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug,
-    const GpuVolumes &volumes, UInt volume_seed, UInt medium, TransmittanceKind estimator,volume::TrackingStatistics *statistics) {
+    const GpuVolumes &volumes, UInt volume_seed, UInt medium, TransmittanceKind estimator,volume::TrackingStatistics *statistics,
+    unsigned ray_steps,SeriesOrderDistribution series_order,volume::UrmWorkspace *workspace) {
     const auto valid = finite3(shadow.origin) & finite3(shadow.direction) &
                        (dot3(shadow.direction, shadow.direction) > 0.f);
     if_else(valid, [&] {
@@ -52,8 +53,8 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
         if_(supported &
             (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             const auto tr = connection_transmittance(scene,materials,volumes,shadow,cone_width,cone_spread,
-                cutout_seed,volume_seed,medium,invalid,estimator,statistics);
-            if_(maximum_component(tr) > 0.f, [&] {
+                cutout_seed,volume_seed,medium,invalid,estimator,statistics,ray_steps,series_order,workspace);
+            if_(volume::absolute_max_component(tr) > 0.f, [&] {
                 const auto weight = power_heuristic(light_pdf, bsdf.pdf);
                 const auto cosine = absolute(dot3(surface.ns, wi));
                 Float3 connection = throughput * tr;
@@ -69,26 +70,66 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
 
 struct MegaPathIntegrator::Impl {
     using Pipeline = runes::ComputePipeline<2, std::tuple<runes::BufferReadWrite<runes::float3>,
-        runes::Uniform<runes::uint2>>>;
+        runes::Uniform<runes::uint3>,runes::BufferReadWrite<runes::float3>,
+        runes::BufferReadWrite<runes::float3>,runes::BufferReadWrite<std::uint32_t>>>;
     runes::Device device;
     runes::Buffer<runes::float3> sums;
+    runes::Buffer<runes::float3> candidate_sums;
     std::array<runes::Buffer<runes::float3>,4> aovs;
+    std::array<runes::Buffer<runes::float3>,4> candidate_aovs;
     std::uint32_t aov_mask{};
     runes::Buffer<std::uint32_t> invalid;
+    runes::Buffer<std::uint32_t> candidate_invalid,urm_required;
     runes::Buffer<runes::uint3> volume_counts;
-    runes::UniformValue<runes::uint2> batch;
+    runes::Buffer<runes::uint3> candidate_counts;
+    runes::Buffer<runes::float3> urm_samples,urm_means;
+    runes::UniformValue<runes::uint3> batch;
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
-    bool failed{}, validate_numerics{};
+    std::uint32_t urm_capacity{1};
+    bool failed{}, validate_numerics{},urm{};
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
     struct Pending {
         runes::Submission submission;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
+        runes::ThreadgroupSize group;
+        std::optional<double> gpu_ms{0.};
+        double elapsed_ms{};
     };
     std::optional<Pending> pending;
     ~Impl() { if (pending) (void)pending->submission.wait(); }
+
+    runes::Submission submit_attempt(std::uint32_t first,std::uint32_t count,runes::ThreadgroupSize group) {
+        const std::size_t pixels=std::size_t(width)*height;
+        runes::CommandEncoder commands;
+        if (urm) {
+            check_gpu(commands.copy(sums,candidate_sums,pixels));
+            check_gpu(commands.copy(invalid,candidate_invalid,pixels));
+            if (!volume_counts.empty()) check_gpu(commands.copy(volume_counts,candidate_counts,pixels));
+            for (unsigned i=0;i<4;++i) if (aov_mask & (1u<<i))
+                check_gpu(commands.copy(aovs[i],candidate_aovs[i],pixels));
+        }
+        check_gpu(commands.update(batch,runes::uint3{first,count,urm_capacity}));
+        check_gpu(commands.dispatch(pipeline(urm?candidate_sums:sums,batch,urm_samples,urm_means,urm_required),
+            runes::DispatchSize::two(width,height),group));
+        return check_gpu(device.submit(std::move(commands)));
+    }
+
+    std::pair<std::optional<double>,double> commit_candidate() {
+        const std::size_t pixels=std::size_t(width)*height;
+        runes::CommandEncoder commands;
+        check_gpu(commands.copy(candidate_sums,sums,pixels));
+        check_gpu(commands.copy(candidate_invalid,invalid,pixels));
+        if (!volume_counts.empty()) check_gpu(commands.copy(candidate_counts,volume_counts,pixels));
+        for (unsigned i=0;i<4;++i) if (aov_mask & (1u<<i))
+            check_gpu(commands.copy(candidate_aovs[i],aovs[i],pixels));
+        auto submission=check_gpu(device.submit(std::move(commands)));
+        check_gpu(submission.wait());
+        const auto profile=check_gpu(submission.profile());
+        return {profile.gpu_ms,profile.elapsed_ms};
+    }
 
 };
 
@@ -119,25 +160,44 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts=device.create_buffer<runes::uint3>(count);
     impl_->validate_numerics = settings.validate_numerics || !volumes.regions.empty();
-    impl_->batch = device.create_uniform(runes::uint2{0, 0});
+    impl_->urm=settings.transmittance==TransmittanceKind::UnbiasedRayMarching;
+    if (impl_->urm) {
+        impl_->candidate_sums=device.create_buffer<runes::float3>(count);
+        impl_->candidate_invalid=device.create_buffer<std::uint32_t>(count);
+        if (settings.volume_statistics) impl_->candidate_counts=device.create_buffer<runes::uint3>(count);
+    }
+    impl_->urm_samples=device.create_buffer<runes::float3>(impl_->urm?count:1);
+    impl_->urm_means=device.create_buffer<runes::float3>(impl_->urm?count:1);
+    impl_->urm_required=device.create_buffer<std::uint32_t>(impl_->urm?count:1);
+    impl_->batch = device.create_uniform(runes::uint3{0, 0, 1});
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i) if (settings.aovs & (1u << i))
         impl_->aovs[i] = device.create_buffer<runes::float3>(count);
+    if (impl_->urm) for (unsigned i = 0; i < 4; ++i) if (settings.aovs & (1u << i))
+        impl_->candidate_aovs[i]=device.create_buffer<runes::float3>(count);
+    const auto render_aovs=impl_->urm?impl_->candidate_aovs:impl_->aovs;
+    const auto render_invalid=impl_->urm?impl_->candidate_invalid:impl_->invalid;
+    const auto render_counts=impl_->urm?impl_->candidate_counts:impl_->volume_counts;
     const auto boundaries = resources.boundaries;
 
     upload.finish();
     PreparationPhase record{observer,"record_kernel"};
     using namespace gpu;
     Kernel2D kernel = [scene_template=scene, camera, camera_settings, camera_medium, thin_lens, response, filter, materials, volumes, lights, light_sampler, prepared_sampler, width, height, max_depth,
-                       aovs = impl_->aovs, mask = settings.aovs, estimator = settings.transmittance,
+                       aovs = render_aovs, mask = settings.aovs, estimator = settings.transmittance,
                        volume_sampling=settings.volume_sampling, fluence=resources.volume_fluence, functional=settings.functional,
-                       counts=impl_->volume_counts,
-                       invalid_pixels = impl_->invalid, boundaries](BufferReadWrite<runes::float3> sums,
-                       Uniform<runes::uint2> batch) {
+                       ray_steps=settings.ray_marching_steps,series_order=settings.series_order,
+                       counts=render_counts,
+                       invalid_pixels = render_invalid, boundaries](BufferReadWrite<runes::float3> sums,
+                       Uniform<runes::uint3> batch,BufferReadWrite<runes::float3> samples_scratch,
+                       BufferReadWrite<runes::float3> means_scratch,BufferReadWrite<std::uint32_t> required) {
         const auto x = dispatch_id().x, y = dispatch_id().y;
         const auto pixel = y * width + x;
         const auto bounds = batch.value();
-        const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds);
+        const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds),
+            capacity=extract<2>(bounds);
+        if (estimator==TransmittanceKind::UnbiasedRayMarching) required.write(pixel,0u);
+        volume::UrmWorkspace workspace{&samples_scratch,&means_scratch,&required,pixel,capacity};
         Float3 sum = sums.read(pixel);
         UInt numerical_status = invalid_pixels->read(pixel);
         volume::TrackingStatistics statistics;
@@ -198,13 +258,20 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     Float3 segment_emission = runes::float3{};
                     volume::Collision collision;
                     if (!volumes.scattering && !volumes.emissive)
-                        throughput = throughput * volume::transmittance(volumes,origin,direction,distance,volume_seed,invalid,medium,estimator,{.statistics=stats});
+                        throughput = throughput * volume::transmittance(volumes,origin,direction,distance,volume_seed,invalid,medium,estimator,
+                            {.statistics=stats,.ray_marching_steps=ray_steps,.series_order=series_order,.urm_workspace=&workspace});
                     else if (volume_sampling==VolumeSamplingKind::Functional) {
-                        const auto norm=maximum_component(volume_guide);
-                        volume_guide=make_float3(extract<0>(volume_guide)/norm,extract<1>(volume_guide)/norm,extract<2>(volume_guide)/norm);
+                        if (functional.guide==FunctionalGuideKind::Rrt) {
+                            const auto norm=maximum_component(volume_guide);
+                            if_(norm>0.f,[&] {
+                                volume_guide=make_float3(extract<0>(volume_guide)/norm,
+                                    extract<1>(volume_guide)/norm,extract<2>(volume_guide)/norm);
+                            });
+                        }
                         const auto sample=volume::sample_functional(volumes,origin,direction,distance,throughput,
                             volume_seed,invalid,medium,estimator,Bool{bounce<max_depth},
-                            [&](F t) { return fluence.at(origin+scale(direction,t)); },stats,volume_guide,functional);
+                            [&](F t) { return fluence.at(origin+scale(direction,t)); },stats,volume_guide,functional,
+                            &workspace,ray_steps,series_order);
                         volume_guide=volume_guide*sample.guide_factor;
                         collision=sample.collision;
                         segment_emission=sample.emission;
@@ -212,7 +279,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     } else collision = volume::sample(volumes,origin,direction,distance,throughput,volume_seed,invalid,medium,
                         volumes.emitters.empty() ? &radiance : &segment_emission,stats);
                     if (!volumes.emitters.empty()) radiance = radiance + scale(segment_emission,emission_mis_weight);
-                    if_((invalid != 0u) | (maximum_component(throughput) <= 0.f), [&] { break_(); });
+                    if_((invalid != 0u) | (volume::absolute_max_component(throughput) == 0.f), [&] { break_(); });
                     if_(collision.scattered, [&] {
                         if_(bounce == max_depth, [&] { break_(); });
                         const auto position = origin + scale(direction,collision.distance);
@@ -232,8 +299,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                     emitted = scale(emitted,cutout_coverage(scene,materials,light.endpoint,cone_width,cone_spread,connection));
                                 });
                                 const auto tr = connection_transmittance(scene,materials,volumes,light.shadow,cone_width,cone_spread,
-                                    random.shadow_cutout_raw,volume_shadow_seed,medium,invalid,estimator,stats);
-                                if_(maximum_component(tr) > 0.f, [&] {
+                                    random.shadow_cutout_raw,volume_shadow_seed,medium,invalid,estimator,stats,ray_steps,series_order,&workspace);
+                                if_(volume::absolute_max_component(tr) > 0.f, [&] {
                                     radiance = radiance + scale(throughput * evaluation.value * emitted * tr,
                                         power_heuristic(light.pdf,evaluation.pdf)/light.pdf.value);
                                 });
@@ -247,7 +314,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                 const auto cutout_seed = sampling::pcg_step(source_state);
                                 const auto source_seed = sampling::pcg_step(source_state);
                                 const auto emitted = volume_light_radiance(scene,materials,volumes,position,light.wi,
-                                    cone_width,cone_spread,cutout_seed,source_seed,medium,invalid,estimator,volume_sampling,stats,functional);
+                                    cone_width,cone_spread,cutout_seed,source_seed,medium,invalid,estimator,volume_sampling,stats,
+                                    functional,&workspace,ray_steps,series_order);
                                 radiance = radiance + scale(throughput*evaluation.value*emitted,
                                     power_heuristic(light.pdf,evaluation.pdf)/light.pdf.value);
                             });
@@ -263,7 +331,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         volume::check_tracking_weight(throughput,invalid);
                         if_(invalid != 0u, [&] { break_(); });
                         if_(bounce + 1u >= 3u, [&] {
-                            const auto survival = clamp(maximum_component(scale(throughput,eta_scale)),.05f,.95f);
+                            const auto survival = clamp(volume::absolute_max_component(scale(throughput,eta_scale)),.05f,.95f);
                             if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
                             throughput = scale(throughput,1.f/survival);
                         });
@@ -351,7 +419,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             direct_contribution(scene, materials, surface, throughput, bsdf, light.wi, emitted,
                                 light.pdf, light.shadow, cone_width, shadow_spread, random.shadow_cutout_raw,
                                 radiance, invalid, debug, volumes, volume_shadow_seed,
-                                outgoing_medium(scene,hit,surface,light.wi,medium),estimator,stats);
+                                outgoing_medium(scene,hit,surface,light.wi,medium),estimator,stats,ray_steps,series_order,&workspace);
                         });
                     }
                     if (!volumes.emitters.empty()) {
@@ -370,7 +438,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                     const auto source_seed = sampling::pcg_step(source_state);
                                     const auto emitted = volume_light_radiance(scene,materials,volumes,shadow_origin,light.wi,
                                         cone_width,shadow_spread,cutout_seed,source_seed,
-                                        outgoing_medium(scene,hit,surface,light.wi,medium),invalid,estimator,volume_sampling,stats,functional);
+                                        outgoing_medium(scene,hit,surface,light.wi,medium),invalid,estimator,volume_sampling,stats,
+                                        functional,&workspace,ray_steps,series_order);
                                     radiance = radiance + scale(throughput*bsdf.f*emitted,
                                         absolute(dot3(surface.ns,light.wi))*power_heuristic(light.pdf,bsdf.pdf)/light.pdf.value);
                                 });
@@ -390,12 +459,12 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     volume_guide=volume_guide*scattered.weight;
                     eta_scale = eta_scale * scattered.eta * scattered.eta;
                     if_(!finite3(throughput) | !isfinite(eta_scale), [&] { invalid = 1u; break_(); });
-                    if_(maximum_component(throughput) <= 0.f, [&] { break_(); });
+                    if_(volume::absolute_max_component(throughput) == 0.f, [&] { break_(); });
                     // The first roulette decision follows the third scattering event.
                     // Radiance-mode refraction stores 1/eta^2 in the sample weight; undo
                     // that temporary scale so entering glass does not kill the path.
                     if_(bounce + 1u >= 3u, [&] {
-                        const auto survival = clamp(maximum_component(scale(throughput, eta_scale)), .05f, .95f);
+                        const auto survival = clamp(volume::absolute_max_component(scale(throughput, eta_scale)), .05f, .95f);
                         if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
                         throughput = scale(throughput, 1.f / survival);
                     });
@@ -458,12 +527,8 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
     if (impl_->film_validity) impl_->film_validity->valid = false;
     impl_->film_validity.reset();
     try {
-        runes::CommandEncoder commands;
-        check_gpu(commands.update(impl_->batch, runes::uint2{impl_->completed, count}));
-        check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
-            runes::DispatchSize::two(impl_->width, impl_->height), group));
-        auto submission = check_gpu(impl_->device.submit(std::move(commands)));
-        impl_->pending.emplace(std::move(submission), start, impl_->completed, count);
+        auto submission=impl_->submit_attempt(impl_->completed,count,group);
+        impl_->pending.emplace(std::move(submission),start,impl_->completed,count,group);
     } catch (...) { impl_->failed = true; throw; }
 }
 
@@ -479,12 +544,31 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
     try {
         check_gpu(pending.submission.wait());
         const auto profile = check_gpu(pending.submission.profile());
+        if (pending.gpu_ms && profile.gpu_ms) *pending.gpu_ms+=*profile.gpu_ms;
+        else pending.gpu_ms.reset();
+        pending.elapsed_ms+=profile.elapsed_ms;
+        if (impl_->urm) {
+            std::uint32_t needed=0;
+            for (const auto count:check_gpu(impl_->urm_required.download())) needed=std::max(needed,count);
+            if (needed>impl_->urm_capacity) {
+                impl_->urm_capacity=needed;
+                const std::size_t entries=std::size_t(impl_->width)*impl_->height*needed;
+                impl_->urm_samples=impl_->device.create_buffer<runes::float3>(entries);
+                impl_->urm_means=impl_->device.create_buffer<runes::float3>(entries);
+                pending.submission=impl_->submit_attempt(pending.first,pending.count,pending.group);
+                return {};
+            }
+            const auto [copy_gpu_ms,copy_elapsed_ms]=impl_->commit_candidate();
+            if (pending.gpu_ms && copy_gpu_ms) *pending.gpu_ms+=*copy_gpu_ms;
+            else pending.gpu_ms.reset();
+            pending.elapsed_ms+=copy_elapsed_ms;
+        }
         auto validity = std::make_shared<GpuFilmView::Validity>();
         impl_->completed += pending.count;
         impl_->film_validity = std::move(validity);
         const BatchStatistics result{pending.first, pending.count, impl_->completed,
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pending.start).count(),
-            profile.gpu_ms, profile.elapsed_ms};
+            pending.gpu_ms,pending.elapsed_ms};
         impl_->pending.reset();
         return result;
     } catch (...) {
@@ -496,9 +580,11 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
 
 BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     submit_batch(count, group);
-    // poll_batch owns submission failure state, including a failed wait.
-    (void)impl_->pending->submission.wait();
-    return *poll_batch();
+    for (;;) {
+        // A scratch overflow resubmits exactly the same sample range and seed.
+        (void)impl_->pending->submission.wait();
+        if (auto result=poll_batch()) return *result;
+    }
 }
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }

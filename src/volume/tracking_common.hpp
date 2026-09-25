@@ -24,6 +24,10 @@ inline Float3 exponential(V3 extinction, F distance) {
     return make_float3(exp(-extract<0>(extinction) * distance), exp(-extract<1>(extinction) * distance),
                        exp(-extract<2>(extinction) * distance));
 }
+inline Float absolute_max_component(V3 value) {
+    return maximum_component(make_float3(absolute(extract<0>(value)),
+        absolute(extract<1>(value)),absolute(extract<2>(value))));
+}
 inline Float3 attenuation_integral(V3 extinction, F distance) {
     auto integrate = [&](F s) {
         const auto x = s*distance;
