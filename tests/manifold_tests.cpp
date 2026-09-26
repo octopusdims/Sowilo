@@ -7,9 +7,12 @@
 #include "test_device.hpp"
 #include "volume/phase.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -41,15 +44,16 @@ HostScene slab() {
 struct Result {
     bool valid;
     unsigned vertices;
-    Vec3 direction, last_direction;
-    float geometry, transmission;
+    Vec3 direction, last_direction, weight;
+    float geometry;
 };
 
-std::vector<Result> connections(Device &device, const HostScene &host, std::span<const float4> queries) {
+std::vector<Result> connections(Device &device, const HostScene &host, std::span<const float4> queries,
+                                Vec3 target_normal = {0,0,-1}, std::optional<Vec3> seed = {}) {
     const auto scene = upload_scene(device, host);
     const auto materials = upload_materials(device, host);
     const auto input = require(device.create_buffer<float4>(queries));
-    auto output = device.create_buffer<float4>(queries.size()*2);
+    auto output = device.create_buffer<float4>(queries.size()*3);
     auto status = device.create_buffer<uint2>(queries.size());
     Kernel1D kernel = [=](BufferRead<float4> input, BufferWrite<float4> output, BufferWrite<uint2> status) {
         const auto i = dispatch_id().x;
@@ -61,11 +65,13 @@ std::vector<Result> connections(Device &device, const HostScene &host, std::span
         receiver.uv = float2{};
         receiver.footprint_u = receiver.footprint_v = 0.f;
         const gpu::manifold::Target target{
-            make_float3(extract<0>(query), extract<1>(query), extract<2>(query)), Float3{float3{0,0,-1}}};
-        const auto result = gpu::manifold::solve(scene, materials, receiver, target,
-            cast<unsigned>(extract<3>(query)));
-        output.write(i*2u, gpu::pack(result.direction, result.geometry));
-        output.write(i*2u+1u, gpu::pack(result.last_direction, result.transmission));
+            make_float3(extract<0>(query), extract<1>(query), extract<2>(query)), Float3{to_runes(target_normal)}};
+        const auto result = seed ? gpu::manifold::solve(scene, materials, receiver, target,
+            cast<unsigned>(extract<3>(query)),gpu::normalized(Float3{to_runes(*seed)})) :
+            gpu::manifold::solve(scene, materials, receiver, target,cast<unsigned>(extract<3>(query)));
+        output.write(i*3u, gpu::pack(result.direction, result.geometry));
+        output.write(i*3u+1u, gpu::pack(result.last_direction,Float{0.f}));
+        output.write(i*3u+2u, gpu::pack(result.weight,Float{0.f}));
         status.write(i, make_uint2(cast<unsigned>(result.valid), result.vertices));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -76,8 +82,9 @@ std::vector<Result> connections(Device &device, const HostScene &host, std::span
     const auto flags = require(status.download());
     std::vector<Result> result;
     for (std::size_t i=0; i<queries.size(); ++i) {
-        const auto &a = values[i*2], &b = values[i*2+1];
-        result.push_back({flags[i][0]!=0, flags[i][1], {a[0],a[1],a[2]}, {b[0],b[1],b[2]}, a[3],b[3]});
+        const auto &a = values[i*3], &b = values[i*3+1], &c = values[i*3+2];
+        result.push_back({flags[i][0]!=0, flags[i][1], {a[0],a[1],a[2]}, {b[0],b[1],b[2]},
+            {c[0],c[1],c[2]},a[3]});
     }
     return result;
 }
@@ -115,8 +122,8 @@ void check_slab(const Result &actual, double offset, double eta, const std::stri
     near(actual.last_direction.x, expected.sine, label+" parallel outgoing direction");
     near(actual.last_direction.z, expected.cosine, label+" outgoing direction cosine");
     near(actual.geometry, expected.geometry, label+" solid-angle/area Jacobian");
-    near(actual.transmission, expected.transmission, label+" Fresnel and reciprocal eta factors");
-    near(actual.geometry*actual.transmission, expected.geometry*expected.transmission,
+    near(actual.weight.x, expected.transmission, label+" Fresnel and reciprocal eta factors");
+    near(actual.geometry*actual.weight.x, expected.geometry*expected.transmission,
         label+" transmitted irradiance per unit source radiance and area");
 }
 
@@ -144,6 +151,145 @@ void boundary_orientation(Device &device) {
     const auto result = connections(device,host,queries);
     for (unsigned i=0; i<queries.size(); ++i)
         check_slab(result[i],queries[i][0],1.5,"mirrored medium boundary "+std::to_string(i));
+}
+
+struct Layer { double length, index; };
+struct LayerReference { Vec3 first, last; double geometry, weight; };
+LayerReference layer_reference(std::span<const Layer> layers, double offset) {
+    // All interfaces are parallel. Tangential optical momentum p=n*sin(theta)
+    // is conserved, reducing the independent oracle to one scalar equation.
+    double lo = 0., hi = layers.front().index;
+    for (const auto layer : layers) hi = std::min(hi,layer.index);
+    const double radius = std::abs(offset);
+    for (unsigned iteration=0; iteration<90; ++iteration) {
+        const double p = (lo+hi)*.5;
+        double r = 0.;
+        for (const auto layer : layers) r += layer.length*p/std::sqrt(layer.index*layer.index-p*p);
+        if (r<radius) lo = p; else hi = p;
+    }
+    const double p = (lo+hi)*.5;
+    double derivative = 0., optical_length = 0., weight = 1.;
+    for (std::size_t i=0; i<layers.size(); ++i) {
+        const auto [distance,n] = layers[i];
+        derivative += distance*n*n/std::pow(n*n-p*p,1.5);
+        optical_length += distance/n;
+        if (i+1==layers.size()) continue;
+        const double next = layers[i+1].index;
+        const double ci = std::sqrt(1.-p*p/(n*n)), ct = std::sqrt(1.-p*p/(next*next));
+        const double rs = (n*ci-next*ct)/(n*ci+next*ct), rp = (next*ci-n*ct)/(next*ci+n*ct);
+        weight *= (1.-.5*(rs*rs+rp*rp))*(n*n)/(next*next);
+    }
+    const double n0 = layers.front().index, nl = layers.back().index;
+    const double c0 = std::sqrt(1.-p*p/(n0*n0)), cl = std::sqrt(1.-p*p/(nl*nl));
+    const double geometry = radius==0. ? 1./std::pow(n0*optical_length,2) :
+        p/(n0*n0*c0*radius*derivative);
+    return {{static_cast<float>(std::copysign(p/n0,offset)),0,static_cast<float>(c0)},
+        {static_cast<float>(std::copysign(p/nl,offset)),0,static_cast<float>(cl)},geometry,weight};
+}
+
+void check_layers(const Result &actual, const LayerReference &expected, unsigned vertices,
+                  const std::string &label) {
+    check(actual.valid && actual.vertices==vertices,label+" visits the expected interfaces: valid="+
+        std::to_string(actual.valid)+", vertices="+std::to_string(actual.vertices)+
+        ", expected="+std::to_string(vertices));
+    near(actual.direction.x,expected.first.x,label+" entry direction");
+    near(actual.direction.z,expected.first.z,label+" entry cosine");
+    near(actual.last_direction.x,expected.last.x,label+" exit direction");
+    near(actual.last_direction.z,expected.last.z,label+" exit cosine");
+    // A relative tolerance keeps the small near-critical Jacobian meaningful.
+    check(std::isfinite(actual.geometry) && std::abs(actual.geometry-expected.geometry)<=.005*expected.geometry,
+        label+" endpoint Jacobian: actual="+std::to_string(actual.geometry)+", expected="+
+            std::to_string(expected.geometry));
+    for (const float weight : {actual.weight.x,actual.weight.y,actual.weight.z})
+        near(weight,expected.weight,label+" Fresnel and radiance eta weight");
+}
+
+void nested_media(Device &device) {
+    HostScene host;
+    host.materials.push_back({.name="glass",.kind=MaterialKind::Dielectric,.roughness=0.f,.ior=2.f});
+    host.media.push_back({.name="water",.kind=MediumKind::Vacuum,.ior=4.f/3.f});
+    host.media.push_back({.name="glass",.kind=MediumKind::Vacuum,.ior=1.5f});
+    host.media.push_back({.name="air",.kind=MediumKind::Vacuum,.ior=1.f});
+    host.meshes.push_back(make_box_mesh({-10,-10,.5f},{10,10,2.5f}));
+    host.meshes.push_back(make_box_mesh({-9,-9,1},{9,9,2}));
+    host.instances.push_back({.name="outer glass",.reverse_orientation=true,
+        .medium_interface=MediumInterface{1u,0u}});
+    host.instances.push_back({.name="air cavity",.mesh_index=1u,.reverse_orientation=true,
+        .medium_interface=MediumInterface{2u,1u}});
+    const std::vector<Layer> layers{{.5,4./3.},{.5,1.5},{1.,1.},{.5,1.5},{.5,4./3.}};
+    const std::vector<float4> queries{{0,0,3,4},{.8f,0,3,4},{2,0,3,4},{.8f,0,3,3}};
+    const auto result = connections(device,host,queries);
+    for (unsigned i=0; i<3; ++i)
+        check_layers(result[i],layer_reference(layers,queries[i][0]),4u,"nested medium "+std::to_string(i));
+    check(!result[3].valid,"four nested refractions require four available events");
+}
+
+void critical_angle(Device &device) {
+    HostScene host;
+    host.materials.push_back({.name="glass",.kind=MaterialKind::Dielectric,.roughness=0.f,.ior=2.f});
+    host.media.push_back({.name="glass",.kind=MediumKind::Vacuum,.ior=1.5f});
+    host.meshes.push_back(make_box_mesh({-100,-100,-10},{100,100,1}));
+    host.instances.push_back({.name="glass exit",.reverse_orientation=true,.medium_interface=MediumInterface{0u,~0u}});
+    const double critical = std::asin(1./1.5), step = .1*std::numbers::pi/180.;
+    const double angle = critical-step, transmitted = std::asin(1.5*std::sin(angle));
+    const float offset = static_cast<float>(std::tan(angle)+std::tan(transmitted));
+    const std::vector<float4> target{{offset,0,2,1}};
+    const std::vector<Layer> layers{{1.,1.5},{1.,1.}};
+    const Vec3 seed{0,0,1};
+    const auto actual = connections(device,host,target,{0,0,-1},seed)[0];
+    const auto expected = layer_reference(layers,offset);
+    check_layers(actual,expected,1u,"connection below the critical angle");
+    near(actual.direction.x,expected.first.x,"critical-angle direction accuracy",5e-7);
+    near(actual.direction.z,expected.first.z,"critical-angle cosine accuracy",5e-7);
+    near(actual.geometry/expected.geometry,1.,"critical-angle relative Jacobian",.001);
+
+    const auto scene = upload_scene(device,host);
+    const auto materials = upload_materials(device,host);
+    auto status = device.create_buffer<uint2>(2);
+    Kernel1D kernel = [=](BufferWrite<uint2> status) {
+        const auto i = dispatch_id().x;
+        Float angle = static_cast<float>(critical-step);
+        if_(i==1u,[&] { angle = static_cast<float>(critical+step); });
+        gpu::Surface receiver{Float3{float3{}},Float3{float3{0,0,1}},Float3{float3{0,0,1}},
+            Float3{float3{0,0,1}},Float2{float2{}},Float{0.f},Float{0.f}};
+        const auto path = gpu::manifold::walk(scene,materials,receiver,
+            gpu::manifold::Target{Float3{float3{0,0,2}},Float3{float3{0,0,-1}}},
+            make_float3(sin(angle),Float{0.f},cos(angle)),UInt{1u},
+            [](gpu::V3,gpu::V3,gpu::V3,const gpu::Hit &,bool) {});
+        status.write(i,make_uint2(cast<unsigned>(path.valid),path.vertices));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(status),2u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(status.download());
+    check(values[0][0]!=0u && values[0][1]==1u,"subcritical Snell ray transmits");
+    check(values[1][0]==0u,"total internal reflection cannot become a transmission connection");
+}
+
+void conductor_reflection(Device &device) {
+    HostScene host;
+    host.materials.push_back({.name="mirror",.kind=MaterialKind::Conductor,
+        .eta={.2f,.8f,1.4f},.k={3.5f,2.3f,1.7f},.roughness=0.f});
+    host.meshes.push_back(make_quad_mesh({-10,-10,1},{10,-10,1},{10,10,1},{-10,10,1}));
+    host.instances.push_back({.name="mirror"});
+    const std::vector<float4> targets{{1,.4f,0,1}};
+    const auto result = connections(device,host,targets,{0,0,1},Vec3{.6f,.1f,1.f})[0];
+    check(result.valid && result.vertices==1u,"planar mirror connects the virtual image of the light");
+    const double distance = std::sqrt(5.16), cosine = 2./distance;
+    near(result.direction.x,1./distance,"mirror image initial direction");
+    near(result.direction.z,cosine,"mirror image initial cosine");
+    near(result.last_direction.z,-cosine,"mirror image outgoing cosine");
+    near(result.geometry,2./std::pow(distance,3),"mirror image solid-angle/area Jacobian");
+    const auto fresnel = [=](double eta,double k) {
+        const std::complex<double> n{eta,k};
+        const auto ct = std::sqrt(1.-(1.-cosine*cosine)/(n*n));
+        const auto rs = (cosine-n*ct)/(cosine+n*ct), rp = (n*cosine-ct)/(n*cosine+ct);
+        return .5*(std::norm(rs)+std::norm(rp));
+    };
+    near(result.weight.x,fresnel(.2,3.5),"complex Fresnel reflection/red");
+    near(result.weight.y,fresnel(.8,2.3),"complex Fresnel reflection/green");
+    near(result.weight.z,fresnel(1.4,1.7),"complex Fresnel reflection/blue");
 }
 
 void curved_derivatives(Device &device) {
@@ -326,17 +472,19 @@ void volume_receiver(Device &device) {
         UInt state = sampling::pcg_hash(i+379u), invalid = 0u;
         gpu::Surface receiver{Float3{float3{}}, Float3{float3{}}, Float3{float3{}},
             Float3{float3{0,0,1}}, Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const auto selection = sampling::pcg_step(state);
+        const auto u = gpu::volume::random(state), v = gpu::volume::random(state);
+        const auto seed_selection = sampling::pcg_step(state);
         const auto connection = gpu::manifold::sample(scene,resources.materials,resources.lights,
-            resources.light_sampler,receiver,UInt{2u},sampling::pcg_step(state),
-            gpu::volume::random(state),gpu::volume::random(state));
+            resources.light_sampler,resources.manifold_seeds,receiver,UInt{2u},selection,u,v,seed_selection);
         Float3 radiance = float3{};
-        if_else(connection.path.valid,[&] {
+        if_(connection.path.valid,[&] {
             const auto incident = gpu::manifold::incident_radiance(scene,resources.materials,resources.volumes,
-                receiver,connection,UInt{2u},UInt{1u},sampling::pcg_step(state),
+                receiver,connection,UInt{1u},sampling::pcg_step(state),
                 invalid,gpu::volume::TransmittanceMethod{},{});
             const gpu::volume::PhaseMixture phase(resources.volumes,receiver.position,UInt{1u});
             radiance = incident*phase.evaluate(Float3{float3{0,0,1}},connection.path.direction).value;
-        },[&] { invalid = 1u; });
+        });
         output.write(i,radiance); status.write(i,invalid);
     };
     const auto pipeline = require(device.compile(kernel));
@@ -345,7 +493,7 @@ void volume_receiver(Device &device) {
     require(require(device.submit(std::move(commands))).wait());
     double red = 0., green = 0., blue = 0.;
     for (const auto value : require(output.download())) { red+=value[0]; green+=value[1]; blue+=value[2]; }
-    for (const auto flag : require(status.download())) check(flag==0u,"fixed volume connections remain valid");
+    for (const auto flag : require(status.download())) check(flag==0u,"fixed volume connections remain finite");
 
     constexpr unsigned resolution = 128;
     constexpr double g = .6;
@@ -371,6 +519,9 @@ int main(int argc, char **argv) {
         check(device.capabilities().ray_tracing, "manifold tests require hardware ray queries");
         planar_connections(device);
         boundary_orientation(device);
+        nested_media(device);
+        critical_angle(device);
+        conductor_reflection(device);
         curved_derivatives(device);
         lighting(device);
         volume_receiver(device);

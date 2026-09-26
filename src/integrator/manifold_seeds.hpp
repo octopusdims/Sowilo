@@ -1,0 +1,91 @@
+#pragma once
+
+#include "core/runes.hpp"
+#include "geometry/bounds.hpp"
+#include "geometry/triangle.hpp"
+
+namespace sowilo {
+
+struct ManifoldSeeds {
+    runes::Buffer<runes::float3> positions;
+    runes::Buffer<std::uint32_t> instances;
+    std::uint32_t count{};
+};
+
+inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const HostScene &host) {
+    std::vector<runes::float3> positions;
+    std::vector<std::uint32_t> instances;
+    for (std::uint32_t instance_id = 0; instance_id < host.instances.size(); ++instance_id) {
+        const auto &instance = host.instances[instance_id];
+        const auto &material = host.materials[instance.material_index];
+        if (material.kind != MaterialKind::Conductor && material.kind != MaterialKind::Dielectric) continue;
+        if (material.u_roughness.value_or(material.roughness) != 0.f ||
+            material.v_roughness.value_or(material.roughness) != 0.f ||
+            material.normal_texture || material.bump_texture || material.roughness_texture ||
+            material.u_roughness_texture || material.v_roughness_texture) continue;
+        const auto &mesh = host.meshes[instance.mesh_index];
+        if (mesh.triangles.empty()) continue;
+
+        std::vector<double> cumulative_area;
+        cumulative_area.reserve(mesh.triangles.size());
+        double total_area = 0.;
+        for (const auto &triangle : mesh.triangles) {
+            const auto a = mesh.vertices[triangle[0]].position,
+                b = mesh.vertices[triangle[1]].position, c = mesh.vertices[triangle[2]].position;
+            const auto e1 = transform_vector(instance.object_to_world, b - a),
+                e2 = transform_vector(instance.object_to_world, c - a);
+            total_area += std::hypot(double(e1.y) * e2.z - double(e1.z) * e2.y,
+                double(e1.z) * e2.x - double(e1.x) * e2.z,
+                double(e1.x) * e2.y - double(e1.y) * e2.x);
+            cumulative_area.push_back(total_area);
+        }
+        if (total_area == 0.) continue;
+
+        auto append = [&](Vec3 point) {
+            positions.push_back(to_runes(point));
+            instances.push_back(instance_id);
+        };
+        const auto bounds = mesh_bounds(mesh);
+        append(bounds.lower * .5f + bounds.upper * .5f);
+        for (unsigned stratum = 0; stratum < 4; ++stratum) {
+            const auto quantile = total_area * (stratum + .5) / 4.;
+            const auto selected = std::lower_bound(cumulative_area.begin(), cumulative_area.end(), quantile);
+            const auto &triangle = mesh.triangles[selected - cumulative_area.begin()];
+            append(mesh.vertices[triangle[0]].position * (1.f / 3.f) +
+                mesh.vertices[triangle[1]].position * (1.f / 3.f) +
+                mesh.vertices[triangle[2]].position * (1.f / 3.f));
+        }
+    }
+    ManifoldSeeds result;
+    result.count = static_cast<std::uint32_t>(positions.size());
+    if (result.count) {
+        result.positions = check_gpu(device.create_buffer<runes::float3>(positions));
+        result.instances = check_gpu(device.create_buffer<std::uint32_t>(instances));
+    }
+    return result;
+}
+
+namespace gpu::manifold {
+
+inline Float3 seed_direction(const ManifoldSeeds &seeds, const GpuScene &scene,
+                            V3 receiver_position, V3 target_position, U index) {
+    Float3 delta = target_position - receiver_position;
+    if (seeds.count) if_(index > 0u, [&] {
+        const auto instance = seeds.instances->read(index - 1u);
+        Float3 position = affine(scene.transforms, instance).point(seeds.positions->read(index - 1u));
+        if (!scene.velocities.empty() && scene.time)
+            position = position + scale(scene.velocities->read(instance), *scene.time);
+        const auto candidate = position - receiver_position;
+        if_(absolute_max(candidate) > 0.f, [&] { delta = candidate; });
+    });
+    Float3 direction = runes::float3{};
+    const auto magnitude = absolute_max(delta);
+    if_(magnitude > 0.f, [&] {
+        direction = normalized(make_float3(extract<0>(delta) / magnitude,
+            extract<1>(delta) / magnitude, extract<2>(delta) / magnitude));
+    });
+    return direction;
+}
+
+} // namespace gpu::manifold
+} // namespace sowilo

@@ -204,8 +204,8 @@ For a boundary with no surface scattering, use a surface with `type: "interface"
 Its two media must have equal IORs. Such crossings consume no scattering depth,
 preserve the preceding MIS event, and are traversed by shadow connections with
 transmittance integrated on every segment. Refractive glass blocks a straight
-shadow connection. `--mnee` adds refractive connections to area lights through
-smooth glass; see [manifold next-event estimation](manifold-next-event-estimation.md).
+shadow connection. `--mnee` adds area-light connections through smooth glass and
+mirror chains; see [manifold next-event estimation](manifold-next-event-estimation.md).
 Other indirect and caustic paths continue through BSDF path sampling.
 Boundary instances reject alpha cutouts; null interfaces reject area emission.
 

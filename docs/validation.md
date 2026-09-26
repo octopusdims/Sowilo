@@ -108,14 +108,27 @@ with each result.
 ### Manifold caustic connections
 
 `sowilo_manifold_tests` checks refractive directions, Fresnel transmission and
-the solid-angle/area Jacobian against an independent parallel-slab solution.
+the solid-angle/area Jacobian against independent parallel-slab and nested-IOR
+solutions. Critical-angle cases compare subcritical transmission with total
+internal reflection rejection. Planar conductor tests compare reflected
+directions, RGB Fresnel and the Jacobian with a virtual-light construction.
 Curved shading-normal derivatives are compared with central differences at two
-step sizes. Native renders check area-light energy, index-matched PT/MNEE
+step sizes. `sowilo_manifold_roots_tests` checks distinct solutions, duplicate-seed
+multiplicity, `N / k` weighting and instance/event-chain ownership.
+An independent FP64 triangle/Snell solver finds three curved-glass paths;
+actual PT replay checks covered roots and preserves uncovered roots with the
+same instance/event chain. Opposite Jacobian orientations remain distinct.
+Its mixed glass/mirror chain uses an unfolded Snell reference and an absorbing
+medium behind the mirror to check that reflection keeps the incident medium.
+Native renders check area-light energy, index-matched PT/MNEE
 agreement without duplicate emission, final-segment occlusion and absorption
 inside glass. A fixed fog receiver checks anisotropic phase evaluation and
 transmittance along the bent connection against independent area quadrature.
 These checks cover the [documented MNEE subset](manifold-next-event-estimation.md),
 not global coverage of all specular paths.
+Curved-caster image comparisons additionally exercise FP32 convergence near
+folds, where ray-origin offsets and root identity can affect agreement despite
+passing planar direction and Jacobian checks.
 
 ### Shared geometry and instance lighting
 

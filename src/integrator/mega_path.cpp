@@ -147,7 +147,9 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     const auto camera_medium = resources.camera_medium;
     const auto lights = resources.lights;
     const auto light_sampler = resources.light_sampler;
-    const bool mnee = settings.mnee && lights.area.count && has_feature(materials.features, SceneFeature::Dielectric) &&
+    const auto manifold_seeds = resources.manifold_seeds;
+    const bool mnee = settings.mnee && lights.area.count &&
+        (has_feature(materials.features, SceneFeature::Dielectric) || has_feature(materials.features, SceneFeature::Conductor)) &&
         !has_feature(materials.features, SceneFeature::Cutouts);
     const auto prepared_sampler = resources.sampler;
     impl_->device = device; impl_->width = width; impl_->height = height;
@@ -183,7 +185,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                        volume_sampling=settings.volume_sampling, fluence=resources.volume_fluence, functional=settings.functional,
                        ray_steps=settings.ray_marching_steps,series_order=settings.series_order,
                        counts=render_counts, prior_counts=impl_->volume_counts,
-                       invalid_pixels = render_invalid, prior_invalid=impl_->invalid, boundaries, mnee](BufferRead<runes::float3> prior_sums,
+                       invalid_pixels = render_invalid, prior_invalid=impl_->invalid, boundaries, mnee, manifold_seeds](BufferRead<runes::float3> prior_sums,
                        BufferWrite<runes::float3> sums,
                        Uniform<runes::uint3> batch,BufferReadWrite<runes::float3> samples_scratch,
                        BufferReadWrite<runes::float3> means_scratch,BufferReadWrite<std::uint32_t> required) {
@@ -320,13 +322,13 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             });
                         }
                         if (mnee) {
-                            const auto connection = manifold::sample(scene, materials, lights, light_sampler, receiver,
+                            const auto connection = manifold::sample(scene, materials, lights, light_sampler, manifold_seeds, receiver,
                                 max_depth - bounce - 1u, random.selection_raw,
-                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)]);
+                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], sampler.next_raw());
                             if_(connection.path.valid, [&] {
                                 const auto evaluation = phase.evaluate(direction, connection.path.direction);
                                 const auto incident = manifold::incident_radiance(scene, materials, volumes, receiver, connection,
-                                    max_depth - bounce - 1u, medium, volume_shadow_seed, invalid, method, options);
+                                    medium, volume_shadow_seed, invalid, method, options);
                                 radiance += throughput * evaluation.value * incident;
                             });
                         }
@@ -409,7 +411,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             weight = power_heuristic(previous_pdf, competing);
                         });
                         if (mnee) if_(maximum_component(emitted) > 0.f, [&] {
-                            if_(manifold_path.owns(scene, materials, surface), [&] { weight = 0.f; });
+                            if_(manifold_path.owns(scene, materials, manifold_seeds, surface), [&] { weight = 0.f; });
                         });
                         radiance = radiance + scale(throughput * emitted, weight);
                     }
@@ -462,15 +464,15 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     if (mnee) {
                         const auto purely_specular = ((material.kind == 2u) | (material.kind == 3u)) & (material.alpha == 0.f);
                         if_(!purely_specular, [&] {
-                            const auto connection = manifold::sample(scene, materials, lights, light_sampler, surface,
+                            const auto connection = manifold::sample(scene, materials, lights, light_sampler, manifold_seeds, surface,
                                 max_depth - bounce - 1u, random.selection_raw,
-                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)]);
+                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], sampler.next_raw());
                             if_(connection.path.valid, [&] {
                                 const auto wi = connection.path.direction;
                                 const auto evaluation = evaluate_bsdf(materials.features, material, surface, wi);
                                 if_(maximum_component(evaluation.f) > 0.f, [&] {
                                     const auto incident = manifold::incident_radiance(scene, materials, volumes, surface, connection,
-                                        max_depth - bounce - 1u, outgoing_medium(scene, hit, surface, wi, medium),
+                                        outgoing_medium(scene, hit, surface, wi, medium),
                                         volume_shadow_seed, invalid, method, options);
                                     radiance += scale(throughput * evaluation.f * incident, absolute(dot3(surface.ns, wi)));
                                 });

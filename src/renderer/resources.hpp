@@ -5,6 +5,7 @@
 #include "core/render_settings.hpp"
 #include "film/response.hpp"
 #include "film/filter_sampling.hpp"
+#include "integrator/manifold_seeds.hpp"
 #include "light/light_set.hpp"
 #include "light/light_sampler.hpp"
 #include "sampler/sampler.hpp"
@@ -29,6 +30,7 @@ struct RenderResources {
     std::uint32_t camera_medium{};
     GpuFilter filter;
     Camera camera_settings;
+    ManifoldSeeds manifold_seeds;
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &,
