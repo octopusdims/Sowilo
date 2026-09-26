@@ -105,6 +105,18 @@ with each result.
 
 ## Covered contracts
 
+### Manifold caustic connections
+
+`sowilo_manifold_tests` checks refractive directions, Fresnel transmission and
+the solid-angle/area Jacobian against an independent parallel-slab solution.
+Curved shading-normal derivatives are compared with central differences at two
+step sizes. Native renders check area-light energy, index-matched PT/MNEE
+agreement without duplicate emission, final-segment occlusion and absorption
+inside glass. A fixed fog receiver checks anisotropic phase evaluation and
+transmittance along the bent connection against independent area quadrature.
+These checks cover the [documented MNEE subset](manifold-next-event-estimation.md),
+not global coverage of all specular paths.
+
 ### Shared geometry and instance lighting
 
 The shared geometry suite uploads 65,537 instances of a 65,536-triangle mesh,

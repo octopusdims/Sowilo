@@ -93,6 +93,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             {"exposure_ev", o.tone.exposure_ev}, {"tone_mapping", tone_mapping_name(o.tone.mapping)},
             {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
             {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)},
+            {"mnee", o.mnee},
             {"transmittance", transmittance_name(o.transmittance)}, {"volume_sampling",volume_sampling_name(o.volume_sampling)}};
         configuration["transmittance_parameters"]={{"ray_steps",o.ray_marching_steps},
             {"series_order",series_order_name(o.series_order)}};
@@ -153,7 +154,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
             RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance,
                 o.volume_sampling, o.volume_statistics, o.functional,o.volume_control,
-                o.ray_marching_steps,o.series_order}, observe,&startup); });
+                o.ray_marching_steps,o.series_order,o.mnee}, observe,&startup); });
         log.record("INFO","startup",startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},

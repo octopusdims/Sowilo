@@ -204,7 +204,9 @@ For a boundary with no surface scattering, use a surface with `type: "interface"
 Its two media must have equal IORs. Such crossings consume no scattering depth,
 preserve the preceding MIS event, and are traversed by shadow connections with
 transmittance integrated on every segment. Refractive glass blocks a straight
-shadow connection; its indirect and caustic paths rely on BSDF path sampling.
+shadow connection. `--mnee` adds refractive connections to area lights through
+smooth glass; see [manifold next-event estimation](manifold-next-event-estimation.md).
+Other indirect and caustic paths continue through BSDF path sampling.
 Boundary instances reject alpha cutouts; null interfaces reject area emission.
 
 The existing `volumes` array continues to describe additive regions. A medium
@@ -290,8 +292,9 @@ as `volume_emitter_bytes` in startup metrics.
 
 Straight source connections traverse equal-IOR null interfaces and alpha cutouts.
 They stop at opaque or refracting surfaces. Sampling a volume light does not
-solve glass caustics: specular transmission continues through BSDF path sampling;
-MNEE is a separate integration point. No proposal includes occlusion, Fresnel,
+solve glass caustics: specular transmission to volume emitters continues through
+BSDF path sampling. [MNEE](manifold-next-event-estimation.md) connects surface and
+volume receivers to area lights. No volume-source proposal includes occlusion, Fresnel,
 or the receiver's BSDF/phase in its importance weights.
 
 ## Sampling and validation

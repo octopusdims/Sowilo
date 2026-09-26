@@ -20,6 +20,9 @@ int main() {
         const auto defaults = parse({"scenes/cornell_box/scene.json"});
         check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4 && !defaults.size_set, "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
+        check(!defaults.mnee && !sowilo::RenderSettings{}.mnee, "manifold next-event estimation is opt-in");
+        const auto mnee = parse({"--mnee", "a.json", "--depth", "8"});
+        check(mnee.mnee && mnee.scene == "a.json" && mnee.depth == 8, "MNEE is a standalone render switch");
         check(defaults.tone.mapping == sowilo::ToneMapping::Standard && defaults.tone.exposure_ev == 0.f,
             "display defaults to Standard at zero exposure");
         check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto", "explicit automatic backend");

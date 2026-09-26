@@ -28,6 +28,7 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
+    Option{"--mnee", "", "Sample refractive caustics with manifold next-event estimation", 0, true},
     Option{"--transmittance", "NAME", "rrt (default), dt, rt, rdt, rm-*, ps-*, urm or urm-biased", 1, true},
     Option{"--ray-steps", "N", "Ray-marching samples across heterogeneous support (16)", 1, true},
     Option{"--series-order", "NAME", "Single-term order: poisson (default) or geometric", 1, true},
@@ -146,6 +147,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 else if (arg == "--spp") o.spp = integer(take(), arg);
                 else if (arg == "--depth") o.depth = integer(take(), arg, true);
                 else if (arg == "--seed") o.seed = integer<std::uint64_t>(take(), arg, true);
+                else if (arg == "--mnee") o.mnee = true;
                 else if (arg == "--transmittance") {
                     const auto value = take();
                     if (value == "rrt") o.transmittance = TransmittanceKind::ResidualRatio;
