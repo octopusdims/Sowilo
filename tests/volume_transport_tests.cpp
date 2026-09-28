@@ -1,4 +1,6 @@
-#include "volume/transport.hpp"
+#include "volume/delta_tracking.hpp"
+#include "volume/transmittance.hpp"
+#include "volume/phase.hpp"
 #include "volume/functional_sampling.hpp"
 #include "volume/emission_tracking.hpp"
 #include "volume/density_grid.hpp"

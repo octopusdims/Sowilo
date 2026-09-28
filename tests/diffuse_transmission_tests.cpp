@@ -18,10 +18,10 @@ void contracts(Device &device) {
             gpu::xyz(in.read(i*6u+3u)),Float2{float2{}},Float{0.f},Float{0.f}};
         const auto wi = gpu::xyz(in.read(i*6u+4u));
         const auto p = in.read(i*6u+5u);
-        const auto e = gpu::evaluate(m,surface,wi);
-        const auto adjoint = gpu::evaluate(m,surface,wi,gpu::TransportMode::Importance);
-        const auto s = gpu::sample(m,surface,extract<0>(p),extract<1>(p),extract<2>(p));
-        const auto se = gpu::evaluate(m,surface,s.wi);
+        const auto e = gpu::evaluate_bsdf(~0u, m,surface,wi);
+        const auto adjoint = gpu::evaluate_bsdf(~0u, m,surface,wi,gpu::TransportMode::Importance);
+        const auto s = gpu::sample_bsdf(~0u, m,surface,extract<0>(p),extract<1>(p),extract<2>(p));
+        const auto se = gpu::evaluate_bsdf(~0u, m,surface,s.wi);
         out.write(i*6u,gpu::pack(e.f,e.pdf.value));
         out.write(i*6u+1u,gpu::pack(adjoint.f,adjoint.pdf.value));
         out.write(i*6u+2u,gpu::pack(s.wi,s.pdf.value));
@@ -67,7 +67,7 @@ void furnace(Device &device) {
         const gpu::Surface surface{Float3{float3{}},Float3{float3{0,0,1}},Float3{float3{0,0,1}},
             Float3{float3{0,0,1}},Float2{float2{}},Float{0.f},Float{0.f}};
         const auto component = (cast<float>(i%count)+.5f)/float(count);
-        const auto s = gpu::sample(m,surface,component,Float{.37f},Float{.29f});
+        const auto s = gpu::sample_bsdf(~0u, m,surface,component,Float{.37f},Float{.29f});
         out.write(i,gpu::pack(s.weight,s.pdf.value));
     };
     const std::vector<float4> cases{{.2f,.6f,0,0},{0,.8f,0,0},{.7f,0,0,0},{0,0,0,0},{1,1,0,0}};

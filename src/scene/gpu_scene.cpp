@@ -1,4 +1,5 @@
 #include "scene/gpu_scene.hpp"
+#include "core/runes.hpp"
 #include "geometry/bounds.hpp"
 
 #include <chrono>
@@ -10,10 +11,6 @@
 
 namespace sowilo {
 namespace {
-template<typename T> T require(std::expected<T, runes::Error> result, const std::string &operation) {
-    if (!result) throw std::runtime_error(operation + ": " + result.error().describe());
-    return std::move(*result);
-}
 template<typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values,
     const std::string &name, StartupMetrics *metrics, runes::BufferUsage usage = runes::BufferUsage::ordinary) {
     StartupTimer allocate{metrics,"geometry_buffer_allocate"};
@@ -22,19 +19,19 @@ template<typename T> runes::Buffer<T> upload(const runes::Device &device, const 
     runes::CommandEncoder commands;
     StartupTimer record{metrics,"geometry_upload_record"};
     auto recorded = commands.upload(result,std::span<const T>{values});
-    if (!recorded) throw std::runtime_error("record " + name + ": " + recorded.error().describe());
+    check_gpu(std::move(recorded), "record " + name);
     record.finish();
     StartupTimer submit{metrics,"geometry_upload_submit"};
-    auto submission = require(device.submit(std::move(commands)),"submit " + name);
+    auto submission = check_gpu(device.submit(std::move(commands)),"submit " + name);
     submit.finish();
     StartupTimer wait{metrics,"geometry_upload_wait"};
     auto completed = submission.wait();
     wait.finish();
-    if (!completed) throw std::runtime_error("complete " + name + ": " + completed.error().describe());
+    check_gpu(std::move(completed), "complete " + name);
     if (metrics) {
         metrics->count("geometry_upload_bytes",values.size()*sizeof(T));
         metrics->count("geometry_upload_submissions");
-        const auto profile = require(submission.profile(),"profile " + name);
+        const auto profile = check_gpu(submission.profile(),"profile " + name);
         if (profile.gpu_ms) metrics->gpu("geometry_upload",*profile.gpu_ms);
     }
     return result;
@@ -66,7 +63,7 @@ struct MeshRange {
 MeshRange validate_mesh(const Mesh &mesh) {
     const auto label = "mesh '" + mesh.name + "'";
     const auto check = [&](bool condition, const char *reason) {
-        if (!condition) valid(false, label + reason);
+        if (!condition) throw std::invalid_argument("GPU scene: " + label + reason);
     };
     check(!mesh.vertices.empty() && !mesh.triangles.empty(), " is empty");
     MeshRange range;
@@ -251,7 +248,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
 GpuScene upload_scene(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
     const auto start = std::chrono::steady_clock::now();
-    auto rt = require(runes::raytracing::create_device(device), "create native ray tracing extension");
+    auto rt = check_gpu(runes::raytracing::create_device(device), "create native ray tracing extension");
     auto result = upload_geometry(device, scene,metrics);
     result.meshes.reserve(scene.meshes.size());
     std::uint32_t vertex_offset = 0;
@@ -263,7 +260,7 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
         pack.finish();
         const auto i = upload(device, indices, mesh.name + " indices",metrics,runes::BufferUsage::acceleration_build_input);
         const auto build_start = std::chrono::steady_clock::now();
-        result.meshes.push_back(require(rt.create_mesh(result.positions, i), "build mesh '" + mesh.name + "'"));
+        result.meshes.push_back(check_gpu(rt.create_mesh(result.positions, i), "build mesh '" + mesh.name + "'"));
         result.as_build_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-build_start).count();
     }
     StartupTimer instances_prepare{metrics,"accel_instance_prepare"};
@@ -274,7 +271,7 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
             instance.object_to_world.columns[c][r] = source.object_to_world(r,c);
         if (source.velocity.x!=0 || source.velocity.y!=0 || source.velocity.z!=0) {
             const auto build_start=std::chrono::steady_clock::now();
-            const auto accel=require(rt.create_accel(std::span{&instance,1}),"build moving instance");
+            const auto accel=check_gpu(rt.create_accel(std::span{&instance,1}),"build moving instance");
             result.as_build_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-build_start).count();
             result.moving.push_back({accel,static_cast<std::uint32_t>(instances.size()),source.velocity});
             instance.mask=0u;
@@ -283,7 +280,7 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
     }
     instances_prepare.finish();
     const auto build_start = std::chrono::steady_clock::now();
-    result.accel = require(rt.create_accel(instances), "build scene instances");
+    result.accel = check_gpu(rt.create_accel(instances), "build scene instances");
     result.as_build_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-build_start).count();
     result.upload_build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
     return result;

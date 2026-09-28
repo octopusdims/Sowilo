@@ -1,5 +1,4 @@
-#include "surface/coated_conductor.hpp"
-#include "surface/coated_diffuse.hpp"
+#include "surface/coating.hpp"
 #include "bsdf_test_support.hpp"
 
 namespace {
@@ -7,9 +6,9 @@ void limits(Device &device) {
     Kernel1D kernel = [](BufferRead<float4>, BufferWrite<float4> out) {
         gpu::BsdfParameters m{UInt{4u},Float3{float3{.2f,.5f,.8f}},Float3{float3{}},Float{0.f},Float{1.5f},Float{.01f}};
         gpu::Surface surface = gpu::coating::bottom_surface(Float3{float3{0,0,1}});
-        const auto delta = gpu::sample_coated_diffuse(m,surface,Float{0.f},Float{.3f},Float{.7f});
-        const auto diffuse = gpu::sample_coated_diffuse(m,surface,Float{.9f},Float{.3f},Float{.7f});
-        const auto e = gpu::evaluate_coated_diffuse(m,surface,diffuse.wi);
+        const auto delta = gpu::coating::sample(m, surface, Float{0.f}, Float{.3f}, Float{.7f}, gpu::TransportMode::Radiance, false, true);
+        const auto diffuse = gpu::coating::sample(m, surface, Float{.9f}, Float{.3f}, Float{.7f}, gpu::TransportMode::Radiance, false, true);
+        const auto e = gpu::coating::evaluate(m, surface, diffuse.wi, gpu::TransportMode::Radiance, false, true);
         out.write(0u,gpu::pack(delta.weight,delta.pdf.value));
         out.write(1u,gpu::pack(delta.wi,cast<float>(delta.pdf.measure)));
         out.write(2u,gpu::pack(diffuse.weight,diffuse.pdf.value));
@@ -18,7 +17,7 @@ void limits(Device &device) {
         m.substrate_alpha = .3f;
         const auto wi = Float3{float3{.6f,0,.8f}};
         const auto bare = gpu::evaluate_conductor(gpu::coating::bottom_material(m),surface,wi);
-        const auto coated = gpu::evaluate_coated_conductor(m,surface,wi);
+        const auto coated = gpu::coating::evaluate(m, surface, wi, gpu::TransportMode::Radiance, true, true);
         out.write(4u,gpu::pack(bare.f,Float{0.f})); out.write(5u,gpu::pack(coated.f,Float{0.f}));
     };
     const auto v = run(device,kernel,{{}},1,6);
@@ -84,11 +83,11 @@ void reciprocity_and_energy(Device &device) {
         if_else(extract<3>(p) != 0.f,[&] {
             forward = gpu::coating::value(m,wo,wi,i,gpu::TransportMode::Radiance,10,true);
             reverse = gpu::coating::value(m,wi,wo,i+0x7654u,gpu::TransportMode::Radiance,10,true);
-            sample = gpu::sample_coated_conductor(m,surface,component,u,v);
+            sample = gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, true, true);
         },[&] {
             forward = gpu::coating::value(m,wo,wi,i,gpu::TransportMode::Radiance);
             reverse = gpu::coating::value(m,wi,wo,i+0x7654u,gpu::TransportMode::Radiance);
-            sample = gpu::sample_coated_diffuse(m,surface,component,u,v);
+            sample = gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, false, true);
         });
         out.write(i*3u,gpu::pack(forward,Float{0.f})); out.write(i*3u+1u,gpu::pack(reverse,Float{0.f}));
         out.write(i*3u+2u,gpu::pack(sample.weight,sample.pdf.value));

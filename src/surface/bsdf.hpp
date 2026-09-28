@@ -5,9 +5,8 @@
 #include "surface/plastic.hpp"
 #include "surface/conductor.hpp"
 #include "surface/dielectric.hpp"
-#include "surface/coated_diffuse.hpp"
+#include "surface/coating.hpp"
 #include "surface/diffuse_transmission.hpp"
-#include "surface/coated_conductor.hpp"
 #include "surface/thin_dielectric.hpp"
 
 namespace sowilo::gpu {
@@ -26,9 +25,9 @@ inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &ma
         if (has_feature(features, SceneFeature::Plastic)) if_(material.kind == 1u, [&] { result = evaluate_plastic(material, surface, wi, mode); });
         if (has_feature(features, SceneFeature::Conductor)) if_(material.kind == 2u, [&] { result = evaluate_conductor(material, surface, wi, mode); });
         if (has_feature(features, SceneFeature::Dielectric)) if_(material.kind == 3u, [&] { result = evaluate_dielectric(material, surface, wi, mode); });
-        if (has_feature(features, SceneFeature::CoatedDiffuse)) if_(material.kind == 4u, [&] { result = evaluate_coated_diffuse(material, surface, wi, mode,has_feature(features,SceneFeature::LayerScattering)); });
+        if (has_feature(features, SceneFeature::CoatedDiffuse)) if_(material.kind == 4u, [&] { result = coating::evaluate(material, surface, wi, mode, false, has_feature(features,SceneFeature::LayerScattering)); });
         if (has_feature(features, SceneFeature::DiffuseTransmission)) if_(material.kind == 5u, [&] { result = evaluate_diffuse_transmission(material, surface, wi, mode); });
-        if (has_feature(features, SceneFeature::CoatedConductor)) if_(material.kind == 6u, [&] { result = evaluate_coated_conductor(material, surface, wi, mode,has_feature(features,SceneFeature::LayerScattering)); });
+        if (has_feature(features, SceneFeature::CoatedConductor)) if_(material.kind == 6u, [&] { result = coating::evaluate(material, surface, wi, mode, true, has_feature(features,SceneFeature::LayerScattering)); });
     });
     return result;
 }
@@ -45,21 +44,11 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
         if (has_feature(features, SceneFeature::Conductor)) if_(material.kind == 2u, [&] { result = sample_conductor(material, surface, component, u, v, mode); });
         if (has_feature(features, SceneFeature::Dielectric)) if_(material.kind == 3u, [&] { result = sample_dielectric(material, surface, component, u, v, mode); });
         if (has_feature(features, SceneFeature::ThinDielectric)) if_(material.kind == 8u, [&] { result = sample_thin_dielectric(material,surface,component); });
-        if (has_feature(features, SceneFeature::CoatedDiffuse)) if_(material.kind == 4u, [&] { result = sample_coated_diffuse(material, surface, component, u, v, mode,has_feature(features,SceneFeature::LayerScattering)); });
+        if (has_feature(features, SceneFeature::CoatedDiffuse)) if_(material.kind == 4u, [&] { result = coating::sample(material, surface, component, u, v, mode, false, has_feature(features,SceneFeature::LayerScattering)); });
         if (has_feature(features, SceneFeature::DiffuseTransmission)) if_(material.kind == 5u, [&] { result = sample_diffuse_transmission(material, surface, component, u, v, mode); });
-        if (has_feature(features, SceneFeature::CoatedConductor)) if_(material.kind == 6u, [&] { result = sample_coated_conductor(material, surface, component, u, v, mode,has_feature(features,SceneFeature::LayerScattering)); });
+        if (has_feature(features, SceneFeature::CoatedConductor)) if_(material.kind == 6u, [&] { result = coating::sample(material, surface, component, u, v, mode, true, has_feature(features,SceneFeature::LayerScattering)); });
     });
     return result;
-}
-
-inline Evaluation evaluate(const BsdfParameters &m, const Surface &surface, V3 wi,
-                           TransportMode mode = TransportMode::Radiance) {
-    return evaluate_bsdf(~0u, m, surface, wi, mode);
-}
-
-inline Scatter sample(const BsdfParameters &m, const Surface &surface, F component, F u, F v,
-                      TransportMode mode = TransportMode::Radiance) {
-    return sample_bsdf(~0u, m, surface, component, u, v, mode);
 }
 
 } // namespace sowilo::gpu

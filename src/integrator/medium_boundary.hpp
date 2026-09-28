@@ -1,6 +1,6 @@
 #pragma once
 #include "integrator/visibility.hpp"
-#include "volume/transport.hpp"
+#include "volume/transmittance.hpp"
 
 namespace sowilo::gpu {
 // A boundary's sides follow geometry, never interpolated or mapped normals.

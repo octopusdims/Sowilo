@@ -1,4 +1,5 @@
 #include "light/environment_distribution.hpp"
+#include "core/runes.hpp"
 #include "light/equal_area.hpp"
 
 #include <algorithm>
@@ -96,9 +97,7 @@ std::vector<double> integrated_luminance(const EnvironmentDistribution &env) {
     return weights;
 }
 template<typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values) {
-    auto result = device.create_buffer<T>(std::span<const T>{values});
-    if (!result) throw std::runtime_error("upload environment: " + result.error().describe());
-    return std::move(*result);
+    return check_gpu(device.create_buffer<T>(std::span<const T>{values}), "upload environment");
 }
 } // namespace
 

@@ -103,9 +103,9 @@ void bsdf_values(Device &device) {
         const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)), gpu::xyz(c), gpu::xyz(a),
             extract<3>(a), extract<3>(ng), extract<3>(ns)};
         const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo), Float2{float2{}}, Float{0.f}, Float{0.f}};
-        const auto e = gpu::evaluate(m, s, gpu::xyz(wi));
-        const auto importance = gpu::evaluate(m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
-        const auto sample = gpu::sample(m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
+        const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
+        const auto importance = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
+        const auto sample = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
         out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, gpu::pack(sample.wi, sample.pdf.value));
         out.write(i * 5u + 2u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
@@ -345,9 +345,9 @@ void conductor_dielectric_values(Device &device) {
         const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)), gpu::xyz(c), gpu::xyz(a),
             extract<3>(a), extract<3>(ng), extract<3>(ns)};
         const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo), Float2{float2{}}, Float{0.f}, Float{0.f}};
-        const auto e = gpu::evaluate(m, s, gpu::xyz(wi));
-        const auto radiance = gpu::sample(m, s, extract<3>(wo), Float{0.f}, Float{0.f});
-        const auto importance = gpu::sample(m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
+        const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
+        const auto radiance = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
+        const auto importance = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
         out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, gpu::pack(radiance.wi, radiance.pdf.value));
         out.write(i * 5u + 2u, gpu::pack(radiance.weight, radiance.eta));

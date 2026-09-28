@@ -1,4 +1,4 @@
-#include "surface/coated_diffuse.hpp"
+#include "surface/coating.hpp"
 #include "bsdf_test_support.hpp"
 
 namespace {
@@ -40,9 +40,9 @@ void exact_limits(Device &device) {
             Float3{float3{.6f, 0, .8f}}, Float2{float2{}}, Float{0.f}, Float{0.f}};
         surface.scattering_seed = id;
         auto wi = Float3{float3{-.8f, 0, .6f}};
-        auto e = gpu::evaluate_coated_diffuse(m, surface, wi);
-        auto s = gpu::sample_coated_diffuse(m, surface, Float{.8f}, Float{.37f}, Float{.19f});
-        auto se = gpu::evaluate_coated_diffuse(m, surface, s.wi);
+        auto e = gpu::coating::evaluate(m, surface, wi, gpu::TransportMode::Radiance, false, true);
+        auto s = gpu::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, gpu::TransportMode::Radiance, false, true);
+        auto se = gpu::coating::evaluate(m, surface, s.wi, gpu::TransportMode::Radiance, false, true);
         out.write(id * 4u, gpu::pack(e.f, e.pdf.value));
         out.write(id * 4u + 1u, gpu::pack(s.wi, s.pdf.value));
         out.write(id * 4u + 2u, gpu::pack(s.weight, s.eta));
@@ -122,7 +122,7 @@ void reciprocity_and_energy(Device &device) {
         surface.scattering_seed = id + 0x31415926u;
         UInt rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
         auto component = gpu::random(rng), u = gpu::random(rng), v = gpu::random(rng);
-        auto sample = gpu::sample_coated_diffuse(m, surface, component, u, v);
+        auto sample = gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, false, true);
         out.write(id * 3u, gpu::pack(forward, Float{0.f}));
         out.write(id * 3u + 1u, gpu::pack(reverse, Float{0.f}));
         out.write(id * 3u + 2u, gpu::pack(sample.weight, sample.pdf.value));

@@ -15,7 +15,9 @@
 #include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
 #include "surface/mapping.hpp"
-#include "volume/transport.hpp"
+#include "volume/delta_tracking.hpp"
+#include "volume/transmittance.hpp"
+#include "volume/phase.hpp"
 
 #include <algorithm>
 #include <chrono>

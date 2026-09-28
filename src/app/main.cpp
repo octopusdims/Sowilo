@@ -5,7 +5,9 @@
 #include "app/run_log.hpp"
 #include "app/render_session.hpp"
 #include "core/runes.hpp"
-#include "renderer.hpp"
+#include "scene/gpu_scene.hpp"
+#include "integrator/mega_path.hpp"
+#include "renderer/resources.hpp"
 #include "sowilo_version.hpp"
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -139,7 +141,9 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         });
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
         std::cout << device->name() << " / " << o.backend << '\n';
-        std::unique_ptr<Renderer> renderer;
+        GpuScene gpu_scene;
+        RenderResources resources;
+        std::unique_ptr<MegaPathIntegrator> renderer;
         const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds, bool failed) {
             const auto phase = std::string(name);
             if (milliseconds) {
@@ -151,14 +155,22 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                 log.record("INFO","stage",phase + " started");
             }
         };
-        stage("prepare_renderer", [&] { renderer = std::make_unique<Renderer>(*device, host, o.width, o.height,
-            RenderSettings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance,
-                o.volume_sampling, o.volume_statistics, o.functional,o.volume_control,
-                o.ray_marching_steps,o.series_order,o.mnee}, observe,&startup); });
+        stage("prepare_renderer", [&] {
+            const RenderSettings settings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance,
+                o.volume_sampling, o.volume_statistics, o.functional, o.volume_control,
+                o.ray_marching_steps, o.series_order, o.mnee};
+            {
+                PreparationPhase phase{observe, "upload_scene_and_build"};
+                gpu_scene = upload_scene(*device, host, &startup);
+            }
+            resources = prepare_render_resources(*device, host, settings, observe, &startup);
+            renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources,
+                o.width, o.height, settings, observe);
+        });
         log.record("INFO","startup",startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
-        const Json preparation{{"scene_upload_build_cpu_ms", renderer->scene_upload_build_ms()},
-            {"as_build_cpu_ms", renderer->as_build_ms()}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};
+        const Json preparation{{"scene_upload_build_cpu_ms", gpu_scene.upload_build_ms},
+            {"as_build_cpu_ms", gpu_scene.as_build_ms}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};
         log.record("INFO", "prepare_details", preparation.dump());
         SessionResult session_result;
         stage("sample", [&] {
