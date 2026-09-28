@@ -1,10 +1,11 @@
 #pragma once
+#include <numbers>
 #include "volume/optical_depth.hpp"
 #include "core/render_settings.hpp"
 #include <limits>
 
 namespace sowilo::gpu::volume {
-inline Float series_log(F value) { return log2(value)*.6931471805599453f; }
+inline Float series_log(F value) { return log2(value)*std::numbers::ln2_v<float>; }
 inline Float series_log_add(F a,F b) {
     Float result=maximum(a,b);
     if_(isfinite(result),[&] { result+=series_log(1.f+exp(-absolute(a-b))); });
@@ -47,7 +48,7 @@ inline Float3 single_term_series(const GpuVolumes &volumes,V3 origin,V3 directio
         } else {
             order=cast<unsigned>(log2(open_random(state))/log2(q));
             const auto p=1.f/(1.f+ray.majorant);
-            log_coefficient=-ray.majorant-log2(p)*.6931471805599453f;
+            log_coefficient=-ray.majorant-log2(p)*std::numbers::ln2_v<float>;
         }
         for_(order,[&](UInt i) {
             const auto sample=optical_depth_sample(walker,limit,ray.majorant,
@@ -57,7 +58,7 @@ inline Float3 single_term_series(const GpuVolumes &volumes,V3 origin,V3 directio
             if (distribution==SeriesOrderDistribution::Poisson) factors=factors*ratio;
             else {
                 log_factors+=series_log_components(ratio);
-                log_coefficient+=log2(ray.majorant/((cast<float>(i)+1.f)*q))*.6931471805599453f;
+                log_coefficient+=log2(ray.majorant/((cast<float>(i)+1.f)*q))*std::numbers::ln2_v<float>;
             }
         });
     });

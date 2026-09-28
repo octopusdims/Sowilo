@@ -27,6 +27,12 @@ using Json = nlohmann::json;
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
 }
+template<typename Error = std::invalid_argument, typename Work>
+decltype(auto) guarded(Work work, const std::string &where) {
+    try { return work(); }
+    catch (const Error &error) { fail(where, error.what()); }
+}
+
 std::string location(const std::filesystem::path &path) {
     const auto utf8 = path.generic_u8string();
     return {utf8.begin(), utf8.end()};
@@ -189,97 +195,47 @@ Mat4 transform(const Json &value, const std::string &where) {
     }
     return result;
 }
-} // namespace
+struct ScaledTransform { Mat4 forward, inverse; };
+ScaledTransform unit_scaled_transform(const Json &value, float unit, const std::string &where) {
+    const auto forward = scale_matrix({unit, unit, unit}) * transform(value, where);
+    const auto inverse = guarded<std::exception>([&] { return inverse_affine(forward); }, where);
+    return {forward, inverse};
+}
+struct SceneSections {
+    const Json &document;
+    const std::filesystem::path &source;
+    const std::string &root;
+    HostScene &scene;
+    StartupMetrics *metrics;
+    Names medium_names, checker_names, image_names, texture_names;
+    Names material_names, emitter_names, mesh_names, instance_names;
+    std::vector<std::uint32_t> texture_order;
+    std::vector<TextureRange> texture_bounds;
 
-HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics) {
-    const auto source = std::filesystem::absolute(path).lexically_normal();
-    const std::string root = location(source);
-    StartupTimer read{metrics,"json_read"};
-    std::ifstream input(source,std::ios::binary | std::ios::ate);
-    if (!input) fail(root, "cannot open scene JSON");
-    const auto size = input.tellg();
-    if (size < 0 || static_cast<std::uint64_t>(size) > std::string{}.max_size()) fail(root,"invalid scene JSON size");
-    std::string json_text(static_cast<std::size_t>(size),'\0');
-    input.seekg(0,std::ios::beg);
-    if (size && !input.read(json_text.data(),size)) fail(root,"cannot read scene JSON");
-    if (metrics) metrics->count("json_bytes",json_text.size());
-    read.finish();
-    StartupTimer parse{metrics,"json_parse"};
-    Json document;
-    SceneJsonParser parser{document, root};
-    try { (void)Json::sax_parse(json_text, &parser); }
-    catch (const Json::exception &error) { fail(root, error.what()); }
-    parse.finish();
-    std::string{}.swap(json_text);
-    fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
-        "camera", "film", "textures", "surfaces", "media", "volumes", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
-    if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
-    const auto &integrator = required(document, "integrator", root);
-    fields(integrator, {"type"}, root + "/integrator");
-    if (word(integrator, "type", root + "/integrator") != "path") fail(root + "/integrator", "only path integrator is supported");
-    HostScene scene; scene.source_path = source;
-    scene.source_meters_per_unit = scalar(document, "meters_per_unit", 1.f, root);
-    if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
-    const auto &camera = required(document, "camera", root);
-    const auto camera_where = root + "/camera";
-    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium", "scale", "shutter_open", "shutter_close", "velocity"}, camera_where);
-    const auto camera_type = word(camera, "type", camera_where);
-    if (camera_type=="orthographic") scene.camera.kind=CameraKind::Orthographic;
-    else if (camera_type=="panorama" || camera_type=="spherical") scene.camera.kind=CameraKind::Panorama;
-    else if (camera_type!="pinhole" && camera_type!="perspective") fail(camera_where,"unsupported camera type");
-    scene.camera.orthographic_scale=scalar(camera,"scale",2.f,camera_where)*scene.source_meters_per_unit;
-    scene.camera.shutter_open=scalar(camera,"shutter_open",0.f,camera_where);
-    scene.camera.shutter_close=scalar(camera,"shutter_close",0.f,camera_where);
-    if (camera.contains("velocity")) scene.camera.velocity=vec3(camera.at("velocity"),camera_where+"/velocity")*scene.source_meters_per_unit;
-    scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
-    scene.camera.target = vec3(required(camera, "target", camera_where), camera_where + "/target") * scene.source_meters_per_unit;
-    if (camera.contains("up")) scene.camera.up = vec3(camera.at("up"), camera_where + "/up");
-    scene.camera.fov_degrees = scalar(camera, "fov", 45.f, camera_where);
-    scene.camera.horizontal_flip = flag(camera,"horizontal_flip",false,camera_where);
-    if (camera.contains("screen_window")) scene.camera.screen_window = array<4>(camera.at("screen_window"),camera_where+"/screen_window");
-    scene.camera.lens_radius = scalar(camera,"lens_radius",0.f,camera_where)*scene.source_meters_per_unit;
-    scene.camera.focal_distance = scalar(camera,"focal_distance",1e6f,camera_where)*scene.source_meters_per_unit;
-    if (camera_type == "pinhole" && scene.camera.lens_radius != 0.f) fail(camera_where,"pinhole camera requires zero lens radius");
-    try { validate_camera(scene.camera); }
-    catch (const std::invalid_argument &error) { fail(camera_where,error.what()); }
-
-    if (document.contains("film")) {
-        const auto &film = document.at("film");
-        const auto where = root+"/film";
-        fields(film,{"resolution","iso","white_balance","max_component","filter"},where);
-        if (film.contains("filter")) {
-            const auto &filter=film.at("filter");
-            fields(filter,{"type","radius","alpha","b","c"},where+"/filter");
-            const auto type=word(filter,"type",where+"/filter");
-            auto &f=scene.film.filter;
-            if (type=="box") f.kind=FilterKind::Box;
-            else if (type=="tent") f.kind=FilterKind::Tent;
-            else if (type=="gaussian") f.kind=FilterKind::Gaussian;
-            else if (type=="mitchell") f.kind=FilterKind::Mitchell;
-            else fail(where+"/filter","unsupported filter type");
-            f.radius=scalar(filter,"radius",type=="box"?.5f:type=="tent"?1.f:2.f,where);
-            f.alpha=scalar(filter,"alpha",2.f,where); f.b=scalar(filter,"b",1.f/3.f,where); f.c=scalar(filter,"c",1.f/3.f,where);
-        }
-        scene.film.iso = scalar(film,"iso",100.f,where);
-        scene.film.white_balance = scalar(film,"white_balance",0.f,where);
-        scene.film.max_component = scalar(film,"max_component",std::numeric_limits<float>::infinity(),where);
-        if (film.contains("resolution")) {
-            const auto &resolution = film.at("resolution");
-            if (!resolution.is_array() || resolution.size() != 2) fail(where,"resolution requires [width,height]");
-            std::array<std::uint32_t,2> size{};
-            for (unsigned i=0;i<2;++i) {
-                if (!resolution[i].is_number_integer() || resolution[i] < 1 ||
-                    resolution[i] > std::numeric_limits<std::uint32_t>::max())
-                    fail(where,"resolution requires positive uint32 dimensions");
-                size[i] = resolution[i].get<std::uint32_t>();
-            }
-            scene.film.resolution = size;
-        }
-        try { validate_film(scene.film); }
-        catch (const std::invalid_argument &error) { fail(where,error.what()); }
+    std::uint32_t medium_reference(const Json &value, const std::string &where) {
+        return value.is_null() ? ~0u : reference(medium_names, text(value, where), where);
+    }
+    void validate_root(std::uint32_t i, const std::string &where, bool bounded = true) {
+        const auto b = texture_bounds[i].upper;
+        if (bounded && (b.x > 1.f || b.y > 1.f || b.z > 1.f)) fail(where, "texture root must stay in [0,1]");
+        guarded([&] { (void)texture_program(scene.textures, texture_order, i); }, where);
+    }
+    FloatTextureRef float_texture(const Json &value, const std::string &key, const std::string &where, bool bounded = true) {
+        const auto node = reference(texture_names, word(value, key, where), where + "/" + key);
+        if (scene.textures[node].value_type != TextureValue::Float) fail(where, key + " requires a float texture");
+        validate_root(node, where, bounded);
+        return FloatTextureRef{node};
+    }
+    ColorTextureRef color_texture(const Json &value, const std::string &key, const std::string &where) {
+        const auto node = reference(texture_names,word(value,key,where),where+"/"+key);
+        if (scene.textures[node].value_type != TextureValue::Color) fail(where,key+" requires a color texture");
+        validate_root(node,where);
+        return ColorTextureRef{node};
     }
 
-    Names medium_names;
+    void parse_media() {
+    const auto &camera = document.at("camera");
+    const auto camera_where = root + "/camera";
     std::map<std::pair<std::filesystem::path, std::string>, std::shared_ptr<const DensityGrid>> density_grids;
     for (const auto &medium : list(document, "media", root)) {
         const auto where = root + "/media";
@@ -308,8 +264,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
                 if (value.density_scale < 0.f) fail(where, "density_scale must be nonnegative");
                 auto load_field = [&](const std::string &field) {
                     auto &cached = density_grids[{path,field}];
-                    try { if (!cached) cached = nano ? load_nvdb_density(path,field) : load_vdb_density(path,field); }
-                    catch (const std::exception &e) { fail(where,e.what()); }
+                    guarded<std::exception>([&] { if (!cached) cached = nano ? load_nvdb_density(path,field) : load_vdb_density(path,field); }, where);
                     return cached;
                 };
                 value.grid = load_field(name);
@@ -324,14 +279,10 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
                     value.emission_scale = scalar(medium,"emission_scale",1.f,where);
                     if (value.temperature_scale < 0.f || value.emission_scale < 0.f)
                         fail(where,"temperature and emission scales must be nonnegative");
-                    try { validate_temperature_range(value.temperature_grid->maximum(), value.temperature_offset, value.temperature_scale); }
-                    catch (const std::invalid_argument &error) { fail(where, error.what()); }
+                    guarded([&] { validate_temperature_range(value.temperature_grid->maximum(), value.temperature_offset, value.temperature_scale); }, where);
                 } else if (medium.contains("temperature_scale") || medium.contains("temperature_offset") || medium.contains("emission_scale"))
                     fail(where,"temperature controls require temperature_grid");
-                const float unit = scene.source_meters_per_unit;
-                value.object_to_world = scale_matrix({unit,unit,unit}) * transform(medium,where);
-                try { (void)inverse_affine(value.object_to_world); }
-                catch (const std::exception &e) { fail(where,e.what()); }
+                value.object_to_world = unit_scaled_transform(medium, scene.source_meters_per_unit, where).forward;
             }
         }
         value.ior = scalar(medium,"ior",1.f,where);
@@ -339,9 +290,6 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         insert(medium_names, value.name, scene.media.size(), where);
         scene.media.push_back(std::move(value));
     }
-    auto medium_reference = [&](const Json &value, const std::string &where) {
-        return value.is_null() ? ~0u : reference(medium_names,text(value,where),where);
-    };
     if (camera.contains("medium")) {
         const auto id = medium_reference(camera.at("medium"),camera_where+"/medium");
         if (id != ~0u) scene.camera.medium_index = id;
@@ -350,6 +298,9 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         const auto index = reference(medium_names, word(document, "environment_medium", root), root + "/environment_medium");
         if (scene.media[index].kind != MediumKind::Vacuum) fail(root + "/environment_medium", "unbounded media are unsupported; use volumes");
     }
+    }
+
+    void parse_volumes() {
     Names volume_names;
     for (const auto &region : list(document, "volumes", root)) {
         const auto where = root + "/volumes";
@@ -363,12 +314,12 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             if (!(value.bounds.max.x > value.bounds.min.x && value.bounds.max.y > value.bounds.min.y &&
                   value.bounds.max.z > value.bounds.min.z)) fail(where, "volume bounds must have positive extent");
         } else if (region.contains("min") || region.contains("max")) fail(where, "grid bounds are derived from density support");
-        const float unit = scene.source_meters_per_unit;
-        value.object_to_world = scale_matrix({unit, unit, unit}) * transform(region, where);
-        try { (void)inverse_affine(value.object_to_world); }
-        catch (const std::exception &e) { fail(where, e.what()); }
+        value.object_to_world = unit_scaled_transform(region, scene.source_meters_per_unit, where).forward;
         insert(volume_names, value.name, scene.volumes.size(), where); scene.volumes.push_back(std::move(value));
     }
+    }
+
+    void parse_lights() {
     Names light_names;
     for (const auto &light : list(document,"lights",root)) {
         const auto where = root+"/lights/"+word(light,"id",root+"/lights");
@@ -391,13 +342,14 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             value.direction = vec3(required(light,"direction",where),where+"/direction");
         const auto quantity = value.kind == AnalyticLightKind::Directional ? "irradiance" : "intensity";
         value.intensity = vec3(required(light,quantity,where),where+"/"+quantity);
-        try { validate_analytic_light(value); }
-        catch (const std::invalid_argument &error) { fail(where,error.what()); }
+        guarded([&] { validate_analytic_light(value); }, where);
         insert(light_names,value.name,scene.lights.size(),where);
         scene.lights.push_back(value);
     }
 
-    Names checker_names, image_names, texture_names, material_names, emitter_names, mesh_names, instance_names;
+    }
+
+    void parse_textures() {
     const auto &texture_list = list(document, "textures", root);
     Names image_resources;
     for (const auto &texture : texture_list)
@@ -494,32 +446,15 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         }
         scene.textures.push_back(node);
     }
-    std::vector<std::uint32_t> texture_order;
-    std::vector<TextureRange> texture_bounds;
     try {
         texture_order = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
         const auto statistics = prepare_image_statistics(scene.images,metrics);
         StartupTimer ranges{metrics,"texture_graph_ranges"};
         texture_bounds = texture_ranges(scene.textures, texture_order, scene.images, scene.checkers,statistics);
     } catch (const std::invalid_argument &error) { fail(root + "/textures", error.what()); }
-    auto validate_root = [&](std::uint32_t i, const std::string &where, bool bounded = true) {
-        const auto b = texture_bounds[i].upper;
-        if (bounded && (b.x > 1.f || b.y > 1.f || b.z > 1.f)) fail(where, "texture root must stay in [0,1]");
-        try { (void)texture_program(scene.textures, texture_order, i); }
-        catch (const std::invalid_argument &error) { fail(where, error.what()); }
-    };
-    auto float_texture = [&](const Json &value, const std::string &key, const std::string &where, bool bounded = true) {
-        const auto node = reference(texture_names, word(value, key, where), where + "/" + key);
-        if (scene.textures[node].value_type != TextureValue::Float) fail(where, key + " requires a float texture");
-        validate_root(node, where, bounded);
-        return FloatTextureRef{node};
-    };
-    auto color_texture = [&](const Json &value, const std::string &key, const std::string &where) {
-        const auto node = reference(texture_names,word(value,key,where),where+"/"+key);
-        if (scene.textures[node].value_type != TextureValue::Color) fail(where,key+" requires a color texture");
-        validate_root(node,where);
-        return ColorTextureRef{node};
-    };
+    }
+
+    void parse_materials() {
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
         const auto type = word(surface, "type", where);
@@ -615,8 +550,10 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             m.second_material = reference(material_names,word(surface,"second",where),where+"/second");
         }
     }
-    try { (void)validate_material_graph(scene.materials); }
-    catch (const std::invalid_argument &error) { fail(root+"/surfaces",error.what()); }
+    guarded([&] { (void)validate_material_graph(scene.materials); }, root+"/surfaces");
+    }
+
+    void parse_emitters() {
     for (const auto &emitter : list(document, "area_emitters", root)) {
         const auto where = root + "/area_emitters";
         fields(emitter, {"id", "type", "radiance", "double_sided"}, where);
@@ -624,6 +561,9 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         AreaEmitter value{word(emitter, "id", where), color(required(emitter, "radiance", where), where + "/radiance", false), flag(emitter, "double_sided", false, where)};
         insert(emitter_names, value.name, scene.emitters.size(), where); scene.emitters.push_back(value);
     }
+    }
+
+    void parse_geometry() {
     const auto &geometries = list(document, "geometry", root);
     const auto geometry_where = root + "/geometry";
     scene.meshes.resize(geometries.size());
@@ -659,15 +599,15 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             mesh.triangle_uvs = uv == "triangle";
         } else if (type == "quad") {
             fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
-            try {
+            guarded<SceneError>([&] {
                 mesh = make_quad_mesh(vec3(required(geometry, "p0", where), where + "/p0"), vec3(required(geometry, "p1", where), where + "/p1"),
                     vec3(required(geometry, "p2", where), where + "/p2"), vec3(required(geometry, "p3", where), where + "/p3"));
-            } catch (const SceneError &error) { fail(where, error.what()); }
+            }, where);
         } else if (type == "box") {
             fields(geometry, {"id", "type", "min", "max"}, where);
-            try {
+            guarded<SceneError>([&] {
                 mesh = make_box_mesh(vec3(required(geometry, "min", where), where + "/min"), vec3(required(geometry, "max", where), where + "/max"));
-            } catch (const SceneError &error) { fail(where, error.what()); }
+            }, where);
         } else fail(where, "unsupported geometry type '" + type + "'");
         mesh.name = word(geometry, "id", where);
         scene.meshes[i] = std::move(mesh);
@@ -692,6 +632,9 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
         }
         for (const auto &error : errors) if (error) std::rethrow_exception(error);
     }
+    }
+
+    void parse_instances() {
     StartupTimer instances{metrics,"instance_conversion"};
     const auto &instance_records = list(document, "instances", root);
     const auto where = root + "/instances";
@@ -714,7 +657,7 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             MediumInterface boundary{
                 medium_reference(required(instance,"interior",where),where+"/interior"),
                 medium_reference(required(instance,"exterior",where),where+"/exterior")};
-            if (value.velocity.x!=0 || value.velocity.y!=0 || value.velocity.z!=0) fail(where,"moving medium boundaries are unsupported");
+            if (!is_zero(value.velocity)) fail(where,"moving medium boundaries are unsupported");
             if (material.kind==MaterialKind::Mix || material.kind==MaterialKind::ThinDielectric) fail(where,"mix and thin dielectric cannot define medium boundaries");
             if (value.alpha_texture || material.alpha_texture) fail(where,"medium boundary cannot have cutout coverage");
             auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
@@ -726,12 +669,11 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             if (!value.medium_interface) fail(where,"interface surface requires interior/exterior media");
             if (value.emitter_index) fail(where,"interface surface cannot be an area emitter");
         }
-        const float unit = scene.source_meters_per_unit;
-        value.object_to_world = scale_matrix({unit, unit, unit}) * transform(instance, where);
-        try { value.world_to_object = inverse_affine(value.object_to_world); }
-        catch (const std::exception &error) { fail(where, error.what()); }
+        const auto matrices = unit_scaled_transform(instance, scene.source_meters_per_unit, where);
+        value.object_to_world = matrices.forward;
+        value.world_to_object = matrices.inverse;
         if (!finite(value.velocity)) fail(where,"instance velocity must be finite");
-        if (value.velocity.x!=0 || value.velocity.y!=0 || value.velocity.z!=0) {
+        if (!is_zero(value.velocity)) {
             const auto bounds=mesh_bounds(scene.meshes[value.mesh_index]).transformed(value.object_to_world);
             for (float time:{scene.camera.shutter_open,scene.camera.shutter_close})
                 if (!finite(bounds.lower+value.velocity*time) || !finite(bounds.upper+value.velocity*time))
@@ -742,6 +684,9 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     instances.finish();
     if (metrics) { metrics->count("scene_instances",scene.instances.size()); metrics->count("scene_meshes",scene.meshes.size()); }
     if (scene.instances.empty() && scene.volumes.empty()) fail(root + "/instances", "scene must contain an instance or volume");
+    }
+
+    void parse_environment() {
     if (document.contains("environment")) {
         const auto &environment = document.at("environment");
         const auto where = root + "/environment";
@@ -762,6 +707,106 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             fail(where + "/rotation", "environment basis must be orthonormal");
         scene.environment = std::move(value);
     }
+    }
+};
+} // namespace
+
+HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics) {
+    const auto source = std::filesystem::absolute(path).lexically_normal();
+    const std::string root = location(source);
+    StartupTimer read{metrics,"json_read"};
+    std::ifstream input(source,std::ios::binary | std::ios::ate);
+    if (!input) fail(root, "cannot open scene JSON");
+    const auto size = input.tellg();
+    if (size < 0 || static_cast<std::uint64_t>(size) > std::string{}.max_size()) fail(root,"invalid scene JSON size");
+    std::string json_text(static_cast<std::size_t>(size),'\0');
+    input.seekg(0,std::ios::beg);
+    if (size && !input.read(json_text.data(),size)) fail(root,"cannot read scene JSON");
+    if (metrics) metrics->count("json_bytes",json_text.size());
+    read.finish();
+    StartupTimer parse{metrics,"json_parse"};
+    Json document;
+    SceneJsonParser parser{document, root};
+    try { (void)Json::sax_parse(json_text, &parser); }
+    catch (const Json::exception &error) { fail(root, error.what()); }
+    parse.finish();
+    std::string{}.swap(json_text);
+    fields(document, {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta",
+        "camera", "film", "textures", "surfaces", "media", "volumes", "geometry", "instances", "area_emitters", "lights", "environment"}, root);
+    if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
+    const auto &integrator = required(document, "integrator", root);
+    fields(integrator, {"type"}, root + "/integrator");
+    if (word(integrator, "type", root + "/integrator") != "path") fail(root + "/integrator", "only path integrator is supported");
+    HostScene scene; scene.source_path = source;
+    scene.source_meters_per_unit = scalar(document, "meters_per_unit", 1.f, root);
+    if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
+    const auto &camera = required(document, "camera", root);
+    const auto camera_where = root + "/camera";
+    fields(camera, {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius", "focal_distance", "medium", "scale", "shutter_open", "shutter_close", "velocity"}, camera_where);
+    const auto camera_type = word(camera, "type", camera_where);
+    if (camera_type=="orthographic") scene.camera.kind=CameraKind::Orthographic;
+    else if (camera_type=="panorama" || camera_type=="spherical") scene.camera.kind=CameraKind::Panorama;
+    else if (camera_type!="pinhole" && camera_type!="perspective") fail(camera_where,"unsupported camera type");
+    scene.camera.orthographic_scale=scalar(camera,"scale",2.f,camera_where)*scene.source_meters_per_unit;
+    scene.camera.shutter_open=scalar(camera,"shutter_open",0.f,camera_where);
+    scene.camera.shutter_close=scalar(camera,"shutter_close",0.f,camera_where);
+    if (camera.contains("velocity")) scene.camera.velocity=vec3(camera.at("velocity"),camera_where+"/velocity")*scene.source_meters_per_unit;
+    scene.camera.position = vec3(required(camera, "origin", camera_where), camera_where + "/origin") * scene.source_meters_per_unit;
+    scene.camera.target = vec3(required(camera, "target", camera_where), camera_where + "/target") * scene.source_meters_per_unit;
+    if (camera.contains("up")) scene.camera.up = vec3(camera.at("up"), camera_where + "/up");
+    scene.camera.fov_degrees = scalar(camera, "fov", 45.f, camera_where);
+    scene.camera.horizontal_flip = flag(camera,"horizontal_flip",false,camera_where);
+    if (camera.contains("screen_window")) scene.camera.screen_window = array<4>(camera.at("screen_window"),camera_where+"/screen_window");
+    scene.camera.lens_radius = scalar(camera,"lens_radius",0.f,camera_where)*scene.source_meters_per_unit;
+    scene.camera.focal_distance = scalar(camera,"focal_distance",1e6f,camera_where)*scene.source_meters_per_unit;
+    if (camera_type == "pinhole" && scene.camera.lens_radius != 0.f) fail(camera_where,"pinhole camera requires zero lens radius");
+    guarded([&] { validate_camera(scene.camera); }, camera_where);
+
+    if (document.contains("film")) {
+        const auto &film = document.at("film");
+        const auto where = root+"/film";
+        fields(film,{"resolution","iso","white_balance","max_component","filter"},where);
+        if (film.contains("filter")) {
+            const auto &filter=film.at("filter");
+            fields(filter,{"type","radius","alpha","b","c"},where+"/filter");
+            const auto type=word(filter,"type",where+"/filter");
+            auto &f=scene.film.filter;
+            if (type=="box") f.kind=FilterKind::Box;
+            else if (type=="tent") f.kind=FilterKind::Tent;
+            else if (type=="gaussian") f.kind=FilterKind::Gaussian;
+            else if (type=="mitchell") f.kind=FilterKind::Mitchell;
+            else fail(where+"/filter","unsupported filter type");
+            f.radius=scalar(filter,"radius",type=="box"?.5f:type=="tent"?1.f:2.f,where);
+            f.alpha=scalar(filter,"alpha",2.f,where); f.b=scalar(filter,"b",1.f/3.f,where); f.c=scalar(filter,"c",1.f/3.f,where);
+        }
+        scene.film.iso = scalar(film,"iso",100.f,where);
+        scene.film.white_balance = scalar(film,"white_balance",0.f,where);
+        scene.film.max_component = scalar(film,"max_component",std::numeric_limits<float>::infinity(),where);
+        if (film.contains("resolution")) {
+            const auto &resolution = film.at("resolution");
+            if (!resolution.is_array() || resolution.size() != 2) fail(where,"resolution requires [width,height]");
+            std::array<std::uint32_t,2> size{};
+            for (unsigned i=0;i<2;++i) {
+                if (!resolution[i].is_number_integer() || resolution[i] < 1 ||
+                    resolution[i] > std::numeric_limits<std::uint32_t>::max())
+                    fail(where,"resolution requires positive uint32 dimensions");
+                size[i] = resolution[i].get<std::uint32_t>();
+            }
+            scene.film.resolution = size;
+        }
+        guarded([&] { validate_film(scene.film); }, where);
+    }
+
+    SceneSections sections{document, source, root, scene, metrics};
+    sections.parse_media();
+    sections.parse_volumes();
+    sections.parse_lights();
+    sections.parse_textures();
+    sections.parse_materials();
+    sections.parse_emitters();
+    sections.parse_geometry();
+    sections.parse_instances();
+    sections.parse_environment();
     return scene;
 }
 

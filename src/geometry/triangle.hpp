@@ -57,7 +57,6 @@ inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primiti
 // The device regression suite exercises normal and grazing ray offsets; these
 // floating-point estimates are not a cross-vendor traversal guarantee.
 inline Float3 triangle_position_error(const GpuScene &scene, U instance, const WorldTriangle &t, V3 position) {
-    constexpr auto gamma = [](unsigned n) { return (n*0x1p-24f)/(1.f-n*0x1p-24f); };
     const auto object_bound = max3(abs3(t.a),max3(abs3(t.b),abs3(t.c)));
     const auto world_bound = t.transform.abs_vector(object_bound) + abs3(t.transform.translation());
     const auto extent = 2.f*maximum(absolute_max(t.b-t.a),absolute_max(t.c-t.a));

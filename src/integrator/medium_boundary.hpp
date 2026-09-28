@@ -45,8 +45,8 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
     }
     const auto length = sqrt(dot3(shadow.direction,shadow.direction));
     const auto direction = scale(shadow.direction,1.f/length);
-    Float limit = 0x1.fffffep127f;
-    if_(shadow.t_max < 0x1.fffffep127f, [&] { limit = minimum(shadow.t_max*length,0x1.fffffep127f); });
+    Float limit = ray_max;
+    if_(shadow.t_max < ray_max, [&] { limit = minimum(shadow.t_max*length,ray_max); });
     if (!scene.has_medium_interfaces) {
         if_else(unoccluded(scene,materials,shadow,cone_width,cone_spread,cutout_seed), [&] {
             if (!volumes.regions.empty())

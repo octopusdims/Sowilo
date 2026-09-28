@@ -29,7 +29,7 @@ inline Pdf emission_direction_pdf(const GpuVolumes &volumes,V3 reference,V3 wi,U
         const auto rate=emission_max_abs(local_direction);
         if_else((rate>0.f) & isfinite(rate) & finite3(origin),[&] {
             const auto d=scale(local_direction,1.f/rate);
-            Float enter=0.f,exit=0x1.fffffep127f;
+            Float enter=0.f,exit=ray_max;
             Bool intersects=true;
             auto axis=[&](F p,F w) {
                 if_else(w==0.f,[&]{if_((p<0.f)|(p>1.f),[&]{intersects=false;});},[&]{

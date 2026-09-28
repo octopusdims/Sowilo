@@ -40,14 +40,11 @@ runes::float3 pack_vector(Vec3 value) { return {value.x, value.y, value.z}; }
 void valid(bool condition, const std::string &message) {
     if (!condition) throw std::invalid_argument("GPU scene: " + message);
 }
-Vec3 abs_vec(Vec3 p) { return {std::abs(p.x), std::abs(p.y), std::abs(p.z)}; }
-Vec3 max_vec(Vec3 a, Vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
 Vec3 abs_product(const Mat4 &m, Vec3 p) {
     return {std::abs(m(0,0))*p.x + std::abs(m(0,1))*p.y + std::abs(m(0,2))*p.z,
             std::abs(m(1,0))*p.x + std::abs(m(1,1))*p.y + std::abs(m(1,2))*p.z,
             std::abs(m(2,0))*p.x + std::abs(m(2,1))*p.y + std::abs(m(2,2))*p.z};
 }
-constexpr float gamma(unsigned n) { return (n * 0x1p-24f) / (1.f - n * 0x1p-24f); }
 double frobenius(const Mat4 &m) {
     double sum = 0;
     for (unsigned r = 0; r < 3; ++r) for (unsigned c = 0; c < 3; ++c) sum += double(m(r,c))*m(r,c);
@@ -69,7 +66,7 @@ MeshRange validate_mesh(const Mesh &mesh) {
     MeshRange range;
     for (const auto &v : mesh.vertices) {
         check(finite(v.position), " contains a non-finite position");
-        range.position_bound = max_vec(range.position_bound, abs_vec(v.position));
+        range.position_bound = max(range.position_bound, abs(v.position));
         if (v.has_normal) {
             const double length = std::hypot(double(v.normal.x), double(v.normal.y), double(v.normal.z));
             check(finite(v.normal) && (mesh.preserve_normal_magnitude || length > 0), " contains an invalid normal");
@@ -159,10 +156,10 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
               std::pow(range.max_edge*magnitude, 2) < area_limit, " exceeds representable world area range");
         check(range.max_normal*inverse_magnitude < std::sqrt(double(std::numeric_limits<float>::max())),
               " exceeds finite normal range");
-        const auto world_bound = abs_product(m, range.position_bound) + abs_vec({m(0,3),m(1,3),m(2,3)});
+        const auto world_bound = abs_product(m, range.position_bound) + abs({m(0,3),m(1,3),m(2,3)});
         check(finite(world_bound*8.f), " exceeds finite world position range");
         const auto traversal_error = abs_product(m, abs_product(inverse, {1,1,1}))*gamma(4);
-        const auto inverse_translation = abs_vec({inverse(0,3),inverse(1,3),inverse(2,3)});
+        const auto inverse_translation = abs({inverse(0,3),inverse(1,3),inverse(2,3)});
         check(finite(traversal_error*world_bound) && finite(abs_product(m, inverse_translation)),
               " exceeds finite ray error bounds");
         offsets.push_back(mesh_offsets[instance.mesh_index]); materials.push_back(instance.material_index);
@@ -184,16 +181,16 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     bool has_motion=false;
     for (const auto &instance:scene.instances) {
         if (!finite(instance.velocity)) throw std::invalid_argument("instance velocity must be finite");
-        if (instance.medium_interface && (instance.velocity.x!=0 || instance.velocity.y!=0 || instance.velocity.z!=0))
+        if (instance.medium_interface && (!is_zero(instance.velocity)))
             throw std::invalid_argument("moving medium boundaries are unsupported");
-        if (instance.velocity.x!=0 || instance.velocity.y!=0 || instance.velocity.z!=0) {
+        if (!is_zero(instance.velocity)) {
             const auto bounds=mesh_bounds(scene.meshes.at(instance.mesh_index)).transformed(instance.object_to_world);
             for (float time:{scene.camera.shutter_open,scene.camera.shutter_close})
                 if (!finite(bounds.lower+instance.velocity*time) || !finite(bounds.upper+instance.velocity*time))
                     throw std::invalid_argument("instance motion endpoints must be finite");
         }
         velocities.push_back({instance.velocity.x,instance.velocity.y,instance.velocity.z});
-        has_motion |= instance.velocity.x!=0 || instance.velocity.y!=0 || instance.velocity.z!=0;
+        has_motion |= !is_zero(instance.velocity);
     }
     if (has_motion) result.velocities=upload(device,velocities,"instance velocities",metrics);
     result.has_medium_interfaces = has_medium_interfaces;
@@ -269,7 +266,7 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
         runes::raytracing::Instance instance{.mesh = result.meshes[source.mesh_index]};
         for (unsigned r = 0; r < 4; ++r) for (unsigned c = 0; c < 4; ++c)
             instance.object_to_world.columns[c][r] = source.object_to_world(r,c);
-        if (source.velocity.x!=0 || source.velocity.y!=0 || source.velocity.z!=0) {
+        if (!is_zero(source.velocity)) {
             const auto build_start=std::chrono::steady_clock::now();
             const auto accel=check_gpu(rt.create_accel(std::span{&instance,1}),"build moving instance");
             result.as_build_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-build_start).count();

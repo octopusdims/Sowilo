@@ -74,7 +74,7 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
         result.radiance = light.radiance;
         result.pdf = selected_light_pdf(light.pdf, selected.pmf);
         result.shadow = Ray{offset_ray_origin(reference.position, reference.ng, light.wi, reference.position_error),
-            light.wi, Float{0.f}, Float{0x1.fffffep127f}};
+            light.wi, Float{0.f}, Float{ray_max}};
     };
     if (lights.area.count) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Area),area);
     if (lights.environment.enabled) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Environment),environment);
@@ -89,7 +89,7 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
             result.wi = -xyz(d);
             result.radiance = xyz(intensity);
             result.shadow = Ray{offset_ray_origin(reference.position,reference.ng,result.wi,reference.position_error),
-                result.wi,Float{0.f},Float{0x1.fffffep127f}};
+                result.wi,Float{0.f},Float{ray_max}};
         },[&] {
             const auto delta = xyz(p)-reference.position;
             const auto distance2 = dot3(delta,delta);

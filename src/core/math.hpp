@@ -1,6 +1,8 @@
 #pragma once
+#include "core/constants.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -12,6 +14,18 @@ struct Vec3 { float x{}, y{}, z{}; };
 // Historical light-power coefficients. Keep double arithmetic here; film
 // response retains its more precise RGB-to-XYZ matrix coefficients.
 constexpr double luminance(Vec3 v) { return .2126*v.x + .7152*v.y + .0722*v.z; }
+
+constexpr bool operator==(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+constexpr bool is_zero(Vec3 v) { return v == Vec3{}; }
+inline Vec3 abs(Vec3 v) { return {std::abs(v.x), std::abs(v.y), std::abs(v.z)}; }
+constexpr Vec3 min(Vec3 a, Vec3 b) { return {std::min(a.x,b.x), std::min(a.y,b.y), std::min(a.z,b.z)}; }
+constexpr Vec3 max(Vec3 a, Vec3 b) { return {std::max(a.x,b.x), std::max(a.y,b.y), std::max(a.z,b.z)}; }
+constexpr Vec2 operator+(Vec2 a, Vec2 b) { return {a.x+b.x, a.y+b.y}; }
+constexpr Vec2 operator-(Vec2 a, Vec2 b) { return {a.x-b.x, a.y-b.y}; }
+constexpr Vec2 operator-(Vec2 v) { return {-v.x,-v.y}; }
+constexpr Vec2 operator*(Vec2 v, float s) { return {v.x*s,v.y*s}; }
+constexpr Vec2 operator*(float s, Vec2 v) { return v*s; }
+constexpr Vec2 operator/(Vec2 v, float s) { return v*(1.f/s); }
 
 constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }

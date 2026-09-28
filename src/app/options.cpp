@@ -10,6 +10,12 @@
 
 namespace sowilo {
 namespace {
+template<typename T, std::size_t N>
+T parse_choice(std::string_view text, const std::array<Choice<T>, N> &choices, const char *error) {
+    for (const auto &choice : choices) if (choice.name == text) return choice.value;
+    throw std::invalid_argument(error);
+}
+
 struct Option {
     std::string_view name, values, description;
     unsigned arity;
@@ -148,76 +154,23 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 else if (arg == "--depth") o.depth = integer(take(), arg, true);
                 else if (arg == "--seed") o.seed = integer<std::uint64_t>(take(), arg, true);
                 else if (arg == "--mnee") o.mnee = true;
-                else if (arg == "--transmittance") {
-                    const auto value = take();
-                    if (value == "rrt") o.transmittance = TransmittanceKind::ResidualRatio;
-                    else if (value == "rdt") o.transmittance = TransmittanceKind::ResidualDelta;
-                    else if (value == "rt") o.transmittance = TransmittanceKind::Ratio;
-                    else if (value == "dt") o.transmittance = TransmittanceKind::Delta;
-                    else if (value == "rm-midpoint") o.transmittance = TransmittanceKind::RayMarchingMidpoint;
-                    else if (value == "rm-jittered") o.transmittance = TransmittanceKind::RayMarchingJittered;
-                    else if (value == "ps-single") o.transmittance = TransmittanceKind::PowerSeriesSingle;
-                    else if (value == "ps-truncated") o.transmittance = TransmittanceKind::PowerSeriesTruncated;
-                    else if (value == "ps-recursive") o.transmittance = TransmittanceKind::PowerSeriesRecursive;
-                    else if (value == "ps-cmf") o.transmittance = TransmittanceKind::PowerSeriesCmf;
-                    else if (value == "ps-cmf-majorant") o.transmittance = TransmittanceKind::PowerSeriesCmfMajorant;
-                    else if (value == "urm") o.transmittance = TransmittanceKind::UnbiasedRayMarching;
-                    else if (value == "urm-biased") o.transmittance = TransmittanceKind::BiasedRayMarching;
-                    else throw std::invalid_argument("unknown transmittance estimator");
-                }
+                else if (arg == "--transmittance") o.transmittance = parse_choice(take(), transmittance_choices, "unknown transmittance estimator");
                 else if (arg == "--ray-steps") o.ray_marching_steps=integer(take(),arg);
-                else if (arg == "--series-order") {
-                    const auto value=take();
-                    if (value=="poisson") o.series_order=SeriesOrderDistribution::Poisson;
-                    else if (value=="geometric") o.series_order=SeriesOrderDistribution::Geometric;
-                    else throw std::invalid_argument("--series-order must be poisson or geometric");
-                }
-                else if (arg == "--volume-sampling") {
-                    const auto value=take();
-                    if (value=="functional") o.volume_sampling=VolumeSamplingKind::Functional;
-                    else if (value=="collision") o.volume_sampling=VolumeSamplingKind::Collision;
-                    else throw std::invalid_argument("--volume-sampling must be functional or collision");
-                }
+                else if (arg == "--series-order") o.series_order = parse_choice(take(), series_order_choices, "--series-order must be poisson or geometric");
+                else if (arg == "--volume-sampling") o.volume_sampling = parse_choice(take(), volume_sampling_choices, "--volume-sampling must be functional or collision");
                 else if (arg == "--volume-statistics") o.volume_statistics=true;
                 else if (arg == "--volume-guide-rate") o.functional.guide_rate=integer(take(),arg);
-                else if (arg == "--volume-guide") {
-                    const auto value=take();
-                    if (value=="rrt") o.functional.guide=FunctionalGuideKind::Rrt;
-                    else if (value=="estimator") o.functional.guide=FunctionalGuideKind::Estimator;
-                    else throw std::invalid_argument("--volume-guide must be rrt or estimator");
-                }
+                else if (arg == "--volume-guide") o.functional.guide = parse_choice(take(), functional_guide_choices, "--volume-guide must be rrt or estimator");
                 else if (arg == "--volume-quadrature") o.functional.quadrature_samples=integer(take(),arg);
-                else if (arg == "--volume-control") {
-                    const auto value=take();
-                    if (value=="constant") o.volume_control.kind=VolumeControlKind::Constant;
-                    else if (value=="trilinear-continuous") o.volume_control.kind=VolumeControlKind::TrilinearContinuous;
-                    else if (value=="trilinear-discontinuous") o.volume_control.kind=VolumeControlKind::TrilinearDiscontinuous;
-                    else throw std::invalid_argument("unknown volume control");
-                }
+                else if (arg == "--volume-control") o.volume_control.kind = parse_choice(take(), volume_control_choices, "unknown volume control");
                 else if (arg == "--volume-control-resolution") {
                     const auto value=integer(take(),arg);
                     if (value>128 || (value&(value-1))) throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
                     o.volume_control.resolution=value;
                 }
-                else if (arg == "--volume-control-grid") {
-                    const auto value=take();
-                    if (value=="bounds") o.volume_control.grid=VolumeControlGrid::Bounds;
-                    else if (value=="voxel8") o.volume_control.grid=VolumeControlGrid::Voxel8;
-                    else throw std::invalid_argument("--volume-control-grid must be bounds or voxel8");
-                }
-                else if (arg == "--sampler") {
-                    const auto value = take();
-                    if (value == "independent") o.sampler = SamplerKind::Independent;
-                    else if (value == "sobol") o.sampler = SamplerKind::Sobol;
-                    else throw std::invalid_argument("--sampler must be independent or sobol");
-                }
-                else if (arg == "--light-sampler") {
-                    const auto value = take();
-                    if (value == "power") o.light_sampler = LightSamplerKind::Power;
-                    else if (value == "uniform") o.light_sampler = LightSamplerKind::Uniform;
-                    else if (value == "bvh") o.light_sampler = LightSamplerKind::Bvh;
-                    else throw std::invalid_argument("--light-sampler must be power, uniform, or bvh");
-                }
+                else if (arg == "--volume-control-grid") o.volume_control.grid = parse_choice(take(), volume_control_grid_choices, "--volume-control-grid must be bounds or voxel8");
+                else if (arg == "--sampler") o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
+                else if (arg == "--light-sampler") o.light_sampler = parse_choice(take(), light_sampler_choices, "--light-sampler must be power, uniform, or bvh");
                 else if (arg == "--aov") {
                     auto values = take();
                     for (;;) {

@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 
 #include "integrator/manifold_chain.hpp"
 #include "integrator/manifold_differential.hpp"
@@ -51,7 +52,7 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
     DifferentialRay ray{receiver.position, direction};
     Float3 origin = offset_ray_origin(receiver.position, receiver.ng, direction, receiver.position_error);
     while_([&] { return chain.valid & (result.vertices < chain.count); }, [&] {
-        const auto hit = trace_scene(scene, Ray{origin, ray.direction, Float{0.f}, Float{0x1.fffffep127f}});
+        const auto hit = trace_scene(scene, Ray{origin, ray.direction, Float{0.f}, Float{ray_max}});
         if_(!hit.hit, [&] { break_(); });
         const auto vertex = interaction(scene, materials, hit, ray.direction);
         const auto &surface = vertex.surface;
@@ -138,7 +139,7 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials,
     const auto distance2 = dot3(delta, delta);
     const Frame endpoint_frame{target.normal};
     Float3 direction = normalized(seed), best_direction = direction, step = runes::float3{};
-    Float best_error = 0x1.fffffep127f;
+    Float best_error = std::numeric_limits<float>::max();
     if_(result.chain.valid, [&] {
         for_(0u, 32u, 1u, [&](UInt iteration) {
             const auto path = walk(scene, materials, receiver, target, direction, result.chain,

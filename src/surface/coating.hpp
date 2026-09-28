@@ -1,4 +1,5 @@
 #pragma once
+#include <numbers>
 
 #include "surface/fresnel.hpp"
 #include "surface/microfacet.hpp"
@@ -158,12 +159,12 @@ inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed,
                 if_(maximum_component(beta) <= 0.f,[&] { break_(); });
                 const auto wz = extract<2>(w);
                 const auto going_up = wz > 0.f;
-                Float target = 0.f, distance = 0x1.fffffep127f;
+                Float target = 0.f, distance = ray_max;
                 if_(going_up,[&] { target = m.thickness; });
                 if_(absolute(wz) > 0.f,[&] { distance = (target-z)/wz; });
                 Bool collision = false;
                 if (volumes) if_else(scattering,[&] {
-                    const auto free_path = -0.6931471805599453f*log2(1.f-random(state));
+                    const auto free_path = -std::numbers::ln2_v<float>*log2(1.f-random(state));
                     if_(free_path < distance,[&] {
                         collision = true; z = clamp(z+wz*free_path,0.f,m.thickness);
                         beta = beta*m.layer_albedo;

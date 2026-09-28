@@ -1,4 +1,5 @@
 #pragma once
+#include <numbers>
 #include "volume/density_sampling.hpp"
 #include "sampling/pcg.hpp"
 #include "core/numerical_status.hpp"
@@ -17,7 +18,7 @@ inline void transmittance_roulette(Float3 &tr, UInt &state) {
     });
 }
 inline Float next_candidate(F t, F rate, UInt &state) {
-    const auto step = -log2(maximum(1.f-random(state),0x1p-24f)) * .6931471805599453f / rate;
+    const auto step = -log2(maximum(1.f-random(state),0x1p-24f)) * std::numbers::ln2_v<float> / rate;
     return maximum(maximum(next_float_up(t),0x1p-126f),t+step);
 }
 inline Float3 exponential(V3 extinction, F distance) {

@@ -1,4 +1,5 @@
 #pragma once
+#include <numbers>
 #include "volume/transmittance_function.hpp"
 #include "volume/delta_tracking.hpp"
 #include "volume/phase.hpp"
@@ -16,7 +17,7 @@ inline Float truncated_exponential(F extinction,F length,F u) {
     // cancellation. The omitted term is below FP32 precision at this threshold.
     if_else(x<.001f,[&] {
         distance=length*(u-.5f*x*u*(1.f-u)+x*x*u*(1.f-u)*(1.f-2.f*u)/6.f);
-    },[&] { distance=-log2(1.f-u*(1.f-exp(-x)))*.6931471805599453f/extinction; });
+    },[&] { distance=-log2(1.f-u*(1.f-exp(-x)))*std::numbers::ln2_v<float>/extinction; });
     return minimum(length,maximum(distance,0.f));
 }
 

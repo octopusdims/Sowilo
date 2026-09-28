@@ -15,9 +15,9 @@ inline Float3 volume_light_radiance(const GpuScene &scene,const GpuMaterials &ma
     Float3 emitted=runes::float3{},beta=runes::float3{1,1,1};
     Float start=0.f,tmin=0.f;
     while_([&]{return (volume::absolute_max_component(beta)>0.f)&(invalid==0u);},[&]{
-        const auto hit=trace_accepted(scene,materials,Ray{origin,direction,tmin,Float{0x1.fffffep127f}},
+        const auto hit=trace_accepted(scene,materials,Ray{origin,direction,tmin,Float{ray_max}},
             cone_width,cone_spread,sampling::pcg_step(cutout_seed));
-        Float end=0x1.fffffep127f;
+        Float end=ray_max;
         if_(hit.hit,[&]{end=hit.t;});
         if (distance_sampling==VolumeSamplingKind::Functional) {
             const auto integral=volume::sample_functional(volumes,origin+scale(direction,start),direction,

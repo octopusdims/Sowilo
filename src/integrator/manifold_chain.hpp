@@ -126,7 +126,7 @@ inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials,
     Float3 direction = normalized(seed);
     Float3 origin = offset_ray_origin(receiver.position, receiver.ng, direction, receiver.position_error);
     while_([] { return Bool{true}; }, [&] {
-        const auto hit = trace_scene(scene, Ray{origin, direction, Float{0.f}, Float{0x1.fffffep127f}});
+        const auto hit = trace_scene(scene, Ray{origin, direction, Float{0.f}, Float{ray_max}});
         if_(!hit.hit, [&] { chain.valid = chain.count > 0u; break_(); });
         const auto vertex = interaction(scene, materials, hit, direction);
         const auto &surface = vertex.surface;

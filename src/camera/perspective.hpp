@@ -60,7 +60,7 @@ inline CameraSample perspective_ray(BufferRead<runes::float4> camera,U x,U y,U w
         origin = origin+offset;
         direction = normalized(scale(view,extract<3>(right_focus))-offset);
     }
-    return {{origin,direction,Float{0.f},Float{0x1.fffffep127f}},spread};
+    return {{origin,direction,Float{0.f},Float{ray_max}},spread};
 }
 inline CameraSample camera_ray(CameraKind kind,BufferRead<runes::float4> camera,U x,U y,U width,U height,
     F jitter_x,F jitter_y,bool thin_lens=false,F lens_u=Float{.5f},F lens_v=Float{.5f}) {
@@ -87,6 +87,6 @@ inline CameraSample camera_ray(CameraKind kind,BufferRead<runes::float4> camera,
         });
         origin=origin+scale(xyz(right),fx)+scale(xyz(up),fy);
     }
-    return {{origin,direction,Float{0.f},Float{0x1.fffffep127f}},spread,cone_width};
+    return {{origin,direction,Float{0.f},Float{ray_max}},spread,cone_width};
 }
 } // namespace sowilo::gpu
