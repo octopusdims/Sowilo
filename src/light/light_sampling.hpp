@@ -1,4 +1,5 @@
 #pragma once
+#include "core/numerical_status.hpp"
 
 #include "light/light_set.hpp"
 #include "light/source_sampling.hpp"
@@ -24,7 +25,7 @@ inline Pdf checked_light_area_pdf(const Pdf &area, F distance_squared, F cosine,
     if_(has_measure(area, PdfMeasure::Area) & (distance_squared > 0.f) & isfinite(distance_squared) &
         (cosine > 0.f) & isfinite(cosine), [&] {
         density = area.value * distance_squared / cosine;
-        if_(!isfinite(density), [&] { invalid = 1u; });
+        if_(!isfinite(density), [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); });
     });
     return solid_angle_pdf(density);
 }
@@ -49,7 +50,7 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
         const auto light = sample_area(lights.area, scene, extract<1>(source), u, v);
         const auto delta = light.position - reference.position;
         const auto distance_squared = dot3(delta, delta);
-        if_(!isfinite(distance_squared), [&] { invalid = 1u; });
+        if_(!isfinite(distance_squared), [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); });
         if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
             const auto wi = scale(delta, 1.f / sqrt(distance_squared));
             const auto cosine = dot3(light.normal, -wi);
@@ -92,7 +93,7 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
         },[&] {
             const auto delta = xyz(p)-reference.position;
             const auto distance2 = dot3(delta,delta);
-            if_(!isfinite(distance2),[&] { invalid = 1u; });
+            if_(!isfinite(distance2),[&] { invalid = failure_bit(NumericalFailure::PathArithmetic); });
             if_((distance2 > 0.f) & isfinite(distance2),[&] {
                 result.wi = scale(delta,1.f/sqrt(distance2));
                 Float falloff = 1.f;
@@ -146,7 +147,7 @@ inline Pdf surface_light_pdf(const GpuLightSet &lights, const GpuLightSampler &s
     const auto triangle = area_id(lights.area, hit);
     const auto delta = surface.position - reference;
     const auto distance_squared = dot3(delta, delta);
-    if_(!isfinite(distance_squared), [&] { invalid = 1u; });
+    if_(!isfinite(distance_squared), [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); });
     if_((triangle != ~0u) & (distance_squared > 0.f) & isfinite(distance_squared), [&] {
         const auto toward_reference = scale(-delta, 1.f / sqrt(distance_squared));
         const auto conditional = checked_light_area_pdf(area_pdf(lights.area.inverse_area->read(triangle)),

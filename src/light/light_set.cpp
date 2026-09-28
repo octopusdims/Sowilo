@@ -39,7 +39,7 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
         const auto &emitter = scene.emitters.at(*instance.emitter_index);
         if (!finite(emitter.radiance) || emitter.radiance.x < 0 || emitter.radiance.y < 0 || emitter.radiance.z < 0)
             throw std::invalid_argument("area emitter radiance must be finite and nonnegative");
-        const double luminance = .2126*emitter.radiance.x + .7152*emitter.radiance.y + .0722*emitter.radiance.z;
+        const double luminance = sowilo::luminance(emitter.radiance);
         if (luminance == 0) continue;
         if (mesh.triangles.size() > (1u<<24)-result.lights.size())
             throw std::invalid_argument("light count exceeds supported selection range");
@@ -88,7 +88,7 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
     if (!has_bounds) { result.scene_lower = {-1,-1,-1}; result.scene_upper = {1,1,1}; }
     for (const auto &light : scene.lights) {
         validate_analytic_light(light);
-        const double luminance = .2126*light.intensity.x + .7152*light.intensity.y + .0722*light.intensity.z;
+        const double luminance = sowilo::luminance(light.intensity);
         if (luminance == 0) continue;
         const auto direction = light.kind == AnalyticLightKind::Point ? Vec3{} : normalize(light.direction);
         const float inner = std::cos(light.inner_angle*std::numbers::pi_v<float>/180.f);

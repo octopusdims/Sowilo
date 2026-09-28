@@ -13,10 +13,6 @@ namespace sowilo::gpu {
 // medium. Thickness is optical depth; albedo controls scattering versus absorption.
 namespace coating {
 
-inline Float random(UInt &state) {
-    return cast<float>(sampling::pcg_step(state) >> 8u) * 0x1p-24f;
-}
-
 struct BoundarySample {
     Float3 wi;
     Float weight;

@@ -27,7 +27,7 @@ inline Float bvh_left_probability(const GpuBvhLightSampler &sampler, U node, V3 
 }
 inline std::pair<UInt,Float> sample_bvh_light(const GpuBvhLightSampler &sampler, V3 position, U raw) {
     UInt node = sampler.root;
-    Float probability = 1.f, u = cast<float>(raw >> 8u)*0x1p-24f;
+    Float probability = 1.f, u = gpu::unit_float(raw);
     while_([&] { return extract<3>(sampler.links->read(node)) == invalid_light_id; },[&] {
         const auto links = sampler.links->read(node);
         const auto p = light_sampler_detail::bvh_left_probability(sampler,node,position);

@@ -34,7 +34,7 @@ inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, 
         auto state = cutout_seed;
         while_([&] { return hit.hit; }, [&] {
             const auto raw = sampling::pcg_step(state);
-            const auto u = cast<float>(raw >> 8u) * 0x1p-24f;
+            const auto u = gpu::unit_float(raw);
             const auto coverage = cutout_coverage(scene, materials, hit, cone_width, cone_spread, ray);
             if_(u < coverage, [&] { break_(); });
             // Keep progress at t=0 even when the ray unit flushes subnormals.

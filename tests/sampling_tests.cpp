@@ -11,6 +11,10 @@ namespace {
 void check(bool pass, const char *message) { if (!pass) throw std::runtime_error(message); }
 void vectors() {
     using namespace sowilo::path_sampling;
+    static_assert(sowilo::sampling::unit_float(0u) == 0.f);
+    static_assert(sowilo::sampling::unit_float(255u) == 0.f);
+    static_assert(sowilo::sampling::unit_float(256u) == 0x1p-24f);
+    static_assert(sowilo::sampling::unit_float(0xffffffffu) == 1.f - 0x1p-24f);
     static_assert(camera_dimensions == 2 && bounce_dimensions == 8);
     static_assert(static_cast<std::uint32_t>(BounceDimension::light_selection) == 0 &&
         static_cast<std::uint32_t>(BounceDimension::light_index) == 1 &&

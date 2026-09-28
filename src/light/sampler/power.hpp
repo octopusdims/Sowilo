@@ -6,7 +6,7 @@
 namespace sowilo::gpu::light_sampler_detail {
 inline UInt sample_power_light(const GpuPowerLightSampler &sampler, U raw) {
     UInt node = sampler.root;
-    Float u = cast<float>(raw >> 8u)*0x1p-24f;
+    Float u = gpu::unit_float(raw);
     while_([&] { return extract<3>(sampler.links->read(node)) == ~0u; },[&] {
         const auto links = sampler.links->read(node);
         const auto probability = sampler.left_probability->read(node);

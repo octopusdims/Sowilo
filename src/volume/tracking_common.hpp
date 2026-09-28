@@ -4,9 +4,6 @@
 #include "core/numerical_status.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float random(UInt &state) {
-    return cast<float>(sampling::pcg_step(state) >> 8u) * 0x1p-24f;
-}
 inline Float open_random(UInt &state) {
     return (cast<float>(sampling::pcg_step(state)>>9u)+.5f)*0x1p-23f;
 }

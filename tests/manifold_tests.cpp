@@ -473,7 +473,7 @@ void volume_receiver(Device &device) {
         gpu::Surface receiver{Float3{float3{}}, Float3{float3{}}, Float3{float3{}},
             Float3{float3{0,0,1}}, Float2{float2{}}, Float{0.f}, Float{0.f}};
         const auto selection = sampling::pcg_step(state);
-        const auto u = gpu::volume::random(state), v = gpu::volume::random(state);
+        const auto u = gpu::random(state), v = gpu::random(state);
         const auto seed_selection = sampling::pcg_step(state);
         const auto connection = gpu::manifold::sample(scene,resources.materials,resources.lights,
             resources.light_sampler,resources.manifold_seeds,receiver,UInt{2u},selection,u,v,seed_selection);

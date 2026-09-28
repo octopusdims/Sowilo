@@ -39,6 +39,39 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
     return result;
 }
 
+Float broadened_spread(std::uint32_t features, const BsdfParameters &material, F cone_spread) {
+    // Opaque visibility does not evaluate coverage and needs no cone broadening.
+    Float result = cone_spread;
+    if (has_feature(features, SceneFeature::Cutouts))
+        result = minimum(cone_spread + scattering_broadening(features, material), 2.f);
+    return result;
+}
+
+Float roulette_survival(V3 throughput, F eta_scale) {
+    return clamp(volume::absolute_max_component(scale(throughput, eta_scale)), .05f, .95f);
+}
+
+// Callbacks retain the different phase/BSDF support, origin and medium rules.
+// Sampling stays inside the caller's original host and DSL conditions.
+template<typename Connect>
+void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sampler,
+                             UInt &invalid, Connect connect) {
+    UInt source_state = sampler.next_raw();
+    const auto light = volume::sample_emission_direction(volumes, position, source_state, invalid);
+    if_(light.valid, [&] { connect(light, source_state); });
+}
+
+template<typename Connect>
+void connect_manifold(const GpuScene &scene, const GpuMaterials &materials,
+    const GpuLightSet &lights, const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds,
+    const Surface &receiver, U remaining, const path_sampling::BounceSamples &random,
+    Sampler &sampler, Connect connect) {
+    const auto connection = manifold::sample(scene, materials, lights, light_sampler, seeds, receiver,
+        remaining, random.selection_raw, random[dimension(Dimension::light_u)],
+        random[dimension(Dimension::light_v)], sampler.next_raw());
+    if_(connection.path.valid, [&] { connect(connection); });
+}
+
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface,
     V3 throughput, const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
     F cone_width, F cone_spread, UInt cutout_seed, Float3 &radiance, UInt &invalid, ShadowDiagnostic &debug,
@@ -64,7 +97,7 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
                 radiance = radiance + contribution;
             });
         });
-    }, [&] { invalid = 1u; });
+    }, [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); });
 }
 
 } // namespace
@@ -309,9 +342,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             });
                         }
                         if (!volumes.emitters.empty()) {
-                            UInt source_state = sampler.next_raw();
-                            const auto light = volume::sample_emission_direction(volumes,position,source_state,invalid);
-                            if_(light.valid,[&] {
+                            connect_volume_emitters(volumes, position, sampler, invalid, [&](const auto &light, UInt &source_state) {
                                 const auto evaluation = phase.evaluate(direction,light.wi);
                                 const auto cutout_seed = sampling::pcg_step(source_state);
                                 const auto source_seed = sampling::pcg_step(source_state);
@@ -322,10 +353,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             });
                         }
                         if (mnee) {
-                            const auto connection = manifold::sample(scene, materials, lights, light_sampler, manifold_seeds, receiver,
-                                max_depth - bounce - 1u, random.selection_raw,
-                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], sampler.next_raw());
-                            if_(connection.path.valid, [&] {
+                            connect_manifold(scene, materials, lights, light_sampler, manifold_seeds, receiver,
+                                max_depth - bounce - 1u, random, sampler, [&](const auto &connection) {
                                 const auto evaluation = phase.evaluate(direction, connection.path.direction);
                                 const auto incident = manifold::incident_radiance(scene, materials, volumes, receiver, connection,
                                     medium, volume_shadow_seed, invalid, method, options);
@@ -343,7 +372,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         volume::check_tracking_weight(throughput,invalid);
                         if_(invalid != 0u, [&] { break_(); });
                         if_(bounce + 1u >= 3u, [&] {
-                            const auto survival = clamp(volume::absolute_max_component(scale(throughput,eta_scale)),.05f,.95f);
+                            const auto survival = roulette_survival(throughput, eta_scale);
                             if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
                             throughput = scale(throughput,1.f/survival);
                         });
@@ -422,11 +451,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                             random[dimension(Dimension::light_v)], invalid);
                         if_(light.valid, [&] {
                             const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi);
-                            Float shadow_spread = cone_spread;
-                            // Match continuous BSDF footprints only when coverage
-                            // is evaluated; opaque visibility needs no cone work.
-                            if (has_feature(materials.features,SceneFeature::Cutouts))
-                                shadow_spread = minimum(cone_spread+scattering_broadening(materials.features,material),2.f);
+                            const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
                             Float3 emitted = light.radiance;
                             if (lights.area.count && has_feature(materials.features,SceneFeature::Cutouts)) if_(light.endpoint.hit,[&] {
                                 const Ray connection{surface.position,light.wi,Float{0.f},Float{ray_max}};
@@ -441,15 +466,11 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     if (!volumes.emitters.empty()) {
                         const auto purely_specular = ((material.kind == 2u) | (material.kind == 3u)) & (material.alpha == 0.f);
                         if_(!purely_specular,[&] {
-                            UInt source_state = sampler.next_raw();
-                            const auto light = volume::sample_emission_direction(volumes,surface.position,source_state,invalid);
-                            if_(light.valid,[&] {
+                            connect_volume_emitters(volumes, surface.position, sampler, invalid, [&](const auto &light, UInt &source_state) {
                                 const auto bsdf = evaluate_bsdf(materials.features,material,surface,light.wi);
                                 if_(has_measure(bsdf.pdf,PdfMeasure::SolidAngle) & (maximum_component(bsdf.f)>0.f),[&] {
                                     const auto shadow_origin = offset_ray_origin(surface.position,surface.ng,light.wi,surface.position_error);
-                                    Float shadow_spread = cone_spread;
-                                    if (has_feature(materials.features,SceneFeature::Cutouts))
-                                        shadow_spread = minimum(cone_spread+scattering_broadening(materials.features,material),2.f);
+                                    const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
                                     const auto cutout_seed = sampling::pcg_step(source_state);
                                     const auto source_seed = sampling::pcg_step(source_state);
                                     const auto emitted = volume_light_radiance(scene,materials,volumes,shadow_origin,light.wi,
@@ -464,10 +485,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     if (mnee) {
                         const auto purely_specular = ((material.kind == 2u) | (material.kind == 3u)) & (material.alpha == 0.f);
                         if_(!purely_specular, [&] {
-                            const auto connection = manifold::sample(scene, materials, lights, light_sampler, manifold_seeds, surface,
-                                max_depth - bounce - 1u, random.selection_raw,
-                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], sampler.next_raw());
-                            if_(connection.path.valid, [&] {
+                            connect_manifold(scene, materials, lights, light_sampler, manifold_seeds, surface,
+                                max_depth - bounce - 1u, random, sampler, [&](const auto &connection) {
                                 const auto wi = connection.path.direction;
                                 const auto evaluation = evaluate_bsdf(materials.features, material, surface, wi);
                                 if_(maximum_component(evaluation.f) > 0.f, [&] {
@@ -488,17 +507,17 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         [&] { break_(); });
                     if (mnee) manifold_path.scatter(scene, materials, hit, surface, material, scattered, max_depth - bounce - 1u);
                     const auto length_squared = dot3(scattered.wi, scattered.wi);
-                    if_(!(length_squared > 0.f) | !isfinite(length_squared), [&] { invalid = 1u; break_(); });
+                    if_(!(length_squared > 0.f) | !isfinite(length_squared), [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); break_(); });
                     throughput = throughput * scattered.weight;
                     volume_guide=volume_guide*scattered.weight;
                     eta_scale = eta_scale * scattered.eta * scattered.eta;
-                    if_(!finite3(throughput) | !isfinite(eta_scale), [&] { invalid = 1u; break_(); });
+                    if_(!finite3(throughput) | !isfinite(eta_scale), [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); break_(); });
                     if_(volume::absolute_max_component(throughput) == 0.f, [&] { break_(); });
                     // The first roulette decision follows the third scattering event.
                     // Radiance-mode refraction stores 1/eta^2 in the sample weight; undo
                     // that temporary scale so entering glass does not kill the path.
                     if_(bounce + 1u >= 3u, [&] {
-                        const auto survival = clamp(volume::absolute_max_component(scale(throughput, eta_scale)), .05f, .95f);
+                        const auto survival = roulette_survival(throughput, eta_scale);
                         if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
                         throughput = scale(throughput, 1.f / survival);
                     });
@@ -517,7 +536,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                     });
                     origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
                     scatter_ray_cone(cone_width,cone_spread,surface,scattered,scattering_broadening(materials.features,material));
-                    if_(!finite3(origin) | !finite3(direction), [&] { invalid = 1u; break_(); });
+                    if_(!finite3(origin) | !finite3(direction), [&] { invalid = failure_bit(NumericalFailure::PathArithmetic); break_(); });
                 }
                 bounce += 1u;
             });

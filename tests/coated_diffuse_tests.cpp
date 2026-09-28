@@ -121,7 +121,7 @@ void reciprocity_and_energy(Device &device) {
             wo, Float2{float2{}}, Float{0.f}, Float{0.f}};
         surface.scattering_seed = id + 0x31415926u;
         UInt rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
-        auto component = gpu::coating::random(rng), u = gpu::coating::random(rng), v = gpu::coating::random(rng);
+        auto component = gpu::random(rng), u = gpu::random(rng), v = gpu::random(rng);
         auto sample = gpu::sample_coated_diffuse(m, surface, component, u, v);
         out.write(id * 3u, gpu::pack(forward, Float{0.f}));
         out.write(id * 3u + 1u, gpu::pack(reverse, Float{0.f}));

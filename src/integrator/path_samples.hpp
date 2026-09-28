@@ -26,7 +26,7 @@ struct BounceSamples {
     // Source selection retains all 32 bits of the same first draw. Any rejection
     // retries belong to a separate substream and must not shift path dimensions.
     const auto raw = sampler.next_raw();
-    BounceSamples result{{runes::cast<float>(raw >> 8u) * 0x1p-24f,
+    BounceSamples result{{gpu::unit_float(raw),
                           sampler.next_1d(), sampler.next_1d(), sampler.next_1d(), sampler.next_1d(),
                           sampler.next_1d(), sampler.next_1d(), sampler.next_1d()},
                          raw, runes::UInt{0u}, runes::UInt{0u}};

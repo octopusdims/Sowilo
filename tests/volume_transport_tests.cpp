@@ -352,7 +352,7 @@ void hg(Device &device,unsigned count) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x;
         UInt state = sampling::pcg_hash(id);
-        const auto u=volume::random(state),v=volume::random(state);
+        const auto u=gpu::random(state),v=gpu::random(state);
         const Float3 w=float3{0,0,1};
         out.write(id,make_float3(extract<2>(volume::sample_phase(w,Float{-.85f},u,v)),
             extract<2>(volume::sample_phase(w,Float{0.f},u,v)),extract<2>(volume::sample_phase(w,Float{.85f},u,v))));
@@ -374,7 +374,7 @@ void phase_mixture(Device &device,unsigned count) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x; UInt state=sampling::pcg_hash(id);
         volume::PhaseMixture mixture(volumes,Float3{float3{0,0,1}});
-        const auto component=volume::random(state),u=volume::random(state),v=volume::random(state);
+        const auto component=gpu::random(state),u=gpu::random(state),v=gpu::random(state);
         const Float3 w=float3{0,0,1};
         const auto wi=mixture.sample(w,component,u,v);
         const auto evaluation=mixture.evaluate(w,wi);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/render_settings.hpp"
+#include "core/dsl_math.hpp"
 #include "sampler/independent.hpp"
 #include "sampler/sobol.hpp"
 #include <utility>
@@ -20,7 +21,7 @@ public:
         return std::visit([](auto &sampler) { return sampler.next_raw(); }, implementation_);
     }
     [[nodiscard]] runes::Float next_1d() {
-        return runes::cast<float>(next_raw() >> 8u) * 0x1p-24f;
+        return gpu::unit_float(next_raw());
     }
     [[nodiscard]] runes::Float2 next_2d() {
         const auto x = next_1d();

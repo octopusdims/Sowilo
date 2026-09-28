@@ -79,7 +79,7 @@ std::vector<double> integrated_luminance(const EnvironmentDistribution &env) {
     std::vector<double> luminance(env.radiance_pdf.size());
     for (std::size_t i = 0; i < luminance.size(); ++i) {
         const auto &p = env.radiance_pdf[i];
-        luminance[i] = .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
+        luminance[i] = sowilo::luminance({p[0], p[1], p[2]});
     }
     // Integrate each bilinear tent over the cell, including neighboring texels.
     constexpr std::array horizontal{.125, .75, .125};

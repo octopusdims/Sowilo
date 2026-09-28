@@ -13,7 +13,6 @@ double determinant(const Mat4 &m) {
     const double g=m(2,0), h=m(2,1), i=m(2,2);
     return a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
 }
-double luminance(Vec3 v) { return .2126*v.x+.7152*v.y+.0722*v.z; }
 VolumeBounds child_bounds(VolumeBounds b, unsigned child) {
     const auto mid=b.min*.5f+b.max*.5f;
     return {{child&4?mid.x:b.min.x,child&2?mid.y:b.min.y,child&1?mid.z:b.min.z},

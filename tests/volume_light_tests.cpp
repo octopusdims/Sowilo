@@ -90,7 +90,7 @@ void directional_pdf(Device &device,unsigned count) {
     Kernel1D normalization=[=](BufferWrite<float4> out,BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x; UInt invalid=0u,state=sampling::pcg_hash(id+31u);
-        const auto u=volume::random(state),v=volume::random(state);
+        const auto u=gpu::random(state),v=gpu::random(state);
         const auto w=volume::sample_phase(Float3{float3{0,0,1}},Float{0.f},u,v);
         const Float3 o=float3{.5f,.5f,.5f};
         const auto a=volume::emission_direction_pdf(volumes,o,w,invalid);
@@ -290,7 +290,7 @@ void mis_energy(Device &device,unsigned count,float size,bool phase) {
             nee=extract<0>(emitted)*scatter_pdf.value/light.pdf.value;
             mis=nee*power_heuristic(light.pdf,scatter_pdf);
         });
-        const auto u=volume::random(state),v=volume::random(state);
+        const auto u=gpu::random(state),v=gpu::random(state);
         const auto w=phase?volume::sample_phase(Float3{float3{0,0,1}},Float{0.f},u,v):cosine_hemisphere(u,v);
         const auto p=solid_angle_pdf(phase?Float{1.f/(4*pi)}:extract<2>(w)/pi);
         Float3 beta=float3{1,1,1},path_emission=float3{};

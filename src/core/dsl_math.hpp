@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sampling/pcg.hpp"
 #include <runes/dsl.hpp>
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>
@@ -12,6 +13,9 @@ using V2 = Expr<runes::float2>;
 using V3 = Expr<runes::float3>;
 using V4 = Expr<runes::float4>;
 using U = Expr<std::uint32_t>;
+// GPU counterpart of sampling::unit_float; keep the same conversion order.
+inline Float unit_float(U raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
+inline Float random(UInt &state) { return unit_float(sampling::pcg_step(state)); }
 inline constexpr float pi = 3.14159265358979323846f;
 
 inline Float minimum(F a, F b) { return runes::dsl::min(a, b); }

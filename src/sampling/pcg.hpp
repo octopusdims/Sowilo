@@ -4,6 +4,11 @@
 
 namespace sowilo::sampling {
 
+// Preserve the top-24-bit [0,1) conversion independently of state advancement.
+[[nodiscard]] constexpr float unit_float(std::uint32_t raw) {
+    return static_cast<float>(raw >> 8u) * 0x1p-24f;
+}
+
 // PCG RXS-M-XS (32-bit state/output), as evaluated by Jarzynski and Olano,
 // "Hash Functions for GPU Rendering", JCGT 9(3), 2020. Unsigned arithmetic wraps.
 template<typename U>
@@ -32,7 +37,7 @@ public:
         if (high) _state = pcg_hash(_state ^ high);
     }
     [[nodiscard]] std::uint32_t next_u32() { return pcg_step(_state); }
-    [[nodiscard]] float next() { return static_cast<float>(next_u32() >> 8u) * 0x1p-24f; }
+    [[nodiscard]] float next() { return unit_float(next_u32()); }
 };
 
 } // namespace sowilo::sampling

@@ -9,6 +9,10 @@ namespace sowilo {
 struct Vec2 { float x{}, y{}; };
 struct Vec3 { float x{}, y{}, z{}; };
 
+// Historical light-power coefficients. Keep double arithmetic here; film
+// response retains its more precise RGB-to-XYZ matrix coefficients.
+constexpr double luminance(Vec3 v) { return .2126*v.x + .7152*v.y + .0722*v.z; }
+
 constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 constexpr Vec3 operator-(Vec3 a) { return {-a.x, -a.y, -a.z}; }

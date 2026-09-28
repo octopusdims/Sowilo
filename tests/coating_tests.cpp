@@ -78,7 +78,7 @@ void reciprocity_and_energy(Device &device) {
         const auto wo = Float3{float3{.6f,0,.8f}}, wi = Float3{float3{0,.8f,.6f}};
         auto surface = gpu::coating::bottom_surface(wo); surface.scattering_seed = i+0x1234u;
         UInt rng = sowilo::sampling::pcg_hash(i+0x4321u);
-        const auto component = gpu::coating::random(rng), u = gpu::coating::random(rng), v = gpu::coating::random(rng);
+        const auto component = gpu::random(rng), u = gpu::random(rng), v = gpu::random(rng);
         Float3 forward = float3{}, reverse = float3{};
         auto sample = gpu::null_scatter();
         if_else(extract<3>(p) != 0.f,[&] {
