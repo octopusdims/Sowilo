@@ -14,17 +14,14 @@ namespace sowilo {
 namespace {
 void validate_medium(const Medium &medium) {
     auto nonnegative = [](Vec3 v) { return finite(v) && v.x >= 0 && v.y >= 0 && v.z >= 0; };
-    if (!nonnegative(medium.sigma_a) || !nonnegative(medium.sigma_s) || !nonnegative(medium.emission) || !finite(medium.sigma_a + medium.sigma_s) ||
-        !std::isfinite(medium.g) || std::abs(medium.g) >= 1.f || !std::isfinite(medium.density_scale) || medium.density_scale < 0.f)
+    if (!nonnegative(medium.sigma_a) || !nonnegative(medium.sigma_s) || !nonnegative(medium.emission) || !finite_extinction(medium) ||
+        !valid_phase_asymmetry(medium.g) || !std::isfinite(medium.density_scale) || medium.density_scale < 0.f)
         throw std::invalid_argument("volume requires finite nonnegative coefficients and -1 < g < 1");
     if (!std::isfinite(medium.temperature_scale) || medium.temperature_scale < 0.f ||
         !std::isfinite(medium.temperature_offset) || !std::isfinite(medium.emission_scale) || medium.emission_scale < 0.f)
         throw std::invalid_argument("temperature and emission scales must be finite and nonnegative");
-    if (medium.temperature_grid) {
-        const double field_maximum = medium.temperature_grid->maximum();
-        const double maximum = (field_maximum-medium.temperature_offset)*medium.temperature_scale;
-        if (maximum > 50000.) throw std::invalid_argument("temperature exceeds supported 50000 kelvin");
-    }
+    if (medium.temperature_grid)
+        validate_temperature_range(medium.temperature_grid->maximum(), medium.temperature_offset, medium.temperature_scale);
 }
 
 struct GridBuffers {
@@ -130,7 +127,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
                 v.emission_scale = medium.emission_scale; v.thermal = true;
                 if (!blackbody_uploaded) {
                     std::vector<runes::float3> samples; samples.reserve(8193);
-                    for (unsigned i=0;i<=8192;++i) samples.push_back(to_runes(blackbody_rgb(50000.*i/8192.)));
+                    for (unsigned i=0;i<=8192;++i) samples.push_back(to_runes(blackbody_rgb(maximum_blackbody_temperature*i/8192.)));
                     blackbody = check_gpu(device.create_buffer<runes::float3>(samples));
                     blackbody_uploaded = true;
                 }

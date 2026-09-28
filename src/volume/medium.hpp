@@ -23,6 +23,9 @@ struct Medium {
     std::shared_ptr<const DensityGrid> temperature_grid;
     float temperature_scale = 1.f, temperature_offset{}, emission_scale = 1.f;
 };
+inline bool valid_phase_asymmetry(float g) { return std::isfinite(g) && std::abs(g) < 1.f; }
+inline bool finite_extinction(const Medium &medium) { return finite(medium.sigma_a + medium.sigma_s); }
+
 struct MediumInterface {
     std::uint32_t interior = ~0u, exterior = ~0u; // ~0u denotes vacuum.
 };

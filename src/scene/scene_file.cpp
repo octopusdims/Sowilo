@@ -5,6 +5,7 @@
 #include "texture/ranges.hpp"
 #include "volume/vdb/loaders.hpp"
 #include "volume/density_grid.hpp"
+#include "volume/blackbody.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -295,9 +296,9 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
             value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
             value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
             if (medium.contains("emission")) value.emission = color(medium.at("emission"),where+"/emission",false);
-            if (!finite(value.sigma_a + value.sigma_s)) fail(where, "extinction exceeds FP32 range");
+            if (!finite_extinction(value)) fail(where, "extinction exceeds FP32 range");
             value.g = scalar(medium, "g", 0.f, where);
-            if (std::abs(value.g) >= 1.f) fail(where + "/g", "must be strictly between -1 and 1");
+            if (!valid_phase_asymmetry(value.g)) fail(where + "/g", "must be strictly between -1 and 1");
             if (type == "grid") {
                 const auto path = asset_path(source, required(medium, "filename", where), where + "/filename");
                 const bool nano = path.extension() == ".nvdb";
@@ -323,9 +324,8 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
                     value.emission_scale = scalar(medium,"emission_scale",1.f,where);
                     if (value.temperature_scale < 0.f || value.emission_scale < 0.f)
                         fail(where,"temperature and emission scales must be nonnegative");
-                    const double field_maximum = value.temperature_grid->maximum();
-                    if ((field_maximum-value.temperature_offset)*value.temperature_scale > 50000.)
-                        fail(where,"temperature exceeds supported 50000 kelvin");
+                    try { validate_temperature_range(value.temperature_grid->maximum(), value.temperature_offset, value.temperature_scale); }
+                    catch (const std::invalid_argument &error) { fail(where, error.what()); }
                 } else if (medium.contains("temperature_scale") || medium.contains("temperature_offset") || medium.contains("emission_scale"))
                     fail(where,"temperature controls require temperature_grid");
                 const float unit = scene.source_meters_per_unit;

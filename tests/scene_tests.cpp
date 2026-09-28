@@ -535,6 +535,12 @@ void test_volumes(const std::filesystem::path &temp) {
           "volume positions convert to metres while coefficients remain inverse metres");
     document=clean; document["media"][0]["sigma_a"]={-1,0,0}; rejects([&]{(void)load();},"nonnegative");
     document=clean; document["media"][0]["g"]=1; rejects([&]{(void)load();},"strictly between");
+    try { (void)load(); }
+    catch (const SceneError &error) {
+        const std::string message = error.what();
+        check(message.find("volumes.json/media/g") != std::string::npos,
+              "medium validation lost the scene path and field");
+    }
     document=clean; document["volumes"][0]["medium"]="missing"; rejects([&]{(void)load();},"unknown reference");
     document=clean; document["volumes"][0]["max"]={-1,1,2}; rejects([&]{(void)load();},"positive extent");
     document=clean; document["environment_medium"]="fog"; rejects([&]{(void)load();},"unbounded media");

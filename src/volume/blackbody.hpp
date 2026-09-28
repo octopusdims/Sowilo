@@ -3,8 +3,16 @@
 #include "film/spectrum.hpp"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace sowilo {
+// Shared by scene parsing and GPU upload: this bound matches the thermal LUT.
+inline constexpr double maximum_blackbody_temperature = 50000.;
+inline void validate_temperature_range(double field_maximum, float offset, float scale) {
+    if ((field_maximum - offset) * scale > maximum_blackbody_temperature)
+        throw std::invalid_argument("temperature exceeds supported 50000 kelvin");
+}
+
 // Integrate a peak-normalized Planck spectrum with the CIE standard observer
 // using 5 nm trapezoidal quadrature, then convert XYZ to linear sRGB.
 // Peak normalization and the nanometre integration measure preserve the emission
