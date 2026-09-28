@@ -314,8 +314,9 @@ if(SOWILO_BUILD_TESTS)
             endforeach()
             set_tests_properties(sowilo.mega_path.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
             if(sowilo_backend STREQUAL "Vulkan")
-                # The expanded estimator matrix takes over three minutes with validation.
-                set_tests_properties(sowilo.volume_transport.vulkan PROPERTIES TIMEOUT 300)
+                # Debug IR recording and validation exceed the Release test budget.
+                set_tests_properties(sowilo.volume_transport.vulkan PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
             endif()
             set(sowilo_cli_preview_argument)
             if(SOWILO_BUILD_PREVIEW AND
