@@ -40,21 +40,21 @@ inline Float3 xyz(V4 a) { return make_float3(extract<0>(a), extract<1>(a), extra
 inline Float4 pack(V3 a, F w) { return make_float4(extract<0>(a), extract<1>(a), extract<2>(a), w); }
 inline Float maximum_component(V3 a) { return maximum(extract<0>(a), maximum(extract<1>(a), extract<2>(a))); }
 inline Float luminance(V3 a) { return dot3(a, Float3{runes::float3{.2126f, .7152f, .0722f}}); }
-inline Bool finite3(V3 a) {
-    return isfinite(extract<0>(a)) & isfinite(extract<1>(a)) & isfinite(extract<2>(a));
-}
+inline Bool finite3(V3 a) { return isfinite(extract<0>(a)) & isfinite(extract<1>(a)) & isfinite(extract<2>(a)); }
 
 struct Frame {
     Float3 tangent;
     Float3 bitangent;
     Float3 normal;
     explicit Frame(V3 n) : tangent{runes::float3{}}, bitangent{runes::float3{}}, normal{n} {
-        if_else(absolute(extract<2>(n)) < .9999f,
-            [&] { tangent = normalized(cross3(Float3{runes::float3{0, 0, 1}}, n)); },
+        if_else(
+            absolute(extract<2>(n)) < .9999f, [&] { tangent = normalized(cross3(Float3{runes::float3{0, 0, 1}}, n)); },
             [&] { tangent = normalized(cross3(Float3{runes::float3{0, 1, 0}}, n)); });
         bitangent = cross3(n, tangent);
     }
-    [[nodiscard]] Float3 local(V3 a) const { return make_float3(dot3(a, tangent), dot3(a, bitangent), dot3(a, normal)); }
+    [[nodiscard]] Float3 local(V3 a) const {
+        return make_float3(dot3(a, tangent), dot3(a, bitangent), dot3(a, normal));
+    }
     [[nodiscard]] Float3 world(V3 a) const {
         return scale(tangent, extract<0>(a)) + scale(bitangent, extract<1>(a)) + scale(normal, extract<2>(a));
     }

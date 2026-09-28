@@ -8,7 +8,8 @@ namespace sowilo {
 class ToneMapper {
     double scale_;
     ToneMapping mapping_;
-public:
+
+  public:
     explicit ToneMapper(ToneSettings = {});
     [[nodiscard]] Vec3 apply(Vec3 linear) const;
 };

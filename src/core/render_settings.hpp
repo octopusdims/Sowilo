@@ -6,10 +6,21 @@
 namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
-enum class TransmittanceKind { Delta, Ratio, ResidualDelta, ResidualRatio,
-    RayMarchingMidpoint, RayMarchingJittered, PowerSeriesSingle,
-    PowerSeriesTruncated, PowerSeriesRecursive, PowerSeriesCmf,
-    UnbiasedRayMarching, BiasedRayMarching, PowerSeriesCmfMajorant };
+enum class TransmittanceKind {
+    Delta,
+    Ratio,
+    ResidualDelta,
+    ResidualRatio,
+    RayMarchingMidpoint,
+    RayMarchingJittered,
+    PowerSeriesSingle,
+    PowerSeriesTruncated,
+    PowerSeriesRecursive,
+    PowerSeriesCmf,
+    UnbiasedRayMarching,
+    BiasedRayMarching,
+    PowerSeriesCmfMajorant
+};
 enum class SeriesOrderDistribution { Poisson, Geometric };
 
 enum class VolumeSamplingKind { Functional, Collision };
@@ -22,81 +33,82 @@ struct VolumeControlSettings {
     VolumeControlGrid grid{VolumeControlGrid::Bounds};
 };
 
-
 struct FunctionalSamplingSettings {
     std::uint32_t guide_rate{1};
     std::uint32_t quadrature_samples{1};
     FunctionalGuideKind guide{FunctionalGuideKind::Rrt};
 };
 
-
-
 enum class Aov : unsigned { Shadow, Ng, Ns, NsRaw };
 inline constexpr std::array<std::string_view, 4> aov_names{"shadow", "ng", "ns", "ns-raw"};
 inline constexpr std::uint32_t aov_bit(Aov aov) { return 1u << static_cast<unsigned>(aov); }
 
-
-template<typename T> struct Choice { std::string_view name; T value; };
-template<typename T, std::size_t N>
+template <typename T> struct Choice {
+    std::string_view name;
+    T value;
+};
+template <typename T, std::size_t N>
 constexpr std::string_view choice_name(T value, const std::array<Choice<T>, N> &choices, std::string_view fallback) {
-    for (const auto &choice : choices) if (choice.value == value) return choice.name;
+    for (const auto &choice : choices)
+        if (choice.value == value) return choice.name;
     return fallback;
 }
 
-inline constexpr std::array sampler_choices{
-    Choice{"independent", SamplerKind::Independent},
-    Choice{"sobol", SamplerKind::Sobol}
-};
-inline constexpr std::array light_sampler_choices{
-    Choice{"power", LightSamplerKind::Power},
-    Choice{"uniform", LightSamplerKind::Uniform},
-    Choice{"bvh", LightSamplerKind::Bvh}
-};
-inline constexpr std::array transmittance_choices{
-    Choice{"rrt", TransmittanceKind::ResidualRatio},
-    Choice{"rdt", TransmittanceKind::ResidualDelta},
-    Choice{"rt", TransmittanceKind::Ratio},
-    Choice{"dt", TransmittanceKind::Delta},
-    Choice{"rm-midpoint", TransmittanceKind::RayMarchingMidpoint},
-    Choice{"rm-jittered", TransmittanceKind::RayMarchingJittered},
-    Choice{"ps-single", TransmittanceKind::PowerSeriesSingle},
-    Choice{"ps-truncated", TransmittanceKind::PowerSeriesTruncated},
-    Choice{"ps-recursive", TransmittanceKind::PowerSeriesRecursive},
-    Choice{"ps-cmf", TransmittanceKind::PowerSeriesCmf},
-    Choice{"ps-cmf-majorant", TransmittanceKind::PowerSeriesCmfMajorant},
-    Choice{"urm", TransmittanceKind::UnbiasedRayMarching},
-    Choice{"urm-biased", TransmittanceKind::BiasedRayMarching}
-};
-inline constexpr std::array series_order_choices{
-    Choice{"poisson", SeriesOrderDistribution::Poisson},
-    Choice{"geometric", SeriesOrderDistribution::Geometric}
-};
-inline constexpr std::array volume_sampling_choices{
-    Choice{"functional", VolumeSamplingKind::Functional},
-    Choice{"collision", VolumeSamplingKind::Collision}
-};
-inline constexpr std::array functional_guide_choices{
-    Choice{"rrt", FunctionalGuideKind::Rrt},
-    Choice{"estimator", FunctionalGuideKind::Estimator}
-};
+inline constexpr std::array sampler_choices{Choice{"independent", SamplerKind::Independent},
+                                            Choice{"sobol", SamplerKind::Sobol}};
+inline constexpr std::array light_sampler_choices{Choice{"power", LightSamplerKind::Power},
+                                                  Choice{"uniform", LightSamplerKind::Uniform},
+                                                  Choice{"bvh", LightSamplerKind::Bvh}};
+inline constexpr std::array transmittance_choices{Choice{"rrt", TransmittanceKind::ResidualRatio},
+                                                  Choice{"rdt", TransmittanceKind::ResidualDelta},
+                                                  Choice{"rt", TransmittanceKind::Ratio},
+                                                  Choice{"dt", TransmittanceKind::Delta},
+                                                  Choice{"rm-midpoint", TransmittanceKind::RayMarchingMidpoint},
+                                                  Choice{"rm-jittered", TransmittanceKind::RayMarchingJittered},
+                                                  Choice{"ps-single", TransmittanceKind::PowerSeriesSingle},
+                                                  Choice{"ps-truncated", TransmittanceKind::PowerSeriesTruncated},
+                                                  Choice{"ps-recursive", TransmittanceKind::PowerSeriesRecursive},
+                                                  Choice{"ps-cmf", TransmittanceKind::PowerSeriesCmf},
+                                                  Choice{"ps-cmf-majorant", TransmittanceKind::PowerSeriesCmfMajorant},
+                                                  Choice{"urm", TransmittanceKind::UnbiasedRayMarching},
+                                                  Choice{"urm-biased", TransmittanceKind::BiasedRayMarching}};
+inline constexpr std::array series_order_choices{Choice{"poisson", SeriesOrderDistribution::Poisson},
+                                                 Choice{"geometric", SeriesOrderDistribution::Geometric}};
+inline constexpr std::array volume_sampling_choices{Choice{"functional", VolumeSamplingKind::Functional},
+                                                    Choice{"collision", VolumeSamplingKind::Collision}};
+inline constexpr std::array functional_guide_choices{Choice{"rrt", FunctionalGuideKind::Rrt},
+                                                     Choice{"estimator", FunctionalGuideKind::Estimator}};
 inline constexpr std::array volume_control_choices{
     Choice{"constant", VolumeControlKind::Constant},
     Choice{"trilinear-continuous", VolumeControlKind::TrilinearContinuous},
-    Choice{"trilinear-discontinuous", VolumeControlKind::TrilinearDiscontinuous}
-};
-inline constexpr std::array volume_control_grid_choices{
-    Choice{"bounds", VolumeControlGrid::Bounds},
-    Choice{"voxel8", VolumeControlGrid::Voxel8}
-};
+    Choice{"trilinear-discontinuous", VolumeControlKind::TrilinearDiscontinuous}};
+inline constexpr std::array volume_control_grid_choices{Choice{"bounds", VolumeControlGrid::Bounds},
+                                                        Choice{"voxel8", VolumeControlGrid::Voxel8}};
 
-inline constexpr std::string_view sampler_name(SamplerKind kind) { return choice_name(kind, sampler_choices, "independent"); }
-inline constexpr std::string_view light_sampler_name(LightSamplerKind kind) { return choice_name(kind, light_sampler_choices, "power"); }
-inline constexpr std::string_view transmittance_name(TransmittanceKind kind) { return choice_name(kind, transmittance_choices, "rrt"); }
-inline constexpr std::string_view series_order_name(SeriesOrderDistribution kind) { return choice_name(kind, series_order_choices, "geometric"); }
-inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) { return choice_name(kind, volume_sampling_choices, "collision"); }
-inline constexpr std::string_view functional_guide_name(FunctionalGuideKind kind) { return choice_name(kind, functional_guide_choices, "rrt"); }
-inline constexpr std::string_view volume_control_name(VolumeControlKind kind) { return choice_name(kind, volume_control_choices, "trilinear-discontinuous"); }
-inline constexpr std::string_view volume_control_grid_name(VolumeControlGrid kind) { return choice_name(kind, volume_control_grid_choices, "voxel8"); }
+inline constexpr std::string_view sampler_name(SamplerKind kind) {
+    return choice_name(kind, sampler_choices, "independent");
+}
+inline constexpr std::string_view light_sampler_name(LightSamplerKind kind) {
+    return choice_name(kind, light_sampler_choices, "power");
+}
+inline constexpr std::string_view transmittance_name(TransmittanceKind kind) {
+    return choice_name(kind, transmittance_choices, "rrt");
+}
+inline constexpr std::string_view series_order_name(SeriesOrderDistribution kind) {
+    return choice_name(kind, series_order_choices, "geometric");
+}
+inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) {
+    return choice_name(kind, volume_sampling_choices, "collision");
+}
+inline constexpr std::string_view functional_guide_name(FunctionalGuideKind kind) {
+    return choice_name(kind, functional_guide_choices, "rrt");
+}
+inline constexpr std::string_view volume_control_name(VolumeControlKind kind) {
+    return choice_name(kind, volume_control_choices, "trilinear-discontinuous");
+}
+inline constexpr std::string_view volume_control_grid_name(VolumeControlGrid kind) {
+    return choice_name(kind, volume_control_grid_choices, "voxel8");
+}
 
 struct RenderSettings {
     std::uint64_t seed{};

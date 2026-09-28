@@ -5,44 +5,74 @@
 #include <stdexcept>
 
 namespace {
-void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
-template<typename F> void rejects(F f, const char *expected) {
-    try { f(); } catch (const std::exception &e) {
-        check(std::string(e.what()) == expected, "device policy changed its diagnostic"); return;
+void check(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
+template <typename F> void rejects(F f, const char *expected) {
+    try {
+        f();
+    } catch (const std::exception &e) {
+        check(std::string(e.what()) == expected, "device policy changed its diagnostic");
+        return;
     }
     throw std::runtime_error("device policy accepted unavailable capabilities");
 }
-}
+} // namespace
 int main() {
     try {
         using namespace sowilo;
         runes::Context context;
-        rejects([&] { (void)select_backend(context, "auto"); }, "no rendering backend was built; enable Metal or Vulkan");
+        rejects([&] { (void)select_backend(context, "auto"); },
+                "no rendering backend was built; enable Metal or Vulkan");
         auto missing = create_backend_device(context, "metal");
         check(!missing && missing.error().code == runes::ErrorCode::backend_unavailable &&
-              missing.error().message == "requested backend was not built: metal", "missing factory diagnostic changed");
+                  missing.error().message == "requested backend was not built: metal",
+              "missing factory diagnostic changed");
         check(select_backend(context, "metal") == "metal", "explicit backend was replaced");
         unsigned calls = 0;
-        check(context.register_backend("vulkan", [&] { ++calls; return std::expected<runes::Device, runes::Error>{runes::interpreter::create_device()}; }).has_value(), "register vulkan");
+        check(context
+                  .register_backend("vulkan",
+                                    [&] {
+                                        ++calls;
+                                        return std::expected<runes::Device, runes::Error>{
+                                            runes::interpreter::create_device()};
+                                    })
+                  .has_value(),
+              "register vulkan");
         check(select_backend(context, "auto") == "vulkan" && calls == 0, "selection created a device");
-        check(context.register_backend("metal", [] { return std::expected<runes::Device, runes::Error>{std::unexpected(runes::Error{.code=runes::ErrorCode::unsupported, .message="test factory failure"})}; }).has_value(), "register metal");
+        check(context
+                  .register_backend("metal",
+                                    [] {
+                                        return std::expected<runes::Device, runes::Error>{std::unexpected(runes::Error{
+                                            .code = runes::ErrorCode::unsupported, .message = "test factory failure"})};
+                                    })
+                  .has_value(),
+              "register metal");
         check(select_backend(context, "auto") == "metal", "native preference changed");
         auto failure = create_backend_device(context, "metal");
-        check(!failure && failure.error().message == "test factory failure" && calls == 0, "failed selection fell back or lost its error");
+        check(!failure && failure.error().message == "test factory failure" && calls == 0,
+              "failed selection fell back or lost its error");
         check(create_backend_device(context, "vulkan").has_value() && calls == 1, "explicit factory was not used");
         runes::DeviceCapabilities caps{};
         rejects([&] { require_render_capabilities(caps, false); }, "backend/device lacks hardware ray tracing");
         require_render_capabilities(caps, false, false);
-        rejects([&] { require_render_capabilities(caps, true, false); }, "the selected Runes device does not support window presentation");
+        rejects([&] { require_render_capabilities(caps, true, false); },
+                "the selected Runes device does not support window presentation");
         caps.ray_tracing = true;
         require_render_capabilities(caps, false);
-        rejects([&] { require_render_capabilities(caps, true); }, "the selected Runes device does not support window presentation");
-        caps.presentation = true; require_render_capabilities(caps, true);
+        rejects([&] { require_render_capabilities(caps, true); },
+                "the selected Runes device does not support window presentation");
+        caps.presentation = true;
+        require_render_capabilities(caps, true);
         runes::Context native;
         register_native_backends(native);
         const auto registered = native.registered_backends();
-        check(std::find(registered.begin(), registered.end(), "interpreter") == registered.end(), "application registered a test backend");
+        check(std::find(registered.begin(), registered.end(), "interpreter") == registered.end(),
+              "application registered a test backend");
         std::cout << "Backend registration, selection, failures and render requirements passed\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

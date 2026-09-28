@@ -18,9 +18,10 @@ class MegaPathIntegrator {
     std::unique_ptr<Impl> impl_;
     [[nodiscard]] Impl &active() const;
     [[nodiscard]] Film download_film(const runes::Buffer<runes::float3> &) const;
-public:
-    MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &,
-                       std::uint32_t width, std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
+
+  public:
+    MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &, std::uint32_t width,
+                       std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
     ~MegaPathIntegrator();
     MegaPathIntegrator(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
@@ -32,7 +33,7 @@ public:
     // Wake on completion or timeout; an unfinished batch returns no result.
     [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout);
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
-        runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
+                                               runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;

@@ -11,15 +11,17 @@ inline std::vector<std::uint32_t> boundary_masks(const HostScene &scene) {
         using Edge = std::pair<Point, Point>;
         auto edge = [&](unsigned a, unsigned b) {
             const auto p = mesh.vertices[a].position, q = mesh.vertices[b].position;
-            Point first{p.x,p.y,p.z}, second{q.x,q.y,q.z};
+            Point first{p.x, p.y, p.z}, second{q.x, q.y, q.z};
             if (second < first) std::swap(first, second);
-            return Edge{first,second};
+            return Edge{first, second};
         };
         std::map<Edge, unsigned> counts;
-        for (const auto &t : mesh.triangles) for (unsigned e = 0; e < 3; ++e) ++counts[edge(t[e],t[(e+1)%3])];
+        for (const auto &t : mesh.triangles)
+            for (unsigned e = 0; e < 3; ++e) ++counts[edge(t[e], t[(e + 1) % 3])];
         for (const auto &t : mesh.triangles) {
             std::uint32_t mask = 0;
-            for (unsigned e = 0; e < 3; ++e) if (counts.at(edge(t[e],t[(e+1)%3])) == 1) mask |= 1u << e;
+            for (unsigned e = 0; e < 3; ++e)
+                if (counts.at(edge(t[e], t[(e + 1) % 3])) == 1) mask |= 1u << e;
             result.push_back(mask);
         }
     }

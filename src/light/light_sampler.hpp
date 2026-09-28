@@ -24,7 +24,7 @@ struct GpuBvhLightSampler {
 };
 struct GpuLightSampler {
     std::uint32_t count{};
-    std::variant<GpuUniformLightSampler,GpuPowerLightSampler,GpuBvhLightSampler> distribution;
+    std::variant<GpuUniformLightSampler, GpuPowerLightSampler, GpuBvhLightSampler> distribution;
 };
 
 [[nodiscard]] GpuLightSampler prepare_light_sampler(const runes::Device &, const HostLightSet &, LightSamplerKind);

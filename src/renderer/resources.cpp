@@ -7,7 +7,8 @@
 namespace sowilo {
 
 RenderResources prepare_render_resources(const runes::Device &device, const HostScene &host,
-    const RenderSettings &settings, const PreparationObserver &observer, StartupMetrics *metrics) {
+                                         const RenderSettings &settings, const PreparationObserver &observer,
+                                         StartupMetrics *metrics) {
     PreparationPhase phase{observer, "prepare_render_resources"};
     RenderResources result;
     const auto camera_data = perspective_data(host.camera);
@@ -15,8 +16,8 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     result.camera_settings = host.camera;
     result.thin_lens = host.camera.lens_radius > 0.f;
     result.film = prepare_film_response(host.film);
-    result.filter = prepare_filter(device,host.film.filter);
-    result.materials = upload_materials(device, host,metrics);
+    result.filter = prepare_filter(device, host.film.filter);
+    result.materials = upload_materials(device, host, metrics);
     auto regions = host.volumes;
     std::set<std::uint32_t> boundary_media;
     if (host.camera.medium_index) {
@@ -25,37 +26,45 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
         result.camera_medium = *host.camera.medium_index + 1u;
         boundary_media.insert(*host.camera.medium_index);
     }
-    for (const auto &instance : host.instances) if (instance.medium_interface) {
-        boundary_media.insert(instance.medium_interface->interior);
-        boundary_media.insert(instance.medium_interface->exterior);
-    }
+    for (const auto &instance : host.instances)
+        if (instance.medium_interface) {
+            boundary_media.insert(instance.medium_interface->interior);
+            boundary_media.insert(instance.medium_interface->exterior);
+        }
     boundary_media.erase(~0u);
     for (auto id : boundary_media) {
         if (id >= host.media.size()) throw std::invalid_argument("boundary/camera medium index out of range");
-        Volume region{.name=host.media[id].name,.medium_index=id,
-            .object_to_world=host.media[id].object_to_world,.boundary_medium=true};
-        const auto &medium=host.media[id];
-        if (medium.kind==MediumKind::Homogeneous &&
-            std::max({medium.emission.x,medium.emission.y,medium.emission.z})>0.f) {
+        Volume region{.name = host.media[id].name,
+                      .medium_index = id,
+                      .object_to_world = host.media[id].object_to_world,
+                      .boundary_medium = true};
+        const auto &medium = host.media[id];
+        if (medium.kind == MediumKind::Homogeneous &&
+            std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f) {
             Bounds proposal;
-            bool bounded=false;
-            const auto world_to_local=inverse_affine(region.object_to_world);
-            for (const auto &instance:host.instances) if (instance.medium_interface &&
-                (instance.medium_interface->interior==id || instance.medium_interface->exterior==id)) {
-                const auto &mesh=host.meshes.at(instance.mesh_index);
-                if (mesh.vertices.empty()) continue;
-                const auto bounds=mesh_bounds(mesh).transformed(world_to_local*instance.object_to_world);
-                proposal.extend(bounds.lower); proposal.extend(bounds.upper); bounded=true;
-            }
-            if (bounded) region.bounds={proposal.lower,proposal.upper};
+            bool bounded = false;
+            const auto world_to_local = inverse_affine(region.object_to_world);
+            for (const auto &instance : host.instances)
+                if (instance.medium_interface &&
+                    (instance.medium_interface->interior == id || instance.medium_interface->exterior == id)) {
+                    const auto &mesh = host.meshes.at(instance.mesh_index);
+                    if (mesh.vertices.empty()) continue;
+                    const auto bounds = mesh_bounds(mesh).transformed(world_to_local * instance.object_to_world);
+                    proposal.extend(bounds.lower);
+                    proposal.extend(bounds.upper);
+                    bounded = true;
+                }
+            if (bounded) region.bounds = {proposal.lower, proposal.upper};
         }
         regions.push_back(region);
     }
-    if (!regions.empty()) result.volumes = upload_volumes(device, host.media, regions, metrics,settings.volume_control);
-    StartupTimer lighting{metrics,"lighting_and_sampler_prepare"};
-    const auto environment = host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
+    if (!regions.empty())
+        result.volumes = upload_volumes(device, host.media, regions, metrics, settings.volume_control);
+    StartupTimer lighting{metrics, "lighting_and_sampler_prepare"};
+    const auto environment =
+        host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);
-    result.volume_fluence=prepare_volume_fluence(lights);
+    result.volume_fluence = prepare_volume_fluence(lights);
     result.lights = upload_light_set(device, lights, environment);
     result.light_sampler = prepare_light_sampler(device, lights, settings.light_sampler);
     if (settings.mnee) result.manifold_seeds = prepare_manifold_seeds(device, host);

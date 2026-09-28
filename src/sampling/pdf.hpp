@@ -31,10 +31,8 @@ inline Bool has_measure(const Pdf &pdf, PdfMeasure measure) {
 
 inline Pdf area_to_solid_angle(const Pdf &area, F distance_squared, F abs_light_cosine) {
     Float value = 0.f;
-    if_(has_measure(area, PdfMeasure::Area) & (distance_squared > 0.f) &
-        (abs_light_cosine > 0.f), [&] {
-        value = area.value * distance_squared / abs_light_cosine;
-    });
+    if_(has_measure(area, PdfMeasure::Area) & (distance_squared > 0.f) & (abs_light_cosine > 0.f),
+        [&] { value = area.value * distance_squared / abs_light_cosine; });
     return solid_angle_pdf(value);
 }
 
@@ -42,16 +40,17 @@ inline Pdf area_to_solid_angle(const Pdf &area, F distance_squared, F abs_light_
 // competes with a continuous directional proposal. Scaling avoids pdf^2 overflow.
 inline Float power_heuristic(const Pdf &sampled, const Pdf &other) {
     Float weight = 0.f;
-    if_((sampled.measure != static_cast<std::uint32_t>(PdfMeasure::None)) &
-        (sampled.value > 0.f) & isfinite(sampled.value), [&] {
-        weight = 1.f;
-        if_((other.measure == sampled.measure) & (other.value > 0.f) & isfinite(other.value), [&] {
-            auto scale = maximum(sampled.value, other.value);
-            auto a = sampled.value / scale;
-            auto b = other.value / scale;
-            weight = a * a / (a * a + b * b);
+    if_((sampled.measure != static_cast<std::uint32_t>(PdfMeasure::None)) & (sampled.value > 0.f) &
+            isfinite(sampled.value),
+        [&] {
+            weight = 1.f;
+            if_((other.measure == sampled.measure) & (other.value > 0.f) & isfinite(other.value), [&] {
+                auto scale = maximum(sampled.value, other.value);
+                auto a = sampled.value / scale;
+                auto b = other.value / scale;
+                weight = a * a / (a * a + b * b);
+            });
         });
-    });
     return weight;
 }
 

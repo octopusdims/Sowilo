@@ -11,28 +11,29 @@
 
 namespace sowilo {
 namespace {
-template<typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values,
-    const std::string &name, StartupMetrics *metrics, runes::BufferUsage usage = runes::BufferUsage::ordinary) {
-    StartupTimer allocate{metrics,"geometry_buffer_allocate"};
-    auto result = device.create_buffer<T>(values.size(),usage);
+template <typename T>
+runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values, const std::string &name,
+                        StartupMetrics *metrics, runes::BufferUsage usage = runes::BufferUsage::ordinary) {
+    StartupTimer allocate{metrics, "geometry_buffer_allocate"};
+    auto result = device.create_buffer<T>(values.size(), usage);
     allocate.finish();
     runes::CommandEncoder commands;
-    StartupTimer record{metrics,"geometry_upload_record"};
-    auto recorded = commands.upload(result,std::span<const T>{values});
+    StartupTimer record{metrics, "geometry_upload_record"};
+    auto recorded = commands.upload(result, std::span<const T>{values});
     check_gpu(std::move(recorded), "record " + name);
     record.finish();
-    StartupTimer submit{metrics,"geometry_upload_submit"};
-    auto submission = check_gpu(device.submit(std::move(commands)),"submit " + name);
+    StartupTimer submit{metrics, "geometry_upload_submit"};
+    auto submission = check_gpu(device.submit(std::move(commands)), "submit " + name);
     submit.finish();
-    StartupTimer wait{metrics,"geometry_upload_wait"};
+    StartupTimer wait{metrics, "geometry_upload_wait"};
     auto completed = submission.wait();
     wait.finish();
     check_gpu(std::move(completed), "complete " + name);
     if (metrics) {
-        metrics->count("geometry_upload_bytes",values.size()*sizeof(T));
+        metrics->count("geometry_upload_bytes", values.size() * sizeof(T));
         metrics->count("geometry_upload_submissions");
-        const auto profile = check_gpu(submission.profile(),"profile " + name);
-        if (profile.gpu_ms) metrics->gpu("geometry_upload",*profile.gpu_ms);
+        const auto profile = check_gpu(submission.profile(), "profile " + name);
+        if (profile.gpu_ms) metrics->gpu("geometry_upload", *profile.gpu_ms);
     }
     return result;
 }
@@ -41,13 +42,14 @@ void valid(bool condition, const std::string &message) {
     if (!condition) throw std::invalid_argument("GPU scene: " + message);
 }
 Vec3 abs_product(const Mat4 &m, Vec3 p) {
-    return {std::abs(m(0,0))*p.x + std::abs(m(0,1))*p.y + std::abs(m(0,2))*p.z,
-            std::abs(m(1,0))*p.x + std::abs(m(1,1))*p.y + std::abs(m(1,2))*p.z,
-            std::abs(m(2,0))*p.x + std::abs(m(2,1))*p.y + std::abs(m(2,2))*p.z};
+    return {std::abs(m(0, 0)) * p.x + std::abs(m(0, 1)) * p.y + std::abs(m(0, 2)) * p.z,
+            std::abs(m(1, 0)) * p.x + std::abs(m(1, 1)) * p.y + std::abs(m(1, 2)) * p.z,
+            std::abs(m(2, 0)) * p.x + std::abs(m(2, 1)) * p.y + std::abs(m(2, 2)) * p.z};
 }
 double frobenius(const Mat4 &m) {
     double sum = 0;
-    for (unsigned r = 0; r < 3; ++r) for (unsigned c = 0; c < 3; ++c) sum += double(m(r,c))*m(r,c);
+    for (unsigned r = 0; r < 3; ++r)
+        for (unsigned c = 0; c < 3; ++c) sum += double(m(r, c)) * m(r, c);
     return std::sqrt(sum);
 }
 struct MeshRange {
@@ -77,39 +79,41 @@ MeshRange validate_mesh(const Mesh &mesh) {
     for (const auto &t : mesh.triangles) {
         for (const auto i : t) check(i < mesh.vertices.size(), " triangle index is out of range");
         const auto a = mesh.vertices[t[0]].position, b = mesh.vertices[t[1]].position, c = mesh.vertices[t[2]].position;
-        const auto u = b-a, v = c-a;
+        const auto u = b - a, v = c - a;
         check(finite(u) && finite(v), " exceeds finite edge range");
-        const double area = std::hypot(double(u.y)*v.z-double(u.z)*v.y,
-            double(u.z)*v.x-double(u.x)*v.z, double(u.x)*v.y-double(u.y)*v.x);
+        const double area = std::hypot(double(u.y) * v.z - double(u.z) * v.y, double(u.z) * v.x - double(u.x) * v.z,
+                                       double(u.x) * v.y - double(u.y) * v.x);
         check(area > 0, " contains a degenerate triangle");
         range.min_area = std::min(range.min_area, area);
-        range.max_edge = std::max({range.max_edge, std::hypot(double(u.x),double(u.y),double(u.z)),
-            std::hypot(double(v.x),double(v.y),double(v.z))});
+        range.max_edge = std::max({range.max_edge, std::hypot(double(u.x), double(u.y), double(u.z)),
+                                   std::hypot(double(v.x), double(v.y), double(v.z))});
     }
     return range;
 }
 void append_rows(std::vector<runes::float4> &rows, const Mat4 &m) {
-    for (unsigned r = 0; r < 3; ++r) rows.push_back({m(r,0),m(r,1),m(r,2),m(r,3)});
+    for (unsigned r = 0; r < 3; ++r) rows.push_back({m(r, 0), m(r, 1), m(r, 2), m(r, 3)});
 }
 } // namespace
 
 GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
-    StartupTimer validation{metrics,"geometry_validation"};
+    StartupTimer validation{metrics, "geometry_validation"};
     valid(!scene.meshes.empty() && !scene.instances.empty(), "meshes and instances must be nonempty");
-    valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max()/3, "too many instances");
+    valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max() / 3, "too many instances");
     std::uint64_t vertex_count = 0, triangle_count = 0;
     std::vector<MeshRange> ranges;
     std::vector<std::uint32_t> mesh_offsets;
     for (const auto &mesh : scene.meshes) {
         mesh_offsets.push_back(static_cast<std::uint32_t>(triangle_count));
-        vertex_count += mesh.vertices.size(); triangle_count += mesh.triangles.size();
+        vertex_count += mesh.vertices.size();
+        triangle_count += mesh.triangles.size();
         valid(vertex_count <= std::numeric_limits<std::uint32_t>::max() &&
-              triangle_count <= std::numeric_limits<std::uint32_t>::max(), "unique geometry exceeds uint32 addressing");
+                  triangle_count <= std::numeric_limits<std::uint32_t>::max(),
+              "unique geometry exceeds uint32 addressing");
         ranges.push_back(validate_mesh(mesh));
     }
     validation.finish();
-    StartupTimer instance_prepare{metrics,"geometry_instance_prepare"};
+    StartupTimer instance_prepare{metrics, "geometry_instance_prepare"};
     std::vector<std::uint32_t> offsets, materials, flags;
     std::vector<runes::float4> transforms, inverses;
     std::vector<runes::float3> traversal;
@@ -118,7 +122,8 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     for (const auto &instance : scene.instances) {
         valid(instance.mesh_index < scene.meshes.size(), "instance mesh index is out of range");
         valid(instance.material_index < scene.materials.size(), "instance material index is out of range");
-        valid(!instance.emitter_index || *instance.emitter_index < scene.emitters.size(), "instance emitter index is out of range");
+        valid(!instance.emitter_index || *instance.emitter_index < scene.emitters.size(),
+              "instance emitter index is out of range");
         const auto &material = scene.materials[instance.material_index];
         const bool invisible = material.kind == MaterialKind::Interface;
         auto medium_ior = [&](std::uint32_t id) {
@@ -130,16 +135,17 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         };
         runes::uint4 boundary{};
         if (instance.medium_interface) {
-            valid(material.kind!=MaterialKind::Mix && material.kind!=MaterialKind::ThinDielectric,
-                "mix and thin dielectric cannot define medium boundaries");
+            valid(material.kind != MaterialKind::Mix && material.kind != MaterialKind::ThinDielectric,
+                  "mix and thin dielectric cannot define medium boundaries");
             const auto &b = *instance.medium_interface;
             const auto eta = medium_ior(b.interior) / medium_ior(b.exterior);
-            valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f/eta), "medium IOR ratio exceeds FP32 range");
+            valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f / eta), "medium IOR ratio exceeds FP32 range");
             valid(!invisible || eta == 1.f, "interface surface requires matching medium IORs");
             valid(!instance.alpha_texture && !material.alpha_texture, "medium boundary cannot have cutout coverage");
             boundary = {b.interior + 1u, b.exterior + 1u, std::bit_cast<std::uint32_t>(eta), 1u};
         }
-        valid(!invisible || instance.medium_interface.has_value(), "interface surface requires interior/exterior media");
+        valid(!invisible || instance.medium_interface.has_value(),
+              "interface surface requires interior/exterior media");
         valid(!invisible || !instance.emitter_index, "interface surface cannot be an area emitter");
         if (invisible) boundary[3] |= 2u;
         has_medium_interfaces |= instance.medium_interface.has_value();
@@ -151,93 +157,108 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
             if (!condition) valid(false, "instance '" + instance.name + "'" + reason);
         };
         const auto magnitude = frobenius(m), inverse_magnitude = frobenius(inverse);
-        const double area_limit = std::sqrt(double(std::numeric_limits<float>::max())/4);
-        check(range.min_area/(inverse_magnitude*inverse_magnitude) > std::sqrt(double(std::numeric_limits<float>::min())) &&
-              std::pow(range.max_edge*magnitude, 2) < area_limit, " exceeds representable world area range");
-        check(range.max_normal*inverse_magnitude < std::sqrt(double(std::numeric_limits<float>::max())),
+        const double area_limit = std::sqrt(double(std::numeric_limits<float>::max()) / 4);
+        check(range.min_area / (inverse_magnitude * inverse_magnitude) >
+                      std::sqrt(double(std::numeric_limits<float>::min())) &&
+                  std::pow(range.max_edge * magnitude, 2) < area_limit,
+              " exceeds representable world area range");
+        check(range.max_normal * inverse_magnitude < std::sqrt(double(std::numeric_limits<float>::max())),
               " exceeds finite normal range");
-        const auto world_bound = abs_product(m, range.position_bound) + abs({m(0,3),m(1,3),m(2,3)});
-        check(finite(world_bound*8.f), " exceeds finite world position range");
-        const auto traversal_error = abs_product(m, abs_product(inverse, {1,1,1}))*gamma(4);
-        const auto inverse_translation = abs({inverse(0,3),inverse(1,3),inverse(2,3)});
-        check(finite(traversal_error*world_bound) && finite(abs_product(m, inverse_translation)),
+        const auto world_bound = abs_product(m, range.position_bound) + abs({m(0, 3), m(1, 3), m(2, 3)});
+        check(finite(world_bound * 8.f), " exceeds finite world position range");
+        const auto traversal_error = abs_product(m, abs_product(inverse, {1, 1, 1})) * gamma(4);
+        const auto inverse_translation = abs({inverse(0, 3), inverse(1, 3), inverse(2, 3)});
+        check(finite(traversal_error * world_bound) && finite(abs_product(m, inverse_translation)),
               " exceeds finite ray error bounds");
-        offsets.push_back(mesh_offsets[instance.mesh_index]); materials.push_back(instance.material_index);
+        offsets.push_back(mesh_offsets[instance.mesh_index]);
+        materials.push_back(instance.material_index);
         const auto &mesh = scene.meshes[instance.mesh_index];
-        const double determinant = double(m(0,0))*(double(m(1,1))*m(2,2)-double(m(1,2))*m(2,1)) -
-            double(m(0,1))*(double(m(1,0))*m(2,2)-double(m(1,2))*m(2,0)) +
-            double(m(0,2))*(double(m(1,0))*m(2,1)-double(m(1,1))*m(2,0));
-        flags.push_back((mesh.preserve_normal_magnitude ? WeightedNormals : 0u) |
-            (mesh.triangle_uvs ? TriangleUVs : 0u) | (instance.source_orientation ? SourceOrientation : 0u) |
+        const double determinant = double(m(0, 0)) * (double(m(1, 1)) * m(2, 2) - double(m(1, 2)) * m(2, 1)) -
+                                   double(m(0, 1)) * (double(m(1, 0)) * m(2, 2) - double(m(1, 2)) * m(2, 0)) +
+                                   double(m(0, 2)) * (double(m(1, 0)) * m(2, 1) - double(m(1, 1)) * m(2, 0));
+        flags.push_back(
+            (mesh.preserve_normal_magnitude ? WeightedNormals : 0u) | (mesh.triangle_uvs ? TriangleUVs : 0u) |
+            (instance.source_orientation ? SourceOrientation : 0u) |
             (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u));
-        append_rows(transforms, m); append_rows(inverses, inverse); traversal.push_back(pack_vector(traversal_error));
+        append_rows(transforms, m);
+        append_rows(inverses, inverse);
+        traversal.push_back(pack_vector(traversal_error));
     }
     instance_prepare.finish();
     GpuScene result;
     if (!std::isfinite(scene.camera.shutter_open) || !std::isfinite(scene.camera.shutter_close) ||
-        scene.camera.shutter_close<scene.camera.shutter_open)
+        scene.camera.shutter_close < scene.camera.shutter_open)
         throw std::invalid_argument("motion shutter must be finite and ordered");
     std::vector<runes::float3> velocities;
-    bool has_motion=false;
-    for (const auto &instance:scene.instances) {
+    bool has_motion = false;
+    for (const auto &instance : scene.instances) {
         if (!finite(instance.velocity)) throw std::invalid_argument("instance velocity must be finite");
         if (instance.medium_interface && (!is_zero(instance.velocity)))
             throw std::invalid_argument("moving medium boundaries are unsupported");
         if (!is_zero(instance.velocity)) {
-            const auto bounds=mesh_bounds(scene.meshes.at(instance.mesh_index)).transformed(instance.object_to_world);
-            for (float time:{scene.camera.shutter_open,scene.camera.shutter_close})
-                if (!finite(bounds.lower+instance.velocity*time) || !finite(bounds.upper+instance.velocity*time))
+            const auto bounds = mesh_bounds(scene.meshes.at(instance.mesh_index)).transformed(instance.object_to_world);
+            for (float time : {scene.camera.shutter_open, scene.camera.shutter_close})
+                if (!finite(bounds.lower + instance.velocity * time) ||
+                    !finite(bounds.upper + instance.velocity * time))
                     throw std::invalid_argument("instance motion endpoints must be finite");
         }
-        velocities.push_back({instance.velocity.x,instance.velocity.y,instance.velocity.z});
+        velocities.push_back({instance.velocity.x, instance.velocity.y, instance.velocity.z});
         has_motion |= !is_zero(instance.velocity);
     }
-    if (has_motion) result.velocities=upload(device,velocities,"instance velocities",metrics);
+    if (has_motion) result.velocities = upload(device, velocities, "instance velocities", metrics);
     result.has_medium_interfaces = has_medium_interfaces;
-    if (has_medium_interfaces) result.instance_media = upload(device, media, "instance medium interfaces",metrics);
+    if (has_medium_interfaces) result.instance_media = upload(device, media, "instance medium interfaces", metrics);
     result.triangle_count = static_cast<std::uint32_t>(triangle_count);
-    result.instance_offsets = upload(device, offsets, "instance triangle offsets",metrics);
-    result.instance_materials = upload(device, materials, "instance materials",metrics);
-    result.instance_flags = upload(device, flags, "instance flags",metrics);
-    result.transforms = upload(device, transforms, "instance transforms",metrics);
-    result.inverses = upload(device, inverses, "instance inverses",metrics);
-    result.traversal_error = upload(device, traversal, "instance traversal errors",metrics);
+    result.instance_offsets = upload(device, offsets, "instance triangle offsets", metrics);
+    result.instance_materials = upload(device, materials, "instance materials", metrics);
+    result.instance_flags = upload(device, flags, "instance flags", metrics);
+    result.transforms = upload(device, transforms, "instance transforms", metrics);
+    result.inverses = upload(device, inverses, "instance inverses", metrics);
+    result.traversal_error = upload(device, traversal, "instance traversal errors", metrics);
     // Upload one attribute at a time to avoid another full host-side mesh copy.
     {
-        StartupTimer pack{metrics,"geometry_attribute_pack"};
-        std::vector<runes::float3> positions; positions.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) positions.push_back(pack_vector(v.position));
+        StartupTimer pack{metrics, "geometry_attribute_pack"};
+        std::vector<runes::float3> positions;
+        positions.reserve(vertex_count);
+        for (const auto &mesh : scene.meshes)
+            for (const auto &v : mesh.vertices) positions.push_back(pack_vector(v.position));
         pack.finish();
-        result.positions = upload(device, positions, "positions",metrics,runes::BufferUsage::acceleration_build_input);
+        result.positions =
+            upload(device, positions, "positions", metrics, runes::BufferUsage::acceleration_build_input);
     }
     {
-        StartupTimer pack{metrics,"geometry_attribute_pack"};
-        std::vector<runes::float4> normals; normals.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices) {
-            const auto n = v.has_normal ? v.normal : Vec3{};
-            normals.push_back({n.x,n.y,n.z,float(unsigned(v.has_normal) | (unsigned(v.has_uv)<<1))});
-        }
+        StartupTimer pack{metrics, "geometry_attribute_pack"};
+        std::vector<runes::float4> normals;
+        normals.reserve(vertex_count);
+        for (const auto &mesh : scene.meshes)
+            for (const auto &v : mesh.vertices) {
+                const auto n = v.has_normal ? v.normal : Vec3{};
+                normals.push_back({n.x, n.y, n.z, float(unsigned(v.has_normal) | (unsigned(v.has_uv) << 1))});
+            }
         pack.finish();
-        result.normals = upload(device, normals, "normals",metrics);
+        result.normals = upload(device, normals, "normals", metrics);
     }
     {
-        StartupTimer pack{metrics,"geometry_attribute_pack"};
-        std::vector<runes::float2> uvs; uvs.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes) for (const auto &v : mesh.vertices)
-            uvs.push_back(v.has_uv ? runes::float2{v.uv.x,v.uv.y} : runes::float2{});
+        StartupTimer pack{metrics, "geometry_attribute_pack"};
+        std::vector<runes::float2> uvs;
+        uvs.reserve(vertex_count);
+        for (const auto &mesh : scene.meshes)
+            for (const auto &v : mesh.vertices)
+                uvs.push_back(v.has_uv ? runes::float2{v.uv.x, v.uv.y} : runes::float2{});
         pack.finish();
-        result.uvs = upload(device, uvs, "UVs",metrics);
+        result.uvs = upload(device, uvs, "UVs", metrics);
     }
     {
-        StartupTimer pack{metrics,"geometry_attribute_pack"};
-        std::vector<runes::uint3> triangles; triangles.reserve(triangle_count);
+        StartupTimer pack{metrics, "geometry_attribute_pack"};
+        std::vector<runes::uint3> triangles;
+        triangles.reserve(triangle_count);
         std::uint32_t offset = 0;
         for (const auto &mesh : scene.meshes) {
-            for (const auto &t : mesh.triangles) triangles.push_back({t[0]+offset,t[1]+offset,t[2]+offset});
+            for (const auto &t : mesh.triangles) triangles.push_back({t[0] + offset, t[1] + offset, t[2] + offset});
             offset += static_cast<std::uint32_t>(mesh.vertices.size());
         }
         pack.finish();
-        result.triangles = upload(device, triangles, "triangle indices",metrics);
+        result.triangles = upload(device, triangles, "triangle indices", metrics);
     }
     return result;
 }
@@ -246,40 +267,48 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
     const auto start = std::chrono::steady_clock::now();
     auto rt = check_gpu(runes::raytracing::create_device(device), "create native ray tracing extension");
-    auto result = upload_geometry(device, scene,metrics);
+    auto result = upload_geometry(device, scene, metrics);
     result.meshes.reserve(scene.meshes.size());
     std::uint32_t vertex_offset = 0;
     for (const auto &mesh : scene.meshes) {
-        StartupTimer pack{metrics,"geometry_attribute_pack"};
-        std::vector<std::uint32_t> indices; indices.reserve(mesh.triangles.size()*3);
-        for (const auto &t : mesh.triangles) for (auto i : t) indices.push_back(i+vertex_offset);
+        StartupTimer pack{metrics, "geometry_attribute_pack"};
+        std::vector<std::uint32_t> indices;
+        indices.reserve(mesh.triangles.size() * 3);
+        for (const auto &t : mesh.triangles)
+            for (auto i : t) indices.push_back(i + vertex_offset);
         vertex_offset += static_cast<std::uint32_t>(mesh.vertices.size());
         pack.finish();
-        const auto i = upload(device, indices, mesh.name + " indices",metrics,runes::BufferUsage::acceleration_build_input);
+        const auto i =
+            upload(device, indices, mesh.name + " indices", metrics, runes::BufferUsage::acceleration_build_input);
         const auto build_start = std::chrono::steady_clock::now();
         result.meshes.push_back(check_gpu(rt.create_mesh(result.positions, i), "build mesh '" + mesh.name + "'"));
-        result.as_build_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-build_start).count();
+        result.as_build_ms +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
     }
-    StartupTimer instances_prepare{metrics,"accel_instance_prepare"};
-    std::vector<runes::raytracing::Instance> instances; instances.reserve(scene.instances.size());
+    StartupTimer instances_prepare{metrics, "accel_instance_prepare"};
+    std::vector<runes::raytracing::Instance> instances;
+    instances.reserve(scene.instances.size());
     for (const auto &source : scene.instances) {
         runes::raytracing::Instance instance{.mesh = result.meshes[source.mesh_index]};
-        for (unsigned r = 0; r < 4; ++r) for (unsigned c = 0; c < 4; ++c)
-            instance.object_to_world.columns[c][r] = source.object_to_world(r,c);
+        for (unsigned r = 0; r < 4; ++r)
+            for (unsigned c = 0; c < 4; ++c) instance.object_to_world.columns[c][r] = source.object_to_world(r, c);
         if (!is_zero(source.velocity)) {
-            const auto build_start=std::chrono::steady_clock::now();
-            const auto accel=check_gpu(rt.create_accel(std::span{&instance,1}),"build moving instance");
-            result.as_build_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-build_start).count();
-            result.moving.push_back({accel,static_cast<std::uint32_t>(instances.size()),source.velocity});
-            instance.mask=0u;
+            const auto build_start = std::chrono::steady_clock::now();
+            const auto accel = check_gpu(rt.create_accel(std::span{&instance, 1}), "build moving instance");
+            result.as_build_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
+            result.moving.push_back({accel, static_cast<std::uint32_t>(instances.size()), source.velocity});
+            instance.mask = 0u;
         }
         instances.push_back(std::move(instance));
     }
     instances_prepare.finish();
     const auto build_start = std::chrono::steady_clock::now();
     result.accel = check_gpu(rt.create_accel(instances), "build scene instances");
-    result.as_build_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-build_start).count();
-    result.upload_build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count();
+    result.as_build_ms +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
+    result.upload_build_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     return result;
 }
 } // namespace sowilo

@@ -16,7 +16,6 @@ struct DensityGrid {
 
 // Accepts an official FP32 conversion or a grid validated by the file importer.
 // Validates density semantics and prepares storage and the default hierarchy.
-DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle,
-                                 const Mat4 &index_to_object);
+DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle, const Mat4 &index_to_object);
 
 } // namespace sowilo

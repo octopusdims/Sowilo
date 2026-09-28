@@ -15,7 +15,7 @@ double fresnel(double c, double eta) {
 double fresnel_integral(double eta) {
     const auto inv = 1. / eta;
     const auto fit = eta >= 1. ? -1.4399 * inv * inv + .7099 * inv + .6681 + .0636 * eta
-                              : -.4399 + .7099 * inv - .3319 * inv * inv + .0636 * inv * inv * inv;
+                               : -.4399 + .7099 * inv - .3319 * inv * inv + .0636 * inv * inv * inv;
     return std::clamp(fit, 0., .999);
 }
 double lambda(V w, double alpha) {
@@ -29,7 +29,8 @@ double distribution(V wm, double alpha) {
 }
 double substrate_probability(const Case &c, double co) {
     const auto f = fresnel(co, c.eta);
-    const auto average_transmittance = std::exp(-2. * (c.absorption.x + c.absorption.y + c.absorption.z) / 3. * c.thickness);
+    const auto average_transmittance =
+        std::exp(-2. * (c.absorption.x + c.absorption.y + c.absorption.z) / 3. * c.thickness);
     const auto diffuse = std::max(0., (c.color.x + c.color.y + c.color.z) / 3. * average_transmittance * (1. - f));
     return diffuse + f > 0 ? diffuse / (diffuse + f) : 0.;
 }
@@ -46,8 +47,8 @@ Eval evaluate(const Case &c, V wi) {
     const auto fi = fresnel(i.z, c.eta), fo = fresnel(o.z, c.eta), fdr = fresnel_integral(c.eta);
     const auto path = c.thickness * (1. / std::max(o.z, 1e-6) + 1. / std::max(i.z, 1e-6));
     auto channel = [&](unsigned k) {
-        const auto substrate = c.color[k] / std::max(1e-4, 1. - c.color[k] * fdr) *
-            std::exp(-c.absorption[k] * path) * (1. - fi) * (1. - fo) / (c.eta * c.eta * pi);
+        const auto substrate = c.color[k] / std::max(1e-4, 1. - c.color[k] * fdr) * std::exp(-c.absorption[k] * path) *
+                               (1. - fi) * (1. - fo) / (c.eta * c.eta * pi);
         return (coat + substrate) * correction(c, wi);
     };
     const auto p = substrate_probability(c, o.z);
@@ -85,24 +86,33 @@ void bsdf_values(Device &device) {
     unsupported.kind = 99;
     inputs.push_back(unsupported); // Unrecognized material tags produce no event.
     Case tiny;
-    tiny.kind = 1; tiny.eta = 1.; tiny.color = rounded({1e-30, 1e-30, 1e-30});
+    tiny.kind = 1;
+    tiny.eta = 1.;
+    tiny.color = rounded({1e-30, 1e-30, 1e-30});
     inputs.push_back(tiny); // A tiny nonzero substrate still has probability one.
     Case horizon;
-    horizon.kind = 1; horizon.wo = {1, 0, 0};
+    horizon.kind = 1;
+    horizon.wo = {1, 0, 0};
     inputs.push_back(horizon); // Exact tangent incidence is a null plastic event.
     std::vector<float4> data;
     for (const auto &c : inputs) {
-        data.insert(data.end(), {pack(c.color, c.kind), pack(c.absorption, c.alpha), pack(c.ng, c.eta),
-            pack(c.ns, c.thickness), pack(c.wo, c.component), pack(c.wi, c.u), float4{float(c.v), 0, 0, 0}});
+        data.insert(data.end(),
+                    {pack(c.color, c.kind), pack(c.absorption, c.alpha), pack(c.ng, c.eta), pack(c.ns, c.thickness),
+                     pack(c.wo, c.component), pack(c.wi, c.u), float4{float(c.v), 0, 0, 0}});
     }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto c = in.read(i * 7u), a = in.read(i * 7u + 1u), ng = in.read(i * 7u + 2u);
         const auto ns = in.read(i * 7u + 3u), wo = in.read(i * 7u + 4u), wi = in.read(i * 7u + 5u);
         const auto v = in.read(i * 7u + 6u);
-        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)), gpu::xyz(c), gpu::xyz(a),
-            extract<3>(a), extract<3>(ng), extract<3>(ns)};
-        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo), Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
+                                    gpu::xyz(c),
+                                    gpu::xyz(a),
+                                    extract<3>(a),
+                                    extract<3>(ng),
+                                    extract<3>(ns)};
+        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo),
+                             Float2{float2{}}, Float{0.f},   Float{0.f}};
         const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
         const auto importance = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
         const auto sample = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
@@ -110,11 +120,11 @@ void bsdf_values(Device &device) {
         out.write(i * 5u + 1u, gpu::pack(sample.wi, sample.pdf.value));
         out.write(i * 5u + 2u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
         out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
-            gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
-            cast<float>(e.pdf.measure), gpu::diffuse_fresnel(m.eta)));
+                                           gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
+                                           cast<float>(e.pdf.measure), gpu::diffuse_fresnel(m.eta)));
         const auto co = gpu::absolute(gpu::dot3(s.wo, s.ns));
-        out.write(i * 5u + 4u, make_float4(gpu::dielectric_fresnel(co, m.eta),
-            gpu::substrate_probability(m, co), importance.pdf.value, extract<0>(importance.f)));
+        out.write(i * 5u + 4u, make_float4(gpu::dielectric_fresnel(co, m.eta), gpu::substrate_probability(m, co),
+                                           importance.pdf.value, extract<0>(importance.f)));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     unsigned rejected = 0, diffuse = 0, glossy = 0;
@@ -126,10 +136,12 @@ void bsdf_values(Device &device) {
         const auto label = "plastic/dispatch " + std::to_string(k);
         if (!reflection_hemisphere(c, c.wi))
             check(got[0] == 0.f && got[1] == 0.f && got[2] == 0.f && got[3] == 0.f &&
-                  extras[2] == float(gpu::PdfMeasure::None), label + " geometric transmission must have zero f and no PDF");
+                      extras[2] == float(gpu::PdfMeasure::None),
+                  label + " geometric transmission must have zero f and no PDF");
         for (unsigned channel = 0; channel < 3; ++channel) near(got[channel], expected.f[channel], label + " eval f");
         near(got[3], expected.pdf, label + " mixture pdf");
-        check(extras[2] == (expected.pdf > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " eval measure");
+        check(extras[2] == (expected.pdf > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)),
+              label + " eval measure");
         near(extras[0], correction(c, c.wi), label + " radiance correction");
         near(extras[1], correction(c, c.wi, true), label + " importance correction");
         if (extras[0] > 0) near(extras[0] * extras[1], 1., label + " reciprocal correction");
@@ -146,23 +158,32 @@ void bsdf_values(Device &device) {
         const auto direction = unpack(sampled);
         if (dot(reference_direction, reference_direction) == 0.)
             check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
-                  sampled_weight[0] == 0.f && sampled_weight[1] == 0.f && sampled_weight[2] == 0.f &&
-                  sampled_weight[3] == float(gpu::PdfMeasure::None), label + " rejected proposal must remain a null sample");
-        else check(reflection_hemisphere(c, direction), label + " accepted sample must reflect about the geometric surface");
-        near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0., label + " unit or null sample", 1e-5);
+                      sampled_weight[0] == 0.f && sampled_weight[1] == 0.f && sampled_weight[2] == 0.f &&
+                      sampled_weight[3] == float(gpu::PdfMeasure::None),
+                  label + " rejected proposal must remain a null sample");
+        else
+            check(reflection_hemisphere(c, direction),
+                  label + " accepted sample must reflect about the geometric surface");
+        near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0.,
+             label + " unit or null sample", 1e-5);
         // Evaluate the uploaded material at the *actual* GPU direction; narrow
         // alpha=.001 lobes amplify tiny CPU/GPU trigonometric differences.
         const auto reference_sample = evaluate(c, direction);
         for (unsigned channel = 0; channel < 3; ++channel) {
-            const auto weight = reference_sample.pdf > 0 ?
-                reference_sample.f[channel] * std::abs(dot(direction, c.ns)) / reference_sample.pdf : 0.;
+            const auto weight = reference_sample.pdf > 0 ? reference_sample.f[channel] *
+                                                               std::abs(dot(direction, c.ns)) / reference_sample.pdf
+                                                         : 0.;
             near(sampled_weight[channel], weight, label + " sample/evaluate throughput weight", 2e-3);
         }
         near(sampled[3], reference_sample.pdf, label + " sample/evaluate pdf", 2e-3);
-        check(sampled_weight[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)), label + " sample measure");
-        if (sampled[3] == 0) ++rejected;
-        else if (c.kind == 1 && c.component >= substrate_probability(c, std::abs(dot(c.wo, c.ns)))) ++glossy;
-        else ++diffuse;
+        check(sampled_weight[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)),
+              label + " sample measure");
+        if (sampled[3] == 0)
+            ++rejected;
+        else if (c.kind == 1 && c.component >= substrate_probability(c, std::abs(dot(c.wo, c.ns))))
+            ++glossy;
+        else
+            ++diffuse;
     }
     check(diffuse > 0, "no diffuse sampling cases exercised");
     check(glossy > 0, "no coat sampling cases exercised");
@@ -175,15 +196,17 @@ void microfacet_boundaries(Device &device) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
         const auto alpha = extract<0>(x), eta = extract<1>(x);
-        out.write(i, make_float4(gpu::ggx_D(Float3{float3{0, 0, 1}}, alpha),
-            1.f / (1.f + gpu::ggx_lambda(Float3{float3{1, 0, 0}}, alpha)),
-            gpu::dielectric_fresnel(Float{1.f}, eta), gpu::ggx_D(Float3{float3{0, 0, -1}}, alpha)));
+        out.write(i,
+                  make_float4(gpu::ggx_D(Float3{float3{0, 0, 1}}, alpha),
+                              1.f / (1.f + gpu::ggx_lambda(Float3{float3{1, 0, 0}}, alpha)),
+                              gpu::dielectric_fresnel(Float{1.f}, eta), gpu::ggx_D(Float3{float3{0, 0, -1}}, alpha)));
     };
     const auto actual = run(device, kernel, input, 2, 1);
     for (unsigned k = 0; k < input.size(); ++k) {
         near(actual[k][0], 1. / (pi * double(input[k][0]) * input[k][0]), "GGX normal distribution peak");
         check(actual[k][1] == 0.f, "GGX tangent-incidence masking must be exactly zero");
-        near(actual[k][2], std::pow((double(input[k][1]) - 1.) / (double(input[k][1]) + 1.), 2), "normal-incidence Fresnel");
+        near(actual[k][2], std::pow((double(input[k][1]) - 1.) / (double(input[k][1]) + 1.), 2),
+             "normal-incidence Fresnel");
         check(actual[k][3] == 0.f, "GGX below-surface half-vector density must be zero");
     }
 }
@@ -191,29 +214,34 @@ void microfacet_boundaries(Device &device) {
 void energy_conservation(Device &device) {
     constexpr unsigned samples = 8192;
     std::vector<Case> materials;
-    for (float cosine : {1.f, .1f}) for (float alpha : {.001f, .1f, .6f}) {
-        Case c;
-        c.kind = 1; c.color = {1, 1, 1}; c.alpha = alpha;
-        c.wo = rounded({std::sqrt(1. - double(cosine) * cosine), 0., cosine});
-        materials.push_back(c);
-    }
+    for (float cosine : {1.f, .1f})
+        for (float alpha : {.001f, .1f, .6f}) {
+            Case c;
+            c.kind = 1;
+            c.color = {1, 1, 1};
+            c.alpha = alpha;
+            c.wo = rounded({std::sqrt(1. - double(cosine) * cosine), 0., cosine});
+            materials.push_back(c);
+        }
     std::mt19937 random{0x49ea71u};
     std::vector<float4> input;
-    for (const auto &c : materials) for (unsigned i = 0; i < samples; ++i) {
-        auto uniform = [&] { return float(random() >> 8) / 16777216.f; };
-        const auto component = uniform();
-        const auto u = uniform();
-        const auto v = uniform();
-        input.emplace_back(component, u, v, float(c.alpha));
-        input.push_back(pack(c.wo, c.eta));
-    }
+    for (const auto &c : materials)
+        for (unsigned i = 0; i < samples; ++i) {
+            auto uniform = [&] { return float(random() >> 8) / 16777216.f; };
+            const auto component = uniform();
+            const auto u = uniform();
+            const auto v = uniform();
+            input.emplace_back(component, u, v, float(c.alpha));
+            input.push_back(pack(c.wo, c.eta));
+        }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto draws = in.read(i * 2u), outgoing = in.read(i * 2u + 1u);
-        const gpu::BsdfParameters m{UInt{1u}, Float3{float3{1, 1, 1}}, Float3{float3{}},
-            extract<3>(draws), extract<3>(outgoing), Float{1.f}};
-        const gpu::Surface s{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
-            gpu::xyz(outgoing), Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::BsdfParameters m{UInt{1u},          Float3{float3{1, 1, 1}}, Float3{float3{}},
+                                    extract<3>(draws), extract<3>(outgoing),    Float{1.f}};
+        const gpu::Surface s{Float3{float3{}},   Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
+                             gpu::xyz(outgoing), Float2{float2{}},        Float{0.f},
+                             Float{0.f}};
         const auto scattering = gpu::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
         out.write(i, gpu::pack(scattering.weight, cast<float>(gpu::valid_scatter_pdf(scattering))));
     };
@@ -225,7 +253,8 @@ void energy_conservation(Device &device) {
             const auto index = material * samples + sample_index;
             const auto actual = output[index];
             for (unsigned channel = 0; channel < 3; ++channel)
-                check(std::isfinite(actual[channel]) && actual[channel] >= 0.f, "plastic energy estimator must be finite and nonnegative");
+                check(std::isfinite(actual[channel]) && actual[channel] >= 0.f,
+                      "plastic energy estimator must be finite and nonnegative");
             near(actual[1], actual[0], "white-plastic RGB symmetry", 1e-6);
             near(actual[2], actual[0], "white-plastic RGB symmetry", 1e-6);
             check(actual[3] == 0.f || actual[3] == 1.f, "plastic energy event marker");
@@ -236,7 +265,9 @@ void energy_conservation(Device &device) {
             m2 += delta * (double(actual[0]) - mean);
             auto c = materials[material];
             const auto draws = input[index * 2];
-            c.component = draws[0]; c.u = draws[1]; c.v = draws[2];
+            c.component = draws[0];
+            c.u = draws[1];
+            c.v = draws[2];
             const auto wi = sample(c);
             const auto evaluated = evaluate(c, wi);
             if (evaluated.pdf > 0) reference_sum += evaluated.f.x * std::abs(wi.z) / evaluated.pdf;
@@ -248,7 +279,8 @@ void energy_conservation(Device &device) {
                   << " samples=" << samples << " mean=" << mean << " standard_error=" << standard_error
                   << " upper=" << upper << " CPU=" << reference << " nulls=" << nulls << '\n';
         near(mean, reference, "plastic GPU/CPU integrated reflectance", 8e-4, 2e-5);
-        check(mean > 0. && mean <= upper, "plastic hemispherical reflectance exceeds 1 plus five estimated standard errors");
+        check(mean > 0. && mean <= upper,
+              "plastic hemispherical reflectance exceeds 1 plus five estimated standard errors");
     }
 }
 
@@ -290,7 +322,7 @@ DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
     auto eta = c.eta;
     if (dot(c.wo, c.ng) < 0.) eta = 1. / eta;
     if (dot(c.wo, n) < 0.) n = n * -1.;
-    if (eta == 1.) return {c.wo * -1., {1,1,1}, 1., 1., unsigned(gpu::ScatterFlags::Transmission), true};
+    if (eta == 1.) return {c.wo * -1., {1, 1, 1}, 1., 1., unsigned(gpu::ScatterFlags::Transmission), true};
     const auto cosine = std::clamp(dot(c.wo, n), 0., 1.);
     if (cosine <= 0.) return {};
     const auto r = fresnel(cosine, eta);
@@ -310,49 +342,90 @@ DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
 void conductor_dielectric_values(Device &device) {
     std::vector<Case> inputs;
     auto append = [&](Case c) {
-        c.color = rounded(c.color); c.absorption = rounded(c.absorption);
-        c.ng = rounded(c.ng); c.ns = rounded(c.ns); c.wo = rounded(c.wo); c.wi = rounded(c.wi);
-        c.eta = float(c.eta); c.component = float(c.component);
+        c.color = rounded(c.color);
+        c.absorption = rounded(c.absorption);
+        c.ng = rounded(c.ng);
+        c.ns = rounded(c.ns);
+        c.wo = rounded(c.wo);
+        c.wi = rounded(c.wi);
+        c.eta = float(c.eta);
+        c.component = float(c.component);
         inputs.push_back(c);
     };
     Case silver;
-    silver.kind = 2; silver.alpha = 0; silver.color = {.155, .142, .135}; silver.absorption = {3.602, 4.183, 4.439};
+    silver.kind = 2;
+    silver.alpha = 0;
+    silver.color = {.155, .142, .135};
+    silver.absorption = {3.602, 4.183, 4.439};
     append(silver);
-    silver.wo = rounded(norm({.3, -.2, 1})); append(silver);
-    silver.wo = rounded(norm({.3, -.2, -1})); append(silver); // two-sided conductor
-    silver = inputs.front(); silver.ns = rounded(norm({.2, 0, 1})); silver.wo = rounded(norm({.1, .2, 1})); append(silver);
-    Case glass; glass.alpha = 0.;
-    glass.kind = 3; glass.eta = 1.5; glass.component = 0.; append(glass); // outside reflection
-    glass.component = 1.; append(glass); // outside transmission
-    glass.wo = rounded(norm({.2, 0, -1})); glass.component = 0.; append(glass); // inside reflection
-    glass.component = 1.; append(glass); // inside transmission
-    glass.wo = rounded(norm({.95, 0, -.3})); glass.component = 1.; append(glass); // inside TIR
-    glass = {}; glass.kind = 3; glass.alpha = 0.; glass.eta = 1.5; glass.wo = rounded(norm({.4, .1, 1}));
-    glass.ns = rounded(norm({.25, -.1, 1})); glass.component = 1.; append(glass); // tilted ns transmission
-    glass.ns = norm({.99,0,std::sqrt(.0199)}); glass.wo = norm({-.9,0,std::sqrt(.19)});
-    glass.component = .99; append(glass); // ns and ng disagree about medium side
-    glass.wo = glass.wo * -1.; append(glass); // reversed geometric side
-    glass.eta = 1.; glass.wo = norm({1,0,1e-5}); append(glass); // exact null interface at grazing
+    silver.wo = rounded(norm({.3, -.2, 1}));
+    append(silver);
+    silver.wo = rounded(norm({.3, -.2, -1}));
+    append(silver); // two-sided conductor
+    silver = inputs.front();
+    silver.ns = rounded(norm({.2, 0, 1}));
+    silver.wo = rounded(norm({.1, .2, 1}));
+    append(silver);
+    Case glass;
+    glass.alpha = 0.;
+    glass.kind = 3;
+    glass.eta = 1.5;
+    glass.component = 0.;
+    append(glass); // outside reflection
+    glass.component = 1.;
+    append(glass); // outside transmission
+    glass.wo = rounded(norm({.2, 0, -1}));
+    glass.component = 0.;
+    append(glass); // inside reflection
+    glass.component = 1.;
+    append(glass); // inside transmission
+    glass.wo = rounded(norm({.95, 0, -.3}));
+    glass.component = 1.;
+    append(glass); // inside TIR
+    glass = {};
+    glass.kind = 3;
+    glass.alpha = 0.;
+    glass.eta = 1.5;
+    glass.wo = rounded(norm({.4, .1, 1}));
+    glass.ns = rounded(norm({.25, -.1, 1}));
+    glass.component = 1.;
+    append(glass); // tilted ns transmission
+    glass.ns = norm({.99, 0, std::sqrt(.0199)});
+    glass.wo = norm({-.9, 0, std::sqrt(.19)});
+    glass.component = .99;
+    append(glass); // ns and ng disagree about medium side
+    glass.wo = glass.wo * -1.;
+    append(glass); // reversed geometric side
+    glass.eta = 1.;
+    glass.wo = norm({1, 0, 1e-5});
+    append(glass); // exact null interface at grazing
     std::vector<float4> data;
     for (const auto &c : inputs) {
         data.insert(data.end(), {pack(c.color, c.kind), pack(c.absorption, c.alpha), pack(c.ng, c.eta),
-            pack(c.ns, c.thickness), pack(c.wo, c.component), pack(c.wi, 0)});
+                                 pack(c.ns, c.thickness), pack(c.wo, c.component), pack(c.wi, 0)});
     }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto c = in.read(i * 6u), a = in.read(i * 6u + 1u), ng = in.read(i * 6u + 2u);
         const auto ns = in.read(i * 6u + 3u), wo = in.read(i * 6u + 4u), wi = in.read(i * 6u + 5u);
-        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)), gpu::xyz(c), gpu::xyz(a),
-            extract<3>(a), extract<3>(ng), extract<3>(ns)};
-        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo), Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
+                                    gpu::xyz(c),
+                                    gpu::xyz(a),
+                                    extract<3>(a),
+                                    extract<3>(ng),
+                                    extract<3>(ns)};
+        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo),
+                             Float2{float2{}}, Float{0.f},   Float{0.f}};
         const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
         const auto radiance = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
-        const auto importance = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
+        const auto importance =
+            gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
         out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, gpu::pack(radiance.wi, radiance.pdf.value));
         out.write(i * 5u + 2u, gpu::pack(radiance.weight, radiance.eta));
-        out.write(i * 5u + 3u, make_float4(cast<float>(radiance.flags), cast<float>(radiance.pdf.measure),
-            cast<float>(gpu::is_delta(radiance)), cast<float>(gpu::transmits(radiance))));
+        out.write(i * 5u + 3u,
+                  make_float4(cast<float>(radiance.flags), cast<float>(radiance.pdf.measure),
+                              cast<float>(gpu::is_delta(radiance)), cast<float>(gpu::transmits(radiance))));
         out.write(i * 5u + 4u, gpu::pack(importance.weight, importance.eta));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
@@ -369,7 +442,8 @@ void conductor_dielectric_values(Device &device) {
         const auto direction = unpack(sampled);
         if (expected.pdf == 0.) {
             check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
-                  weight[0] == 0.f && meta[2] == 0.f, label + " rejected delta event stays null");
+                      weight[0] == 0.f && meta[2] == 0.f,
+                  label + " rejected delta event stays null");
             continue;
         }
         for (unsigned channel = 0; channel < 3; ++channel) {
@@ -386,7 +460,8 @@ void conductor_dielectric_values(Device &device) {
         check(meta[3] == float(expected.flags == unsigned(gpu::ScatterFlags::Transmission)),
               label + " transmission flag");
         if (expected.flags == unsigned(gpu::ScatterFlags::Transmission)) {
-            check(dot(c.ng, c.wo) * dot(c.ng, direction) < 0., label + " transmission must cross the geometric surface");
+            check(dot(c.ng, c.wo) * dot(c.ng, direction) < 0.,
+                  label + " transmission must cross the geometric surface");
             ++transmissions;
         } else {
             check(reflection_hemisphere(c, direction), label + " reflection stays on the geometric surface");
@@ -410,5 +485,8 @@ int main(int argc, char **argv) {
         conductor_dielectric_values(device);
         std::cout << checks << " plastic, conductor and dielectric BSDF numeric checks passed\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

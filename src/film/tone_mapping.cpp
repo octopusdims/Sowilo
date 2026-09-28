@@ -7,12 +7,11 @@ namespace {
 float display_channel(float value, double scale, ToneMapping mapping) {
     const double exposed = std::max(0., static_cast<double>(value)) * scale;
     // An overflowing positive HDR product maps to white in both views.
-    const double mapped = mapping == ToneMapping::Standard ? std::min(exposed, 1.)
-        : (exposed == 0. ? 0. : 1. / (1. + 1. / exposed));
-    return static_cast<float>(mapped <= .0031308 ? 12.92 * mapped
-        : 1.055 * std::pow(mapped, 1. / 2.4) - .055);
+    const double mapped =
+        mapping == ToneMapping::Standard ? std::min(exposed, 1.) : (exposed == 0. ? 0. : 1. / (1. + 1. / exposed));
+    return static_cast<float>(mapped <= .0031308 ? 12.92 * mapped : 1.055 * std::pow(mapped, 1. / 2.4) - .055);
 }
-}
+} // namespace
 
 ToneMapper::ToneMapper(ToneSettings settings)
     : scale_{std::exp2(static_cast<double>(settings.exposure_ev))}, mapping_{settings.mapping} {
@@ -25,7 +24,5 @@ Vec3 ToneMapper::apply(Vec3 linear) const {
     return {display_channel(linear.x, scale_, mapping_), display_channel(linear.y, scale_, mapping_),
             display_channel(linear.z, scale_, mapping_)};
 }
-Vec3 display_rgb(Vec3 linear, ToneSettings settings) {
-    return ToneMapper{settings}.apply(linear);
-}
+Vec3 display_rgb(Vec3 linear, ToneSettings settings) { return ToneMapper{settings}.apply(linear); }
 } // namespace sowilo

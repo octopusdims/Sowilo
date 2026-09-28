@@ -8,7 +8,7 @@
 // SPDX-License-Identifier: CC-BY-SA-4.0
 // License: https://creativecommons.org/licenses/by-sa/4.0/
 namespace sowilo {
-inline constexpr std::array<std::array<double,3>,95> cie{{
+inline constexpr std::array<std::array<double, 3>, 95> cie{{
     {0.0001299, 3.917e-06, 0.0006061},
     {0.0002321, 6.965e-06, 0.001086},
     {0.0004149, 1.239e-05, 0.001946},

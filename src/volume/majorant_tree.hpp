@@ -7,19 +7,19 @@
 
 namespace nanovdb {
 class HostBuffer;
-template<class BufferT> class GridHandle;
-}
+template <class BufferT> class GridHandle;
+} // namespace nanovdb
 
 namespace sowilo {
 struct NanoGridData;
 
 struct MajorantNode {
     float maximum{};
-    std::uint32_t children{}; // zero for a leaf, otherwise eight consecutive children
+    std::uint32_t children{};   // zero for a leaf, otherwise eight consecutive children
     float minimum{}, average{}; // conservative lower bound and control proxy
 };
 struct TrilinearControlNode {
-    std::array<float,8> corners{}; // x*4+y*2+z
+    std::array<float, 8> corners{}; // x*4+y*2+z
     float residual_minimum{}, residual_maximum{};
 };
 struct DensityHierarchy {

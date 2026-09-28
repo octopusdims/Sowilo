@@ -33,9 +33,18 @@ struct RenderOptions {
     SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
     bool mnee{false};
 };
-struct CliOptions { Command command{Command::Render}; RenderOptions render; };
-struct AovOutput { Aov kind; std::filesystem::path path; };
-struct OutputPlan { std::filesystem::path beauty, record, log; std::vector<AovOutput> aovs; };
+struct CliOptions {
+    Command command{Command::Render};
+    RenderOptions render;
+};
+struct AovOutput {
+    Aov kind;
+    std::filesystem::path path;
+};
+struct OutputPlan {
+    std::filesystem::path beauty, record, log;
+    std::vector<AovOutput> aovs;
+};
 [[nodiscard]] std::string_view film_name(FilmFormat);
 [[nodiscard]] CliOptions parse_cli(std::span<const std::string_view>);
 [[nodiscard]] RenderOptions parse_render_options(std::span<const std::string_view>);

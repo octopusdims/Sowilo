@@ -15,14 +15,14 @@ struct GpuVolume {
     Vec3 sigma_a{}, sigma_s{};
     float g{}, density_scale = 1.f;
     runes::Buffer<std::uint32_t> density;
-    runes::Buffer<runes::uint4> majorants; // max, children, min, average (float bits)
-    runes::Buffer<runes::float3> residual_control; // Per-cell RGB, in world inverse metres.
+    runes::Buffer<runes::uint4> majorants;          // max, children, min, average (float bits)
+    runes::Buffer<runes::float3> residual_control;  // Per-cell RGB, in world inverse metres.
     runes::Buffer<runes::float4> trilinear_control; // Three entries/node: 8 corners, signed residual bounds.
     std::uint32_t root_byte{};
     bool grid{};
     bool emissive{};
     std::uint32_t medium_id{}; // Zero: additive region; otherwise host medium index + 1.
-    bool unbounded{}; // Homogeneous boundary media are clipped by mesh hits.
+    bool unbounded{};          // Homogeneous boundary media are clipped by mesh hits.
     Vec3 emission{};
     float emission_sampling_rate{};
     runes::Buffer<std::uint32_t> temperature;
@@ -53,7 +53,7 @@ struct GpuVolumes {
     bool trilinear{};
 };
 // Upload effective regions, sharing buffers for each distinct density asset.
-[[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>,
-    std::span<const Volume>, StartupMetrics * = nullptr, VolumeControlSettings = {});
+[[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
+                                        StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

@@ -5,76 +5,78 @@
 #include "core/numerical_status.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float open_random(UInt &state) {
-    return (cast<float>(sampling::pcg_step(state)>>9u)+.5f)*0x1p-23f;
-}
+inline Float open_random(UInt &state) { return (cast<float>(sampling::pcg_step(state) >> 9u) + .5f) * 0x1p-23f; }
 inline void transmittance_roulette(Float3 &tr, UInt &state) {
     // Preserve fractional estimates for ordinary rays while avoiding work on
     // nearly opaque connections. Fixed 1/4 survival keeps the conditional mean
     // unchanged without turning ratio tracking back into a binary estimator.
     const auto weight = maximum_component(tr);
-    if_((weight > 0.f) & (weight < .05f), [&] {
-        if_else(random(state) < .75f, [&] { tr = runes::float3{}; }, [&] { tr = scale(tr,4.f); });
-    });
+    if_((weight > 0.f) & (weight < .05f),
+        [&] { if_else(random(state) < .75f, [&] { tr = runes::float3{}; }, [&] { tr = scale(tr, 4.f); }); });
 }
 inline Float next_candidate(F t, F rate, UInt &state) {
-    const auto step = -log2(maximum(1.f-random(state),0x1p-24f)) * std::numbers::ln2_v<float> / rate;
-    return maximum(maximum(next_float_up(t),0x1p-126f),t+step);
+    const auto step = -log2(maximum(1.f - random(state), 0x1p-24f)) * std::numbers::ln2_v<float> / rate;
+    return maximum(maximum(next_float_up(t), 0x1p-126f), t + step);
 }
 inline Float3 exponential(V3 extinction, F distance) {
     return make_float3(exp(-extract<0>(extinction) * distance), exp(-extract<1>(extinction) * distance),
                        exp(-extract<2>(extinction) * distance));
 }
 inline Float absolute_max_component(V3 value) {
-    return maximum_component(make_float3(absolute(extract<0>(value)),
-        absolute(extract<1>(value)),absolute(extract<2>(value))));
+    return maximum_component(
+        make_float3(absolute(extract<0>(value)), absolute(extract<1>(value)), absolute(extract<2>(value))));
 }
 inline Float3 attenuation_integral(V3 extinction, F distance) {
     auto integrate = [&](F s) {
-        const auto x = s*distance;
+        const auto x = s * distance;
         Float result = distance;
         // Stable at zero extinction; avoid cancellation in 1-exp(-x).
-        if_else(x < .001f, [&] { result = distance*(1.f-x*(.5f-x*(1.f/6.f-x/24.f))); },
-            [&] { result = (1.f-exp(-x))/s; });
+        if_else(
+            x < .001f, [&] { result = distance * (1.f - x * (.5f - x * (1.f / 6.f - x / 24.f))); },
+            [&] { result = (1.f - exp(-x)) / s; });
         return result;
     };
-    return make_float3(integrate(extract<0>(extinction)),integrate(extract<1>(extinction)),integrate(extract<2>(extinction)));
+    return make_float3(integrate(extract<0>(extinction)), integrate(extract<1>(extinction)),
+                       integrate(extract<2>(extinction)));
 }
-inline void tracking_failure(UInt &invalid,NumericalFailure reason) {
+inline void tracking_failure(UInt &invalid, NumericalFailure reason) {
     invalid = invalid | volume_failure_flag | failure_bit(reason);
 }
-inline void check_interval(F begin,F end,UInt &invalid) {
-    if_(!(end>begin) | !isfinite(end),[&] { tracking_failure(invalid,NumericalFailure::VolumeInterval); });
+inline void check_interval(F begin, F end, UInt &invalid) {
+    if_(!(end > begin) | !isfinite(end), [&] { tracking_failure(invalid, NumericalFailure::VolumeInterval); });
 }
-inline void check_tracking_rate(F rate,UInt &invalid) {
-    if_(!(rate>=0.f) | !isfinite(rate),[&] { tracking_failure(invalid,NumericalFailure::VolumeProposal); });
+inline void check_tracking_rate(F rate, UInt &invalid) {
+    if_(!(rate >= 0.f) | !isfinite(rate), [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
 }
-inline void check_extinction(V3 extinction,V3 lower,V3 upper,UInt &invalid) {
+inline void check_extinction(V3 extinction, V3 lower, V3 upper, UInt &invalid) {
     // Invalid bounds fail the render; never repair a Monte Carlo weight by clamping.
-    if_else(!finite3(extinction),[&] { tracking_failure(invalid,NumericalFailure::VolumeExtinctionNonFinite); },[&] {
-        if_((maximum_component(extinction-upper)>0.f) | (maximum_component(lower-extinction)>0.f),
-            [&] { tracking_failure(invalid,NumericalFailure::VolumeExtinctionBounds); });
-    });
+    if_else(
+        !finite3(extinction), [&] { tracking_failure(invalid, NumericalFailure::VolumeExtinctionNonFinite); },
+        [&] {
+            if_((maximum_component(extinction - upper) > 0.f) | (maximum_component(lower - extinction) > 0.f),
+                [&] { tracking_failure(invalid, NumericalFailure::VolumeExtinctionBounds); });
+        });
 }
-inline void check_residual(V3 residual,V3 lower,V3 upper,UInt &invalid) {
-    if_(!finite3(residual) | (maximum_component(residual-upper)>0.f) | (maximum_component(lower-residual)>0.f),
-        [&] { tracking_failure(invalid,NumericalFailure::VolumeResidualBounds); });
+inline void check_residual(V3 residual, V3 lower, V3 upper, UInt &invalid) {
+    if_(!finite3(residual) | (maximum_component(residual - upper) > 0.f) | (maximum_component(lower - residual) > 0.f),
+        [&] { tracking_failure(invalid, NumericalFailure::VolumeResidualBounds); });
 }
-inline void check_tracking_weight(V3 value,UInt &invalid) {
-    if_(!finite3(value),[&] { tracking_failure(invalid,NumericalFailure::VolumeWeightNonFinite); });
+inline void check_tracking_weight(V3 value, UInt &invalid) {
+    if_(!finite3(value), [&] { tracking_failure(invalid, NumericalFailure::VolumeWeightNonFinite); });
 }
 inline void check_majorant(const Coefficients &c, F m, UInt &invalid) {
     // Uploaded nonnegative coefficients guarantee scattering <= extinction.
-    check_extinction(c.extinction,Float3{runes::float3{}},splat(m),invalid);
+    check_extinction(c.extinction, Float3{runes::float3{}}, splat(m), invalid);
 }
-inline Float3 transmittance_event_weight(V3 residual,F rate,UInt &state,TransmittanceKind estimator) {
+inline Float3 transmittance_event_weight(V3 residual, F rate, UInt &state, TransmittanceKind estimator) {
     // Requires a checked positive rate. Direct division stays finite for dilute
     // media; negative residuals legitimately produce weights greater than one.
-    Float3 weight=make_float3(1.f-extract<0>(residual)/rate,
-        1.f-extract<1>(residual)/rate,1.f-extract<2>(residual)/rate);
-    if (estimator==TransmittanceKind::Delta || estimator==TransmittanceKind::ResidualDelta) {
-        const auto u=random(state);
-        weight=make_float3(cast<float>(u<extract<0>(weight)),cast<float>(u<extract<1>(weight)),cast<float>(u<extract<2>(weight)));
+    Float3 weight = make_float3(1.f - extract<0>(residual) / rate, 1.f - extract<1>(residual) / rate,
+                                1.f - extract<2>(residual) / rate);
+    if (estimator == TransmittanceKind::Delta || estimator == TransmittanceKind::ResidualDelta) {
+        const auto u = random(state);
+        weight = make_float3(cast<float>(u < extract<0>(weight)), cast<float>(u < extract<1>(weight)),
+                             cast<float>(u < extract<2>(weight)));
     }
     return weight;
 }

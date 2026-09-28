@@ -8,7 +8,8 @@ class AutoBatchPolicy {
     std::optional<double> sample_ms_;
     std::uint32_t previous_{1};
     double budget_ms_;
-public:
+
+  public:
     static constexpr std::uint32_t max_samples = 64;
     static constexpr double smoothing = .25;
     static constexpr double budget(bool preview) { return preview ? 16. : 100.; }
@@ -34,16 +35,16 @@ struct SessionResult {
 };
 // The session alone schedules work. Observers cannot alter the batch policy.
 class RenderSession {
-public:
+  public:
     using Clock = std::chrono::steady_clock;
     using Now = std::function<Clock::time_point()>;
     static constexpr auto poll_interval = std::chrono::milliseconds{5};
     static constexpr auto progress_interval = std::chrono::milliseconds{100};
     static constexpr double preview_hz = 30.;
-    RenderSession(std::uint32_t target, bool preview, SessionCallbacks,
-                  Now now = Clock::now);
+    RenderSession(std::uint32_t target, bool preview, SessionCallbacks, Now now = Clock::now);
     [[nodiscard]] SessionResult run();
-private:
+
+  private:
     std::uint32_t target_;
     bool preview_;
     SessionCallbacks callbacks_;

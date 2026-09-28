@@ -14,6 +14,6 @@ namespace sowilo {
 // Reflectance in [0,1], top-to-bottom. PNG channels stay packed and are decoded
 // when sampled; PFM and EXR remain linear. Unsupported extensions are errors.
 [[nodiscard]] ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb = true,
-                                            StartupMetrics *metrics = nullptr);
+                                              StartupMetrics *metrics = nullptr);
 
 } // namespace sowilo

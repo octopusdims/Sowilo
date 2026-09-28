@@ -7,7 +7,9 @@
 #include <sstream>
 #include <stdexcept>
 
-void check(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
+void check(bool ok, const char *message) {
+    if (!ok) throw std::runtime_error(message);
+}
 int main() {
     try {
         using namespace sowilo;
@@ -22,72 +24,114 @@ int main() {
         const auto length = output.str().size();
         p.update(33);
         check(output.str().size() > length && output.str().find("33/100 SPP") != std::string::npos &&
-              output.str().find("ETA 16.2s") != std::string::npos, "new spp must refresh redirected ETA immediately");
+                  output.str().find("ETA 16.2s") != std::string::npos,
+              "new spp must refresh redirected ETA immediately");
         const auto advanced = output.str().size();
-        p.update(33); p.update(32);
+        p.update(33);
+        p.update(32);
         check(output.str().size() == advanced, "unchanged or stale samples duplicated progress");
         p.finish(33);
         check(output.str().find("100.0%") == std::string::npos && output.str().back() == '\n', "cancelled progress");
         check(output.str().find('\x1b') == std::string::npos, "redirected ANSI");
         std::ostringstream disabled;
         Progress quiet{disabled, true, true, [&] { return now; }};
-        quiet.start(3); quiet.finish(3);
+        quiet.start(3);
+        quiet.finish(3);
         check(disabled.str().empty(), "disabled progress");
         std::ostringstream interactive;
         Progress terminal{interactive, true, false, [&] { return now; }};
         terminal.start(5);
         for (unsigned sample = 1; sample <= 5; ++sample) {
-            now += std::chrono::milliseconds(1); terminal.update(sample);
+            now += std::chrono::milliseconds(1);
+            terminal.update(sample);
             check(interactive.str().find(std::to_string(sample) + "/5 SPP") != std::string::npos,
                   "fast samples were dropped from terminal progress");
         }
         const auto painted = interactive.str().size();
         terminal.finish(5);
         check(interactive.str().size() == painted + 1, "finish duplicated the final sample refresh");
-        check(interactive.str().find("100.0%") != std::string::npos && interactive.str().back() == '\n', "terminal completion");
+        check(interactive.str().find("100.0%") != std::string::npos && interactive.str().back() == '\n',
+              "terminal completion");
         const auto path = std::filesystem::temp_directory_path() /
-            ("sowilo-log-" + std::to_string(Progress::Clock::now().time_since_epoch().count()) + ".log");
-        { std::ofstream stale(path); stale << "stale"; }
-        { RunLog log{output}; log.open(path); log.record("INFO", "test", "line\nnext\x1b"); }
+                          ("sowilo-log-" + std::to_string(Progress::Clock::now().time_since_epoch().count()) + ".log");
+        {
+            std::ofstream stale(path);
+            stale << "stale";
+        }
+        {
+            RunLog log{output};
+            log.open(path);
+            log.record("INFO", "test", "line\nnext\x1b");
+        }
         std::ifstream input(path);
         const std::string text{std::istreambuf_iterator<char>(input), {}};
-        input.close(); std::filesystem::remove(path);
-        check(text.find("stale") == std::string::npos && text.find("[INFO] [test] line\\nnext") != std::string::npos, "log overwrite and escaping");
-        check(text.find('\x1b') == std::string::npos && text.find('Z') != std::string::npos, "log timestamp and controls");
+        input.close();
+        std::filesystem::remove(path);
+        check(text.find("stale") == std::string::npos && text.find("[INFO] [test] line\\nnext") != std::string::npos,
+              "log overwrite and escaping");
+        check(text.find('\x1b') == std::string::npos && text.find('Z') != std::string::npos,
+              "log timestamp and controls");
         bool rejected = false;
-        try { RunLog log{output}; log.open(std::filesystem::temp_directory_path()); }
-        catch (const std::exception &) { rejected = true; }
+        try {
+            RunLog log{output};
+            log.open(std::filesystem::temp_directory_path());
+        } catch (const std::exception &) {
+            rejected = true;
+        }
         check(rejected, "log directory accepted as file");
         struct FailingBuffer : std::streambuf {
             int_type overflow(int_type) override { return traits_type::eof(); }
         };
         FailingBuffer buffer;
-        std::ostream sink(&buffer); sink.exceptions(std::ios::badbit | std::ios::failbit);
+        std::ostream sink(&buffer);
+        sink.exceptions(std::ios::badbit | std::ios::failbit);
         std::ostringstream errors;
-        RunLog failing{errors,sink};
-        failing.record("INFO","test","first failure");
+        RunLog failing{errors, sink};
+        failing.record("INFO", "test", "first failure");
         const auto report = errors.str();
-        failing.record("INFO","test","second failure");
+        failing.record("INFO", "test", "second failure");
         check(!report.empty() && errors.str() == report, "log failure reports once and continues");
         unsigned started = 0, ended = 0, failed = 0;
         PreparationObserver observer = [&](std::string_view, std::optional<double> ms, bool error) {
-            if (ms) { ++ended; check(*ms >= 0., "negative preparation timing"); failed += error; }
-            else ++started;
+            if (ms) {
+                ++ended;
+                check(*ms >= 0., "negative preparation timing");
+                failed += error;
+            } else
+                ++started;
         };
-        { PreparationPhase success{observer,"upload"}; success.finish(); }
-        try { PreparationPhase interrupted{observer,"compile"}; throw std::runtime_error("compile failure"); }
-        catch (const std::runtime_error &) {}
+        {
+            PreparationPhase success{observer, "upload"};
+            success.finish();
+        }
+        try {
+            PreparationPhase interrupted{observer, "compile"};
+            throw std::runtime_error("compile failure");
+        } catch (const std::runtime_error &) {
+        }
         check(started == 2 && ended == 2 && failed == 1, "preparation failure loses or duplicates timing");
         StartupMetrics metrics;
-        metrics.count("bytes",5); metrics.count("bytes",7);
-        metrics.peak("peak",8); metrics.peak("peak",3);
-        { StartupTimer timer{&metrics,"decode"}; timer.finish(); timer.finish(); }
-        try { StartupTimer timer{&metrics,"failure"}; throw std::runtime_error("expected"); }
-        catch (const std::runtime_error &) {}
+        metrics.count("bytes", 5);
+        metrics.count("bytes", 7);
+        metrics.peak("peak", 8);
+        metrics.peak("peak", 3);
+        {
+            StartupTimer timer{&metrics, "decode"};
+            timer.finish();
+            timer.finish();
+        }
+        try {
+            StartupTimer timer{&metrics, "failure"};
+            throw std::runtime_error("expected");
+        } catch (const std::runtime_error &) {
+        }
         const auto snapshot = metrics.snapshot();
         check(snapshot.counts.at("bytes") == 12 && snapshot.counts.at("peak") == 8 &&
-              snapshot.cpu_ms.contains("decode") && snapshot.cpu_ms.contains("failure"),
+                  snapshot.cpu_ms.contains("decode") && snapshot.cpu_ms.contains("failure"),
               "startup aggregates must retain repeated and interrupted operations");
         std::cout << "app progress and log tests passed\n";
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

@@ -15,216 +15,256 @@ namespace {
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
-void check(bool value,const char *message) { if (!value) throw std::runtime_error(message); }
-void near(double actual,double expected,double tolerance,const char *message) {
-    if (!std::isfinite(actual) || std::abs(actual-expected)>tolerance)
-        throw std::runtime_error(std::string(message)+": actual="+std::to_string(actual)+" expected="+std::to_string(expected));
+void check(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
 }
-HostScene source_scene(float size=.15f) {
+void near(double actual, double expected, double tolerance, const char *message) {
+    if (!std::isfinite(actual) || std::abs(actual - expected) > tolerance)
+        throw std::runtime_error(std::string(message) + ": actual=" + std::to_string(actual) +
+                                 " expected=" + std::to_string(expected));
+}
+HostScene source_scene(float size = .15f) {
     HostScene host;
-    host.media.push_back({.name="source",.kind=MediumKind::Homogeneous,.emission={30,15,6}});
-    host.volumes.push_back({.name="source",.medium_index=0,.bounds={{-size,-size,2},{size,size,2.3f}}});
+    host.media.push_back({.name = "source", .kind = MediumKind::Homogeneous, .emission = {30, 15, 6}});
+    host.volumes.push_back({.name = "source", .medium_index = 0, .bounds = {{-size, -size, 2}, {size, size, 2.3f}}});
     return host;
 }
-void submit(Device &device,const auto &kernel,unsigned count,const auto &...buffers) {
-    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
-    require(commands.dispatch(pipeline(buffers...),count)); require(require(device.submit(std::move(commands))).wait());
+void submit(Device &device, const auto &kernel, unsigned count, const auto &...buffers) {
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(buffers...), count));
+    require(require(device.submit(std::move(commands))).wait());
 }
 
 // Independent FP64 box intersections in WORLD distance, used for both the PDF
 // reference and deterministic cubature of illumination.
-std::pair<double,double> intersect(Vec3 o,Vec3 d,VolumeBounds b) {
-    double lo=0.,hi=1e100;
-    const double p[]{o.x,o.y,o.z},w[]{d.x,d.y,d.z},a[]{b.min.x,b.min.y,b.min.z},z[]{b.max.x,b.max.y,b.max.z};
-    for (unsigned i=0;i<3;++i) {
-        if (w[i]==0.) { if (p[i]<a[i] || p[i]>z[i]) return {}; }
-        else { const auto x=(a[i]-p[i])/w[i],y=(z[i]-p[i])/w[i]; lo=std::max(lo,std::min(x,y));hi=std::min(hi,std::max(x,y)); }
+std::pair<double, double> intersect(Vec3 o, Vec3 d, VolumeBounds b) {
+    double lo = 0., hi = 1e100;
+    const double p[]{o.x, o.y, o.z}, w[]{d.x, d.y, d.z}, a[]{b.min.x, b.min.y, b.min.z}, z[]{b.max.x, b.max.y, b.max.z};
+    for (unsigned i = 0; i < 3; ++i) {
+        if (w[i] == 0.) {
+            if (p[i] < a[i] || p[i] > z[i]) return {};
+        } else {
+            const auto x = (a[i] - p[i]) / w[i], y = (z[i] - p[i]) / w[i];
+            lo = std::max(lo, std::min(x, y));
+            hi = std::min(hi, std::max(x, y));
+        }
     }
-    return hi>lo?std::pair{lo,hi}:std::pair<double,double>{};
+    return hi > lo ? std::pair{lo, hi} : std::pair<double, double>{};
 }
-double cube_pdf(Vec3 origin,Vec3 direction,VolumeBounds box) {
-    const auto [a,b]=intersect(origin,direction,box);
-    const auto s=box.max-box.min;
-    return (b*b*b-a*a*a)/(3.*s.x*s.y*s.z);
+double cube_pdf(Vec3 origin, Vec3 direction, VolumeBounds box) {
+    const auto [a, b] = intersect(origin, direction, box);
+    const auto s = box.max - box.min;
+    return (b * b * b - a * a * a) / (3. * s.x * s.y * s.z);
 }
 
-void directional_pdf(Device &device,unsigned count) {
+void directional_pdf(Device &device, unsigned count) {
     HostScene host;
-    host.media.push_back({.name="unit",.kind=MediumKind::Homogeneous,.emission={1,1,1}});
-    host.volumes.push_back({.medium_index=0,.bounds={{0,0,0},{1,1,1}}});
-    const auto volumes=upload_volumes(device,host.media,host.volumes);
-    check(volumes.emitters.size()==1,"homogeneous emitter not prepared");
-    auto output=device.create_buffer<float4>(count);
-    auto status=device.create_buffer<std::uint32_t>(count);
-    Kernel1D kernel=[=](BufferWrite<float4> out,BufferWrite<std::uint32_t> errors) {
+    host.media.push_back({.name = "unit", .kind = MediumKind::Homogeneous, .emission = {1, 1, 1}});
+    host.volumes.push_back({.medium_index = 0, .bounds = {{0, 0, 0}, {1, 1, 1}}});
+    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    check(volumes.emitters.size() == 1, "homogeneous emitter not prepared");
+    auto output = device.create_buffer<float4>(count);
+    auto status = device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        const auto id=dispatch_id().x; UInt invalid=0u,state=sampling::pcg_hash(id+731u);
-        const Float3 outside=float3{.5f,.5f,-1.f};
-        const auto light=volume::sample_emission_direction(volumes,outside,state,invalid);
-        out.write(id,pack(light.wi,light.pdf.value));
-        if_(!light.valid,[&]{invalid=4u;});
-        errors.write(id,invalid);
+        const auto id = dispatch_id().x;
+        UInt invalid = 0u, state = sampling::pcg_hash(id + 731u);
+        const Float3 outside = float3{.5f, .5f, -1.f};
+        const auto light = volume::sample_emission_direction(volumes, outside, state, invalid);
+        out.write(id, pack(light.wi, light.pdf.value));
+        if_(!light.valid, [&] { invalid = 4u; });
+        errors.write(id, invalid);
     };
-    submit(device,kernel,count,output,status);
-    double cosine=0.;
-    for (const auto p:require(output.download())) {
-        const auto expected=cube_pdf({.5f,.5f,-1.f},{p[0],p[1],p[2]},{{0,0,0},{1,1,1}});
-        near(p[3],expected,2e-4*std::max(1.,expected),"marginal angular PDF differs from independent world-box integral");
-        cosine+=p[2];
+    submit(device, kernel, count, output, status);
+    double cosine = 0.;
+    for (const auto p : require(output.download())) {
+        const auto expected = cube_pdf({.5f, .5f, -1.f}, {p[0], p[1], p[2]}, {{0, 0, 0}, {1, 1, 1}});
+        near(p[3], expected, 2e-4 * std::max(1., expected),
+             "marginal angular PDF differs from independent world-box integral");
+        cosine += p[2];
     }
-    for (auto error:require(status.download())) check(error==0,"source direction sampling failed");
+    for (auto error : require(status.download())) check(error == 0, "source direction sampling failed");
     // Integrate sample-direction moments independently over uniform source positions.
-    double expected_cosine=0.; constexpr unsigned n=48;
-    for (unsigned x=0;x<n;++x) for (unsigned y=0;y<n;++y) for (unsigned z=0;z<n;++z) {
-        const double dx=(x+.5)/n-.5,dy=(y+.5)/n-.5,dz=1.+(z+.5)/n;
-        expected_cosine+=dz/std::sqrt(dx*dx+dy*dy+dz*dz)/(n*n*n);
-    }
-    near(cosine/count,expected_cosine,.0025,"sampled angular distribution disagrees with source-volume distribution");
+    double expected_cosine = 0.;
+    constexpr unsigned n = 48;
+    for (unsigned x = 0; x < n; ++x)
+        for (unsigned y = 0; y < n; ++y)
+            for (unsigned z = 0; z < n; ++z) {
+                const double dx = (x + .5) / n - .5, dy = (y + .5) / n - .5, dz = 1. + (z + .5) / n;
+                expected_cosine += dz / std::sqrt(dx * dx + dy * dy + dz * dz) / (n * n * n);
+            }
+    near(cosine / count, expected_cosine, .0025,
+         "sampled angular distribution disagrees with source-volume distribution");
 
     // Two differently weighted coincident regions must sum to the SAME PDF;
     // counting only the chosen emitter gives incorrect MIS for overlaps.
-    host.media.push_back({.name="overlap",.kind=MediumKind::Homogeneous,.emission={7,7,7}});
-    host.volumes.push_back(host.volumes[0]); host.volumes[1].medium_index=1;
-    const auto overlap=upload_volumes(device,host.media,host.volumes);
-    auto pdfs=device.create_buffer<float4>(count);
-    Kernel1D normalization=[=](BufferWrite<float4> out,BufferWrite<std::uint32_t> errors) {
+    host.media.push_back({.name = "overlap", .kind = MediumKind::Homogeneous, .emission = {7, 7, 7}});
+    host.volumes.push_back(host.volumes[0]);
+    host.volumes[1].medium_index = 1;
+    const auto overlap = upload_volumes(device, host.media, host.volumes);
+    auto pdfs = device.create_buffer<float4>(count);
+    Kernel1D normalization = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        const auto id=dispatch_id().x; UInt invalid=0u,state=sampling::pcg_hash(id+31u);
-        const auto u=gpu::random(state),v=gpu::random(state);
-        const auto w=volume::sample_phase(Float3{float3{0,0,1}},Float{0.f},u,v);
-        const Float3 o=float3{.5f,.5f,.5f};
-        const auto a=volume::emission_direction_pdf(volumes,o,w,invalid);
-        const auto b=volume::emission_direction_pdf(overlap,o,w,invalid);
-        const auto outside=volume::emission_direction_pdf(overlap,Float3{float3{.5f,.5f,-1}},Float3{float3{0,0,1}},invalid);
-        out.write(id,make_float4(a.value,b.value,outside.value,power_heuristic(a,b)+power_heuristic(b,a)));
-        errors.write(id,invalid);
+        const auto id = dispatch_id().x;
+        UInt invalid = 0u, state = sampling::pcg_hash(id + 31u);
+        const auto u = gpu::random(state), v = gpu::random(state);
+        const auto w = volume::sample_phase(Float3{float3{0, 0, 1}}, Float{0.f}, u, v);
+        const Float3 o = float3{.5f, .5f, .5f};
+        const auto a = volume::emission_direction_pdf(volumes, o, w, invalid);
+        const auto b = volume::emission_direction_pdf(overlap, o, w, invalid);
+        const auto outside =
+            volume::emission_direction_pdf(overlap, Float3{float3{.5f, .5f, -1}}, Float3{float3{0, 0, 1}}, invalid);
+        out.write(id, make_float4(a.value, b.value, outside.value, power_heuristic(a, b) + power_heuristic(b, a)));
+        errors.write(id, invalid);
     };
-    submit(device,normalization,count,pdfs,status);
-    double sum=0.;
-    for (const auto p:require(pdfs.download())) {
-        sum+=p[0]*4*std::numbers::pi;
-        near(p[0],p[1],2e-6,"overlapping emitter PDF is not a full mixture");
-        near(p[2],7./3.,1e-5,"parallel axis marginal PDF");
-        near(p[3],1.,1e-6,"angular MIS weights do not partition unity");
+    submit(device, normalization, count, pdfs, status);
+    double sum = 0.;
+    for (const auto p : require(pdfs.download())) {
+        sum += p[0] * 4 * std::numbers::pi;
+        near(p[0], p[1], 2e-6, "overlapping emitter PDF is not a full mixture");
+        near(p[2], 7. / 3., 1e-5, "parallel axis marginal PDF");
+        near(p[3], 1., 1e-6, "angular MIS weights do not partition unity");
     }
-    near(sum/count,1.,.025,"angular PDF is not normalized");
-    for (auto error:require(status.download())) check(error==0,"PDF normalization query failed");
+    near(sum / count, 1., .025, "angular PDF is not normalized");
+    for (auto error : require(status.download())) check(error == 0, "PDF normalization query failed");
 }
 
 void octree_pdf(Device &device) {
     // A two-level octree with alternating empty and emitting cells; all cell
     // probabilities are exact binary fractions. Exercise both split directions.
     VolumeEmissionProposal p;
-    p.topology.resize(73); p.mass.resize(73); p.topology[0].children=1;
-    p.mass[0]=32.;
-    for (unsigned c=0;c<8;++c) {
-        p.topology[1+c].children=9+c*8; p.mass[1+c]=4.;
-        for (unsigned j=0;j<8;++j) p.mass[9+c*8+j]=(j%2)?1.:0.;
+    p.topology.resize(73);
+    p.mass.resize(73);
+    p.topology[0].children = 1;
+    p.mass[0] = 32.;
+    for (unsigned c = 0; c < 8; ++c) {
+        p.topology[1 + c].children = 9 + c * 8;
+        p.mass[1 + c] = 4.;
+        for (unsigned j = 0; j < 8; ++j) p.mass[9 + c * 8 + j] = (j % 2) ? 1. : 0.;
     }
-    p.unit_to_world(0,0)=-2; p.unit_to_world(1,1)=3; p.unit_to_world(2,2)=.5f;
-    p.unit_to_world(0,1)=.4f; p.unit_to_world(2,3)=2;
-    GpuVolumes volumes; upload_volume_emitters(device,std::span{&p,1},volumes);
-    std::vector<float3> origins,directions;
-    for (float z:{-.5f,0.f,.25f,.5f,.75f,1.f,1.5f}) for (float sign:{-1.f,1.f}) {
-        origins.push_back(to_runes(transform_point(p.unit_to_world,{.5f,.5f,z})));
-        directions.push_back(to_runes(normalize(transform_vector(p.unit_to_world,{0,0,sign}))));
-    }
-    for (unsigned i=0;i<256;++i) {
-        const float a=float((i*71u+13u)%257u)/257.f,b=float((i*113u+97u)%257u)/257.f,c=float((i*151u+31u)%257u)/257.f;
-        const Vec3 from{i%2?-.7f:1.3f,a,b},to{c,b,a};
-        origins.push_back(to_runes(transform_point(p.unit_to_world,from)));
-        directions.push_back(to_runes(normalize(transform_vector(p.unit_to_world,to-from))));
-    }
-    auto o=require(device.create_buffer<float3>(origins)),d=require(device.create_buffer<float3>(directions));
-    auto values=device.create_buffer<float>(origins.size());
-    auto status=device.create_buffer<std::uint32_t>(origins.size());
-    Kernel1D kernel=[=](BufferWrite<float> out,BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
-        const auto id=dispatch_id().x; UInt invalid=0u;
-        out.write(id,volume::emission_direction_pdf(volumes,o->read(id),d->read(id),invalid).value);
-        errors.write(id,invalid);
-    };
-    submit(device,kernel,unsigned(origins.size()),values,status);
-    const auto actual=require(values.download());
-    const auto inverse=inverse_affine(p.unit_to_world);
-    for (unsigned i=0;i<origins.size();++i) {
-        const auto origin=transform_point(inverse,from_runes(origins[i]));
-        const auto direction=transform_vector(inverse,from_runes(directions[i]));
-        double expected=0.;
-        // This distribution reduces to two emitting z slabs of density 2.
-        for (unsigned z:{1u,3u}) {
-            const auto [a,b]=intersect(origin,direction,{{0,0,z*.25f},{1,1,(z+1)*.25f}});
-            expected+=2.*(b*b*b-a*a*a)/(3.*3.); // |det transform|=3
+    p.unit_to_world(0, 0) = -2;
+    p.unit_to_world(1, 1) = 3;
+    p.unit_to_world(2, 2) = .5f;
+    p.unit_to_world(0, 1) = .4f;
+    p.unit_to_world(2, 3) = 2;
+    GpuVolumes volumes;
+    upload_volume_emitters(device, std::span{&p, 1}, volumes);
+    std::vector<float3> origins, directions;
+    for (float z : {-.5f, 0.f, .25f, .5f, .75f, 1.f, 1.5f})
+        for (float sign : {-1.f, 1.f}) {
+            origins.push_back(to_runes(transform_point(p.unit_to_world, {.5f, .5f, z})));
+            directions.push_back(to_runes(normalize(transform_vector(p.unit_to_world, {0, 0, sign}))));
         }
-        near(actual[i],expected,2e-5*std::max(expected,1.),"octree PDF split-plane/mirrored-affine query");
+    for (unsigned i = 0; i < 256; ++i) {
+        const float a = float((i * 71u + 13u) % 257u) / 257.f, b = float((i * 113u + 97u) % 257u) / 257.f,
+                    c = float((i * 151u + 31u) % 257u) / 257.f;
+        const Vec3 from{i % 2 ? -.7f : 1.3f, a, b}, to{c, b, a};
+        origins.push_back(to_runes(transform_point(p.unit_to_world, from)));
+        directions.push_back(to_runes(normalize(transform_vector(p.unit_to_world, to - from))));
     }
-    for (auto error:require(status.download())) check(error==0,"octree PDF numerical failure");
+    auto o = require(device.create_buffer<float3>(origins)), d = require(device.create_buffer<float3>(directions));
+    auto values = device.create_buffer<float>(origins.size());
+    auto status = device.create_buffer<std::uint32_t>(origins.size());
+    Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        const auto id = dispatch_id().x;
+        UInt invalid = 0u;
+        out.write(id, volume::emission_direction_pdf(volumes, o->read(id), d->read(id), invalid).value);
+        errors.write(id, invalid);
+    };
+    submit(device, kernel, unsigned(origins.size()), values, status);
+    const auto actual = require(values.download());
+    const auto inverse = inverse_affine(p.unit_to_world);
+    for (unsigned i = 0; i < origins.size(); ++i) {
+        const auto origin = transform_point(inverse, from_runes(origins[i]));
+        const auto direction = transform_vector(inverse, from_runes(directions[i]));
+        double expected = 0.;
+        // This distribution reduces to two emitting z slabs of density 2.
+        for (unsigned z : {1u, 3u}) {
+            const auto [a, b] = intersect(origin, direction, {{0, 0, z * .25f}, {1, 1, (z + 1) * .25f}});
+            expected += 2. * (b * b * b - a * a * a) / (3. * 3.); // |det transform|=3
+        }
+        near(actual[i], expected, 2e-5 * std::max(expected, 1.), "octree PDF split-plane/mirrored-affine query");
+    }
+    for (auto error : require(status.download())) check(error == 0, "octree PDF numerical failure");
 }
 
 void scale_invariance(Device &device) {
-    std::array<GpuVolumes,3> volumes;
-    constexpr std::array scales{1e-25f,1.f,1e20f};
-    for (unsigned i=0;i<3;++i) {
-        HostScene host;host.media.push_back({.kind=MediumKind::Homogeneous,.emission={1,1,1}});
-        Volume region{.medium_index=0,.bounds={{0,0,0},{1,1,1}}};
-        region.object_to_world(0,0)=scales[i];region.object_to_world(1,1)=scales[i];region.object_to_world(2,2)=scales[i];
-        host.volumes.push_back(region);volumes[i]=upload_volumes(device,host.media,host.volumes);
+    std::array<GpuVolumes, 3> volumes;
+    constexpr std::array scales{1e-25f, 1.f, 1e20f};
+    for (unsigned i = 0; i < 3; ++i) {
+        HostScene host;
+        host.media.push_back({.kind = MediumKind::Homogeneous, .emission = {1, 1, 1}});
+        Volume region{.medium_index = 0, .bounds = {{0, 0, 0}, {1, 1, 1}}};
+        region.object_to_world(0, 0) = scales[i];
+        region.object_to_world(1, 1) = scales[i];
+        region.object_to_world(2, 2) = scales[i];
+        host.volumes.push_back(region);
+        volumes[i] = upload_volumes(device, host.media, host.volumes);
     }
-    auto output=device.create_buffer<float>(3);auto status=device.create_buffer<std::uint32_t>(1);
-    Kernel1D kernel=[=](BufferWrite<float> out,BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;UInt invalid=0u;
-        for (unsigned i=0;i<3;++i) out.write(i,volume::emission_direction_pdf(volumes[i],
-            Float3{float3{.5f*scales[i],.5f*scales[i],-scales[i]}},Float3{float3{0,0,1}},invalid).value);
-        errors.write(0u,invalid);
+    auto output = device.create_buffer<float>(3);
+    auto status = device.create_buffer<std::uint32_t>(1);
+    Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
+        using namespace sowilo::gpu;
+        UInt invalid = 0u;
+        for (unsigned i = 0; i < 3; ++i)
+            out.write(i, volume::emission_direction_pdf(volumes[i],
+                                                        Float3{float3{.5f * scales[i], .5f * scales[i], -scales[i]}},
+                                                        Float3{float3{0, 0, 1}}, invalid)
+                             .value);
+        errors.write(0u, invalid);
     };
-    submit(device,kernel,1,output,status);
-    for (auto p:require(output.download())) near(p,7./3.,2e-5,"angular PDF is not invariant to scene scale");
-    check(require(status.download())[0]==0,"scene scale overflowed angular PDF");
+    submit(device, kernel, 1, output, status);
+    for (auto p : require(output.download())) near(p, 7. / 3., 2e-5, "angular PDF is not invariant to scene scale");
+    check(require(status.download())[0] == 0, "scene scale overflowed angular PDF");
 }
 
 void sheared_pdf(Device &device) {
     // det = 4097*4097 - 4096*4098 = 1. FP32 rounds both products
     // to the same value. Exercise each cofactor, both signs, and a ray rate
     // that would round the matrix coefficients before the compensated products.
-    constexpr unsigned count=12;
-    std::array<GpuVolumes,count> volumes;
-    std::array<float3,count> origins{},directions{};
-    std::array<float,count> expected{};
-    for (unsigned i=0;i<count;++i) {
-        const unsigned x=i%3,y=(x+1)%3,z=(x+2)%3;
-        const bool reverse=(i/3)%2;
-        const float stretch=i<6?1.f:3.f;
+    constexpr unsigned count = 12;
+    std::array<GpuVolumes, count> volumes;
+    std::array<float3, count> origins{}, directions{};
+    std::array<float, count> expected{};
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned x = i % 3, y = (x + 1) % 3, z = (x + 2) % 3;
+        const bool reverse = (i / 3) % 2;
+        const float stretch = i < 6 ? 1.f : 3.f;
         HostScene host;
-        host.media.push_back({.kind=MediumKind::Homogeneous,.emission={1,1,1}});
-        Volume region{.medium_index=0,.bounds={{0,0,0},{1,1,1}}};
-        region.object_to_world(x,x)=reverse?4096.f:4097.f;
-        region.object_to_world(x,y)=reverse?4097.f:4096.f;
-        region.object_to_world(y,x)=reverse?4097.f:4098.f;
-        region.object_to_world(y,y)=reverse?4098.f:4097.f;
-        region.object_to_world(z,z)=stretch;
+        host.media.push_back({.kind = MediumKind::Homogeneous, .emission = {1, 1, 1}});
+        Volume region{.medium_index = 0, .bounds = {{0, 0, 0}, {1, 1, 1}}};
+        region.object_to_world(x, x) = reverse ? 4096.f : 4097.f;
+        region.object_to_world(x, y) = reverse ? 4097.f : 4096.f;
+        region.object_to_world(y, x) = reverse ? 4097.f : 4098.f;
+        region.object_to_world(y, y) = reverse ? 4098.f : 4097.f;
+        region.object_to_world(z, z) = stretch;
         host.volumes.push_back(region);
-        volumes[i]=upload_volumes(device,host.media,host.volumes);
-        origins[i][z]=-stretch; directions[i][z]=1.f;
-        expected[i]=stretch*stretch*7.f/3.f;
+        volumes[i] = upload_volumes(device, host.media, host.volumes);
+        origins[i][z] = -stretch;
+        directions[i][z] = 1.f;
+        expected[i] = stretch * stretch * 7.f / 3.f;
     }
-    auto output=device.create_buffer<float>(count);
-    auto status=device.create_buffer<std::uint32_t>(count);
-    Kernel1D kernel=[=](BufferWrite<float> out,BufferWrite<std::uint32_t> errors) {
+    auto output = device.create_buffer<float>(count);
+    auto status = device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        for (unsigned i=0;i<count;++i) {
-            UInt invalid=0u;
-            out.write(i,volume::emission_direction_pdf(volumes[i],Float3{origins[i]},
-                Float3{directions[i]},invalid).value);
-            errors.write(i,invalid);
+        for (unsigned i = 0; i < count; ++i) {
+            UInt invalid = 0u;
+            out.write(
+                i,
+                volume::emission_direction_pdf(volumes[i], Float3{origins[i]}, Float3{directions[i]}, invalid).value);
+            errors.write(i, invalid);
         }
     };
-    submit(device,kernel,1,output,status);
-    const auto values=require(output.download());
-    const auto errors=require(status.download());
-    for (unsigned i=0;i<count;++i) {
-        const auto label="shear case "+std::to_string(i);
-        check(errors[i]==0,(label+" rejected by the angular PDF Jacobian").c_str());
-        near(values[i],expected[i],2e-5,(label+" changed the angular PDF Jacobian").c_str());
+    submit(device, kernel, 1, output, status);
+    const auto values = require(output.download());
+    const auto errors = require(status.download());
+    for (unsigned i = 0; i < count; ++i) {
+        const auto label = "shear case " + std::to_string(i);
+        check(errors[i] == 0, (label + " rejected by the angular PDF Jacobian").c_str());
+        near(values[i], expected[i], 2e-5, (label + " changed the angular PDF Jacobian").c_str());
     }
 }
 
@@ -232,233 +272,301 @@ void anisotropic_pdf(Device &device) {
     // Normalizing all matrix coefficients by the largest entry makes the
     // small 2x2 minor underflow, although world volume and angular PDF fit.
     HostScene host;
-    host.media.push_back({.kind=MediumKind::Homogeneous,.emission={1,1,1}});
-    Volume region{.medium_index=0,.bounds={{0,0,0},{1,1,1}}};
-    region.object_to_world(0,0)=1e20f;
-    region.object_to_world(1,1)=region.object_to_world(2,2)=1e-10f;
+    host.media.push_back({.kind = MediumKind::Homogeneous, .emission = {1, 1, 1}});
+    Volume region{.medium_index = 0, .bounds = {{0, 0, 0}, {1, 1, 1}}};
+    region.object_to_world(0, 0) = 1e20f;
+    region.object_to_world(1, 1) = region.object_to_world(2, 2) = 1e-10f;
     host.volumes.push_back(region);
-    const auto volumes=upload_volumes(device,host.media,host.volumes);
-    auto output=device.create_buffer<float>(1);
-    auto status=device.create_buffer<std::uint32_t>(1);
-    Kernel1D kernel=[=](BufferWrite<float> out,BufferWrite<std::uint32_t> errors) {
+    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    auto output = device.create_buffer<float>(1);
+    auto status = device.create_buffer<std::uint32_t>(1);
+    Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        UInt invalid=0u;
-        out.write(0u,volume::emission_direction_pdf(volumes,Float3{float3{0,0,-1e-10f}},
-            Float3{float3{0,0,1}},invalid).value);
-        errors.write(0u,invalid);
+        UInt invalid = 0u;
+        out.write(
+            0u, volume::emission_direction_pdf(volumes, Float3{float3{0, 0, -1e-10f}}, Float3{float3{0, 0, 1}}, invalid)
+                    .value);
+        errors.write(0u, invalid);
     };
-    submit(device,kernel,1,output,status);
-    check(require(status.download())[0]==0,"anisotropic emitter rejected by angular Jacobian");
-    near(require(output.download())[0],7./3.*1e-30,2e-35,"anisotropic angular PDF");
+    submit(device, kernel, 1, output, status);
+    check(require(status.download())[0] == 0, "anisotropic emitter rejected by angular Jacobian");
+    near(require(output.download())[0], 7. / 3. * 1e-30, 2e-35, "anisotropic angular PDF");
 }
 
-double reference_illumination(const HostScene &host,bool phase=false,float absorption=0.f) {
-    const auto box=host.volumes[0].bounds;
-    const auto extent=box.max-box.min;
-    constexpr unsigned n=64;
-    const double dv=double(extent.x)*extent.y*extent.z/(n*n*n);
-    double sum=0.;
-    for (unsigned x=0;x<n;++x) for (unsigned y=0;y<n;++y) for (unsigned z=0;z<n;++z) {
-        const double px=box.min.x+(x+.5)*extent.x/n,py=box.min.y+(y+.5)*extent.y/n,pz=box.min.z+(z+.5)*extent.z/n;
-        const double r2=px*px+py*py+pz*pz,r=std::sqrt(r2);
-        double tr=1.;
-        if (absorption>0.f) {
-            const auto [entry,exit]=intersect({},Vec3{float(px/r),float(py/r),float(pz/r)},box);
-            tr=std::exp(-absorption*(r-entry));
-        }
-        const double scattering=phase?1./(4*std::numbers::pi):pz/(r*std::numbers::pi);
-        sum+=30.*scattering/r2*tr*dv;
-    }
+double reference_illumination(const HostScene &host, bool phase = false, float absorption = 0.f) {
+    const auto box = host.volumes[0].bounds;
+    const auto extent = box.max - box.min;
+    constexpr unsigned n = 64;
+    const double dv = double(extent.x) * extent.y * extent.z / (n * n * n);
+    double sum = 0.;
+    for (unsigned x = 0; x < n; ++x)
+        for (unsigned y = 0; y < n; ++y)
+            for (unsigned z = 0; z < n; ++z) {
+                const double px = box.min.x + (x + .5) * extent.x / n, py = box.min.y + (y + .5) * extent.y / n,
+                             pz = box.min.z + (z + .5) * extent.z / n;
+                const double r2 = px * px + py * py + pz * pz, r = std::sqrt(r2);
+                double tr = 1.;
+                if (absorption > 0.f) {
+                    const auto [entry, exit] = intersect({}, Vec3{float(px / r), float(py / r), float(pz / r)}, box);
+                    tr = std::exp(-absorption * (r - entry));
+                }
+                const double scattering = phase ? 1. / (4 * std::numbers::pi) : pz / (r * std::numbers::pi);
+                sum += 30. * scattering / r2 * tr * dv;
+            }
     return sum;
 }
 
-void mis_energy(Device &device,unsigned count,float size,bool phase) {
-    auto host=source_scene(size);
-    const auto volumes=upload_volumes(device,host.media,host.volumes);
-    auto output=device.create_buffer<float4>(count);
-    auto status=device.create_buffer<std::uint32_t>(count);
-    Kernel1D kernel=[=](BufferWrite<float4> out,BufferWrite<std::uint32_t> errors) {
+void mis_energy(Device &device, unsigned count, float size, bool phase) {
+    auto host = source_scene(size);
+    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    auto output = device.create_buffer<float4>(count);
+    auto status = device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        const auto id=dispatch_id().x; UInt state=sampling::pcg_hash(id+917u),invalid=0u;
-        const Float3 origin=float3{};
-        const auto light=volume::sample_emission_direction(volumes,origin,state,invalid);
-        Float3 tr=float3{1,1,1};
-        const auto emitted=volume::emission_integral(volumes,origin,light.wi,Float{100.f},tr,sampling::pcg_step(state),invalid);
-        const auto scatter_pdf=solid_angle_pdf(phase?Float{1.f/(4*pi)}:maximum(extract<2>(light.wi),0.f)/pi);
-        Float nee=0.f,mis=0.f;
-        if_(light.valid,[&]{
-            nee=extract<0>(emitted)*scatter_pdf.value/light.pdf.value;
-            mis=nee*power_heuristic(light.pdf,scatter_pdf);
+        const auto id = dispatch_id().x;
+        UInt state = sampling::pcg_hash(id + 917u), invalid = 0u;
+        const Float3 origin = float3{};
+        const auto light = volume::sample_emission_direction(volumes, origin, state, invalid);
+        Float3 tr = float3{1, 1, 1};
+        const auto emitted =
+            volume::emission_integral(volumes, origin, light.wi, Float{100.f}, tr, sampling::pcg_step(state), invalid);
+        const auto scatter_pdf =
+            solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : maximum(extract<2>(light.wi), 0.f) / pi);
+        Float nee = 0.f, mis = 0.f;
+        if_(light.valid, [&] {
+            nee = extract<0>(emitted) * scatter_pdf.value / light.pdf.value;
+            mis = nee * power_heuristic(light.pdf, scatter_pdf);
         });
-        const auto u=gpu::random(state),v=gpu::random(state);
-        const auto w=phase?volume::sample_phase(Float3{float3{0,0,1}},Float{0.f},u,v):cosine_hemisphere(u,v);
-        const auto p=solid_angle_pdf(phase?Float{1.f/(4*pi)}:extract<2>(w)/pi);
-        Float3 beta=float3{1,1,1},path_emission=float3{};
-        (void)volume::sample(volumes,origin,w,Float{100.f},beta,sampling::pcg_step(state),invalid,UInt{0u},&path_emission);
-        const auto q=volume::emission_direction_pdf(volumes,origin,w,invalid);
-        const auto path=extract<0>(path_emission);
-        mis+=path*power_heuristic(p,q);
-        out.write(id,make_float4(nee,path,mis,mis*mis)); errors.write(id,invalid);
+        const auto u = gpu::random(state), v = gpu::random(state);
+        const auto w =
+            phase ? volume::sample_phase(Float3{float3{0, 0, 1}}, Float{0.f}, u, v) : cosine_hemisphere(u, v);
+        const auto p = solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : extract<2>(w) / pi);
+        Float3 beta = float3{1, 1, 1}, path_emission = float3{};
+        (void)volume::sample(volumes, origin, w, Float{100.f}, beta, sampling::pcg_step(state), invalid, UInt{0u},
+                             &path_emission);
+        const auto q = volume::emission_direction_pdf(volumes, origin, w, invalid);
+        const auto path = extract<0>(path_emission);
+        mis += path * power_heuristic(p, q);
+        out.write(id, make_float4(nee, path, mis, mis * mis));
+        errors.write(id, invalid);
     };
-    submit(device,kernel,count,output,status);
-    std::array<double,4> sum{}; double path2=0.;
-    for (const auto p:require(output.download())) { for (unsigned c=0;c<4;++c) sum[c]+=p[c];path2+=p[1]*p[1]; }
-    for (auto error:require(status.download())) check(error==0,"volume light MIS numerical failure");
-    for (auto &s:sum) s/=count;
-    const auto expected=reference_illumination(host,phase);
-    near(sum[0],expected,.035*expected,"light-only estimator energy");
-    near(sum[2],expected,.035*expected,"MIS energy (double counting or lost emission)");
-    const auto variance=sum[3]-sum[2]*sum[2],baseline=path2/count-sum[1]*sum[1];
-    if (size<.2f) check(variance<baseline*.1,"small source MIS did not reduce variance");
-    std::cout << "MIS size=" << size << " phase=" << phase << " reference=" << expected
-        << " light=" << sum[0] << " path=" << sum[1] << " combined=" << sum[2]
-        << " variance=" << variance << " path_variance=" << baseline << '\n';
+    submit(device, kernel, count, output, status);
+    std::array<double, 4> sum{};
+    double path2 = 0.;
+    for (const auto p : require(output.download())) {
+        for (unsigned c = 0; c < 4; ++c) sum[c] += p[c];
+        path2 += p[1] * p[1];
+    }
+    for (auto error : require(status.download())) check(error == 0, "volume light MIS numerical failure");
+    for (auto &s : sum) s /= count;
+    const auto expected = reference_illumination(host, phase);
+    near(sum[0], expected, .035 * expected, "light-only estimator energy");
+    near(sum[2], expected, .035 * expected, "MIS energy (double counting or lost emission)");
+    const auto variance = sum[3] - sum[2] * sum[2], baseline = path2 / count - sum[1] * sum[1];
+    if (size < .2f) check(variance < baseline * .1, "small source MIS did not reduce variance");
+    std::cout << "MIS size=" << size << " phase=" << phase << " reference=" << expected << " light=" << sum[0]
+              << " path=" << sum[1] << " combined=" << sum[2] << " variance=" << variance
+              << " path_variance=" << baseline << '\n';
 }
 
 void native_integration(Device &device) {
-    auto host=source_scene();
-    host.camera={{0,0,1},{0,0,0},{0,1,0},.001f};
-    host.materials.push_back({.name="matte",.kind=MaterialKind::Matte,.color={1,1,1}});
-    host.meshes.push_back(make_quad_mesh({-5,-5,0},{5,-5,0},{5,5,0},{-5,5,0}));
-    host.instances.push_back({.mesh_index=0,.material_index=0});
-    RenderSettings settings{.seed=711,.depth=1,.validate_numerics=true,
-                            .volume_sampling=VolumeSamplingKind::Functional};
-    auto geometry=upload_scene(device,host);
-    auto resources=prepare_render_resources(device,host,settings);
-    MegaPathIntegrator full(device,geometry,resources,4,4,settings),split(device,geometry,resources,4,4,settings);
-    (void)full.render_batch(256); (void)split.render_batch(97); (void)split.render_batch(159);
-    const auto a=full.film(),b=split.film();
-    double mean=0.;
-    for (unsigned i=0;i<a.sums().size();++i) {
-        near(a.sums()[i].x,b.sums()[i].x,0,"emissive MIS changed with batching");mean+=a.average(i).x/a.sums().size();
+    auto host = source_scene();
+    host.camera = {{0, 0, 1}, {0, 0, 0}, {0, 1, 0}, .001f};
+    host.materials.push_back({.name = "matte", .kind = MaterialKind::Matte, .color = {1, 1, 1}});
+    host.meshes.push_back(make_quad_mesh({-5, -5, 0}, {5, -5, 0}, {5, 5, 0}, {-5, 5, 0}));
+    host.instances.push_back({.mesh_index = 0, .material_index = 0});
+    RenderSettings settings{
+        .seed = 711, .depth = 1, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
+    auto geometry = upload_scene(device, host);
+    auto resources = prepare_render_resources(device, host, settings);
+    MegaPathIntegrator full(device, geometry, resources, 4, 4, settings),
+        split(device, geometry, resources, 4, 4, settings);
+    (void)full.render_batch(256);
+    (void)split.render_batch(97);
+    (void)split.render_batch(159);
+    const auto a = full.film(), b = split.film();
+    double mean = 0.;
+    for (unsigned i = 0; i < a.sums().size(); ++i) {
+        near(a.sums()[i].x, b.sums()[i].x, 0, "emissive MIS changed with batching");
+        mean += a.average(i).x / a.sums().size();
     }
-    near(mean,reference_illumination(host),.025*reference_illumination(host),"surface integrator omitted volume NEE without area/environment lights");
+    near(mean, reference_illumination(host), .025 * reference_illumination(host),
+         "surface integrator omitted volume NEE without area/environment lights");
 
-    Environment environment; environment.image={1,1,{{.25f,.5f,.75f}}};host.environment=environment;
-    resources=prepare_render_resources(device,host,settings);
-    MegaPathIntegrator mixed(device,geometry,resources,4,4,settings);
-    (void)mixed.render_batch(512);mean=0.;const auto mixed_film=mixed.film();
-    for (unsigned i=0;i<mixed_film.sums().size();++i) mean+=mixed_film.average(i).x/mixed_film.sums().size();
-    near(mean,.25+reference_illumination(host),.006,"volume MIS interfered with environment MIS");
+    Environment environment;
+    environment.image = {1, 1, {{.25f, .5f, .75f}}};
+    host.environment = environment;
+    resources = prepare_render_resources(device, host, settings);
+    MegaPathIntegrator mixed(device, geometry, resources, 4, 4, settings);
+    (void)mixed.render_batch(512);
+    mean = 0.;
+    const auto mixed_film = mixed.film();
+    for (unsigned i = 0; i < mixed_film.sums().size(); ++i) mean += mixed_film.average(i).x / mixed_film.sums().size();
+    near(mean, .25 + reference_illumination(host), .006, "volume MIS interfered with environment MIS");
     host.environment.reset();
 
-    const auto source_box=host.volumes[0].bounds;
-    const auto reference=reference_illumination(host,false,.7f);
-    host.volumes.clear(); host.media[0].sigma_a={.7f,.7f,.7f};
-    host.materials.push_back({.name="interface",.kind=MaterialKind::Interface});
-    host.meshes.push_back(make_box_mesh(source_box.min,source_box.max));
-    host.instances.push_back({.mesh_index=1,.material_index=1,.reverse_orientation=true,.medium_interface=MediumInterface{0u,~0u}});
-    geometry=upload_scene(device,host); resources=prepare_render_resources(device,host,settings);
-    check(resources.volumes.emitters.size()==1,"mesh homogeneous source lacks a finite proposal");
-    MegaPathIntegrator boundary(device,geometry,resources,4,4,settings);
-    (void)boundary.render_batch(512); const auto film=boundary.film(); mean=0.;
-    for (unsigned i=0;i<film.sums().size();++i) mean+=film.average(i).x/film.sums().size();
-    near(mean,reference,.03*reference,"null boundary source/MIS energy");
+    const auto source_box = host.volumes[0].bounds;
+    const auto reference = reference_illumination(host, false, .7f);
+    host.volumes.clear();
+    host.media[0].sigma_a = {.7f, .7f, .7f};
+    host.materials.push_back({.name = "interface", .kind = MaterialKind::Interface});
+    host.meshes.push_back(make_box_mesh(source_box.min, source_box.max));
+    host.instances.push_back({.mesh_index = 1,
+                              .material_index = 1,
+                              .reverse_orientation = true,
+                              .medium_interface = MediumInterface{0u, ~0u}});
+    geometry = upload_scene(device, host);
+    resources = prepare_render_resources(device, host, settings);
+    check(resources.volumes.emitters.size() == 1, "mesh homogeneous source lacks a finite proposal");
+    MegaPathIntegrator boundary(device, geometry, resources, 4, 4, settings);
+    (void)boundary.render_batch(512);
+    const auto film = boundary.film();
+    mean = 0.;
+    for (unsigned i = 0; i < film.sums().size(); ++i) mean += film.average(i).x / film.sums().size();
+    near(mean, reference, .03 * reference, "null boundary source/MIS energy");
 
     // A real dielectric blocks the straight source connection, including IOR=1.
     // BSDF transmission still sees the source, with MIS weight one for a delta.
-    host.materials[1].kind=MaterialKind::Dielectric; host.materials[1].ior=1.f; host.materials[1].roughness=0.f;
-    geometry=upload_scene(device,host); resources=prepare_render_resources(device,host,settings);
-    auto output=device.create_buffer<float3>(1); auto errors=device.create_buffer<std::uint32_t>(1);
-    Kernel1D blocked=[=](BufferWrite<float3> out,BufferWrite<std::uint32_t> status) {
-        using namespace sowilo::gpu; UInt invalid=0u;
-        out.write(0u,volume_light_radiance(geometry,resources.materials,resources.volumes,Float3{float3{0,0,1}},
-            Float3{float3{0,0,1}},Float{0.f},Float{0.f},UInt{7u},UInt{8u},UInt{0u},invalid));status.write(0u,invalid);
+    host.materials[1].kind = MaterialKind::Dielectric;
+    host.materials[1].ior = 1.f;
+    host.materials[1].roughness = 0.f;
+    geometry = upload_scene(device, host);
+    resources = prepare_render_resources(device, host, settings);
+    auto output = device.create_buffer<float3>(1);
+    auto errors = device.create_buffer<std::uint32_t>(1);
+    Kernel1D blocked = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
+        using namespace sowilo::gpu;
+        UInt invalid = 0u;
+        out.write(0u, volume_light_radiance(geometry, resources.materials, resources.volumes, Float3{float3{0, 0, 1}},
+                                            Float3{float3{0, 0, 1}}, Float{0.f}, Float{0.f}, UInt{7u}, UInt{8u},
+                                            UInt{0u}, invalid));
+        status.write(0u, invalid);
     };
-    submit(device,blocked,1,output,errors);
-    near(require(output.download())[0][0],0,0,"straight volume NEE leaked through refractive glass");
-    host.camera={{0,0,1},{0,0,3},{0,1,0},.001f};settings.depth=1;
-    resources=prepare_render_resources(device,host,settings);
-    MegaPathIntegrator delta(device,geometry,resources,2,2,settings);
+    submit(device, blocked, 1, output, errors);
+    near(require(output.download())[0][0], 0, 0, "straight volume NEE leaked through refractive glass");
+    host.camera = {{0, 0, 1}, {0, 0, 3}, {0, 1, 0}, .001f};
+    settings.depth = 1;
+    resources = prepare_render_resources(device, host, settings);
+    MegaPathIntegrator delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
-    near(delta.film().average(0).x,30.*(1-std::exp(-.7*.3))/.7,2e-4,"delta transmission lost source emission to MIS");
+    near(delta.film().average(0).x, 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
+         "delta transmission lost source emission to MIS");
 }
 
 std::shared_ptr<DensityGrid> field(float value) {
     nanovdb::tools::build::FloatGrid grid(0.f);
-    auto accessor=grid.getAccessor();
-    for (int x=0;x<4;++x) for (int y=0;y<4;++y) for (int z=0;z<4;++z) accessor.setValue({x,y,z},value);
-    auto handle=nanovdb::tools::createNanoGrid(grid,nanovdb::tools::StatsMode::Disable);
-    return std::make_shared<DensityGrid>(prepare_density_grid(handle,{}));
+    auto accessor = grid.getAccessor();
+    for (int x = 0; x < 4; ++x)
+        for (int y = 0; y < 4; ++y)
+            for (int z = 0; z < 4; ++z) accessor.setValue({x, y, z}, value);
+    auto handle = nanovdb::tools::createNanoGrid(grid, nanovdb::tools::StatsMode::Disable);
+    return std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
 }
-void grid_sources(Device &device,unsigned count) {
+void grid_sources(Device &device, unsigned count) {
     HostScene host;
-    host.media.push_back({.name="density",.kind=MediumKind::Grid,.grid=field(1),.emission={2,1,.5f}});
-    host.volumes.push_back({.medium_index=0});
-    const auto ordinary=upload_volumes(device,host.media,host.volumes);
-    auto shifted=field(1); shifted->index_to_object(0,3)=10;shifted->object_to_index=inverse_affine(shifted->index_to_object);
-    host.media[0].density_scale=0;host.media[0].emission_grid=shifted;
-    const auto independent=upload_volumes(device,host.media,host.volumes);
-    check(independent.emitters.size()==1,"independent emission field missing from proposals");
-    host.media[0].density_scale=1;host.media[0].emission_grid.reset();host.media[0].emission={};
-    host.media[0].sigma_a={.2f,.2f,.2f};host.media[0].temperature_grid=field(3000);
-    const auto thermal=upload_volumes(device,host.media,host.volumes);
-    check(thermal.emitters.size()==1,"thermal field missing from proposals");
-    auto output=device.create_buffer<float4>(count);auto status=device.create_buffer<std::uint32_t>(count);
-    Kernel1D kernel=[=](BufferWrite<float4> out,BufferWrite<std::uint32_t> errors) {
+    host.media.push_back({.name = "density", .kind = MediumKind::Grid, .grid = field(1), .emission = {2, 1, .5f}});
+    host.volumes.push_back({.medium_index = 0});
+    const auto ordinary = upload_volumes(device, host.media, host.volumes);
+    auto shifted = field(1);
+    shifted->index_to_object(0, 3) = 10;
+    shifted->object_to_index = inverse_affine(shifted->index_to_object);
+    host.media[0].density_scale = 0;
+    host.media[0].emission_grid = shifted;
+    const auto independent = upload_volumes(device, host.media, host.volumes);
+    check(independent.emitters.size() == 1, "independent emission field missing from proposals");
+    host.media[0].density_scale = 1;
+    host.media[0].emission_grid.reset();
+    host.media[0].emission = {};
+    host.media[0].sigma_a = {.2f, .2f, .2f};
+    host.media[0].temperature_grid = field(3000);
+    const auto thermal = upload_volumes(device, host.media, host.volumes);
+    check(thermal.emitters.size() == 1, "thermal field missing from proposals");
+    auto output = device.create_buffer<float4>(count);
+    auto status = device.create_buffer<std::uint32_t>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        const auto id=dispatch_id().x;UInt invalid=0u,state=sampling::pcg_hash(id+133u);
-        const Float3 w=float3{0,0,1};
-        auto integral=[&](const GpuVolumes &v,V3 o,F length) {
-            Float3 beta=float3{1,1,1};
-            return volume::emission_integral(v,o,w,length,beta,sampling::pcg_step(state),invalid);
+        const auto id = dispatch_id().x;
+        UInt invalid = 0u, state = sampling::pcg_hash(id + 133u);
+        const Float3 w = float3{0, 0, 1};
+        auto integral = [&](const GpuVolumes &v, V3 o, F length) {
+            Float3 beta = float3{1, 1, 1};
+            return volume::emission_integral(v, o, w, length, beta, sampling::pcg_step(state), invalid);
         };
-        const auto a=integral(ordinary,Float3{float3{1,1,-2}},Float{8.f});
-        const auto b=integral(independent,Float3{float3{11,1,-2}},Float{8.f});
+        const auto a = integral(ordinary, Float3{float3{1, 1, -2}}, Float{8.f});
+        const auto b = integral(independent, Float3{float3{11, 1, -2}}, Float{8.f});
         // Stay within the constant part of both trilinear fields.
-        const auto c=integral(thermal,Float3{float3{1,1,0}},Float{3.f});
-        const auto light=volume::sample_emission_direction(independent,Float3{float3{11,1,-2}},state,invalid);
-        if_(!light.valid,[&]{invalid=4u;});
-        out.write(id,make_float4(extract<0>(a),extract<0>(b),extract<0>(c),light.pdf.value));errors.write(id,invalid);
+        const auto c = integral(thermal, Float3{float3{1, 1, 0}}, Float{3.f});
+        const auto light = volume::sample_emission_direction(independent, Float3{float3{11, 1, -2}}, state, invalid);
+        if_(!light.valid, [&] { invalid = 4u; });
+        out.write(id, make_float4(extract<0>(a), extract<0>(b), extract<0>(c), light.pdf.value));
+        errors.write(id, invalid);
     };
-    submit(device,kernel,count,output,status);
-    std::array<double,3> sum{};
-    for (const auto p:require(output.download())) for (unsigned c=0;c<3;++c) sum[c]+=p[c]/count;
-    near(sum[0],8.,.25,"heterogeneous source integral");near(sum[1],8.,.25,"independent source support integral");
-    const auto expected=blackbody_rgb(3000).x*(1-std::exp(-.6));
-    near(sum[2],expected,.04*expected,"thermal source integral");
-    for (auto error:require(status.download())) check(error==0,"grid source numerical failure");
+    submit(device, kernel, count, output, status);
+    std::array<double, 3> sum{};
+    for (const auto p : require(output.download()))
+        for (unsigned c = 0; c < 3; ++c) sum[c] += p[c] / count;
+    near(sum[0], 8., .25, "heterogeneous source integral");
+    near(sum[1], 8., .25, "independent source support integral");
+    const auto expected = blackbody_rgb(3000).x * (1 - std::exp(-.6));
+    near(sum[2], expected, .04 * expected, "thermal source integral");
+    for (auto error : require(status.download())) check(error == 0, "grid source numerical failure");
 }
 
 void scattering_integration(Device &device) {
-    auto host=source_scene();
-    host.camera={{0,0,0},{0,0,-1},{0,1,0},.001f};
-    host.media.push_back({.name="fog",.kind=MediumKind::Homogeneous,.sigma_s={.6f,.6f,.6f}});
-    const VolumeBounds fog{{-1,-1,-1},{1,1,1}};
-    host.volumes.push_back({.medium_index=1,.bounds=fog});
-    RenderSettings settings{.seed=918,.depth=1,.validate_numerics=true,
-                            .volume_sampling=VolumeSamplingKind::Functional};
-    auto geometry=upload_scene(device,host);auto resources=prepare_render_resources(device,host,settings);
-    MegaPathIntegrator render(device,geometry,resources,4,4,settings);
-    (void)render.render_batch(2048);const auto film=render.film();double actual=0.;
-    for (unsigned i=0;i<film.sums().size();++i) actual+=film.average(i).x/film.sums().size();
-    const auto box=host.volumes[0].bounds;
-    const auto extent=box.max-box.min;
-    constexpr unsigned n=24;
-    const double dv=double(extent.x)*extent.y*extent.z/(n*n*n),dt=1./n;
-    double expected=0.;
-    for (unsigned t=0;t<n;++t) for (unsigned x=0;x<n;++x) for (unsigned y=0;y<n;++y) for (unsigned z=0;z<n;++z) {
-        const double distance=(t+.5)*dt;
-        const double px=box.min.x+(x+.5)*extent.x/n,py=box.min.y+(y+.5)*extent.y/n,pz=box.min.z+(z+.5)*extent.z/n+distance;
-        const double r2=px*px+py*py+pz*pz,r=std::sqrt(r2);
-        const auto [entry,exit]=intersect({0,0,float(-distance)},{float(px/r),float(py/r),float(pz/r)},fog);
-        expected+=.6*std::exp(-.6*(distance+exit))*30./(4*std::numbers::pi*r2)*dv*dt;
-    }
-    near(actual,expected,.035*expected,"phase-vertex NEE and MIS disagree with single-scattering quadrature");
-    std::cout<<"single scattering reference="<<expected<<" rendered="<<actual<<'\n';
+    auto host = source_scene();
+    host.camera = {{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, .001f};
+    host.media.push_back({.name = "fog", .kind = MediumKind::Homogeneous, .sigma_s = {.6f, .6f, .6f}});
+    const VolumeBounds fog{{-1, -1, -1}, {1, 1, 1}};
+    host.volumes.push_back({.medium_index = 1, .bounds = fog});
+    RenderSettings settings{
+        .seed = 918, .depth = 1, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
+    auto geometry = upload_scene(device, host);
+    auto resources = prepare_render_resources(device, host, settings);
+    MegaPathIntegrator render(device, geometry, resources, 4, 4, settings);
+    (void)render.render_batch(2048);
+    const auto film = render.film();
+    double actual = 0.;
+    for (unsigned i = 0; i < film.sums().size(); ++i) actual += film.average(i).x / film.sums().size();
+    const auto box = host.volumes[0].bounds;
+    const auto extent = box.max - box.min;
+    constexpr unsigned n = 24;
+    const double dv = double(extent.x) * extent.y * extent.z / (n * n * n), dt = 1. / n;
+    double expected = 0.;
+    for (unsigned t = 0; t < n; ++t)
+        for (unsigned x = 0; x < n; ++x)
+            for (unsigned y = 0; y < n; ++y)
+                for (unsigned z = 0; z < n; ++z) {
+                    const double distance = (t + .5) * dt;
+                    const double px = box.min.x + (x + .5) * extent.x / n, py = box.min.y + (y + .5) * extent.y / n,
+                                 pz = box.min.z + (z + .5) * extent.z / n + distance;
+                    const double r2 = px * px + py * py + pz * pz, r = std::sqrt(r2);
+                    const auto [entry, exit] =
+                        intersect({0, 0, float(-distance)}, {float(px / r), float(py / r), float(pz / r)}, fog);
+                    expected += .6 * std::exp(-.6 * (distance + exit)) * 30. / (4 * std::numbers::pi * r2) * dv * dt;
+                }
+    near(actual, expected, .035 * expected, "phase-vertex NEE and MIS disagree with single-scattering quadrature");
+    std::cout << "single scattering reference=" << expected << " rendered=" << actual << '\n';
 }
-}
-int main(int argc,char **argv) {
+} // namespace
+int main(int argc, char **argv) {
     try {
-        const std::string backend=argc>1?argv[1]:"interpreter";
-        auto device=sowilo::test::device(backend); const bool native=backend!="interpreter";
-        directional_pdf(device,native?32768:4096); octree_pdf(device); scale_invariance(device); sheared_pdf(device); anisotropic_pdf(device);
-        mis_energy(device,native?32768:4096,.15f,false);
-        mis_energy(device,native?32768:4096,2.f,false);
-        mis_energy(device,native?32768:4096,.15f,true);
-        grid_sources(device,native?32768:4096);
+        const std::string backend = argc > 1 ? argv[1] : "interpreter";
+        auto device = sowilo::test::device(backend);
+        const bool native = backend != "interpreter";
+        directional_pdf(device, native ? 32768 : 4096);
+        octree_pdf(device);
+        scale_invariance(device);
+        sheared_pdf(device);
+        anisotropic_pdf(device);
+        mis_energy(device, native ? 32768 : 4096, .15f, false);
+        mis_energy(device, native ? 32768 : 4096, 2.f, false);
+        mis_energy(device, native ? 32768 : 4096, .15f, true);
+        grid_sources(device, native ? 32768 : 4096);
         if (native) native_integration(device);
         if (native) scattering_integration(device);
         return 0;
-    } catch(const std::exception &e) {std::cerr<<e.what()<<'\n';return 1;}
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

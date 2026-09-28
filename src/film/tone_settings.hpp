@@ -13,8 +13,10 @@ struct ToneSettings {
 
 [[nodiscard]] inline std::string_view tone_mapping_name(ToneMapping mapping) {
     switch (mapping) {
-        case ToneMapping::Standard: return "standard";
-        case ToneMapping::Reinhard: return "reinhard";
+    case ToneMapping::Standard:
+        return "standard";
+    case ToneMapping::Reinhard:
+        return "reinhard";
     }
     throw std::invalid_argument("unknown tone mapping mode");
 }

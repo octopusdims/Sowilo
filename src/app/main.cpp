@@ -30,9 +30,11 @@ std::string utf8(const std::filesystem::path &path) {
     const auto bytes = path.generic_u8string();
     return {bytes.begin(), bytes.end()};
 }
-int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo::OutputPlan &plan, Clock::time_point start, double validation_ms) {
+int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo::OutputPlan &plan,
+           Clock::time_point start, double validation_ms) {
     using namespace sowilo;
-    std::signal(SIGINT, cancel); std::signal(SIGTERM, cancel);
+    std::signal(SIGINT, cancel);
+    std::signal(SIGTERM, cancel);
 #ifdef SIGBREAK
     std::signal(SIGBREAK, cancel);
 #endif
@@ -44,8 +46,11 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
     StartupMetrics startup;
     auto startup_details = [&] {
         const auto metrics = startup.snapshot();
-        return Json{{"cpu_operation_ms",metrics.cpu_ms},{"gpu_submission_ms",metrics.gpu_ms},{"counts",metrics.counts},
-            {"scope","aggregated operations overlap with parent stages and GPU work; do not sum into total wall time"}};
+        return Json{{"cpu_operation_ms", metrics.cpu_ms},
+                    {"gpu_submission_ms", metrics.gpu_ms},
+                    {"counts", metrics.counts},
+                    {"scope",
+                     "aggregated operations overlap with parent stages and GPU work; do not sum into total wall time"}};
     };
     std::string current = "open log";
     std::string output_target;
@@ -63,13 +68,21 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             bool gpu_available = !submissions.empty();
             for (const auto &batch : submissions) {
                 cpu += batch["cpu_ms"].get<double>();
-                if (batch["gpu_ms"].is_null()) gpu_available = false;
-                else gpu += batch["gpu_ms"].get<double>();
+                if (batch["gpu_ms"].is_null())
+                    gpu_available = false;
+                else
+                    gpu += batch["gpu_ms"].get<double>();
             }
             std::cout << "Completed submission CPU: " << cpu << " ms; GPU: ";
-            if (gpu_available) std::cout << gpu << " ms\n"; else std::cout << "unavailable\n";
+            if (gpu_available)
+                std::cout << gpu << " ms\n";
+            else
+                std::cout << "unavailable\n";
             std::cout << "First completed submission from start: ";
-            if (!submissions.empty()) std::cout << first_image_ms << " ms\n"; else std::cout << "unavailable\n";
+            if (!submissions.empty())
+                std::cout << first_image_ms << " ms\n";
+            else
+                std::cout << "unavailable\n";
         }
     };
     auto stage = [&](const char *name, auto &&work) {
@@ -77,8 +90,12 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         std::cout << name << "...\n" << std::flush;
         log.record("INFO", "stage", current + " started");
         const auto begin = Clock::now();
-        try { work(); }
-        catch (...) { stages[name] = elapsed(begin); throw; }
+        try {
+            work();
+        } catch (...) {
+            stages[name] = elapsed(begin);
+            throw;
+        }
         stages[name] = elapsed(begin);
         log.record("INFO", "stage", current + " completed in " + stages[name].dump() + " ms");
     };
@@ -86,40 +103,62 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         log.open(plan.log);
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         HostScene host;
-        stage("load_scene", [&] { host = load_scene(o.scene,&startup); });
+        stage("load_scene", [&] { host = load_scene(o.scene, &startup); });
         if (!o.size_set && host.film.resolution) {
-            o.width = (*host.film.resolution)[0]; o.height = (*host.film.resolution)[1];
+            o.width = (*host.film.resolution)[0];
+            o.height = (*host.film.resolution)[1];
         }
-        Json configuration{{"scene", utf8(std::filesystem::absolute(o.scene))}, {"width", o.width}, {"height", o.height},
-            {"requested_spp", o.spp}, {"depth", o.depth}, {"seed", o.seed},
-            {"exposure_ev", o.tone.exposure_ev}, {"tone_mapping", tone_mapping_name(o.tone.mapping)},
-            {"backend", o.backend}, {"preview", o.preview}, {"film", film_name(o.film)},
-            {"sampler", sampler_name(o.sampler)}, {"light_sampler", light_sampler_name(o.light_sampler)},
-            {"mnee", o.mnee},
-            {"transmittance", transmittance_name(o.transmittance)}, {"volume_sampling",volume_sampling_name(o.volume_sampling)}};
-        configuration["transmittance_parameters"]={{"ray_steps",o.ray_marching_steps},
-            {"series_order",series_order_name(o.series_order)}};
-        configuration["functional_sampling"]={{"guide_rate",o.functional.guide_rate},
-            {"quadrature_samples",o.functional.quadrature_samples},
-            {"guide",functional_guide_name(o.functional.guide)}};
-        configuration["volume_control"]={{"kind",volume_control_name(o.volume_control.kind)},
-            {"resolution",o.volume_control.resolution},{"grid",volume_control_grid_name(o.volume_control.grid)}};
-        configuration["scene_film"] = {{"iso",host.film.iso},{"white_balance",host.film.white_balance},{"max_component",nullptr}};
-        if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;
+        Json configuration{{"scene", utf8(std::filesystem::absolute(o.scene))},
+                           {"width", o.width},
+                           {"height", o.height},
+                           {"requested_spp", o.spp},
+                           {"depth", o.depth},
+                           {"seed", o.seed},
+                           {"exposure_ev", o.tone.exposure_ev},
+                           {"tone_mapping", tone_mapping_name(o.tone.mapping)},
+                           {"backend", o.backend},
+                           {"preview", o.preview},
+                           {"film", film_name(o.film)},
+                           {"sampler", sampler_name(o.sampler)},
+                           {"light_sampler", light_sampler_name(o.light_sampler)},
+                           {"mnee", o.mnee},
+                           {"transmittance", transmittance_name(o.transmittance)},
+                           {"volume_sampling", volume_sampling_name(o.volume_sampling)}};
+        configuration["transmittance_parameters"] = {{"ray_steps", o.ray_marching_steps},
+                                                     {"series_order", series_order_name(o.series_order)}};
+        configuration["functional_sampling"] = {{"guide_rate", o.functional.guide_rate},
+                                                {"quadrature_samples", o.functional.quadrature_samples},
+                                                {"guide", functional_guide_name(o.functional.guide)}};
+        configuration["volume_control"] = {{"kind", volume_control_name(o.volume_control.kind)},
+                                           {"resolution", o.volume_control.resolution},
+                                           {"grid", volume_control_grid_name(o.volume_control.grid)}};
+        configuration["scene_film"] = {
+            {"iso", host.film.iso}, {"white_balance", host.film.white_balance}, {"max_component", nullptr}};
+        if (std::isfinite(host.film.max_component))
+            configuration["scene_film"]["max_component"] = host.film.max_component;
         if (host.film.resolution) configuration["scene_film"]["resolution"] = *host.film.resolution;
-        const auto &filter=host.film.filter;
-        const std::array filter_names{"box","tent","gaussian","mitchell"};
-        configuration["scene_film"]["filter"]={{"type",filter_names.at(static_cast<unsigned>(filter.kind))},
-            {"radius",filter.radius},{"alpha",filter.alpha},{"b",filter.b},{"c",filter.c}};
-        const std::array camera_names{"perspective","orthographic","panorama"};
-        configuration["camera"]={{"type",camera_names.at(static_cast<unsigned>(host.camera.kind))},
-            {"shutter_open",host.camera.shutter_open},{"shutter_close",host.camera.shutter_close},
-            {"velocity",{host.camera.velocity.x,host.camera.velocity.y,host.camera.velocity.z}}};
-        configuration["scheduling"] = {
-            {"mode", "automatic"}, {"first_spp", 1}, {"max_spp", AutoBatchPolicy::max_samples},
-            {"target_ms", AutoBatchPolicy::budget(o.preview)}, {"smoothing", AutoBatchPolicy::smoothing},
-            {"max_growth", 2}, {"poll_ms", RenderSession::poll_interval.count()},
-            {"preview_hz", RenderSession::preview_hz}, {"progress_ms", RenderSession::progress_interval.count()}};
+        const auto &filter = host.film.filter;
+        const std::array filter_names{"box", "tent", "gaussian", "mitchell"};
+        configuration["scene_film"]["filter"] = {{"type", filter_names.at(static_cast<unsigned>(filter.kind))},
+                                                 {"radius", filter.radius},
+                                                 {"alpha", filter.alpha},
+                                                 {"b", filter.b},
+                                                 {"c", filter.c}};
+        const std::array camera_names{"perspective", "orthographic", "panorama"};
+        configuration["camera"] = {
+            {"type", camera_names.at(static_cast<unsigned>(host.camera.kind))},
+            {"shutter_open", host.camera.shutter_open},
+            {"shutter_close", host.camera.shutter_close},
+            {"velocity", {host.camera.velocity.x, host.camera.velocity.y, host.camera.velocity.z}}};
+        configuration["scheduling"] = {{"mode", "automatic"},
+                                       {"first_spp", 1},
+                                       {"max_spp", AutoBatchPolicy::max_samples},
+                                       {"target_ms", AutoBatchPolicy::budget(o.preview)},
+                                       {"smoothing", AutoBatchPolicy::smoothing},
+                                       {"max_growth", 2},
+                                       {"poll_ms", RenderSession::poll_interval.count()},
+                                       {"preview_hz", RenderSession::preview_hz},
+                                       {"progress_ms", RenderSession::progress_interval.count()}};
         configuration["aov"] = Json::array();
         configuration["validate_numerics"] = o.validate_numerics;
         Json output_manifest{{"beauty", utf8(plan.beauty)}, {"record", utf8(plan.record)}};
@@ -129,8 +168,9 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             output_manifest[std::string(name)] = utf8(aov.path);
         }
         log.record("INFO", "config", configuration.dump());
-        log.record("INFO", "build", std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") +
-            "; Runes " + SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
+        log.record("INFO", "build",
+                   std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") + "; Runes " +
+                       SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
         log.record("INFO", "plan", output_manifest.dump());
         std::optional<runes::Device> device;
         std::unique_ptr<Preview> preview;
@@ -144,64 +184,86 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         GpuScene gpu_scene;
         RenderResources resources;
         std::unique_ptr<MegaPathIntegrator> renderer;
-        const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds, bool failed) {
+        const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds,
+                                                bool failed) {
             const auto phase = std::string(name);
             if (milliseconds) {
                 preparation_phases[phase] = *milliseconds;
-                log.record(failed ? "ERROR" : "INFO", "stage", phase + (failed ? " failed after " : " completed in ") +
-                    std::to_string(*milliseconds) + " ms");
+                log.record(failed ? "ERROR" : "INFO", "stage",
+                           phase + (failed ? " failed after " : " completed in ") + std::to_string(*milliseconds) +
+                               " ms");
             } else {
                 std::cout << "  " << phase << "...\n" << std::flush;
-                log.record("INFO","stage",phase + " started");
+                log.record("INFO", "stage", phase + " started");
             }
         };
         stage("prepare_renderer", [&] {
-            const RenderSettings settings{o.seed, o.depth, o.sampler, o.light_sampler, o.aovs, o.validate_numerics, o.transmittance,
-                o.volume_sampling, o.volume_statistics, o.functional, o.volume_control,
-                o.ray_marching_steps, o.series_order, o.mnee};
+            const RenderSettings settings{o.seed,
+                                          o.depth,
+                                          o.sampler,
+                                          o.light_sampler,
+                                          o.aovs,
+                                          o.validate_numerics,
+                                          o.transmittance,
+                                          o.volume_sampling,
+                                          o.volume_statistics,
+                                          o.functional,
+                                          o.volume_control,
+                                          o.ray_marching_steps,
+                                          o.series_order,
+                                          o.mnee};
             {
                 PreparationPhase phase{observe, "upload_scene_and_build"};
                 gpu_scene = upload_scene(*device, host, &startup);
             }
             resources = prepare_render_resources(*device, host, settings, observe, &startup);
-            renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources,
-                o.width, o.height, settings, observe);
+            renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources, o.width, o.height, settings,
+                                                            observe);
         });
-        log.record("INFO","startup",startup_details().dump());
+        log.record("INFO", "startup", startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", gpu_scene.upload_build_ms},
-            {"as_build_cpu_ms", gpu_scene.as_build_ms}, {"kernel_compile_cpu_ms", renderer->compile_ms()}};
+                               {"as_build_cpu_ms", gpu_scene.as_build_ms},
+                               {"kernel_compile_cpu_ms", renderer->compile_ms()}};
         log.record("INFO", "prepare_details", preparation.dump());
         SessionResult session_result;
         stage("sample", [&] {
             bool progress_started = false;
-            SessionCallbacks callbacks{
-                .submit = [&](std::uint32_t count) { renderer->submit_batch(count); },
-                .wait = [&](auto timeout) { return renderer->wait_batch_for(timeout); },
-                .cancelled = [&] { return bool(cancelled); },
-                .poll_events = [&] { return !preview || preview->poll(); },
-                .present = [&] { return preview->present(renderer->gpu_film(), o.tone); },
-                .completed = [&](const BatchStatistics &batch) {
-                    completed = batch.completed_spp;
-                    if (submissions.empty()) first_image_ms = elapsed(start);
-                    Json record{{"first_sample", batch.first_sample}, {"sample_count", batch.sample_count},
-                        {"completed_spp", completed}, {"cpu_ms", batch.cpu_ms}, {"gpu_ms", nullptr},
-                        {"elapsed_ms", batch.elapsed_ms}};
-                    if (batch.gpu_ms) record["gpu_ms"] = *batch.gpu_ms;
-                    log.record("INFO", "submission", record.dump());
-                    submissions.push_back(std::move(record));
-                },
-                .progress = [&](std::uint32_t samples, bool force) {
-                    if (!progress_started) { progress.start(o.spp); progress_started = true; }
-                    else progress.update(samples, force);
-                },
-                .presented = [&](std::uint32_t samples, double session_ms) {
-                    Json record{{"completed_spp", samples}, {"sample_elapsed_ms", session_ms},
-                        {"from_start_ms", elapsed(start)}};
-                    log.record("INFO", "preview", record.dump());
-                    preview_updates.push_back(std::move(record));
-                }
-            };
+            SessionCallbacks callbacks{.submit = [&](std::uint32_t count) { renderer->submit_batch(count); },
+                                       .wait = [&](auto timeout) { return renderer->wait_batch_for(timeout); },
+                                       .cancelled = [&] { return bool(cancelled); },
+                                       .poll_events = [&] { return !preview || preview->poll(); },
+                                       .present = [&] { return preview->present(renderer->gpu_film(), o.tone); },
+                                       .completed =
+                                           [&](const BatchStatistics &batch) {
+                                               completed = batch.completed_spp;
+                                               if (submissions.empty()) first_image_ms = elapsed(start);
+                                               Json record{{"first_sample", batch.first_sample},
+                                                           {"sample_count", batch.sample_count},
+                                                           {"completed_spp", completed},
+                                                           {"cpu_ms", batch.cpu_ms},
+                                                           {"gpu_ms", nullptr},
+                                                           {"elapsed_ms", batch.elapsed_ms}};
+                                               if (batch.gpu_ms) record["gpu_ms"] = *batch.gpu_ms;
+                                               log.record("INFO", "submission", record.dump());
+                                               submissions.push_back(std::move(record));
+                                           },
+                                       .progress =
+                                           [&](std::uint32_t samples, bool force) {
+                                               if (!progress_started) {
+                                                   progress.start(o.spp);
+                                                   progress_started = true;
+                                               } else
+                                                   progress.update(samples, force);
+                                           },
+                                       .presented =
+                                           [&](std::uint32_t samples, double session_ms) {
+                                               Json record{{"completed_spp", samples},
+                                                           {"sample_elapsed_ms", session_ms},
+                                                           {"from_start_ms", elapsed(start)}};
+                                               log.record("INFO", "preview", record.dump());
+                                               preview_updates.push_back(std::move(record));
+                                           }};
             session_result = RenderSession{o.spp, bool(preview), std::move(callbacks)}.run();
             progress.finish(completed);
         });
@@ -213,16 +275,18 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             return 130;
         }
         std::uint32_t failed_pixels = 0;
-        if (o.validate_numerics) stage("validate_result", [&] { renderer->validate(); });
-        else stage("check_numerics", [&] {
-            failed_pixels = renderer->numerical_failure_pixels();
-            if (failed_pixels) {
-                const auto message = "numerical failures affected " + std::to_string(failed_pixels) +
-                    " pixels; output contains truncated or discarded paths";
-                log.record("WARN", "numerics", message);
-                std::cerr << "Sowilo warning: " << message << '\n';
-            }
-        });
+        if (o.validate_numerics)
+            stage("validate_result", [&] { renderer->validate(); });
+        else
+            stage("check_numerics", [&] {
+                failed_pixels = renderer->numerical_failure_pixels();
+                if (failed_pixels) {
+                    const auto message = "numerical failures affected " + std::to_string(failed_pixels) +
+                                         " pixels; output contains truncated or discarded paths";
+                    log.record("WARN", "numerics", message);
+                    std::cerr << "Sowilo warning: " << message << '\n';
+                }
+            });
         const auto film = renderer->film();
         stage("write_images", [&] {
             output_target = utf8(plan.beauty);
@@ -230,10 +294,18 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             auto write_image = [&](const std::filesystem::path &path, const Film &image, bool diagnostic) {
                 output_target = utf8(path);
                 switch (o.film) {
-                    case FilmFormat::Ppm: write_ppm(path, image, o.tone, diagnostic); break;
-                    case FilmFormat::Pfm: write_pfm(path, image); break;
-                    case FilmFormat::Exr: write_exr(path, image); break;
-                    case FilmFormat::Png: write_png(path, image, o.tone, diagnostic); break;
+                case FilmFormat::Ppm:
+                    write_ppm(path, image, o.tone, diagnostic);
+                    break;
+                case FilmFormat::Pfm:
+                    write_pfm(path, image);
+                    break;
+                case FilmFormat::Exr:
+                    write_exr(path, image);
+                    break;
+                case FilmFormat::Png:
+                    write_png(path, image, o.tone, diagnostic);
+                    break;
                 }
                 written.push_back(output_target);
                 log.record("INFO", "output", "wrote " + written.back());
@@ -245,37 +317,50 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
         Json metadata = configuration;
         metadata["numerics"] = {{"failed_pixels", failed_pixels}};
         if (o.volume_statistics) {
-            const auto counts=renderer->volume_statistics();
-            metadata["volume_statistics"]={{"coefficient_queries",counts.coefficient_queries},
-                {"emission_queries",counts.emission_queries},{"intervals",counts.intervals}};
+            const auto counts = renderer->volume_statistics();
+            metadata["volume_statistics"] = {{"coefficient_queries", counts.coefficient_queries},
+                                             {"emission_queries", counts.emission_queries},
+                                             {"intervals", counts.intervals}};
         }
-        metadata.update({{"format", "sowilo.render"}, {"format_version", 2}, {"spp", completed}, {"submitted_spp", session_result.submitted_spp},
-            {"displayed_spp", session_result.displayed_spp},
-            {"device", device->name()}, {"cancelled", stopped || bool(cancelled)},
-            {"sowilo", {{"version", SOWILO_VERSION}, {"commit", SOWILO_REVISION}, {"dirty", SOWILO_REVISION_DIRTY}}},
-            {"runes", {{"commit", SOWILO_RUNES_REVISION}, {"dirty", SOWILO_RUNES_REVISION_DIRTY}}},
-            {"outputs", output_manifest}});
+        metadata.update(
+            {{"format", "sowilo.render"},
+             {"format_version", 2},
+             {"spp", completed},
+             {"submitted_spp", session_result.submitted_spp},
+             {"displayed_spp", session_result.displayed_spp},
+             {"device", device->name()},
+             {"cancelled", stopped || bool(cancelled)},
+             {"sowilo", {{"version", SOWILO_VERSION}, {"commit", SOWILO_REVISION}, {"dirty", SOWILO_REVISION_DIRTY}}},
+             {"runes", {{"commit", SOWILO_RUNES_REVISION}, {"dirty", SOWILO_RUNES_REVISION_DIRTY}}},
+             {"outputs", output_manifest}});
         Json timing = preparation;
-        timing.update({{"scene_load_cpu_ms", stages["load_scene"]}, {"first_completed_submission_cpu_ms", first_image_ms},
-            {"preparation_phases_cpu_ms", preparation_phases},
-            {"startup",startup_details()},
-            {"total_through_image_output_cpu_ms", elapsed(start)}, {"stages_cpu_ms", stages}, {"submissions", submissions}, {"preview_updates", preview_updates},
-            {"gpu_scope", "sampling submissions including uniform transfers; excludes numerical status readback"},
-            {"stage_scope", "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
+        timing.update(
+            {{"scene_load_cpu_ms", stages["load_scene"]},
+             {"first_completed_submission_cpu_ms", first_image_ms},
+             {"preparation_phases_cpu_ms", preparation_phases},
+             {"startup", startup_details()},
+             {"total_through_image_output_cpu_ms", elapsed(start)},
+             {"stages_cpu_ms", stages},
+             {"submissions", submissions},
+             {"preview_updates", preview_updates},
+             {"gpu_scope", "sampling submissions including uniform transfers; excludes numerical status readback"},
+             {"stage_scope",
+              "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
         stage("write_record", [&] {
             output_target = utf8(plan.record);
             std::ofstream file;
             file.exceptions(std::ios::badbit | std::ios::failbit);
             file.open(plan.record, std::ios::binary);
-            file << metadata.dump(2) << '\n'; file.close();
+            file << metadata.dump(2) << '\n';
+            file.close();
             written.push_back(utf8(plan.record));
             log.record("INFO", "output", "wrote " + written.back());
             output_target.clear();
         });
         log.record(stopped || cancelled ? "WARN" : "INFO", "run",
-            std::string(stopped || cancelled ? "cancelled" : "completed") + " at " + std::to_string(completed) +
-            " SPP; total " + std::to_string(elapsed(start)) + " ms");
+                   std::string(stopped || cancelled ? "cancelled" : "completed") + " at " + std::to_string(completed) +
+                       " SPP; total " + std::to_string(elapsed(start)) + " ms");
         timing_summary();
         if (o.show_timing) std::cout << "Nested preparation timings (ms): " << preparation.dump() << '\n';
         for (const auto &path : written) std::cout << "Wrote " << path << '\n';
@@ -283,8 +368,9 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
     } catch (const std::exception &e) {
         progress.finish(completed);
         log.record("ERROR", "stage", current + " failed: " + e.what());
-        log.record("ERROR", "run", "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump() +
-            "; preparation=" + preparation_phases.dump() + "; startup=" + startup_details().dump());
+        log.record("ERROR", "run",
+                   "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump() +
+                       "; preparation=" + preparation_phases.dump() + "; startup=" + startup_details().dump());
         std::cerr << "Sowilo: " << current << " failed: " << e.what() << '\n';
         if (!output_target.empty()) {
             std::cerr << "Failed output: " << output_target << '\n';
@@ -305,34 +391,50 @@ int main(int argc, char **argv) {
     try {
         std::vector<std::string_view> args(argv + 1, argv + argc);
         cli = parse_cli(args);
-        if (cli.command == Command::Render) output = plan_outputs(cli.render, std::filesystem::path(SOWILO_PROJECT_ROOT) / "render.log");
-    } catch (const std::exception &e) { std::cerr << "Sowilo: " << e.what() << "\nUse --help for usage.\n"; return 2; }
+        if (cli.command == Command::Render)
+            output = plan_outputs(cli.render, std::filesystem::path(SOWILO_PROJECT_ROOT) / "render.log");
+    } catch (const std::exception &e) {
+        std::cerr << "Sowilo: " << e.what() << "\nUse --help for usage.\n";
+        return 2;
+    }
     try {
         runes::Context context;
         register_native_backends(context);
         if (cli.command == Command::Render || cli.command == Command::DeviceInfo)
             cli.render.backend = select_backend(context, cli.render.backend);
         switch (cli.command) {
-            case Command::Help: std::cout << render_usage(); return 0;
-            case Command::HelpAll: std::cout << render_usage(true); return 0;
-            case Command::Version:
-                std::cout << "Sowilo " << SOWILO_VERSION << " (" << SOWILO_REVISION << (SOWILO_REVISION_DIRTY ? ", dirty" : "")
-                    << ") / Runes " << SOWILO_RUNES_REVISION << '\n'; return 0;
-            case Command::Validate: {
-                const auto scene = load_scene(cli.render.scene);
-                std::size_t triangles = 0;
-                for (const auto &mesh : scene.meshes) triangles += mesh.triangles.size();
-                std::cout << "Valid Sowilo scene: " << scene.meshes.size() << " meshes, " << triangles << " unique triangles, "
-                    << scene.instances.size() << " instances, " << scene.materials.size() << " materials\n";
-                return 0;
-            }
-            case Command::DeviceInfo: {
-                const auto device = check_gpu(create_backend_device(context, cli.render.backend));
-                std::cout << "Backend: " << cli.render.backend << "\nDevice: " << device.name() << "\nHardware ray tracing: "
-                    << (device.capabilities().ray_tracing ? "available" : "unavailable") << '\n'; return 0;
-            }
-            case Command::Render: return render(context, cli.render, *output, start, elapsed(start));
+        case Command::Help:
+            std::cout << render_usage();
+            return 0;
+        case Command::HelpAll:
+            std::cout << render_usage(true);
+            return 0;
+        case Command::Version:
+            std::cout << "Sowilo " << SOWILO_VERSION << " (" << SOWILO_REVISION
+                      << (SOWILO_REVISION_DIRTY ? ", dirty" : "") << ") / Runes " << SOWILO_RUNES_REVISION << '\n';
+            return 0;
+        case Command::Validate: {
+            const auto scene = load_scene(cli.render.scene);
+            std::size_t triangles = 0;
+            for (const auto &mesh : scene.meshes) triangles += mesh.triangles.size();
+            std::cout << "Valid Sowilo scene: " << scene.meshes.size() << " meshes, " << triangles
+                      << " unique triangles, " << scene.instances.size() << " instances, " << scene.materials.size()
+                      << " materials\n";
+            return 0;
         }
-    } catch (const std::exception &e) { std::cerr << "Sowilo: " << e.what() << '\n'; return 1; }
+        case Command::DeviceInfo: {
+            const auto device = check_gpu(create_backend_device(context, cli.render.backend));
+            std::cout << "Backend: " << cli.render.backend << "\nDevice: " << device.name()
+                      << "\nHardware ray tracing: " << (device.capabilities().ray_tracing ? "available" : "unavailable")
+                      << '\n';
+            return 0;
+        }
+        case Command::Render:
+            return render(context, cli.render, *output, start, elapsed(start));
+        }
+    } catch (const std::exception &e) {
+        std::cerr << "Sowilo: " << e.what() << '\n';
+        return 1;
+    }
     return 1;
 }

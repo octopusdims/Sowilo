@@ -8,24 +8,28 @@
 
 namespace sowilo {
 
-struct Vec2 { float x{}, y{}; };
-struct Vec3 { float x{}, y{}, z{}; };
+struct Vec2 {
+    float x{}, y{};
+};
+struct Vec3 {
+    float x{}, y{}, z{};
+};
 
 // Historical light-power coefficients. Keep double arithmetic here; film
 // response retains its more precise RGB-to-XYZ matrix coefficients.
-constexpr double luminance(Vec3 v) { return .2126*v.x + .7152*v.y + .0722*v.z; }
+constexpr double luminance(Vec3 v) { return .2126 * v.x + .7152 * v.y + .0722 * v.z; }
 
 constexpr bool operator==(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 constexpr bool is_zero(Vec3 v) { return v == Vec3{}; }
 inline Vec3 abs(Vec3 v) { return {std::abs(v.x), std::abs(v.y), std::abs(v.z)}; }
-constexpr Vec3 min(Vec3 a, Vec3 b) { return {std::min(a.x,b.x), std::min(a.y,b.y), std::min(a.z,b.z)}; }
-constexpr Vec3 max(Vec3 a, Vec3 b) { return {std::max(a.x,b.x), std::max(a.y,b.y), std::max(a.z,b.z)}; }
-constexpr Vec2 operator+(Vec2 a, Vec2 b) { return {a.x+b.x, a.y+b.y}; }
-constexpr Vec2 operator-(Vec2 a, Vec2 b) { return {a.x-b.x, a.y-b.y}; }
-constexpr Vec2 operator-(Vec2 v) { return {-v.x,-v.y}; }
-constexpr Vec2 operator*(Vec2 v, float s) { return {v.x*s,v.y*s}; }
-constexpr Vec2 operator*(float s, Vec2 v) { return v*s; }
-constexpr Vec2 operator/(Vec2 v, float s) { return v*(1.f/s); }
+constexpr Vec3 min(Vec3 a, Vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+constexpr Vec3 max(Vec3 a, Vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+constexpr Vec2 operator+(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
+constexpr Vec2 operator-(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
+constexpr Vec2 operator-(Vec2 v) { return {-v.x, -v.y}; }
+constexpr Vec2 operator*(Vec2 v, float s) { return {v.x * s, v.y * s}; }
+constexpr Vec2 operator*(float s, Vec2 v) { return v * s; }
+constexpr Vec2 operator/(Vec2 v, float s) { return v * (1.f / s); }
 
 constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -35,9 +39,7 @@ constexpr Vec3 operator*(float a, Vec3 b) { return b * a; }
 constexpr Vec3 operator*(Vec3 a, Vec3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
 constexpr Vec3 operator/(Vec3 a, float b) { return a * (1.f / b); }
 constexpr float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-constexpr Vec3 cross(Vec3 a, Vec3 b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
+constexpr Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 inline float length(Vec3 a) { return std::sqrt(dot(a, a)); }
 inline bool finite(Vec3 a) { return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z); }
 inline Vec3 normalize(Vec3 a) {
@@ -61,13 +63,10 @@ inline Mat4 operator*(const Mat4 &a, const Mat4 &b) {
     return result;
 }
 inline Vec3 transform_vector(const Mat4 &m, Vec3 p) {
-    return {m(0, 0) * p.x + m(0, 1) * p.y + m(0, 2) * p.z,
-            m(1, 0) * p.x + m(1, 1) * p.y + m(1, 2) * p.z,
+    return {m(0, 0) * p.x + m(0, 1) * p.y + m(0, 2) * p.z, m(1, 0) * p.x + m(1, 1) * p.y + m(1, 2) * p.z,
             m(2, 0) * p.x + m(2, 1) * p.y + m(2, 2) * p.z};
 }
-inline Vec3 transform_point(const Mat4 &m, Vec3 p) {
-    return transform_vector(m, p) + Vec3{m(0, 3), m(1, 3), m(2, 3)};
-}
+inline Vec3 transform_point(const Mat4 &m, Vec3 p) { return transform_vector(m, p) + Vec3{m(0, 3), m(1, 3), m(2, 3)}; }
 // Pass the already computed world_to_object inverse; inverse transpose preserves normals
 // under nonuniform scale. Geometric normals should still be computed from world vertices.
 inline Vec3 transform_normal_unnormalized(const Mat4 &world_to_object, Vec3 n) {
@@ -99,7 +98,9 @@ inline Mat4 inverse_affine(const Mat4 &m) {
     result(2, 1) = static_cast<float>((b * g - a * h) / det);
     result(2, 2) = static_cast<float>((a * e - b * d) / det);
     const Vec3 translation = -transform_vector(result, {m(0, 3), m(1, 3), m(2, 3)});
-    result(0, 3) = translation.x; result(1, 3) = translation.y; result(2, 3) = translation.z;
+    result(0, 3) = translation.x;
+    result(1, 3) = translation.y;
+    result(2, 3) = translation.z;
     for (float value : result.values)
         if (!std::isfinite(value)) throw std::invalid_argument("inverse transform exceeds float range");
     return result;

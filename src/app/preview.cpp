@@ -27,8 +27,7 @@ struct Preview::Impl {
     std::uint32_t width, height;
 
     Impl(const runes::Device &device, std::uint32_t w, std::uint32_t h)
-        : window{{.title = "Sowilo", .size = {w, h}}},
-          stream{check_gpu(device.default_stream())},
+        : window{{.title = "Sowilo", .size = {w, h}}}, stream{check_gpu(device.default_stream())},
           swapchain{check_gpu(device.create_swapchain(window.surface(), {.width = w, .height = h}))},
           display{device, w, h}, width{w}, height{h} {}
 };
@@ -64,7 +63,9 @@ bool Preview::present(const GpuFilmView &film, ToneSettings settings) {
     check_gpu(check_gpu(impl_->stream.submit(std::move(commands))).wait());
     return true;
 }
-void Preview::close() { if (impl_) impl_->window.request_close(); }
+void Preview::close() {
+    if (impl_) impl_->window.request_close();
+}
 void Preview::resize(std::uint32_t width, std::uint32_t height) {
     valid_size(width, height);
     if (open()) impl_->window.resize({width, height});

@@ -7,8 +7,11 @@
 namespace sowilo {
 
 enum GeometryFlag : std::uint32_t {
-    WeightedNormals = 1u, SourceOrientation = 2u, ReverseOrientation = 4u,
-    SwapsHandedness = 8u, TriangleUVs = 16u
+    WeightedNormals = 1u,
+    SourceOrientation = 2u,
+    ReverseOrientation = 4u,
+    SwapsHandedness = 8u,
+    TriangleUVs = 16u
 };
 
 struct GpuScene {
@@ -28,8 +31,12 @@ struct GpuScene {
     bool has_medium_interfaces{};
     std::uint32_t triangle_count{};
     double upload_build_ms{}; // Preparation, transfers and synchronous native builds.
-    double as_build_ms{}; // CPU time inside the synchronous BLAS/TLAS factories.
-    struct MovingInstance { runes::raytracing::Accel accel; std::uint32_t index; Vec3 velocity; };
+    double as_build_ms{};     // CPU time inside the synchronous BLAS/TLAS factories.
+    struct MovingInstance {
+        runes::raytracing::Accel accel;
+        std::uint32_t index;
+        Vec3 velocity;
+    };
     std::vector<MovingInstance> moving;
     runes::Buffer<runes::float3> velocities;
     // Populated only while recording a sample. The uploaded scene remains immutable.
@@ -46,23 +53,26 @@ struct GpuScene {
 } // namespace sowilo
 
 namespace sowilo::gpu {
-inline Hit trace_scene(const GpuScene &scene,const Ray &ray) {
-    if (!scene.accel.valid()) return {Bool{false},Float{ray.t_max},UInt{~0u},UInt{~0u},Float2{runes::float2{}}};
-    auto result=scene.accel->trace_closest(ray);
-    for (const auto &moving:scene.moving) {
-        Float time=0.f;
-        if (scene.time) time=*scene.time;
-        Float limit=ray.t_max;
-        if_(result.hit,[&] { limit=result.t; });
-        const auto offset=scale(Float3{runes::float3{moving.velocity.x,moving.velocity.y,moving.velocity.z}},time);
-        const auto hit=moving.accel->trace_closest(Ray{ray.origin-offset,ray.direction,ray.t_min,limit});
-        if_(hit.hit,[&] { result=hit; result.instance_index=moving.index; });
+inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
+    if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+    auto result = scene.accel->trace_closest(ray);
+    for (const auto &moving : scene.moving) {
+        Float time = 0.f;
+        if (scene.time) time = *scene.time;
+        Float limit = ray.t_max;
+        if_(result.hit, [&] { limit = result.t; });
+        const auto offset = scale(Float3{runes::float3{moving.velocity.x, moving.velocity.y, moving.velocity.z}}, time);
+        const auto hit = moving.accel->trace_closest(Ray{ray.origin - offset, ray.direction, ray.t_min, limit});
+        if_(hit.hit, [&] {
+            result = hit;
+            result.instance_index = moving.index;
+        });
     }
     return result;
 }
-inline Bool occluded_scene(const GpuScene &scene,const Ray &ray) {
+inline Bool occluded_scene(const GpuScene &scene, const Ray &ray) {
     if (!scene.accel.valid()) return Bool{false};
     if (scene.moving.empty()) return scene.accel->occluded(ray);
-    return trace_scene(scene,ray).hit;
+    return trace_scene(scene, ray).hit;
 }
 } // namespace sowilo::gpu

@@ -13,8 +13,7 @@ inline float maximum_extinction(const Medium &medium) {
 // These queries do not validate the medium. Callers retain their own error
 // policy and validation order; in particular upload rejects missing grid assets.
 inline bool has_volume_density(const Medium &medium) {
-    return medium.kind != MediumKind::Grid ||
-        (medium.grid && !medium.grid->empty() && medium.density_scale != 0.f);
+    return medium.kind != MediumKind::Grid || (medium.grid && !medium.grid->empty() && medium.density_scale != 0.f);
 }
 
 // The grid asset must be present when querying a grid region's support.

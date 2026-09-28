@@ -11,19 +11,29 @@
 #include <stdexcept>
 
 namespace {
-void check(bool condition, const char *message) { if (!condition) throw std::runtime_error(message); }
-template<typename F> void rejects(F &&function) {
+void check(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+}
+template <typename F> void rejects(F &&function) {
     bool rejected = false;
-    try { function(); } catch (const std::exception &) { rejected = true; }
+    try {
+        function();
+    } catch (const std::exception &) {
+        rejected = true;
+    }
     check(rejected, "expected failure");
 }
 struct TemporaryDirectory {
-    std::filesystem::path path = std::filesystem::temp_directory_path() /
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
         ("sowilo-film-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     TemporaryDirectory() { std::filesystem::create_directories(path); }
-    ~TemporaryDirectory() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    ~TemporaryDirectory() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
 };
-}
+} // namespace
 int main() {
     try {
         using namespace sowilo;
@@ -34,31 +44,37 @@ int main() {
         rejects([] { Film{1, 1, {{0, std::numeric_limits<float>::infinity(), 0}}, 1}; });
         rejects([] { (void)display_rgb({1, 1, 1}, {std::numeric_limits<float>::infinity()}); });
         rejects([] { (void)display_rgb({0, 0, std::numeric_limits<float>::quiet_NaN()}); });
-        rejects([] { (void)display_rgb({}, {0.f,static_cast<ToneMapping>(99)}); });
+        rejects([] { (void)display_rgb({}, {0.f, static_cast<ToneMapping>(99)}); });
         Film film{2, 2, {{8, 0, 0}, {0, 4, 0}, {0, 0, 2}, {-2, .004f, 80000}}, 2};
         check(film.average(0).x == 4.f && film.sums()[0].x == 8.f, "average must divide sums exactly once");
-        const ToneSettings reinhard{0.f,ToneMapping::Reinhard};
-        const auto standard = display_rgb({.18f,.5f,1.f});
-        check(std::abs(standard.x-.46135613f)<1e-6f && std::abs(standard.y-.73535698f)<1e-6f &&
-              standard.z==1.f, "default Standard encodes linear RGB without a tone curve");
-        check(display_rgb({4,0,0}).x==1.f, "Standard clips HDR highlights to display white");
-        check(std::abs(display_rgb({1, 0, 0},reinhard).x - .73535698f) < 1e-6f, "legacy Reinhard and sRGB transfer");
+        const ToneSettings reinhard{0.f, ToneMapping::Reinhard};
+        const auto standard = display_rgb({.18f, .5f, 1.f});
+        check(std::abs(standard.x - .46135613f) < 1e-6f && std::abs(standard.y - .73535698f) < 1e-6f &&
+                  standard.z == 1.f,
+              "default Standard encodes linear RGB without a tone curve");
+        check(display_rgb({4, 0, 0}).x == 1.f, "Standard clips HDR highlights to display white");
+        check(std::abs(display_rgb({1, 0, 0}, reinhard).x - .73535698f) < 1e-6f, "legacy Reinhard and sRGB transfer");
         check(std::abs(display_rgb({.001f, 0, 0}).x - 12.92f * .001f) < 1e-7f, "Standard linear sRGB segment");
-        check(std::abs(display_rgb({.001f, 0, 0},reinhard).x - 12.92f * .001f / 1.001f) < 1e-7f, "Reinhard linear sRGB segment");
-        for (auto view : {ToneMapping::Standard,ToneMapping::Reinhard}) {
-            check(display_rgb({-1, 0, 0},{0.f,view}).x == 0.f, "negative display radiance is black");
-            check(std::abs(display_rgb({.5f, 0, 0}, {1.f,view}).x - display_rgb({1, 0, 0},{0.f,view}).x) < 1e-6f, "exposure in stops");
-            check(display_rgb({std::numeric_limits<float>::max(),0,0},{1023.f,view}).x==1.f,
+        check(std::abs(display_rgb({.001f, 0, 0}, reinhard).x - 12.92f * .001f / 1.001f) < 1e-7f,
+              "Reinhard linear sRGB segment");
+        for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {
+            check(display_rgb({-1, 0, 0}, {0.f, view}).x == 0.f, "negative display radiance is black");
+            check(std::abs(display_rgb({.5f, 0, 0}, {1.f, view}).x - display_rgb({1, 0, 0}, {0.f, view}).x) < 1e-6f,
+                  "exposure in stops");
+            check(display_rgb({std::numeric_limits<float>::max(), 0, 0}, {1023.f, view}).x == 1.f,
                   "extreme positive exposure produces finite white");
-            check(display_rgb({0,0,0},{1023.f,view}).x==0.f, "black remains black at extreme exposure");
-            check(display_rgb({1,0,0},{-1074.f,view}).x==0.f, "extreme negative exposure produces black");
-            rejects([&] { (void)display_rgb({}, {1024.f,view}); });
-            rejects([&] { (void)display_rgb({}, {-1075.f,view}); });
+            check(display_rgb({0, 0, 0}, {1023.f, view}).x == 0.f, "black remains black at extreme exposure");
+            check(display_rgb({1, 0, 0}, {-1074.f, view}).x == 0.f, "extreme negative exposure produces black");
+            rejects([&] { (void)display_rgb({}, {1024.f, view}); });
+            rejects([&] { (void)display_rgb({}, {-1075.f, view}); });
         }
         TemporaryDirectory temp;
         const auto exr = temp.path / "test.exr", png = temp.path / "test.png";
-        write_exr(exr, film); write_png(png, film);
-        float *rgba = nullptr; int width = 0, height = 0; const char *error = nullptr;
+        write_exr(exr, film);
+        write_png(png, film);
+        float *rgba = nullptr;
+        int width = 0, height = 0;
+        const char *error = nullptr;
         const int loaded = LoadEXR(&rgba, &width, &height, exr.string().c_str(), &error);
         if (error) FreeEXRErrorMessage(error);
         check(loaded == TINYEXR_SUCCESS && width == 2 && height == 2, "EXR decode");
@@ -72,64 +88,81 @@ int main() {
         auto *rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
         check(rgb && width == 2 && height == 2, "PNG decode");
         const auto expected = display_pixels(film);
-        for (std::size_t i = 0; i != expected.size(); ++i) check(rgb[i] == expected[i], "PNG matches preview pixels and row order");
+        for (std::size_t i = 0; i != expected.size(); ++i)
+            check(rgb[i] == expected[i], "PNG matches preview pixels and row order");
         check(rgb[0] > 0 && rgb[1] == 0 && rgb[6] == 0 && rgb[8] > 0, "PNG top row red, bottom row blue");
         stbi_image_free(rgb);
         const auto ppm = temp.path / "test.ppm", pfm = temp.path / "test.pfm";
-        write_ppm(ppm, film); write_pfm(pfm, film);
+        write_ppm(ppm, film);
+        write_pfm(pfm, film);
         std::ifstream ppm_file(ppm, std::ios::binary), pfm_file(pfm, std::ios::binary);
         std::string line;
-        std::getline(ppm_file, line); check(line == "P6", "PPM magic");
-        std::getline(ppm_file, line); check(line == "2 2", "PPM size");
-        std::getline(ppm_file, line); check(line == "255", "PPM depth");
+        std::getline(ppm_file, line);
+        check(line == "P6", "PPM magic");
+        std::getline(ppm_file, line);
+        check(line == "2 2", "PPM size");
+        std::getline(ppm_file, line);
+        check(line == "255", "PPM depth");
         std::vector<unsigned char> ppm_pixels{std::istreambuf_iterator<char>(ppm_file), {}};
         check(ppm_pixels == expected, "PPM matches PNG and preview");
-        std::getline(pfm_file, line); check(line == "PF", "PFM magic");
-        std::getline(pfm_file, line); check(line == "2 2", "PFM size");
         std::getline(pfm_file, line);
-        for (unsigned y : {1u, 0u}) for (unsigned x = 0; x < 2; ++x) {
-            std::array<float, 3> pixel{};
-            pfm_file.read(reinterpret_cast<char *>(pixel.data()), sizeof(pixel));
-            const auto value = film.average(y * 2 + x);
-            check(pixel[0] == value.x && pixel[1] == value.y && pixel[2] == value.z, "PFM linear averages and row order");
-        }
-        ppm_file.close(); pfm_file.close();
+        check(line == "PF", "PFM magic");
+        std::getline(pfm_file, line);
+        check(line == "2 2", "PFM size");
+        std::getline(pfm_file, line);
+        for (unsigned y : {1u, 0u})
+            for (unsigned x = 0; x < 2; ++x) {
+                std::array<float, 3> pixel{};
+                pfm_file.read(reinterpret_cast<char *>(pixel.data()), sizeof(pixel));
+                const auto value = film.average(y * 2 + x);
+                check(pixel[0] == value.x && pixel[1] == value.y && pixel[2] == value.z,
+                      "PFM linear averages and row order");
+            }
+        ppm_file.close();
+        pfm_file.close();
         // Known middle-gray/half/white codes independently lock both file views.
-        const Film patches{1,1,{{.36f,1.f,2.f}},2};
-        for (auto view : {ToneMapping::Standard,ToneMapping::Reinhard}) {
-            const std::array<unsigned char,3> codes = view==ToneMapping::Standard ?
-                std::array<unsigned char,3>{118,188,255} : std::array<unsigned char,3>{109,156,188};
-            write_png(png,patches,{0.f,view}); write_ppm(ppm,patches,{0.f,view});
+        const Film patches{1, 1, {{.36f, 1.f, 2.f}}, 2};
+        for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {
+            const std::array<unsigned char, 3> codes = view == ToneMapping::Standard
+                                                           ? std::array<unsigned char, 3>{118, 188, 255}
+                                                           : std::array<unsigned char, 3>{109, 156, 188};
+            write_png(png, patches, {0.f, view});
+            write_ppm(ppm, patches, {0.f, view});
             rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
-            check(rgb && rgb[0]==codes[0] && rgb[1]==codes[1] && rgb[2]==codes[2],"PNG view reference patches");
+            check(rgb && rgb[0] == codes[0] && rgb[1] == codes[1] && rgb[2] == codes[2], "PNG view reference patches");
             stbi_image_free(rgb);
-            std::ifstream patch_ppm(ppm,std::ios::binary);
-            for (int i=0;i<3;++i) std::getline(patch_ppm,line);
-            for (auto code : codes) check(patch_ppm.get()==code,"PPM view reference patches");
+            std::ifstream patch_ppm(ppm, std::ios::binary);
+            for (int i = 0; i < 3; ++i) std::getline(patch_ppm, line);
+            for (auto code : codes) check(patch_ppm.get() == code, "PPM view reference patches");
         }
-        const Film diagnostic{1,1,{{.5f,0,1}},1};
-        for (auto view : {ToneMapping::Standard,ToneMapping::Reinhard}) {
-            write_png(png, diagnostic, {100.f,view}, true);
+        const Film diagnostic{1, 1, {{.5f, 0, 1}}, 1};
+        for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {
+            write_png(png, diagnostic, {100.f, view}, true);
             rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
-            check(rgb && rgb[0] == 128 && rgb[1] == 0 && rgb[2] == 255, "diagnostic PNG bypasses exposure and transfer");
+            check(rgb && rgb[0] == 128 && rgb[1] == 0 && rgb[2] == 255,
+                  "diagnostic PNG bypasses exposure and transfer");
             stbi_image_free(rgb);
-            write_ppm(ppm, diagnostic, {-100.f,view}, true);
-            std::ifstream raw_ppm(ppm,std::ios::binary);
-            for (int i = 0; i < 3; ++i) std::getline(raw_ppm,line);
+            write_ppm(ppm, diagnostic, {-100.f, view}, true);
+            std::ifstream raw_ppm(ppm, std::ios::binary);
+            for (int i = 0; i < 3; ++i) std::getline(raw_ppm, line);
             check(raw_ppm.get() == 128 && raw_ppm.get() == 0 && raw_ppm.get() == 255, "diagnostic PPM encoding");
             raw_ppm.close();
         }
         const auto unicode = temp.path / std::filesystem::path(u8"中文输出");
         std::filesystem::create_directories(unicode);
-        write_png(unicode/"test.png",film); write_exr(unicode/"test.exr",film);
-        write_ppm(unicode/"test.ppm",film); write_pfm(unicode/"test.pfm",film);
-        check(std::filesystem::file_size(unicode/"test.png") > 0 && std::filesystem::file_size(unicode/"test.exr") > 0,
-            "native Unicode image paths");
+        write_png(unicode / "test.png", film);
+        write_exr(unicode / "test.exr", film);
+        write_ppm(unicode / "test.ppm", film);
+        write_pfm(unicode / "test.pfm", film);
+        check(std::filesystem::file_size(unicode / "test.png") > 0 &&
+                  std::filesystem::file_size(unicode / "test.exr") > 0,
+              "native Unicode image paths");
         rejects([&] { write_png(temp.path / "missing" / "test.png", film); });
         rejects([&] { write_exr(temp.path / "missing" / "test.exr", film); });
         std::cout << "film tests passed\n";
         return 0;
     } catch (const std::exception &error) {
-        std::cerr << "film tests failed: " << error.what() << '\n'; return 1;
+        std::cerr << "film tests failed: " << error.what() << '\n';
+        return 1;
     }
 }

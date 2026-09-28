@@ -21,11 +21,9 @@ inline Float dielectric_fresnel(F cosine, F eta) {
 // eta<1 remains meaningful for explicitly authored coating indices below 1.
 inline Float diffuse_fresnel(F eta) {
     Float result = 0.f;
-    if_else(eta < 1.f, [&] {
-        result = -.4399f + .7099f / eta - .3319f / (eta * eta) + .0636f / (eta * eta * eta);
-    }, [&] {
-        result = -1.4399f / (eta * eta) + .7099f / eta + .6681f + .0636f * eta;
-    });
+    if_else(
+        eta < 1.f, [&] { result = -.4399f + .7099f / eta - .3319f / (eta * eta) + .0636f / (eta * eta * eta); },
+        [&] { result = -1.4399f / (eta * eta) + .7099f / eta + .6681f + .0636f * eta; });
     return clamp(result, 0.f, .999f);
 }
 
@@ -49,8 +47,8 @@ inline Float conductor_fresnel_channel(F cosine, F eta, F k) {
 
 inline Float3 conductor_fresnel(F cosine, V3 eta, V3 k) {
     return make_float3(conductor_fresnel_channel(cosine, extract<0>(eta), extract<0>(k)),
-        conductor_fresnel_channel(cosine, extract<1>(eta), extract<1>(k)),
-        conductor_fresnel_channel(cosine, extract<2>(eta), extract<2>(k)));
+                       conductor_fresnel_channel(cosine, extract<1>(eta), extract<1>(k)),
+                       conductor_fresnel_channel(cosine, extract<2>(eta), extract<2>(k)));
 }
 
 } // namespace sowilo::gpu

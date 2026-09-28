@@ -9,8 +9,8 @@ inline void map_surface(const GpuMaterials &materials, U index, Surface &surface
     const auto roots = materials.mapping_roots->read(index);
     Float3 normal = surface.ns;
     if_(extract<1>(roots) != 0u, [&] {
-        const auto encoded = texture_value(materials, extract<0>(roots), extract<1>(roots),
-            surface.uv, surface.footprint_u, surface.footprint_v);
+        const auto encoded = texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv,
+                                           surface.footprint_u, surface.footprint_v);
         const auto local = scale(encoded, 2.f) - splat(Float{1.f});
         const auto tangent = normalized(surface.dpdu);
         const auto bitangent = normalized(cross3(surface.ns, tangent));
@@ -19,8 +19,8 @@ inline void map_surface(const GpuMaterials &materials, U index, Surface &surface
     });
     if_(extract<3>(roots) != 0u, [&] {
         auto height = [&](V2 uv) {
-            return extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots),
-                uv, surface.footprint_u, surface.footprint_v));
+            return extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), uv, surface.footprint_u,
+                                            surface.footprint_v));
         };
         // Ray-cone footprints supply finite-difference steps when differentials
         // are unavailable. Keep every evaluation at the same texture LOD.

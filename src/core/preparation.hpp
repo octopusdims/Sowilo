@@ -15,18 +15,26 @@ class PreparationPhase {
     std::chrono::steady_clock::time_point start_;
     int exceptions_ = std::uncaught_exceptions();
     bool finished_{};
-public:
+
+  public:
     PreparationPhase(const PreparationObserver &observer, std::string_view name)
         : observer_(observer), name_(name), start_(std::chrono::steady_clock::now()) {
-        if (observer_) observer_(name_,std::nullopt,false);
+        if (observer_) observer_(name_, std::nullopt, false);
     }
     void finish() {
         if (finished_) return;
         finished_ = true;
-        if (observer_) observer_(name_,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start_).count(),
-            std::uncaught_exceptions() > exceptions_);
+        if (observer_)
+            observer_(name_,
+                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count(),
+                      std::uncaught_exceptions() > exceptions_);
     }
-    ~PreparationPhase() { try { finish(); } catch (...) {} }
+    ~PreparationPhase() {
+        try {
+            finish();
+        } catch (...) {
+        }
+    }
     PreparationPhase(const PreparationPhase &) = delete;
     PreparationPhase &operator=(const PreparationPhase &) = delete;
 };

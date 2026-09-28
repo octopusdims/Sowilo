@@ -11,7 +11,8 @@ namespace sowilo {
 class Preview {
     struct Impl;
     std::unique_ptr<Impl> impl_;
-public:
+
+  public:
     [[nodiscard]] static bool available() noexcept;
     Preview(const runes::Device &, std::uint32_t width, std::uint32_t height);
     ~Preview();

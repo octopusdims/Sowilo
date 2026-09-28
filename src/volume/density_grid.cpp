@@ -27,8 +27,7 @@ static_assert(offsetof(Leaf, mValues) == leaf_values && sizeof(Leaf) == leaf_siz
 [[noreturn]] void bad(const char *message) { throw std::runtime_error(std::string("NanoVDB density: ") + message); }
 } // namespace
 
-DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle,
-                                 const Mat4 &index_to_object) {
+DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle, const Mat4 &index_to_object) {
     const auto *source = handle.grid<float>();
     if (!source || handle.gridCount() != 1) bad("expected one FP32 grid");
     const auto size = handle.bufferSize();
@@ -38,9 +37,8 @@ DensityGrid prepare_density_grid(const nanovdb::GridHandle<nanovdb::HostBuffer> 
     result.index_to_object = index_to_object;
     result.object_to_index = inverse_affine(index_to_object);
     result.hierarchy = build_density_hierarchy(handle);
-    result.nano.root_byte = static_cast<std::uint32_t>(
-        reinterpret_cast<const std::byte *>(&source->tree().root()) -
-        reinterpret_cast<const std::byte *>(handle.data()));
+    result.nano.root_byte = static_cast<std::uint32_t>(reinterpret_cast<const std::byte *>(&source->tree().root()) -
+                                                       reinterpret_cast<const std::byte *>(handle.data()));
     result.nano.words.resize(size / sizeof(std::uint32_t));
     std::memcpy(result.nano.words.data(), handle.data(), size);
     return result;

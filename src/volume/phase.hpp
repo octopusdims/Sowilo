@@ -6,9 +6,14 @@
 
 namespace sowilo::gpu::volume {
 inline Float3 safe_divide(V3 numerator, V3 denominator) {
-    auto component = [&](F n, F d) { Float v = 0.f; if_(d > 0.f, [&] { v = n / d; }); return v; };
+    auto component = [&](F n, F d) {
+        Float v = 0.f;
+        if_(d > 0.f, [&] { v = n / d; });
+        return v;
+    };
     return make_float3(component(extract<0>(numerator), extract<0>(denominator)),
-        component(extract<1>(numerator), extract<1>(denominator)), component(extract<2>(numerator), extract<2>(denominator)));
+                       component(extract<1>(numerator), extract<1>(denominator)),
+                       component(extract<2>(numerator), extract<2>(denominator)));
 }
 // Propagation directions: positive g scatters forward. Stable inverse CDF at g=0.
 inline Float phase(V3 incoming, V3 outgoing, F g) {
@@ -20,8 +25,8 @@ inline Float phase(V3 incoming, V3 outgoing, F g) {
 }
 inline Float3 sample_phase(V3 w, F g, F u, F v) {
     const auto t = 2.f * u - 1.f, d = 1.f + g * t;
-    const auto c = clamp((t * (1.f + g*g) + .5f * g * (3.f + t*t + g*g * (t*t - 1.f))) / (d*d), -1.f, 1.f);
-    const auto s = sqrt(maximum(1.f - c*c, 0.f)), phi = 2.f * pi * v;
+    const auto c = clamp((t * (1.f + g * g) + .5f * g * (3.f + t * t + g * g * (t * t - 1.f))) / (d * d), -1.f, 1.f);
+    const auto s = sqrt(maximum(1.f - c * c, 0.f)), phi = 2.f * pi * v;
     return normalized(Frame{w}.world(make_float3(s * cos(phi), s * sin(phi), c)));
 }
 // Cache scattering coefficients once per real event, and evaluate the full RGB
@@ -31,44 +36,50 @@ class PhaseMixture {
     std::vector<float> anisotropy;
     Float3 total = runes::float3{};
     Float proposal_total = 0.f;
-    void add(const GpuVolume &v,F density) {
-        scattering.push_back(scale(Float3{to_runes(v.sigma_s)},density)); anisotropy.push_back(v.g);
-        total = total + scattering.back(); proposal_total += maximum_component(scattering.back());
+    void add(const GpuVolume &v, F density) {
+        scattering.push_back(scale(Float3{to_runes(v.sigma_s)}, density));
+        anisotropy.push_back(v.g);
+        total = total + scattering.back();
+        proposal_total += maximum_component(scattering.back());
     }
-public:
+
+  public:
     // Use a RayPoint for sampled events so distance weights and phase support
     // share exactly the same coordinate arithmetic and half-open ray interval.
     PhaseMixture(const GpuVolumes &volumes, const RayPoint &point, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
-            if (std::max({v.sigma_s.x,v.sigma_s.y,v.sigma_s.z}) == 0.f) continue;
-            RayDensityQuery query(v,point.origin,point.direction,point.limit,medium);
-            add(v,query.density(point.distance));
+            if (std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) == 0.f) continue;
+            RayDensityQuery query(v, point.origin, point.direction, point.limit, medium);
+            add(v, query.density(point.distance));
         }
     }
     PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
-            if (std::max({v.sigma_s.x,v.sigma_s.y,v.sigma_s.z}) == 0.f) continue;
-            const auto p = transformed(v.world_to_local,position,true);
-            Bool inside = v.unbounded ? Bool{true} : contains(v.bounds,p);
+            if (std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) == 0.f) continue;
+            const auto p = transformed(v.world_to_local, position, true);
+            Bool inside = v.unbounded ? Bool{true} : contains(v.bounds, p);
             if (v.medium_id) inside = inside & (medium == v.medium_id);
             Float density = 0.f;
-            if_(inside, [&] {
-                density = density_at(v,p);
-            });
-            add(v,density);
+            if_(inside, [&] { density = density_at(v, p); });
+            add(v, density);
         }
     }
-    struct Evaluation { Float3 value; Pdf pdf; };
+    struct Evaluation {
+        Float3 value;
+        Pdf pdf;
+    };
     Float3 scattering_coefficient() const { return total; }
     Evaluation evaluate(V3 w, V3 wi) const {
-        Float3 sum = runes::float3{}; Float pdf = 0.f;
+        Float3 sum = runes::float3{};
+        Float pdf = 0.f;
         for (unsigned i = 0; i < scattering.size(); ++i) {
-            const auto p = phase(w,wi,Float{anisotropy[i]});
-            sum = sum + scale(scattering[i],p); pdf += maximum_component(scattering[i])*p;
+            const auto p = phase(w, wi, Float{anisotropy[i]});
+            sum = sum + scale(scattering[i], p);
+            pdf += maximum_component(scattering[i]) * p;
         }
         Float density = 0.f;
-        if_(proposal_total > 0.f, [&] { density = pdf/proposal_total; });
-        return {safe_divide(sum,total),solid_angle_pdf(density)};
+        if_(proposal_total > 0.f, [&] { density = pdf / proposal_total; });
+        return {safe_divide(sum, total), solid_angle_pdf(density)};
     }
     Float3 sample(V3 w, F component, F u, F v) const {
         Float selection = component * proposal_total, g = 0.f;
@@ -78,10 +89,11 @@ public:
             if_(!chosen & (weight > 0.f), [&] {
                 // Retain the last nonzero component if rounding reaches the upper endpoint.
                 g = anisotropy[i];
-                if_(selection < weight, [&] { chosen = true; }); selection -= weight;
+                if_(selection < weight, [&] { chosen = true; });
+                selection -= weight;
             });
         }
-        return sample_phase(w,g,u,v);
+        return sample_phase(w, g, u, v);
     }
 };
 } // namespace sowilo::gpu::volume

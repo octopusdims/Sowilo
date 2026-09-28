@@ -9,7 +9,7 @@ inline Evaluation evaluate_conductor(const BsdfParameters &m, const Surface &sur
                                      TransportMode mode = TransportMode::Radiance) {
     Float3 f = runes::float3{};
     Float pdf = 0.f;
-    const auto frame = microfacet_frame(surface,m);
+    const auto frame = microfacet_frame(surface, m);
     const auto wo_l = frame.local(surface.wo);
     const auto wi_l = frame.local(wi);
     const auto co = extract<2>(wo_l);
@@ -38,7 +38,7 @@ inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &s
         const auto wi = normalized(scale(n, 2.f * cos_i) - surface.wo);
         if_(reflection_hemisphere(surface, wi), [&] {
             result = discrete_scatter(wi, conductor_fresnel(cos_i, m.color, m.absorption), Float{1.f},
-                ScatterFlags::Reflection);
+                                      ScatterFlags::Reflection);
         });
     });
     return result;
@@ -47,23 +47,23 @@ inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &s
 inline Scatter sample_conductor(const BsdfParameters &m, const Surface &surface, F, F u, F v,
                                 TransportMode mode = TransportMode::Radiance) {
     auto result = null_scatter();
-    if_else(m.alpha == 0.f, [&] {
-        result = sample_smooth_conductor(m, surface);
-    }, [&] {
-        const auto frame = microfacet_frame(surface,m);
-        const auto wo = frame.local(surface.wo);
-        if_((m.alpha > 0.f) & (extract<2>(wo) > 1e-8f), [&] {
-            const auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
-            const auto wi_l = normalized(scale(wm, 2.f * dot3(wo, wm)) - wo);
-            if_(extract<2>(wi_l) > 1e-8f, [&] {
-                const auto wi = normalized(frame.world(wi_l));
-                if_(reflection_hemisphere(surface, wi), [&] {
-                    result = continuous_scatter(evaluate_conductor(m, surface, wi, mode), surface, wi,
-                        ScatterFlags::Reflection);
+    if_else(
+        m.alpha == 0.f, [&] { result = sample_smooth_conductor(m, surface); },
+        [&] {
+            const auto frame = microfacet_frame(surface, m);
+            const auto wo = frame.local(surface.wo);
+            if_((m.alpha > 0.f) & (extract<2>(wo) > 1e-8f), [&] {
+                const auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
+                const auto wi_l = normalized(scale(wm, 2.f * dot3(wo, wm)) - wo);
+                if_(extract<2>(wi_l) > 1e-8f, [&] {
+                    const auto wi = normalized(frame.world(wi_l));
+                    if_(reflection_hemisphere(surface, wi), [&] {
+                        result = continuous_scatter(evaluate_conductor(m, surface, wi, mode), surface, wi,
+                                                    ScatterFlags::Reflection);
+                    });
                 });
             });
         });
-    });
     return result;
 }
 

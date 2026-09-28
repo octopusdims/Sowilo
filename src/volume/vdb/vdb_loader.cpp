@@ -29,7 +29,8 @@ std::shared_ptr<const DensityGrid> load_vdb_density(const std::filesystem::path 
     grid.reset();
     return std::make_shared<DensityGrid>(prepare_density_grid(handle, index_to_object));
 #else
-    (void)path; (void)name;
+    (void)path;
+    (void)name;
     throw std::runtime_error(".vdb import requires SOWILO_ENABLE_OPENVDB=ON");
 #endif
 }

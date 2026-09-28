@@ -10,15 +10,20 @@ inline Float square_wave_integral(F x) {
 }
 inline Float odd_fraction(F center, F width) {
     Float value = 0.f;
-    if_else(width > 1e-7f, [&] {
-        auto half_width = width * .5f;
-        value = clamp((square_wave_integral(center + half_width) - square_wave_integral(center - half_width)) / width, 0.f, 1.f);
-    }, [&] {
-        // Floating-point parity also works for negative UVs and avoids a
-        // float-to-int overflow for large, still representable coordinates.
-        auto cell = floor(center);
-        value = cell - 2.f * floor(cell * .5f);
-    });
+    if_else(
+        width > 1e-7f,
+        [&] {
+            auto half_width = width * .5f;
+            value =
+                clamp((square_wave_integral(center + half_width) - square_wave_integral(center - half_width)) / width,
+                      0.f, 1.f);
+        },
+        [&] {
+            // Floating-point parity also works for negative UVs and avoids a
+            // float-to-int overflow for large, still representable coordinates.
+            auto cell = floor(center);
+            value = cell - 2.f * floor(cell * .5f);
+        });
     return value;
 }
 

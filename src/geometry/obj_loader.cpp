@@ -48,7 +48,8 @@ int obj_index(std::string_view token, std::size_t count, const std::string &wher
     const auto parsed = std::from_chars(token.data(), token.data() + token.size(), result);
     if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() || result == 0)
         fail(where, "invalid OBJ index '" + std::string(token) + "'");
-    const std::int64_t resolved = result > 0 ? static_cast<std::int64_t>(result) - 1 : static_cast<std::int64_t>(count) + result;
+    const std::int64_t resolved =
+        result > 0 ? static_cast<std::int64_t>(result) - 1 : static_cast<std::int64_t>(count) + result;
     if (resolved < 0 || resolved >= static_cast<std::int64_t>(count) || resolved > std::numeric_limits<int>::max())
         fail(where, "OBJ index is out of bounds");
     return static_cast<int>(resolved);
@@ -60,7 +61,8 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
     std::ifstream input(path);
     if (!input) fail(label, "cannot open OBJ");
     if (std::filesystem::file_size(path) > (512ull << 20u)) fail(label, "OBJ exceeds 512 MiB limit");
-    Mesh mesh; mesh.name = location(path.stem());
+    Mesh mesh;
+    mesh.name = location(path.stem());
     mesh.preserve_normal_magnitude = preserve_normal_magnitude;
     std::vector<Vec3> positions, normals;
     std::vector<Vec2> uvs;
@@ -73,22 +75,27 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
         line = trim(std::move(line));
         if (line.empty()) continue;
         const auto where = label + ":" + std::to_string(line_number);
-        std::istringstream stream(line); stream.imbue(std::locale::classic());
-        std::string command; stream >> command;
+        std::istringstream stream(line);
+        stream.imbue(std::locale::classic());
+        std::string command;
+        stream >> command;
         if (command == "v" || command == "vn") {
             Vec3 v;
             if (!(stream >> v.x >> v.y >> v.z) || !finite(v)) fail(where, "expected finite OBJ vector");
             no_extra(stream, where);
             if (command == "vn") {
                 if (!std::isfinite(length(v)) || (!preserve_normal_magnitude && !(length(v) > 0.f)))
-                    fail(where, preserve_normal_magnitude ? "source normal must have finite length" :
-                         "source normal must have finite nonzero length");
+                    fail(where, preserve_normal_magnitude ? "source normal must have finite length"
+                                                          : "source normal must have finite nonzero length");
                 normals.push_back(v);
-            } else positions.push_back(v);
+            } else
+                positions.push_back(v);
         } else if (command == "vt") {
             Vec2 v;
-            if (!(stream >> v.x >> v.y) || !std::isfinite(v.x) || !std::isfinite(v.y)) fail(where, "expected finite OBJ UV");
-            no_extra(stream, where); uvs.push_back(v);
+            if (!(stream >> v.x >> v.y) || !std::isfinite(v.x) || !std::isfinite(v.y))
+                fail(where, "expected finite OBJ UV");
+            no_extra(stream, where);
+            uvs.push_back(v);
         } else if (command == "f") {
             std::array<std::uint32_t, 3> triangle;
             std::array<ObjCorner, 3> keys;
@@ -100,34 +107,40 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
                 key.position = obj_index(std::string_view(token).substr(0, slash), positions.size(), where);
                 if (slash != std::string::npos) {
                     const auto second = token.find('/', slash + 1);
-                    const std::string_view uv = std::string_view(token).substr(slash + 1, second == std::string::npos ? second : second - slash - 1);
+                    const std::string_view uv = std::string_view(token).substr(
+                        slash + 1, second == std::string::npos ? second : second - slash - 1);
                     if (!uv.empty()) key.uv = obj_index(uv, uvs.size(), where);
                     if (second != std::string::npos) {
                         const auto normal = std::string_view(token).substr(second + 1);
                         if (normal.empty()) fail(where, "missing OBJ normal index after slash");
                         key.normal = obj_index(normal, normals.size(), where);
-                    } else if (uv.empty()) fail(where, "missing OBJ texture index after slash");
+                    } else if (uv.empty())
+                        fail(where, "missing OBJ texture index after slash");
                 }
                 keys[corner] = key;
                 const auto [found, added] = corners.emplace(key, index(mesh.vertices.size(), where));
-                if (added) mesh.vertices.push_back({positions[key.position], key.normal < 0 ? Vec3{} : normals[key.normal],
-                    key.uv < 0 ? Vec2{} : uvs[key.uv], key.normal >= 0, key.uv >= 0});
+                if (added)
+                    mesh.vertices.push_back({positions[key.position], key.normal < 0 ? Vec3{} : normals[key.normal],
+                                             key.uv < 0 ? Vec2{} : uvs[key.uv], key.normal >= 0, key.uv >= 0});
                 triangle[corner] = found->second;
             }
             no_extra(stream, where);
             for (unsigned i = 1; i != 3; ++i)
                 if ((keys[i].normal < 0) != (keys[0].normal < 0) || (keys[i].uv < 0) != (keys[0].uv < 0))
                     fail(where, "each triangle must consistently supply normals and UVs");
-            const auto a = positions[keys[0].position], b = positions[keys[1].position], c = positions[keys[2].position];
+            const auto a = positions[keys[0].position], b = positions[keys[1].position],
+                       c = positions[keys[2].position];
             // No area epsilon: the GPU upload separately requires a positive,
             // representable FP32 world area after the instance transform.
-            if (degenerate_triangle(a,b,c))
+            if (degenerate_triangle(a, b, c))
                 fail(where, "degenerate OBJ triangle has zero area; use an explicit asset repair before loading");
             mesh.triangles.push_back(triangle);
         } else if (command == "s") {
             std::string mode;
             stream >> mode;
-            if (mode != "off" && mode != "0") fail(where, "OBJ smoothing groups require unsupported normal generation; supply explicit source normals");
+            if (mode != "off" && mode != "0")
+                fail(where,
+                     "OBJ smoothing groups require unsupported normal generation; supply explicit source normals");
             no_extra(stream, where);
         } else if (command != "o" && command != "g") {
             fail(where, "unsupported OBJ statement '" + command + "' (materials are bound by the scene)");

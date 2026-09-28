@@ -6,8 +6,8 @@
 #include <limits>
 
 namespace sowilo {
-AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const Camera &camera,
-                      std::uint32_t width, std::uint32_t height) {
+AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const Camera &camera, std::uint32_t width,
+                     std::uint32_t height) {
     const auto count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || count > std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("AOV dimensions must be positive and fit 32-bit pixel addressing");
@@ -19,18 +19,18 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
     auto texcoords = device.create_buffer<runes::float2>(count);
     auto identifiers = device.create_buffer<runes::uint2>(count);
     using namespace gpu;
-    Kernel1D kernel = [scene_template=scene, camera_buffer, settings=camera, width, height](
-        BufferWrite<runes::float4> positions, BufferWrite<runes::float3> geometric_normals,
-        BufferWrite<runes::float3> shading_normals, BufferWrite<runes::float2> texcoords,
-        BufferWrite<runes::uint2> identifiers) {
+    Kernel1D kernel = [scene_template = scene, camera_buffer, settings = camera, width,
+                       height](BufferWrite<runes::float4> positions, BufferWrite<runes::float3> geometric_normals,
+                               BufferWrite<runes::float3> shading_normals, BufferWrite<runes::float2> texcoords,
+                               BufferWrite<runes::uint2> identifiers) {
         const auto index = dispatch_id().x;
-        auto scene=scene_template;
-        const float time=settings.shutter_open+(settings.shutter_close-settings.shutter_open)*.5f;
-        if (!scene.moving.empty()) scene.time=Float{time};
-        auto sample = camera_ray(settings.kind,camera_buffer, index % width, index / width,
-            UInt{width}, UInt{height}, Float{.5f}, Float{.5f});
-        sample.ray.origin=sample.ray.origin+Float3{to_runes(settings.velocity*time)};
-        const auto hit = trace_scene(scene,sample.ray);
+        auto scene = scene_template;
+        const float time = settings.shutter_open + (settings.shutter_close - settings.shutter_open) * .5f;
+        if (!scene.moving.empty()) scene.time = Float{time};
+        auto sample = camera_ray(settings.kind, camera_buffer, index % width, index / width, UInt{width}, UInt{height},
+                                 Float{.5f}, Float{.5f});
+        sample.ray.origin = sample.ray.origin + Float3{to_runes(settings.velocity * time)};
+        const auto hit = trace_scene(scene, sample.ray);
         positions.write(index, pack(Float3{runes::float3{}}, hit.t));
         geometric_normals.write(index, runes::float3{});
         shading_normals.write(index, runes::float3{});
@@ -61,8 +61,14 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
     const auto ids = check_gpu(id_readback.wait());
     AovImage image{width, height, std::vector<AovPixel>(count)};
     for (std::size_t i = 0; i < image.pixels.size(); ++i) {
-        image.pixels[i] = {ids[i][0] != ~0u, {p[i][0], p[i][1], p[i][2]},
-            from_runes(ng[i]), from_runes(ns[i]), {uv[i][0], uv[i][1]}, p[i][3], ids[i][0], ids[i][1]};
+        image.pixels[i] = {ids[i][0] != ~0u,
+                           {p[i][0], p[i][1], p[i][2]},
+                           from_runes(ng[i]),
+                           from_runes(ns[i]),
+                           {uv[i][0], uv[i][1]},
+                           p[i][3],
+                           ids[i][0],
+                           ids[i][1]};
     }
     return image;
 }

@@ -10,7 +10,10 @@ namespace detail {
 inline bool zero_projected_area(double ax, double ay, double bx, double by, double cx, double cy) {
     const std::array terms{ax * by, -ay * bx, bx * cy, -by * cx, cx * ay, -cy * ax};
     double determinant = 0., magnitude = 0.;
-    for (double term : terms) { determinant += term; magnitude += std::abs(term); }
+    for (double term : terms) {
+        determinant += term;
+        magnitude += std::abs(term);
+    }
     // Products of FP32 inputs are exact in FP64. This conservative bound
     // covers rounding in both six-term sums; ambiguous cancellation still
     // uses the original error-free expansion below, never an area epsilon.
@@ -33,14 +36,15 @@ inline bool zero_projected_area(double ax, double ay, double bx, double by, doub
         expansion = next;
         count = size;
     }
-    for (unsigned i = 0; i < count; ++i) if (expansion[i] != 0.) return false;
+    for (unsigned i = 0; i < count; ++i)
+        if (expansion[i] != 0.) return false;
     return true;
 }
 
 } // namespace detail
 inline bool degenerate_triangle(Vec3 a, Vec3 b, Vec3 c) {
-    return detail::zero_projected_area(a.x,a.y,b.x,b.y,c.x,c.y) &&
-        detail::zero_projected_area(a.y,a.z,b.y,b.z,c.y,c.z) &&
-        detail::zero_projected_area(a.z,a.x,b.z,b.x,c.z,c.x);
+    return detail::zero_projected_area(a.x, a.y, b.x, b.y, c.x, c.y) &&
+           detail::zero_projected_area(a.y, a.z, b.y, b.z, c.y, c.z) &&
+           detail::zero_projected_area(a.z, a.x, b.z, b.x, c.z, c.x);
 }
 } // namespace sowilo

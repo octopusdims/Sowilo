@@ -23,17 +23,24 @@
 
 namespace {
 using namespace sowilo;
-void check(bool value, const std::string &message) { if (!value) throw std::runtime_error(message); }
-template<typename F> void rejects(F &&f, const std::string &message) {
+void check(bool value, const std::string &message) {
+    if (!value) throw std::runtime_error(message);
+}
+template <typename F> void rejects(F &&f, const std::string &message) {
     bool rejected = false;
-    try { f(); } catch (const std::exception &) { rejected = true; }
+    try {
+        f();
+    } catch (const std::exception &) {
+        rejected = true;
+    }
     check(rejected, message);
 }
 void near(Vec3 actual, Vec3 expected, float tolerance, const std::string &message) {
     check(finite(actual) && std::abs(actual.x - expected.x) <= tolerance * (1.f + expected.x) &&
-        std::abs(actual.y - expected.y) <= tolerance * (1.f + expected.y) &&
-        std::abs(actual.z - expected.z) <= tolerance * (1.f + expected.z), message +
-        ": actual=" + std::to_string(actual.x) + "," + std::to_string(actual.y) + "," + std::to_string(actual.z));
+              std::abs(actual.y - expected.y) <= tolerance * (1.f + expected.y) &&
+              std::abs(actual.z - expected.z) <= tolerance * (1.f + expected.z),
+          message + ": actual=" + std::to_string(actual.x) + "," + std::to_string(actual.y) + "," +
+              std::to_string(actual.z));
 }
 Vec3 average(const Film &film) {
     Vec3 sum{};
@@ -41,7 +48,8 @@ Vec3 average(const Film &film) {
     return sum / static_cast<float>(film.sums().size());
 }
 void same(const Film &a, const Film &b) {
-    check(a.samples_per_pixel() == b.samples_per_pixel() && a.sums().size() == b.sums().size(), "film metadata differs");
+    check(a.samples_per_pixel() == b.samples_per_pixel() && a.sums().size() == b.sums().size(),
+          "film metadata differs");
     for (std::size_t i = 0; i != a.sums().size(); ++i) {
         const auto x = a.sums()[i], y = b.sums()[i];
         check(x.x == y.x && x.y == y.y && x.z == y.z,
@@ -59,66 +67,92 @@ HostScene environment_plane() {
     scene.environment = std::move(environment);
     return scene;
 }
-MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host,
-    const GpuScene &scene, unsigned width, unsigned height, const RenderSettings &settings) {
+MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
+                                   unsigned width, unsigned height, const RenderSettings &settings) {
     const auto resources = prepare_render_resources(device, host, settings);
     const PreparationObserver observer = [&](std::string_view phase, std::optional<double> ms, bool) {
         if (settings.aovs) {
             std::cout << "AOV " << settings.aovs << ' ' << phase;
-            if (ms) std::cout << ' ' << *ms << " ms";
-            else std::cout << " started";
+            if (ms)
+                std::cout << ' ' << *ms << " ms";
+            else
+                std::cout << " started";
             std::cout << std::endl;
         }
     };
     return MegaPathIntegrator{device, scene, resources, width, height, settings, observer};
 }
-MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host,
-    const GpuScene &scene, unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
+MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
+                                   unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
 }
 void analytic_paths(runes::Device &device) {
-    for (auto kind : {AnalyticLightKind::Point,AnalyticLightKind::Spot,AnalyticLightKind::Directional}) {
-        auto host = environment_plane(); host.environment.reset(); host.camera.fov_degrees = .01f;
-        host.lights.push_back({.kind=kind,.position={0,0,2},.direction={0,0,-1},.intensity={4,8,2}});
-        const auto scene = upload_scene(device,host);
-        auto integrator = make_integrator(device,host,scene,1,1,RenderSettings{.depth=1,.validate_numerics=true});
+    for (auto kind : {AnalyticLightKind::Point, AnalyticLightKind::Spot, AnalyticLightKind::Directional}) {
+        auto host = environment_plane();
+        host.environment.reset();
+        host.camera.fov_degrees = .01f;
+        host.lights.push_back({.kind = kind, .position = {0, 0, 2}, .direction = {0, 0, -1}, .intensity = {4, 8, 2}});
+        const auto scene = upload_scene(device, host);
+        auto integrator =
+            make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 1, .validate_numerics = true});
         (void)integrator.render_batch(8);
-        const float scale = (kind == AnalyticLightKind::Directional ? 1.f : .25f)/std::acos(-1.f);
-        near(average(integrator.film()),Vec3{.4f,.6f,.8f}*Vec3{4,8,2}*scale,1e-5f,"analytic Lambertian lighting");
+        const float scale = (kind == AnalyticLightKind::Directional ? 1.f : .25f) / std::acos(-1.f);
+        near(average(integrator.film()), Vec3{.4f, .6f, .8f} * Vec3{4, 8, 2} * scale, 1e-5f,
+             "analytic Lambertian lighting");
     }
 }
 void motion_paths(runes::Device &device) {
-    auto host=environment_plane(); host.environment.reset();
-    host.camera.position={1,0,2}; host.camera.target={1,0,0}; host.camera.fov_degrees=.001f;
-    host.camera.shutter_close=1;
-    host.meshes[0]=make_quad_mesh({-.25f,-1,0},{.25f,-1,0},{.25f,1,0},{-.25f,1,0});
-    host.instances[0].velocity={2,0,0}; host.instances[0].emitter_index=0u;
-    host.emitters.push_back({"moving",{4,2,1},false});
-    const auto scene=upload_scene(device,host);
-    auto whole=make_integrator(device,host,scene,1,1,RenderSettings{.seed=731,.depth=0,.validate_numerics=true});
+    auto host = environment_plane();
+    host.environment.reset();
+    host.camera.position = {1, 0, 2};
+    host.camera.target = {1, 0, 0};
+    host.camera.fov_degrees = .001f;
+    host.camera.shutter_close = 1;
+    host.meshes[0] = make_quad_mesh({-.25f, -1, 0}, {.25f, -1, 0}, {.25f, 1, 0}, {-.25f, 1, 0});
+    host.instances[0].velocity = {2, 0, 0};
+    host.instances[0].emitter_index = 0u;
+    host.emitters.push_back({"moving", {4, 2, 1}, false});
+    const auto scene = upload_scene(device, host);
+    auto whole =
+        make_integrator(device, host, scene, 1, 1, RenderSettings{.seed = 731, .depth = 0, .validate_numerics = true});
     (void)whole.render_batch(16384);
-    near(average(whole.film()),{1,.5f,.25f},.025f,"continuous shutter exposure of translating emitter");
-    auto split=make_integrator(device,host,scene,1,1,RenderSettings{.seed=731,.depth=0,.validate_numerics=true});
-    (void)split.render_batch(7000); (void)split.render_batch(9384); same(whole.film(),split.film());
-    host.camera.shutter_open=.5f; host.camera.shutter_close=.5f;
-    auto frozen=make_integrator(device,host,scene,1,1,RenderSettings{.depth=0,.validate_numerics=true});
-    (void)frozen.render_batch(8); near(average(frozen.film()),{4,2,1},1e-6f,"zero shutter interval freezes moving geometry");
-    host.camera.shutter_open=0; host.camera.shutter_close=1;
-    host.camera.velocity={-2,0,0}; host.instances[0].velocity={};
-    const auto static_scene=upload_scene(device,host);
-    auto camera=make_integrator(device,host,static_scene,1,1,RenderSettings{.seed=731,.depth=0,.validate_numerics=true});
-    (void)camera.render_batch(16384); same(whole.film(),camera.film());
+    near(average(whole.film()), {1, .5f, .25f}, .025f, "continuous shutter exposure of translating emitter");
+    auto split =
+        make_integrator(device, host, scene, 1, 1, RenderSettings{.seed = 731, .depth = 0, .validate_numerics = true});
+    (void)split.render_batch(7000);
+    (void)split.render_batch(9384);
+    same(whole.film(), split.film());
+    host.camera.shutter_open = .5f;
+    host.camera.shutter_close = .5f;
+    auto frozen = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 0, .validate_numerics = true});
+    (void)frozen.render_batch(8);
+    near(average(frozen.film()), {4, 2, 1}, 1e-6f, "zero shutter interval freezes moving geometry");
+    host.camera.shutter_open = 0;
+    host.camera.shutter_close = 1;
+    host.camera.velocity = {-2, 0, 0};
+    host.instances[0].velocity = {};
+    const auto static_scene = upload_scene(device, host);
+    auto camera = make_integrator(device, host, static_scene, 1, 1,
+                                  RenderSettings{.seed = 731, .depth = 0, .validate_numerics = true});
+    (void)camera.render_batch(16384);
+    same(whole.film(), camera.film());
 }
 void mixed_paths(runes::Device &device) {
-    auto host=environment_plane(); host.environment.reset();
-    host.lights.push_back({.kind=AnalyticLightKind::Directional,.direction={0,0,-1},.intensity={1,1,1}});
-    host.materials[0].color={1,0,0}; host.materials.push_back(Material{.color={0,0,1}});
-    Material mix{.kind=MaterialKind::Mix}; mix.second_material=1; mix.mix_amount=.25f; host.materials.push_back(mix);
-    host.instances[0].material_index=2;
-    const auto scene=upload_scene(device,host);
-    auto integrator=make_integrator(device,host,scene,1,1,RenderSettings{.depth=1,.validate_numerics=true});
+    auto host = environment_plane();
+    host.environment.reset();
+    host.lights.push_back({.kind = AnalyticLightKind::Directional, .direction = {0, 0, -1}, .intensity = {1, 1, 1}});
+    host.materials[0].color = {1, 0, 0};
+    host.materials.push_back(Material{.color = {0, 0, 1}});
+    Material mix{.kind = MaterialKind::Mix};
+    mix.second_material = 1;
+    mix.mix_amount = .25f;
+    host.materials.push_back(mix);
+    host.instances[0].material_index = 2;
+    const auto scene = upload_scene(device, host);
+    auto integrator = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 1, .validate_numerics = true});
     (void)integrator.render_batch(8192);
-    near(average(integrator.film()),Vec3{.75f,0,.25f}/std::acos(-1.f),.01f,"mixed materials shade with their coefficients");
+    near(average(integrator.film()), Vec3{.75f, 0, .25f} / std::acos(-1.f), .01f,
+         "mixed materials shade with their coefficients");
 }
 void batch_and_group(runes::Device &device) {
     const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
@@ -129,14 +163,16 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { (void)whole.gpu_film(); }, "zero-spp GPU film accepted");
     rejects([&] { (void)whole.render_batch(0); }, "zero-sized sample batch accepted");
     const auto stats = whole.render_batch(7);
-    check(stats.first_sample == 0 && stats.sample_count == 7 && stats.completed_spp == 7, "batch statistics sample interval");
-    check(std::isfinite(stats.cpu_ms) && stats.cpu_ms >= 0 && std::isfinite(whole.compile_ms()) && whole.compile_ms() >= 0,
+    check(stats.first_sample == 0 && stats.sample_count == 7 && stats.completed_spp == 7,
+          "batch statistics sample interval");
+    check(std::isfinite(stats.cpu_ms) && stats.cpu_ms >= 0 && std::isfinite(whole.compile_ms()) &&
+              whole.compile_ms() >= 0,
           "invalid host/compile timings");
     check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
     const auto complete = whole.film();
     same(complete, whole.gpu_film().download());
-    auto checked = make_integrator(device, host, gpu, 24, 24,
-        RenderSettings{.seed = 541, .depth = 6, .validate_numerics = true});
+    auto checked =
+        make_integrator(device, host, gpu, 24, 24, RenderSettings{.seed = 541, .depth = 6, .validate_numerics = true});
     (void)checked.render_batch(7);
     same(complete, checked.film());
     const auto mean = average(complete);
@@ -154,7 +190,8 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { (void)split.gpu_film(); }, "pending GPU sums were published");
     rejects([&] { (void)split.aov(Aov::Ng); }, "pending AOV was downloaded");
     std::optional<BatchStatistics> ready;
-    while (!(ready = split.wait_batch_for(std::chrono::milliseconds{5}))) {}
+    while (!(ready = split.wait_batch_for(std::chrono::milliseconds{5}))) {
+    }
     const auto second = *ready;
     check(second.elapsed_ms >= 0 && std::isfinite(second.elapsed_ms), "invalid completion timing");
     rejects([&] { (void)split.poll_batch(); }, "completion was published twice");
@@ -174,52 +211,64 @@ void batch_and_group(runes::Device &device) {
         return owner.gpu_film();
     }();
     same(complete, retained.download());
-    rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); }, "sample interval overflow accepted");
+    rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); },
+            "sample interval overflow accepted");
     same(complete, whole.film());
-    { auto pending_owner = std::move(whole); pending_owner.submit_batch(1); }
+    {
+        auto pending_owner = std::move(whole);
+        pending_owner.submit_batch(1);
+    }
     std::cout << "Cornell finite area lighting and 7 vs 3+4 samples across threadgroup shapes passed\n";
 }
 void thin_lens_paths(runes::Device &device) {
-    auto host = environment_plane(); host.environment.reset();
-    host.camera = {{-.05f,0,2},{-.05f,0,0},{0,1,0},1.f};
+    auto host = environment_plane();
+    host.environment.reset();
+    host.camera = {{-.05f, 0, 2}, {-.05f, 0, 0}, {0, 1, 0}, 1.f};
     host.camera.lens_radius = .5f;
-    host.meshes[0] = make_quad_mesh({-10,-10,0},{0,-10,0},{0,10,0},{-10,10,0});
-    host.emitters.push_back({"half-plane",{1,1,1},true}); host.instances[0].emitter_index = 0u;
-    const auto scene = upload_scene(device,host);
-    for (auto sampler : {SamplerKind::Independent,SamplerKind::Sobol}) {
-        for (float focus : {1.f,2.f}) {
+    host.meshes[0] = make_quad_mesh({-10, -10, 0}, {0, -10, 0}, {0, 10, 0}, {-10, 10, 0});
+    host.emitters.push_back({"half-plane", {1, 1, 1}, true});
+    host.instances[0].emitter_index = 0u;
+    const auto scene = upload_scene(device, host);
+    for (auto sampler : {SamplerKind::Independent, SamplerKind::Sobol}) {
+        for (float focus : {1.f, 2.f}) {
             host.camera.focal_distance = focus;
-            const RenderSettings settings{.seed=439,.depth=0,.sampler=sampler};
-            auto full = make_integrator(device,host,scene,8,8,settings);
+            const RenderSettings settings{.seed = 439, .depth = 0, .sampler = sampler};
+            auto full = make_integrator(device, host, scene, 8, 8, settings);
             (void)full.render_batch(256);
             const auto film = full.film();
             const auto mean = average(film);
-            if (focus == 2.f) near(mean,{1,1,1},0.f,"focal-plane edge stays sharp across lens samples");
+            if (focus == 2.f)
+                near(mean, {1, 1, 1}, 0.f, "focal-plane edge stays sharp across lens samples");
             else {
-                check(mean.x > .45f && mean.x < .7f,"defocused edge must blur across lens samples");
-                auto split = make_integrator(device,host,scene,8,8,settings);
-                (void)split.render_batch(93); (void)split.render_batch(163);
-                same(film,split.film());
+                check(mean.x > .45f && mean.x < .7f, "defocused edge must blur across lens samples");
+                auto split = make_integrator(device, host, scene, 8, 8, settings);
+                (void)split.render_batch(93);
+                (void)split.render_batch(163);
+                same(film, split.film());
             }
         }
     }
 }
 
 void film_response_paths(runes::Device &device) {
-    auto host = environment_plane(); host.environment.reset();
+    auto host = environment_plane();
+    host.environment.reset();
     host.camera.fov_degrees = 1.f;
-    host.meshes[0] = make_quad_mesh({-10,-10,0},{0,-10,0},{0,10,0},{-10,10,0});
-    host.emitters.push_back({"half-plane",{0,0,20},true}); host.instances[0].emitter_index = 0u;
-    const auto scene = upload_scene(device,host);
-    auto raw = make_integrator(device,host,scene,1,1,571,0);
+    host.meshes[0] = make_quad_mesh({-10, -10, 0}, {0, -10, 0}, {0, 10, 0}, {-10, 10, 0});
+    host.emitters.push_back({"half-plane", {0, 0, 20}, true});
+    host.instances[0].emitter_index = 0u;
+    const auto scene = upload_scene(device, host);
+    auto raw = make_integrator(device, host, scene, 1, 1, 571, 0);
     (void)raw.render_batch(4096);
     const auto raw_mean = average(raw.film());
-    check(raw_mean.z > 9.f && raw_mean.z < 11.f,"half-plane fixture sees both bright and black paths");
-    host.film.iso = 200.f; host.film.max_component = 2.f;
-    auto processed = make_integrator(device,host,scene,1,1,571,0);
-    (void)processed.render_batch(197); (void)processed.render_batch(3899);
+    check(raw_mean.z > 9.f && raw_mean.z < 11.f, "half-plane fixture sees both bright and black paths");
+    host.film.iso = 200.f;
+    host.film.max_component = 2.f;
+    auto processed = make_integrator(device, host, scene, 1, 1, 571, 0);
+    (void)processed.render_batch(197);
+    (void)processed.render_batch(3899);
     const auto result = average(processed.film());
-    near(result,{0,0,raw_mean.z*(2.f/(20.f*.95053215f))},.0001f,
+    near(result, {0, 0, raw_mean.z * (2.f / (20.f * .95053215f))}, .0001f,
          "sensor clamp applies to individual paths before averaging, including split batches");
 }
 
@@ -241,14 +290,17 @@ void depth_one_reference(runes::Device &device) {
         // A depth of one allows one BSDF scatter plus its terminal emission ray.
         // Both NEE and BSDF-hit MIS competitors must contribute at that depth.
         near(result, expected, .02f, "constant-environment Lambert integral at depth " + std::to_string(depth));
-        if (first_depth) same(*first_depth, film);
-        else first_depth = film;
-        std::cout << "Lambert environment depth " << depth << ": " << result.x << ',' << result.y << ',' << result.z << '\n';
+        if (first_depth)
+            same(*first_depth, film);
+        else
+            first_depth = film;
+        std::cout << "Lambert environment depth " << depth << ": " << result.x << ',' << result.y << ',' << result.z
+                  << '\n';
     }
     host.environment->projection = EnvironmentProjection::EqualArea;
-    auto equal_area = make_integrator(device,host,gpu,16,16,23,1);
+    auto equal_area = make_integrator(device, host, gpu, 16, 16, 23, 1);
     (void)equal_area.render_batch(256);
-    near(average(equal_area.film()),expected,.02f,"equal-area Lambert integral with both MIS strategies");
+    near(average(equal_area.film()), expected, .02f, "equal-area Lambert integral with both MIS strategies");
 }
 
 void specular_path_regression(runes::Device &device) {
@@ -260,57 +312,67 @@ void specular_path_regression(runes::Device &device) {
     };
     auto host = environment_plane();
     host.camera.fov_degrees = 1.f;
-    host.materials[0] = Material{.name="mirror", .kind=MaterialKind::Conductor,
-        .eta={1,1,1}, .k={2,2,2}, .roughness=0.f};
-    near(render_mean(host, 1, 32), {.5f,1.f,.25f}, .002f,
+    host.materials[0] =
+        Material{.name = "mirror", .kind = MaterialKind::Conductor, .eta = {1, 1, 1}, .k = {2, 2, 2}, .roughness = 0.f};
+    near(render_mean(host, 1, 32), {.5f, 1.f, .25f}, .002f,
          "delta mirror sees environment with Fresnel and unit MIS weight");
     host.environment.reset();
-    host.emitters.push_back({"overhead", {2,4,1}, true});
-    host.meshes.push_back(make_quad_mesh({-100,-100,3},{100,-100,3},{100,100,3},{-100,100,3}));
-    host.instances.push_back(Instance{.name="light", .mesh_index=1, .material_index=0, .emitter_index=0u});
-    near(render_mean(host, 1, 32), {1,2,.5f}, .002f,
-         "delta mirror sees area emitter with unit MIS weight");
+    host.emitters.push_back({"overhead", {2, 4, 1}, true});
+    host.meshes.push_back(make_quad_mesh({-100, -100, 3}, {100, -100, 3}, {100, 100, 3}, {-100, 100, 3}));
+    host.instances.push_back(Instance{.name = "light", .mesh_index = 1, .material_index = 0, .emitter_index = 0u});
+    near(render_mean(host, 1, 32), {1, 2, .5f}, .002f, "delta mirror sees area emitter with unit MIS weight");
 
     // Two interfaces of the same slab have reciprocal radiance eta factors.
     // With a constant environment on both sides, every complete path is white.
     host = environment_plane();
-    host.environment->image.pixels[0] = {1,1,1};
+    host.environment->image.pixels[0] = {1, 1, 1};
     host.camera.fov_degrees = 1.f;
-    host.materials[0] = Material{.name="glass", .kind=MaterialKind::Dielectric, .roughness=0.f, .ior=1.5f};
-    host.meshes.push_back(make_quad_mesh({-100,-100,-1},{-100,100,-1},{100,100,-1},{100,-100,-1}));
-    host.instances.push_back(Instance{.name="slab back", .mesh_index=1, .material_index=0});
-    near(render_mean(host, 12, 1024), {1,1,1}, .012f,
+    host.materials[0] = Material{.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f};
+    host.meshes.push_back(make_quad_mesh({-100, -100, -1}, {-100, 100, -1}, {100, 100, -1}, {100, -100, -1}));
+    host.instances.push_back(Instance{.name = "slab back", .mesh_index = 1, .material_index = 0});
+    near(render_mean(host, 12, 1024), {1, 1, 1}, .012f,
          "glass entry/exit eta and roulette preserve constant environment");
 
     host = environment_plane();
-    host.materials[0] = Material{.name="leaf",.kind=MaterialKind::DiffuseTransmission,.color={.1f,.2f,.3f}};
-    host.environment->image.pixels[0] = {1,1,1};
-    host.materials[0].transmittance = {.6f,.4f,.2f};
-    near(render_mean(host, 2, 1024), {.7f,.6f,.5f}, .02f,
+    host.materials[0] = Material{.name = "leaf", .kind = MaterialKind::DiffuseTransmission, .color = {.1f, .2f, .3f}};
+    host.environment->image.pixels[0] = {1, 1, 1};
+    host.materials[0].transmittance = {.6f, .4f, .2f};
+    near(render_mean(host, 2, 1024), {.7f, .6f, .5f}, .02f,
          "diffuse reflection and transmission share the environment MIS estimator");
     host.camera.position.z = -host.camera.position.z;
-    near(render_mean(host, 2, 1024), {.7f,.6f,.5f}, .02f,
+    near(render_mean(host, 2, 1024), {.7f, .6f, .5f}, .02f,
          "diffuse transmission remains two-sided with the source geometric normal");
 
-    host = environment_plane(); host.environment->image.pixels[0] = {1,1,1}; host.camera.fov_degrees = 1.f;
-    host.materials[0] = Material{.name="buried metal",.kind=MaterialKind::CoatedConductor,.eta={.3f,.6f,.9f},
-        .k={3,4,5},.thickness=100,.roughness=0,.ior=1.5f};
-    near(render_mean(host,2,1024),{.04f,.04f,.04f},.004f,
+    host = environment_plane();
+    host.environment->image.pixels[0] = {1, 1, 1};
+    host.camera.fov_degrees = 1.f;
+    host.materials[0] = Material{.name = "buried metal",
+                                 .kind = MaterialKind::CoatedConductor,
+                                 .eta = {.3f, .6f, .9f},
+                                 .k = {3, 4, 5},
+                                 .thickness = 100,
+                                 .roughness = 0,
+                                 .ior = 1.5f};
+    near(render_mean(host, 2, 1024), {.04f, .04f, .04f}, .004f,
          "smooth coat over an absorbed metal substrate uses delta MIS and independent walk samples");
 
     host = environment_plane();
-    host.camera = {{-.75f,-.75f,2},{-.75f,-.75f,0},{0,1,0},1.f};
-    host.environment->image.pixels[0] = {1,1,1};
-    host.meshes[0] = make_quad_mesh({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0});
-    const std::array<Vec2,4> uv{{{0,0},{1,0},{1,1},{0,1}}};
-    for (unsigned i=0;i<4;++i) { host.meshes[0].vertices[i].uv=uv[i]; host.meshes[0].vertices[i].has_uv=true; }
-    host.checkers.push_back(Checker{.name="cells",.even={.8f,.8f,.8f},.odd={},.uv_scale={4,4}});
-    host.materials[0].checker_index=0u;
-    near(render_mean(host, 4, 1024), {.8f,.8f,.8f}, .02f, "direct resolved checker");
-    host.materials.push_back(Material{.name="matched",.kind=MaterialKind::Dielectric,.roughness=0.f,.ior=1.f});
-    host.meshes.push_back(make_quad_mesh({-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}));
-    host.instances.push_back(Instance{.name="matched pane",.mesh_index=1,.material_index=1});
-    near(render_mean(host, 4, 1024), {.8f,.8f,.8f}, .02f,
+    host.camera = {{-.75f, -.75f, 2}, {-.75f, -.75f, 0}, {0, 1, 0}, 1.f};
+    host.environment->image.pixels[0] = {1, 1, 1};
+    host.meshes[0] = make_quad_mesh({-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0});
+    const std::array<Vec2, 4> uv{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    for (unsigned i = 0; i < 4; ++i) {
+        host.meshes[0].vertices[i].uv = uv[i];
+        host.meshes[0].vertices[i].has_uv = true;
+    }
+    host.checkers.push_back(Checker{.name = "cells", .even = {.8f, .8f, .8f}, .odd = {}, .uv_scale = {4, 4}});
+    host.materials[0].checker_index = 0u;
+    near(render_mean(host, 4, 1024), {.8f, .8f, .8f}, .02f, "direct resolved checker");
+    host.materials.push_back(
+        Material{.name = "matched", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.f});
+    host.meshes.push_back(make_quad_mesh({-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}));
+    host.instances.push_back(Instance{.name = "matched pane", .mesh_index = 1, .material_index = 1});
+    near(render_mean(host, 4, 1024), {.8f, .8f, .8f}, .02f,
          "index-matched transmission preserves the resolved checker footprint");
 }
 void self_intersection_regression(runes::Device &device) {
@@ -341,9 +403,12 @@ void self_intersection_regression(runes::Device &device) {
                 const auto distance = magnitude * (32.f * 0x1p-23f);
                 const auto legacy_error = make_float3(distance, distance, distance);
                 const auto old_origin = offset_ray_origin(surface.position, surface.ng, light.wi, legacy_error);
-                const auto new_origin = offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
-                const auto old_hit = scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
-                const auto new_hit = scene.accel->trace_closest(Ray{new_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
+                const auto new_origin =
+                    offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
+                const auto old_hit =
+                    scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
+                const auto new_hit =
+                    scene.accel->trace_closest(Ray{new_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
                 Float old_t = 0.f;
                 if_(old_hit.hit, [&] { old_t = old_hit.t; });
                 ledger = make_float4(4.f * cosine, cast<float>(old_hit.hit), old_t, cast<float>(new_hit.hit));
@@ -362,24 +427,31 @@ void self_intersection_regression(runes::Device &device) {
     for (const auto &value : values) {
         before += value[0];
         after_legacy += value[1] ? 0. : value[0];
-        old_hits += value[1] != 0.f; new_hits += value[3] != 0.f;
-        if (value[1]) { min_t = std::min(min_t, value[2]); max_t = std::max(max_t, value[2]); }
+        old_hits += value[1] != 0.f;
+        new_hits += value[3] != 0.f;
+        if (value[1]) {
+            min_t = std::min(min_t, value[2]);
+            max_t = std::max(max_t, value[2]);
+        }
     }
     check(new_hits == 0u, "scale-aware ray offset self-intersects the large plane");
-    check(std::abs(before / count - 1.00420346097) < 1e-5, "diagnostic samples differ from independent PCG Lambert estimate");
+    check(std::abs(before / count - 1.00420346097) < 1e-5,
+          "diagnostic samples differ from independent PCG Lambert estimate");
     // The old method need not fail on another GPU; only the new visibility is a contract.
-    std::cout << "large-plane visibility: legacy false hits=" << old_hits << ", t=["
-        << (old_hits ? min_t : 0.f) << ',' << max_t << "], new false hits=" << new_hits
-        << ", unoccluded estimator=" << before / count << ", legacy=" << after_legacy / count << '\n';
+    std::cout << "large-plane visibility: legacy false hits=" << old_hits << ", t=[" << (old_hits ? min_t : 0.f) << ','
+              << max_t << "], new false hits=" << new_hits << ", unoccluded estimator=" << before / count
+              << ", legacy=" << after_legacy / count << '\n';
 }
 void geometric_scale_regression(runes::Device &device) {
     using namespace runes;
     using namespace sowilo::gpu;
     for (unsigned scenario = 0; scenario != 3; ++scenario) {
         auto host = environment_plane();
-        if (scenario == 0) for (auto &vertex : host.meshes[0].vertices) vertex.position = vertex.position * 1e-7f;
-        if (scenario == 2) host.instances[0].object_to_world.values =
-            {-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f, .2f, -.1f, 2.f, 17.f, 0, 0, 0, 1};
+        if (scenario == 0)
+            for (auto &vertex : host.meshes[0].vertices) vertex.position = vertex.position * 1e-7f;
+        if (scenario == 2)
+            host.instances[0].object_to_world.values = {-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f,
+                                                        .2f,    -.1f, 2.f,  17.f,   0,    0,   0,   1};
         const auto scene = upload_scene(device, host);
         const auto &m = host.instances[0].object_to_world;
         const auto &vertices = host.meshes[0].vertices;
@@ -393,8 +465,8 @@ void geometric_scale_regression(runes::Device &device) {
         auto output = device.create_buffer<float4>(4);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
-            const auto hit = scene.accel->trace_closest(Ray{Float3{incoming}, Float3{to_runes(-n)},
-                Float{0.f}, Float{2.f * separation}});
+            const auto hit = scene.accel->trace_closest(
+                Ray{Float3{incoming}, Float3{to_runes(-n)}, Float{0.f}, Float{2.f * separation}});
             Float4 result = float4{-2, 0, 0, 0};
             if_(hit.hit, [&] {
                 const auto surface = surface_interaction(scene, hit, Float3{to_runes(n)}, Float{0.f});
@@ -406,7 +478,7 @@ void geometric_scale_regression(runes::Device &device) {
                 const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
                 const auto distance = dot3(moved - surface.position, scale(surface.ng, side));
                 result = make_float4(cast<float>(blocked), distance,
-                    sqrt(dot3(moved - surface.position, moved - surface.position)), Float{separation});
+                                     sqrt(dot3(moved - surface.position, moved - surface.position)), Float{separation});
             });
             out.write(i, result);
         };
@@ -416,9 +488,11 @@ void geometric_scale_regression(runes::Device &device) {
         check_gpu(check_gpu(device.submit(std::move(commands))).wait());
         const auto values = check_gpu(output.download());
         for (const auto &value : values) {
-            check(value[0] == 0.f, "normal/grazing forward/reverse offset self-hit at geometry scale " + std::to_string(scenario));
+            check(value[0] == 0.f,
+                  "normal/grazing forward/reverse offset self-hit at geometry scale " + std::to_string(scenario));
             check(value[1] > 0.f, "offset did not move outside oriented triangle");
-            check(value[2] < separation * .01f, "ray offset could skip nearby geometry at scale " + std::to_string(scenario));
+            check(value[2] < separation * .01f,
+                  "ray offset could skip nearby geometry at scale " + std::to_string(scenario));
         }
     }
     std::cout << "tiny/large/nonuniform mirrored-shear geometry: forward/reverse and grazing offsets passed\n";
@@ -429,19 +503,20 @@ void finite_failure(runes::Device &device) {
     const float extreme = std::numeric_limits<float>::max();
     host.environment->image.pixels[0] = {extreme, extreme, extreme};
     const auto gpu = upload_scene(device, host);
-    rejects([&] { auto bad = make_integrator(device, host, gpu, 8, 8, 11, ~0u); }, "terminal ray depth overflow accepted");
+    rejects([&] { auto bad = make_integrator(device, host, gpu, 8, 8, 11, ~0u); },
+            "terminal ray depth overflow accepted");
     auto normal = make_integrator(device, host, gpu, 8, 8, 11, 1);
     (void)normal.render_batch(2);
     (void)normal.render_batch(2);
     check(normal.film().samples_per_pixel() == 4, "bad sample prevented normal rendering from continuing");
-    check(normal.numerical_failure_pixels() > 0u,"normal rendering lost numerical failures");
+    check(normal.numerical_failure_pixels() > 0u, "normal rendering lost numerical failures");
     auto normal_split = make_integrator(device, host, gpu, 8, 8, 11, 1);
     for (unsigned i = 0; i < 4; ++i) (void)normal_split.render_batch(1);
     same(normal.film(), normal_split.film());
     check(normal.numerical_failure_pixels() == normal_split.numerical_failure_pixels(),
-        "batch size changed numerical failure reporting");
-    auto integrator = make_integrator(device, host, gpu, 8, 8,
-        RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
+          "batch size changed numerical failure reporting");
+    auto integrator =
+        make_integrator(device, host, gpu, 8, 8, RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
     (void)integrator.render_batch(2);
     (void)integrator.render_batch(2);
     const auto preview = integrator.gpu_film();
@@ -453,7 +528,8 @@ void finite_failure(runes::Device &device) {
     rejects([&] { (void)integrator.gpu_film(); }, "failed batch produced a GPU film");
     rejects([&] { integrator.submit_batch(1); }, "failed integrator accepted a submission");
     rejects([&] { (void)integrator.poll_batch(); }, "failed integrator published completion");
-    rejects([&] { (void)integrator.wait_batch_for(std::chrono::milliseconds{5}); }, "failed integrator accepted a wait");
+    rejects([&] { (void)integrator.wait_batch_for(std::chrono::milliseconds{5}); },
+            "failed integrator accepted a wait");
     rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
 }
 void area_pdf_overflow_failure(runes::Device &device) {
@@ -461,23 +537,24 @@ void area_pdf_overflow_failure(runes::Device &device) {
     host.environment.reset();
     constexpr float radius = 1e-7f, distance = 1e14f;
     host.meshes.push_back(make_quad_mesh({-radius, -radius, distance}, {radius, -radius, distance},
-        {radius, radius, distance}, {-radius, radius, distance}));
+                                         {radius, radius, distance}, {-radius, radius, distance}));
     host.emitters.push_back({.name = "tiny distant emitter", .radiance = {1, 1, 1}, .double_sided = true});
     host.instances.push_back({.name = "tiny distant emitter", .mesh_index = 1u, .emitter_index = 0u});
     const auto &vertices = host.meshes.back().vertices;
-    const float inverse_area = 2.f / length(cross(vertices[1].position - vertices[0].position,
-                                                 vertices[2].position - vertices[0].position));
+    const float inverse_area =
+        2.f / length(cross(vertices[1].position - vertices[0].position, vertices[2].position - vertices[0].position));
     const float distance_squared = distance * distance;
     check(std::isfinite(inverse_area) && std::isfinite(distance_squared) &&
-          double(inverse_area) * distance_squared > std::numeric_limits<float>::max(),
+              double(inverse_area) * distance_squared > std::numeric_limits<float>::max(),
           "overflow fixture requires finite area/distance but an unrepresentable directional density");
     const auto scene = upload_scene(device, host);
-    auto integrator = make_integrator(device, host, scene, 8, 8,
-        RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
+    auto integrator =
+        make_integrator(device, host, scene, 8, 8, RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
     bool rejected = false;
     (void)integrator.render_batch(1);
-    try { (void)integrator.film(); }
-    catch (const std::runtime_error &error) {
+    try {
+        (void)integrator.film();
+    } catch (const std::runtime_error &error) {
         check(std::string{error.what()}.find("non-finite path arithmetic at pixel") != std::string::npos,
               "area PDF overflow failed for an unrelated reason: " + std::string{error.what()});
         rejected = true;
@@ -486,123 +563,132 @@ void area_pdf_overflow_failure(runes::Device &device) {
     check(integrator.completed_spp() == 1u, "completion must track GPU work independently of numerical validation");
     rejects([&] { (void)integrator.film(); }, "area PDF overflow produced a usable film");
     rejects([&] { (void)integrator.render_batch(1); }, "area PDF overflow resumed a partial sum");
-    host.emitters.push_back({.name = "receiver emission", .radiance = {2,3,4}, .double_sided = true});
+    host.emitters.push_back({.name = "receiver emission", .radiance = {2, 3, 4}, .double_sided = true});
     host.instances[0].emitter_index = 1u;
-    const auto emitting_scene = upload_scene(device,host);
+    const auto emitting_scene = upload_scene(device, host);
     auto terminal = make_integrator(device, host, emitting_scene, 8, 8,
-        RenderSettings{.seed = 11, .depth = 0, .light_sampler = LightSamplerKind::Uniform});
+                                    RenderSettings{.seed = 11, .depth = 0, .light_sampler = LightSamplerKind::Uniform});
     (void)terminal.render_batch(4);
-    for (const auto value : terminal.film().sums()) near(value,{8,12,16},0,"terminal emission changed");
+    for (const auto value : terminal.film().sums()) near(value, {8, 12, 16}, 0, "terminal emission changed");
     // A later light-sampling failure must preserve the receiver's emission.
     auto normal = make_integrator(device, host, emitting_scene, 8, 8,
-        RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
+                                  RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
     (void)normal.render_batch(4);
-    same(terminal.film(),normal.film());
-    check(terminal.numerical_failure_pixels() == 0u,"finite terminal emission reported a failure");
-    check(normal.numerical_failure_pixels() > 0u,"light PDF failure was not recorded");
+    same(terminal.film(), normal.film());
+    check(terminal.numerical_failure_pixels() == 0u, "finite terminal emission reported a failure");
+    check(normal.numerical_failure_pixels() > 0u, "light PDF failure was not recorded");
     auto split = make_integrator(device, host, emitting_scene, 8, 8,
-        RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
+                                 RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
     for (unsigned i = 0; i < 4; ++i) (void)split.render_batch(1);
-    same(normal.film(),split.film());
+    same(normal.film(), split.film());
 
     // Inject the same PDF overflow into a large, reachable emitter so BSDF
     // hits exercise the MIS failure without relying on hitting a tiny light.
-    host.meshes[1] = make_quad_mesh({-100,-100,10},{100,-100,10},{100,100,10},{-100,100,10});
-    const auto reachable_scene = upload_scene(device,host);
+    host.meshes[1] = make_quad_mesh({-100, -100, 10}, {100, -100, 10}, {100, 100, 10}, {-100, 100, 10});
+    const auto reachable_scene = upload_scene(device, host);
     const RenderSettings settings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform};
     auto reference = make_integrator(device, host, reachable_scene, 8, 8, settings);
     (void)reference.render_batch(4);
-    check(average(reference.film()).x > 2.f,"MIS fixture did not receive the second emitter");
-    auto resources = prepare_render_resources(device,host,settings);
+    check(average(reference.film()).x > 2.f, "MIS fixture did not receive the second emitter");
+    auto resources = prepare_render_resources(device, host, settings);
     auto densities = check_gpu(resources.lights.area.inverse_area.download());
     const auto triangles = check_gpu(resources.lights.area.triangles.download());
     for (std::size_t i = 0; i < densities.size(); ++i)
         if (triangles[i][0] == 1u) densities[i] = std::numeric_limits<float>::max();
     resources.lights.area.inverse_area = check_gpu(device.create_buffer<float>(densities));
-    MegaPathIntegrator failed_pdf{device,reachable_scene,resources,8,8,settings};
+    MegaPathIntegrator failed_pdf{device, reachable_scene, resources, 8, 8, settings};
     (void)failed_pdf.render_batch(4);
     for (const auto value : failed_pdf.film().sums())
-        near(value,{8,12,16},0,"failed light PDF changed emission accumulated before MIS");
+        near(value, {8, 12, 16}, 0, "failed light PDF changed emission accumulated before MIS");
     std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";
 }
 void light_strategy_means(runes::Device &device) {
-    for (bool sky : {false,true}) {
-        auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR}/"scenes/cornell_box/scene.json");
+    for (bool sky : {false, true}) {
+        auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
         if (sky) host.environment = environment_plane().environment;
-        const auto scene = upload_scene(device,host);
+        const auto scene = upload_scene(device, host);
         std::optional<Vec3> reference;
-        for (auto strategy : {LightSamplerKind::Uniform,LightSamplerKind::Power,LightSamplerKind::Bvh}) {
-            auto render = make_integrator(device,host,scene,24,24,RenderSettings{51,4,SamplerKind::Independent,strategy});
+        for (auto strategy : {LightSamplerKind::Uniform, LightSamplerKind::Power, LightSamplerKind::Bvh}) {
+            auto render =
+                make_integrator(device, host, scene, 24, 24, RenderSettings{51, 4, SamplerKind::Independent, strategy});
             (void)render.render_batch(256);
             const auto mean = average(render.film());
-            if (reference) near(mean,*reference,.04f,"light strategies agree within sampling error");
-            else reference = mean;
+            if (reference)
+                near(mean, *reference, .04f, "light strategies agree within sampling error");
+            else
+                reference = mean;
         }
     }
     auto host = environment_plane();
     host.environment.reset();
-    host.emitters.push_back({"visible",{.2f,.5f,4.f},true});
+    host.emitters.push_back({"visible", {.2f, .5f, 4.f}, true});
     host.instances[0].emitter_index = 0;
-    auto scene = upload_scene(device,host);
-    auto emission = make_integrator(device,host,scene,2,2,19,0);
+    auto scene = upload_scene(device, host);
+    auto emission = make_integrator(device, host, scene, 2, 2, 19, 0);
     (void)emission.render_batch(1);
-    near(average(emission.film()),{.2f,.5f,4.f},0,"depth zero visible emission");
-    host = environment_plane(); host.camera.target = {0,0,3};
-    scene = upload_scene(device,host);
-    auto sky = make_integrator(device,host,scene,2,2,19,0);
+    near(average(emission.film()), {.2f, .5f, 4.f}, 0, "depth zero visible emission");
+    host = environment_plane();
+    host.camera.target = {0, 0, 3};
+    scene = upload_scene(device, host);
+    auto sky = make_integrator(device, host, scene, 2, 2, 19, 0);
     (void)sky.render_batch(1);
-    near(average(sky.film()),{1,2,.5f},0,"depth zero visible environment");
+    near(average(sky.film()), {1, 2, .5f}, 0, "depth zero visible environment");
 }
 void mapped_normal_aov(runes::Device &device) {
     auto host = environment_plane();
-    host.textures.push_back({.name="tangent-normal", .value={.8f,.5f,.9f}});
+    host.textures.push_back({.name = "tangent-normal", .value = {.8f, .5f, .9f}});
     host.materials[0].normal_texture = ColorTextureRef{0};
     const auto scene = upload_scene(device, host);
-    const RenderSettings settings{.seed=37, .depth=0,
-        .aovs=aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw)};
+    const RenderSettings settings{
+        .seed = 37, .depth = 0, .aovs = aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw)};
     auto integrator = make_integrator(device, host, scene, 4, 4, settings);
     (void)integrator.render_batch(1);
-    near(average(integrator.aov(Aov::Ns)), {.8f,.5f,.9f}, 2e-6f, "path shader applies tangent-space normal map");
-    near(average(integrator.aov(Aov::Ng)), {.5f,.5f,1.f}, 2e-6f, "mapped material retains geometric normal");
-    near(average(integrator.aov(Aov::NsRaw)), {.5f,.5f,1.f}, 2e-6f, "mapped material retains source normal");
+    near(average(integrator.aov(Aov::Ns)), {.8f, .5f, .9f}, 2e-6f, "path shader applies tangent-space normal map");
+    near(average(integrator.aov(Aov::Ng)), {.5f, .5f, 1.f}, 2e-6f, "mapped material retains geometric normal");
+    near(average(integrator.aov(Aov::NsRaw)), {.5f, .5f, 1.f}, 2e-6f, "mapped material retains source normal");
 }
 void sampled_aovs(runes::Device &device) {
     auto host = environment_plane();
-    host.meshes[0] = make_quad_mesh({-.3f,-.3f,0},{.3f,-.3f,0},{.3f,.3f,0},{-.3f,.3f,0});
-    for (auto &vertex : host.meshes[0].vertices) { vertex.normal = {0,0,-1}; vertex.has_normal = true; }
-    const auto scene = upload_scene(device,host);
+    host.meshes[0] = make_quad_mesh({-.3f, -.3f, 0}, {.3f, -.3f, 0}, {.3f, .3f, 0}, {-.3f, .3f, 0});
+    for (auto &vertex : host.meshes[0].vertices) {
+        vertex.normal = {0, 0, -1};
+        vertex.has_normal = true;
+    }
+    const auto scene = upload_scene(device, host);
     const auto masks = boundary_masks(host);
     check(masks.size() == 2 && masks[0] != 7 && masks[1] != 7, "quad diagonal is not a boundary");
-    for (auto sampler : {SamplerKind::Independent,SamplerKind::Sobol}) {
-        RenderSettings settings{19,2,sampler,LightSamplerKind::Bvh,15};
-        auto whole = make_integrator(device,host,scene,16,16,settings);
-        auto split = make_integrator(device,host,scene,16,16,settings);
+    for (auto sampler : {SamplerKind::Independent, SamplerKind::Sobol}) {
+        RenderSettings settings{19, 2, sampler, LightSamplerKind::Bvh, 15};
+        auto whole = make_integrator(device, host, scene, 16, 16, settings);
+        auto split = make_integrator(device, host, scene, 16, 16, settings);
         (void)whole.render_batch(11);
         (void)split.render_batch(3);
         check(split.aov(Aov::Ng).samples_per_pixel() == 3, "partial AOV sample count");
         (void)split.render_batch(8);
         settings.aovs = 0;
-        auto beauty = make_integrator(device,host,scene,16,16,settings);
+        auto beauty = make_integrator(device, host, scene, 16, 16, settings);
         (void)beauty.render_batch(11);
-        same(beauty.film(),whole.film()); same(whole.film(),split.film());
-        for (unsigned i = 0; i < 4; ++i) same(whole.aov(static_cast<Aov>(i)),split.aov(static_cast<Aov>(i)));
+        same(beauty.film(), whole.film());
+        same(whole.film(), split.film());
+        for (unsigned i = 0; i < 4; ++i) same(whole.aov(static_cast<Aov>(i)), split.aov(static_cast<Aov>(i)));
         const auto ng = whole.aov(Aov::Ng), ns = whole.aov(Aov::Ns), raw = whole.aov(Aov::NsRaw);
         bool edge = false, background = false;
         for (unsigned p = 0; p < 256; ++p) {
             const auto n = ng.average(p);
             near(ns.average(p), n, 0.f, "corrected normal");
-            near(raw.average(p), {n.x,n.y,0}, 1e-6f, "raw normal retains authored orientation");
-            near(n, {n.z*.5f,n.z*.5f,n.z}, 1e-6f, "normal diagnostic encoding");
-            edge |= n.z > 0 && n.z < 1; background |= n.z == 0;
+            near(raw.average(p), {n.x, n.y, 0}, 1e-6f, "raw normal retains authored orientation");
+            near(n, {n.z * .5f, n.z * .5f, n.z}, 1e-6f, "normal diagnostic encoding");
+            edge |= n.z > 0 && n.z < 1;
+            background |= n.z == 0;
             if (sampler == SamplerKind::Independent) {
                 unsigned hits = 0;
                 for (unsigned s = 0; s < 11; ++s) {
-                    sampling::Pcg32 rng{19,p,s};
-                    const double x = (2.*((p%16)+rng.next())/16.-1.) * std::tan(std::numbers::pi/12.)*2.;
-                    const double y = (1.-2.*((p/16)+rng.next())/16.) * std::tan(std::numbers::pi/12.)*2.;
+                    sampling::Pcg32 rng{19, p, s};
+                    const double x = (2. * ((p % 16) + rng.next()) / 16. - 1.) * std::tan(std::numbers::pi / 12.) * 2.;
+                    const double y = (1. - 2. * ((p / 16) + rng.next()) / 16.) * std::tan(std::numbers::pi / 12.) * 2.;
                     hits += std::abs(x) < .3 && std::abs(y) < .3;
                 }
-                near(n,{hits/22.f,hits/22.f,hits/11.f},1e-6f,"AOV actual camera sample coverage");
+                near(n, {hits / 22.f, hits / 22.f, hits / 11.f}, 1e-6f, "AOV actual camera sample coverage");
             }
         }
         check(edge && background, "AOV edge coverage and black background");
@@ -616,38 +702,47 @@ void shadow_palette(runes::Device &device) {
         out.write(i, gpu::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u), i == 5u));
     };
     const auto pipeline = check_gpu(device.compile(kernel));
-    CommandEncoder commands; check_gpu(commands.dispatch(pipeline(out),7u));
+    CommandEncoder commands;
+    check_gpu(commands.dispatch(pipeline(out), 7u));
     check_gpu(check_gpu(device.submit(std::move(commands))).wait());
     const auto colors = check_gpu(out.download());
-    const std::array<Vec3,7> expected{{{1,0,0},{.03f,.03f,.03f},{0,1,0},{1,1,0},{0,0,1},{1,0,1},{0,1,1}}};
-    for (unsigned i = 0; i < 7; ++i) near(from_runes(colors[i]),expected[i],0,"shadow diagnostic palette");
+    const std::array<Vec3, 7> expected{
+        {{1, 0, 0}, {.03f, .03f, .03f}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}}};
+    for (unsigned i = 0; i < 7; ++i) near(from_runes(colors[i]), expected[i], 0, "shadow diagnostic palette");
     auto host = environment_plane();
-    host.meshes[0] = make_quad_mesh({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0});
-    const auto scene = upload_scene(device,host);
+    host.meshes[0] = make_quad_mesh({-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0});
+    const auto scene = upload_scene(device, host);
     const auto boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host)));
     Kernel1D trace = [=](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
         gpu::Surface surface;
-        surface.position = float3{0,0,0}; surface.ng = float3{0,0,1}; surface.ns = float3{0,0,1};
-        Float3 origin = float3{0,0,1}, direction = float3{0,0,-1};
-        if_(i == 0u, [&] { surface.ns = float3{0,0,-1}; });
-        if_(i == 1u, [&] { direction = float3{0,0,1}; });
-        if_(i == 3u, [&] { origin = float3{0,0,1e-5f}; });
-        if_((i == 4u) | (i == 5u), [&] { origin = float3{0,0,-1}; direction = float3{0,0,1}; });
-        if_(i == 5u, [&] { origin = float3{-.99f,0,-1}; });
+        surface.position = float3{0, 0, 0};
+        surface.ng = float3{0, 0, 1};
+        surface.ns = float3{0, 0, 1};
+        Float3 origin = float3{0, 0, 1}, direction = float3{0, 0, -1};
+        if_(i == 0u, [&] { surface.ns = float3{0, 0, -1}; });
+        if_(i == 1u, [&] { direction = float3{0, 0, 1}; });
+        if_(i == 3u, [&] { origin = float3{0, 0, 1e-5f}; });
+        if_((i == 4u) | (i == 5u), [&] {
+            origin = float3{0, 0, -1};
+            direction = float3{0, 0, 1};
+        });
+        if_(i == 5u, [&] { origin = float3{-.99f, 0, -1}; });
         // Non-near probes originate a tiny offset from their source surface.
-        if_(i != 3u, [&] { surface.position = origin + Float3{float3{0,0,1e-6f}}; });
+        if_(i != 3u, [&] { surface.position = origin + Float3{float3{0, 0, 1e-6f}}; });
         gpu::ShadowDiagnostic debug;
-        debug.enabled = true; debug.boundaries = boundaries;
+        debug.enabled = true;
+        debug.boundaries = boundaries;
         if_(i == 2u, [&] { debug.instance = 1u; });
-        gpu::record_shadow(scene,surface,Ray{origin,direction,Float{0.f},Float{100.f}},debug);
-        out.write(i,debug.color);
+        gpu::record_shadow(scene, surface, Ray{origin, direction, Float{0.f}, Float{100.f}}, debug);
+        out.write(i, debug.color);
     };
     const auto trace_pipeline = check_gpu(device.compile(trace));
-    CommandEncoder traced; check_gpu(traced.dispatch(trace_pipeline(out),7u));
+    CommandEncoder traced;
+    check_gpu(traced.dispatch(trace_pipeline(out), 7u));
     check_gpu(check_gpu(device.submit(std::move(traced))).wait());
     const auto actual = check_gpu(out.download());
-    for (unsigned i = 0; i < 7; ++i) near(from_runes(actual[i]),expected[i],0,"actual shadow ray classification");
+    for (unsigned i = 0; i < 7; ++i) near(from_runes(actual[i]), expected[i], 0, "actual shadow ray classification");
 }
 } // namespace
 
@@ -656,24 +751,34 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
         const std::pair<const char *, void (*)(runes::Device &)> tests[]{
-            {"batch/group",batch_and_group}, {"self-intersection",self_intersection_regression},
-            {"geometric scales",geometric_scale_regression}, {"depth one",depth_one_reference},
-            {"thin lens",thin_lens_paths},
-            {"analytic lights",analytic_paths},
-            {"motion blur",motion_paths}, {"mixed materials",mixed_paths},
-            {"film response",film_response_paths},
-            {"specular paths",specular_path_regression}, {"finite failure",finite_failure},
-            {"area PDF overflow",area_pdf_overflow_failure}, {"sampled AOVs",sampled_aovs},
-            {"mapped normal AOV",mapped_normal_aov}, {"shadow palette",shadow_palette},
-            {"light strategies",light_strategy_means}};
-        for (const auto &[name,test] : tests) {
+            {"batch/group", batch_and_group},
+            {"self-intersection", self_intersection_regression},
+            {"geometric scales", geometric_scale_regression},
+            {"depth one", depth_one_reference},
+            {"thin lens", thin_lens_paths},
+            {"analytic lights", analytic_paths},
+            {"motion blur", motion_paths},
+            {"mixed materials", mixed_paths},
+            {"film response", film_response_paths},
+            {"specular paths", specular_path_regression},
+            {"finite failure", finite_failure},
+            {"area PDF overflow", area_pdf_overflow_failure},
+            {"sampled AOVs", sampled_aovs},
+            {"mapped normal AOV", mapped_normal_aov},
+            {"shadow palette", shadow_palette},
+            {"light strategies", light_strategy_means}};
+        for (const auto &[name, test] : tests) {
             const auto start = std::chrono::steady_clock::now();
             std::cout << name << " started" << std::endl;
             test(device);
-            std::cout << name << " passed in " <<
-                std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count() << " s" << std::endl;
+            std::cout << name << " passed in "
+                      << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s"
+                      << std::endl;
         }
         std::cout << "mega path renderer tests passed\n";
         return 0;
-    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

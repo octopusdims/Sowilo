@@ -34,19 +34,24 @@ bool near(Vec3 a, Vec3 b, float tolerance = 1e-5f) {
     return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance) && near(a.z, b.z, tolerance);
 }
 struct TemporaryDirectory {
-    std::filesystem::path path = std::filesystem::temp_directory_path() /
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
         ("sowilo-scene-tests-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     TemporaryDirectory() { std::filesystem::create_directories(path); }
-    ~TemporaryDirectory() { std::error_code error; std::filesystem::remove_all(path, error); }
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
 };
 void write_text(const std::filesystem::path &path, const std::string &text) {
-    std::ofstream stream(path, std::ios::binary); stream << text;
+    std::ofstream stream(path, std::ios::binary);
+    stream << text;
     if (!stream) throw std::runtime_error("failed to write test fixture");
 }
-template<typename Function>
-void rejects(Function &&function, std::string_view expected) {
-    try { function(); }
-    catch (const SceneError &error) {
+template <typename Function> void rejects(Function &&function, std::string_view expected) {
+    try {
+        function();
+    } catch (const SceneError &error) {
         check(std::string_view(error.what()).find(expected) != std::string_view::npos,
               "expected error containing '" + std::string(expected) + "', got: " + error.what());
         return;
@@ -54,7 +59,8 @@ void rejects(Function &&function, std::string_view expected) {
     throw std::runtime_error("expected rejection containing '" + std::string(expected) + "'");
 }
 Json read_json(const std::filesystem::path &path) {
-    std::ifstream input(path); return Json::parse(input);
+    std::ifstream input(path);
+    return Json::parse(input);
 }
 void write_pfm(const std::filesystem::path &path, bool little_endian, float scale) {
     std::ofstream output(path, std::ios::binary);
@@ -71,11 +77,13 @@ void write_pfm(const std::filesystem::path &path, bool little_endian, float scal
 void test_scene_contracts(const std::filesystem::path &source, const std::filesystem::path &temp) {
     const auto cornell = load_scene(source / "scenes/cornell_box/scene.json");
     check(cornell.meshes.size() == 8 && cornell.instances.size() == 8, "Cornell geometry/instance count");
-    check(cornell.materials.size() == 3 && cornell.emitters.size() == 1 && !cornell.environment, "Cornell material/light inventory");
+    check(cornell.materials.size() == 3 && cornell.emitters.size() == 1 && !cornell.environment,
+          "Cornell material/light inventory");
     std::size_t triangles = 0;
     for (const auto &mesh : cornell.meshes) triangles += mesh.triangles.size();
     check(triangles == 36, "Cornell quad/box triangle count");
-    check(near(cornell.emitters[0].radiance, {16, 15, 13}) && !cornell.emitters[0].double_sided, "area emission matches the scene input");
+    check(near(cornell.emitters[0].radiance, {16, 15, 13}) && !cornell.emitters[0].double_sided,
+          "area emission matches the scene input");
     const auto &light = cornell.instances.back();
     const auto &mesh = cornell.meshes[light.mesh_index];
     const auto tri = mesh.triangles[0];
@@ -84,7 +92,8 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     const Vec3 c = transform_point(light.object_to_world, mesh.vertices[tri[2]].position);
     check(cross(b - a, c - a).y < 0.f, "Cornell ceiling emitter faces the room");
     check(near(cornell.camera.position, {0.f, 1.f, 3.35f}), "camera preserved");
-    check(!cornell.meshes[0].vertices[1].has_uv && near(cornell.meshes[0].vertices[1].uv.x, 0.f), "generated Cornell geometry must not invent UV coordinates");
+    check(!cornell.meshes[0].vertices[1].has_uv && near(cornell.meshes[0].vertices[1].uv.x, 0.f),
+          "generated Cornell geometry must not invent UV coordinates");
 
     Json document = read_json(source / "scenes/cornell_box/scene.json");
     document["meters_per_unit"] = .01;
@@ -94,19 +103,24 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     write_text(path, document.dump());
     const auto units = load_scene(path);
     check(near(units.camera.position, {0, .01f, .0335f}), "camera units applied once");
-    check(near(transform_point(units.instances[0].object_to_world, {1, 1, 1}), {1.02f, 2.03f, 3.04f}), "instance scale and translation converted to metres once");
+    check(near(transform_point(units.instances[0].object_to_world, {1, 1, 1}), {1.02f, 2.03f, 3.04f}),
+          "instance scale and translation converted to metres once");
     const Vec3 world = transform_point(units.instances[0].object_to_world, {.2f, .3f, .4f});
-    check(near(transform_point(units.instances[0].world_to_object, world), {.2f, .3f, .4f}, 2e-5f), "affine inverse roundtrip");
+    check(near(transform_point(units.instances[0].world_to_object, world), {.2f, .3f, .4f}, 2e-5f),
+          "affine inverse roundtrip");
     const Vec3 transformed_normal = transform_normal(units.instances[0].world_to_object, normalize({1, 1, 0}));
     check(near(transformed_normal, normalize({.5f, 1.f / 3.f, 0})), "normal uses inverse transpose");
-    check(near(units.meshes[0].vertices[0].position, cornell.meshes[0].vertices[0].position), "object-space mesh values remain unchanged by world units");
+    check(near(units.meshes[0].vertices[0].position, cornell.meshes[0].vertices[0].position),
+          "object-space mesh values remain unchanged by world units");
 
     auto bad = [&](Json value, std::string_view expected) {
         write_text(temp / "bad.json", value.dump());
         rejects([&] { (void)load_scene(temp / "bad.json"); }, expected);
     };
     const Json clean = read_json(source / "scenes/cornell_box/scene.json");
-    document = clean; document["meters_per_unit"] = 1e100; bad(document, "finite float range");
+    document = clean;
+    document["meters_per_unit"] = 1e100;
+    bad(document, "finite float range");
     auto oversized = clean.dump();
     const auto number_at = oversized.find("\"meters_per_unit\":");
     check(number_at != std::string::npos, "numeric overflow fixture has units");
@@ -119,46 +133,89 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     const auto geometry_id = document["geometry"][0]["id"];
     document["geometry"][0] = {{"id", geometry_id}, {"type", "obj"}, {"filename", "missing-relative.obj"}};
     bad(document, "asset file does not exist");
-    document = clean; document["instances"][0]["surface"] = "missing"; bad(document, "unknown reference");
-    document = clean; document["surfaces"].push_back(document["surfaces"][0]); bad(document, "duplicate id");
-    document = clean; document["surfaces"][0]["type"] = "glass"; bad(document, "unsupported surface");
-    document = clean; document["surfaces"][0]["roughness"] = .2; bad(document, "unsupported property");
-    document = clean; document["media"][0]["type"] = "homogeneous"; bad(document, "sigma_a");
-    document = clean; document["meters_per_unit"] = 0; bad(document, "must be positive");
-    document = clean; document["instances"][0]["scale"] = {1, 0, 1}; bad(document, "invertible");
-    document = clean; document["instances"][0]["matrix"] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
-    document["instances"][0]["translate"] = {1,2,3}; bad(document, "cannot be combined");
-    document = clean; document["camera"]["target"] = document["camera"]["origin"]; bad(document, "nondegenerate frame");
-    document = clean; document["unknown"] = 1; bad(document, "unsupported property");
     document = clean;
-    document["lights"] = Json::array({{{"id","point"},{"type","point"},{"position",{1,2,3}},{"intensity",{4,5,6}}},
-        {{"id","spot"},{"type","spot"},{"position",{0,2,0}},{"direction",{0,-1,0}},{"intensity",{8,8,8}}},
-        {{"id","sun"},{"type","directional"},{"direction",{0,-1,0}},{"irradiance",{1,1,1}}}});
-    write_text(path,document.dump());
-    check(load_scene(path).lights.size()==3,"analytic light types load");
-    document["lights"][1]["inner_angle"]=40; bad(document,"spot angles");
-    document=clean;
-    document["surfaces"]=Json::array({{{"id","metal"},{"type","conductor"},{"eta",{.2,.5,.9}},{"k",{3,3,3}},{"u_roughness",.2},{"v_roughness",.8}},
-        {{"id","glass"},{"type","thindielectric"},{"ior",1.5}},
-        {{"id","blend"},{"type","mix"},{"first","metal"},{"second","glass"},{"amount",.25}}});
-    for (auto &i:document["instances"]) i["surface"]="blend";
-    write_text(path,document.dump());
-    check(load_scene(path).materials[2].kind==MaterialKind::Mix,"extended materials load");
-    document["surfaces"][2]["first"]="blend"; bad(document,"cycle");
-    document=clean;
-    document["camera"]["type"]="orthographic"; document["camera"]["scale"]=4;
-    document["camera"]["shutter_open"]=0; document["camera"]["shutter_close"]=1;
-    document["camera"]["velocity"]={1,0,0}; document["instances"][0]["velocity"]={2,0,0};
-    document["film"]["filter"]={{"type","mitchell"},{"radius",2}};
-    write_text(path,document.dump());
-    const auto moving=load_scene(path);
-    check(moving.camera.kind==CameraKind::Orthographic && moving.camera.shutter_close==1 &&
-        moving.instances[0].velocity.x==2 && moving.film.filter.kind==FilterKind::Mitchell,"camera, motion and filter contract");
-    document["camera"]["type"]="panorama"; write_text(path,document.dump());
-    check(load_scene(path).camera.kind==CameraKind::Panorama,"panorama camera loads");
-    document["camera"]["shutter_open"]=2; bad(document,"shutter");
-    document["camera"]["shutter_open"]=0; document["film"]["filter"]["radius"]=0; bad(document,"filter");
-    document = clean; document["format"] = "invalid.scene"; bad(document, "expected sowilo.scene");
+    document["instances"][0]["surface"] = "missing";
+    bad(document, "unknown reference");
+    document = clean;
+    document["surfaces"].push_back(document["surfaces"][0]);
+    bad(document, "duplicate id");
+    document = clean;
+    document["surfaces"][0]["type"] = "glass";
+    bad(document, "unsupported surface");
+    document = clean;
+    document["surfaces"][0]["roughness"] = .2;
+    bad(document, "unsupported property");
+    document = clean;
+    document["media"][0]["type"] = "homogeneous";
+    bad(document, "sigma_a");
+    document = clean;
+    document["meters_per_unit"] = 0;
+    bad(document, "must be positive");
+    document = clean;
+    document["instances"][0]["scale"] = {1, 0, 1};
+    bad(document, "invertible");
+    document = clean;
+    document["instances"][0]["matrix"] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    document["instances"][0]["translate"] = {1, 2, 3};
+    bad(document, "cannot be combined");
+    document = clean;
+    document["camera"]["target"] = document["camera"]["origin"];
+    bad(document, "nondegenerate frame");
+    document = clean;
+    document["unknown"] = 1;
+    bad(document, "unsupported property");
+    document = clean;
+    document["lights"] =
+        Json::array({{{"id", "point"}, {"type", "point"}, {"position", {1, 2, 3}}, {"intensity", {4, 5, 6}}},
+                     {{"id", "spot"},
+                      {"type", "spot"},
+                      {"position", {0, 2, 0}},
+                      {"direction", {0, -1, 0}},
+                      {"intensity", {8, 8, 8}}},
+                     {{"id", "sun"}, {"type", "directional"}, {"direction", {0, -1, 0}}, {"irradiance", {1, 1, 1}}}});
+    write_text(path, document.dump());
+    check(load_scene(path).lights.size() == 3, "analytic light types load");
+    document["lights"][1]["inner_angle"] = 40;
+    bad(document, "spot angles");
+    document = clean;
+    document["surfaces"] =
+        Json::array({{{"id", "metal"},
+                      {"type", "conductor"},
+                      {"eta", {.2, .5, .9}},
+                      {"k", {3, 3, 3}},
+                      {"u_roughness", .2},
+                      {"v_roughness", .8}},
+                     {{"id", "glass"}, {"type", "thindielectric"}, {"ior", 1.5}},
+                     {{"id", "blend"}, {"type", "mix"}, {"first", "metal"}, {"second", "glass"}, {"amount", .25}}});
+    for (auto &i : document["instances"]) i["surface"] = "blend";
+    write_text(path, document.dump());
+    check(load_scene(path).materials[2].kind == MaterialKind::Mix, "extended materials load");
+    document["surfaces"][2]["first"] = "blend";
+    bad(document, "cycle");
+    document = clean;
+    document["camera"]["type"] = "orthographic";
+    document["camera"]["scale"] = 4;
+    document["camera"]["shutter_open"] = 0;
+    document["camera"]["shutter_close"] = 1;
+    document["camera"]["velocity"] = {1, 0, 0};
+    document["instances"][0]["velocity"] = {2, 0, 0};
+    document["film"]["filter"] = {{"type", "mitchell"}, {"radius", 2}};
+    write_text(path, document.dump());
+    const auto moving = load_scene(path);
+    check(moving.camera.kind == CameraKind::Orthographic && moving.camera.shutter_close == 1 &&
+              moving.instances[0].velocity.x == 2 && moving.film.filter.kind == FilterKind::Mitchell,
+          "camera, motion and filter contract");
+    document["camera"]["type"] = "panorama";
+    write_text(path, document.dump());
+    check(load_scene(path).camera.kind == CameraKind::Panorama, "panorama camera loads");
+    document["camera"]["shutter_open"] = 2;
+    bad(document, "shutter");
+    document["camera"]["shutter_open"] = 0;
+    document["film"]["filter"]["radius"] = 0;
+    bad(document, "filter");
+    document = clean;
+    document["format"] = "invalid.scene";
+    bad(document, "expected sowilo.scene");
     write_text(temp / "duplicate.json", R"({"format":"sowilo.scene","format":"sowilo.scene"})");
     rejects([&] { (void)load_scene(temp / "duplicate.json"); }, "duplicate JSON key");
     write_text(temp / "syntax.json", "{\n  invalid\n}");
@@ -167,50 +224,55 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
 
     const auto shaderball = load_scene(source / "scenes/shaderball/scene.json");
     check(shaderball.meshes.size() == 4 && shaderball.instances.size() == 4, "Shaderball instance/mesh preservation");
-    check(shaderball.materials.size() == 3 && shaderball.checkers.size() == 1 && shaderball.environment.has_value(), "Shaderball shading inventory");
+    check(shaderball.materials.size() == 3 && shaderball.checkers.size() == 1 && shaderball.environment.has_value(),
+          "Shaderball shading inventory");
     check(shaderball.materials[1].kind == MaterialKind::Plastic && near(shaderball.materials[1].roughness, .001f) &&
-          near(shaderball.materials[1].ior, 1.5f) && !shaderball.materials[1].remap_roughness, "plastic parameters preserved");
-    check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale.x, 20.f), "checker values preserved");
-    check(shaderball.materials[0].checker_index == 0u && shaderball.instances[2].material_index == 1u, "checker and shared material references");
+              near(shaderball.materials[1].ior, 1.5f) && !shaderball.materials[1].remap_roughness,
+          "plastic parameters preserved");
+    check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale.x, 20.f),
+          "checker values preserved");
+    check(shaderball.materials[0].checker_index == 0u && shaderball.instances[2].material_index == 1u,
+          "checker and shared material references");
     const auto &v = shaderball.meshes[0].vertices[1];
-    check(v.has_normal && v.has_uv && near(v.uv.x, 1.f) && near(v.normal.y, -1.f), "OBJ source normal and UV preserved");
+    check(v.has_normal && v.has_uv && near(v.uv.x, 1.f) && near(v.normal.y, -1.f),
+          "OBJ source normal and UV preserved");
     check(shaderball.meshes[3].triangles.size() == 13184, "explicitly repaired Shaderball fixture triangle count");
     const auto &env = *shaderball.environment;
     check(env.image.width == 2048 && env.image.height == 1024, "environment extent preserved");
-    const Vec3 x{env.rotation[0], env.rotation[3], env.rotation[6]}, y{env.rotation[1], env.rotation[4], env.rotation[7]}, z{env.rotation[2], env.rotation[5], env.rotation[8]};
+    const Vec3 x{env.rotation[0], env.rotation[3], env.rotation[6]},
+        y{env.rotation[1], env.rotation[4], env.rotation[7]}, z{env.rotation[2], env.rotation[5], env.rotation[8]};
     check(dot(cross(x, y), z) < -.999f, "inherited environment handedness must not be corrected");
-    check(env.image.pixels.size() == static_cast<std::size_t>(env.image.width) * env.image.height, "environment pixel count");
+    check(env.image.pixels.size() == static_cast<std::size_t>(env.image.width) * env.image.height,
+          "environment pixel count");
 }
 
 void test_json_structure(const std::filesystem::path &source, const std::filesystem::path &temp) {
     const auto path = temp / "json-structure.json";
-    for (const auto input : {
-        R"({"meta":{"x":null,"x":false}})",
-        R"({"meta":[{"x":{},"\u0078":[]}]})",
-        R"({"meta":{"x":[{},{}],"x":0}})",
-        R"({"meta":{"a\u0000b":1,"a\u0000b":2}})"}) {
-        write_text(path,input);
-        rejects([&] { (void)load_scene(path); },"duplicate JSON key");
+    for (const auto input : {R"({"meta":{"x":null,"x":false}})", R"({"meta":[{"x":{},"\u0078":[]}]})",
+                             R"({"meta":{"x":[{},{}],"x":0}})", R"({"meta":{"a\u0000b":1,"a\u0000b":2}})"}) {
+        write_text(path, input);
+        rejects([&] { (void)load_scene(path); }, "duplicate JSON key");
     }
     for (const auto input : {"{", "{\"x\":}", "[{},]", "{} {}", "{\"x\":NaN}", "{\"x\":\"\\uD800\"}"}) {
-        write_text(path,input);
-        rejects([&] { (void)load_scene(path); },"parse error");
+        write_text(path, input);
+        rejects([&] { (void)load_scene(path); }, "parse error");
     }
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     // Exercise nested container pointers across array reallocations, sibling
     // object key scopes, scalar kinds, and a realistically large object array.
-    document["meta"] = {{"values",{nullptr,true,false,-42,18446744073709551615ull,1.25,"text"}},
-        {"nested",Json::array({Json::object(),Json::array(),{{"key",{{"key",1}}}},{{"key",2}}})}};
+    document["meta"] = {
+        {"values", {nullptr, true, false, -42, 18446744073709551615ull, 1.25, "text"}},
+        {"nested", Json::array({Json::object(), Json::array(), {{"key", {{"key", 1}}}}, {{"key", 2}}})}};
     auto instance = document["instances"][0];
     for (unsigned i = 0; i < 20000; ++i) {
         instance["id"] = "extra-" + std::to_string(i);
-        instance["translate"] = {float(i),0,0};
+        instance["translate"] = {float(i), 0, 0};
         document["instances"].push_back(instance);
     }
-    write_text(path,"\xef\xbb\xbf" + document.dump());
+    write_text(path, "\xef\xbb\xbf" + document.dump());
     const auto scene = load_scene(path);
-    check(scene.instances.size() == document["instances"].size(),"large instance array lost entries");
-    check(scene.instances.back().object_to_world(0,3) == 19999.f,"nested arrays corrupted instance values");
+    check(scene.instances.size() == document["instances"].size(), "large instance array lost entries");
+    check(scene.instances.back().object_to_world(0, 3) == 19999.f, "nested arrays corrupted instance values");
 }
 
 void test_assets(const std::filesystem::path &temp) {
@@ -219,7 +281,8 @@ void test_assets(const std::filesystem::path &temp) {
     write_text(obj, prefix + "f -3/-3/-1 -2/-2/-1 -1/-1/-1\n");
     auto mesh = load_obj(obj);
     check(mesh.vertices.size() == 3 && mesh.triangles.size() == 1, "negative OBJ indices");
-    check(near(mesh.vertices[1].position, {1, 0, 0}) && near(mesh.vertices[1].uv.x, 1), "OBJ independent attribute streams");
+    check(near(mesh.vertices[1].position, {1, 0, 0}) && near(mesh.vertices[1].uv.x, 1),
+          "OBJ independent attribute streams");
     check(near(mesh.vertices[0].normal.z, 2.f), "loader preserves source normal values");
     write_text(obj, prefix + "f 1/1/1 2/2/1 4/3/1\n");
     rejects([&] { (void)load_obj(obj); }, "out of bounds");
@@ -238,14 +301,16 @@ void test_assets(const std::filesystem::path &temp) {
     write_text(obj, "v 0 0 0\nv 1 0 0\nv 1 1e-30 0\nf 1 2 3\n");
     check(load_obj(obj).triangles.size() == 1, "tiny nonzero source area must not be discarded with an epsilon");
     write_text(obj, "v 1e30 1e30 0\nv 0 0 0\nv 1 2 0\nf 1 2 3\n");
-    check(load_obj(obj).triangles.size() == 1, "large coordinate cancellation must not misclassify a nonzero source area");
+    check(load_obj(obj).triangles.size() == 1,
+          "large coordinate cancellation must not misclassify a nonzero source area");
 
     for (bool little : {false, true}) {
         const auto pfm = temp / (little ? "little.pfm" : "big.pfm");
         write_pfm(pfm, little, 2.f);
         const auto image = load_pfm(pfm);
         check(image.width == 1 && image.height == 2, "PFM dimensions");
-        check(near(image.pixels[0], {8, 10, 12}) && near(image.pixels[1], {2, 4, 6}), "PFM endianness, scale and row orientation");
+        check(near(image.pixels[0], {8, 10, 12}) && near(image.pixels[1], {2, 4, 6}),
+              "PFM endianness, scale and row orientation");
     }
     write_text(temp / "truncated.pfm", "PF\n1 1\n-1\n");
     rejects([&] { (void)load_pfm(temp / "truncated.pfm"); }, "truncated PFM pixels");
@@ -262,7 +327,9 @@ void test_weighted_normals(const std::filesystem::path &source, const std::files
     check(near(mesh.vertices[1].normal, {1, 0, 2}) && near(mesh.vertices[2].normal, {0, 3, 4}),
           "weighted OBJ retains interpolation magnitudes");
     Mat4 inverse;
-    inverse(0, 0) = -.5f; inverse(1, 1) = 2.f; inverse(2, 2) = .25f;
+    inverse(0, 0) = -.5f;
+    inverse(1, 1) = 2.f;
+    inverse(2, 2) = .25f;
     inverse(1, 0) = .3f;
     check(near(transform_normal_unnormalized(inverse, {2, 3, 4}), {-.1f, 6, 1}),
           "weighted normal uses inverse transpose without normalization");
@@ -270,7 +337,8 @@ void test_weighted_normals(const std::filesystem::path &source, const std::files
 
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     const auto geometry_id = document["geometry"][0]["id"];
-    document["geometry"][0] = {{"id", geometry_id}, {"type", "obj"}, {"filename", "weighted.obj"}, {"normal", "source_weighted"}};
+    document["geometry"][0] = {
+        {"id", geometry_id}, {"type", "obj"}, {"filename", "weighted.obj"}, {"normal", "source_weighted"}};
     const auto path = temp / "weighted.json";
     write_text(path, document.dump());
     check(load_scene(path).meshes[0].preserve_normal_magnitude, "scene selects source-weighted interpolation");
@@ -286,15 +354,18 @@ void test_weighted_normals(const std::filesystem::path &source, const std::files
 void test_image_texture(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     write_pfm(temp / "reflectance.pfm", true, .1f);
-    document["textures"] = Json::array({{{"id", "image"}, {"type", "image"}, {"filename", "reflectance.pfm"},
-        {"coordinates", {{"type", "uv_mapping"}, {"scale", {2, -3}}, {"offset", {.1, .2}}}}}});
+    document["textures"] =
+        Json::array({{{"id", "image"},
+                      {"type", "image"},
+                      {"filename", "reflectance.pfm"},
+                      {"coordinates", {{"type", "uv_mapping"}, {"scale", {2, -3}}, {"offset", {.1, .2}}}}}});
     document["surfaces"][0]["color_texture"] = "image";
     const auto path = temp / "image.json";
     write_text(path, document.dump());
     const auto scene = load_scene(path);
     check(scene.images.size() == 1 && scene.materials[0].image_index == 0u && !scene.materials[0].checker_index,
           "image references are separate from checkers");
-    check(near(scene.images[0].pixel(0), {.4f,.5f,.6f}), "image loader preserves linear RGB and orientation");
+    check(near(scene.images[0].pixel(0), {.4f, .5f, .6f}), "image loader preserves linear RGB and orientation");
     check(near(scene.images[0].uv_scale.y, -3) && near(scene.images[0].uv_offset.x, .1f), "image UV mapping preserved");
     document["textures"].push_back(document["textures"][0]);
     write_text(path, document.dump());
@@ -322,19 +393,20 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     check(!exr_image.has_alpha(), "RGB EXR must not fabricate an alpha plane");
     const float exr_rgba[] = {.25f, .5f, 1.f, .375f};
     const auto alpha_exr = temp / "alpha.exr";
-    check(SaveEXR(exr_rgba, 1, 1, 4, 0, alpha_exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write RGBA EXR fixture");
+    check(SaveEXR(exr_rgba, 1, 1, 4, 0, alpha_exr.string().c_str(), &error) == TINYEXR_SUCCESS,
+          "write RGBA EXR fixture");
     const auto decoded_alpha = load_texture_image(alpha_exr);
-    check(decoded_alpha.has_alpha() && decoded_alpha.alpha_pixels().size() == 1 && near(decoded_alpha.coverage(0), .375f),
+    check(decoded_alpha.has_alpha() && decoded_alpha.alpha_pixels().size() == 1 &&
+              near(decoded_alpha.coverage(0), .375f),
           "EXR alpha remains linear");
     auto document = read_json(source / "scenes/cornell_box/scene.json");
-    document["textures"] = Json::array({{{"id", "png"}, {"type", "image"}, {"filename", "red.png"},
-        {"coordinates", {{"type", "uv_mapping"}}}}});
+    document["textures"] = Json::array(
+        {{{"id", "png"}, {"type", "image"}, {"filename", "red.png"}, {"coordinates", {{"type", "uv_mapping"}}}}});
     document["surfaces"][0]["color_texture"] = "png";
     const auto path = temp / "png.json";
     write_text(path, document.dump());
     const auto scene = load_scene(path);
-    check(scene.images.size() == 1 && near(scene.images[0].pixel(0), {1, 0, 0}),
-          "scene image textures accept PNG");
+    check(scene.images.size() == 1 && near(scene.images[0].pixel(0), {1, 0, 0}), "scene image textures accept PNG");
     write_text(temp / "hdr.exr", "not-an-exr");
     rejects([&] { (void)load_texture_image(temp / "hdr.exr"); }, "EXR");
     write_text(temp / "photo.jpg", "jpeg");
@@ -343,31 +415,37 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     check(SaveEXR(bright, 1, 1, 3, 0, (temp / "bright.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
           "write HDR EXR fixture");
     rejects([&] { (void)load_texture_image(temp / "bright.exr"); }, "image reflectance");
-    check(near(load_radiance_image(temp/"bright.exr").pixels[0],{2,0,0}),"radiance EXR retains values above one");
-    document["environment"] = {{"type","image"},{"filename","bright.exr"},{"projection","equal_area"}};
-    write_text(path,document.dump());
+    check(near(load_radiance_image(temp / "bright.exr").pixels[0], {2, 0, 0}), "radiance EXR retains values above one");
+    document["environment"] = {{"type", "image"}, {"filename", "bright.exr"}, {"projection", "equal_area"}};
+    write_text(path, document.dump());
     const auto hdr = load_scene(path).environment;
-    check(hdr && hdr->projection == EnvironmentProjection::EqualArea && near(hdr->image.pixels[0],{2,0,0}),
+    check(hdr && hdr->projection == EnvironmentProjection::EqualArea && near(hdr->image.pixels[0], {2, 0, 0}),
           "equal-area EXR environment loads without a reflectance clamp");
-    document["environment"]["projection"] = "cube"; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"projection must be");
-    const float negative[] = {-1,0,0};
-    check(SaveEXR(negative,1,1,3,0,(temp/"negative.exr").string().c_str(),&error) == TINYEXR_SUCCESS,"write negative EXR");
-    rejects([&] { (void)load_radiance_image(temp/"negative.exr"); },"radiance must be finite and nonnegative");
+    document["environment"]["projection"] = "cube";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "projection must be");
+    const float negative[] = {-1, 0, 0};
+    check(SaveEXR(negative, 1, 1, 3, 0, (temp / "negative.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
+          "write negative EXR");
+    rejects([&] { (void)load_radiance_image(temp / "negative.exr"); }, "radiance must be finite and nonnegative");
 }
 void test_delta_surfaces(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     document["surfaces"].push_back({{"id", "surface::glass"}, {"type", "dielectric"}, {"ior", 1.5}});
-    document["surfaces"].push_back({{"id", "surface::silver"}, {"type", "conductor"},
-        {"eta", {0.155, 0.142, 0.135}}, {"k", {3.602, 4.183, 4.439}}});
+    document["surfaces"].push_back({{"id", "surface::silver"},
+                                    {"type", "conductor"},
+                                    {"eta", {0.155, 0.142, 0.135}},
+                                    {"k", {3.602, 4.183, 4.439}}});
     const auto path = temp / "delta.json";
     write_text(path, document.dump());
     const auto scene = load_scene(path);
     check(scene.materials.size() == 5, "delta surfaces append to the Cornell inventory");
     check(scene.materials[3].kind == MaterialKind::Dielectric && near(scene.materials[3].ior, 1.5f) &&
-          scene.materials[3].roughness == 0.f, "dielectric IOR preserved as a smooth interface");
+              scene.materials[3].roughness == 0.f,
+          "dielectric IOR preserved as a smooth interface");
     check(scene.materials[4].kind == MaterialKind::Conductor && near(scene.materials[4].eta, {.155f, .142f, .135f}) &&
-          near(scene.materials[4].k, {3.602f, 4.183f, 4.439f}), "conductor RGB eta/k preserved");
+              near(scene.materials[4].k, {3.602f, 4.183f, 4.439f}),
+          "conductor RGB eta/k preserved");
     document["surfaces"].back()["roughness"] = 0.2;
     write_text(path, document.dump());
     check(near(load_scene(path).materials.back().roughness, .2f), "rough conductor scene parameter");
@@ -375,61 +453,79 @@ void test_delta_surfaces(const std::filesystem::path &source, const std::filesys
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "roughness");
     document = read_json(source / "scenes/cornell_box/scene.json");
-    document["surfaces"][0] = {{"id", "surface::white"}, {"type", "conductor"}, {"eta", {0.155, 0.142, 0.135}},
-        {"k", {-1, 0, 0}}};
+    document["surfaces"][0] = {
+        {"id", "surface::white"}, {"type", "conductor"}, {"eta", {0.155, 0.142, 0.135}}, {"k", {-1, 0, 0}}};
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "conductor k");
 }
 void test_diffuse_transmission(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     const auto path = temp / "transmission.json";
-    document["surfaces"][1] = {{"id",document["surfaces"][1]["id"]},{"type","diffusetransmission"}};
-    write_text(path,document.dump());
+    document["surfaces"][1] = {{"id", document["surfaces"][1]["id"]}, {"type", "diffusetransmission"}};
+    write_text(path, document.dump());
     const auto defaults = load_scene(path).materials[1];
-    check(defaults.kind == MaterialKind::DiffuseTransmission && near(defaults.color,{.25f,.25f,.25f}) &&
-          near(defaults.transmittance,{.25f,.25f,.25f}) && defaults.diffuse_scale == 1,"diffuse transmission defaults");
-    document["textures"] = Json::array({{{"id","leaf"},{"type","constant"},{"value_type","color"},{"value",{.2,.5,.7}}}});
-    document["surfaces"][1]["transmittance_texture"] = "leaf"; document["surfaces"][1]["scale"] = .5;
-    write_text(path,document.dump());
+    check(defaults.kind == MaterialKind::DiffuseTransmission && near(defaults.color, {.25f, .25f, .25f}) &&
+              near(defaults.transmittance, {.25f, .25f, .25f}) && defaults.diffuse_scale == 1,
+          "diffuse transmission defaults");
+    document["textures"] =
+        Json::array({{{"id", "leaf"}, {"type", "constant"}, {"value_type", "color"}, {"value", {.2, .5, .7}}}});
+    document["surfaces"][1]["transmittance_texture"] = "leaf";
+    document["surfaces"][1]["scale"] = .5;
+    write_text(path, document.dump());
     const auto leaf = load_scene(path).materials[1];
-    check(leaf.transmittance_texture && leaf.transmittance_texture->index == 0 && leaf.diffuse_scale == .5f,"typed transmittance texture and scale");
-    document["surfaces"][1]["scale"] = -1; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"diffuse scale");
+    check(leaf.transmittance_texture && leaf.transmittance_texture->index == 0 && leaf.diffuse_scale == .5f,
+          "typed transmittance texture and scale");
+    document["surfaces"][1]["scale"] = -1;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "diffuse scale");
     document["surfaces"][1]["scale"] = 1;
-    document["textures"][0]["value_type"] = "float"; document["textures"][0]["value"] = .2;
-    write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"transmittance_texture requires a color");
+    document["textures"][0]["value_type"] = "float";
+    document["textures"][0]["value"] = .2;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "transmittance_texture requires a color");
 }
 void test_layered_materials(const std::filesystem::path &source, const std::filesystem::path &temp) {
-    auto document = read_json(source/"scenes/cornell_box/scene.json");
-    const auto path = temp/"layered.json";
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    const auto path = temp / "layered.json";
     const auto id = document["surfaces"][1]["id"];
-    document["surfaces"][1] = {{"id",id},{"type","coateddiffuse"},{"roughness",0},{"albedo",{.2,.4,.6}},{"g",.3}};
-    write_text(path,document.dump());
+    document["surfaces"][1] = {
+        {"id", id}, {"type", "coateddiffuse"}, {"roughness", 0}, {"albedo", {.2, .4, .6}}, {"g", .3}};
+    write_text(path, document.dump());
     const auto diffuse = load_scene(path).materials[1];
-    check(diffuse.roughness == 0 && near(diffuse.layer_albedo,{.2f,.4f,.6f}) && near(diffuse.phase_g,.3f),"smooth scattering coat parameters");
-    document["surfaces"][1] = {{"id",id},{"type","coatedconductor"},{"substrate_roughness",.3},{"eta",{.3,.6,.9}},{"k",{3,4,5}}};
-    write_text(path,document.dump());
+    check(diffuse.roughness == 0 && near(diffuse.layer_albedo, {.2f, .4f, .6f}) && near(diffuse.phase_g, .3f),
+          "smooth scattering coat parameters");
+    document["surfaces"][1] = {
+        {"id", id}, {"type", "coatedconductor"}, {"substrate_roughness", .3}, {"eta", {.3, .6, .9}}, {"k", {3, 4, 5}}};
+    write_text(path, document.dump());
     const auto metal = load_scene(path).materials[1];
     check(metal.kind == MaterialKind::CoatedConductor && metal.roughness == 0 && metal.ior == 1.5f &&
-        metal.thickness == .01f && metal.substrate_roughness == .3f,"coated conductor preserves distinct interface and substrate");
-    document["surfaces"][1].erase("eta"); document["surfaces"][1].erase("k");
-    document["textures"] = Json::array({{{"id","reflectance"},{"type","constant"},{"value",{.2,.4,.6}}}});
+              metal.thickness == .01f && metal.substrate_roughness == .3f,
+          "coated conductor preserves distinct interface and substrate");
+    document["surfaces"][1].erase("eta");
+    document["surfaces"][1].erase("k");
+    document["textures"] = Json::array({{{"id", "reflectance"}, {"type", "constant"}, {"value", {.2, .4, .6}}}});
     document["surfaces"][1]["reflectance_texture"] = "reflectance";
-    write_text(path,document.dump());
+    write_text(path, document.dump());
     const auto textured = load_scene(path).materials[1];
-    check(textured.conductor_reflectance && textured.color_texture && textured.color_texture->index == 0,"coated conductor reflectance texture");
-    document["surfaces"][1]["eta"] = {1,1,1}; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"eta/k or reflectance");
-    document["surfaces"][1].erase("eta"); document["surfaces"][1]["substrate_roughness"] = 0; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"rough substrate");
-    document["surfaces"][1]["substrate_roughness"] = .3; document["surfaces"][1]["g"] = 2; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"phase g");
+    check(textured.conductor_reflectance && textured.color_texture && textured.color_texture->index == 0,
+          "coated conductor reflectance texture");
+    document["surfaces"][1]["eta"] = {1, 1, 1};
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "eta/k or reflectance");
+    document["surfaces"][1].erase("eta");
+    document["surfaces"][1]["substrate_roughness"] = 0;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "rough substrate");
+    document["surfaces"][1]["substrate_roughness"] = .3;
+    document["surfaces"][1]["g"] = 2;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "phase g");
 }
 void test_alpha_textures(const std::filesystem::path &source, const std::filesystem::path &temp) {
     const auto path = temp / "alpha.json";
     auto document = read_json(source / "scenes/cornell_box/scene.json");
-    document["textures"] = Json::array({{{"id", "cutout"}, {"type", "constant"}, {"value_type", "float"}, {"value", .5}}});
+    document["textures"] =
+        Json::array({{{"id", "cutout"}, {"type", "constant"}, {"value_type", "float"}, {"value", .5}}});
     document["surfaces"][1]["alpha_texture"] = "cutout";
     write_text(path, document.dump());
     const auto scene = load_scene(path);
@@ -457,14 +553,19 @@ void test_alpha_textures(const std::filesystem::path &source, const std::filesys
     const unsigned char rgba[16] = {0, 0, 0, 64, 0, 0, 0, 128, 0, 0, 0, 192, 0, 0, 0, 255};
     check(stbi_write_png((temp / "alpha.png").string().c_str(), 2, 2, 4, rgba, 8) != 0, "write alpha PNG fixture");
     document = read_json(source / "scenes/cornell_box/scene.json");
-    document["textures"] = Json::array({{{"id", "coverage"}, {"type", "image"}, {"filename", "alpha.png"},
-        {"value_type", "float"}, {"channel", "alpha"}, {"coordinates", {{"type", "uv_mapping"}}}}});
+    document["textures"] = Json::array({{{"id", "coverage"},
+                                         {"type", "image"},
+                                         {"filename", "alpha.png"},
+                                         {"value_type", "float"},
+                                         {"channel", "alpha"},
+                                         {"coordinates", {{"type", "uv_mapping"}}}}});
     document["surfaces"][1]["alpha_texture"] = "coverage";
     write_text(path, document.dump());
     const auto alpha_scene = load_scene(path);
     check(alpha_scene.textures[0].channel == 4 && alpha_scene.materials[1].alpha_texture->index == 0u,
           "float image channel alpha parsed for cutouts");
-    check(alpha_scene.images[0].has_alpha() && alpha_scene.images[0].pixel_count() == 4 && near(alpha_scene.images[0].coverage(3), 1.f),
+    check(alpha_scene.images[0].has_alpha() && alpha_scene.images[0].pixel_count() == 4 &&
+              near(alpha_scene.images[0].coverage(3), 1.f),
           "PNG alpha plane decoded linear");
     check(near(alpha_scene.images[0].coverage(0), 64.f / 255.f), "PNG coverage is not sRGB decoded");
     document["textures"][0]["channel"] = "luminance";
@@ -480,101 +581,149 @@ void test_alpha_textures(const std::filesystem::path &source, const std::filesys
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "unsupported property");
 }
-void test_camera(const std::filesystem::path &source,const std::filesystem::path &temp) {
-    auto document = read_json(source/"scenes/cornell_box/scene.json");
+void test_camera(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
     document["meters_per_unit"] = .01;
-    document["camera"] = {{"type","perspective"},{"origin",{0,0,3}},{"target",{0,0,0}},
-        {"fov",50},{"horizontal_flip",true},{"screen_window",{-.5,1.5,-.25,1.}},
-        {"lens_radius",.5},{"focal_distance",10}};
-    const auto path = temp/"camera.json";
-    write_text(path,document.dump());
+    document["camera"] = {{"type", "perspective"},   {"origin", {0, 0, 3}},
+                          {"target", {0, 0, 0}},     {"fov", 50},
+                          {"horizontal_flip", true}, {"screen_window", {-.5, 1.5, -.25, 1.}},
+                          {"lens_radius", .5},       {"focal_distance", 10}};
+    const auto path = temp / "camera.json";
+    write_text(path, document.dump());
     const auto camera = load_scene(path).camera;
-    check(camera.horizontal_flip && camera.screen_window && near((*camera.screen_window)[0],-.5f),"camera crop and handedness parsed");
-    check(near(camera.lens_radius,.005f) && near(camera.focal_distance,.1f),"lens and focus distances scale with scene units");
-    document["camera"]["screen_window"] = {1,0,-1,1}; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"screen window");
+    check(camera.horizontal_flip && camera.screen_window && near((*camera.screen_window)[0], -.5f),
+          "camera crop and handedness parsed");
+    check(near(camera.lens_radius, .005f) && near(camera.focal_distance, .1f),
+          "lens and focus distances scale with scene units");
+    document["camera"]["screen_window"] = {1, 0, -1, 1};
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "screen window");
     document["camera"].erase("screen_window");
-    document["camera"]["focal_distance"] = 0; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"focal distance");
+    document["camera"]["focal_distance"] = 0;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "focal distance");
     document["camera"]["focal_distance"] = 10;
-    document["camera"]["type"] = "pinhole"; write_text(path,document.dump());
-    rejects([&] { (void)load_scene(path); },"zero lens radius");
+    document["camera"]["type"] = "pinhole";
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "zero lens radius");
 }
-void test_film(const std::filesystem::path &source,const std::filesystem::path &temp) {
-    auto document = read_json(source/"scenes/cornell_box/scene.json");
-    document["film"] = {{"resolution",{1120,986}},{"iso",150},{"white_balance",9000},{"max_component",20}};
-    const auto path = temp/"film.json";
-    write_text(path,document.dump());
+void test_film(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    document["film"] = {{"resolution", {1120, 986}}, {"iso", 150}, {"white_balance", 9000}, {"max_component", 20}};
+    const auto path = temp / "film.json";
+    write_text(path, document.dump());
     const auto film = load_scene(path).film;
-    check(film.resolution == std::array<std::uint32_t,2>{1120,986} && film.iso == 150.f &&
-        film.white_balance == 9000.f && film.max_component == 20.f,"source film controls parsed");
+    check(film.resolution == std::array<std::uint32_t, 2>{1120, 986} && film.iso == 150.f &&
+              film.white_balance == 9000.f && film.max_component == 20.f,
+          "source film controls parsed");
     const auto clean = document;
-    for (auto bad : {Json::array({0,1}),Json::array({3.5,2}),Json::array({4294967296ull,1}),Json::array({65536,65536})}) {
-        document = clean; document["film"]["resolution"] = bad; write_text(path,document.dump());
-        rejects([&] { (void)load_scene(path); },"resolution");
+    for (auto bad :
+         {Json::array({0, 1}), Json::array({3.5, 2}), Json::array({4294967296ull, 1}), Json::array({65536, 65536})}) {
+        document = clean;
+        document["film"]["resolution"] = bad;
+        write_text(path, document.dump());
+        rejects([&] { (void)load_scene(path); }, "resolution");
     }
-    for (const auto &[key,value] : std::array<std::pair<const char *,float>,3>{{{"iso",0},{"white_balance",3500},{"max_component",-1}}}) {
-        document = clean; document["film"][key] = value; write_text(path,document.dump());
-        rejects([&] { (void)load_scene(path); },"film");
+    for (const auto &[key, value] :
+         std::array<std::pair<const char *, float>, 3>{{{"iso", 0}, {"white_balance", 3500}, {"max_component", -1}}}) {
+        document = clean;
+        document["film"][key] = value;
+        write_text(path, document.dump());
+        rejects([&] { (void)load_scene(path); }, "film");
     }
 }
 void test_volumes(const std::filesystem::path &temp) {
-    Json document{{"format","sowilo.scene"},{"integrator",{{"type","path"}}},
-        {"camera",{{"type","pinhole"},{"origin",{0,0,-1}},{"target",{0,0,1}}}},
-        {"media",Json::array({{{"id","fog"},{"type","homogeneous"},{"sigma_a",{.1,.2,.3}},{"sigma_s",{.4,.5,.6}}}})},
-        {"volumes",Json::array({{{"id","region"},{"medium","fog"},{"min",{-1,-1,0}},{"max",{1,1,2}}}})}};
-    const auto path=temp/"volumes.json";
-    auto load = [&] { write_text(path,document.dump()); return load_scene(path); };
-    const auto parsed=load();
-    check(parsed.instances.empty() && parsed.media.size()==1 && parsed.volumes.size()==1,"pure volume scene parsed");
-    check(parsed.media[0].g==0 && parsed.media[0].density_scale==1,"medium defaults");
-    const auto clean=document;
-    document["meters_per_unit"]=.01; document["volumes"][0]["scale"]={2,3,4};
-    const auto units=load();
-    check(near(units.volumes[0].object_to_world(2,2),.04f) && near(units.media[0].sigma_a.x,.1f),
+    Json document{
+        {"format", "sowilo.scene"},
+        {"integrator", {{"type", "path"}}},
+        {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
+        {"media",
+         Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {.1, .2, .3}}, {"sigma_s", {.4, .5, .6}}}})},
+        {"volumes", Json::array({{{"id", "region"}, {"medium", "fog"}, {"min", {-1, -1, 0}}, {"max", {1, 1, 2}}}})}};
+    const auto path = temp / "volumes.json";
+    auto load = [&] {
+        write_text(path, document.dump());
+        return load_scene(path);
+    };
+    const auto parsed = load();
+    check(parsed.instances.empty() && parsed.media.size() == 1 && parsed.volumes.size() == 1,
+          "pure volume scene parsed");
+    check(parsed.media[0].g == 0 && parsed.media[0].density_scale == 1, "medium defaults");
+    const auto clean = document;
+    document["meters_per_unit"] = .01;
+    document["volumes"][0]["scale"] = {2, 3, 4};
+    const auto units = load();
+    check(near(units.volumes[0].object_to_world(2, 2), .04f) && near(units.media[0].sigma_a.x, .1f),
           "volume positions convert to metres while coefficients remain inverse metres");
-    document=clean; document["media"][0]["sigma_a"]={-1,0,0}; rejects([&]{(void)load();},"nonnegative");
-    document=clean; document["media"][0]["g"]=1; rejects([&]{(void)load();},"strictly between");
-    try { (void)load(); }
-    catch (const SceneError &error) {
+    document = clean;
+    document["media"][0]["sigma_a"] = {-1, 0, 0};
+    rejects([&] { (void)load(); }, "nonnegative");
+    document = clean;
+    document["media"][0]["g"] = 1;
+    rejects([&] { (void)load(); }, "strictly between");
+    try {
+        (void)load();
+    } catch (const SceneError &error) {
         const std::string message = error.what();
         check(message.find("volumes.json/media/g") != std::string::npos,
               "medium validation lost the scene path and field");
     }
-    document=clean; document["volumes"][0]["medium"]="missing"; rejects([&]{(void)load();},"unknown reference");
-    document=clean; document["volumes"][0]["max"]={-1,1,2}; rejects([&]{(void)load();},"positive extent");
-    document=clean; document["environment_medium"]="fog"; rejects([&]{(void)load();},"unbounded media");
-    document=clean; document["volumes"][0]["scale"]={1,0,1}; rejects([&]{(void)load();},"invertible");
-    document=clean; document["media"].push_back(document["media"][0]); rejects([&]{(void)load();},"duplicate");
-    document=clean; document["media"][0]["emission"]={.1,.2,.3};
-    check(near(load().media[0].emission.y,.2f),"homogeneous emission parsed");
-    document["media"][0]["emission"]={-1,0,0}; rejects([&]{(void)load();},"nonnegative");
+    document = clean;
+    document["volumes"][0]["medium"] = "missing";
+    rejects([&] { (void)load(); }, "unknown reference");
+    document = clean;
+    document["volumes"][0]["max"] = {-1, 1, 2};
+    rejects([&] { (void)load(); }, "positive extent");
+    document = clean;
+    document["environment_medium"] = "fog";
+    rejects([&] { (void)load(); }, "unbounded media");
+    document = clean;
+    document["volumes"][0]["scale"] = {1, 0, 1};
+    rejects([&] { (void)load(); }, "invertible");
+    document = clean;
+    document["media"].push_back(document["media"][0]);
+    rejects([&] { (void)load(); }, "duplicate");
+    document = clean;
+    document["media"][0]["emission"] = {.1, .2, .3};
+    check(near(load().media[0].emission.y, .2f), "homogeneous emission parsed");
+    document["media"][0]["emission"] = {-1, 0, 0};
+    rejects([&] { (void)load(); }, "nonnegative");
 }
-void test_medium_boundaries(const std::filesystem::path &source,const std::filesystem::path &temp) {
-    auto document=read_json(source/"scenes/cornell_box/scene.json");
+void test_medium_boundaries(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
     document.erase("environment_medium");
-    document["media"]=Json::array({{{"id","water"},{"type","homogeneous"},{"sigma_a",{.1,.2,.3}},
-        {"sigma_s",{0,0,0}},{"ior",1.33}}});
-    document["camera"]["medium"]="water";
-    document["instances"][0]["interior"]="water";
-    document["instances"][0]["exterior"]=nullptr;
-    const auto path=temp/"medium-boundaries.json";
-    auto load=[&] { write_text(path,document.dump()); return load_scene(path); };
-    auto parsed=load();
-    check(parsed.camera.medium_index==0u && parsed.instances[0].medium_interface->interior==0u &&
-        parsed.instances[0].medium_interface->exterior==~0u && near(parsed.media[0].ior,1.33f),"medium interface references and IOR");
-    const auto clean=document;
-    document["camera"]["medium"]="missing"; rejects([&]{(void)load();},"unknown reference");
-    document=clean; document["instances"][0].erase("exterior"); rejects([&]{(void)load();},"exterior");
-    document=clean; document["media"][0]["ior"]=0; rejects([&]{(void)load();},"IOR");
-    document=clean;
-    document["surfaces"].push_back({{"id","boundary"},{"type","interface"}});
-    document["instances"][0]["surface"]="boundary";
-    rejects([&]{(void)load();},"matching medium IORs");
-    document["media"][0]["ior"]=1;
-    check(load().materials.back().kind==MaterialKind::Interface,"null interface surface parsed");
-    document["instances"][0].erase("interior"); document["instances"][0].erase("exterior");
-    rejects([&]{(void)load();},"requires interior/exterior");
+    document["media"] = Json::array(
+        {{{"id", "water"}, {"type", "homogeneous"}, {"sigma_a", {.1, .2, .3}}, {"sigma_s", {0, 0, 0}}, {"ior", 1.33}}});
+    document["camera"]["medium"] = "water";
+    document["instances"][0]["interior"] = "water";
+    document["instances"][0]["exterior"] = nullptr;
+    const auto path = temp / "medium-boundaries.json";
+    auto load = [&] {
+        write_text(path, document.dump());
+        return load_scene(path);
+    };
+    auto parsed = load();
+    check(parsed.camera.medium_index == 0u && parsed.instances[0].medium_interface->interior == 0u &&
+              parsed.instances[0].medium_interface->exterior == ~0u && near(parsed.media[0].ior, 1.33f),
+          "medium interface references and IOR");
+    const auto clean = document;
+    document["camera"]["medium"] = "missing";
+    rejects([&] { (void)load(); }, "unknown reference");
+    document = clean;
+    document["instances"][0].erase("exterior");
+    rejects([&] { (void)load(); }, "exterior");
+    document = clean;
+    document["media"][0]["ior"] = 0;
+    rejects([&] { (void)load(); }, "IOR");
+    document = clean;
+    document["surfaces"].push_back({{"id", "boundary"}, {"type", "interface"}});
+    document["instances"][0]["surface"] = "boundary";
+    rejects([&] { (void)load(); }, "matching medium IORs");
+    document["media"][0]["ior"] = 1;
+    check(load().materials.back().kind == MaterialKind::Interface, "null interface surface parsed");
+    document["instances"][0].erase("interior");
+    document["instances"][0].erase("exterior");
+    rejects([&] { (void)load(); }, "requires interior/exterior");
 }
 } // namespace
 
@@ -583,10 +732,10 @@ int main() {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
-        test_camera(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
-        test_film(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
+        test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_film(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_volumes(temp.path);
-        test_medium_boundaries(std::filesystem::path{SOWILO_SOURCE_DIR},temp.path);
+        test_medium_boundaries(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

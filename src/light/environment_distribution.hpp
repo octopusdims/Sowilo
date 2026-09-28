@@ -28,7 +28,10 @@ struct GpuEnvironment {
     runes::Buffer<float> alias_probability;
     runes::Buffer<std::uint32_t> alias;
 };
-struct EnvironmentSample { Vec3 wi{}, radiance{}; float pdf{}; };
+struct EnvironmentSample {
+    Vec3 wi{}, radiance{};
+    float pdf{};
+};
 
 [[nodiscard]] EnvironmentDistribution make_environment_distribution(const Environment &);
 [[nodiscard]] GpuEnvironment upload_environment(const runes::Device &, const EnvironmentDistribution &);
@@ -36,7 +39,7 @@ struct EnvironmentSample { Vec3 wi{}, radiance{}; float pdf{}; };
 [[nodiscard]] float environment_pdf(const EnvironmentDistribution &, Vec3 world_direction);
 // Three independent uniforms in [0,1): bucket selection, alias coin/phi jitter,
 // and row cosine. Splitting a 24-bit bucket draw would quantize the alias coin.
-[[nodiscard]] EnvironmentSample environment_sample(const EnvironmentDistribution &,
-    float u_index, float u_alias_phi, float v_cos);
+[[nodiscard]] EnvironmentSample environment_sample(const EnvironmentDistribution &, float u_index, float u_alias_phi,
+                                                   float v_cos);
 
 } // namespace sowilo

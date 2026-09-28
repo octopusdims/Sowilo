@@ -23,10 +23,9 @@ int main(int argc, char **argv) {
     auto same_file = [](const char *a, const char *b) {
         std::error_code error;
         return std::filesystem::equivalent(a, b, error) ||
-            std::filesystem::absolute(a).lexically_normal() == std::filesystem::absolute(b).lexically_normal();
+               std::filesystem::absolute(a).lexically_normal() == std::filesystem::absolute(b).lexically_normal();
     };
-    if (same_file(argv[1], argv[2]) || (argc == 4 &&
-        (same_file(argv[1], argv[3]) || same_file(argv[2], argv[3])))) {
+    if (same_file(argv[1], argv[2]) || (argc == 4 && (same_file(argv[1], argv[3]) || same_file(argv[2], argv[3])))) {
         std::cerr << "EXR input, pixel output and metadata output must be separate files\n";
         return 2;
     }
@@ -36,11 +35,15 @@ int main(int argc, char **argv) {
     if (argc == 4) {
         EXRVersion version{};
         if (ParseEXRVersionFromFile(&version, argv[1]) != TINYEXR_SUCCESS) return 1;
-        EXRHeader header; InitEXRHeader(&header);
+        EXRHeader header;
+        InitEXRHeader(&header);
         const std::unique_ptr<EXRHeader, decltype(&FreeEXRHeader)> owned_header{&header, FreeEXRHeader};
         const char *error = nullptr;
         if (ParseEXRHeaderFromFile(&header, &version, argv[1], &error) != TINYEXR_SUCCESS) {
-            if (error) { std::cerr << error << '\n'; FreeEXRErrorMessage(error); }
+            if (error) {
+                std::cerr << error << '\n';
+                FreeEXRErrorMessage(error);
+            }
             return 1;
         }
         const EXRAttribute *chromaticities = nullptr;
@@ -60,18 +63,25 @@ int main(int argc, char **argv) {
             metadata << '[';
             for (int i = 0; i < 8; ++i) {
                 const auto *v = chromaticities->value + 4 * i;
-                const auto bits = std::uint32_t(v[0]) | (std::uint32_t(v[1]) << 8u) |
-                    (std::uint32_t(v[2]) << 16u) | (std::uint32_t(v[3]) << 24u);
+                const auto bits = std::uint32_t(v[0]) | (std::uint32_t(v[1]) << 8u) | (std::uint32_t(v[2]) << 16u) |
+                                  (std::uint32_t(v[3]) << 24u);
                 const float value = std::bit_cast<float>(bits);
-                if (!std::isfinite(value)) { std::cerr << "non-finite EXR chromaticities\n"; return 1; }
+                if (!std::isfinite(value)) {
+                    std::cerr << "non-finite EXR chromaticities\n";
+                    return 1;
+                }
                 if (i) metadata << ',';
                 metadata << value;
             }
             metadata << ']';
-        } else metadata << "null";
+        } else
+            metadata << "null";
         metadata << "}\n";
         metadata.close();
-        if (!metadata) { std::cerr << "failed to write EXR metadata\n"; return 1; }
+        if (!metadata) {
+            std::cerr << "failed to write EXR metadata\n";
+            return 1;
+        }
     }
     float *pixels = nullptr;
     int width = 0, height = 0;
@@ -90,8 +100,8 @@ int main(int argc, char **argv) {
     }
     std::ofstream out(argv[2], std::ios::binary);
     auto write_word = [&](std::uint32_t word) {
-        const char bytes[] = {static_cast<char>(word), static_cast<char>(word >> 8u),
-            static_cast<char>(word >> 16u), static_cast<char>(word >> 24u)};
+        const char bytes[] = {static_cast<char>(word), static_cast<char>(word >> 8u), static_cast<char>(word >> 16u),
+                              static_cast<char>(word >> 24u)};
         out.write(bytes, 4);
     };
     write_word(static_cast<std::uint32_t>(width));

@@ -42,5 +42,5 @@ struct GpuLightSet {
 
 [[nodiscard]] HostLightSet make_light_set(const HostScene &, const EnvironmentDistribution &);
 [[nodiscard]] GpuLightSet upload_light_set(const runes::Device &, const HostLightSet &,
-    const EnvironmentDistribution &);
+                                           const EnvironmentDistribution &);
 } // namespace sowilo

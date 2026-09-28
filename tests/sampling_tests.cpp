@@ -8,7 +8,9 @@
 using namespace runes;
 using sowilo::test::require;
 namespace {
-void check(bool pass, const char *message) { if (!pass) throw std::runtime_error(message); }
+void check(bool pass, const char *message) {
+    if (!pass) throw std::runtime_error(message);
+}
 void vectors() {
     using namespace sowilo::path_sampling;
     static_assert(sowilo::sampling::unit_float(0u) == 0.f);
@@ -17,25 +19,24 @@ void vectors() {
     static_assert(sowilo::sampling::unit_float(0xffffffffu) == 1.f - 0x1p-24f);
     static_assert(camera_dimensions == 2 && bounce_dimensions == 8);
     static_assert(static_cast<std::uint32_t>(BounceDimension::light_selection) == 0 &&
-        static_cast<std::uint32_t>(BounceDimension::light_index) == 1 &&
-        static_cast<std::uint32_t>(BounceDimension::light_u) == 2 &&
-        static_cast<std::uint32_t>(BounceDimension::light_v) == 3 &&
-        static_cast<std::uint32_t>(BounceDimension::bsdf_component) == 4 &&
-        static_cast<std::uint32_t>(BounceDimension::bsdf_u) == 5 &&
-        static_cast<std::uint32_t>(BounceDimension::bsdf_v) == 6 &&
-        static_cast<std::uint32_t>(BounceDimension::roulette) == 7);
+                  static_cast<std::uint32_t>(BounceDimension::light_index) == 1 &&
+                  static_cast<std::uint32_t>(BounceDimension::light_u) == 2 &&
+                  static_cast<std::uint32_t>(BounceDimension::light_v) == 3 &&
+                  static_cast<std::uint32_t>(BounceDimension::bsdf_component) == 4 &&
+                  static_cast<std::uint32_t>(BounceDimension::bsdf_u) == 5 &&
+                  static_cast<std::uint32_t>(BounceDimension::bsdf_v) == 6 &&
+                  static_cast<std::uint32_t>(BounceDimension::roulette) == 7);
     constexpr std::array inputs{0u, 1u, 2u, 3u, 0xffffffffu, 0x80000000u, 0x12345678u, 0xdeadbeefu};
     // Fixed outputs of the published 32-bit RXS-M-XS permutation, also evaluated
     // using independent integer arithmetic with explicit modulo 2^32.
     constexpr std::array hashes{0x07bb2fe2u, 0xa8beea3cu, 0x7a7ecc88u, 0x7f0ef6bcu,
-        0xe62a4902u, 0x21c72646u, 0x995312e1u, 0x67299972u};
+                                0xe62a4902u, 0x21c72646u, 0x995312e1u, 0x67299972u};
     for (unsigned i = 0; i != inputs.size(); ++i)
         check(sowilo::sampling::pcg_hash(inputs[i]) == hashes[i], "PCG fixed hash vector");
     constexpr std::array sequence{0x07bb2fe2u, 0x22b6b6bcu, 0x3bf6e0b1u, 0x572f7439u,
-        0x86fc4ddcu, 0x34659162u, 0x68794667u, 0xdde7c4d9u};
+                                  0x86fc4ddcu, 0x34659162u, 0x68794667u, 0xdde7c4d9u};
     std::uint32_t state = 0;
-    for (const auto expected : sequence)
-        check(sowilo::sampling::pcg_step(state) == expected, "PCG state sequence");
+    for (const auto expected : sequence) check(sowilo::sampling::pcg_step(state) == expected, "PCG state sequence");
 }
 void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) {
     constexpr std::uint32_t pixels = 35, samples = 13;
@@ -52,7 +53,8 @@ void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) 
             auto rng = prepared.create(pixel, sample);
             const auto base = (pixel * samples + sample) * dimensions;
             const auto camera = rng.next_2d();
-            out.write(base, extract<0>(camera)); out.write(base + 1u, extract<1>(camera));
+            out.write(base, extract<0>(camera));
+            out.write(base + 1u, extract<1>(camera));
             for_(4u, [&](UInt bounce) {
                 const auto draws = sowilo::path_sampling::sample_bounce(rng);
                 raw.write((pixel * samples + sample) * 4u + bounce, draws.selection_raw);
@@ -75,17 +77,17 @@ void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) 
     for (std::uint32_t p = 0; p != pixels; ++p)
         for (std::uint32_t s = 0; s != samples; ++s) {
             sowilo::sampling::Pcg32 reference{static_cast<std::uint32_t>(seed), p, s,
-                static_cast<std::uint32_t>(seed >> 32)};
+                                              static_cast<std::uint32_t>(seed >> 32)};
             for (std::uint32_t d = 0; d != dimensions; ++d) {
                 const auto actual = all[(p * samples + s) * dimensions + d];
                 const auto k = d >= 2 ? (d - 2) / sowilo::path_sampling::bounce_dimensions : 0;
                 const auto pos = d >= 2 ? (d - 2) % sowilo::path_sampling::bounce_dimensions : 0;
-                const auto raw = kind == sowilo::SamplerKind::Independent ? reference.next_u32() :
-                    sowilo::sampling::sobol_word(seed, p, s, d);
+                const auto raw = kind == sowilo::SamplerKind::Independent ? reference.next_u32()
+                                                                          : sowilo::sampling::sobol_word(seed, p, s, d);
                 const auto expected = static_cast<float>(raw >> 8u) * 0x1p-24f;
                 check(actual >= 0.f && actual < 1.f, "random number outside [0,1)");
                 check(std::bit_cast<std::uint32_t>(actual) == std::bit_cast<std::uint32_t>(expected),
-                    "CPU/GPU sampler mismatch");
+                      "CPU/GPU sampler mismatch");
                 if (d >= 2 && pos == 0)
                     check(all_raw[(p * samples + s) * 4 + k] == raw,
                           "bounce source selection must retain all 32 bits of its existing draw");
@@ -120,15 +122,15 @@ void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) 
     add_batch(0, samples);
     const auto one_batch = require(sums.download());
     require(sums.upload(std::vector<float>(pixels, 0.f)));
-    add_batch(0, 5); add_batch(5, 8);
+    add_batch(0, 5);
+    add_batch(5, 8);
     check(require(sums.download()) == one_batch, "batching changed sequential FP32 sums");
     for (std::uint32_t p = 0; p != pixels; ++p) {
         float expected = 0;
         for (std::uint32_t s = 0; s != samples; ++s) {
-            sowilo::sampling::Pcg32 rng{static_cast<std::uint32_t>(seed), p, s,
-                static_cast<std::uint32_t>(seed >> 32)};
-            const auto raw = kind == sowilo::SamplerKind::Independent ? rng.next_u32() :
-                sowilo::sampling::sobol_word(seed, p, s, 0);
+            sowilo::sampling::Pcg32 rng{static_cast<std::uint32_t>(seed), p, s, static_cast<std::uint32_t>(seed >> 32)};
+            const auto raw =
+                kind == sowilo::SamplerKind::Independent ? rng.next_u32() : sowilo::sampling::sobol_word(seed, p, s, 0);
             expected += static_cast<float>(raw >> 8u) * 0x1p-24f;
         }
         check(one_batch[p] == expected, "GPU sample sum differs from CPU sequence");
@@ -152,11 +154,12 @@ void sobol_sequence(Device &device) {
     for (unsigned s = 0; s < samples; ++s)
         for (unsigned d = 0; d < dimensions; ++d)
             check(values[s * dimensions + d] == sowilo::sampling::sobol_word(seed, 7, s, d),
-                "Sobol CPU/GPU mismatch including fallback dimensions");
+                  "Sobol CPU/GPU mismatch including fallback dimensions");
     check(sowilo::sampling::sobol_word(seed, 7, 0, 0) !=
-          sowilo::sampling::sobol_word(static_cast<std::uint32_t>(seed), 7, 0, 0), "Sobol seed high bits ignored");
+              sowilo::sampling::sobol_word(static_cast<std::uint32_t>(seed), 7, 0, 0),
+          "Sobol seed high bits ignored");
     check((sowilo::sampling::sobol_word(seed, 7, 0, 0) ^ sowilo::sampling::sobol_word(seed, 7, 1, 0)) == 0x80000000u,
-        "Sobol first dimension direction");
+          "Sobol first dimension direction");
 }
 void cutout_sequences(Device &device, sowilo::SamplerKind kind) {
     constexpr std::uint64_t seed = 0x12345678deadbeefull;
@@ -182,12 +185,12 @@ void cutout_sequences(Device &device, sowilo::SamplerKind kind) {
     const auto actual = require(output.download());
     for (unsigned sample = 0; sample < samples; ++sample) {
         sowilo::sampling::Pcg32 pcg{static_cast<std::uint32_t>(seed), 7, sample,
-                                   static_cast<std::uint32_t>(seed >> 32)};
+                                    static_cast<std::uint32_t>(seed >> 32)};
         unsigned dimension = 0;
         auto next = [&] {
             const auto d = dimension++;
-            return kind == sowilo::SamplerKind::Independent ? pcg.next_u32() :
-                sowilo::sampling::sobol_word(seed, 7, sample, d);
+            return kind == sowilo::SamplerKind::Independent ? pcg.next_u32()
+                                                            : sowilo::sampling::sobol_word(seed, 7, sample, d);
         };
         for (unsigned bounce = 0; bounce < bounces; ++bounce) {
             const auto *draws = &actual[(sample * bounces + bounce) * 4];
@@ -202,14 +205,19 @@ void cutout_sequences(Device &device, sowilo::SamplerKind kind) {
 } // namespace
 int main(int argc, char **argv) {
     try {
-        vectors(); auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        vectors();
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         gpu_sequence(device, sowilo::SamplerKind::Independent, 0xdeadbeefull);
         gpu_sequence(device, sowilo::SamplerKind::Independent, 0x12345678deadbeefull);
         gpu_sequence(device, sowilo::SamplerKind::Sobol, 0x12345678deadbeefull);
         sobol_sequence(device);
         cutout_sequences(device, sowilo::SamplerKind::Independent);
         cutout_sequences(device, sowilo::SamplerKind::Sobol);
-        std::cout << "PCG vectors, Independent/Sobol CPU/GPU sequences, path dimensions and batch/group invariance passed\n";
+        std::cout
+            << "PCG vectors, Independent/Sobol CPU/GPU sequences, path dimensions and batch/group invariance passed\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

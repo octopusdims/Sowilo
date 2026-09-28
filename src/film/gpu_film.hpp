@@ -9,18 +9,21 @@ class Display;
 // Retains GPU storage, but is a view rather than a snapshot. Producer updates,
 // download and display must be serialized. The next batch invalidates old views.
 class GpuFilmView {
-    struct Validity { bool valid{true}; };
+    struct Validity {
+        bool valid{true};
+    };
     runes::Buffer<runes::float3> sums_;
     runes::Buffer<std::uint32_t> numerical_status_;
     std::shared_ptr<Validity> validity_;
     std::uint32_t width_{}, height_{}, spp_{};
-    GpuFilmView(runes::Buffer<runes::float3>, std::shared_ptr<Validity>,
-                std::uint32_t, std::uint32_t, std::uint32_t, runes::Buffer<std::uint32_t> = {});
+    GpuFilmView(runes::Buffer<runes::float3>, std::shared_ptr<Validity>, std::uint32_t, std::uint32_t, std::uint32_t,
+                runes::Buffer<std::uint32_t> = {});
     void require_valid() const;
     void validate_numerics() const;
     friend class MegaPathIntegrator;
     friend class Display;
-public:
+
+  public:
     GpuFilmView() = default;
     // An independently owned, immutable upload, useful for displaying CPU films.
     [[nodiscard]] static GpuFilmView upload(const runes::Device &, const Film &);

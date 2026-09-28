@@ -10,9 +10,10 @@
 
 namespace sowilo {
 namespace {
-template<typename T, std::size_t N>
+template <typename T, std::size_t N>
 T parse_choice(std::string_view text, const std::array<Choice<T>, N> &choices, const char *error) {
-    for (const auto &choice : choices) if (choice.name == text) return choice.value;
+    for (const auto &choice : choices)
+        if (choice.name == text) return choice.value;
     throw std::invalid_argument(error);
 }
 
@@ -55,21 +56,23 @@ constexpr std::array options{
     Option{"--device-info", "", "Query selected backend without rendering", 0, true},
     Option{"--version", "", "Show build versions", 0, true},
     Option{"--help", "", "Show common options", 0},
-    Option{"--help-all", "", "Show all options and output details", 0}
-};
-template<typename T = std::uint32_t> T integer(std::string_view text, std::string_view option, bool zero = false) {
+    Option{"--help-all", "", "Show all options and output details", 0}};
+template <typename T = std::uint32_t> T integer(std::string_view text, std::string_view option, bool zero = false) {
     T value{};
     const auto r = std::from_chars(text.data(), text.data() + text.size(), value);
     if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || (!zero && !value))
-        throw std::invalid_argument(std::string(option) + " requires " + (zero ? "an unsigned integer" : "a positive unsigned integer") + " within " + std::to_string(sizeof(T) * 8) + " bits");
+        throw std::invalid_argument(std::string(option) + " requires " +
+                                    (zero ? "an unsigned integer" : "a positive unsigned integer") + " within " +
+                                    std::to_string(sizeof(T) * 8) + " bits");
     return value;
 }
 float exposure(std::string_view text) {
     float value{};
     const auto r = std::from_chars(text.data(), text.data() + text.size(), value);
     const double scale = std::exp2(static_cast<double>(value));
-    if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || !std::isfinite(value) ||
-        !std::isfinite(scale) || scale == 0.) throw std::invalid_argument("--exposure requires finite stops producing a finite positive scale");
+    if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || !std::isfinite(value) || !std::isfinite(scale) ||
+        scale == 0.)
+        throw std::invalid_argument("--exposure requires finite stops producing a finite positive scale");
     return value;
 }
 bool safe_name(const std::filesystem::path &p) {
@@ -94,7 +97,7 @@ bool alias(const std::filesystem::path &a, const std::filesystem::path &b) {
 bool file_is_parent(const std::filesystem::path &file, const std::filesystem::path &child) {
     auto parent = std::filesystem::absolute(child).parent_path();
     while (!parent.empty()) {
-        if (alias(file,parent)) return true;
+        if (alias(file, parent)) return true;
         const auto next = parent.parent_path();
         if (next == parent) break;
         parent = next;
@@ -104,26 +107,43 @@ bool file_is_parent(const std::filesystem::path &file, const std::filesystem::pa
 } // namespace
 std::string_view film_name(FilmFormat format) {
     switch (format) {
-        case FilmFormat::Ppm: return "ppm"; case FilmFormat::Pfm: return "pfm";
-        case FilmFormat::Exr: return "exr"; case FilmFormat::Png: return "png";
+    case FilmFormat::Ppm:
+        return "ppm";
+    case FilmFormat::Pfm:
+        return "pfm";
+    case FilmFormat::Exr:
+        return "exr";
+    case FilmFormat::Png:
+        return "png";
     }
     throw std::invalid_argument("invalid film format");
 }
 CliOptions parse_cli(std::span<const std::string_view> args) {
     CliOptions cli;
-    if (args.empty()) { cli.command = Command::Help; return cli; }
+    if (args.empty()) {
+        cli.command = Command::Help;
+        return cli;
+    }
     auto &o = cli.render;
     bool enabled = true, scene = false, render_option = false;
     auto command = [&](Command c) {
-        if (cli.command != Command::Render && cli.command != c) throw std::invalid_argument("conflicting diagnostic commands");
+        if (cli.command != Command::Render && cli.command != c)
+            throw std::invalid_argument("conflicting diagnostic commands");
         cli.command = c;
     };
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto arg = args[i];
-        if (enabled && arg == "--") { enabled = false; continue; }
+        if (enabled && arg == "--") {
+            enabled = false;
+            continue;
+        }
         if (enabled && arg.starts_with('-')) {
             const Option *spec = nullptr;
-            for (const auto &entry : options) if (entry.name == arg) { spec = &entry; break; }
+            for (const auto &entry : options)
+                if (entry.name == arg) {
+                    spec = &entry;
+                    break;
+                }
             if (arg == "--batch-spp" || arg.starts_with("--batch-spp="))
                 throw std::invalid_argument("--batch-spp was removed; delete it to use automatic scheduling");
             if (!spec) throw std::invalid_argument("unknown option: " + std::string(arg));
@@ -140,89 +160,137 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 if (value.empty()) throw std::invalid_argument(std::string(arg) + " requires a non-empty path/name");
                 return std::filesystem::path(value);
             };
-            if (arg == "--version") command(Command::Version);
-            else if (arg == "--validate") command(Command::Validate);
-            else if (arg == "--device-info") command(Command::DeviceInfo);
+            if (arg == "--version")
+                command(Command::Version);
+            else if (arg == "--validate")
+                command(Command::Validate);
+            else if (arg == "--device-info")
+                command(Command::DeviceInfo);
             else if (arg == "--backend") {
                 o.backend = take();
                 if (o.backend != "auto" && o.backend != "vulkan" && o.backend != "metal")
                     throw std::invalid_argument("--backend must be auto, vulkan or metal");
             } else {
                 render_option = true;
-                if (arg == "--size") { o.width = integer(take(), arg); o.height = integer(take(), arg); o.size_set = true; }
-                else if (arg == "--spp") o.spp = integer(take(), arg);
-                else if (arg == "--depth") o.depth = integer(take(), arg, true);
-                else if (arg == "--seed") o.seed = integer<std::uint64_t>(take(), arg, true);
-                else if (arg == "--mnee") o.mnee = true;
-                else if (arg == "--transmittance") o.transmittance = parse_choice(take(), transmittance_choices, "unknown transmittance estimator");
-                else if (arg == "--ray-steps") o.ray_marching_steps=integer(take(),arg);
-                else if (arg == "--series-order") o.series_order = parse_choice(take(), series_order_choices, "--series-order must be poisson or geometric");
-                else if (arg == "--volume-sampling") o.volume_sampling = parse_choice(take(), volume_sampling_choices, "--volume-sampling must be functional or collision");
-                else if (arg == "--volume-statistics") o.volume_statistics=true;
-                else if (arg == "--volume-guide-rate") o.functional.guide_rate=integer(take(),arg);
-                else if (arg == "--volume-guide") o.functional.guide = parse_choice(take(), functional_guide_choices, "--volume-guide must be rrt or estimator");
-                else if (arg == "--volume-quadrature") o.functional.quadrature_samples=integer(take(),arg);
-                else if (arg == "--volume-control") o.volume_control.kind = parse_choice(take(), volume_control_choices, "unknown volume control");
+                if (arg == "--size") {
+                    o.width = integer(take(), arg);
+                    o.height = integer(take(), arg);
+                    o.size_set = true;
+                } else if (arg == "--spp")
+                    o.spp = integer(take(), arg);
+                else if (arg == "--depth")
+                    o.depth = integer(take(), arg, true);
+                else if (arg == "--seed")
+                    o.seed = integer<std::uint64_t>(take(), arg, true);
+                else if (arg == "--mnee")
+                    o.mnee = true;
+                else if (arg == "--transmittance")
+                    o.transmittance = parse_choice(take(), transmittance_choices, "unknown transmittance estimator");
+                else if (arg == "--ray-steps")
+                    o.ray_marching_steps = integer(take(), arg);
+                else if (arg == "--series-order")
+                    o.series_order =
+                        parse_choice(take(), series_order_choices, "--series-order must be poisson or geometric");
+                else if (arg == "--volume-sampling")
+                    o.volume_sampling = parse_choice(take(), volume_sampling_choices,
+                                                     "--volume-sampling must be functional or collision");
+                else if (arg == "--volume-statistics")
+                    o.volume_statistics = true;
+                else if (arg == "--volume-guide-rate")
+                    o.functional.guide_rate = integer(take(), arg);
+                else if (arg == "--volume-guide")
+                    o.functional.guide =
+                        parse_choice(take(), functional_guide_choices, "--volume-guide must be rrt or estimator");
+                else if (arg == "--volume-quadrature")
+                    o.functional.quadrature_samples = integer(take(), arg);
+                else if (arg == "--volume-control")
+                    o.volume_control.kind = parse_choice(take(), volume_control_choices, "unknown volume control");
                 else if (arg == "--volume-control-resolution") {
-                    const auto value=integer(take(),arg);
-                    if (value>128 || (value&(value-1))) throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
-                    o.volume_control.resolution=value;
-                }
-                else if (arg == "--volume-control-grid") o.volume_control.grid = parse_choice(take(), volume_control_grid_choices, "--volume-control-grid must be bounds or voxel8");
-                else if (arg == "--sampler") o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
-                else if (arg == "--light-sampler") o.light_sampler = parse_choice(take(), light_sampler_choices, "--light-sampler must be power, uniform, or bvh");
+                    const auto value = integer(take(), arg);
+                    if (value > 128 || (value & (value - 1)))
+                        throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
+                    o.volume_control.resolution = value;
+                } else if (arg == "--volume-control-grid")
+                    o.volume_control.grid = parse_choice(take(), volume_control_grid_choices,
+                                                         "--volume-control-grid must be bounds or voxel8");
+                else if (arg == "--sampler")
+                    o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
+                else if (arg == "--light-sampler")
+                    o.light_sampler =
+                        parse_choice(take(), light_sampler_choices, "--light-sampler must be power, uniform, or bvh");
                 else if (arg == "--aov") {
                     auto values = take();
                     for (;;) {
                         const auto comma = values.find(',');
                         const auto value = values.substr(0, comma);
                         bool found = false;
-                        for (unsigned n = 0; n < aov_names.size(); ++n) if (value == aov_names[n]) {
-                            o.aovs |= 1u << n; found = true;
-                        }
-                        if (!found) throw std::invalid_argument("--aov accepts shadow, ng, ns, ns-raw separated by commas");
+                        for (unsigned n = 0; n < aov_names.size(); ++n)
+                            if (value == aov_names[n]) {
+                                o.aovs |= 1u << n;
+                                found = true;
+                            }
+                        if (!found)
+                            throw std::invalid_argument("--aov accepts shadow, ng, ns, ns-raw separated by commas");
                         if (comma == std::string_view::npos) break;
                         values.remove_prefix(comma + 1);
                     }
-                }
-                else if (arg == "--out") o.output_name = path();
-                else if (arg == "--path") o.output_directory = path();
-                else if (arg == "--log") o.log = path();
-                else if (arg == "--exposure") o.tone.exposure_ev = exposure(take());
+                } else if (arg == "--out")
+                    o.output_name = path();
+                else if (arg == "--path")
+                    o.output_directory = path();
+                else if (arg == "--log")
+                    o.log = path();
+                else if (arg == "--exposure")
+                    o.tone.exposure_ev = exposure(take());
                 else if (arg == "--tone") {
                     const auto value = take();
-                    if (value == "standard") o.tone.mapping = ToneMapping::Standard;
-                    else if (value == "reinhard") o.tone.mapping = ToneMapping::Reinhard;
-                    else throw std::invalid_argument("--tone must be standard or reinhard");
-                }
-                else if (arg == "--preview") o.preview = true;
-                else if (arg == "--time") o.show_timing = true;
-                else if (arg == "--validate-numerics") o.validate_numerics = true;
+                    if (value == "standard")
+                        o.tone.mapping = ToneMapping::Standard;
+                    else if (value == "reinhard")
+                        o.tone.mapping = ToneMapping::Reinhard;
+                    else
+                        throw std::invalid_argument("--tone must be standard or reinhard");
+                } else if (arg == "--preview")
+                    o.preview = true;
+                else if (arg == "--time")
+                    o.show_timing = true;
+                else if (arg == "--validate-numerics")
+                    o.validate_numerics = true;
                 else if (arg == "--film") {
                     const auto value = take();
-                    if (value == "ppm") o.film = FilmFormat::Ppm;
-                    else if (value == "pfm") o.film = FilmFormat::Pfm;
-                    else if (value == "exr") o.film = FilmFormat::Exr;
-                    else if (value == "png") o.film = FilmFormat::Png;
-                    else throw std::invalid_argument("--film must be ppm, pfm, exr, or png");
+                    if (value == "ppm")
+                        o.film = FilmFormat::Ppm;
+                    else if (value == "pfm")
+                        o.film = FilmFormat::Pfm;
+                    else if (value == "exr")
+                        o.film = FilmFormat::Exr;
+                    else if (value == "png")
+                        o.film = FilmFormat::Png;
+                    else
+                        throw std::invalid_argument("--film must be ppm, pfm, exr, or png");
                 }
             }
         } else {
             if (scene || arg.empty()) throw std::invalid_argument("specify exactly one non-empty JSON scene");
-            o.scene = arg; scene = true;
+            o.scene = arg;
+            scene = true;
         }
     }
-    if (cli.command != Command::Render && render_option) throw std::invalid_argument("render options cannot be used with a diagnostic command");
+    if (cli.command != Command::Render && render_option)
+        throw std::invalid_argument("render options cannot be used with a diagnostic command");
     if (cli.command == Command::Render || cli.command == Command::Validate) {
         if (!scene) throw std::invalid_argument("a JSON scene is required");
-    } else if (scene) throw std::invalid_argument("this diagnostic command does not accept a scene");
+    } else if (scene)
+        throw std::invalid_argument("this diagnostic command does not accept a scene");
     const auto pixels = static_cast<std::uint64_t>(o.width) * o.height;
     if (pixels > std::numeric_limits<std::uint32_t>::max() || o.width > std::numeric_limits<int>::max() / 3 ||
-        o.height > std::numeric_limits<int>::max()) throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
+        o.height > std::numeric_limits<int>::max())
+        throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
     if (o.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
-    if (o.volume_control.grid==VolumeControlGrid::Voxel8 && o.volume_control.resolution)
+    if (o.volume_control.grid == VolumeControlGrid::Voxel8 && o.volume_control.resolution)
         throw std::invalid_argument("voxel8 fixes cell size; omit --volume-control-resolution");
-    if (o.output_name && !safe_name(*o.output_name)) throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
+    if (o.output_name && !safe_name(*o.output_name))
+        throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
     return cli;
 }
 RenderOptions parse_render_options(std::span<const std::string_view> args) {
@@ -240,20 +308,28 @@ OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &def
         auto tail = directory.filename();
         if (tail.empty()) tail = directory.parent_path().filename();
         if (!o.output_name && safe_name(tail)) name = tail;
-    } else directory = std::filesystem::path("out") / name;
-    auto suffix = [&](std::string ext) { auto file = directory / name; file += ext; return file; };
+    } else
+        directory = std::filesystem::path("out") / name;
+    auto suffix = [&](std::string ext) {
+        auto file = directory / name;
+        file += ext;
+        return file;
+    };
     OutputPlan plan{suffix("." + std::string(film_name(o.film))), suffix(".json"), o.log.value_or(default_log)};
     if (plan.log.empty() || plan.log.filename().empty() || plan.log.filename() == "." || plan.log.filename() == "..")
         throw std::invalid_argument("--log must name a file");
     std::vector files{plan.beauty, plan.record, plan.log};
-    for (unsigned i = 0; i < aov_names.size(); ++i) if (o.aovs & (1u << i)) {
-        auto file = suffix("_" + std::string(aov_names[i]) + "." + std::string(film_name(o.film)));
-        plan.aovs.push_back({static_cast<Aov>(i),file}); files.push_back(file);
-    }
+    for (unsigned i = 0; i < aov_names.size(); ++i)
+        if (o.aovs & (1u << i)) {
+            auto file = suffix("_" + std::string(aov_names[i]) + "." + std::string(film_name(o.film)));
+            plan.aovs.push_back({static_cast<Aov>(i), file});
+            files.push_back(file);
+        }
     for (std::size_t i = 0; i < files.size(); ++i) {
-        if (alias(files[i], o.scene)) throw std::invalid_argument("output/log must not overwrite the scene: " + files[i].string());
+        if (alias(files[i], o.scene))
+            throw std::invalid_argument("output/log must not overwrite the scene: " + files[i].string());
         for (std::size_t j = 0; j < i; ++j)
-            if (alias(files[i], files[j]) || file_is_parent(files[i],files[j]) || file_is_parent(files[j],files[i]))
+            if (alias(files[i], files[j]) || file_is_parent(files[i], files[j]) || file_is_parent(files[j], files[i]))
                 throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
     }
     return plan;
@@ -269,11 +345,14 @@ std::string render_usage(bool all) {
         if (!o.values.empty()) label += " " + std::string(o.values);
         out << "  " << std::left << std::setw(23) << label << o.description << '\n';
     };
-    for (const auto &o : options) if (!o.advanced) print(o);
+    for (const auto &o : options)
+        if (!o.advanced) print(o);
     if (all) {
         out << "\nSampling, output and diagnostics:\n";
-        for (const auto &o : options) if (o.advanced) print(o);
-        out << "  " << std::left << std::setw(23) << "--" << "End option parsing\n"
+        for (const auto &o : options)
+            if (o.advanced) print(o);
+        out << "  " << std::left << std::setw(23) << "--"
+            << "End option parsing\n"
                "\nOutput:\n"
                "  Writes NAME.FORMAT and NAME.json inside --path DIR (default: out/NAME).\n"
                "  NAME defaults to DIR's last component, or the scene stem without --path.\n"

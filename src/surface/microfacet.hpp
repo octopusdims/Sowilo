@@ -19,8 +19,8 @@ inline Float ggx_lambda(V3 w, F alpha, F alpha_y) {
     auto z = absolute(extract<2>(w));
     Float result = std::numeric_limits<float>::infinity();
     if_(z > 1e-8f, [&] {
-        auto x = alpha*extract<0>(w), y = alpha_y*extract<1>(w);
-        result = (sqrt(1.f + (x*x+y*y) / (z * z)) - 1.f) * .5f;
+        auto x = alpha * extract<0>(w), y = alpha_y * extract<1>(w);
+        result = (sqrt(1.f + (x * x + y * y) / (z * z)) - 1.f) * .5f;
     });
     return result;
 }
@@ -40,8 +40,8 @@ inline Float3 ggx_visible_normal(V3 wo, F alpha, F alpha_y, F u, F v) {
     auto nh = scale(t1, px) + scale(t2, py) + scale(vh, pz);
     return normalized(make_float3(alpha * extract<0>(nh), alpha_y * extract<1>(nh), maximum(extract<2>(nh), 1e-6f)));
 }
-inline Float ggx_D(V3 wm,F alpha) { return ggx_D(wm,alpha,alpha); }
-inline Float ggx_lambda(V3 w,F alpha) { return ggx_lambda(w,alpha,alpha); }
-inline Float3 ggx_visible_normal(V3 wo,F alpha,F u,F v) { return ggx_visible_normal(wo,alpha,alpha,u,v); }
+inline Float ggx_D(V3 wm, F alpha) { return ggx_D(wm, alpha, alpha); }
+inline Float ggx_lambda(V3 w, F alpha) { return ggx_lambda(w, alpha, alpha); }
+inline Float3 ggx_visible_normal(V3 wo, F alpha, F u, F v) { return ggx_visible_normal(wo, alpha, alpha, u, v); }
 
 } // namespace sowilo::gpu

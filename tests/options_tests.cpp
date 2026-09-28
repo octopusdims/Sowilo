@@ -5,127 +5,194 @@
 #include <vector>
 
 namespace {
-void check(bool pass, const char *message) { if (!pass) throw std::runtime_error(message); }
+void check(bool pass, const char *message) {
+    if (!pass) throw std::runtime_error(message);
+}
 sowilo::RenderOptions parse(std::initializer_list<std::string_view> args) {
     return sowilo::parse_render_options(std::span(args.begin(), args.size()));
 }
 void rejects(std::initializer_list<std::string_view> args) {
     bool caught = false;
-    try { (void)parse(args); } catch (const std::invalid_argument &) { caught = true; }
+    try {
+        (void)parse(args);
+    } catch (const std::invalid_argument &) {
+        caught = true;
+    }
     check(caught, "invalid render options accepted");
 }
-}
+} // namespace
 int main() {
     try {
         const auto defaults = parse({"scenes/cornell_box/scene.json"});
-        check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4 && !defaults.size_set, "defaults");
+        check(defaults.width == 256 && defaults.height == 256 && defaults.spp == 64 && defaults.depth == 4 &&
+                  !defaults.size_set,
+              "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
         check(!defaults.mnee && !sowilo::RenderSettings{}.mnee, "manifold next-event estimation is opt-in");
         const auto mnee = parse({"--mnee", "a.json", "--depth", "8"});
         check(mnee.mnee && mnee.scene == "a.json" && mnee.depth == 8, "MNEE is a standalone render switch");
         check(defaults.tone.mapping == sowilo::ToneMapping::Standard && defaults.tone.exposure_ev == 0.f,
-            "display defaults to Standard at zero exposure");
-        check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto", "explicit automatic backend");
+              "display defaults to Standard at zero exposure");
+        check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto",
+              "explicit automatic backend");
         check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
         check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
-        check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"), "default output directory");
-        const auto custom = parse({"a.json", "--backend", "vulkan", "--size", "1280", "720", "--spp", "24",
-            "--depth", "12", "--seed", "4294967295", "--exposure", "-1.5", "--tone", "reinhard",
-            "--preview", "--path", "test", "--out", "result"});
-        check(custom.width == 1280 && custom.height == 720 && custom.size_set && custom.spp == 24 && custom.depth == 12 &&
-            custom.seed == 0xffffffffu && custom.tone.exposure_ev == -1.5f &&
-            custom.tone.mapping == sowilo::ToneMapping::Reinhard && custom.preview, "explicit render options");
-        check(parse({"--tone", "reinhard", "a.json", "--tone", "standard"}).tone.mapping == sowilo::ToneMapping::Standard,
-            "repeated view options use the last value");
+        check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"),
+              "default output directory");
+        const auto custom = parse({"a.json", "--backend", "vulkan",    "--size", "1280",       "720",        "--spp",
+                                   "24",     "--depth",   "12",        "--seed", "4294967295", "--exposure", "-1.5",
+                                   "--tone", "reinhard",  "--preview", "--path", "test",       "--out",      "result"});
+        check(custom.width == 1280 && custom.height == 720 && custom.size_set && custom.spp == 24 &&
+                  custom.depth == 12 && custom.seed == 0xffffffffu && custom.tone.exposure_ev == -1.5f &&
+                  custom.tone.mapping == sowilo::ToneMapping::Reinhard && custom.preview,
+              "explicit render options");
+        check(parse({"--tone", "reinhard", "a.json", "--tone", "standard"}).tone.mapping ==
+                  sowilo::ToneMapping::Standard,
+              "repeated view options use the last value");
         check(parse({"a.json", "--exposure", "-1", "--exposure", "2"}).tone.exposure_ev == 2.f,
-            "repeated exposure options use the last value");
+              "repeated exposure options use the last value");
         for (const auto all : {false, true}) {
             check(sowilo::render_usage(all).find("--batch-spp") == std::string::npos, "removed option in help");
-            check(sowilo::render_usage(all).find("--tone") != std::string::npos, "view option must appear in common help");
+            check(sowilo::render_usage(all).find("--tone") != std::string::npos,
+                  "view option must appear in common help");
         }
         for (const auto flag : {"--batch-spp", "--batch-spp=8"}) {
             bool migration = false;
-            try { (void)parse({"a.json", flag, "8"}); }
-            catch (const std::invalid_argument &e) {
+            try {
+                (void)parse({"a.json", flag, "8"});
+            } catch (const std::invalid_argument &e) {
                 migration = std::string_view(e.what()).find("delete it") != std::string_view::npos;
             }
             check(migration, "removed batch option needs migration instructions");
         }
-        rejects({}); rejects({"--preview"}); rejects({"a.json", "--unknown"});
-        rejects({"a.json", "--spp"}); rejects({"a.json", "--spp", "0"});
-        rejects({"a.json", "--spp", "-1"}); rejects({"a.json", "--spp", "1.5"});
-        rejects({"a.json", "--size", "1"}); rejects({"a.json", "--size", "4294967295", "2"});
+        rejects({});
+        rejects({"--preview"});
+        rejects({"a.json", "--unknown"});
+        rejects({"a.json", "--spp"});
+        rejects({"a.json", "--spp", "0"});
+        rejects({"a.json", "--spp", "-1"});
+        rejects({"a.json", "--spp", "1.5"});
+        rejects({"a.json", "--size", "1"});
+        rejects({"a.json", "--size", "4294967295", "2"});
         check(parse({"a.json", "--seed", "18446744073709551615"}).seed == ~std::uint64_t{0}, "64-bit seed");
-        rejects({"a.json", "--seed", "18446744073709551616"}); rejects({"a.json", "--depth", "1025"});
-        rejects({"a.json", "--exposure", "nan"}); rejects({"a.json", "--exposure", "inf"});
-        rejects({"a.json", "--exposure", "1024"}); rejects({"a.json", "--exposure", "-1075"});
-        rejects({"a.json", "--tone"}); rejects({"a.json", "--tone", "--preview"});
-        rejects({"a.json", "--tone", "agx"}); rejects({"a.json", "--tone", ""});
+        rejects({"a.json", "--seed", "18446744073709551616"});
+        rejects({"a.json", "--depth", "1025"});
+        rejects({"a.json", "--exposure", "nan"});
+        rejects({"a.json", "--exposure", "inf"});
+        rejects({"a.json", "--exposure", "1024"});
+        rejects({"a.json", "--exposure", "-1075"});
+        rejects({"a.json", "--tone"});
+        rejects({"a.json", "--tone", "--preview"});
+        rejects({"a.json", "--tone", "agx"});
+        rejects({"a.json", "--tone", ""});
         rejects({"--version", "--tone", "standard"});
-        check(parse({"--spp", "1", "a.json", "--spp", "2", "--depth", "0", "--time", "--preview", "--preview"}).spp == 2, "repeated options");
+        check(parse({"--spp", "1", "a.json", "--spp", "2", "--depth", "0", "--time", "--preview", "--preview"}).spp ==
+                  2,
+              "repeated options");
         check(parse({"--", "--scene.json"}).scene == "--scene.json", "option terminator");
-        rejects({"a.json", "--backend", "cuda"}); rejects({"a.json", "--out", "test/result"});
-        rejects({"a.json", "--out", ""}); rejects({"a.json", "--batch-spp", "0"});
-        rejects({"a.json", "--log", "--time"}); rejects({"a.json", "--film", "bmp"});
-        auto output = [](std::initializer_list<std::string_view> args) { return sowilo::plan_outputs(parse(args), "render.log"); };
+        rejects({"a.json", "--backend", "cuda"});
+        rejects({"a.json", "--out", "test/result"});
+        rejects({"a.json", "--out", ""});
+        rejects({"a.json", "--batch-spp", "0"});
+        rejects({"a.json", "--log", "--time"});
+        rejects({"a.json", "--film", "bmp"});
+        auto output = [](std::initializer_list<std::string_view> args) {
+            return sowilo::plan_outputs(parse(args), "render.log");
+        };
         check(output({"scene.json", "--out", "test"}).beauty == "out/test/test.ppm", "named directory");
         check(output({"scene.json", "--path", "results/demo/"}).beauty == "results/demo/demo.ppm", "directory name");
-        check(output({"scene.json", "--path", "results/unused/../demo", "--out", "test", "--film", "exr"}).beauty == "results/demo/test.exr", "explicit name and normalization");
+        check(output({"scene.json", "--path", "results/unused/../demo", "--out", "test", "--film", "exr"}).beauty ==
+                  "results/demo/test.exr",
+              "explicit name and normalization");
         check(output({"scenes/scene.json", "--path", "."}).beauty == "./scene.ppm", "dot directory");
-        check(output({"scene.json", "--out", "test.exr", "--film", "exr"}).beauty == "out/test.exr/test.exr.exr", "extension is appended");
+        check(output({"scene.json", "--out", "test.exr", "--film", "exr"}).beauty == "out/test.exr/test.exr.exr",
+              "extension is appended");
         bool conflict = false;
-        try { (void)output({"scene.json", "--path", ".", "--log", "./scene.json"}); }
-        catch (const std::invalid_argument &) { conflict = true; }
+        try {
+            (void)output({"scene.json", "--path", ".", "--log", "./scene.json"});
+        } catch (const std::invalid_argument &) {
+            conflict = true;
+        }
         check(conflict, "scene collision");
         check(parse({"a.json", "--aov", "ns,ng", "--aov", "shadow,ns,ns-raw"}).aovs == 15, "AOV repeats merge");
         check(!parse({"a.json"}).validate_numerics && parse({"a.json", "--validate-numerics"}).validate_numerics,
-            "numerical diagnostics must be opt-in");
-        const auto diagnostics = output({"scene.json", "--path", "results/demo", "--film", "exr", "--aov", "ng,shadow"});
+              "numerical diagnostics must be opt-in");
+        const auto diagnostics =
+            output({"scene.json", "--path", "results/demo", "--film", "exr", "--aov", "ng,shadow"});
         check(diagnostics.aovs.size() == 2 && diagnostics.aovs[0].path == "results/demo/demo_shadow.exr" &&
-            diagnostics.aovs[1].path == "results/demo/demo_ng.exr", "AOV output paths");
-        rejects({"a.json", "--aov", "ng,"}); rejects({"a.json", "--aov", "normal"});
-        rejects({"a.json", "--sampler", "bad"}); rejects({"a.json", "--light-sampler", "bad"});
+                  diagnostics.aovs[1].path == "results/demo/demo_ng.exr",
+              "AOV output paths");
+        rejects({"a.json", "--aov", "ng,"});
+        rejects({"a.json", "--aov", "normal"});
+        rejects({"a.json", "--sampler", "bad"});
+        rejects({"a.json", "--light-sampler", "bad"});
         check(defaults.transmittance == sowilo::TransmittanceKind::ResidualRatio, "default residual tracking");
-        check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio, "ratio tracking option");
-        check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta, "delta tracking option");
-        check(parse({"a.json", "--transmittance", "rdt"}).transmittance == sowilo::TransmittanceKind::ResidualDelta, "residual delta tracking option");
-        check(parse({"a.json", "--transmittance", "rm-midpoint", "--ray-steps", "32"}).ray_marching_steps==32,
-            "ray-marching step count");
-        check(parse({"a.json", "--transmittance", "ps-single", "--series-order", "geometric"}).series_order==
-            sowilo::SeriesOrderDistribution::Geometric,"single-term order distribution");
-        check(parse({"a.json","--transmittance","ps-cmf"}).transmittance==
-            sowilo::TransmittanceKind::PowerSeriesCmf,"CMF series option");
-        check(parse({"a.json","--transmittance","ps-cmf-majorant"}).transmittance==
-            sowilo::TransmittanceKind::PowerSeriesCmfMajorant,"majorant-guided CMF option");
-        check(parse({"a.json","--transmittance","ps-single","--volume-sampling","functional"}).transmittance==
-            sowilo::TransmittanceKind::PowerSeriesSingle,"single-term functional option");
-        check(parse({"a.json","--transmittance","urm"}).transmittance==
-            sowilo::TransmittanceKind::UnbiasedRayMarching,"URM option");
-        check(parse({"a.json","--transmittance","urm-biased"}).transmittance==
-            sowilo::TransmittanceKind::BiasedRayMarching,"biased URM control option");
-        rejects({"a.json", "--transmittance"}); rejects({"a.json", "--transmittance", "bad"});
-        check(defaults.volume_sampling==sowilo::VolumeSamplingKind::Collision,"default collision volume sampling");
-        check(parse({"a.json","--volume-sampling","functional"}).volume_sampling==sowilo::VolumeSamplingKind::Functional,
-            "functional integration option");
-        check(parse({"a.json","--volume-sampling","collision"}).volume_sampling==sowilo::VolumeSamplingKind::Collision,
-            "legacy collision sampling option");
-        check(parse({"a.json","--volume-statistics"}).volume_statistics,"volume query statistics option");
-        check(parse({"a.json","--volume-guide-rate","4"}).functional.guide_rate==4,"functional guide rate option");
-        check(parse({"a.json","--volume-guide","estimator"}).functional.guide==
-            sowilo::FunctionalGuideKind::Estimator,"estimator functional guide option");
-        check(parse({"a.json","--volume-guide","rrt"}).functional.guide==
-            sowilo::FunctionalGuideKind::Rrt,"RRT functional guide option");
-        check(parse({"a.json","--volume-quadrature","3"}).functional.quadrature_samples==3,"functional quadrature option");
-        rejects({"a.json","--volume-guide-rate","0"}); rejects({"a.json","--volume-quadrature","0"});
-        rejects({"a.json","--volume-guide","bad"});
-        check(parse({"a.json","--volume-control","trilinear-continuous"}).volume_control.kind==sowilo::VolumeControlKind::TrilinearContinuous,"continuous control option");
-        check(parse({"a.json","--volume-control-grid","voxel8"}).volume_control.grid==sowilo::VolumeControlGrid::Voxel8,"voxel aligned control grid option");
-        rejects({"a.json","--volume-control-grid","bad"});
-        rejects({"a.json","--volume-control-grid","voxel8","--volume-control-resolution","16"});
-        check(parse({"a.json","--volume-control","trilinear-discontinuous","--volume-control-resolution","16"}).volume_control.resolution==16,"control resolution option");
-        rejects({"a.json","--volume-control","bad"}); rejects({"a.json","--volume-control-resolution","3"});
-        rejects({"a.json","--volume-control-resolution","256"}); rejects({"a.json","--volume-control-resolution","0"});
-        rejects({"a.json","--volume-sampling","bad"}); rejects({"a.json","--volume-sampling"});
+        check(parse({"a.json", "--transmittance", "rt"}).transmittance == sowilo::TransmittanceKind::Ratio,
+              "ratio tracking option");
+        check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta,
+              "delta tracking option");
+        check(parse({"a.json", "--transmittance", "rdt"}).transmittance == sowilo::TransmittanceKind::ResidualDelta,
+              "residual delta tracking option");
+        check(parse({"a.json", "--transmittance", "rm-midpoint", "--ray-steps", "32"}).ray_marching_steps == 32,
+              "ray-marching step count");
+        check(parse({"a.json", "--transmittance", "ps-single", "--series-order", "geometric"}).series_order ==
+                  sowilo::SeriesOrderDistribution::Geometric,
+              "single-term order distribution");
+        check(parse({"a.json", "--transmittance", "ps-cmf"}).transmittance == sowilo::TransmittanceKind::PowerSeriesCmf,
+              "CMF series option");
+        check(parse({"a.json", "--transmittance", "ps-cmf-majorant"}).transmittance ==
+                  sowilo::TransmittanceKind::PowerSeriesCmfMajorant,
+              "majorant-guided CMF option");
+        check(parse({"a.json", "--transmittance", "ps-single", "--volume-sampling", "functional"}).transmittance ==
+                  sowilo::TransmittanceKind::PowerSeriesSingle,
+              "single-term functional option");
+        check(parse({"a.json", "--transmittance", "urm"}).transmittance ==
+                  sowilo::TransmittanceKind::UnbiasedRayMarching,
+              "URM option");
+        check(parse({"a.json", "--transmittance", "urm-biased"}).transmittance ==
+                  sowilo::TransmittanceKind::BiasedRayMarching,
+              "biased URM control option");
+        rejects({"a.json", "--transmittance"});
+        rejects({"a.json", "--transmittance", "bad"});
+        check(defaults.volume_sampling == sowilo::VolumeSamplingKind::Collision, "default collision volume sampling");
+        check(parse({"a.json", "--volume-sampling", "functional"}).volume_sampling ==
+                  sowilo::VolumeSamplingKind::Functional,
+              "functional integration option");
+        check(parse({"a.json", "--volume-sampling", "collision"}).volume_sampling ==
+                  sowilo::VolumeSamplingKind::Collision,
+              "legacy collision sampling option");
+        check(parse({"a.json", "--volume-statistics"}).volume_statistics, "volume query statistics option");
+        check(parse({"a.json", "--volume-guide-rate", "4"}).functional.guide_rate == 4, "functional guide rate option");
+        check(parse({"a.json", "--volume-guide", "estimator"}).functional.guide ==
+                  sowilo::FunctionalGuideKind::Estimator,
+              "estimator functional guide option");
+        check(parse({"a.json", "--volume-guide", "rrt"}).functional.guide == sowilo::FunctionalGuideKind::Rrt,
+              "RRT functional guide option");
+        check(parse({"a.json", "--volume-quadrature", "3"}).functional.quadrature_samples == 3,
+              "functional quadrature option");
+        rejects({"a.json", "--volume-guide-rate", "0"});
+        rejects({"a.json", "--volume-quadrature", "0"});
+        rejects({"a.json", "--volume-guide", "bad"});
+        check(parse({"a.json", "--volume-control", "trilinear-continuous"}).volume_control.kind ==
+                  sowilo::VolumeControlKind::TrilinearContinuous,
+              "continuous control option");
+        check(parse({"a.json", "--volume-control-grid", "voxel8"}).volume_control.grid ==
+                  sowilo::VolumeControlGrid::Voxel8,
+              "voxel aligned control grid option");
+        rejects({"a.json", "--volume-control-grid", "bad"});
+        rejects({"a.json", "--volume-control-grid", "voxel8", "--volume-control-resolution", "16"});
+        check(parse({"a.json", "--volume-control", "trilinear-discontinuous", "--volume-control-resolution", "16"})
+                      .volume_control.resolution == 16,
+              "control resolution option");
+        rejects({"a.json", "--volume-control", "bad"});
+        rejects({"a.json", "--volume-control-resolution", "3"});
+        rejects({"a.json", "--volume-control-resolution", "256"});
+        rejects({"a.json", "--volume-control-resolution", "0"});
+        rejects({"a.json", "--volume-sampling", "bad"});
+        rejects({"a.json", "--volume-sampling"});
         std::cout << "render option tests passed\n";
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

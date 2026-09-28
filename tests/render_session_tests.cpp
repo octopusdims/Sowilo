@@ -11,8 +11,12 @@ using namespace sowilo;
 void check(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
 }
-template<typename F> void rejects(F f) {
-    try { f(); } catch (const std::exception &) { return; }
+template <typename F> void rejects(F f) {
+    try {
+        f();
+    } catch (const std::exception &) {
+        return;
+    }
     throw std::runtime_error("invalid session operation succeeded");
 }
 void policy_tests() {
@@ -25,15 +29,15 @@ void policy_tests() {
     check(policy.next(3) == 3, "tail exceeded target");
     policy.observe({0, 64, 64, 0, {}, 64000.});
     check(policy.next(100) == 1, "scheduler failed to shrink immediately");
-    for (double invalid : {0., -1., std::numeric_limits<double>::infinity(),
-                           std::numeric_limits<double>::quiet_NaN()}) {
+    for (double invalid :
+         {0., -1., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
         policy.observe({0, 64, 64, 0, {}, invalid});
         check(policy.next(100) == 1, "invalid timing did not fall back to one");
     }
     policy.observe({0, 0, 0, 0, {}, 1.});
     check(policy.next(100) == 1, "empty timing observation was accepted");
     AutoBatchPolicy smooth{false};
-    smooth.observe({0, 16, 16, 0, {}, 160.}); // 10 ms/sample
+    smooth.observe({0, 16, 16, 0, {}, 160.});  // 10 ms/sample
     smooth.observe({16, 16, 32, 0, {}, 320.}); // EWMA = 12.5
     check(smooth.next(100) == 8, "wrong smoothing or headless budget");
     AutoBatchPolicy interactive{true};
@@ -49,57 +53,56 @@ struct Fake {
     std::vector<double> image_times, progress_times;
 
     SessionCallbacks callbacks() {
-        return {
-            .submit = [&](unsigned n) {
-                check(!pending, "overlapping submissions");
-                pending = n;
-                counts.push_back(n);
-                ready = time + std::chrono::microseconds{static_cast<long long>(n * per_sample_ms * 1000)};
-            },
-            .wait = [&](auto timeout) -> std::optional<BatchStatistics> {
-                check(pending > 0, "wait without pending work");
-                check(timeout == std::chrono::milliseconds{5}, "wrong event timeout");
-                ++waits;
-                time = std::min(ready, time + timeout);
-                if (time < ready) return {};
-                if (fail) throw std::runtime_error("GPU failure");
-                const auto n = pending, first = completed;
-                pending = 0;
-                completed += n;
-                return BatchStatistics{first, n, completed, 0, {}, n * per_sample_ms};
-            },
-            .cancelled = [&] { return stop; },
-            .poll_events = [&] {
-                ++event_calls;
-                if (pending) {
-                    ++pending_events;
-                    if (stop_in_flight) stop = true;
-                }
-                return true;
-            },
-            .present = [&] {
-                check(!pending, "displayed in-flight sums");
-                ++presents;
-                return visible;
-            },
-            .completed = [&](const auto &s) {
-                check(s.completed_spp == completed, "published before validation");
-            },
-            .progress = [&](unsigned n, bool) {
-                if (!quiet) {
-                    progress.push_back(n);
-                    progress_times.push_back(ms());
-                }
-            },
-            .presented = [&](unsigned n, double t) {
-                images.push_back(n);
-                image_times.push_back(t);
-            }
-        };
+        return {.submit =
+                    [&](unsigned n) {
+                        check(!pending, "overlapping submissions");
+                        pending = n;
+                        counts.push_back(n);
+                        ready = time + std::chrono::microseconds{static_cast<long long>(n * per_sample_ms * 1000)};
+                    },
+                .wait = [&](auto timeout) -> std::optional<BatchStatistics> {
+                    check(pending > 0, "wait without pending work");
+                    check(timeout == std::chrono::milliseconds{5}, "wrong event timeout");
+                    ++waits;
+                    time = std::min(ready, time + timeout);
+                    if (time < ready) return {};
+                    if (fail) throw std::runtime_error("GPU failure");
+                    const auto n = pending, first = completed;
+                    pending = 0;
+                    completed += n;
+                    return BatchStatistics{first, n, completed, 0, {}, n * per_sample_ms};
+                },
+                .cancelled = [&] { return stop; },
+                .poll_events =
+                    [&] {
+                        ++event_calls;
+                        if (pending) {
+                            ++pending_events;
+                            if (stop_in_flight) stop = true;
+                        }
+                        return true;
+                    },
+                .present =
+                    [&] {
+                        check(!pending, "displayed in-flight sums");
+                        ++presents;
+                        return visible;
+                    },
+                .completed = [&](const auto &s) { check(s.completed_spp == completed, "published before validation"); },
+                .progress =
+                    [&](unsigned n, bool) {
+                        if (!quiet) {
+                            progress.push_back(n);
+                            progress_times.push_back(ms());
+                        }
+                    },
+                .presented =
+                    [&](unsigned n, double t) {
+                        images.push_back(n);
+                        image_times.push_back(t);
+                    }};
     }
-    double ms() const {
-        return std::chrono::duration<double, std::milli>(time.time_since_epoch()).count();
-    }
+    double ms() const { return std::chrono::duration<double, std::milli>(time.time_since_epoch()).count(); }
     SessionResult run(unsigned target, bool preview, SessionCallbacks callbacks) {
         RenderSession session{target, preview, std::move(callbacks), [&] { return time; }};
         return session.run();
@@ -109,12 +112,12 @@ struct Fake {
 void cadence_tests() {
     Fake visible;
     const auto result = visible.run(500, true);
-    check(result.completed_spp == 500 && result.submitted_spp == 500 &&
-          result.displayed_spp == 500 && !result.cancelled, "incorrect final result");
+    check(result.completed_spp == 500 && result.submitted_spp == 500 && result.displayed_spp == 500 &&
+              !result.cancelled,
+          "incorrect final result");
     check(visible.images.front() == 1 && visible.images.back() == 500, "first or final preview missing");
     for (std::size_t i = 1; i + 1 < visible.image_times.size(); ++i)
-        check(visible.image_times[i] - visible.image_times[i - 1] >= 1000. / 30. - 1e-5,
-              "preview exceeded 30 Hz");
+        check(visible.image_times[i] - visible.image_times[i - 1] >= 1000. / 30. - 1e-5, "preview exceeded 30 Hz");
     check(visible.images.size() < visible.counts.size() && visible.pending_events > 0 && visible.waits > 0,
           "display not throttled or events blocked");
     check(visible.progress.front() == 0 && visible.progress.back() == 500, "progress endpoints missing");
@@ -132,9 +135,9 @@ void cadence_tests() {
     check(visible.counts == quiet.counts && visible.images == quiet.images && quiet.progress.empty(),
           "quiet flag altered scheduling");
     Fake final;
-    (void)final.run(4, true);
+    (void) final.run(4, true);
     check(final.images == std::vector<unsigned>{1, 4} &&
-          final.image_times.back() - final.image_times.front() < 1000. / 30.,
+              final.image_times.back() - final.image_times.front() < 1000. / 30.,
           "final frame did not bypass preview throttle");
     Fake slow;
     slow.per_sample_ms = 120.;
@@ -190,7 +193,9 @@ void drawable_tests() {
     Fake restore;
     restore.visible = false;
     auto callbacks = restore.callbacks();
-    callbacks.completed = [&](const auto &s) { if (s.completed_spp >= 7) restore.visible = true; };
+    callbacks.completed = [&](const auto &s) {
+        if (s.completed_spp >= 7) restore.visible = true;
+    };
     const auto restored = restore.run(50, true, callbacks);
     check(restored.completed_spp == 50 && restore.images.front() == 7 && restore.images.back() == 50,
           "restore did not use latest completed image");
@@ -203,5 +208,8 @@ int main() {
         cancellation_and_failure_tests();
         drawable_tests();
         std::cout << "Automatic scheduling, UI polling, preview cadence, cancellation and failures passed\n";
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

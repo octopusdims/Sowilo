@@ -36,14 +36,17 @@ class ByteQuantizer {
     static constexpr std::uint32_t one = 0x3f800000u;
     std::array<std::uint32_t, 255> thresholds_{};
     std::array<std::uint8_t, (one >> shift) + 1> coarse_{};
-public:
+
+  public:
     explicit ByteQuantizer(bool srgb) {
         for (unsigned code = 1; code != 256; ++code) {
             std::uint32_t lo = 0, hi = one;
             while (lo < hi) {
                 const auto mid = lo + (hi - lo) / 2;
-                if (encode_byte(std::bit_cast<float>(mid), srgb) < code) lo = mid + 1;
-                else hi = mid;
+                if (encode_byte(std::bit_cast<float>(mid), srgb) < code)
+                    lo = mid + 1;
+                else
+                    hi = mid;
             }
             thresholds_[code - 1] = lo;
         }

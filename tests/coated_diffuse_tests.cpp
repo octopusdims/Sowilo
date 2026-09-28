@@ -23,10 +23,13 @@ double smooth_layer(double rho, double eta, double depth, double co, double ci) 
     }
     const auto ct_o = std::sqrt(1. - (1. - co * co) / (eta * eta));
     const auto ct_i = std::sqrt(1. - (1. - ci * ci) / (eta * eta));
-    const auto first = rho / pi * (1. - fresnel(co, eta)) * (1. - fresnel(ci, eta)) /
-        (eta * eta) * std::exp(-depth * (1. / ct_o + 1. / ct_i));
+    const auto first = rho / pi * (1. - fresnel(co, eta)) * (1. - fresnel(ci, eta)) / (eta * eta) *
+                       std::exp(-depth * (1. / ct_o + 1. / ct_i));
     double sum = 0., term = 1.;
-    for (unsigned i = 0; i != 5; ++i) { sum += term; term *= rho * reflected; }
+    for (unsigned i = 0; i != 5; ++i) {
+        sum += term;
+        term *= rho * reflected;
+    }
     return first * sum;
 }
 
@@ -34,14 +37,20 @@ void exact_limits(Device &device) {
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
         auto p = in.read(id);
-        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}},
-            Float3{float3{}}, extract<0>(p), extract<1>(p), extract<2>(p)};
-        gpu::Surface surface{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
-            Float3{float3{.6f, 0, .8f}}, Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::BsdfParameters m{
+            UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, extract<0>(p), extract<1>(p), extract<2>(p)};
+        gpu::Surface surface{Float3{float3{}},
+                             Float3{float3{0, 0, 1}},
+                             Float3{float3{0, 0, 1}},
+                             Float3{float3{.6f, 0, .8f}},
+                             Float2{float2{}},
+                             Float{0.f},
+                             Float{0.f}};
         surface.scattering_seed = id;
         auto wi = Float3{float3{-.8f, 0, .6f}};
         auto e = gpu::coating::evaluate(m, surface, wi, gpu::TransportMode::Radiance, false, true);
-        auto s = gpu::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, gpu::TransportMode::Radiance, false, true);
+        auto s = gpu::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, gpu::TransportMode::Radiance,
+                                      false, true);
         auto se = gpu::coating::evaluate(m, surface, s.wi, gpu::TransportMode::Radiance, false, true);
         out.write(id * 4u, gpu::pack(e.f, e.pdf.value));
         out.write(id * 4u + 1u, gpu::pack(s.wi, s.pdf.value));
@@ -49,7 +58,7 @@ void exact_limits(Device &device) {
         out.write(id * 4u + 3u, gpu::pack(se.f, cast<float>(s.pdf.measure)));
     };
     std::vector<float4> inputs;
-    for (float alpha : {0.f,1e-6f,1e-4f,.001f,.1f,.6f})
+    for (float alpha : {0.f, 1e-6f, 1e-4f, .001f, .1f, .6f})
         for (float eta : {1.f, 1.00001f, 1.01f, 1.5f})
             for (float thickness : {0.f, .01f, 1.f}) inputs.push_back({alpha, eta, thickness, 0});
     auto output = run(device, kernel, inputs, unsigned(inputs.size()), 4);
@@ -80,11 +89,10 @@ void smooth_limit_and_depth(Device &device) {
     Kernel1D kernel = [=](BufferRead<float4>, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
         Float eta = 1.01f;
-        if_((id/per_eta)%2u == 1u, [&] { eta = 1.5f; });
+        if_((id / per_eta) % 2u == 1u, [&] { eta = 1.5f; });
         Float alpha = .001f;
-        if_(id >= 2u*per_eta,[&] { alpha = 0.f; });
-        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}},
-            alpha, eta, Float{.01f}};
+        if_(id >= 2u * per_eta, [&] { alpha = 0.f; });
+        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, alpha, eta, Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
         auto short_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 2);
         auto long_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 10);
@@ -96,29 +104,32 @@ void smooth_limit_and_depth(Device &device) {
     for (unsigned i = 0; i != count; ++i)
         for (unsigned c = 0; c != 3; ++c) {
             check(output[2 * i][c] >= output[2 * i + 1][c], "internal reflection adds nonnegative path contributions");
-            sum[i / per_eta][c] += output[2 * i][c]; first[i / per_eta][c] += output[2 * i + 1][c];
+            sum[i / per_eta][c] += output[2 * i][c];
+            first[i / per_eta][c] += output[2 * i + 1][c];
         }
-    for (unsigned e = 0; e != 4; ++e) for (unsigned c = 0; c != 3; ++c) {
-        const double rho[] = {.2, .5, .8};
-        const double eta[] = {double(1.01f), 1.5};
-        near(sum[e][c] / per_eta, smooth_layer(rho[c], eta[e%2], .01, .8, .6),
-             "roughness approaches independent analytic smooth layered series", .035, .00015);
-        check(sum[e][c] > first[e][c] * (e%2 == 0 ? 1.001 : 1.05),
-              "model includes repeated internal reflection rather than a single interface blend");
-    }
+    for (unsigned e = 0; e != 4; ++e)
+        for (unsigned c = 0; c != 3; ++c) {
+            const double rho[] = {.2, .5, .8};
+            const double eta[] = {double(1.01f), 1.5};
+            near(sum[e][c] / per_eta, smooth_layer(rho[c], eta[e % 2], .01, .8, .6),
+                 "roughness approaches independent analytic smooth layered series", .035, .00015);
+            check(sum[e][c] > first[e][c] * (e % 2 == 0 ? 1.001 : 1.05),
+                  "model includes repeated internal reflection rather than a single interface blend");
+        }
 }
 
 void reciprocity_and_energy(Device &device) {
     constexpr unsigned count = 8192;
     Kernel1D kernel = [](BufferRead<float4>, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
-        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}},
-            Float{.31622777f}, Float{1.5f}, Float{.01f}};
+        const gpu::BsdfParameters m{
+            UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, Float{.31622777f}, Float{1.5f}, Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
         auto forward = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance);
         auto reverse = gpu::coating::value(m, wi, wo, id + 0x71c3u, gpu::TransportMode::Radiance);
-        gpu::Surface surface{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
-            wo, Float2{float2{}}, Float{0.f}, Float{0.f}};
+        gpu::Surface surface{
+            Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, wo, Float2{float2{}}, Float{0.f},
+            Float{0.f}};
         surface.scattering_seed = id + 0x31415926u;
         UInt rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
         auto component = gpu::random(rng), u = gpu::random(rng), v = gpu::random(rng);
@@ -134,19 +145,19 @@ void reciprocity_and_energy(Device &device) {
         if (output[3 * i + 2][3] == 0.f) ++nulls;
         for (unsigned c = 0; c != 3; ++c) {
             check(std::isfinite(output[3 * i + 2][c]), "sampled coating weight is finite");
-            forward[c] += output[3 * i][c]; reverse[c] += output[3 * i + 1][c];
+            forward[c] += output[3 * i][c];
+            reverse[c] += output[3 * i + 1][c];
             energy[c] += output[3 * i + 2][c];
         }
     }
     for (unsigned c = 0; c != 3; ++c) {
         near(forward[c] / count, reverse[c] / count, "rough coated diffuse reciprocity in expectation", .035, .0002);
-        check(energy[c] / count > .04 && energy[c] / count < 1.01,
-              "white furnace energy stays below incident energy");
+        check(energy[c] / count > .04 && energy[c] / count < 1.01, "white furnace energy stays below incident energy");
     }
     check(energy[0] < energy[1] && energy[1] < energy[2], "substrate reflectance monotonically affects energy");
     check(nulls > 0, "below-surface VNDF proposals retain their null probability");
-    std::cout << "coated diffuse directional reflectance: " << energy[0] / count << ", "
-              << energy[1] / count << ", " << energy[2] / count << '\n';
+    std::cout << "coated diffuse directional reflectance: " << energy[0] / count << ", " << energy[1] / count << ", "
+              << energy[2] / count << '\n';
 }
 
 } // namespace
@@ -159,5 +170,8 @@ int main(int argc, char **argv) {
         reciprocity_and_energy(device);
         std::cout << checks << " coated diffuse physical and numerical checks passed\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

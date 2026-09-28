@@ -16,8 +16,7 @@
 
 namespace sowilo {
 
-Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums,
-           std::uint32_t samples_per_pixel)
+Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums, std::uint32_t samples_per_pixel)
     : width_(width), height_(height), spp_(samples_per_pixel), sums_(std::move(sums)) {
     if (width == 0 || height == 0 || width > std::numeric_limits<int>::max() / 3 ||
         height > std::numeric_limits<int>::max())
@@ -29,9 +28,7 @@ Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums,
         if (!finite(value)) throw std::invalid_argument("film sums must be finite");
 }
 
-Vec3 Film::average(std::size_t index) const {
-    return sums_.at(index) / static_cast<float>(spp_);
-}
+Vec3 Film::average(std::size_t index) const { return sums_.at(index) / static_cast<float>(spp_); }
 
 std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings) {
     const ToneMapper transform{settings};
@@ -46,10 +43,12 @@ std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings
 }
 
 std::vector<std::uint8_t> diagnostic_pixels(const Film &film) {
-    std::vector<std::uint8_t> pixels; pixels.reserve(film.sums().size()*3);
+    std::vector<std::uint8_t> pixels;
+    pixels.reserve(film.sums().size() * 3);
     for (std::size_t i = 0; i < film.sums().size(); ++i) {
         const auto c = film.average(i);
-        for (float v : {c.x,c.y,c.z}) pixels.push_back(static_cast<std::uint8_t>(std::lround(std::clamp(v,0.f,1.f)*255.f)));
+        for (float v : {c.x, c.y, c.z})
+            pixels.push_back(static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)));
     }
     return pixels;
 }
@@ -60,7 +59,7 @@ void write_png(const std::filesystem::path &path, const Film &film, ToneSettings
         static_cast<std::ofstream *>(context)->write(static_cast<const char *>(data), size);
     };
     if (!file || !stbi_write_png_to_func(write, &file, static_cast<int>(film.width()), static_cast<int>(film.height()),
-                        3, pixels.data(), static_cast<int>(film.width() * 3)))
+                                         3, pixels.data(), static_cast<int>(film.width() * 3)))
         throw std::runtime_error("failed to write PNG: " + path.string());
     file.close();
     if (!file) throw std::runtime_error("failed to write PNG: " + path.string());
@@ -71,20 +70,30 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
     for (auto &plane : planes) plane.resize(film.sums().size());
     for (std::size_t i = 0; i != film.sums().size(); ++i) {
         const Vec3 value = film.average(i);
-        planes[0][i] = value.z; planes[1][i] = value.y; planes[2][i] = value.x;
+        planes[0][i] = value.z;
+        planes[1][i] = value.y;
+        planes[2][i] = value.x;
     }
     std::array<unsigned char *, 3> images;
     for (unsigned i = 0; i != 3; ++i) images[i] = reinterpret_cast<unsigned char *>(planes[i].data());
     std::array<EXRChannelInfo, 3> channels{};
-    channels[0].name[0] = 'B'; channels[1].name[0] = 'G'; channels[2].name[0] = 'R';
+    channels[0].name[0] = 'B';
+    channels[1].name[0] = 'G';
+    channels[2].name[0] = 'R';
     std::array<int, 3> types{TINYEXR_PIXELTYPE_FLOAT, TINYEXR_PIXELTYPE_FLOAT, TINYEXR_PIXELTYPE_FLOAT};
-    EXRHeader header; InitEXRHeader(&header);
-    header.num_channels = 3; header.channels = channels.data();
-    header.pixel_types = types.data(); header.requested_pixel_types = types.data();
+    EXRHeader header;
+    InitEXRHeader(&header);
+    header.num_channels = 3;
+    header.channels = channels.data();
+    header.pixel_types = types.data();
+    header.requested_pixel_types = types.data();
     header.compression_type = TINYEXR_COMPRESSIONTYPE_ZIP;
-    EXRImage image; InitEXRImage(&image);
-    image.num_channels = 3; image.images = images.data();
-    image.width = static_cast<int>(film.width()); image.height = static_cast<int>(film.height());
+    EXRImage image;
+    InitEXRImage(&image);
+    image.num_channels = 3;
+    image.images = images.data();
+    image.width = static_cast<int>(film.width());
+    image.height = static_cast<int>(film.height());
     const char *error = nullptr;
     unsigned char *encoded = nullptr;
     const auto size = SaveEXRImageToMemory(&image, &header, &encoded, &error);
@@ -111,13 +120,15 @@ void write_pfm(const std::filesystem::path &path, const Film &film) {
     std::ofstream file;
     file.exceptions(std::ios::badbit | std::ios::failbit);
     file.open(path, std::ios::binary);
-    file << "PF\n" << film.width() << ' ' << film.height() << '\n'
+    file << "PF\n"
+         << film.width() << ' ' << film.height() << '\n'
          << (std::endian::native == std::endian::little ? "-1.0\n" : "1.0\n");
-    for (auto y = film.height(); y-- > 0;) for (std::uint32_t x = 0; x < film.width(); ++x) {
-        const auto rgb = film.average(static_cast<std::size_t>(y) * film.width() + x);
-        const std::array<float, 3> components{rgb.x, rgb.y, rgb.z};
-        file.write(reinterpret_cast<const char *>(components.data()), sizeof(components));
-    }
+    for (auto y = film.height(); y-- > 0;)
+        for (std::uint32_t x = 0; x < film.width(); ++x) {
+            const auto rgb = film.average(static_cast<std::size_t>(y) * film.width() + x);
+            const std::array<float, 3> components{rgb.x, rgb.y, rgb.z};
+            file.write(reinterpret_cast<const char *>(components.data()), sizeof(components));
+        }
     file.close();
 }
 

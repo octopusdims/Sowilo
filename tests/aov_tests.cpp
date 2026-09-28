@@ -26,11 +26,13 @@ void check(bool value, const std::string &message) {
 }
 void near(double actual, double expected, const std::string &message, double tolerance = 3e-5) {
     check(std::isfinite(actual) && std::abs(actual - expected) <= tolerance * (1. + std::abs(expected)),
-        message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
+          message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
 }
 // The CPU reference uses double arithmetic directly from HostScene, without
 // downloading shading buffers or calling the GPU camera/interaction helpers.
-struct D { double x{}, y{}, z{}; };
+struct D {
+    double x{}, y{}, z{};
+};
 D d(Vec3 a) { return {a.x, a.y, a.z}; }
 D operator+(D a, D b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 D operator-(D a, D b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -39,9 +41,9 @@ double dot(D a, D b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 D cross(D a, D b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 D norm(D a) { return a * (1. / std::sqrt(dot(a, a))); }
 D point(const Mat4 &m, Vec3 p) {
-    return {double(m(0, 0))*p.x + double(m(0, 1))*p.y + double(m(0, 2))*p.z + m(0, 3),
-        double(m(1, 0))*p.x + double(m(1, 1))*p.y + double(m(1, 2))*p.z + m(1, 3),
-        double(m(2, 0))*p.x + double(m(2, 1))*p.y + double(m(2, 2))*p.z + m(2, 3)};
+    return {double(m(0, 0)) * p.x + double(m(0, 1)) * p.y + double(m(0, 2)) * p.z + m(0, 3),
+            double(m(1, 0)) * p.x + double(m(1, 1)) * p.y + double(m(1, 2)) * p.z + m(1, 3),
+            double(m(2, 0)) * p.x + double(m(2, 1)) * p.y + double(m(2, 2)) * p.z + m(2, 3)};
 }
 D normal(const Mat4 &m, Vec3 n, bool preserve_magnitude = false) {
     const D a{m(0, 0), m(1, 0), m(2, 0)}, b{m(0, 1), m(1, 1), m(2, 1)}, c{m(0, 2), m(1, 2), m(2, 2)};
@@ -49,7 +51,8 @@ D normal(const Mat4 &m, Vec3 n, bool preserve_magnitude = false) {
     return preserve_magnitude ? transformed : norm(transformed);
 }
 void near(Vec3 actual, D expected, const std::string &message) {
-    near(actual.x, expected.x, message + " x"); near(actual.y, expected.y, message + " y");
+    near(actual.x, expected.x, message + " x");
+    near(actual.y, expected.y, message + " y");
     near(actual.z, expected.z, message + " z");
 }
 struct Triangle {
@@ -64,14 +67,18 @@ std::vector<Triangle> triangles(const HostScene &scene) {
         const auto &instance = scene.instances[i];
         const auto &mesh = scene.meshes[instance.mesh_index];
         for (std::uint32_t j = 0; j < mesh.triangles.size(); ++j) {
-            Triangle t; t.instance = i; t.primitive = j;
-            for (unsigned k = 0; k < 3; ++k) t.p[k] = point(instance.object_to_world, mesh.vertices[mesh.triangles[j][k]].position);
+            Triangle t;
+            t.instance = i;
+            t.primitive = j;
+            for (unsigned k = 0; k < 3; ++k)
+                t.p[k] = point(instance.object_to_world, mesh.vertices[mesh.triangles[j][k]].position);
             const auto area = cross(t.p[1] - t.p[0], t.p[2] - t.p[0]);
             if (dot(area, area) == 0.) continue;
             t.ng = norm(area);
             for (unsigned k = 0; k < 3; ++k) {
                 const auto &v = mesh.vertices[mesh.triangles[j][k]];
-                t.n[k] = v.has_normal ? normal(instance.object_to_world, v.normal, mesh.preserve_normal_magnitude) : t.ng;
+                t.n[k] =
+                    v.has_normal ? normal(instance.object_to_world, v.normal, mesh.preserve_normal_magnitude) : t.ng;
                 t.uv[k] = v.has_uv ? v.uv : Vec2{};
             }
             result.push_back(t);
@@ -79,7 +86,9 @@ std::vector<Triangle> triangles(const HostScene &scene) {
     }
     return result;
 }
-struct CpuRay { D origin, direction; };
+struct CpuRay {
+    D origin, direction;
+};
 CpuRay camera_ray(const Camera &camera, unsigned x, unsigned y, unsigned width, unsigned height) {
     const auto forward = norm(d(camera.target) - d(camera.position));
     const auto right = norm(cross(d(camera.up), forward)), up = cross(forward, right);
@@ -88,7 +97,10 @@ CpuRay camera_ray(const Camera &camera, unsigned x, unsigned y, unsigned width, 
     const double py = (1. - 2. * (y + .5) / height) * tangent;
     return {d(camera.position), norm(forward + right * px + up * py)};
 }
-struct CpuHit { const Triangle *triangle{}; double t = std::numeric_limits<double>::max(), u{}, v{}; };
+struct CpuHit {
+    const Triangle *triangle{};
+    double t = std::numeric_limits<double>::max(), u{}, v{};
+};
 CpuHit intersect(const Triangle &triangle, CpuRay ray, double edge_tolerance = 0.) {
     const auto e1 = triangle.p[1] - triangle.p[0], e2 = triangle.p[2] - triangle.p[0];
     const auto p = cross(ray.direction, e2);
@@ -113,46 +125,50 @@ CpuHit closest(const std::vector<Triangle> &mesh, CpuRay ray) {
 void compare(const HostScene &scene, const AovImage &image, const std::string &label) {
     const auto mesh = triangles(scene);
     std::size_t hits = 0;
-    for (unsigned y = 0; y < image.height; ++y) for (unsigned x = 0; x < image.width; ++x) {
-        const auto ray = camera_ray(scene.camera, x, y, image.width, image.height);
-        auto expected = closest(mesh, ray);
-        const auto &actual = image.pixels[y * image.width + x];
-        const auto where = label + " pixel " + std::to_string(x) + "," + std::to_string(y);
-        check(actual.hit == bool(expected.triangle), where + " hit/miss");
-        if (!expected.triangle) {
-            check(actual.instance_index == ~0u && actual.primitive_index == ~0u &&
-                actual.t == std::numeric_limits<float>::max(), where + " miss fields");
-            near(actual.position, {}, where + " miss position");
-            near(actual.geometric_normal, {}, where + " miss normal");
-            near(actual.uv.x, 0., where + " miss u"); near(actual.uv.y, 0., where + " miss v");
-            continue;
+    for (unsigned y = 0; y < image.height; ++y)
+        for (unsigned x = 0; x < image.width; ++x) {
+            const auto ray = camera_ray(scene.camera, x, y, image.width, image.height);
+            auto expected = closest(mesh, ray);
+            const auto &actual = image.pixels[y * image.width + x];
+            const auto where = label + " pixel " + std::to_string(x) + "," + std::to_string(y);
+            check(actual.hit == bool(expected.triangle), where + " hit/miss");
+            if (!expected.triangle) {
+                check(actual.instance_index == ~0u && actual.primitive_index == ~0u &&
+                          actual.t == std::numeric_limits<float>::max(),
+                      where + " miss fields");
+                near(actual.position, {}, where + " miss position");
+                near(actual.geometric_normal, {}, where + " miss normal");
+                near(actual.uv.x, 0., where + " miss u");
+                near(actual.uv.y, 0., where + " miss v");
+                continue;
+            }
+            ++hits;
+            if (actual.instance_index != expected.triangle->instance ||
+                actual.primitive_index != expected.triangle->primitive) {
+                // Cornell's wall/ceiling intersection lies exactly on some pixel
+                // centers. Validate the GPU-selected primitive independently and
+                // require it to tie the closest distance, without assuming tie order.
+                const auto selected = std::find_if(mesh.begin(), mesh.end(), [&](const auto &t) {
+                    return t.instance == actual.instance_index && t.primitive == actual.primitive_index;
+                });
+                check(selected != mesh.end(), where + " unknown instance/primitive");
+                const auto alternative = intersect(*selected, ray, 2e-5);
+                check(alternative.triangle != nullptr, where + " selected primitive must intersect CPU ray");
+                near(alternative.t, expected.t, where + " selected primitive must be closest");
+                expected = alternative;
+            }
+            const auto &t = *expected.triangle;
+            const double b0 = 1. - expected.u - expected.v;
+            near(actual.t, expected.t, where + " distance");
+            near(actual.position, ray.origin + ray.direction * expected.t, where + " world position");
+            near(actual.geometric_normal, t.ng, where + " geometric normal");
+            auto ns = t.n[0] * b0 + t.n[1] * expected.u + t.n[2] * expected.v;
+            ns = dot(ns, ns) > 0. ? norm(ns) : t.ng;
+            if (dot(ns, t.ng) < 0.) ns = ns * -1.;
+            near(actual.shading_normal, ns, where + " shading normal");
+            near(actual.uv.x, t.uv[0].x * b0 + t.uv[1].x * expected.u + t.uv[2].x * expected.v, where + " u");
+            near(actual.uv.y, t.uv[0].y * b0 + t.uv[1].y * expected.u + t.uv[2].y * expected.v, where + " v");
         }
-        ++hits;
-        if (actual.instance_index != expected.triangle->instance || actual.primitive_index != expected.triangle->primitive) {
-            // Cornell's wall/ceiling intersection lies exactly on some pixel
-            // centers. Validate the GPU-selected primitive independently and
-            // require it to tie the closest distance, without assuming tie order.
-            const auto selected = std::find_if(mesh.begin(), mesh.end(), [&](const auto &t) {
-                return t.instance == actual.instance_index && t.primitive == actual.primitive_index;
-            });
-            check(selected != mesh.end(), where + " unknown instance/primitive");
-            const auto alternative = intersect(*selected, ray, 2e-5);
-            check(alternative.triangle != nullptr, where + " selected primitive must intersect CPU ray");
-            near(alternative.t, expected.t, where + " selected primitive must be closest");
-            expected = alternative;
-        }
-        const auto &t = *expected.triangle;
-        const double b0 = 1. - expected.u - expected.v;
-        near(actual.t, expected.t, where + " distance");
-        near(actual.position, ray.origin + ray.direction * expected.t, where + " world position");
-        near(actual.geometric_normal, t.ng, where + " geometric normal");
-        auto ns = t.n[0] * b0 + t.n[1] * expected.u + t.n[2] * expected.v;
-        ns = dot(ns, ns) > 0. ? norm(ns) : t.ng;
-        if (dot(ns, t.ng) < 0.) ns = ns * -1.;
-        near(actual.shading_normal, ns, where + " shading normal");
-        near(actual.uv.x, t.uv[0].x * b0 + t.uv[1].x * expected.u + t.uv[2].x * expected.v, where + " u");
-        near(actual.uv.y, t.uv[0].y * b0 + t.uv[1].y * expected.u + t.uv[2].y * expected.v, where + " v");
-    }
     check(hits > image.pixels.size() / 20, label + " meaningful hit coverage");
     std::cout << label << ": " << hits << "/" << image.pixels.size() << " primary hits matched CPU\n";
 }
@@ -163,8 +179,8 @@ HostScene transformed_scene() {
     Mesh mesh;
     mesh.name = "smooth UV triangle";
     mesh.vertices = {{{-.7f, -.6f, 0}, {-.15f, .1f, 1}, {0, 0}, true, true},
-        {{.7f, -.6f, 0}, {.25f, .05f, 1}, {1, 0}, true, true},
-        {{0, .7f, 0}, {0, -.2f, 1}, {.5f, 1}, true, true}};
+                     {{.7f, -.6f, 0}, {.25f, .05f, 1}, {1, 0}, true, true},
+                     {{0, .7f, 0}, {0, -.2f, 1}, {.5f, 1}, true, true}};
     mesh.triangles = {{0, 1, 2}};
     scene.meshes.push_back(mesh);
     for (unsigned i = 0; i < 4; ++i) {
@@ -173,11 +189,19 @@ HostScene transformed_scene() {
         instance.object_to_world(0, 3) = i % 2 == 0 ? -1.f : 1.f;
         instance.object_to_world(1, 3) = i < 2 ? 1.f : -1.f;
         if (i == 1) {
-            instance.object_to_world(0, 0) = 0; instance.object_to_world(0, 1) = -1;
-            instance.object_to_world(1, 0) = 1; instance.object_to_world(1, 1) = 0;
+            instance.object_to_world(0, 0) = 0;
+            instance.object_to_world(0, 1) = -1;
+            instance.object_to_world(1, 0) = 1;
+            instance.object_to_world(1, 1) = 0;
         }
-        if (i == 2) { instance.object_to_world(0, 0) = 1.3f; instance.object_to_world(1, 1) = .7f; }
-        if (i == 3) { instance.object_to_world(0, 0) = -1.f; instance.object_to_world(0, 2) = .3f; }
+        if (i == 2) {
+            instance.object_to_world(0, 0) = 1.3f;
+            instance.object_to_world(1, 1) = .7f;
+        }
+        if (i == 3) {
+            instance.object_to_world(0, 0) = -1.f;
+            instance.object_to_world(0, 2) = .3f;
+        }
         // Leave the cached inverse stale to exercise upload_scene's recomputation.
         scene.instances.push_back(instance);
     }
@@ -189,15 +213,18 @@ void offsets(const runes::Device &device, const GpuScene &scene, const HostScene
     const auto mesh = triangles(host);
     std::vector<float4> inputs;
     std::vector<D> expected_positions, expected_normals;
-    for (const auto &t : mesh) for (const double side : {-1., 1.}) for (const double tangent : {0., 1000.}) {
-        const auto p = t.p[0] * .3 + t.p[1] * .3 + t.p[2] * .4;
-        const auto outgoing = norm(t.ng * side + norm(t.p[1] - t.p[0]) * tangent);
-        const auto origin = p + t.ng * 2.;
-        inputs.insert(inputs.end(), {float4{float(origin.x), float(origin.y), float(origin.z), 0},
-            float4{float(-t.ng.x), float(-t.ng.y), float(-t.ng.z), 10},
-            float4{float(outgoing.x), float(outgoing.y), float(outgoing.z), 0}});
-        expected_positions.push_back(p); expected_normals.push_back(t.ng * side);
-    }
+    for (const auto &t : mesh)
+        for (const double side : {-1., 1.})
+            for (const double tangent : {0., 1000.}) {
+                const auto p = t.p[0] * .3 + t.p[1] * .3 + t.p[2] * .4;
+                const auto outgoing = norm(t.ng * side + norm(t.p[1] - t.p[0]) * tangent);
+                const auto origin = p + t.ng * 2.;
+                inputs.insert(inputs.end(), {float4{float(origin.x), float(origin.y), float(origin.z), 0},
+                                             float4{float(-t.ng.x), float(-t.ng.y), float(-t.ng.z), 10},
+                                             float4{float(outgoing.x), float(outgoing.y), float(outgoing.z), 0}});
+                expected_positions.push_back(p);
+                expected_normals.push_back(t.ng * side);
+            }
     const auto in = check_gpu(device.create_buffer<float4>(std::span{inputs}));
     auto out = device.create_buffer<float4>(expected_positions.size());
     Kernel1D kernel = [scene](BufferRead<float4> in, BufferWrite<float4> out) {
@@ -223,7 +250,8 @@ void offsets(const runes::Device &device, const GpuScene &scene, const HostScene
     for (std::size_t i = 0; i < actual.size(); ++i) {
         check(actual[i][3] == 0.f, "offset self-intersection for normal/grazing direction " + std::to_string(i));
         const D moved{actual[i][0], actual[i][1], actual[i][2]};
-        check(dot(moved - expected_positions[i], expected_normals[i]) > 0., "offset must lie strictly outside oriented surface");
+        check(dot(moved - expected_positions[i], expected_normals[i]) > 0.,
+              "offset must lie strictly outside oriented surface");
     }
 }
 void weighted_normals(const runes::Device &device) {
@@ -252,23 +280,31 @@ void weighted_normals(const runes::Device &device) {
     compare(host, render_aovs(device, upload_scene(device, host), host.camera, 79, 61), "zero source normal fallback");
     mesh.preserve_normal_magnitude = false;
     bool rejected = false;
-    try { (void)upload_scene(device, host); }
-    catch (const std::invalid_argument &) { rejected = true; }
+    try {
+        (void)upload_scene(device, host);
+    } catch (const std::invalid_argument &) {
+        rejected = true;
+    }
     check(rejected, "legacy normal mode continues to reject zero authored normals");
     mesh.preserve_normal_magnitude = true;
     mesh.vertices[0].normal.x = std::numeric_limits<float>::quiet_NaN();
     rejected = false;
-    try { (void)upload_scene(device, host); }
-    catch (const std::invalid_argument &) { rejected = true; }
+    try {
+        (void)upload_scene(device, host);
+    } catch (const std::invalid_argument &) {
+        rejected = true;
+    }
     check(rejected, "weighted normal mode still rejects non-finite authored normals");
 }
 void save(const AovImage &image, const std::filesystem::path &directory, const std::string &name) {
     std::filesystem::create_directories(directory);
     std::vector<Vec3> normals, uv;
-    normals.reserve(image.pixels.size()); uv.reserve(image.pixels.size());
+    normals.reserve(image.pixels.size());
+    uv.reserve(image.pixels.size());
     for (const auto &pixel : image.pixels) {
         normals.push_back(pixel.hit ? pixel.shading_normal * .5f + Vec3{.5f, .5f, .5f} : Vec3{});
-        uv.push_back(pixel.hit ? Vec3{pixel.uv.x - std::floor(pixel.uv.x), pixel.uv.y - std::floor(pixel.uv.y), 0} : Vec3{});
+        uv.push_back(pixel.hit ? Vec3{pixel.uv.x - std::floor(pixel.uv.x), pixel.uv.y - std::floor(pixel.uv.y), 0}
+                               : Vec3{});
     }
     write_png(directory / (name + "-normal.png"), Film{image.width, image.height, std::move(normals), 1u});
     write_png(directory / (name + "-uv.png"), Film{image.width, image.height, std::move(uv), 1u});
@@ -278,18 +314,23 @@ void invalid_inputs(const runes::Device &device, const GpuScene &scene, Camera c
     const auto canonical_data = perspective_data(canonical);
     near(canonical_data[2][0], -1., "camera right is negative world X when looking down -Z");
     near(canonical_data[3][1], 1., "camera up remains positive world Y");
-    check(camera_ray(canonical, 0, 1, 3, 3).direction.x > 0. &&
-        camera_ray(canonical, 2, 1, 3, 3).direction.x < 0. &&
-        camera_ray(canonical, 1, 0, 3, 3).direction.y > 0., "camera left/right/top orientation");
+    check(camera_ray(canonical, 0, 1, 3, 3).direction.x > 0. && camera_ray(canonical, 2, 1, 3, 3).direction.x < 0. &&
+              camera_ray(canonical, 1, 0, 3, 3).direction.y > 0.,
+          "camera left/right/top orientation");
     auto rejects = [&](auto &&operation, const char *message) {
-        try { operation(); }
-        catch (const std::invalid_argument &) { ++checks; return; }
+        try {
+            operation();
+        } catch (const std::invalid_argument &) {
+            ++checks;
+            return;
+        }
         throw std::runtime_error(message);
     };
     rejects([&] { (void)render_aovs(device, scene, camera, 0u, 10u); }, "zero AOV width accepted");
     rejects([&] { (void)render_aovs(device, scene, camera, 10u, 0u); }, "zero AOV height accepted");
     rejects([&] { (void)render_aovs(device, scene, camera, ~0u, 2u); }, "overflowing AOV dimensions accepted");
-    for (const float fov : {0.f, 180.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    for (const float fov :
+         {0.f, 180.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
         camera.fov_degrees = fov;
         rejects([&] { (void)perspective_data(camera); }, "invalid perspective field of view accepted");
     }
@@ -336,5 +377,8 @@ int main(int argc, char **argv) {
         }
         std::cout << checks << " AOV checks passed\n";
         return 0;
-    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

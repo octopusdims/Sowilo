@@ -15,16 +15,17 @@ class NanoAccessor {
         const unsigned masks[]{7, 127, 4095};
         nodes[level] = node;
         keys[level] = make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
-                                extract<2>(coord) & ~masks[level]);
+                                 extract<2>(coord) & ~masks[level]);
     }
     Bool cached(unsigned level, const UInt3 &coord) const {
         const unsigned masks[]{7, 127, 4095};
         const auto key = make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
-                                   extract<2>(coord) & ~masks[level]);
+                                    extract<2>(coord) & ~masks[level]);
         return (nodes[level] != 0u) & (extract<0>(key) == extract<0>(keys[level])) &
-            (extract<1>(key) == extract<1>(keys[level])) & (extract<2>(key) == extract<2>(keys[level]));
+               (extract<1>(key) == extract<1>(keys[level])) & (extract<2>(key) == extract<2>(keys[level]));
     }
-public:
+
+  public:
     NanoAccessor(runes::Buffer<std::uint32_t> buffer, std::uint32_t root_byte) : words(buffer), root(root_byte) {}
     Float get(const Int3 &ijk) {
         using namespace nano_layout;
@@ -32,11 +33,26 @@ public:
         const auto x = extract<0>(c), y = extract<1>(c), z = extract<2>(c);
         UInt node = 0u, level = 3u;
         Float result = value(UInt{root + root_background});
-        if_else(cached(0, c), [&] { node = nodes[0]; level = 0u; }, [&] {
-            if_else(cached(1, c), [&] { node = nodes[1]; level = 1u; }, [&] {
-                if_(cached(2, c), [&] { node = nodes[2]; level = 2u; });
+        if_else(
+            cached(0, c),
+            [&] {
+                node = nodes[0];
+                level = 0u;
+            },
+            [&] {
+                if_else(
+                    cached(1, c),
+                    [&] {
+                        node = nodes[1];
+                        level = 1u;
+                    },
+                    [&] {
+                        if_(cached(2, c), [&] {
+                            node = nodes[2];
+                            level = 2u;
+                        });
+                    });
             });
-        });
         if_(level == 3u, [&] {
             // NanoVDB's 64-bit root key, split into two words for portable Metal/Vulkan IR.
             const auto kx = x >> 12u, ky = y >> 12u, kz = z >> 12u;
@@ -44,11 +60,15 @@ public:
             for_(word(UInt{root + root_count}), [&](UInt i) {
                 const auto tile = root + root_size + i * root_tile_size;
                 if_((word(tile) == low) & (word(tile + 4u) == high), [&] {
-                    if_else((word(tile + root_child) | word(tile + root_child + 4u)) != 0u, [&] {
-                        // Official conversion supplies relative offsets. Modular byte
-                        // addition is exact within the admitted (<4 GiB) buffer.
-                        node = root + word(tile + root_child); level = 2u; insert(2, node, c);
-                    }, [&] { result = value(tile + root_value); });
+                    if_else((word(tile + root_child) | word(tile + root_child + 4u)) != 0u,
+                            [&] {
+                                // Official conversion supplies relative offsets. Modular byte
+                                // addition is exact within the admitted (<4 GiB) buffer.
+                                node = root + word(tile + root_child);
+                                level = 2u;
+                                insert(2, node, c);
+                            },
+                            [&] { result = value(tile + root_value); });
                     break_();
                 });
             });
@@ -56,13 +76,22 @@ public:
         for (int l = 2; l >= 1; --l) {
             const unsigned log = l == 2 ? 5 : 4, shift = l == 2 ? 7 : 3, mask = l == 2 ? 4095 : 127;
             if_(level == unsigned(l), [&] {
-                const auto n = (((x & mask) >> shift) << (2 * log)) |
-                    (((y & mask) >> shift) << log) | ((z & mask) >> shift);
+                const auto n =
+                    (((x & mask) >> shift) << (2 * log)) | (((y & mask) >> shift) << log) | ((z & mask) >> shift);
                 const auto tile = node + (l == 2 ? upper_table : lower_table) + n * 8u;
-                const auto child_bit = (word(node + (l == 2 ? upper_mask : lower_mask) + (n >> 5u) * 4u) >> (n & 31u)) & 1u;
-                if_else(child_bit != 0u, [&] {
-                    node = node + word(tile); level = unsigned(l - 1); insert(l - 1, node, c);
-                }, [&] { result = value(tile); level = 3u; });
+                const auto child_bit =
+                    (word(node + (l == 2 ? upper_mask : lower_mask) + (n >> 5u) * 4u) >> (n & 31u)) & 1u;
+                if_else(
+                    child_bit != 0u,
+                    [&] {
+                        node = node + word(tile);
+                        level = unsigned(l - 1);
+                        insert(l - 1, node, c);
+                    },
+                    [&] {
+                        result = value(tile);
+                        level = 3u;
+                    });
             });
         }
         if_(level == 0u, [&] {

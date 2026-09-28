@@ -16,26 +16,24 @@ enum class NumericalFailure : std::uint32_t {
     VolumeProposal = 1u << 7,
     VolumePhaseSupport = 1u << 8,
 };
-inline constexpr std::uint32_t failure_bit(NumericalFailure failure) {
-    return static_cast<std::uint32_t>(failure);
-}
+inline constexpr std::uint32_t failure_bit(NumericalFailure failure) { return static_cast<std::uint32_t>(failure); }
 inline std::string numerical_failure_description(std::uint32_t status) {
     std::string result;
-    bool volume_reason=false;
-    auto add = [&](NumericalFailure failure,const char *description) {
+    bool volume_reason = false;
+    auto add = [&](NumericalFailure failure, const char *description) {
         if (!(status & failure_bit(failure))) return;
         if (!result.empty()) result += "; ";
         result += description;
-        volume_reason |= failure!=NumericalFailure::PathArithmetic;
+        volume_reason |= failure != NumericalFailure::PathArithmetic;
     };
-    add(NumericalFailure::PathArithmetic,"non-finite path arithmetic");
-    add(NumericalFailure::VolumeInterval,"volume interval failed to advance or has a non-finite endpoint");
-    add(NumericalFailure::VolumeExtinctionNonFinite,"non-finite volume extinction");
-    add(NumericalFailure::VolumeExtinctionBounds,"volume extinction outside conservative bounds");
-    add(NumericalFailure::VolumeResidualBounds,"volume residual outside conservative bounds");
-    add(NumericalFailure::VolumeWeightNonFinite,"non-finite volume tracking weight or source integral");
-    add(NumericalFailure::VolumeProposal,"invalid volume sampling proposal");
-    add(NumericalFailure::VolumePhaseSupport,"volume scattering event has no phase support");
+    add(NumericalFailure::PathArithmetic, "non-finite path arithmetic");
+    add(NumericalFailure::VolumeInterval, "volume interval failed to advance or has a non-finite endpoint");
+    add(NumericalFailure::VolumeExtinctionNonFinite, "non-finite volume extinction");
+    add(NumericalFailure::VolumeExtinctionBounds, "volume extinction outside conservative bounds");
+    add(NumericalFailure::VolumeResidualBounds, "volume residual outside conservative bounds");
+    add(NumericalFailure::VolumeWeightNonFinite, "non-finite volume tracking weight or source integral");
+    add(NumericalFailure::VolumeProposal, "invalid volume sampling proposal");
+    add(NumericalFailure::VolumePhaseSupport, "volume scattering event has no phase support");
     if (!volume_reason && (status & volume_failure_flag)) {
         if (!result.empty()) result += "; ";
         result += "volume tracking failure";

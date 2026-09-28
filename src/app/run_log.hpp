@@ -6,12 +6,13 @@
 
 namespace sowilo {
 class RunLog {
-public:
+  public:
     explicit RunLog(std::ostream &errors);
     RunLog(std::ostream &errors, std::ostream &sink);
     void open(const std::filesystem::path &);
     void record(std::string_view level, std::string_view category, std::string_view message);
-private:
+
+  private:
     std::ostream &errors_;
     std::ofstream file_;
     std::ostream *sink_{};

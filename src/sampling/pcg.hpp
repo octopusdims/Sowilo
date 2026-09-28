@@ -5,25 +5,20 @@
 namespace sowilo::sampling {
 
 // Preserve the top-24-bit [0,1) conversion independently of state advancement.
-[[nodiscard]] constexpr float unit_float(std::uint32_t raw) {
-    return static_cast<float>(raw >> 8u) * 0x1p-24f;
-}
+[[nodiscard]] constexpr float unit_float(std::uint32_t raw) { return static_cast<float>(raw >> 8u) * 0x1p-24f; }
 
 // PCG RXS-M-XS (32-bit state/output), as evaluated by Jarzynski and Olano,
 // "Hash Functions for GPU Rendering", JCGT 9(3), 2020. Unsigned arithmetic wraps.
-template<typename U>
-[[nodiscard]] auto pcg_step(U &state) {
+template <typename U> [[nodiscard]] auto pcg_step(U &state) {
     state = state * 747796405u + 2891336453u;
     auto word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
     return (word >> 22u) ^ word;
 }
 
-template<typename U>
-[[nodiscard]] auto pcg_hash(U value) { return pcg_step(value); }
+template <typename U> [[nodiscard]] auto pcg_hash(U value) { return pcg_step(value); }
 
 // Ordered mixing keeps the three domains distinct, including pixel/sample 0.
-template<typename U>
-[[nodiscard]] auto sample_seed(U seed, U pixel, U sample) {
+template <typename U> [[nodiscard]] auto sample_seed(U seed, U pixel, U sample) {
     auto mixed = pcg_hash(seed ^ 0xa511e9b3u);
     mixed = pcg_hash(mixed ^ pixel);
     return pcg_hash(mixed ^ sample);
@@ -31,7 +26,8 @@ template<typename U>
 
 class Pcg32 {
     std::uint32_t _state;
-public:
+
+  public:
     Pcg32(std::uint32_t seed, std::uint32_t pixel, std::uint32_t sample, std::uint32_t high = 0)
         : _state{sample_seed(seed, pixel, sample)} {
         if (high) _state = pcg_hash(_state ^ high);

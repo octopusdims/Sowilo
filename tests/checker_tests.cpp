@@ -14,10 +14,10 @@ double odd_coverage(double center, double width) {
     return odd / width;
 }
 void checker_values(Device &device) {
-    std::vector<float4> inputs{{.2f, .2f, 0, 0}, {1.2f, .2f, 0, 0}, {-.2f, .2f, 0, 0}, {-1.2f, -.2f, 0, 0},
-        {1, 1, 0, 0}, {1, .5f, .5f, 0}, {.5f, 1, 0, .5f}, {1, 1, .5f, .5f},
-        {-.5f, .125f, 2, 0}, {-5.2f, 9.3f, 128, 64}, {.7f, 1.3f, 0, 0},
-        {1e12f, .2f, 0, 0}, {-1e12f, .2f, 0, 0}};
+    std::vector<float4> inputs{{.2f, .2f, 0, 0},    {1.2f, .2f, 0, 0},      {-.2f, .2f, 0, 0}, {-1.2f, -.2f, 0, 0},
+                               {1, 1, 0, 0},        {1, .5f, .5f, 0},       {.5f, 1, 0, .5f},  {1, 1, .5f, .5f},
+                               {-.5f, .125f, 2, 0}, {-5.2f, 9.3f, 128, 64}, {.7f, 1.3f, 0, 0}, {1e12f, .2f, 0, 0},
+                               {-1e12f, .2f, 0, 0}};
     std::mt19937 random{9541};
     for (unsigned k = 0; k < 128; ++k) {
         auto number = [&] { return float(random() >> 8) / 16777216.f; };
@@ -27,7 +27,7 @@ void checker_values(Device &device) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
         const auto color = gpu::checker(make_float2(extract<0>(x), extract<1>(x)), extract<2>(x), extract<3>(x),
-            Float3{float3{.1f, .2f, .4f}}, Float3{float3{.9f, .6f, .3f}});
+                                        Float3{float3{.1f, .2f, .4f}}, Float3{float3{.9f, .6f, .3f}});
         out.write(i, gpu::pack(color, gpu::odd_fraction(extract<0>(x), extract<2>(x))));
     };
     const auto actual = run(device, kernel, inputs, static_cast<std::uint32_t>(inputs.size()), 1);
@@ -51,5 +51,8 @@ int main(int argc, char **argv) {
         checker_values(device);
         std::cout << checks << " filtered checker numeric checks passed\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

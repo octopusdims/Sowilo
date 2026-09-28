@@ -20,7 +20,7 @@ inline Float substrate_probability(const BsdfParameters &m, F cosine_o) {
 
 inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surface, V3 wi,
                                    TransportMode mode = TransportMode::Radiance) {
-    auto frame = microfacet_frame(surface,m);
+    auto frame = microfacet_frame(surface, m);
     auto wo_l = frame.local(surface.wo);
     auto wi_l = frame.local(wi);
     auto co = extract<2>(wo_l);
@@ -37,10 +37,9 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
         auto fi = dielectric_fresnel(ci, m.eta);
         auto fo = dielectric_fresnel(co, m.eta);
         auto fdr = diffuse_fresnel(m.eta);
-        auto compensation = make_float3(
-            1.f / maximum(1.f - extract<0>(m.color) * fdr, 1e-4f),
-            1.f / maximum(1.f - extract<1>(m.color) * fdr, 1e-4f),
-            1.f / maximum(1.f - extract<2>(m.color) * fdr, 1e-4f));
+        auto compensation = make_float3(1.f / maximum(1.f - extract<0>(m.color) * fdr, 1e-4f),
+                                        1.f / maximum(1.f - extract<1>(m.color) * fdr, 1e-4f),
+                                        1.f / maximum(1.f - extract<2>(m.color) * fdr, 1e-4f));
         auto path = m.thickness * (1.f / maximum(co, 1e-6f) + 1.f / maximum(ci, 1e-6f));
         auto attenuation = exp(scale(m.absorption, -path));
         auto substrate = scale(m.color * compensation * attenuation, (1.f - fi) * (1.f - fo) / (m.eta * m.eta * pi));
@@ -55,7 +54,7 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
 
 inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F component, F u, F v,
                               TransportMode mode = TransportMode::Radiance) {
-    auto frame = microfacet_frame(surface,m);
+    auto frame = microfacet_frame(surface, m);
     auto wo = frame.local(surface.wo);
     auto result = null_scatter();
     if_(extract<2>(wo) > 1e-8f, [&] {

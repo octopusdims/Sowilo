@@ -19,13 +19,13 @@ void quad(Mesh &mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 d, const std::string &where) 
     if (!(size > 0.f) || !(other_size > 0.f) || !std::isfinite(size) || !std::isfinite(other_size))
         fail(where, "quad is degenerate or exceeds finite geometry range");
     const Vec3 normal = raw_normal / size;
-    if (dot(normal, other_normal / other_size) < .99999f)
-        fail(where, "quad must be planar and consistently wound");
+    if (dot(normal, other_normal / other_size) < .99999f) fail(where, "quad must be planar and consistently wound");
     const std::uint32_t base = index(mesh.vertices.size(), where);
     // Generated quad/box triangles have no explicit source normals or UVs.
     // Preserve that contract: the renderer derives geometric normals and sees zero UVs.
-    mesh.vertices.insert(mesh.vertices.end(), {{a, {}, {}, false, false},
-        {b, {}, {}, false, false}, {c, {}, {}, false, false}, {d, {}, {}, false, false}});
+    mesh.vertices.insert(
+        mesh.vertices.end(),
+        {{a, {}, {}, false, false}, {b, {}, {}, false, false}, {c, {}, {}, false, false}, {d, {}, {}, false, false}});
     mesh.triangles.push_back({base, base + 1, base + 2});
     mesh.triangles.push_back({base, base + 2, base + 3});
 }

@@ -13,16 +13,15 @@ namespace sowilo::gpu {
 // algorithm contributes state and instructions to the generated program.
 class Sampler {
     std::variant<IndependentSampler, SobolSampler> implementation_;
-public:
+
+  public:
     explicit Sampler(IndependentSampler sampler) : implementation_{std::move(sampler)} {}
     explicit Sampler(SobolSampler sampler) : implementation_{std::move(sampler)} {}
 
     [[nodiscard]] runes::UInt next_raw() {
         return std::visit([](auto &sampler) { return sampler.next_raw(); }, implementation_);
     }
-    [[nodiscard]] runes::Float next_1d() {
-        return gpu::unit_float(next_raw());
-    }
+    [[nodiscard]] runes::Float next_1d() { return gpu::unit_float(next_raw()); }
     [[nodiscard]] runes::Float2 next_2d() {
         const auto x = next_1d();
         const auto y = next_1d();
@@ -42,7 +41,8 @@ class PreparedSampler {
     runes::Buffer<std::uint32_t> directions_;
 
     friend PreparedSampler prepare_sampler(const runes::Device &, SamplerKind, std::uint64_t);
-public:
+
+  public:
     [[nodiscard]] gpu::Sampler create(runes::UInt pixel, runes::UInt sample) const {
         const auto low = static_cast<std::uint32_t>(seed_);
         const auto high = static_cast<std::uint32_t>(seed_ >> 32);

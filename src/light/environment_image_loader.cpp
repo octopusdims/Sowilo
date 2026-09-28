@@ -32,19 +32,24 @@ ImageRgb load_pfm(const std::filesystem::path &path) {
     if (!input) fail(where, "cannot open PFM");
     auto header_line = [&] {
         std::string line;
-        while (std::getline(input, line)) { line = trim(std::move(line)); if (!line.empty()) return line; }
+        while (std::getline(input, line)) {
+            line = trim(std::move(line));
+            if (!line.empty()) return line;
+        }
         fail(where, "truncated PFM header");
     };
     if (header_line() != "PF") fail(where, "only RGB PFM (PF) is supported");
     std::uint64_t width{}, height{};
-    std::istringstream extent(header_line()); extent.imbue(std::locale::classic());
+    std::istringstream extent(header_line());
+    extent.imbue(std::locale::classic());
     if (!(extent >> width >> height) || width == 0 || height == 0 || width > 65536 || height > 65536)
         fail(where, "invalid PFM dimensions");
     no_extra(extent, where);
     const std::uint64_t count = width * height;
     if (count > (256ull << 20u) / (3 * sizeof(float))) fail(where, "PFM exceeds 256 MiB pixel limit");
     float scale{};
-    std::istringstream scale_stream(header_line()); scale_stream.imbue(std::locale::classic());
+    std::istringstream scale_stream(header_line());
+    scale_stream.imbue(std::locale::classic());
     if (!(scale_stream >> scale) || !std::isfinite(scale) || scale == 0.f) fail(where, "invalid PFM scale");
     no_extra(scale_stream, where);
     std::vector<std::uint32_t> data(static_cast<std::size_t>(count) * 3);
@@ -60,8 +65,9 @@ ImageRgb load_pfm(const std::filesystem::path &path) {
             const auto source = (static_cast<std::size_t>(result.height - y - 1) * result.width + x) * 3;
             auto component = [&](unsigned c) {
                 std::uint32_t bits = data[source + c];
-                if (swap) bits = ((bits & 0xffu) << 24u) | ((bits & 0xff00u) << 8u) |
-                                 ((bits >> 8u) & 0xff00u) | ((bits >> 24u) & 0xffu);
+                if (swap)
+                    bits = ((bits & 0xffu) << 24u) | ((bits & 0xff00u) << 8u) | ((bits >> 8u) & 0xff00u) |
+                           ((bits >> 24u) & 0xffu);
                 const float value = std::bit_cast<float>(bits) * std::abs(scale);
                 if (!std::isfinite(value) || value < 0.f) fail(where, "PFM radiance must be finite and nonnegative");
                 return value;

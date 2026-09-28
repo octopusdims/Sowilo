@@ -6,8 +6,8 @@
 
 namespace sowilo::gpu {
 
-inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &materials,
-                             const Hit &hit, F cone_width, F cone_spread, const Ray &ray) {
+inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit, F cone_width,
+                             F cone_spread, const Ray &ray) {
     const auto roots = materials.alpha_roots->read(hit.instance_index);
     Float coverage = 1.f;
     if_(extract<1>(roots) != 0u, [&] {
@@ -17,8 +17,8 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
         const auto width = (cone_width + hit.t * ray_length * cone_spread) / maximum(cosine, 1e-6f);
         const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
         const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
-        coverage = extract<0>(texture_value(materials, extract<0>(roots), extract<1>(roots),
-            data.uv, footprint_u, footprint_v));
+        coverage = extract<0>(
+            texture_value(materials, extract<0>(roots), extract<1>(roots), data.uv, footprint_u, footprint_v));
     });
     return coverage;
 }
@@ -26,33 +26,36 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
 // Closest hit along the ray under the scene's cutout program, if any. The seed
 // feeds a PCG substream so retries never consume the path's main sampler
 // dimensions. Advance by one representable t to preserve nearby occluders.
-inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, Ray ray,
-                          F cone_width, F cone_spread, UInt cutout_seed) {
-    if (!scene.accel.valid()) return {Bool{false},Float{ray.t_max},UInt{0u},UInt{0u},Float2{runes::float2{}}};
-    auto hit = trace_scene(scene,ray);
+inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, Ray ray, F cone_width, F cone_spread,
+                          UInt cutout_seed) {
+    if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
+    auto hit = trace_scene(scene, ray);
     if (has_feature(materials.features, SceneFeature::Cutouts)) {
         auto state = cutout_seed;
-        while_([&] { return hit.hit; }, [&] {
-            const auto raw = sampling::pcg_step(state);
-            const auto u = gpu::unit_float(raw);
-            const auto coverage = cutout_coverage(scene, materials, hit, cone_width, cone_spread, ray);
-            if_(u < coverage, [&] { break_(); });
-            // Keep progress at t=0 even when the ray unit flushes subnormals.
-            const auto tmin = maximum(next_float_up(hit.t), 0x1p-126f);
-            if_(tmin > ray.t_max, [&] { hit.hit = false; break_(); });
-            hit = trace_scene(scene,Ray{ray.origin, ray.direction, tmin, ray.t_max});
-        });
+        while_([&] { return hit.hit; },
+               [&] {
+                   const auto raw = sampling::pcg_step(state);
+                   const auto u = gpu::unit_float(raw);
+                   const auto coverage = cutout_coverage(scene, materials, hit, cone_width, cone_spread, ray);
+                   if_(u < coverage, [&] { break_(); });
+                   // Keep progress at t=0 even when the ray unit flushes subnormals.
+                   const auto tmin = maximum(next_float_up(hit.t), 0x1p-126f);
+                   if_(tmin > ray.t_max, [&] {
+                       hit.hit = false;
+                       break_();
+                   });
+                   hit = trace_scene(scene, Ray{ray.origin, ray.direction, tmin, ray.t_max});
+               });
     }
     return hit;
 }
 
 // Shadow occlusion with the same cutout semantics: rejection lets the ray pass
 // to the next candidate, so an occluder only blocks when its coverage wins.
-inline Bool unoccluded(const GpuScene &scene, const GpuMaterials &materials, Ray shadow,
-                       F cone_width, F cone_spread, UInt cutout_seed) {
+inline Bool unoccluded(const GpuScene &scene, const GpuMaterials &materials, Ray shadow, F cone_width, F cone_spread,
+                       UInt cutout_seed) {
     if (!scene.accel.valid()) return Bool{true};
-    if (!has_feature(materials.features, SceneFeature::Cutouts))
-        return !occluded_scene(scene,shadow);
+    if (!has_feature(materials.features, SceneFeature::Cutouts)) return !occluded_scene(scene, shadow);
     const auto hit = trace_accepted(scene, materials, shadow, cone_width, cone_spread, cutout_seed);
     return !hit.hit;
 }

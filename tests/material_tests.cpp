@@ -23,10 +23,12 @@ void near(double actual, double expected, const std::string &message, double rel
     check(std::isfinite(actual) && std::abs(actual - expected) <= absolute + relative * std::abs(expected),
           message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
 }
-template<typename Function> void rejects(Function &&function, const std::string &expected) {
-    try { function(); }
-    catch (const std::invalid_argument &error) {
-        check(std::string{error.what()}.find(expected) != std::string::npos, "material diagnostic: " + std::string{error.what()});
+template <typename Function> void rejects(Function &&function, const std::string &expected) {
+    try {
+        function();
+    } catch (const std::invalid_argument &error) {
+        check(std::string{error.what()}.find(expected) != std::string::npos,
+              "material diagnostic: " + std::string{error.what()});
         return;
     }
     throw std::runtime_error("invalid material accepted: " + expected);
@@ -37,15 +39,26 @@ HostScene materials() {
                       {"zero scale", {.2f, .8f, .4f}, {.6f, .1f, .7f}, {0, 5}, {1.1f, .4f}}};
     Material plain{.name = "plain", .color = {.6f, .7f, .8f}};
     scene.materials.push_back(plain);
-    Material narrow{.name = "narrow", .kind = MaterialKind::Plastic, .color = {.3f, .5f, .8f},
-        .absorption = {.1f, .2f, .3f}, .thickness = 2.5f, .roughness = .001f, .ior = 1.7f,
-        .remap_roughness = false, .checker_index = 0u};
+    Material narrow{.name = "narrow",
+                    .kind = MaterialKind::Plastic,
+                    .color = {.3f, .5f, .8f},
+                    .absorption = {.1f, .2f, .3f},
+                    .thickness = 2.5f,
+                    .roughness = .001f,
+                    .ior = 1.7f,
+                    .remap_roughness = false,
+                    .checker_index = 0u};
     scene.materials.push_back(narrow);
-    narrow.name = "remapped"; narrow.remap_roughness = true; narrow.checker_index = 1u;
+    narrow.name = "remapped";
+    narrow.remap_roughness = true;
+    narrow.checker_index = 1u;
     scene.materials.push_back(narrow);
-    narrow.name = "zero roughness"; narrow.roughness = 0.f; narrow.checker_index.reset();
+    narrow.name = "zero roughness";
+    narrow.roughness = 0.f;
+    narrow.checker_index.reset();
     scene.materials.push_back(narrow);
-    narrow.name = "rough"; narrow.roughness = .4f;
+    narrow.name = "rough";
+    narrow.roughness = .4f;
     scene.materials.push_back(narrow);
     return scene;
 }
@@ -57,14 +70,18 @@ void host_validation(Device &device) {
     near(alpha[2][0], .000001, "remapped alpha .000001", 1e-6, 1e-11);
     near(alpha[3][0], .000001, "roughness lower clamp occurs before squaring", 1e-6, 1e-11);
     near(alpha[4][0], .16, "ordinary remapped roughness");
-    check(has_feature(table.features, SceneFeature::Plastic) && has_feature(table.features, SceneFeature::Checkers), "material shader feature flags");
-    source.materials = {source.materials[0]}; source.checkers.clear();
+    check(has_feature(table.features, SceneFeature::Plastic) && has_feature(table.features, SceneFeature::Checkers),
+          "material shader feature flags");
+    source.materials = {source.materials[0]};
+    source.checkers.clear();
     const auto plain = upload_materials(device, source);
-    check(!has_feature(plain.features, SceneFeature::Plastic) && !has_feature(plain.features, SceneFeature::Checkers), "plain material feature flags");
+    check(!has_feature(plain.features, SceneFeature::Plastic) && !has_feature(plain.features, SceneFeature::Checkers),
+          "plain material feature flags");
     check(require(plain.checker_indices.download())[0] == ~0u, "no-checker sentinel");
     const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     auto bad_material = [&](auto change, const char *message) {
-        auto scene = materials(); change(scene.materials[1]);
+        auto scene = materials();
+        change(scene.materials[1]);
         rejects([&] { (void)upload_materials(device, scene); }, message);
     };
     bad_material([](Material &m) { m.kind = static_cast<MaterialKind>(99); }, "unsupported material kind");
@@ -80,15 +97,27 @@ void host_validation(Device &device) {
     bad_material([&](Material &m) { m.thickness = nan; }, "thickness");
     bad_material([](Material &m) { m.thickness = -1; }, "thickness");
     bad_material([](Material &m) { m.checker_index = 2u; }, "checker index");
-    rejects([&] { auto scene = materials(); scene.checkers.clear(); (void)upload_materials(device, scene); }, "checker index");
+    rejects(
+        [&] {
+            auto scene = materials();
+            scene.checkers.clear();
+            (void)upload_materials(device, scene);
+        },
+        "checker index");
     rejects([&] { (void)upload_materials(device, HostScene{}); }, "must not be empty");
     HostScene delta;
-    delta.materials.push_back(Material{.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
-    delta.materials.push_back(Material{.name = "silver", .kind = MaterialKind::Conductor, .eta = {.155f, .142f, .135f},
-        .k = {3.602f, 4.183f, 4.439f}, .roughness = 0.f});
+    delta.materials.push_back(
+        Material{.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
+    delta.materials.push_back(Material{.name = "silver",
+                                       .kind = MaterialKind::Conductor,
+                                       .eta = {.155f, .142f, .135f},
+                                       .k = {3.602f, 4.183f, 4.439f},
+                                       .roughness = 0.f});
     const auto metals = upload_materials(device, delta);
-    check(!has_feature(metals.features, SceneFeature::Plastic) && has_feature(metals.features, SceneFeature::Conductor) &&
-          has_feature(metals.features, SceneFeature::Dielectric), "smooth conductor and dielectric flags");
+    check(!has_feature(metals.features, SceneFeature::Plastic) &&
+              has_feature(metals.features, SceneFeature::Conductor) &&
+              has_feature(metals.features, SceneFeature::Dielectric),
+          "smooth conductor and dielectric flags");
     check(require(metals.kinds.download())[0] == 3u && require(metals.kinds.download())[1] == 2u,
           "GPU kind tags for dielectric and conductor");
     near(require(metals.alpha_eta.download())[0][1], 1.5, "dielectric IOR");
@@ -99,18 +128,24 @@ void host_validation(Device &device) {
     rough_delta.materials[1].remap_roughness = false;
     near(require(upload_materials(device, rough_delta).alpha_eta.download())[1][0], .2,
          "rough conductor preserves explicit alpha");
-    bad_material([](Material &m) {
-        m.kind = MaterialKind::Dielectric; m.roughness = 0.f; m.ior = 0.f;
-    }, "IOR");
+    bad_material(
+        [](Material &m) {
+            m.kind = MaterialKind::Dielectric;
+            m.roughness = 0.f;
+            m.ior = 0.f;
+        },
+        "IOR");
     auto bad_delta = [&](auto change, const char *message) {
-        auto scene = delta; change(scene.materials[1]);
+        auto scene = delta;
+        change(scene.materials[1]);
         rejects([&] { (void)upload_materials(device, scene); }, message);
     };
     bad_delta([](Material &m) { m.eta.x = 0.f; }, "conductor eta");
     bad_delta([](Material &m) { m.k.y = -1.f; }, "conductor k");
     bad_delta([](Material &m) { m.checker_index = 0u; }, "conductor color textures");
     auto bad_checker = [&](auto change, const char *message) {
-        auto scene = materials(); change(scene.checkers[0]);
+        auto scene = materials();
+        change(scene.checkers[0]);
         rejects([&] { (void)upload_materials(device, scene); }, message);
     };
     bad_checker([&](Checker &c) { c.even.x = nan; }, "colors");
@@ -119,7 +154,10 @@ void host_validation(Device &device) {
     bad_checker([&](Checker &c) { c.uv_offset.y = nan; }, "UV scale and offset");
 }
 
-struct D { double x{}, y{}, z{}; double operator[](unsigned i) const { return i == 0 ? x : i == 1 ? y : z; } };
+struct D {
+    double x{}, y{}, z{};
+    double operator[](unsigned i) const { return i == 0 ? x : i == 1 ? y : z; }
+};
 D operator+(D a, D b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 D operator-(D a, D b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 D operator*(D a, double b) { return {a.x * b, a.y * b, a.z * b}; }
@@ -133,7 +171,9 @@ D point(const Mat4 &m, Vec3 p) {
 }
 float3 packed(D value) { return {float(value.x), float(value.y), float(value.z)}; }
 D unpacked(float3 value) { return {value[0], value[1], value[2]}; }
-struct Geometry { D p0, e1, e2, normal, grad_u, grad_v; };
+struct Geometry {
+    D p0, e1, e2, normal, grad_u, grad_v;
+};
 Geometry geometry(const Mat4 &transform) {
     const auto p0 = point(transform, {.2f, -.1f, .3f});
     const auto e1 = point(transform, {1.4f, .2f, .5f}) - p0;
@@ -165,25 +205,30 @@ void device_values(Device &device) {
     HostScene geometry_source;
     geometry_source.materials.emplace_back();
     Mesh mesh;
-    mesh.vertices = {{.position={.2f,-.1f,.3f}, .uv={.1f,.2f}, .has_uv=true},
-        {.position={1.4f,.2f,.5f}, .uv={1.7f,-.4f}, .has_uv=true},
-        {.position={-.3f,1.5f,-.2f}, .uv={-.2f,2.3f}, .has_uv=true}};
-    mesh.triangles = {{0,1,2}};
+    mesh.vertices = {{.position = {.2f, -.1f, .3f}, .uv = {.1f, .2f}, .has_uv = true},
+                     {.position = {1.4f, .2f, .5f}, .uv = {1.7f, -.4f}, .has_uv = true},
+                     {.position = {-.3f, 1.5f, -.2f}, .uv = {-.2f, 2.3f}, .has_uv = true}};
+    mesh.triangles = {{0, 1, 2}};
     geometry_source.meshes.push_back(mesh);
     for (const auto &transform : transforms) {
         references.push_back(geometry(transform));
-        geometry_source.instances.push_back({.object_to_world=transform});
+        geometry_source.instances.push_back({.object_to_world = transform});
     }
     const auto scene = upload_geometry(device, geometry_source);
-    struct Case { unsigned instance, material; double b1, b2, cone; D wo; };
+    struct Case {
+        unsigned instance, material;
+        double b1, b2, cone;
+        D wo;
+    };
     std::vector<Case> cases;
     std::vector<float4> inputs;
     for (unsigned instance = 0; instance < transforms.size(); ++instance)
         for (unsigned material = 0; material < source.materials.size(); ++material)
-            for (const auto [cone, cosine] : std::array<std::pair<float, float>, 6>{{
-                     {0, 1}, {.002f, 1}, {.05f, .3f}, {.5f, .3f}, {5, .3f}, {1e-7f, 0}}}) {
+            for (const auto [cone, cosine] : std::array<std::pair<float, float>, 6>{
+                     {{0, 1}, {.002f, 1}, {.05f, .3f}, {.5f, .3f}, {5, .3f}, {1e-7f, 0}}}) {
                 const auto &g = references[instance];
-                const auto wo = unpacked(packed(g.normal * cosine + norm(g.e1) * std::sqrt(1. - double(cosine) * cosine)));
+                const auto wo =
+                    unpacked(packed(g.normal * cosine + norm(g.e1) * std::sqrt(1. - double(cosine) * cosine)));
                 const double b1 = float(.23), b2 = float(.31);
                 cases.push_back({instance, material, b1, b2, cone, wo});
                 inputs.push_back({float(instance), float(material), float(b1), float(b2)});
@@ -195,12 +240,13 @@ void device_values(Device &device) {
         const auto i = dispatch_id().x;
         const auto record = in.read(i * 2u), direction = in.read(i * 2u + 1u);
         const Hit hit{Bool{true}, Float{1.f}, cast<std::uint32_t>(extract<0>(record)), UInt{0u},
-            make_float2(extract<2>(record), extract<3>(record))};
+                      make_float2(extract<2>(record), extract<3>(record))};
         const auto surface = gpu::surface_interaction(scene, hit, gpu::xyz(direction), extract<3>(direction));
         const auto material = gpu::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
         out.write(i * 5u, gpu::pack(surface.position, surface.footprint_u));
         out.write(i * 5u + 1u, gpu::pack(surface.ng, surface.footprint_v));
-        out.write(i * 5u + 2u, make_float4(extract<0>(surface.uv), extract<1>(surface.uv), material.alpha, material.eta));
+        out.write(i * 5u + 2u,
+                  make_float4(extract<0>(surface.uv), extract<1>(surface.uv), material.alpha, material.eta));
         out.write(i * 5u + 3u, gpu::pack(material.color, cast<float>(material.kind)));
         out.write(i * 5u + 4u, gpu::pack(material.absorption, material.thickness));
     };
@@ -210,7 +256,9 @@ void device_values(Device &device) {
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned i = 0; i < cases.size(); ++i) {
-        const auto &c = cases[i]; const auto &g = references[c.instance]; const auto &m = source.materials[c.material];
+        const auto &c = cases[i];
+        const auto &g = references[c.instance];
+        const auto &m = source.materials[c.material];
         const auto position = g.p0 + g.e1 * c.b1 + g.e2 * c.b2;
         const auto width = c.cone / std::max(std::abs(dot(g.normal, c.wo)), 1e-6);
         const auto width_u = width * std::sqrt(dot(g.grad_u, g.grad_u));
@@ -222,36 +270,47 @@ void device_values(Device &device) {
         }
         near(actual[i * 5][3], width_u, "nonzero U footprint from FP64 metric gradients");
         near(actual[i * 5 + 1][3], width_v, "nonzero V footprint from FP64 metric gradients");
-        near(actual[i * 5 + 2][0], u, "interpolated U"); near(actual[i * 5 + 2][1], v, "interpolated V");
+        near(actual[i * 5 + 2][0], u, "interpolated U");
+        near(actual[i * 5 + 2][1], v, "interpolated V");
         const auto roughness = std::max(double(m.roughness), .001);
-        near(actual[i * 5 + 2][2], m.remap_roughness ? roughness * roughness : roughness, "GPU consumes mapped alpha", 1e-6, 1e-11);
+        near(actual[i * 5 + 2][2], m.remap_roughness ? roughness * roughness : roughness, "GPU consumes mapped alpha",
+             1e-6, 1e-11);
         near(actual[i * 5 + 2][3], m.ior, "GPU consumes IOR");
         Vec3 color = m.color;
         if (m.checker_index) {
             const auto &checker = source.checkers[*m.checker_index];
-            const auto a = coverage(u * checker.uv_scale.x + checker.uv_offset.x, width_u * std::abs(checker.uv_scale.x));
-            const auto b = coverage(v * checker.uv_scale.y + checker.uv_offset.y, width_v * std::abs(checker.uv_scale.y));
+            const auto a =
+                coverage(u * checker.uv_scale.x + checker.uv_offset.x, width_u * std::abs(checker.uv_scale.x));
+            const auto b =
+                coverage(v * checker.uv_scale.y + checker.uv_offset.y, width_v * std::abs(checker.uv_scale.y));
             const auto odd = a * (1. - b) + b * (1. - a);
             color = checker.even * float(1. - odd) + checker.odd * float(odd);
         }
-        near(actual[i * 5 + 3][0], color.x, "filtered material color R"); near(actual[i * 5 + 3][1], color.y, "filtered material color G"); near(actual[i * 5 + 3][2], color.z, "filtered material color B");
+        near(actual[i * 5 + 3][0], color.x, "filtered material color R");
+        near(actual[i * 5 + 3][1], color.y, "filtered material color G");
+        near(actual[i * 5 + 3][2], color.z, "filtered material color B");
         check(actual[i * 5 + 3][3] == (m.kind == MaterialKind::Plastic ? 1 : 0), "GPU consumes material kind");
-        near(actual[i * 5 + 4][0], m.absorption.x, "GPU absorption R"); near(actual[i * 5 + 4][1], m.absorption.y, "GPU absorption G"); near(actual[i * 5 + 4][2], m.absorption.z, "GPU absorption B");
+        near(actual[i * 5 + 4][0], m.absorption.x, "GPU absorption R");
+        near(actual[i * 5 + 4][1], m.absorption.y, "GPU absorption G");
+        near(actual[i * 5 + 4][2], m.absorption.z, "GPU absorption B");
         near(actual[i * 5 + 4][3], m.thickness, "GPU coating thickness");
     }
 }
 void image_values(Device &device) {
     HostScene scene;
-    scene.images = {{"corners", {2, 2, {{1,0,0}, {0,1,0}, {0,0,1}, {1,1,1}}}, {}, {1,1}, {0,0}}};
-    Material m; m.image_index = 0u; scene.materials.push_back(m);
+    scene.images = {{"corners", {2, 2, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}}, {}, {1, 1}, {0, 0}}};
+    Material m;
+    m.image_index = 0u;
+    scene.materials.push_back(m);
     const auto table = upload_materials(device, scene);
-    std::vector<float2> uv{{.25f,.75f}, {.75f,.75f}, {.25f,.25f}, {.75f,.25f}, {.5f,.5f}, {-.75f,1.75f}, {0,0}};
-    std::vector<Vec3> expected{{1,0,0}, {0,1,0}, {0,0,1}, {1,1,1}, {.5f,.5f,.5f}, {1,0,0}, {.5f,.5f,.5f}};
+    std::vector<float2> uv{{.25f, .75f}, {.75f, .75f}, {.25f, .25f}, {.75f, .25f}, {.5f, .5f}, {-.75f, 1.75f}, {0, 0}};
+    std::vector<Vec3> expected{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}, {.5f, .5f, .5f}, {1, 0, 0}, {.5f, .5f, .5f}};
     auto input = require(device.create_buffer<float2>(uv));
     auto output = device.create_buffer<float3>(uv.size());
     Kernel1D kernel = [&](BufferRead<float2> in, BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
-        gpu::Surface surface; surface.uv = in.read(i);
+        gpu::Surface surface;
+        surface.uv = in.read(i);
         out.write(i, gpu::material_parameters(table, UInt{0u}, surface).color);
     };
     const auto pipeline = require(device.compile(kernel));
@@ -282,13 +341,16 @@ void mip_values(Device &device) {
 
     HostScene host;
     host.materials.push_back(Material{});
-    ImageTexture image; image.name = "grid";
+    ImageTexture image;
+    image.name = "grid";
     image.image = {4, 4, {}};
-    for (const float value : {0,0,1,1, 0,9,1,1, 1,1,0,0, 1,1,0,0})
+    for (const float value : {0, 0, 1, 1, 0, 9, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0})
         image.image.pixels.push_back({value / 15.f, value / 15.f, value / 15.f});
     host.images.push_back(image);
     for (const float scale : {2.f, -2.f, 0.f}) {
-        ImageTexture view; view.name = "mapped grid"; view.shared_pixels = 0u;
+        ImageTexture view;
+        view.name = "mapped grid";
+        view.shared_pixels = 0u;
         view.uv_scale = {scale, scale};
         view.uv_offset = {.375f * (1.f - scale), .625f * (1.f - scale)};
         host.images.push_back(view);
@@ -303,15 +365,15 @@ void mip_values(Device &device) {
     const auto info = require(materials.images.info.download());
     check(info[4][3] == 7u, "large textures keep every mip level through 1x1");
     check(info[0][2] == info[1][2] && info[0][2] == info[2][2], "mapped views share mip storage");
-    const std::vector<float2> queries{{0,.25f}, {0,.5f}, {0,1}, {0,2}, {0,std::sqrt(2.f)/4.f},
-                                     {1,.25f}, {2,.25f}, {3,100}, {4,1}, {5,1}};
+    const std::vector<float2> queries{{0, .25f}, {0, .5f},  {0, 1},   {0, 2}, {0, std::sqrt(2.f) / 4.f},
+                                      {1, .25f}, {2, .25f}, {3, 100}, {4, 1}, {5, 1}};
     const auto input = require(device.create_buffer<float2>(queries));
     auto output = device.create_buffer<float>(queries.size());
     Kernel1D kernel = [materials](BufferRead<float2> requests, BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         const auto request = requests.read(i);
         const auto value = gpu::image_sample(materials.images, cast<std::uint32_t>(extract<0>(request)),
-            gpu::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
+                                             gpu::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
         out.write(i, extract<0>(value));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -319,167 +381,216 @@ void mip_values(Device &device) {
     require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
-    const std::array expected{.6, .109375, 17./240., 17./240., (.6+.109375)/2.,
-                              .109375, .109375, .6, 1./64., 1./9.};
-    for (unsigned i = 0; i < expected.size(); ++i)
-        near(actual[i], expected[i], "mip lookup " + std::to_string(i));
+    const std::array expected{.6,      .109375, 17. / 240., 17. / 240., (.6 + .109375) / 2.,
+                              .109375, .109375, .6,         1. / 64.,   1. / 9.};
+    for (unsigned i = 0; i < expected.size(); ++i) near(actual[i], expected[i], "mip lookup " + std::to_string(i));
     host.images[0].alpha.assign(16, std::numeric_limits<float>::quiet_NaN());
     rejects([&] { (void)upload_materials(device, host); }, "image alpha");
 }
 void transmission_values(Device &device) {
     HostScene host;
-    Material leaf{.name="leaf",.kind=MaterialKind::DiffuseTransmission,.color={.2f,.3f,.4f}};
-    leaf.transmittance = {.1f,.2f,.3f}; leaf.diffuse_scale = .5f;
+    Material leaf{.name = "leaf", .kind = MaterialKind::DiffuseTransmission, .color = {.2f, .3f, .4f}};
+    leaf.transmittance = {.1f, .2f, .3f};
+    leaf.diffuse_scale = .5f;
     host.materials.push_back(leaf);
-    leaf.transmittance_texture = ColorTextureRef{2u}; leaf.diffuse_scale = 3.f;
+    leaf.transmittance_texture = ColorTextureRef{2u};
+    leaf.diffuse_scale = 3.f;
     host.materials.push_back(leaf);
-    host.textures = {{.name="color",.value={.3f,.6f,.9f}}, {.name="scale",.value={.5f,.5f,.5f}},
-        {.name="product",.operation=TextureOperation::Scale,.first=0,.second=1}};
-    const auto materials = upload_materials(device,host);
-    check(has_feature(materials.features,SceneFeature::DiffuseTransmission),"diffuse transmission feature specialization");
+    host.textures = {{.name = "color", .value = {.3f, .6f, .9f}},
+                     {.name = "scale", .value = {.5f, .5f, .5f}},
+                     {.name = "product", .operation = TextureOperation::Scale, .first = 0, .second = 1}};
+    const auto materials = upload_materials(device, host);
+    check(has_feature(materials.features, SceneFeature::DiffuseTransmission),
+          "diffuse transmission feature specialization");
     auto output = device.create_buffer<float4>(4);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
-        const gpu::Surface surface{Float3{float3{}},Float3{float3{0,0,1}},Float3{float3{0,0,1}},
-            Float3{float3{0,0,1}},Float2{float2{}},Float{0.f},Float{0.f}};
-        const auto m = gpu::material_parameters(materials,i,surface);
-        out.write(i*2u,gpu::pack(m.color,cast<float>(m.kind)));
-        out.write(i*2u+1u,gpu::pack(m.transmittance,Float{0.f}));
+        const gpu::Surface surface{Float3{float3{}},
+                                   Float3{float3{0, 0, 1}},
+                                   Float3{float3{0, 0, 1}},
+                                   Float3{float3{0, 0, 1}},
+                                   Float2{float2{}},
+                                   Float{0.f},
+                                   Float{0.f}};
+        const auto m = gpu::material_parameters(materials, i, surface);
+        out.write(i * 2u, gpu::pack(m.color, cast<float>(m.kind)));
+        out.write(i * 2u + 1u, gpu::pack(m.transmittance, Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
-    CommandEncoder commands; require(commands.dispatch(pipeline(output),2u));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 2u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
-    const std::array<float4,4> expected{{{.1f,.15f,.2f,5},{.05f,.1f,.15f,0},{.6f,.9f,1,5},{.45f,.9f,1,0}}};
-    for (unsigned i = 0; i < 4; ++i) for (unsigned c = 0; c < 4; ++c)
-        near(values[i][c],expected[i][c],"constant and textured transmittance scale and clamp independently");
+    const std::array<float4, 4> expected{
+        {{.1f, .15f, .2f, 5}, {.05f, .1f, .15f, 0}, {.6f, .9f, 1, 5}, {.45f, .9f, 1, 0}}};
+    for (unsigned i = 0; i < 4; ++i)
+        for (unsigned c = 0; c < 4; ++c)
+            near(values[i][c], expected[i][c], "constant and textured transmittance scale and clamp independently");
     host.materials[0].diffuse_scale = -1;
-    rejects([&] { (void)upload_materials(device,host); },"diffuse scale");
-    host.materials[0].diffuse_scale = 1; host.materials[0].transmittance.x = 1.01f;
-    rejects([&] { (void)upload_materials(device,host); },"transmittance");
+    rejects([&] { (void)upload_materials(device, host); }, "diffuse scale");
+    host.materials[0].diffuse_scale = 1;
+    host.materials[0].transmittance.x = 1.01f;
+    rejects([&] { (void)upload_materials(device, host); }, "transmittance");
     host.materials[0].transmittance.x = 0;
-    host.textures[0].value_type = TextureValue::Float; host.textures[0].value = {.3f,.3f,.3f};
+    host.textures[0].value_type = TextureValue::Float;
+    host.textures[0].value = {.3f, .3f, .3f};
     host.materials[1].transmittance_texture = ColorTextureRef{0u};
-    rejects([&] { (void)upload_materials(device,host); },"type");
+    rejects([&] { (void)upload_materials(device, host); }, "type");
 }
 void layered_values(Device &device) {
     HostScene host;
-    Material diffuse{.kind=MaterialKind::CoatedDiffuse,.roughness=0};
-    diffuse.layer_albedo = {.2f,.4f,.6f}; diffuse.phase_g = .3f;
+    Material diffuse{.kind = MaterialKind::CoatedDiffuse, .roughness = 0};
+    diffuse.layer_albedo = {.2f, .4f, .6f};
+    diffuse.phase_g = .3f;
     host.materials.push_back(diffuse);
-    Material metal{.kind=MaterialKind::CoatedConductor,.eta={.3f,.6f,.9f},.k={3,4,5},.roughness=.2f,.ior=1.5f,.remap_roughness=false};
-    metal.substrate_roughness = .3f; host.materials.push_back(metal);
-    metal.conductor_reflectance = true; metal.ior = 2; metal.roughness = 0;
-    metal.color_texture = ColorTextureRef{0}; host.materials.push_back(metal);
-    host.textures.push_back({.name="metal color",.value={.36f,.64f,1.f}});
-    const auto materials = upload_materials(device,host);
-    check(has_feature(materials.features,SceneFeature::CoatedDiffuse) && has_feature(materials.features,SceneFeature::CoatedConductor) &&
-          has_feature(materials.features,SceneFeature::LayerScattering),"layer feature flags");
+    Material metal{.kind = MaterialKind::CoatedConductor,
+                   .eta = {.3f, .6f, .9f},
+                   .k = {3, 4, 5},
+                   .roughness = .2f,
+                   .ior = 1.5f,
+                   .remap_roughness = false};
+    metal.substrate_roughness = .3f;
+    host.materials.push_back(metal);
+    metal.conductor_reflectance = true;
+    metal.ior = 2;
+    metal.roughness = 0;
+    metal.color_texture = ColorTextureRef{0};
+    host.materials.push_back(metal);
+    host.textures.push_back({.name = "metal color", .value = {.36f, .64f, 1.f}});
+    const auto materials = upload_materials(device, host);
+    check(has_feature(materials.features, SceneFeature::CoatedDiffuse) &&
+              has_feature(materials.features, SceneFeature::CoatedConductor) &&
+              has_feature(materials.features, SceneFeature::LayerScattering),
+          "layer feature flags");
     auto output = device.create_buffer<float4>(9);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
-        const auto surface = gpu::coating::bottom_surface(Float3{float3{0,0,1}});
-        const auto m = gpu::material_parameters(materials,i,surface);
-        out.write(i*3u,gpu::pack(m.color,m.alpha));
-        out.write(i*3u+1u,gpu::pack(m.absorption,m.substrate_alpha));
-        out.write(i*3u+2u,gpu::pack(m.layer_albedo,m.phase_g));
+        const auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        const auto m = gpu::material_parameters(materials, i, surface);
+        out.write(i * 3u, gpu::pack(m.color, m.alpha));
+        out.write(i * 3u + 1u, gpu::pack(m.absorption, m.substrate_alpha));
+        out.write(i * 3u + 2u, gpu::pack(m.layer_albedo, m.phase_g));
     };
     const auto pipeline = require(device.compile(kernel));
-    CommandEncoder commands; require(commands.dispatch(pipeline(output),3u));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 3u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
-    near(values[0][3],0,"smooth coated diffuse stays delta at GPU upload");
+    near(values[0][3], 0, "smooth coated diffuse stays delta at GPU upload");
     for (unsigned c = 0; c < 3; ++c) {
-        near(values[2][c],.2*(c+1),"RGB layer albedo upload");
-        near(values[3][c],.2*(c+1),"conductor eta relative to interface IOR");
-        near(values[4][c],double(c+3)/1.5,"conductor k relative to interface IOR");
-        near(values[6][c],.5,"reflectance parameterization uses unit eta before relative IOR");
+        near(values[2][c], .2 * (c + 1), "RGB layer albedo upload");
+        near(values[3][c], .2 * (c + 1), "conductor eta relative to interface IOR");
+        near(values[4][c], double(c + 3) / 1.5, "conductor k relative to interface IOR");
+        near(values[6][c], .5, "reflectance parameterization uses unit eta before relative IOR");
         const double r = c == 0 ? .36f : c == 1 ? .64f : .9999f;
-        near(values[7][c],std::sqrt(r/(1-r)),"textured conductor Fresnel conversion");
+        near(values[7][c], std::sqrt(r / (1 - r)), "textured conductor Fresnel conversion");
     }
-    near(values[2][3],.3,"HG anisotropy upload"); near(values[4][3],.3,"independent substrate roughness");
-    near(values[6][3],0,"smooth top and rough metal substrate remain distinct");
+    near(values[2][3], .3, "HG anisotropy upload");
+    near(values[4][3], .3, "independent substrate roughness");
+    near(values[6][3], 0, "smooth top and rough metal substrate remain distinct");
     host.materials[0].phase_g = 2;
-    rejects([&] { (void)upload_materials(device,host); },"phase g");
-    host.materials[0].phase_g = 0; host.materials[0].layer_albedo.x = 1.01f;
-    rejects([&] { (void)upload_materials(device,host); },"layer albedo");
-    host.materials[0].layer_albedo.x = 0; host.materials[1].substrate_roughness = 0;
-    rejects([&] { (void)upload_materials(device,host); },"rough substrate");
+    rejects([&] { (void)upload_materials(device, host); }, "phase g");
+    host.materials[0].phase_g = 0;
+    host.materials[0].layer_albedo.x = 1.01f;
+    rejects([&] { (void)upload_materials(device, host); }, "layer albedo");
+    host.materials[0].layer_albedo.x = 0;
+    host.materials[1].substrate_roughness = 0;
+    rejects([&] { (void)upload_materials(device, host); }, "rough substrate");
 }
 void extended_materials(Device &device) {
     HostScene host;
-    Material metal{.kind=MaterialKind::Conductor,.eta={.2f,.5f,.9f},.k={3,3,3},.roughness=.3f};
-    metal.u_roughness=.2f; metal.v_roughness=.8f;
-    host.materials={metal,Material{.kind=MaterialKind::ThinDielectric},Material{.kind=MaterialKind::Mix}};
-    host.materials[2].first_material=0; host.materials[2].second_material=1; host.materials[2].mix_amount=.25f;
-    const auto materials=upload_materials(device,host);
-    auto output=device.create_buffer<float4>(4096);
-    Kernel1D kernel=[&](BufferWrite<float4> out) {
-        const auto i=dispatch_id().x;
-        const auto u=(cast<float>(i)+.5f)/4096.f;
-        auto surface=gpu::coating::bottom_surface(Float3{float3{0,0,1}});
-        const auto m=gpu::material_parameters(materials,UInt{0u},surface);
-        const auto thin=gpu::material_parameters(materials,UInt{1u},surface);
-        const auto event=gpu::sample_thin_dielectric(thin,surface,u);
-        const auto branch=gpu::resolve_material(materials,UInt{2u},surface,u);
-        const auto wm=gpu::normalized(gpu::make_float3(.4f,.2f,1.f));
-        out.write(i,gpu::make_float4(gpu::ggx_D(wm,m.alpha,gpu::alpha_y(m)),
-            event.pdf.value,extract<2>(event.wi),cast<float>(branch)));
-        if_(!gpu::valid_scatter_pdf(event) | (event.eta != 1.f) | (extract<0>(event.weight) != 1.f),[&] {
-            out.write(i,float4{-1,-1,0,0});
-        });
+    Material metal{.kind = MaterialKind::Conductor, .eta = {.2f, .5f, .9f}, .k = {3, 3, 3}, .roughness = .3f};
+    metal.u_roughness = .2f;
+    metal.v_roughness = .8f;
+    host.materials = {metal, Material{.kind = MaterialKind::ThinDielectric}, Material{.kind = MaterialKind::Mix}};
+    host.materials[2].first_material = 0;
+    host.materials[2].second_material = 1;
+    host.materials[2].mix_amount = .25f;
+    const auto materials = upload_materials(device, host);
+    auto output = device.create_buffer<float4>(4096);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto u = (cast<float>(i) + .5f) / 4096.f;
+        auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        const auto m = gpu::material_parameters(materials, UInt{0u}, surface);
+        const auto thin = gpu::material_parameters(materials, UInt{1u}, surface);
+        const auto event = gpu::sample_thin_dielectric(thin, surface, u);
+        const auto branch = gpu::resolve_material(materials, UInt{2u}, surface, u);
+        const auto wm = gpu::normalized(gpu::make_float3(.4f, .2f, 1.f));
+        out.write(i, gpu::make_float4(gpu::ggx_D(wm, m.alpha, gpu::alpha_y(m)), event.pdf.value, extract<2>(event.wi),
+                                      cast<float>(branch)));
+        if_(!gpu::valid_scatter_pdf(event) | (event.eta != 1.f) | (extract<0>(event.weight) != 1.f),
+            [&] { out.write(i, float4{-1, -1, 0, 0}); });
     };
-    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
-    require(commands.dispatch(pipeline(output),4096u)); require(require(device.submit(std::move(commands))).wait());
-    const auto values=require(output.download());
-    const double n=std::sqrt(1.2),x=.4/n,y=.2/n,z=1/n,ax=.04,ay=.64;
-    const double denominator=x*x/(ax*ax)+y*y/(ay*ay)+z*z;
-    const double expected=1/(std::acos(-1.)*ax*ay*denominator*denominator);
-    unsigned reflected=0,mixed=0;
-    for (const auto &v:values) {
-        near(v[0],expected,"anisotropic GGX independent density");
-        const bool reflection=v[2]>0;
-        near(v[1],reflection ? 1./13 : 12./13,"thin sheet sums repeated internal reflections");
-        reflected+=reflection; mixed+=v[3]==1;
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 4096u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    const double n = std::sqrt(1.2), x = .4 / n, y = .2 / n, z = 1 / n, ax = .04, ay = .64;
+    const double denominator = x * x / (ax * ax) + y * y / (ay * ay) + z * z;
+    const double expected = 1 / (std::acos(-1.) * ax * ay * denominator * denominator);
+    unsigned reflected = 0, mixed = 0;
+    for (const auto &v : values) {
+        near(v[0], expected, "anisotropic GGX independent density");
+        const bool reflection = v[2] > 0;
+        near(v[1], reflection ? 1. / 13 : 12. / 13, "thin sheet sums repeated internal reflections");
+        reflected += reflection;
+        mixed += v[3] == 1;
     }
-    check(std::abs(double(reflected)/4096-1./13)<1./4096,"thin glass energy split");
-    check(mixed==1024,"mix coefficient selects the second material");
-    host.materials[2].first_material=2;
-    rejects([&] { (void)upload_materials(device,host); },"cycle");
+    check(std::abs(double(reflected) / 4096 - 1. / 13) < 1. / 4096, "thin glass energy split");
+    check(mixed == 1024, "mix coefficient selects the second material");
+    host.materials[2].first_material = 2;
+    rejects([&] { (void)upload_materials(device, host); }, "cycle");
 }
 void anisotropic_normal_moments(Device &device) {
-    constexpr unsigned count=32768;
-    auto output=device.create_buffer<float4>(count);
-    Kernel1D kernel=[](BufferWrite<float4> out) {
-        const auto i=dispatch_id().x;
-        const auto u=cast<float>(sowilo::sampling::pcg_hash(i*2u)>>8u)*0x1p-24f;
-        const auto v=cast<float>(sowilo::sampling::pcg_hash(i*2u+1u)>>8u)*0x1p-24f;
-        const auto normal=gpu::ggx_visible_normal(Float3{float3{0,0,1}},Float{.2f},Float{.7f},u,v);
-        out.write(i,gpu::pack(normal*normal,extract<2>(normal)));
+    constexpr unsigned count = 32768;
+    auto output = device.create_buffer<float4>(count);
+    Kernel1D kernel = [](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto u = cast<float>(sowilo::sampling::pcg_hash(i * 2u) >> 8u) * 0x1p-24f;
+        const auto v = cast<float>(sowilo::sampling::pcg_hash(i * 2u + 1u) >> 8u) * 0x1p-24f;
+        const auto normal = gpu::ggx_visible_normal(Float3{float3{0, 0, 1}}, Float{.2f}, Float{.7f}, u, v);
+        out.write(i, gpu::pack(normal * normal, extract<2>(normal)));
     };
-    const auto pipeline=require(device.compile(kernel)); CommandEncoder commands;
-    require(commands.dispatch(pipeline(output),count)); require(require(device.submit(std::move(commands))).wait());
-    std::array<double,4> actual{},expected{};
-    for (auto v:require(output.download())) for (unsigned k=0;k<4;++k) actual[k]+=double(v[k])/count;
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), count));
+    require(require(device.submit(std::move(commands))).wait());
+    std::array<double, 4> actual{}, expected{};
+    for (auto v : require(output.download()))
+        for (unsigned k = 0; k < 4; ++k) actual[k] += double(v[k]) / count;
     // Independent hemisphere quadrature of D(m)*cos(theta), valid for wo=(0,0,1).
-    constexpr unsigned n=1024;
-    for (unsigned i=0;i<n;++i) for (unsigned j=0;j<n;++j) {
-        const double z=(i+.5)/n,phi=2*std::acos(-1.)*(j+.5)/n;
-        const double x=std::sqrt(1-z*z)*std::cos(phi),y=std::sqrt(1-z*z)*std::sin(phi);
-        const double q=x*x/.04+y*y/.49+z*z;
-        const double density=z/(std::acos(-1.)*.2*.7*q*q)*2*std::acos(-1.)/(n*n);
-        const std::array moment{x*x,y*y,z*z,z};
-        for (unsigned k=0;k<4;++k) expected[k]+=moment[k]*density;
-    }
-    for (unsigned k=0;k<4;++k) check(std::abs(actual[k]-expected[k])<.008,"anisotropic VNDF agrees with independent moment integrals");
+    constexpr unsigned n = 1024;
+    for (unsigned i = 0; i < n; ++i)
+        for (unsigned j = 0; j < n; ++j) {
+            const double z = (i + .5) / n, phi = 2 * std::acos(-1.) * (j + .5) / n;
+            const double x = std::sqrt(1 - z * z) * std::cos(phi), y = std::sqrt(1 - z * z) * std::sin(phi);
+            const double q = x * x / .04 + y * y / .49 + z * z;
+            const double density = z / (std::acos(-1.) * .2 * .7 * q * q) * 2 * std::acos(-1.) / (n * n);
+            const std::array moment{x * x, y * y, z * z, z};
+            for (unsigned k = 0; k < 4; ++k) expected[k] += moment[k] * density;
+        }
+    for (unsigned k = 0; k < 4; ++k)
+        check(std::abs(actual[k] - expected[k]) < .008, "anisotropic VNDF agrees with independent moment integrals");
 }
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
-        host_validation(device); device_values(device); image_values(device); mip_values(device); transmission_values(device); layered_values(device); extended_materials(device); anisotropic_normal_moments(device);
+        host_validation(device);
+        device_values(device);
+        image_values(device);
+        mip_values(device);
+        transmission_values(device);
+        layered_values(device);
+        extended_materials(device);
+        anisotropic_normal_moments(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;
-    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

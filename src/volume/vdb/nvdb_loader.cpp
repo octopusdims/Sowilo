@@ -14,24 +14,22 @@ void contains(const void *pointer, std::uint64_t size, const void *buffer, std::
     if (p < first || p - first > bytes || size > bytes - (p - first) || !nanovdb::isAligned(pointer))
         throw std::runtime_error("NanoVDB node lies outside its grid buffer");
 }
-template<class Node>
-void check_children(const Node &node, const void *buffer, std::uint64_t bytes) {
+template <class Node> void check_children(const Node &node, const void *buffer, std::uint64_t bytes) {
     for (auto it = node.cbeginChild(); it; ++it) {
         const auto *child = &*it;
         contains(child, sizeof(*child), buffer, bytes);
         if constexpr (Node::ChildNodeType::LEVEL > 0) check_children(*child, buffer, bytes);
     }
 }
-}
+} // namespace
 
-std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path &path,
-                                                  const std::string &name) {
+std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path &path, const std::string &name) {
     auto handle = nanovdb::io::readGrid(path.string(), name);
     const auto bytes = handle.bufferSize();
     const auto *grid = handle.grid<float>();
     constexpr auto minimum = sizeof(nanovdb::GridData) + sizeof(nanovdb::TreeData) + sizeof(nanovdb::NanoRoot<float>);
-    if (!grid || handle.gridCount() != 1 || bytes < minimum ||
-        bytes > 0xffffffe0ull || grid->gridSize() != bytes || !grid->isValid())
+    if (!grid || handle.gridCount() != 1 || bytes < minimum || bytes > 0xffffffe0ull || grid->gridSize() != bytes ||
+        !grid->isValid())
         throw std::runtime_error("NanoVDB input must contain a compatible FP32 grid below 4 GiB");
     const auto *root = static_cast<const nanovdb::NanoRoot<float> *>(grid->tree().getRoot());
     contains(root, sizeof(*root), handle.data(), bytes);

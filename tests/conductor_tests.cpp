@@ -48,35 +48,72 @@ Case metal() {
 void numerical_values(Device &device) {
     std::vector<Case> inputs;
     auto append = [&](Case c) {
-        c.ng = rounded(c.ng); c.ns = rounded(c.ns); c.wo = rounded(c.wo); c.wi = rounded(c.wi);
-        c.alpha = float(c.alpha); c.u = float(c.u); c.v = float(c.v);
+        c.ng = rounded(c.ng);
+        c.ns = rounded(c.ns);
+        c.wo = rounded(c.wo);
+        c.wi = rounded(c.wi);
+        c.alpha = float(c.alpha);
+        c.u = float(c.u);
+        c.v = float(c.v);
         inputs.push_back(c);
     };
     append(metal());
-    auto c = metal(); c.alpha = 0.; append(c); // Exact smooth limit stays discrete.
-    c.alpha = -1.; append(c); // Defensive rejection of invalid GPU parameters.
-    c = metal(); c.wo = {1, 0, 0}; append(c);
-    c = metal(); c.wi = {1, 0, 0}; append(c);
-    c = metal(); c.wi = {0, 0, -1}; append(c);
-    c = metal(); c.alpha = 1.; c.u = .99; append(c); // VNDF null proposal.
-    c = metal(); c.alpha = .001; c.wi = c.wo; c.u = .01; append(c);
-    c = metal(); c.wo = {0, 0, -1}; c.wi = norm({.3, -.2, -1}); append(c);
-    c = metal(); c.ns = norm({.35, .1, 1}); c.wo = norm({.1, .4, 1}); c.wi = norm({-.1, .1, 1}); append(c);
-    c = metal(); c.ns = {.8, 0, .6}; c.wi = {.8, 0, -.6}; c.u = 0.; append(c);
-    c.wo = c.wo * -1.; c.wi = c.wi * -1.; append(c);
+    auto c = metal();
+    c.alpha = 0.;
+    append(c); // Exact smooth limit stays discrete.
+    c.alpha = -1.;
+    append(c); // Defensive rejection of invalid GPU parameters.
+    c = metal();
+    c.wo = {1, 0, 0};
+    append(c);
+    c = metal();
+    c.wi = {1, 0, 0};
+    append(c);
+    c = metal();
+    c.wi = {0, 0, -1};
+    append(c);
+    c = metal();
+    c.alpha = 1.;
+    c.u = .99;
+    append(c); // VNDF null proposal.
+    c = metal();
+    c.alpha = .001;
+    c.wi = c.wo;
+    c.u = .01;
+    append(c);
+    c = metal();
+    c.wo = {0, 0, -1};
+    c.wi = norm({.3, -.2, -1});
+    append(c);
+    c = metal();
+    c.ns = norm({.35, .1, 1});
+    c.wo = norm({.1, .4, 1});
+    c.wi = norm({-.1, .1, 1});
+    append(c);
+    c = metal();
+    c.ns = {.8, 0, .6};
+    c.wi = {.8, 0, -.6};
+    c.u = 0.;
+    append(c);
+    c.wo = c.wo * -1.;
+    c.wi = c.wi * -1.;
+    append(c);
     std::mt19937 rng{34531};
     auto uniform = [&] { return (double(rng() >> 8) + .5) / 16777216.; };
     for (unsigned k = 0; k != 128; ++k) {
-        c = metal(); c.alpha = .015 + .98 * uniform();
+        c = metal();
+        c.alpha = .015 + .98 * uniform();
         c.ns = norm({.4 * (uniform() - .5), .4 * (uniform() - .5), 1.});
         c.wo = norm({uniform() - .5, uniform() - .5, .05 + uniform()});
         c.wi = norm({uniform() - .5, uniform() - .5, .05 + uniform()});
-        c.u = uniform(); c.v = uniform(); append(c);
+        c.u = uniform();
+        c.v = uniform();
+        append(c);
     }
     std::vector<float4> data;
     for (const auto &input : inputs) {
         data.insert(data.end(), {pack(input.color, input.alpha), pack(input.absorption, input.u),
-            pack(input.ng, input.v), pack(input.ns, 0), pack(input.wo, 0), pack(input.wi, 0)});
+                                 pack(input.ng, input.v), pack(input.ns, 0), pack(input.wo, 0), pack(input.wi, 0)});
     }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto index = dispatch_id().x;
@@ -84,7 +121,7 @@ void numerical_values(Device &device) {
         const auto ns = in.read(index * 6u + 3u), wo = in.read(index * 6u + 4u), wi = in.read(index * 6u + 5u);
         const gpu::BsdfParameters m{UInt{2u}, gpu::xyz(eta), gpu::xyz(k), extract<3>(eta), Float{1.f}, Float{0.f}};
         const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo),
-            Float2{float2{}}, Float{0.f}, Float{0.f}};
+                             Float2{float2{}}, Float{0.f},   Float{0.f}};
         const auto e = gpu::evaluate_conductor(m, s, gpu::xyz(wi));
         const auto importance = gpu::evaluate_conductor(m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
         const auto sample = gpu::sample_conductor(m, s, Float{.7f}, extract<3>(k), extract<3>(ng));
@@ -93,7 +130,7 @@ void numerical_values(Device &device) {
         out.write(index * 5u + 2u, gpu::pack(sample.wi, sample.pdf.value));
         out.write(index * 5u + 3u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
         out.write(index * 5u + 4u, make_float4(cast<float>(sample.flags), sample.eta,
-            cast<float>(gpu::is_delta(sample)), cast<float>(e.pdf.measure)));
+                                               cast<float>(gpu::is_delta(sample)), cast<float>(e.pdf.measure)));
     };
     const auto values = run(device, kernel, data, static_cast<unsigned>(inputs.size()), 5);
     unsigned nulls = 0, valid = 0;
@@ -109,21 +146,24 @@ void numerical_values(Device &device) {
         }
         near(evaluated[3], e.pdf, label + " VNDF reflection density");
         near(evaluated_importance[3], e.pdf, label + " mode independent density");
-        check(meta[3] == float(e.pdf > 0 ? gpu::PdfMeasure::SolidAngle : gpu::PdfMeasure::None), label + " evaluation measure");
+        check(meta[3] == float(e.pdf > 0 ? gpu::PdfMeasure::SolidAngle : gpu::PdfMeasure::None),
+              label + " evaluation measure");
         near(meta[1], 1., label + " opaque eta");
         if (input.alpha == 0) {
-            check(meta[2] == 1 && weight[3] == float(gpu::PdfMeasure::Discrete), label + " exact zero roughness is delta");
+            check(meta[2] == 1 && weight[3] == float(gpu::PdfMeasure::Discrete),
+                  label + " exact zero roughness is delta");
             near(sampled[3], 1., label + " smooth probability");
             for (unsigned channel = 0; channel != 3; ++channel)
-                near(weight[channel], complex_fresnel(1., input.color[channel], input.absorption[channel]), label + " smooth Fresnel");
+                near(weight[channel], complex_fresnel(1., input.color[channel], input.absorption[channel]),
+                     label + " smooth Fresnel");
             continue;
         }
         check(meta[2] == 0, label + " finite roughness is continuous or null");
         if (sampled[3] == 0) {
             ++nulls;
-            check(weight[0] == 0 && weight[1] == 0 && weight[2] == 0 &&
-                sampled[0] == 0 && sampled[1] == 0 && sampled[2] == 0 && meta[0] == 0 &&
-                weight[3] == float(gpu::PdfMeasure::None), label + " invalid proposal is null");
+            check(weight[0] == 0 && weight[1] == 0 && weight[2] == 0 && sampled[0] == 0 && sampled[1] == 0 &&
+                      sampled[2] == 0 && meta[0] == 0 && weight[3] == float(gpu::PdfMeasure::None),
+                  label + " invalid proposal is null");
             continue;
         }
         ++valid;
@@ -131,12 +171,12 @@ void numerical_values(Device &device) {
         near(dot(direction, direction), 1., label + " normalized sample");
         check(reflection_hemisphere(input, direction), label + " sample stays on geometric hemisphere");
         check(meta[0] == float(gpu::ScatterFlags::Reflection) && weight[3] == float(gpu::PdfMeasure::SolidAngle),
-            label + " reflection classification");
+              label + " reflection classification");
         const auto at_sample = reference(input, direction);
         near(sampled[3], at_sample.pdf, label + " sample PDF", 2e-3);
         for (unsigned channel = 0; channel != 3; ++channel)
             near(weight[channel], at_sample.f[channel] * std::abs(dot(input.ns, direction)) / at_sample.pdf,
-                label + " sample weight", 2e-3);
+                 label + " sample weight", 2e-3);
     }
     check(nulls > 0 && valid > 0, "rough conductor exercises both accepted and null samples");
 }
@@ -144,23 +184,29 @@ void numerical_values(Device &device) {
 void integrated_energy_and_density(Device &device) {
     constexpr unsigned resolution = 96, samples = resolution * resolution;
     std::vector<Case> materials;
-    for (double cosine : {1., .2}) for (double alpha : {.2, .6, 1.}) {
-        auto c = metal(); c.alpha = float(alpha);
-        c.wo = rounded({std::sqrt(1. - cosine * cosine), 0, cosine});
-        materials.push_back(c);
-    }
+    for (double cosine : {1., .2})
+        for (double alpha : {.2, .6, 1.}) {
+            auto c = metal();
+            c.alpha = float(alpha);
+            c.wo = rounded({std::sqrt(1. - cosine * cosine), 0, cosine});
+            materials.push_back(c);
+        }
     std::vector<float4> data;
-    for (const auto &m : materials) for (unsigned y = 0; y != resolution; ++y) for (unsigned x = 0; x != resolution; ++x) {
-        data.emplace_back((x + .5f) / resolution, (y + .5f) / resolution, float(m.alpha), 0.f);
-        data.push_back(pack(m.wo, 0));
-    }
+    for (const auto &m : materials)
+        for (unsigned y = 0; y != resolution; ++y)
+            for (unsigned x = 0; x != resolution; ++x) {
+                data.emplace_back((x + .5f) / resolution, (y + .5f) / resolution, float(m.alpha), 0.f);
+                data.push_back(pack(m.wo, 0));
+            }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto draws = in.read(i * 2u), wo = in.read(i * 2u + 1u);
-        const gpu::BsdfParameters m{UInt{2u}, Float3{float3{.2f, .9f, 1.1f}}, Float3{float3{3.f, 2.f, 1.5f}},
-            extract<2>(draws), Float{1.f}, Float{0.f}};
-        const gpu::Surface s{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, gpu::xyz(wo),
-            Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::BsdfParameters m{
+            UInt{2u},  Float3{float3{.2f, .9f, 1.1f}}, Float3{float3{3.f, 2.f, 1.5f}}, extract<2>(draws), Float{1.f},
+            Float{0.f}};
+        const gpu::Surface s{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
+                             gpu::xyz(wo),     Float2{float2{}},        Float{0.f},
+                             Float{0.f}};
         const auto sample = gpu::sample_conductor(m, s, Float{.5f}, extract<0>(draws), extract<1>(draws));
         out.write(i, gpu::pack(sample.weight, cast<float>(gpu::valid_scatter_pdf(sample))));
     };
@@ -173,7 +219,7 @@ void integrated_energy_and_density(Device &device) {
             const auto weight = result[k * samples + n];
             for (unsigned channel = 0; channel != 3; ++channel)
                 check(std::isfinite(weight[channel]) && weight[channel] >= 0 && weight[channel] <= 1.0001f,
-                    "single-scattering unperturbed conductor has bounded nonnegative throughput");
+                      "single-scattering unperturbed conductor has bounded nonnegative throughput");
             mean = mean + unpack(weight) * (1. / samples);
             accepted += weight[3] != 0;
         }
@@ -183,18 +229,20 @@ void integrated_energy_and_density(Device &device) {
         constexpr unsigned nz = 512, nphi = 256;
         V integral{};
         double mass = 0.;
-        for (unsigned z = 0; z != nz; ++z) for (unsigned p = 0; p != nphi; ++p) {
-            const auto cosine = (z + .5) / nz, phi = 2. * pi * (p + .5) / nphi;
-            const auto sine = std::sqrt(1. - cosine * cosine);
-            const auto e = reference(m, {sine * std::cos(phi), sine * std::sin(phi), cosine});
-            integral = integral + e.f * (cosine * 2. * pi / (nz * nphi));
-            mass += e.pdf * 2. * pi / (nz * nphi);
-        }
+        for (unsigned z = 0; z != nz; ++z)
+            for (unsigned p = 0; p != nphi; ++p) {
+                const auto cosine = (z + .5) / nz, phi = 2. * pi * (p + .5) / nphi;
+                const auto sine = std::sqrt(1. - cosine * cosine);
+                const auto e = reference(m, {sine * std::cos(phi), sine * std::sin(phi), cosine});
+                integral = integral + e.f * (cosine * 2. * pi / (nz * nphi));
+                mass += e.pdf * 2. * pi / (nz * nphi);
+            }
         for (unsigned channel = 0; channel != 3; ++channel) {
             near(mean[channel], integral[channel], "sampling estimates the independently integrated BRDF", 0., .003);
             check(mean[channel] <= 1., "conductor energy conservation");
         }
-        near(double(accepted) / samples, mass, "VNDF accepted probability matches unnormalized density integral", 0., .006);
+        near(double(accepted) / samples, mass, "VNDF accepted probability matches unnormalized density integral", 0.,
+             .006);
         if (m.alpha >= .6) check(accepted < samples, "rough samples must preserve below-surface null probability");
     }
 }
@@ -208,5 +256,8 @@ int main(int argc, char **argv) {
         integrated_energy_and_density(device);
         std::cout << checks << " rough conductor numeric, PDF and energy checks passed\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

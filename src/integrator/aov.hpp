@@ -22,7 +22,7 @@ struct AovImage {
 // One primary ray through each pixel center; rows run top to bottom. Normals
 // and UVs are raw values, without display mapping or camera-facing flips.
 // A miss has zero attributes, t = FLT_MAX and invalid instance/primitive IDs.
-[[nodiscard]] AovImage render_aovs(const runes::Device &, const GpuScene &, const Camera &,
-                                  std::uint32_t width, std::uint32_t height);
+[[nodiscard]] AovImage render_aovs(const runes::Device &, const GpuScene &, const Camera &, std::uint32_t width,
+                                   std::uint32_t height);
 
 } // namespace sowilo

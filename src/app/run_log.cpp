@@ -11,9 +11,12 @@ namespace {
 std::string clean(std::string_view value) {
     std::string text;
     for (const unsigned char c : value) {
-        if (c == '\n') text += "\\n";
-        else if (c == '\r') text += "\\r";
-        else if (c >= 32 && c != 127) text += static_cast<char>(c);
+        if (c == '\n')
+            text += "\\n";
+        else if (c == '\r')
+            text += "\\r";
+        else if (c >= 32 && c != 127)
+            text += static_cast<char>(c);
     }
     return text;
 }
@@ -31,12 +34,13 @@ std::string timestamp() {
     result << std::put_time(&utc, "%Y-%m-%dT%H:%M:%S") << '.' << std::setfill('0') << std::setw(3) << ms << 'Z';
     return result.str();
 }
-}
+} // namespace
 RunLog::RunLog(std::ostream &errors) : errors_(errors) {}
 RunLog::RunLog(std::ostream &errors, std::ostream &sink) : errors_(errors), sink_(&sink), path_("<stream>") {}
 void RunLog::open(const std::filesystem::path &path) {
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
-    path_ = path; failed_ = false;
+    path_ = path;
+    failed_ = false;
     file_.open(path, std::ios::binary | std::ios::trunc);
     if (!file_) throw std::runtime_error("cannot open log: " + path.string());
     sink_ = &file_;
@@ -46,10 +50,13 @@ void RunLog::record(std::string_view level, std::string_view category, std::stri
     try {
         *sink_ << timestamp() << " [" << clean(level) << "] [" << clean(category) << "] " << clean(message) << '\n';
         sink_->flush();
-    } catch (const std::ios_base::failure &) { failed_ = true; }
+    } catch (const std::ios_base::failure &) {
+        failed_ = true;
+    }
     if (failed_ || !*sink_) {
         failed_ = true;
-        errors_ << "\n[ERROR] [log] failed to write " << path_.string() << "; continuing without file logging\n" << std::flush;
+        errors_ << "\n[ERROR] [log] failed to write " << path_.string() << "; continuing without file logging\n"
+                << std::flush;
         if (file_.is_open()) file_.close();
     }
 }

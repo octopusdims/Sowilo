@@ -12,7 +12,7 @@ struct ProgressState {
     std::optional<double> eta;
 };
 class Progress {
-public:
+  public:
     using Clock = std::chrono::steady_clock;
     using Now = std::function<Clock::time_point()>;
     Progress(std::ostream &, bool interactive, bool disabled, Now now = Clock::now);
@@ -20,7 +20,8 @@ public:
     void update(std::uint32_t completed, bool force = false);
     void finish(std::uint32_t completed);
     [[nodiscard]] ProgressState state() const;
-private:
+
+  private:
     std::ostream &out_;
     bool interactive_, disabled_, active_{}, painted_{};
     Now now_;

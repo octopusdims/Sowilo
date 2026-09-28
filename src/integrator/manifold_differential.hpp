@@ -18,16 +18,15 @@ struct SmoothNormalDifferential {
 
         const auto u = extract<0>(hit.barycentrics), v = extract<1>(hit.barycentrics);
         const auto normals = triangle_normals(scene, hit.instance_index, triangle, u, v);
-        const auto normal_scale = maximum(absolute_max(normals.n0),
-            maximum(absolute_max(normals.n1), absolute_max(normals.n2)));
+        const auto normal_scale =
+            maximum(absolute_max(normals.n0), maximum(absolute_max(normals.n1), absolute_max(normals.n2)));
         auto divide = [](V3 value, F divisor) {
-            return make_float3(extract<0>(value) / divisor,
-                extract<1>(value) / divisor, extract<2>(value) / divisor);
+            return make_float3(extract<0>(value) / divisor, extract<1>(value) / divisor, extract<2>(value) / divisor);
         };
         if_(normal_scale > 0.f, [&] {
             // Scale before interpolation and subtraction: weighted normals may span FP32.
-            const auto n0 = divide(normals.n0, normal_scale),
-                n1 = divide(normals.n1, normal_scale), n2 = divide(normals.n2, normal_scale);
+            const auto n0 = divide(normals.n0, normal_scale), n1 = divide(normals.n1, normal_scale),
+                       n2 = divide(normals.n2, normal_scale);
             const auto raw = scale(n0, 1.f - u - v) + scale(n1, u) + scale(n2, v);
             const auto magnitude = absolute_max(raw);
             // A vanishing interpolant uses the constant geometric fallback normal.
@@ -45,9 +44,7 @@ struct SmoothNormalDifferential {
         });
     }
 
-    Float3 evaluate(V3 dp) const {
-        return scale(dn_du, dot3(grad_u, dp)) + scale(dn_dv, dot3(grad_v, dp));
-    }
+    Float3 evaluate(V3 dp) const { return scale(dn_du, dot3(grad_u, dp)) + scale(dn_dv, dot3(grad_v, dp)); }
 };
 
 inline Float3 reflect_derivative(V3 direction, V3 dd, V3 normal, V3 dn) {

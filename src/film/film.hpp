@@ -12,15 +12,15 @@ namespace sowilo {
 
 // Rows run from top to bottom. The imported GPU values are sums, never averages.
 class Film {
-public:
-    Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums,
-         std::uint32_t samples_per_pixel);
+  public:
+    Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums, std::uint32_t samples_per_pixel);
     [[nodiscard]] std::uint32_t width() const noexcept { return width_; }
     [[nodiscard]] std::uint32_t height() const noexcept { return height_; }
     [[nodiscard]] std::uint32_t samples_per_pixel() const noexcept { return spp_; }
     [[nodiscard]] std::span<const Vec3> sums() const noexcept { return sums_; }
     [[nodiscard]] Vec3 average(std::size_t index) const;
-private:
+
+  private:
     std::uint32_t width_, height_, spp_;
     std::vector<Vec3> sums_;
 };

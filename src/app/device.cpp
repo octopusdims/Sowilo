@@ -31,16 +31,17 @@ std::string select_backend(const runes::Context &context, std::string_view reque
         if (std::find(names.begin(), names.end(), name) != names.end()) return name;
     throw std::runtime_error("no rendering backend was built; enable Metal or Vulkan");
 }
-std::expected<runes::Device, runes::Error>
-create_backend_device(const runes::Context &context, std::string_view selected) {
+std::expected<runes::Device, runes::Error> create_backend_device(const runes::Context &context,
+                                                                 std::string_view selected) {
     const auto names = context.registered_backends();
     if (std::find(names.begin(), names.end(), selected) == names.end())
         return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable,
-            .message = "requested backend was not built: " + std::string(selected)});
+                                            .message = "requested backend was not built: " + std::string(selected)});
     return context.create_device(selected);
 }
 void require_render_capabilities(const runes::DeviceCapabilities &caps, bool preview, bool trace_surfaces) {
     if (trace_surfaces && !caps.ray_tracing) throw std::runtime_error("backend/device lacks hardware ray tracing");
-    if (preview && !caps.presentation) throw std::invalid_argument("the selected Runes device does not support window presentation");
+    if (preview && !caps.presentation)
+        throw std::invalid_argument("the selected Runes device does not support window presentation");
 }
 } // namespace sowilo

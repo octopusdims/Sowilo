@@ -46,7 +46,7 @@ struct BsdfParameters {
 
 struct Evaluation {
     Float3 f; // Raw BSDF value, without cosine or sampling-probability division.
-    Pdf pdf; // Solid-angle density of the full proposal mixture.
+    Pdf pdf;  // Solid-angle density of the full proposal mixture.
 };
 
 enum class ScatterFlags : std::uint32_t {
@@ -64,34 +64,29 @@ struct Scatter {
     // Complete throughput multiplier, including the sampling probability and
     // any transport-mode correction. Never apply another cosine or PDF division.
     Float3 weight;
-    Pdf pdf; // The measure alone distinguishes continuous and delta samples.
+    Pdf pdf;    // The measure alone distinguishes continuous and delta samples.
     UInt flags; // Reflection/transmission classification, independent of measure.
     // Relative IOR of the transmitted medium over the incident medium. Reflection
     // and opaque events keep 1 so Russian roulette can undo radiance-mode eta^2.
     Float eta;
 };
 
-inline Bool is_delta(const Scatter &s) {
-    return has_measure(s.pdf, PdfMeasure::Discrete);
-}
+inline Bool is_delta(const Scatter &s) { return has_measure(s.pdf, PdfMeasure::Discrete); }
 
 inline Bool transmits(const Scatter &s) {
     return (s.flags & static_cast<std::uint32_t>(ScatterFlags::Transmission)) != 0u;
 }
 
 inline Bool valid_scatter_pdf(const Scatter &s) {
-    return has_measure(s.pdf, PdfMeasure::Discrete) |
-           has_measure(s.pdf, PdfMeasure::SolidAngle);
+    return has_measure(s.pdf, PdfMeasure::Discrete) | has_measure(s.pdf, PdfMeasure::SolidAngle);
 }
 
 inline Scatter null_scatter() {
-    return {Float3{runes::float3{}}, Float3{runes::float3{}},
-            solid_angle_pdf(Float{0.f}), UInt{0u}, Float{1.f}};
+    return {Float3{runes::float3{}}, Float3{runes::float3{}}, solid_angle_pdf(Float{0.f}), UInt{0u}, Float{1.f}};
 }
 
 // The evaluation PDF includes all continuous proposal-selection probabilities.
-inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &surface,
-                                  V3 wi, ScatterFlags flags) {
+inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &surface, V3 wi, ScatterFlags flags) {
     auto result = null_scatter();
     if_(has_measure(evaluation.pdf, PdfMeasure::SolidAngle), [&] {
         result.wi = wi;
@@ -149,18 +144,18 @@ inline Frame shading_frame(const Surface &surface) {
 
 inline Frame microfacet_frame(const Surface &surface, const BsdfParameters &m) {
     auto frame = shading_frame(surface);
-    if_((m.alpha_v >= 0.f) & (m.alpha_v != m.alpha),[&] {
-        const auto tangent = surface.dpdu-scale(frame.normal,dot3(surface.dpdu,frame.normal));
-        if_(dot3(tangent,tangent)>1e-20f,[&] {
+    if_((m.alpha_v >= 0.f) & (m.alpha_v != m.alpha), [&] {
+        const auto tangent = surface.dpdu - scale(frame.normal, dot3(surface.dpdu, frame.normal));
+        if_(dot3(tangent, tangent) > 1e-20f, [&] {
             frame.tangent = normalized(tangent);
-            frame.bitangent = cross3(frame.normal,frame.tangent);
+            frame.bitangent = cross3(frame.normal, frame.tangent);
         });
     });
     return frame;
 }
 inline Float alpha_y(const BsdfParameters &m) {
     Float result = m.alpha;
-    if_(m.alpha_v >= 0.f,[&] { result = m.alpha_v; });
+    if_(m.alpha_v >= 0.f, [&] { result = m.alpha_v; });
     return result;
 }
 

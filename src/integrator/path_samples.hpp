@@ -11,7 +11,14 @@ namespace sowilo::path_sampling {
 inline constexpr std::uint32_t camera_dimensions = 2;
 inline constexpr std::uint32_t bounce_dimensions = 8;
 enum class BounceDimension : std::uint32_t {
-    light_selection, light_index, light_u, light_v, bsdf_component, bsdf_u, bsdf_v, roulette
+    light_selection,
+    light_index,
+    light_u,
+    light_v,
+    bsdf_component,
+    bsdf_u,
+    bsdf_v,
+    roulette
 };
 
 struct BounceSamples {
@@ -26,10 +33,11 @@ struct BounceSamples {
     // Source selection retains all 32 bits of the same first draw. Any rejection
     // retries belong to a separate substream and must not shift path dimensions.
     const auto raw = sampler.next_raw();
-    BounceSamples result{{gpu::unit_float(raw),
-                          sampler.next_1d(), sampler.next_1d(), sampler.next_1d(), sampler.next_1d(),
-                          sampler.next_1d(), sampler.next_1d(), sampler.next_1d()},
-                         raw, runes::UInt{0u}, runes::UInt{0u}};
+    BounceSamples result{{gpu::unit_float(raw), sampler.next_1d(), sampler.next_1d(), sampler.next_1d(),
+                          sampler.next_1d(), sampler.next_1d(), sampler.next_1d(), sampler.next_1d()},
+                         raw,
+                         runes::UInt{0u},
+                         runes::UInt{0u}};
     if (cutouts) {
         result.cutout_raw = sampler.next_raw();
         result.shadow_cutout_raw = sampler.next_raw();

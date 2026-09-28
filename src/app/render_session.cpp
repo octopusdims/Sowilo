@@ -16,7 +16,8 @@ void AutoBatchPolicy::observe(const BatchStatistics &batch) {
 std::uint32_t AutoBatchPolicy::next(std::uint32_t remaining) const {
     if (!remaining) return 0;
     if (!sample_ms_) return 1;
-    const auto estimate = static_cast<std::uint32_t>(std::clamp(std::floor(budget_ms_ / *sample_ms_), 1., double(max_samples)));
+    const auto estimate =
+        static_cast<std::uint32_t>(std::clamp(std::floor(budget_ms_ / *sample_ms_), 1., double(max_samples)));
     return std::min({estimate, remaining, previous_ * 2u});
 }
 RenderSession::RenderSession(std::uint32_t target, bool preview, SessionCallbacks callbacks, Now now)
@@ -30,7 +31,8 @@ SessionResult RenderSession::run() {
     const auto start = now_();
     auto progress_time = start;
     auto next_present = start;
-    const auto present_interval = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>{1. / preview_hz});
+    const auto present_interval =
+        std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>{1. / preview_hz});
     const auto check_stop = [&] {
         if (callbacks_.poll_events && !callbacks_.poll_events()) result.cancelled = true;
         if (callbacks_.cancelled && callbacks_.cancelled()) result.cancelled = true;
@@ -66,8 +68,9 @@ SessionResult RenderSession::run() {
                 result.displayed_spp = result.completed_spp;
                 const auto presented = now_();
                 next_present = presented + present_interval;
-                if (callbacks_.presented) callbacks_.presented(result.displayed_spp,
-                    std::chrono::duration<double, std::milli>(presented - start).count());
+                if (callbacks_.presented)
+                    callbacks_.presented(result.displayed_spp,
+                                         std::chrono::duration<double, std::milli>(presented - start).count());
             }
         }
         if (result.cancelled) break;
