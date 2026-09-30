@@ -579,9 +579,11 @@ void native_independent_source(Device &device, unsigned count) {
     (void)one.render_batch(std::max(128u, count / 64u));
     same_film(zero.film(), one.film(), "depth zero omitted or duplicated source-only emission");
 }
-void native_replay_and_statistics(Device &device) {
+void native_replay_and_statistics(Device &device, VolumeDirectSamplingKind direct) {
     const auto host = native_area_scene(true);
     auto settings = direct_settings();
+    settings.volume_direct_sampling = direct;
+    std::cout << "replay " << volume_direct_sampling_name(direct) << std::endl;
     settings.aovs = aov_bit(Aov::Shadow) | aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw);
     settings.transmittance = TransmittanceKind::UnbiasedRayMarching;
     settings.volume_statistics = true;
@@ -622,8 +624,10 @@ void native_replay_and_statistics(Device &device) {
     check(film_moments(whole.aov(Aov::Ng))[0].mean() > 0.,
           "direct URM AOV fixture must reach visible terminal geometry");
     const auto a = whole.volume_statistics(), b = split.volume_statistics();
-    check(a.coefficient_queries > 0 && a.direct_attempts > 0 && a.direct_tracking_events > 0 &&
-              a.direct_connections > 0 && same_statistics(a, b),
+    const bool attempts_valid =
+        direct == VolumeDirectSamplingKind::Collision ? a.direct_attempts == 0 : a.direct_attempts > 0;
+    check(a.coefficient_queries > 0 && attempts_valid && a.direct_tracking_events > 0 && a.direct_connections > 0 &&
+              same_statistics(a, b),
           "direct statistics included discarded URM attempts or changed with batching");
     settings.volume_statistics = false;
     MegaPathIntegrator uninstrumented(device, geometry, resources, 4, 4, settings);
@@ -684,7 +688,10 @@ int main(int argc, char **argv) {
             run("native-multisource", [&] { native_multisource_energy(device, count); });
             run("native-methods", [&] { native_transmittance_methods(device, count); });
             run("native-source", [&] { native_independent_source(device, count); });
-            run("native-replay", [&] { native_replay_and_statistics(device); });
+            run("native-replay", [&] {
+                native_replay_and_statistics(device, VolumeDirectSamplingKind::DistanceEquiangularMis);
+                native_replay_and_statistics(device, VolumeDirectSamplingKind::Collision);
+            });
         }
         return 0;
     } catch (const std::exception &error) {

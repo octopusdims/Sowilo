@@ -337,6 +337,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                 scale(emitted, cutout_coverage(scene, materials, light.endpoint,
                                                                                cone_width, cone_spread, connection));
                                         });
+                                    if (stats) if_(light.finite, [&] { stats->direct_connections += 1u; });
                                     const auto tr = connection_transmittance(
                                         scene, materials, volumes, light.shadow, cone_width, cone_spread,
                                         random.shadow_cutout_raw, volume_shadow_seed, medium, invalid, method, options);
