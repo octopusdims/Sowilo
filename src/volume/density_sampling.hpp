@@ -32,7 +32,13 @@ inline Float density_at(const GpuVolume &region, V3 local, NanoAccessor *cached 
     return reader.trilinear(local) * region.density_scale;
 }
 inline Float3 extinction_at(const GpuVolume &region, F density) {
+    if (region.extinction_varying)
+        throw std::invalid_argument("spatial extinction requires a local point query");
     return scale(Float3{to_runes(volume_extinction(region))}, density);
+}
+inline Float3 extinction_at(const GpuVolume &region, V3 local, F density) {
+    if (!region.extinction_varying) return extinction_at(region, density);
+    return scale(field_value(region.extinction_field, local), density);
 }
 inline Float3 albedo_at(const GpuVolume &region, V3 local) {
     return region.albedo.constant ? Float3{to_runes(region.albedo.constant_value)}
@@ -40,11 +46,11 @@ inline Float3 albedo_at(const GpuVolume &region, V3 local) {
 }
 inline Float3 scattering_at(const GpuVolume &region, V3 local, F density) {
     if (!region.material) return scale(Float3{to_runes(region.sigma_s)}, density);
-    return extinction_at(region, density) * albedo_at(region, local);
+    return extinction_at(region, local, density) * albedo_at(region, local);
 }
 inline Float3 absorption_at(const GpuVolume &region, V3 local, F density) {
     if (!region.material) return scale(Float3{to_runes(region.sigma_a)}, density);
-    const auto extinction = extinction_at(region, density);
+    const auto extinction = extinction_at(region, local, density);
     return extinction * (splat(Float{1.f}) - albedo_at(region, local));
 }
 inline Float anisotropy_at(const GpuVolume &region, V3 local) {
@@ -136,7 +142,7 @@ inline Float3 emission_at(const GpuVolume &region, V3 local, F density) {
 // Legacy coefficient and thermal multiplication order is retained exactly.
 inline Coefficients coefficients_at(const GpuVolume &region, V3 local, F density, bool include_emission) {
     Coefficients result;
-    result.extinction = extinction_at(region, density);
+    result.extinction = extinction_at(region, local, density);
     if (region.material) {
         const auto albedo = albedo_at(region, local);
         result.scattering = result.extinction * albedo;

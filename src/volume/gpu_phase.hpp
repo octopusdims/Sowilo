@@ -1,0 +1,26 @@
+#pragma once
+#include "volume/medium.hpp"
+#include "volume/field_sampling.hpp"
+#include "volume/phase_descriptor.hpp"
+
+namespace sowilo {
+struct GpuPhase {
+    PhaseKind kind = PhaseKind::Hg;
+    GpuField g1, g2;
+    GpuField weight{.lower = {1, 1, 1}, .upper = {1, 1, 1}, .constant_value = {1, 1, 1}};
+};
+inline GpuPhase upload_phase(const MediumMaterial &material, FieldUploadCache &cache, const Mat4 &query_to_material) {
+    MediumPhase legacy;
+    legacy.g1 = material.anisotropy;
+    const auto &phase = material.phase ? *material.phase : legacy;
+    validate_phase_descriptor(phase);
+    GpuPhase result;
+    result.kind = phase.kind;
+    result.g1 = bind_field(upload_field(phase.g1, cache), query_to_material);
+    if (phase.kind == PhaseKind::DualHg) {
+        result.g2 = bind_field(upload_field(phase.g2, cache), query_to_material);
+        result.weight = bind_field(upload_field(phase.weight, cache), query_to_material);
+    }
+    return result;
+}
+} // namespace sowilo

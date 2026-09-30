@@ -32,15 +32,44 @@ inline Float3 sample_phase(V3 w, F g, F u, F v) {
 // Cache scattering coefficients once per real event, and evaluate the full RGB
 // phase mixture and the full scalar proposal PDF for every sampled direction.
 class PhaseMixture {
-    std::vector<Float3> scattering;
-    std::vector<Float> anisotropy;
+    std::vector<Float3> scattering, normalized_scattering;
+    std::vector<Float> anisotropy, lobe_weight, proposal_mass;
     Float3 total = runes::float3{};
-    Float proposal_total = 0.f;
+    Float proposal_scale = 0.f, proposal_total = 0.f;
     void add(const GpuVolume &v, V3 local, F density) {
-        scattering.push_back(scattering_at(v, local, density));
-        anisotropy.push_back(anisotropy_at(v, local));
-        total = total + scattering.back();
-        proposal_total += maximum_component(scattering.back());
+        const auto coefficient = scattering_at(v, local, density);
+        total = total + coefficient;
+        proposal_scale = maximum(proposal_scale, maximum_component(coefficient));
+        const auto g1 = v.material ? field_scalar(v.phase.g1, local) : Float{v.g};
+        if (v.material && v.phase.kind == PhaseKind::DualHg) {
+            const auto weight = field_scalar(v.phase.weight, local);
+            // Preserve the physical coefficient until its common normalization.
+            // A dilute coefficient times a tiny lobe weight can round to zero
+            // even when the normalized angular contribution is representable.
+            scattering.push_back(coefficient);
+            anisotropy.push_back(g1);
+            lobe_weight.push_back(weight);
+            scattering.push_back(coefficient);
+            anisotropy.push_back(field_scalar(v.phase.g2, local));
+            lobe_weight.push_back(1.f - weight);
+        } else {
+            scattering.push_back(coefficient);
+            anisotropy.push_back(g1);
+            lobe_weight.push_back(Float{1.f});
+        }
+    }
+    void prepare_proposal() {
+        // Divide out the largest unweighted coefficient before applying lobe
+        // weights. Selection and PDF consume exactly the same prepared masses,
+        // retaining one component-selection draw for all regions and lobes.
+        for (unsigned i = 0; i < scattering.size(); ++i) {
+            Float mass = 0.f;
+            if_(proposal_scale > 0.f,
+                [&] { mass = (maximum_component(scattering[i]) / proposal_scale) * lobe_weight[i]; });
+            normalized_scattering.push_back(safe_divide(scattering[i], total));
+            proposal_mass.push_back(mass);
+            proposal_total += mass;
+        }
     }
 
   public:
@@ -52,6 +81,7 @@ class PhaseMixture {
             RayDensityQuery query(v, point.origin, point.direction, point.limit, medium);
             add(v, query.origin + scale(query.direction, point.distance), query.density(point.distance));
         }
+        prepare_proposal();
     }
     PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
@@ -63,6 +93,7 @@ class PhaseMixture {
             if_(inside, [&] { density = density_at(v, p); });
             add(v, p, density);
         }
+        prepare_proposal();
     }
     struct Evaluation {
         Float3 value;
@@ -74,18 +105,20 @@ class PhaseMixture {
         Float pdf = 0.f;
         for (unsigned i = 0; i < scattering.size(); ++i) {
             const auto p = phase(w, wi, anisotropy[i]);
-            sum = sum + scale(scattering[i], p);
-            pdf += maximum_component(scattering[i]) * p;
+            // Angular multiplication follows RGB normalization so a large HG
+            // peak cannot overflow an otherwise finite normalized phase.
+            sum = sum + scale(normalized_scattering[i], lobe_weight[i] * p);
+            pdf += proposal_mass[i] * p;
         }
         Float density = 0.f;
         if_(proposal_total > 0.f, [&] { density = pdf / proposal_total; });
-        return {safe_divide(sum, total), solid_angle_pdf(density)};
+        return {sum, solid_angle_pdf(density)};
     }
     Float3 sample(V3 w, F component, F u, F v) const {
         Float selection = component * proposal_total, g = 0.f;
         Bool chosen = false;
         for (unsigned i = 0; i < scattering.size(); ++i) {
-            const auto weight = maximum_component(scattering[i]);
+            const auto weight = proposal_mass[i];
             if_(!chosen & (weight > 0.f), [&] {
                 // Retain the last nonzero component if rounding reaches the upper endpoint.
                 g = anisotropy[i];

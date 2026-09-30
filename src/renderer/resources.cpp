@@ -43,7 +43,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
         if (medium.material) {
             absorbing = false;
             if (medium.material->albedo) {
-                const auto st = medium.material->extinction, a = medium.material->albedo->lower;
+                const auto st = material_extinction_upper(*medium.material), a = medium.material->albedo->lower;
                 // Determine support before multiplying coefficients. A tiny
                 // per-unit absorption can remain nonzero after density scaling.
                 absorbing = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) ||

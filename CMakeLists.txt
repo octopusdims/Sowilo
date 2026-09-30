@@ -155,7 +155,7 @@ if(SOWILO_BUILD_TESTS)
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
-            volume/field_asset volume/field volume/field_sampling
+            volume/field_asset volume/field volume/field_sampling volume/phase_descriptor volume/gpu_phase
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
             volume/medium_ray_query volume/segment_result volume/direct_sampling
             volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
@@ -191,6 +191,14 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_volume_material_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
         sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_material.interpreter COMMAND sowilo_volume_material_tests interpreter)
+    add_executable(sowilo_volume_phase_tests tests/volume_phase_tests.cpp)
+    target_link_libraries(sowilo_volume_phase_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
+        sowilo_device Runes::Interpreter)
+    add_test(NAME sowilo.volume_phase.interpreter COMMAND sowilo_volume_phase_tests interpreter)
+    add_executable(sowilo_volume_extinction_tests tests/volume_extinction_tests.cpp)
+    target_link_libraries(sowilo_volume_extinction_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
+        sowilo_device Runes::Interpreter)
+    add_test(NAME sowilo.volume_extinction.interpreter COMMAND sowilo_volume_extinction_tests interpreter)
     add_executable(sowilo_volume_transport_tests tests/volume_transport_tests.cpp)
     target_link_libraries(sowilo_volume_transport_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_transport.interpreter COMMAND sowilo_volume_transport_tests interpreter)
@@ -338,7 +346,7 @@ if(SOWILO_BUILD_TESTS)
         if(SOWILO_ENABLE_${sowilo_backend_upper})
             add_test(NAME sowilo.display.${sowilo_backend_name}
                 COMMAND sowilo_display_tests ${sowilo_backend_name})
-            foreach(suite IN ITEMS volume_data volume_field volume_material volume_transport volume_traversal volume_direct volume_direct_numeric volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
+            foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_extinction volume_transport volume_traversal volume_direct volume_direct_numeric volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
                 add_test(NAME sowilo.${suite}.${sowilo_backend_name}
                     COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
             endforeach()
@@ -373,6 +381,12 @@ if(SOWILO_BUILD_TESTS)
                     $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/spatial-smoke.json
                     ${sowilo_backend_name} ${sowilo_material_preview_argument})
                 set_tests_properties(sowilo.volume_material_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 260)
+                add_test(NAME sowilo.volume_coefficient_cli.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_coefficient_cli_tests.py $<TARGET_FILE:sowilo>
+                    $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/spatial-extinction.json
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/dual-hg-smoke.json
+                    ${sowilo_backend_name} ${sowilo_material_preview_argument})
+                set_tests_properties(sowilo.volume_coefficient_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 600)
             endif()
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>

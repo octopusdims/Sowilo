@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/medium.hpp"
 #include "volume/field_sampling.hpp"
+#include "volume/gpu_phase.hpp"
 #include "core/render_settings.hpp"
 #include <runes/runtime.hpp>
 #include <span>
@@ -20,6 +21,13 @@ struct GpuVolume {
     Vec3 sigma_t{}, scattering_upper{}, absorption_upper{};
     Mat4 local_to_material;
     GpuField albedo, anisotropy;
+    GpuPhase phase;
+    GpuField extinction_field;
+    Vec3 extinction_lower{}, extinction_average{}, extinction_control{};
+    // Three RGB entries/node: upper, lower, mean; two entries/node for signed
+    // residual limits of the density trilinear control multiplied by a midpoint.
+    runes::Buffer<runes::float3> composed_extinction_bounds, composed_residual_bounds;
+    bool extinction_varying{};
     bool material{}, scattering_varying{}, emission_varying{};
     float g{}, density_scale = 1.f;
     runes::Buffer<std::uint32_t> density;
@@ -79,8 +87,8 @@ inline bool volume_has_absorption(const GpuVolume &v) {
            (v.sigma_t.y > 0.f && v.albedo.lower.y < 1.f) ||
            (v.sigma_t.z > 0.f && v.albedo.lower.z < 1.f);
 }
-inline bool volume_extinction_constant(const GpuVolume &v) { return !v.grid; }
-inline bool volume_scattering_constant(const GpuVolume &v) { return !v.grid && !v.scattering_varying; }
+inline bool volume_extinction_constant(const GpuVolume &v) { return !v.grid && !v.extinction_varying; }
+inline bool volume_scattering_constant(const GpuVolume &v) { return volume_extinction_constant(v) && !v.scattering_varying; }
 inline bool volume_emission_constant(const GpuVolume &v) { return !v.grid && !v.emission_varying; }
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,

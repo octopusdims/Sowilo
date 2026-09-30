@@ -861,6 +861,54 @@ void test_volume_materials(const std::filesystem::path &temp) {
           "homogeneous material permits independent thermal field");
     check(parsed.volume_fields[3]->binding.asset == std::static_pointer_cast<const FieldAsset>(parsed.media[0].temperature_grid),
           "homogeneous thermal and attribute roles share canonical asset");
+
+    // Independent coefficients are expressible with rho=1 and no density
+    // asset. Both phase lobes and their mixture weight use the field schema.
+    document["volume_fields"].push_back({{"id", "phase-weight"}, {"type", "remap"},
+                                       {"input", "property"}, {"scale", .5}, {"offset", .2}});
+    document["volume_materials"][0]["extinction"] = "color";
+    document["volume_materials"][0].erase("anisotropy");
+    document["volume_materials"][0]["phase"] = {{"type", "dual_hg"}, {"g1", "property"},
+                                               {"g2", -.3}, {"weight", "phase-weight"}};
+    parsed = load();
+    const auto physical = parsed.media[0].material;
+    check(!parsed.media[0].grid && physical->extinction_field == parsed.volume_fields[2] &&
+              material_extinction_varying(*physical), "independent RGB extinction does not require density");
+    check(physical->phase && physical->phase->kind == PhaseKind::DualHg &&
+              physical->phase->g1 == parsed.volume_fields[0] &&
+              physical->phase->weight == parsed.volume_fields[5] &&
+              near(physical->phase->g2->constant_value().x, -.3f),
+          "dual HG retains two scalar lobes and a shared spatial weight");
+    const auto stage_two = document;
+    auto invalid_stage_two = [&](std::string_view expected) {
+        rejects([&] { (void)load(); }, expected);
+        document = stage_two;
+    };
+    document["volume_materials"][0]["extinction"] = "property";
+    invalid_stage_two("RGB");
+    document["volume_materials"][0]["phase"]["g1"] = 1.;
+    invalid_stage_two("(-1,1)");
+    document["volume_materials"][0]["phase"]["g2"] = "color";
+    invalid_stage_two("scalar");
+    document["volume_materials"][0]["phase"]["weight"] = "property";
+    invalid_stage_two("[0,1]");
+    document["volume_materials"][0]["phase"]["weight"] = 1.01;
+    invalid_stage_two("[0,1]");
+    document["volume_materials"][0]["phase"].erase("g2");
+    invalid_stage_two("required property");
+    document["volume_materials"][0]["phase"]["type"] = "unsupported";
+    invalid_stage_two("hg or dual_hg");
+    document["volume_materials"][0]["anisotropy"] = 0.;
+    invalid_stage_two("cannot combine");
+    document["volume_materials"][0]["phase"] = {{"type", "hg"}, {"g", "property"}};
+    parsed = load();
+    check(parsed.media[0].material->phase->kind == PhaseKind::Hg &&
+              parsed.media[0].material->phase->g1 == parsed.volume_fields[0], "explicit single HG field parses");
+    document["volume_fields"].push_back({{"id", "constant-extinction"}, {"type", "constant"}, {"value", {.4, .6, .8}}});
+    document["volume_materials"][0]["extinction"] = "constant-extinction";
+    parsed = load();
+    check(!parsed.media[0].material->extinction_field && near(parsed.media[0].material->extinction, {.4f, .6f, .8f}),
+          "constant extinction subgraphs collapse to the existing coefficient fast path");
 }
 
 void test_medium_boundaries(const std::filesystem::path &source, const std::filesystem::path &temp) {

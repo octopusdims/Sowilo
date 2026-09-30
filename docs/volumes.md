@@ -4,7 +4,8 @@ The volume pipeline reads `.nvdb` directly, or imports `.vdb` on the CPU and
 converts it with the official `createNanoGrid` interface. Both paths upload the
 prepared NanoVDB buffer without resampling or quantization. A cached
 device reader and separate majorant octree serve density lookup and traversal.
-The Runes implementation supports spatial RGB albedo and HG anisotropy, multiple
+The Runes implementation supports spatial RGB extinction/albedo, single or dual
+HG phase functions, multiple
 scattering, volume shadows and additive overlapping regions. Surface and volume
 events share the path depth; null collisions and region boundaries do not consume it.
 
@@ -47,7 +48,9 @@ and functional proposal support have different requirements. They share event
 weights and validation in `tracking_common.hpp`, and control/rate preparation
 and checked residual evaluation in `tracking_segment.hpp`. Host policy selection
 still specializes the recorded kernel; it adds no per-ray estimator switch.
-`phase.hpp` evaluates and samples HG phase mixtures. Integrators may continue
+`phase_descriptor.hpp` describes single/dual HG fields; `gpu_phase.hpp` prepares
+their shared resources. `phase.hpp` evaluates and samples the complete mixture,
+including both lobes and all overlapping media. Integrators may continue
 including `transport.hpp`, which collects these entry points.
 
 Keep separate files for independent algorithms, shared data contracts or
@@ -168,12 +171,27 @@ Empty and vacuum regions produce no transport resources.
 
 Named materials keep extinction independent of spatial scattering properties:
 `sigma_t = density * extinction`, `sigma_s = sigma_t * albedo`, and
-`sigma_a = sigma_t * (1 - albedo)`. `extinction` is constant nonnegative linear RGB in
-inverse world metres. RGB `albedo` must stay in `[0,1]`; scalar `anisotropy` must
+`sigma_a = sigma_t * (1 - albedo)`. `extinction` is a nonnegative RGB constant or
+a named **color** field, in inverse world metres per unit density. A grid medium
+multiplies this field by its density and `density_scale`. A bounded
+`type:"homogeneous"` medium uses density one: a spatial extinction field then
+directly specifies physical RGB coefficients without any density grid.
+Here the medium type selects density/support, not coefficient constancy.
+RGB `albedo` must stay in `[0,1]`; scalar `anisotropy` must
 stay strictly between `-1` and `1`. Positive anisotropy scatters forward. A
 material defaults to white albedo and isotropic HG. The legacy `sigma_a`,
 `sigma_s` and `g` scene syntax retains its original coefficient arithmetic.
 It cannot be combined with `material` on the same medium.
+
+The optional `phase` descriptor selects `{"type":"hg","g":...}` or
+`{"type":"dual_hg","g1":...,"g2":...,"weight":...}`. Every parameter may be
+a scalar constant or named scalar field. Both `g1` and `g2` must stay strictly
+inside `(-1,1)`; `weight` must stay in `[0,1]`. The phase is
+`weight * HG(g1) + (1-weight) * HG(g2)` and has mean cosine
+`weight*g1 + (1-weight)*g2` at a fixed point. Zero/one weights exactly select one
+lobe. `phase` and the shorthand `anisotropy` cannot be combined. All transport
+paths consume the same cached local lobes; direction MIS uses their full scalar
+mixture PDF, including overlapping media.
 
 ```json
 {
@@ -209,7 +227,7 @@ before upload. Material parameters may also be literal scalar/RGB constants.
 
 Ramps linearly interpolate between knots and hold the first/last endpoint
 outside their domain. Parameter ranges include inactive tiles and background;
-an invalid albedo or anisotropy range is rejected without sampling representative
+an invalid extinction, albedo or phase range is rejected without sampling representative
 positions. Native vector grids and procedural shader graphs are not supported.
 
 The coordinate convention is
@@ -218,16 +236,35 @@ For mesh boundary media, the medium's placement supplies `region_placement`.
 Field placement is in material-local units; `meters_per_unit` applies to the
 region's world placement. Different attributes can use different files, grids,
 original transforms and placements. Their extent and background do not activate
-the medium or expand density support. A homogeneous region uses constant density
-one. Assets are shared by file/grid, independently of placement; ordinary
+the medium or expand physical support. Independent homogeneous volumes require
+finite local bounds; boundary media remain active only between their mesh crossings.
+Field background is evaluated throughout that support even outside its stored
+voxels. A grid medium additionally uses the density support, so an extinction
+field never creates extinction where its density is zero. A homogeneous region
+uses constant density one. Assets are shared by file/grid, independently of placement; ordinary
 attributes build no density majorant/control hierarchy.
 
 Transport queries distinguish constant extinction, scattering and source terms.
-Changing albedo or anisotropy does not change shadow transmittance or its control
-field. Shadow queries read no material attributes. Scattering queries omit HG;
-real event phase evaluation caches local HG and RGB scattering weights. Both
+Changing albedo or phase does not change shadow transmittance or its control
+field. Shadow queries read only density and extinction. Scattering queries omit
+phase; real event phase evaluation caches local lobes and RGB scattering weights. Both
 distance sampling and phase use the same ray-local coordinate arithmetic.
 Constant materials retain specialized evaluation without attribute buffers.
+
+Composed extinction acceleration is derived from the verified field range.
+With density, each hierarchy node conservatively combines density minimum/maximum
+with the full RGB extinction minimum/maximum, including the field background and
+arbitrary placement. Without density, the region uses the complete field range;
+it is never pruned by a density hierarchy. Midrange coefficients supply a control
+proxy rather than a physical approximation. Constant controls use the composed
+range. Trilinear controls interpolate the density control and multiply it by that
+proxy; their signed residual interval includes the independent extinction field's
+full variation and FP32 reconstruction headroom. The physical field is always
+evaluated at the query. These conservative bounds favor correctness over spatial
+tightness; a later material hierarchy may refine them. A constant extinction
+subgraph collapses to the existing constant-coefficient path. Upload rejects a
+scaled density exceeding FP32 headroom, including when a small coefficient could
+make the final product finite in FP64.
 
 Thermal emission multiplies the local absorption coefficient by the blackbody
 source. White albedo therefore removes absorption-based thermal emission while
@@ -242,6 +279,8 @@ build-release/sowilo_volume_fixture.exe out/volume-example/density.vdb out/volum
 build-release/sowilo.exe --backend vulkan --validate scenes/volumes/spatial-smoke.json
 build-release/sowilo.exe --backend vulkan scenes/volumes/spatial-smoke.json --spp 64 --film exr --path out/volume-example --out spatial-smoke
 build-release/sowilo.exe --backend vulkan scenes/volumes/anisotropy-smoke.json --spp 64 --film exr --path out/volume-example --out anisotropy-smoke
+build-release/sowilo.exe --backend vulkan scenes/volumes/spatial-extinction.json --spp 64 --film exr --path out/volume-example --out spatial-extinction
+build-release/sowilo.exe --backend vulkan scenes/volumes/dual-hg-smoke.json --spp 64 --film exr --path out/volume-example --out dual-hg-smoke
 ```
 
 The first-stage verification results and upload/timing measurements are recorded
@@ -250,6 +289,9 @@ in [spatial volume material validation](volume-material-validation.md).
 The first scene varies RGB scattering and HG independently. The second keeps
 albedo constant and varies HG. The attribute file uses signed values, nonzero
 background and an original voxel transform different from density.
+The third demonstrates physical coefficients in a finite region without a
+density grid. The fourth combines independently placed extinction and phase
+fields with density modulation and a dual HG mixture.
 
 ## Mesh medium boundaries
 
@@ -312,6 +354,10 @@ through both mechanisms, which would count its coefficients twice.
 `emission: [r,g,b]` is a nonnegative linear RGB source coefficient per world metre,
 so a homogeneous segment contributes `integral(T(s) * emission ds)`. Absorption
 and emission are independent: zero extinction with positive emission is valid.
+Emissive grids also retain a finite source proposal when multiplication by
+density underflows the extinction rate to zero. The fallback uses physical
+region size and applies only to source-inclusive queries with a zero cell
+extinction rate; ordinary extinction candidates and shadow rates are unchanged.
 In a grid medium the default source is `emission * density * density_scale`.
 An optional named `emission_grid` from the same file replaces that density factor;
 its values and support are independent of the density grid and `density_scale`.
@@ -450,7 +496,8 @@ Poisson rate uses the maximum over all channels of `control - lower` and
 Each event multiplies the estimate by `1 - residual / rate`. Negative residuals
 and estimates above one are valid and are not clamped. Analytic attenuation is
 applied between events to avoid premature underflow of the control factor.
-Event lookups validate both bounds. Constant grid interiors have zero residual
+Event lookups validate both bounds. Constant grid interiors with constant
+extinction coefficients have zero residual
 up to floating-point rounding; heterogeneous intervals still use an unbiased
 Monte Carlo estimate. Preprocessing and traversal costs remain scene dependent.
 

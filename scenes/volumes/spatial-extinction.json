@@ -1,0 +1,28 @@
+{
+  "format": "sowilo.scene",
+  "integrator": {"type": "path"},
+  "camera": {"type": "pinhole", "origin": [3, 1, -5], "target": [0, 0.1, 0], "fov": 40},
+  "film": {"resolution": [512, 512]},
+  "volume_fields": [
+    {"id": "height", "type": "grid", "filename": "../../out/volume-example/attributes.vdb", "grid": "height", "translate": [0, 0.2, 0], "scale": [1, 1.2, 1]},
+    {"id": "extinction", "type": "color_ramp", "input": "height", "points": [
+      {"position": 0, "value": [0.2, 0.7, 1.4]},
+      {"position": 0.5, "value": [1.4, 0.35, 0.6]},
+      {"position": 1, "value": [0.5, 1.2, 0.3]}
+    ]},
+    {"id": "tint", "type": "color_ramp", "input": "height", "points": [
+      {"position": 0, "value": [0.9, 0.2, 0.1]},
+      {"position": 1, "value": [0.1, 0.35, 0.95]}
+    ]}
+  ],
+  "volume_materials": [{"id": "physical-coefficients", "extinction": "extinction", "albedo": "tint", "phase": {"type": "hg", "g": 0.2}}],
+  "media": [{"id": "field-only", "type": "homogeneous", "material": "physical-coefficients"}],
+  "volumes": [{"id": "finite-support", "medium": "field-only", "min": [-1.1, -1, -1.1], "max": [1.1, 1.5, 1.1]}],
+  "surfaces": [{"id": "matte", "type": "matte", "color": [0.35, 0.35, 0.35]}],
+  "area_emitters": [{"id": "key", "type": "area", "radiance": [14, 12, 9], "double_sided": true}],
+  "geometry": [
+    {"id": "floor", "type": "quad", "p0": [-8, -1.3, -8], "p1": [-8, -1.3, 8], "p2": [8, -1.3, 8], "p3": [8, -1.3, -8]},
+    {"id": "light", "type": "quad", "p0": [-1.5, 3, -1.5], "p1": [1.5, 3, -1.5], "p2": [1.5, 3, 1.5], "p3": [-1.5, 3, 1.5]}
+  ],
+  "instances": [{"id": "floor", "geometry": "floor", "surface": "matte"}, {"id": "light", "geometry": "light", "surface": "matte", "area_emitter": "key"}]
+}

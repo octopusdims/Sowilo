@@ -3,6 +3,7 @@
 #include "volume/tracking_options.hpp"
 #include "volume/control_polynomial.hpp"
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -12,7 +13,8 @@ struct Interval {
     // Pure extinction bound and actual collision/source Poisson rate are
     // distinct: source-only grids need candidates even with zero extinction.
     Float extinction_majorant = 0.f, candidate_rate = 0.f;
-    // Conservative heterogeneous RGB bounds, excluding homogeneous terms.
+    // Conservative heterogeneous RGB bounds, including independently varying
+    // physical fields even when no density grid exists, excluding constant terms.
     Float3 heterogeneous_extinction_bound = runes::float3{};
     Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
     Float3 heterogeneous_extinction_control = runes::float3{};
@@ -59,8 +61,25 @@ struct RegionTraversalCursor {
         if_(active(t), [&] {
             segment.end = minimum(segment.end, exit);
             if (!v.grid) {
-                segment.homogeneous_extinction =
-                    segment.homogeneous_extinction + Float3{to_runes(volume_extinction(v))};
+                if (v.extinction_varying) {
+                    segment.heterogeneous = true;
+                    const Float3 upper = to_runes(v.sigma_t), lower = to_runes(v.extinction_lower);
+                    const auto bound = segment.heterogeneous_extinction_bound + upper;
+                    const auto low = segment.heterogeneous_extinction_minimum + lower;
+                    segment.heterogeneous_extinction_bound = make_float3(next_float_up(extract<0>(bound)),
+                        next_float_up(extract<1>(bound)), next_float_up(extract<2>(bound)));
+                    segment.heterogeneous_extinction_minimum = make_float3(maximum(next_float_down(extract<0>(low)), 0.f),
+                        maximum(next_float_down(extract<1>(low)), 0.f), maximum(next_float_down(extract<2>(low)), 0.f));
+                    segment.heterogeneous_extinction_average += Float3{to_runes(v.extinction_average)};
+                    segment.heterogeneous_extinction_control += Float3{to_runes(v.extinction_control)};
+                    const auto rate = maximum_component(upper);
+                    if_(rate > 0.f, [&] {
+                        segment.extinction_majorant = next_float_up(segment.extinction_majorant + rate);
+                        segment.candidate_rate = next_float_up(segment.candidate_rate + rate);
+                    });
+                } else {
+                    segment.homogeneous_extinction += Float3{to_runes(volume_extinction(v))};
+                }
                 segment.scattering_average += Float3{to_runes(volume_scattering_bound(v))};
                 if (v.scattering_varying) {
                     segment.scattering_varying = true;
@@ -154,11 +173,16 @@ struct RegionTraversalCursor {
                 const auto st = volume_extinction(v);
                 const float extinction = std::max({st.x, st.y, st.z});
                 const auto maximum_density = bitcast<float>(extract<0>(node));
-                const auto extinction_bound = scale(Float3{to_runes(st)}, maximum_density * v.density_scale);
-                const auto extinction_minimum =
+                Float3 extinction_bound = scale(Float3{to_runes(st)}, maximum_density * v.density_scale);
+                Float3 extinction_minimum =
                     scale(Float3{to_runes(st)}, bitcast<float>(extract<2>(node)) * v.density_scale);
-                const auto extinction_average =
+                Float3 extinction_average =
                     scale(Float3{to_runes(st)}, bitcast<float>(extract<3>(node)) * v.density_scale);
+                if (v.extinction_varying) {
+                    extinction_bound = v.composed_extinction_bounds->read(index * 3u);
+                    extinction_minimum = v.composed_extinction_bounds->read(index * 3u + 1u);
+                    extinction_average = v.composed_extinction_bounds->read(index * 3u + 2u);
+                }
                 // A material may scatter only in a small subset of this cell.
                 // Use a conservative support proxy rather than a representative
                 // albedo value or an underflowed mean density.
@@ -191,17 +215,36 @@ struct RegionTraversalCursor {
                 segment.heterogeneous_extinction_control =
                     segment.heterogeneous_extinction_control + v.residual_control->read(index);
                 Float bound = maximum_density * v.density_scale * extinction;
+                if (v.extinction_varying) bound = maximum_component(extinction_bound);
                 if_(bound > 0.f,
                     [&] { segment.extinction_majorant = next_float_up(segment.extinction_majorant + bound); });
-                if (v.emission_sampling_rate > 0.f)
-                    if_(maximum_density > 0.f, [&] { bound = maximum(bound, v.emission_sampling_rate); });
+                if (include_emission && v.emission_sampling_rate > 0.f)
+                    if_((maximum_density > 0.f) & (bound == 0.f), [&] { bound = v.emission_sampling_rate; });
                 if_(bound > 0.f, [&] { segment.candidate_rate = next_float_up(segment.candidate_rate + bound); });
             }
         });
     }
     void polynomial(F t, Interval &segment) {
         const auto &v = *region;
-        if (!v.grid || v.trilinear_control.empty()) return;
+        if (!v.grid) {
+            if (v.extinction_varying)
+                if_(active(t), [&] {
+                    const Float3 control = to_runes(v.extinction_control);
+                    segment.polynomial.c[0] += control;
+                    // Account for separately rounded extinction/control sums
+                    // when several independently placed materials overlap.
+                    const auto error = scale(Float3{to_runes(v.sigma_t)},
+                                             64.f * std::numeric_limits<float>::epsilon());
+                    const auto lo = segment.residual_minimum + Float3{to_runes(v.extinction_lower)} - control - error;
+                    const auto hi = segment.residual_maximum + Float3{to_runes(v.sigma_t)} - control + error;
+                    segment.residual_minimum = make_float3(next_float_down(extract<0>(lo)),
+                        next_float_down(extract<1>(lo)), next_float_down(extract<2>(lo)));
+                    segment.residual_maximum = make_float3(next_float_up(extract<0>(hi)),
+                        next_float_up(extract<1>(hi)), next_float_up(extract<2>(hi)));
+                });
+            return;
+        }
+        if (v.trilinear_control.empty()) return;
         if_(active(t), [&] {
             const auto extent = cell_high - cell_low;
             const auto offset = origin + scale(direction, t) - cell_low;
@@ -221,11 +264,15 @@ struct RegionTraversalCursor {
             const std::array<Float, 4> c{
                 Float{a[0] + (b[0] - a[0]) * px}, Float{a[1] + (b[1] - a[1]) * px + (b[0] - a[0]) * qx},
                 Float{a[2] + (b[2] - a[2]) * px + (b[1] - a[1]) * qx}, Float{(b[2] - a[2]) * qx}};
-            const Float3 st = to_runes(volume_extinction(v));
+            const Float3 st = to_runes(v.extinction_varying ? v.extinction_average : volume_extinction(v));
             for (unsigned i = 0; i < 4; ++i) segment.polynomial.c[i] += scale(st, c[i] * v.density_scale);
             const auto bounds = v.trilinear_control->read(cell_index * 3u + 2u);
-            const auto lo = segment.residual_minimum + scale(st, extract<0>(bounds) * v.density_scale);
-            const auto hi = segment.residual_maximum + scale(st, extract<1>(bounds) * v.density_scale);
+            Float3 lo = segment.residual_minimum + scale(st, extract<0>(bounds) * v.density_scale);
+            Float3 hi = segment.residual_maximum + scale(st, extract<1>(bounds) * v.density_scale);
+            if (v.extinction_varying) {
+                lo = segment.residual_minimum + v.composed_residual_bounds->read(cell_index * 2u);
+                hi = segment.residual_maximum + v.composed_residual_bounds->read(cell_index * 2u + 1u);
+            }
             segment.residual_minimum = make_float3(next_float_down(extract<0>(lo)), next_float_down(extract<1>(lo)),
                                                    next_float_down(extract<2>(lo)));
             segment.residual_maximum = make_float3(next_float_up(extract<0>(hi)), next_float_up(extract<1>(hi)),
@@ -306,8 +353,8 @@ class MediumTraversalCursor {
         if (statistics) statistics->extinction_queries += 1u;
         Float3 result = runes::float3{};
         for (auto &r : rays)
-            if (r->region->grid)
-                result = result + extinction_at(*r->region, r->density(t));
+            if (r->region->grid || r->region->extinction_varying)
+                result = result + extinction_at(*r->region, r->origin + scale(r->direction, t), r->density(t));
         return result;
     }
     // Source terms not integrated analytically by homogeneous_emission.

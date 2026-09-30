@@ -426,10 +426,16 @@ struct SceneSections {
 
         for (const auto &definition : list(document, "volume_materials", root)) {
             const auto where = root + "/volume_materials/" + word(definition, "id", root + "/volume_materials");
-            fields(definition, {"id", "extinction", "albedo", "anisotropy"}, where);
+            fields(definition, {"id", "extinction", "albedo", "anisotropy", "phase"}, where);
             auto material = std::make_shared<MediumMaterial>();
             material->name = word(definition, "id", where);
-            material->extinction = color(required(definition, "extinction", where), where + "/extinction", false);
+            const auto extinction = volume_field(required(definition, "extinction", where), where + "/extinction");
+            if (extinction->type != VolumeFieldType::Color)
+                fail(where + "/extinction", "requires an RGB volume field");
+            if (extinction->lower.x < 0.f || extinction->lower.y < 0.f || extinction->lower.z < 0.f)
+                fail(where + "/extinction", "extinction must stay nonnegative");
+            material->extinction = extinction->constant() ? extinction->constant_value() : extinction->upper;
+            if (!extinction->constant()) material->extinction_field = extinction;
             if (definition.contains("albedo")) material->albedo = volume_field(definition.at("albedo"), where + "/albedo");
             if (material->albedo->type != VolumeFieldType::Color) fail(where + "/albedo", "requires an RGB volume field");
             const auto a = material->albedo;
@@ -443,6 +449,26 @@ struct SceneSections {
             if (!valid_phase_asymmetry(material->anisotropy->lower.x) ||
                 !valid_phase_asymmetry(material->anisotropy->upper.x))
                 fail(where + "/anisotropy", "must stay strictly between -1 and 1");
+            if (definition.contains("phase")) {
+                if (definition.contains("anisotropy"))
+                    fail(where + "/phase", "cannot combine phase with anisotropy");
+                const auto &value = definition.at("phase");
+                const auto phase_where = where + "/phase";
+                const auto type = word(value, "type", phase_where);
+                auto phase = std::make_shared<MediumPhase>();
+                if (type == "hg") {
+                    fields(value, {"type", "g"}, phase_where);
+                    if (value.contains("g")) phase->g1 = volume_field(value.at("g"), phase_where + "/g");
+                } else if (type == "dual_hg") {
+                    fields(value, {"type", "g1", "g2", "weight"}, phase_where);
+                    phase->kind = PhaseKind::DualHg;
+                    phase->g1 = volume_field(required(value, "g1", phase_where), phase_where + "/g1");
+                    phase->g2 = volume_field(required(value, "g2", phase_where), phase_where + "/g2");
+                    phase->weight = volume_field(required(value, "weight", phase_where), phase_where + "/weight");
+                } else fail(phase_where + "/type", "must be hg or dual_hg");
+                guarded([&] { validate_phase_descriptor(*phase); }, phase_where);
+                material->phase = std::move(phase);
+            }
             insert(volume_material_names, material->name, scene.volume_materials.size(), where);
             scene.volume_materials.push_back(std::move(material));
         }

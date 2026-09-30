@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/bounds.hpp"
 #include "volume/field.hpp"
+#include "volume/phase_descriptor.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -10,14 +11,28 @@ struct DensityGrid;
 
 enum class MediumKind { Vacuum, Homogeneous, Grid };
 // Physical material parameters are independent of density assets and region
-// placement. Extinction remains constant in this first material model; albedo
-// and HG asymmetry can be independent spatial fields.
+// placement. Extinction, albedo and phase parameters can use independent
+// bounded fields. Grid media modulate their per-unit-density coefficients;
+// homogeneous regions use rho=1 even when material coefficients vary.
 struct MediumMaterial {
     std::string name;
     Vec3 extinction{}; // inverse world metres, per unit density
     VolumeFieldRef albedo = field_constant(Vec3{1, 1, 1});
     VolumeFieldRef anisotropy = field_constant(0.f);
+    std::shared_ptr<const MediumPhase> phase;
+    // When present, this RGB field replaces the constant per-unit-density
+    // extinction. Its globally verified range supplies conservative bounds.
+    VolumeFieldRef extinction_field;
 };
+inline Vec3 material_extinction_lower(const MediumMaterial &m) {
+    return m.extinction_field ? m.extinction_field->lower : m.extinction;
+}
+inline Vec3 material_extinction_upper(const MediumMaterial &m) {
+    return m.extinction_field ? m.extinction_field->upper : m.extinction;
+}
+inline bool material_extinction_varying(const MediumMaterial &m) {
+    return m.extinction_field && !m.extinction_field->constant();
+}
 struct Medium {
     std::string name;
     MediumKind kind = MediumKind::Vacuum;
@@ -38,7 +53,7 @@ struct Medium {
 };
 inline bool valid_phase_asymmetry(float g) { return std::isfinite(g) && std::abs(g) < 1.f; }
 inline bool finite_extinction(const Medium &medium) {
-    return finite(medium.material ? medium.material->extinction : medium.sigma_a + medium.sigma_s);
+    return finite(medium.material ? material_extinction_upper(*medium.material) : medium.sigma_a + medium.sigma_s);
 }
 
 struct MediumInterface {

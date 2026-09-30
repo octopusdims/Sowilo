@@ -27,7 +27,15 @@ void validate_medium(const Medium &medium) {
                                    medium.temperature_scale);
     if (medium.material) {
         const auto &m = *medium.material;
-        if (!nonnegative(m.extinction) || !m.albedo || !m.anisotropy ||
+        if (m.phase) validate_phase_descriptor(*m.phase);
+        if (m.extinction_field) {
+            validate_volume_field(m.extinction_field);
+            if (m.extinction_field->type != VolumeFieldType::Color ||
+                !nonnegative(m.extinction_field->lower) || !nonnegative(m.extinction_field->upper))
+                throw std::invalid_argument("volume extinction requires a finite nonnegative RGB field");
+        }
+        if (!nonnegative(material_extinction_lower(m)) || !nonnegative(material_extinction_upper(m)) ||
+            !m.albedo || !m.anisotropy ||
             m.albedo->type != VolumeFieldType::Color || m.anisotropy->type != VolumeFieldType::Scalar ||
             !finite(m.albedo->lower) || !finite(m.albedo->upper) ||
             m.albedo->lower.x < 0.f || m.albedo->lower.y < 0.f || m.albedo->lower.z < 0.f ||
@@ -44,6 +52,7 @@ struct GridBuffers {
     runes::Buffer<runes::float4> trilinear;
     std::vector<MajorantNode> nodes;
     VolumeBounds bounds;
+    std::vector<TrilinearControlNode> control_nodes;
 };
 GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid, VolumeControlSettings settings,
                            FieldUploadCache &fields) {
@@ -75,7 +84,70 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
         trilinear = check_gpu(device.create_buffer<runes::float4>(values));
     }
     return {std::move(density), std::move(majorants), std::move(trilinear), tree,
-            rebuild ? control_hierarchy.bounds : grid.hierarchy.bounds};
+            rebuild ? control_hierarchy.bounds : grid.hierarchy.bounds, control_hierarchy.controls};
+}
+float upper_bound(double value) {
+    if (value == 0.) return 0.f;
+    const auto expanded = value * (1. + 32. * std::numeric_limits<float>::epsilon());
+    const auto result = std::nextafter(float(expanded), INFINITY);
+    if (!std::isfinite(result)) throw std::invalid_argument("composed volume extinction exceeds FP32 headroom");
+    return std::max(result, std::numeric_limits<float>::min());
+}
+float lower_bound(double value) {
+    if (value <= 0.) return 0.f;
+    return std::max(0.f, std::nextafter(float(value * (1. - 32. * std::numeric_limits<float>::epsilon())), 0.f));
+}
+Vec3 midpoint(Vec3 lo, Vec3 hi) {
+    return {float((double(lo.x) + hi.x) * .5), float((double(lo.y) + hi.y) * .5),
+            float((double(lo.z) + hi.z) * .5)};
+}
+struct ComposedBuffers {
+    runes::Buffer<runes::float3> bounds, control, residual;
+};
+ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density,
+                                      const GpuVolume &v, double diagonal, GpuVolumes &result) {
+    std::vector<runes::float3> bounds(density.nodes.size() * 3), control(density.nodes.size());
+    std::vector<runes::float3> residual(density.control_nodes.empty() ? 0 : density.nodes.size() * 2);
+    const float lo[]{v.extinction_lower.x, v.extinction_lower.y, v.extinction_lower.z};
+    const float hi[]{v.sigma_t.x, v.sigma_t.y, v.sigma_t.z};
+    const float proxy[]{v.extinction_average.x, v.extinction_average.y, v.extinction_average.z};
+    auto build = [&](auto &self, unsigned index, double size) -> void {
+        const auto &node = density.nodes[index];
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            const auto lower = lower_bound(double(node.minimum) * v.density_scale * lo[channel]);
+            const auto upper = upper_bound(double(node.maximum) * v.density_scale * hi[channel]);
+            const auto average = std::clamp(float(double(node.average) * v.density_scale * proxy[channel]), lower, upper);
+            bounds[index * 3][channel] = upper;
+            bounds[index * 3 + 1][channel] = lower;
+            bounds[index * 3 + 2][channel] = average;
+            control[index][channel] = float(residual_control(lower, average, upper, size));
+            if (!residual.empty()) {
+                const auto &corners = density.control_nodes[index].corners;
+                const auto [begin, end] = std::minmax_element(corners.begin(), corners.end());
+                const double control_lower = double(*begin) * v.density_scale * proxy[channel];
+                const double control_upper = double(*end) * v.density_scale * proxy[channel];
+                // The field may attain any verified value independently of the
+                // density interpolant. Bound their product versus all control
+                // corners, with headroom for FP32 polynomial reconstruction.
+                const double error = 64. * std::numeric_limits<float>::epsilon() *
+                    std::max({double(upper), std::abs(control_lower), std::abs(control_upper)});
+                residual[index * 2][channel] = std::nextafter(float(lower - control_upper - error), -INFINITY);
+                residual[index * 2 + 1][channel] = std::nextafter(float(upper - control_lower + error), INFINITY);
+            }
+        }
+        if (node.children)
+            for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
+    };
+    build(build, 0, diagonal);
+    ComposedBuffers buffers{check_gpu(device.create_buffer<runes::float3>(bounds)),
+                            check_gpu(device.create_buffer<runes::float3>(control)), {}};
+    result.majorant_bytes += bounds.size() * sizeof(runes::float3);
+    result.residual_control_bytes += control.size() * sizeof(runes::float3);
+    if (!residual.empty()) {
+        buffers.residual = check_gpu(device.create_buffer<runes::float3>(residual));
+        result.residual_control_bytes += residual.size() * sizeof(runes::float3);
+    }
+    return buffers;
 }
 } // namespace
 
@@ -88,6 +160,8 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
     FieldUploadCache fields(device);
     using ControlKey = std::tuple<const DensityGrid *, double, double, double, double>;
     std::map<ControlKey, runes::Buffer<runes::float3>> controls;
+    using ComposedKey = std::tuple<const DensityGrid *, const MediumMaterial *, double, double>;
+    std::map<ComposedKey, ComposedBuffers> composed;
     runes::Buffer<runes::float3> blackbody;
     bool blackbody_uploaded = false;
     auto buffers = [&](const DensityGrid &grid) -> const GridBuffers & {
@@ -108,9 +182,9 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         validate_medium(medium);
         const auto extinction = maximum_extinction(medium);
         const auto absorption = medium.material
-                                    ? medium.material->extinction * (Vec3{1, 1, 1} - medium.material->albedo->lower)
+                                    ? material_extinction_upper(*medium.material) * (Vec3{1, 1, 1} - medium.material->albedo->lower)
                                     : medium.sigma_a;
-        const auto st = medium.material ? medium.material->extinction : medium.sigma_a;
+        const auto st = medium.material ? material_extinction_upper(*medium.material) : medium.sigma_a;
         const auto a = medium.material ? medium.material->albedo->lower : Vec3{};
         const bool has_absorption = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) ||
                                     (st.z > 0.f && a.z < 1.f);
@@ -126,10 +200,13 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         v.g = medium.g;
         if (medium.material) {
             v.material = true;
-            v.sigma_t = medium.material->extinction;
+            v.sigma_t = material_extinction_upper(*medium.material);
+            v.extinction_lower = material_extinction_lower(*medium.material);
+            v.extinction_average = midpoint(v.extinction_lower, v.sigma_t);
+            v.extinction_varying = material_extinction_varying(*medium.material);
             v.scattering_upper = v.sigma_t * medium.material->albedo->upper;
             v.absorption_upper = absorption;
-            v.scattering_varying = !medium.material->albedo->constant();
+            v.scattering_varying = v.extinction_varying || !medium.material->albedo->constant();
         }
         v.grid = medium.kind == MediumKind::Grid;
         v.medium_id = region.boundary_medium ? region.medium_index + 1u : 0u;
@@ -140,6 +217,12 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             if (!medium.grid) throw std::invalid_argument("grid medium has no density asset");
             const auto &grid = *medium.grid;
             if (!has_volume_density(medium)) return;
+            // The physical evaluator scales density before multiplying a
+            // material coefficient. A finite final double product cannot make
+            // an overflowing intermediate FP32 density query valid.
+            if (double(grid.maximum()) * medium.density_scale >
+                double(std::numeric_limits<float>::max()) / (1. + 32. * std::numeric_limits<float>::epsilon()))
+                throw std::invalid_argument("scaled volume density exceeds FP32 headroom");
             v.world_to_local = grid.object_to_index * v.world_to_local;
             v.local_to_material = grid.index_to_object;
             (void)inverse_affine(v.world_to_local);
@@ -156,6 +239,9 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         if (medium.material) {
             v.albedo = bind_field(upload_field(medium.material->albedo, fields), v.local_to_material);
             v.anisotropy = bind_field(upload_field(medium.material->anisotropy, fields), v.local_to_material);
+            v.phase = upload_phase(*medium.material, fields, v.local_to_material);
+            if (medium.material->extinction_field)
+                v.extinction_field = bind_field(upload_field(medium.material->extinction_field, fields), v.local_to_material);
         }
         if (thermal) {
             const auto &temperature = *medium.temperature_grid;
@@ -188,7 +274,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         for (unsigned c = 0; c < 8; ++c)
             if (!finite(transform_point(local_to_world, volume_corner(v.bounds, c))))
                 throw std::invalid_argument("volume transform exceeds finite world coordinates");
-        if (v.grid) {
+        auto world_diagonal = [&](const VolumeBounds &bounds) {
             // Every octree child scales all three cell axes by 1/2. The longest
             // transformed body diagonal also handles shear and nonuniform scale.
             double diagonal = 0.;
@@ -196,39 +282,60 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
                 double length_squared = 0.;
                 for (unsigned row = 0; row < 3; ++row) {
                     double component = 0.;
-                    const double extent[]{double(v.control_bounds.max.x) - v.control_bounds.min.x,
-                                          double(v.control_bounds.max.y) - v.control_bounds.min.y,
-                                          double(v.control_bounds.max.z) - v.control_bounds.min.z};
+                    const double extent[]{double(bounds.max.x) - bounds.min.x,
+                                          double(bounds.max.y) - bounds.min.y,
+                                          double(bounds.max.z) - bounds.min.z};
                     for (unsigned axis = 0; axis < 3; ++axis)
                         component += local_to_world(row, axis) * extent[axis] * ((corner & (1u << axis)) ? 1. : -1.);
                     length_squared += component * component;
                 }
                 diagonal = std::max(diagonal, std::sqrt(length_squared));
             }
-            const auto st = volume_extinction(v);
-            const double coefficient[]{double(st.x) * v.density_scale, double(st.y) * v.density_scale,
-                                       double(st.z) * v.density_scale};
-            const ControlKey key{medium.grid.get(), diagonal, coefficient[0], coefficient[1], coefficient[2]};
-            auto [it, inserted] = controls.try_emplace(key);
-            if (inserted) {
-                const auto &nodes = buffers(*medium.grid).nodes;
-                std::vector<runes::float3> values(nodes.size());
-                auto build = [&](auto &self, unsigned index, double size) -> void {
-                    const auto &node = nodes[index];
-                    for (unsigned channel = 0; channel < 3; ++channel)
-                        values[index][channel] = float(residual_control(node.minimum * coefficient[channel],
-                                                                        node.average * coefficient[channel],
-                                                                        node.maximum * coefficient[channel], size));
-                    if (node.children)
-                        for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
-                };
-                build(build, 0, diagonal);
-                it->second = check_gpu(device.create_buffer<runes::float3>(values));
-                result.residual_control_bytes += values.size() * sizeof(runes::float3);
+            return diagonal;
+        };
+        if (v.grid) {
+            const auto diagonal = world_diagonal(v.control_bounds);
+            if (v.extinction_varying) {
+                const ComposedKey key{medium.grid.get(), medium.material.get(), v.density_scale, diagonal};
+                auto [it, inserted] = composed.try_emplace(key);
+                if (inserted) it->second = upload_composed_bounds(device, buffers(*medium.grid), v, diagonal, result);
+                v.composed_extinction_bounds = it->second.bounds;
+                v.composed_residual_bounds = it->second.residual;
+                v.residual_control = it->second.control;
+            } else {
+                const auto st = volume_extinction(v);
+                const double coefficient[]{double(st.x) * v.density_scale, double(st.y) * v.density_scale,
+                                           double(st.z) * v.density_scale};
+                const ControlKey key{medium.grid.get(), diagonal, coefficient[0], coefficient[1], coefficient[2]};
+                auto [it, inserted] = controls.try_emplace(key);
+                if (inserted) {
+                    const auto &nodes = buffers(*medium.grid).nodes;
+                    std::vector<runes::float3> values(nodes.size());
+                    auto build = [&](auto &self, unsigned index, double size) -> void {
+                        const auto &node = nodes[index];
+                        for (unsigned channel = 0; channel < 3; ++channel)
+                            values[index][channel] = float(residual_control(node.minimum * coefficient[channel],
+                                                                            node.average * coefficient[channel],
+                                                                            node.maximum * coefficient[channel], size));
+                        if (node.children)
+                            for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
+                    };
+                    build(build, 0, diagonal);
+                    it->second = check_gpu(device.create_buffer<runes::float3>(values));
+                    result.residual_control_bytes += values.size() * sizeof(runes::float3);
+                }
+                v.residual_control = it->second;
             }
-            v.residual_control = it->second;
+        } else if (v.extinction_varying) {
+            const auto size = v.unbounded ? 1. : world_diagonal(v.bounds);
+            float *control[]{&v.extinction_control.x, &v.extinction_control.y, &v.extinction_control.z};
+            const float lo[]{v.extinction_lower.x, v.extinction_lower.y, v.extinction_lower.z};
+            const float hi[]{v.sigma_t.x, v.sigma_t.y, v.sigma_t.z};
+            const float average[]{v.extinction_average.x, v.extinction_average.y, v.extinction_average.z};
+            for (unsigned channel = 0; channel < 3; ++channel)
+                *control[channel] = float(residual_control(lo[channel], average[channel], hi[channel], size));
         }
-        if (v.grid && extinction == 0.f && emissive) {
+        if (v.grid && emissive) {
             // Emission can have support where extinction is zero. A positive
             // Poisson proposal there estimates the source without inventing absorption.
             const auto extent = v.bounds.max - v.bounds.min;
@@ -239,9 +346,10 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             const double diameter =
                 axis_length({extent.x, 0, 0}) + axis_length({0, extent.y, 0}) + axis_length({0, 0, extent.z});
             v.emission_sampling_rate = float(4. / diameter);
-            if (!(v.emission_sampling_rate > 0.f) || !std::isfinite(v.emission_sampling_rate))
+            if (!(v.emission_sampling_rate >= std::numeric_limits<float>::min()) ||
+                !std::isfinite(v.emission_sampling_rate))
                 throw std::invalid_argument("emission sampling rate exceeds FP32 range");
-            bound = v.emission_sampling_rate;
+            bound = std::max(bound, double(v.emission_sampling_rate));
         }
         total_bound += bound;
         if (!(total_bound < double(std::numeric_limits<float>::max()) / 4.))
