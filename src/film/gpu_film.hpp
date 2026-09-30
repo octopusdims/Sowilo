@@ -13,11 +13,12 @@ class GpuFilmView {
         bool valid{true};
     };
     runes::Buffer<runes::float3> sums_;
+    runes::Buffer<runes::float3> residuals_;
     runes::Buffer<std::uint32_t> numerical_status_;
     std::shared_ptr<Validity> validity_;
     std::uint32_t width_{}, height_{}, spp_{};
     GpuFilmView(runes::Buffer<runes::float3>, std::shared_ptr<Validity>, std::uint32_t, std::uint32_t, std::uint32_t,
-                runes::Buffer<std::uint32_t> = {});
+                runes::Buffer<std::uint32_t>, runes::Buffer<runes::float3>);
     void require_valid() const;
     void validate_numerics() const;
     friend class MegaPathIntegrator;

@@ -54,6 +54,12 @@ void same(const Film &a, const Film &b) {
         const auto x = a.sums()[i], y = b.sums()[i];
         check(x.x == y.x && x.y == y.y && x.z == y.z,
               "batch or threadgroup changed FP32 sample order at pixel " + std::to_string(i));
+        const auto low_x = a.residual(i), low_y = b.residual(i);
+        check(low_x.x == low_y.x && low_x.y == low_y.y && low_x.z == low_y.z,
+              "batch, replay or view discarded Film compensation at pixel " + std::to_string(i));
+        const auto avg_x = a.average(i), avg_y = b.average(i);
+        check(avg_x.x == avg_y.x && avg_x.y == avg_y.y && avg_x.z == avg_y.z,
+              "batch or view changed resolved Film at pixel " + std::to_string(i));
     }
 }
 HostScene environment_plane() {
@@ -647,6 +653,38 @@ void mapped_normal_aov(runes::Device &device) {
     near(average(integrator.aov(Aov::Ng)), {.5f, .5f, 1.f}, 2e-6f, "mapped material retains geometric normal");
     near(average(integrator.aov(Aov::NsRaw)), {.5f, .5f, 1.f}, 2e-6f, "mapped material retains source normal");
 }
+void film_precision_paths(runes::Device &device) {
+    auto host = environment_plane();
+    host.environment.reset();
+    const Vec3 emission{.1f, .001f, 3.25f};
+    host.emitters.push_back({"precision", emission, true});
+    host.instances[0].emitter_index = 0;
+    host.textures.push_back({.name = "constant-normal", .value = {.8f, .5f, .9f}});
+    host.materials[0].normal_texture = ColorTextureRef{0};
+    const auto scene = upload_scene(device, host);
+    const RenderSettings settings{.seed = 37, .depth = 0,
+                                  .aovs = aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw),
+                                  .validate_numerics = true};
+    auto whole = make_integrator(device, host, scene, 1, 1, settings);
+    auto split = make_integrator(device, host, scene, 1, 1, settings);
+    constexpr unsigned count = 8191;
+    (void)whole.render_batch(count);
+    (void)split.render_batch(1);
+    const auto normal_reference = split.aov(Aov::Ns).average(0);
+    (void)split.render_batch(4093);
+    (void)split.render_batch(count - 4094);
+    whole.validate();
+    split.validate();
+    const auto film = whole.film();
+    near(film.average(0), emission, 0, "8191 constant HDR paths resolve to their independent analytic average");
+    check(!is_zero(film.residual(0)), "high-sample Film fixture did not retain any compensation");
+    same(film, split.film());
+    same(film, whole.gpu_film().download());
+    same(film, GpuFilmView::upload(device, film).download());
+    for (auto aov : {Aov::Ng, Aov::Ns, Aov::NsRaw}) same(whole.aov(aov), split.aov(aov));
+    near(whole.aov(Aov::Ns).average(0), normal_reference, 2e-6f,
+         "normal AOV high-sample accumulation preserves its one-sample reference");
+}
 void sampled_aovs(runes::Device &device) {
     auto host = environment_plane();
     host.meshes[0] = make_quad_mesh({-.3f, -.3f, 0}, {.3f, -.3f, 0}, {.3f, .3f, 0}, {-.3f, .3f, 0});
@@ -760,6 +798,7 @@ int main(int argc, char **argv) {
             {"motion blur", motion_paths},
             {"mixed materials", mixed_paths},
             {"film response", film_response_paths},
+            {"film precision", film_precision_paths},
             {"specular paths", specular_path_regression},
             {"finite failure", finite_failure},
             {"area PDF overflow", area_pdf_overflow_failure},

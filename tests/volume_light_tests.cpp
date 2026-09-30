@@ -385,9 +385,16 @@ void native_integration(Device &device) {
     (void)split.render_batch(97);
     (void)split.render_batch(159);
     const auto a = full.film(), b = split.film();
+    check(a.width() == b.width() && a.height() == b.height() && a.samples_per_pixel() == b.samples_per_pixel(),
+          "emissive MIS batching changed Film shape/sample count");
     double mean = 0.;
     for (unsigned i = 0; i < a.sums().size(); ++i) {
-        near(a.sums()[i].x, b.sums()[i].x, 0, "emissive MIS changed with batching");
+        const auto x = a.sums()[i], y = b.sums()[i];
+        check(x.x == y.x && x.y == y.y && x.z == y.z, "emissive MIS leading sum changed with batching");
+        const auto rx = a.residual(i), ry = b.residual(i);
+        check(rx.x == ry.x && rx.y == ry.y && rx.z == ry.z, "emissive MIS compensation changed with batching");
+        const auto ax = a.average(i), ay = b.average(i);
+        check(ax.x == ay.x && ax.y == ay.y && ax.z == ay.z, "emissive MIS resolved average changed with batching");
         mean += a.average(i).x / a.sums().size();
     }
     near(mean, reference_illumination(host), .025 * reference_illumination(host),

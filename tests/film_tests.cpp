@@ -42,11 +42,24 @@ int main() {
         rejects([] { Film{2, 1, {{0, 0, 0}}, 1}; });
         rejects([] { Film{1, 1, {{std::numeric_limits<float>::quiet_NaN(), 0, 0}}, 1}; });
         rejects([] { Film{1, 1, {{0, std::numeric_limits<float>::infinity(), 0}}, 1}; });
+        rejects([] { Film{1, 1, {{0, 0, 0}}, 1, {{0, 0, 0}, {0, 0, 0}}}; });
+        rejects([] { Film{1, 1, {{0, 0, 0}}, 1, {{0, 0, std::numeric_limits<float>::infinity()}}}; });
         rejects([] { (void)display_rgb({1, 1, 1}, {std::numeric_limits<float>::infinity()}); });
         rejects([] { (void)display_rgb({0, 0, std::numeric_limits<float>::quiet_NaN()}); });
         rejects([] { (void)display_rgb({}, {0.f, static_cast<ToneMapping>(99)}); });
         Film film{2, 2, {{8, 0, 0}, {0, 4, 0}, {0, 0, 2}, {-2, .004f, 80000}}, 2};
         check(film.average(0).x == 4.f && film.sums()[0].x == 8.f, "average must divide sums exactly once");
+        const Film large_count{1, 1, {{33554432.f, 16777216.f, 1.f}}, 16777217u};
+        check(large_count.average(0).x == static_cast<float>(33554432. / 16777217.) &&
+                  large_count.average(0).x < 2.f && large_count.average(0).y < 1.f,
+              "Film divides by exact integer counts above FP32 integer precision");
+        const Film compensated{1, 1, {{16777216.f, -16777216.f, 1.f}}, 16777217u, {{1, -1, 0}}};
+        check(compensated.average(0).x == 1.f && compensated.average(0).y == -1.f,
+              "CPU resolve retains compensated bright sums and signed filter contributions");
+        const Film rounding{1, 1, {{1, 1, 1}}, 1, {{0x1.000002p-24f, 0, -0x1.000002p-25f}}};
+        check(rounding.average(0).x == std::nextafter(1.f, 2.f) && rounding.average(0).y == 1.f &&
+                  rounding.average(0).z == std::nextafter(1.f, 0.f),
+              "CPU resolve rounds the complete pair once");
         const ToneSettings reinhard{0.f, ToneMapping::Reinhard};
         const auto standard = display_rgb({.18f, .5f, 1.f});
         check(std::abs(standard.x - .46135613f) < 1e-6f && std::abs(standard.y - .73535698f) < 1e-6f &&

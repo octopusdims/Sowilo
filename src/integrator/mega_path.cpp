@@ -3,6 +3,7 @@
 #include "geometry/ray_offset.hpp"
 #include "camera/perspective.hpp"
 #include "film/response_sampling.hpp"
+#include "film/accumulation_sampling.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
 #include "light/light_sampling.hpp"
@@ -107,6 +108,8 @@ struct PathContext {
     std::uint32_t width, height;
     bool mnee;
     std::array<runes::Buffer<runes::float3>, 4> aovs, prior_aovs;
+    std::array<runes::Buffer<runes::float3>, 4> aov_residuals, prior_aov_residuals;
+    runes::Buffer<runes::float3> residuals, prior_residuals;
     runes::Buffer<runes::uint3> counts, prior_counts, direct_counts, prior_direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels, prior_invalid;
 };
@@ -154,7 +157,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds), capacity = extract<2>(bounds);
     if (estimator == TransmittanceKind::UnbiasedRayMarching) required.write(pixel, 0u);
     volume::UrmWorkspace workspace{samples_scratch, means_scratch, required, pixel, capacity};
-    Float3 sum = prior_sums.read(pixel);
+    FilmSum sum{prior_sums.read(pixel), context.prior_residuals->read(pixel)};
     UInt numerical_status = prior_invalid->read(pixel);
     volume::TrackingStatistics statistics;
     auto *stats = counts.empty() ? nullptr : &statistics;
@@ -174,10 +177,12 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
             stats->direct_connections = extract<2>(prior_direct);
         }
     }
-    std::array<Float3, 4> diagnostic_sums{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}},
-                                          Float3{runes::float3{}}};
+    std::array<FilmSum, 4> diagnostic_sums;
     for (unsigned i = 0; i < 4; ++i)
-        if (mask & (1u << i)) diagnostic_sums[i] = prior_aovs[i]->read(pixel);
+        if (mask & (1u << i)) {
+            diagnostic_sums[i].sum = prior_aovs[i]->read(pixel);
+            diagnostic_sums[i].residual = context.prior_aov_residuals[i]->read(pixel);
+        }
     for_(0u, sample_count, 1u, [&](UInt offset) {
         UInt invalid = 0u;
         auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
@@ -442,10 +447,12 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         if_(bounce == 0u, [&] {
                             const std::array normals{surface.ng, surface.ns, surface.raw_ns};
                             for (unsigned i = 1; i < 4; ++i)
-                                if (mask & (1u << i))
-                                    diagnostic_sums[i] = diagnostic_sums[i] + scale(normalized(normals[i - 1]) +
-                                                                                        Float3{runes::float3{1, 1, 1}},
-                                                                                    .5f * filter_weight);
+                                if (mask & (1u << i)) {
+                                    const auto valid = diagnostic_sums[i].add(
+                                        scale(normalized(normals[i - 1]) + Float3{runes::float3{1, 1, 1}},
+                                              .5f * filter_weight));
+                                    if_(!valid, [&] { invalid = invalid | failure_bit(NumericalFailure::PathArithmetic); });
+                                }
                         });
                     if (debug.enabled) {
                         debug.bounce = bounce;
@@ -607,21 +614,26 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
             });
         // Path termination preserves prior contributions. Check once for
         // non-finite radiance, sensor response and accumulation overflow.
-        const auto next = sum + scale(film_response(response, radiance), filter_weight);
-        if_else(
-            finite3(next), [&] { sum = next; },
-            [&] { invalid = invalid | failure_bit(NumericalFailure::PathArithmetic); });
+        const auto valid = sum.add(scale(film_response(response, radiance), filter_weight));
+        if_(!valid, [&] { invalid = invalid | failure_bit(NumericalFailure::PathArithmetic); });
+        if (debug.enabled) {
+            const auto aov_valid = diagnostic_sums[0].add(scale(debug.color, filter_weight));
+            if_(!aov_valid, [&] { invalid = invalid | failure_bit(NumericalFailure::PathArithmetic); });
+        }
         numerical_status = numerical_status | invalid;
-        if (debug.enabled) diagnostic_sums[0] = diagnostic_sums[0] + scale(debug.color, filter_weight);
     });
-    sums.write(pixel, sum);
+    sums.write(pixel, sum.sum);
+    context.residuals->write(pixel, sum.residual);
     invalid_pixels->write(pixel, numerical_status);
     if (stats) counts->write(pixel, make_uint3(stats->extinction_queries, stats->emission_queries, stats->intervals));
     if (!direct_counts.empty())
         direct_counts->write(
             pixel, make_uint3(stats->direct_attempts, stats->direct_tracking_events, stats->direct_connections));
     for (unsigned i = 0; i < 4; ++i)
-        if (mask & (1u << i)) aovs[i]->write(pixel, diagnostic_sums[i]);
+        if (mask & (1u << i)) {
+            aovs[i]->write(pixel, diagnostic_sums[i].sum);
+            context.aov_residuals[i]->write(pixel, diagnostic_sums[i].residual);
+        }
 }
 
 } // namespace
@@ -634,8 +646,10 @@ struct MegaPathIntegrator::Impl {
     runes::Device device;
     runes::Buffer<runes::float3> sums;
     runes::Buffer<runes::float3> candidate_sums;
+    runes::Buffer<runes::float3> residuals, candidate_residuals;
     std::array<runes::Buffer<runes::float3>, 4> aovs;
     std::array<runes::Buffer<runes::float3>, 4> candidate_aovs;
+    std::array<runes::Buffer<runes::float3>, 4> aov_residuals, candidate_aov_residuals;
     std::uint32_t aov_mask{};
     runes::Buffer<std::uint32_t> invalid;
     runes::Buffer<std::uint32_t> candidate_invalid, urm_required;
@@ -678,11 +692,15 @@ struct MegaPathIntegrator::Impl {
         const std::size_t pixels = std::size_t(width) * height;
         runes::CommandEncoder commands;
         check_gpu(commands.copy(candidate_sums, sums, pixels));
+        check_gpu(commands.copy(candidate_residuals, residuals, pixels));
         check_gpu(commands.copy(candidate_invalid, invalid, pixels));
         if (!volume_counts.empty()) check_gpu(commands.copy(candidate_counts, volume_counts, pixels));
         if (!direct_counts.empty()) check_gpu(commands.copy(candidate_direct_counts, direct_counts, pixels));
         for (unsigned i = 0; i < 4; ++i)
-            if (aov_mask & (1u << i)) check_gpu(commands.copy(candidate_aovs[i], aovs[i], pixels));
+            if (aov_mask & (1u << i)) {
+                check_gpu(commands.copy(candidate_aovs[i], aovs[i], pixels));
+                check_gpu(commands.copy(candidate_aov_residuals[i], aov_residuals[i], pixels));
+            }
         return check_gpu(device.submit(std::move(commands)));
     }
 };
@@ -711,6 +729,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->width = width;
     impl_->height = height;
     impl_->sums = device.create_buffer<runes::float3>(count);
+    impl_->residuals = device.create_buffer<runes::float3>(count);
     impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint3>(count);
@@ -718,6 +737,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->urm = settings.transmittance == TransmittanceKind::UnbiasedRayMarching;
     if (impl_->urm) {
         impl_->candidate_sums = device.create_buffer<runes::float3>(count);
+        impl_->candidate_residuals = device.create_buffer<runes::float3>(count);
         impl_->candidate_invalid = device.create_buffer<std::uint32_t>(count);
         if (settings.volume_statistics) impl_->candidate_counts = device.create_buffer<runes::uint3>(count);
         if (!impl_->direct_counts.empty()) impl_->candidate_direct_counts = device.create_buffer<runes::uint3>(count);
@@ -728,10 +748,16 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->batch = device.create_uniform(runes::uint3{0, 0, 1});
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i)
-        if (settings.aovs & (1u << i)) impl_->aovs[i] = device.create_buffer<runes::float3>(count);
+        if (settings.aovs & (1u << i)) {
+            impl_->aovs[i] = device.create_buffer<runes::float3>(count);
+            impl_->aov_residuals[i] = device.create_buffer<runes::float3>(count);
+        }
     if (impl_->urm)
         for (unsigned i = 0; i < 4; ++i)
-            if (settings.aovs & (1u << i)) impl_->candidate_aovs[i] = device.create_buffer<runes::float3>(count);
+            if (settings.aovs & (1u << i)) {
+                impl_->candidate_aovs[i] = device.create_buffer<runes::float3>(count);
+                impl_->candidate_aov_residuals[i] = device.create_buffer<runes::float3>(count);
+            }
     const auto render_aovs = impl_->urm ? impl_->candidate_aovs : impl_->aovs;
     const auto render_invalid = impl_->urm ? impl_->candidate_invalid : impl_->invalid;
     const auto render_counts = impl_->urm ? impl_->candidate_counts : impl_->volume_counts;
@@ -747,6 +773,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                         mnee,
                         render_aovs,
                         impl_->aovs,
+                        impl_->urm ? impl_->candidate_aov_residuals : impl_->aov_residuals,
+                        impl_->aov_residuals,
+                        impl_->urm ? impl_->candidate_residuals : impl_->residuals,
+                        impl_->residuals,
                         render_counts,
                         impl_->volume_counts,
                         impl_->urm ? impl_->candidate_direct_counts : impl_->direct_counts,
@@ -761,7 +791,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     record.finish();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_gpu(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
+    impl_->pipeline = check_gpu(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}}));
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
     compile.finish();
@@ -900,25 +930,31 @@ GpuFilmView MegaPathIntegrator::gpu_film() const {
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
     return {impl_->sums,      impl_->film_validity,
             impl_->width,     impl_->height,
-            impl_->completed, impl_->validate_numerics ? impl_->invalid : runes::Buffer<std::uint32_t>{}};
+            impl_->completed, impl_->validate_numerics ? impl_->invalid : runes::Buffer<std::uint32_t>{},
+            impl_->residuals};
 }
-Film MegaPathIntegrator::download_film(const runes::Buffer<runes::float3> &buffer) const {
+Film MegaPathIntegrator::download_film(const runes::Buffer<runes::float3> &buffer,
+                                       const runes::Buffer<runes::float3> &residuals) const {
     validate();
     const auto sum = check_gpu(buffer.download());
+    const auto residual = check_gpu(residuals.download());
     std::vector<Vec3> pixels;
+    std::vector<Vec3> low;
     pixels.reserve(sum.size());
     for (const auto value : sum) pixels.push_back(from_runes(value));
-    return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed};
+    low.reserve(residual.size());
+    for (const auto value : residual) low.push_back(from_runes(value));
+    return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed, std::move(low)};
 }
 Film MegaPathIntegrator::film() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return download_film(impl_->sums);
+    return download_film(impl_->sums, impl_->residuals);
 }
 Film MegaPathIntegrator::aov(Aov kind) const {
     if (active().pending || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
     const auto index = static_cast<unsigned>(kind);
     if (index >= 4 || !(impl_->aov_mask & (1u << index))) throw std::logic_error("AOV was not requested");
-    return download_film(impl_->aovs[index]);
+    return download_film(impl_->aovs[index], impl_->aov_residuals[index]);
 }
 } // namespace sowilo

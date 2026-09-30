@@ -16,19 +16,36 @@
 
 namespace sowilo {
 
-Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums, std::uint32_t samples_per_pixel)
-    : width_(width), height_(height), spp_(samples_per_pixel), sums_(std::move(sums)) {
+Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums, std::uint32_t samples_per_pixel,
+           std::vector<Vec3> residuals)
+    : width_(width), height_(height), spp_(samples_per_pixel), sums_(std::move(sums)),
+      residuals_(std::move(residuals)) {
     if (width == 0 || height == 0 || width > std::numeric_limits<int>::max() / 3 ||
         height > std::numeric_limits<int>::max())
         throw std::invalid_argument("film dimensions must be positive and fit image encoder limits");
     if (spp_ == 0) throw std::invalid_argument("film samples per pixel must be positive");
     if (static_cast<std::uint64_t>(width) * height != sums_.size())
         throw std::invalid_argument("film sum count does not match dimensions");
+    if (!residuals_.empty() && residuals_.size() != sums_.size())
+        throw std::invalid_argument("film residual count does not match dimensions");
     for (const Vec3 value : sums_)
         if (!finite(value)) throw std::invalid_argument("film sums must be finite");
+    for (const Vec3 value : residuals_)
+        if (!finite(value)) throw std::invalid_argument("film residuals must be finite");
 }
 
-Vec3 Film::average(std::size_t index) const { return sums_.at(index) / static_cast<float>(spp_); }
+Vec3 Film::residual(std::size_t index) const {
+    if (index >= sums_.size()) throw std::out_of_range("film pixel index out of range");
+    return residuals_.empty() ? Vec3{} : residuals_[index];
+}
+Vec3 Film::average(std::size_t index) const {
+    const auto leading = sums_.at(index), low = residual(index);
+    // Divide the complete pair by the exact integer count. FP32(count) rounds
+    // once the render exceeds 2^24 samples and can bias even constant radiance.
+    return {static_cast<float>((static_cast<double>(leading.x) + low.x) / spp_),
+            static_cast<float>((static_cast<double>(leading.y) + low.y) / spp_),
+            static_cast<float>((static_cast<double>(leading.z) + low.z) / spp_)};
+}
 
 std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings) {
     const ToneMapper transform{settings};

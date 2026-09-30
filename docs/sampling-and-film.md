@@ -55,7 +55,7 @@ for the environment. Geometric intersections use the native acceleration structu
 ## Film and outputs
 
 The optional scene `film` object controls the response of each completed path
-sample, before FP32 accumulation. `iso` multiplies linear RGB by `iso/100` for
+sample, before compensated accumulation. `iso` multiplies linear RGB by `iso/100` for
 a unit exposure duration. `max_component` limits the largest CIE XYZ component,
 uniformly scaling that sample's RGB, then `white_balance` adapts the source
 daylight white to D65 using Bradford adaptation. This ordering follows the
@@ -76,9 +76,28 @@ size and source Film settings. Display `--exposure` and `--tone` apply after
 accumulation and do not alter EXR/PFM samples. Render records and logs include
 `exposure_ev` and `tone_mapping` so the chosen display treatment is explicit.
 
-Film stores FP32 sums in top-to-bottom row order. A pixel's samples are added
-in increasing global sample order; dividing by the completed sample count occurs
-only when reading the average. EXR saves that linear average using lossless ZIP
+Film stores a leading FP32 sum and an FP32 residual in top-to-bottom row order.
+Each addition uses full TwoSum to retain its rounding error, then renormalizes
+the sum and residual. This retains dim contributions after bright samples,
+reduces drift at high sample counts, and handles signed reconstruction filters
+without a magnitude-order assumption. Runes compilation uses strict arithmetic
+(`fast_math=false`); native FP64 support is not required. This is compensated
+FP32 arithmetic, not an exact accumulator, and it retains FP32's leading
+exponent range. Non-finite samples or overflow leave both prior components
+intact and record a numerical failure.
+
+A pixel's samples are added in increasing global sample order. Both components
+persist across batches, and URM commits or retries both together, including
+requested AOVs. Changing batch size never rounds compensation away. The extra
+storage is 12 bytes per pixel for beauty and each requested AOV; URM candidate
+buffers retain an additional copy of each pair.
+
+Dividing by the completed sample count occurs only when reading the average.
+CPU resolve adds both components in FP64 and divides by the exact integer SPP,
+then rounds once to FP32. This also avoids rounding the denominator above
+2^24 samples. `Film::sums()` exposes the leading component; `residuals()` and
+`residual(index)` expose the compensation. Consumers should use `average()`
+for resolved pixel values. EXR saves that linear average using lossless ZIP
 and FLOAT channels, preserving finite HDR and negative values. PFM also stores
 linear floats, with bottom-to-top scanlines and explicit endian sign. PPM, PNG and preview
 share `ToneSettings`: exposure in stops and a selectable tone mapping.
@@ -106,7 +125,7 @@ and headers may be supplied instead of fetching these revisions.
 ## GPU film and preview
 
 `Renderer::gpu_film()` and `MegaPathIntegrator::gpu_film()` return an owning,
-read-only view of completed sums and their SPP. A view survives the
+read-only view of both components of completed sums and their SPP. A view survives the
 producer's destruction, but the next sampling step invalidates existing views
 before writing the shared buffer. Empty, stale and failed-batch views cannot be
 downloaded or converted. These calls and rendering must be serialized; this is
@@ -115,7 +134,8 @@ Film for file output. `GpuFilmView::upload()` creates an independent immutable
 GPU copy of an existing CPU Film.
 
 `Display` converts that view to a reusable RGBA32F texture. For exposure at or
-below 100 EV, it divides sums by SPP, applies exposure and the selected Standard
+below 100 EV, it resolves the pair using a compensated quotient and an exact
+two-component representation of the uint32 SPP, then applies exposure and the selected Standard
 or Reinhard mapping in bounded log space, then sRGB and 8-bit quantization on the GPU.
 A uniform selects the tone mapping without recompiling the kernel. The accepted
 preview error for either mapping is at most one 8-bit code value per channel
@@ -136,13 +156,29 @@ sampling batches. Normal output reports a warning and affected-pixel count;
 `--validate-numerics` rejects output when that count is nonzero.
 
 `tests/display_tests.cpp` checks exponent sweeps, subnormals, sRGB/quantization
-boundaries, extreme exposures, and multiple SPP counts on Interpreter, Metal
+boundaries, extreme exposures, compensated sums, and SPP counts through
+2^32-1 on Interpreter, Metal
 and Vulkan. `sowilo_display_tests <backend> --measure` compares synchronous GPU
 conversion with the previous download/CPU-convert/upload path at 48x32 and
 1920x1080, excluding compilation and presentation. It reports five post-warmup
 means, logical image transfer bytes, and GPU time when available. Run it alone
 with validation disabled; it is a conversion measurement, not an end-to-end
 render speedup or a driver-allocation measurement.
+
+`tests/film_response_tests.cpp` additionally integrates 131071 native GPU inputs
+per pixel against an independently accumulated FP64 reference. It covers
+repeated fractional values, a bright sample followed by dim paths, signed
+cancellation and 40-bit input ranges; it checks both components for whole versus
+split batches and verifies that invalid additions preserve prior state.
+`tests/mega_path_tests.cpp` checks the production integrator's 8191-sample
+constant-emission result, normal AOVs, batching, view download and CPU-to-GPU
+round trips. Existing transport/CLI suites retain URM replay and preview
+checks. These describe available coverage; actual backend execution results
+are recorded separately, and the current implementation workflow validates
+Vulkan only.
+
+The independently isolated Film checkpoint and measured numerical error are
+recorded in [Film precision validation](film-precision-validation.md).
 
 `submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
 no result until it has finished, then checks submission errors and publishes

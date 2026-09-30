@@ -385,6 +385,10 @@ void same_film(const Film &a, const Film &b, const std::string &message) {
     for (unsigned i = 0; i < a.sums().size(); ++i) {
         const auto x = a.sums()[i], y = b.sums()[i];
         check(x.x == y.x && x.y == y.y && x.z == y.z, message);
+        const auto rx = a.residual(i), ry = b.residual(i);
+        check(rx.x == ry.x && rx.y == ry.y && rx.z == ry.z, message + " compensation");
+        const auto ax = a.average(i), ay = b.average(i);
+        check(ax.x == ay.x && ax.y == ay.y && ax.z == ay.z, message + " resolved average");
     }
 }
 bool same_statistics(const VolumeStatistics &a, const VolumeStatistics &b) {

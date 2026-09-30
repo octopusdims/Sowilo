@@ -79,6 +79,41 @@ void lifetime(runes::Device &device) {
     const auto view = [&] { return GpuFilmView::upload(device, Film{1, 1, {{2, 4, 8}}, 2}); }();
     check(view.valid() && view.download().average(0).z == 4.f, "owned film upload expired");
 }
+void compensated_resolve(runes::Device &device) {
+    const std::array<unsigned, 4> counts{1u, 16777217u, 1073741825u, 4294967295u};
+    for (unsigned spp : counts) {
+        std::vector<Vec3> leading, residuals;
+        for (Vec3 color : {Vec3{.18f, .001f, 4.f}, Vec3{.5f, .0031308f, 1.f}, Vec3{0, -.25f, .25f}}) {
+            const std::array<float, 3> channels{color.x, color.y, color.z};
+            std::array<float, 3> h{}, l{};
+            for (unsigned c = 0; c < 3; ++c) {
+                const double sum = static_cast<double>(channels[c]) * spp;
+                h[c] = static_cast<float>(sum);
+                l[c] = static_cast<float>(sum - h[c]);
+            }
+            leading.push_back({h[0], h[1], h[2]});
+            residuals.push_back({l[0], l[1], l[2]});
+        }
+        const Film cpu{3, 1, std::move(leading), spp, std::move(residuals)};
+        const auto gpu = GpuFilmView::upload(device, cpu);
+        const auto roundtrip = gpu.download();
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto a = cpu.average(i), b = roundtrip.average(i);
+            check(a.x == b.x && a.y == b.y && a.z == b.z, "GPU film upload discarded compensation");
+        }
+        Display display{device, 3, 1};
+        for (float ev : {-10.f, 0.f, 10.f, 101.f})
+            for (auto mapping : {ToneMapping::Standard, ToneMapping::Reinhard}) {
+                const ToneSettings settings{ev, mapping};
+                const auto expected = display_pixels(cpu, settings);
+                const auto actual = sowilo::test::require(display.convert(gpu, settings).download());
+                for (unsigned i = 0; i < 3; ++i)
+                    for (unsigned c = 0; c < 3; ++c)
+                        check(std::abs(std::lround(actual[i][c] * 255.f) - expected[3 * i + c]) <= 1,
+                              "GPU preview disagrees with compensated exact-count CPU resolve");
+            }
+    }
+}
 void recorded_conversion(runes::Device &device) {
     const auto gpu = GpuFilmView::upload(device, Film{2, 1, {{1, 2, 3}, {4, 8, 16}}, 2});
     Display display{device, 2, 1};
@@ -143,6 +178,7 @@ int main(int argc, char **argv) {
         } else {
             colors(device);
             lifetime(device);
+            compensated_resolve(device);
             recorded_conversion(device);
         }
         return 0;

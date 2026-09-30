@@ -891,6 +891,18 @@ void upload_contract(Device &device) {
     host.volumes[0].bounds.max.x = host.volumes[0].bounds.min.x;
     rejects("positive extent");
 }
+void same_film(const Film &a, const Film &b, const std::string &message) {
+    check(a.width() == b.width() && a.height() == b.height() && a.samples_per_pixel() == b.samples_per_pixel(),
+          message + " shape/sample count");
+    for (std::size_t i = 0; i < a.sums().size(); ++i) {
+        const auto x = a.sums()[i], y = b.sums()[i];
+        check(x.x == y.x && x.y == y.y && x.z == y.z, message + " leading sum");
+        const auto rx = a.residual(i), ry = b.residual(i);
+        check(rx.x == ry.x && rx.y == ry.y && rx.z == ry.z, message + " compensation");
+        const auto ax = a.average(i), ay = b.average(i);
+        check(ax.x == ay.x && ax.y == ay.y && ax.z == ay.z, message + " resolved average");
+    }
+}
 Vec3 mean(const Film &film) {
     Vec3 sum{};
     for (std::size_t i = 0; i < film.sums().size(); ++i) sum = sum + film.average(i);
@@ -918,10 +930,7 @@ void renders(Device &device, bool native) {
     (void)split.render_batch(1, {1, 1, 1});
     (void)split.render_batch(3, {2, 2, 1});
     const auto split_film = split.gpu_film().download();
-    for (unsigned i = 0; i < 4; ++i) {
-        const auto a = film.sums()[i], b = split_film.sums()[i];
-        check(a.x == b.x && a.y == b.y && a.z == b.z, "volume batching/Film download changed samples");
-    }
+    same_film(film, split_film, "volume batching/Film download changed samples");
     host.camera.position = {0, 0, 1};
     host.camera.target = {0, 0, 2};
     resources = prepare_render_resources(device, host, settings);
@@ -1040,10 +1049,7 @@ void urm_batch_publication(Device &device, bool native) {
     (void)split.render_batch(11);
     auto same = [&](const Film &a, const Film &b) {
         check(a.samples_per_pixel() == 16 && b.samples_per_pixel() == 16, "URM film sample count");
-        for (std::size_t i = 0; i < a.sums().size(); ++i) {
-            const auto x = a.sums()[i], y = b.sums()[i];
-            check(x.x == y.x && x.y == y.y && x.z == y.z, "URM replay accumulated an incomplete attempt");
-        }
+        same_film(a, b, "URM replay accumulated an incomplete attempt");
     };
     same(whole.film(), split.gpu_film().download());
     check(mean(whole.film()).x > 0.f, "URM publication produced a black film");
