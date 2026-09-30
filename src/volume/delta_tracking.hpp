@@ -45,6 +45,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
                               break_();
                           });
                           t = candidate;
+                          if (statistics) statistics->direct_tracking_events += 1u;
                           const auto c = walker.coefficients(t);
                           check_majorant(c, segment.extinction_majorant, invalid);
                           if_(invalid != 0u, [&] { break_(); });

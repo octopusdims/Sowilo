@@ -667,6 +667,138 @@ void analytic_lights(Device &device) {
     near(actual[1], 0, "spot cone exterior");
     near(actual[2], 1. / 16, "spot quartic transition");
 }
+
+void deferred_finite_endpoints(Device &device) {
+    HostScene host;
+    host.materials.push_back(Material{});
+    Mesh mesh;
+    mesh.vertices = {{.position = {0, 0, 0}}, {.position = {2, 0, 0}}, {.position = {0, 1, 0}}};
+    mesh.triangles = {{0, 1, 2}};
+    host.meshes.push_back(mesh);
+    host.emitters.push_back({"front", {4, 2, 1}, false});
+    host.instances.push_back({.emitter_index = 0u});
+    for (auto kind : {AnalyticLightKind::Point, AnalyticLightKind::Spot, AnalyticLightKind::Directional})
+        host.lights.push_back({.kind = kind, .position = {0, 0, 0}, .direction = {0, 0, 1}, .intensity = {8, 4, 2}});
+    Environment sky;
+    sky.image = {1u, 1u, {{7.f, 11.f, 13.f}}};
+    const auto environment = make_environment_distribution(sky);
+    const auto set = make_light_set(host, environment);
+    const auto lights = upload_light_set(device, set, environment);
+    const auto sampler = prepare_light_sampler(device, set, LightSamplerKind::Uniform);
+    const auto scene = upload_geometry(device, host);
+    check(lights.count == 5u, "endpoint fixture contains all five light kinds");
+    std::vector<unsigned> words;
+    for (unsigned i = 0; i < lights.count; ++i)
+        words.push_back(unsigned((std::uint64_t{2 * i + 1} << 31) / lights.count));
+    const auto input = require(device.create_buffer<unsigned>(words));
+    auto output = device.create_buffer<float4>(lights.count * 5u);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        const auto id = dispatch_id().x;
+        const Float3 selection_reference = float3{0, 0, -2}, receiver = float3{0, 0, 2};
+        const auto endpoint = gpu::sample_finite_light_endpoint(lights, sampler, scene, selection_reference,
+                                                                input->read(id), Float{.25f}, Float{.5f});
+        UInt invalid = 0u;
+        const auto front = gpu::evaluate_finite_endpoint(receiver, endpoint, invalid);
+        const auto back = gpu::evaluate_finite_endpoint(selection_reference, endpoint, invalid);
+        const auto coincident = gpu::evaluate_finite_endpoint(endpoint.position, endpoint, invalid);
+        const auto old = gpu::sample_volume_light(lights, sampler, scene, selection_reference, input->read(id),
+                                                  Float{.2f}, Float{.25f}, Float{.5f}, invalid);
+        out.write(id * 5u, make_float4(cast<float>(endpoint.source_id), endpoint.source_pmf,
+                                       cast<float>(endpoint.valid), cast<float>(front.valid)));
+        out.write(id * 5u + 1u, gpu::pack(front.radiance, front.pdf.value));
+        out.write(id * 5u + 2u, make_float4(cast<float>(back.valid), cast<float>(old.finite),
+                                            cast<float>(coincident.valid), cast<float>(invalid)));
+        out.write(id * 5u + 3u, gpu::pack(endpoint.position, cast<float>(front.pdf.measure)));
+        out.write(id * 5u + 4u, gpu::pack(front.shadow.origin, front.shadow.t_max));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), lights.count, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned id = 0; id < lights.count; ++id) {
+        const auto metadata = values[id * 5u], radiance = values[id * 5u + 1u], flags = values[id * 5u + 2u],
+                   point = values[id * 5u + 3u], shadow = values[id * 5u + 4u];
+        const auto &source = set.lights[id];
+        const bool area = source.kind == LightKind::Area;
+        const bool analytic = source.kind == LightKind::Analytic;
+        const auto analytic_kind = analytic ? host.lights[source.index].kind : AnalyticLightKind::Directional;
+        const bool finite = area || (analytic && analytic_kind != AnalyticLightKind::Directional);
+        near(metadata[0], id, "endpoint retains canonical source identity");
+        near(metadata[1], .2, "finite endpoint selection preserves infinite-source probability mass");
+        check(metadata[2] == float(finite) && metadata[3] == float(finite),
+              "endpoint selection must not reject back-facing area or spot exterior at selection origin");
+        check(flags[1] == float(finite), "old vertex-light path classifies finite sources even when invalid");
+        check(flags[2] == 0.f && flags[3] == 0.f,
+              "coincident receiver yields no connection without arithmetic failure");
+        check(flags[0] == float(analytic_kind == AnalyticLightKind::Point),
+              "receiver evaluation applies area facing and spot cone");
+        if (!finite) continue;
+        near(shadow[0], 0., "volume connection leaves receiver X exact");
+        near(shadow[1], 0., "volume connection leaves receiver Y exact");
+        near(shadow[2], 2., "volume connection leaves receiver Z exact");
+        if (area) {
+            const double distance_squared = .5 * .5 + .25 * .25 + 4.;
+            const double cosine = 2. / std::sqrt(distance_squared);
+            near(point[0], .5, "area endpoint sampled independently of receiver X");
+            near(point[1], .25, "area endpoint sampled independently of receiver Y");
+            near(radiance[0], 4., "area endpoint retains emission");
+            near(radiance[3], .2 * distance_squared / cosine, "endpoint area Jacobian uses actual receiver");
+            near(point[3], unsigned(gpu::PdfMeasure::SolidAngle), "area endpoint uses solid-angle measure");
+            near(shadow[3], std::nextafter(1.f, 0.f), "area shadow keeps unit-segment parameterization");
+        } else {
+            near(radiance[0], 2., "analytic endpoint applies receiver inverse-square falloff");
+            near(radiance[3], .2, "analytic endpoint preserves discrete source PMF");
+            near(point[3], unsigned(gpu::PdfMeasure::Discrete), "analytic endpoint uses discrete measure");
+            near(shadow[3], std::nextafter(2.f, 0.f), "point shadow is capped before selected endpoint");
+        }
+    }
+}
+
+void frozen_source_reference(Device &device) {
+    auto host = fixture();
+    for (auto &emitter : host.emitters) emitter.double_sided = true;
+    const auto set = make_light_set(host, {});
+    const auto lights = upload_light_set(device, set, {});
+    const auto sampler = prepare_light_sampler(device, set, LightSamplerKind::Bvh);
+    const auto scene = upload_geometry(device, host);
+    constexpr unsigned count = 128;
+    auto output = device.create_buffer<float4>(count * 2u);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        const auto id = dispatch_id().x;
+        const Float3 origin = float3{-20, 1, 10}, receiver = float3{20, 2, 8};
+        const auto endpoint = gpu::sample_finite_light_endpoint(lights, sampler, scene, origin, sampling::pcg_hash(id),
+                                                                Float{.25f}, Float{.5f});
+        UInt invalid = 0u;
+        const auto evaluated = gpu::evaluate_finite_endpoint(receiver, endpoint, invalid);
+        gpu::Surface emitter;
+        emitter.position = endpoint.position;
+        emitter.ng = endpoint.normal;
+        const auto frozen =
+            gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit, emitter, receiver, origin, invalid);
+        const auto local = gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit, emitter, receiver, invalid);
+        out.write(id * 2u, make_float4(evaluated.pdf.value, frozen.value, local.value, cast<float>(invalid)));
+        out.write(id * 2u + 1u,
+                  make_float4(endpoint.source_pmf, gpu::light_source_pmf(sampler, endpoint.source_id, origin),
+                              gpu::light_source_pmf(sampler, endpoint.source_id, receiver),
+                              cast<float>(evaluated.valid)));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    bool different = false;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto pdfs = values[i * 2u], pmfs = values[i * 2u + 1u];
+        near(pdfs[0], pdfs[1], "reverse area-light PDF preserves segment-origin source selection");
+        near(pmfs[0], pmfs[1], "endpoint records original spatial light PMF");
+        near(pdfs[0] * pmfs[2], pdfs[2] * pmfs[0], "selection-reference overload preserves receiver geometry");
+        check(pdfs[3] == 0.f && pmfs[3] == 1.f, "frozen selection reference evaluation is valid");
+        different |= std::abs(pmfs[0] - pmfs[2]) > 1e-4f;
+    }
+    check(different, "spatial sampler fixture must distinguish receiver and selection reference");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -677,6 +809,8 @@ int main(int argc, char **argv) {
         check(backend == "interpreter" || native, "native area visibility tests require hardware ray queries");
         host_tables(device);
         analytic_lights(device);
+        deferred_finite_endpoints(device);
+        frozen_source_reference(device);
         sampled_values(device, native);
         source_selection(device);
         weighted_sources(device);

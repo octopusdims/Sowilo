@@ -27,6 +27,14 @@ class NanoAccessor {
 
   public:
     NanoAccessor(runes::Buffer<std::uint32_t> buffer, std::uint32_t root_byte) : words(buffer), root(root_byte) {}
+    // Invalidate only traversal caches; the immutable grid/root stay bound.
+    // Keep construction separate so existing kernels record the same initial IR.
+    void reset() {
+        for (unsigned i = 0; i < 3; ++i) {
+            nodes[i] = 0u;
+            keys[i] = runes::uint3{};
+        }
+    }
     Float get(const Int3 &ijk) {
         using namespace nano_layout;
         const auto c = bitcast<runes::uint3>(ijk);

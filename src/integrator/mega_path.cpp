@@ -15,7 +15,7 @@
 #include "renderer/resources.hpp"
 #include "surface/gpu_materials.hpp"
 #include "surface/mapping.hpp"
-#include "volume/delta_tracking.hpp"
+#include "volume/direct_sampling.hpp"
 #include "volume/transmittance.hpp"
 #include "volume/phase.hpp"
 
@@ -107,7 +107,7 @@ struct PathContext {
     std::uint32_t width, height;
     bool mnee;
     std::array<runes::Buffer<runes::float3>, 4> aovs, prior_aovs;
-    runes::Buffer<runes::uint3> counts, prior_counts;
+    runes::Buffer<runes::uint3> counts, prior_counts, direct_counts, prior_direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels, prior_invalid;
 };
 
@@ -132,6 +132,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto &mask = context.settings.aovs;
     const auto &estimator = context.settings.transmittance;
     const auto &volume_sampling = context.settings.volume_sampling;
+    const bool direct_mis = context.settings.volume_direct_sampling == VolumeDirectSamplingKind::DistanceEquiangularMis;
     const auto &functional = context.settings.functional;
     const auto &ray_steps = context.settings.ray_marching_steps;
     const auto &series_order = context.settings.series_order;
@@ -143,6 +144,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto &prior_aovs = context.prior_aovs;
     const auto &counts = context.counts;
     const auto &prior_counts = context.prior_counts;
+    const auto &direct_counts = context.direct_counts;
     const auto &invalid_pixels = context.invalid_pixels;
     const auto &prior_invalid = context.prior_invalid;
 
@@ -165,6 +167,12 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         stats->extinction_queries = extract<0>(prior);
         stats->emission_queries = extract<1>(prior);
         stats->intervals = extract<2>(prior);
+        if (!context.prior_direct_counts.empty()) {
+            const auto prior_direct = context.prior_direct_counts->read(pixel);
+            stats->direct_attempts = extract<0>(prior_direct);
+            stats->direct_tracking_events = extract<1>(prior_direct);
+            stats->direct_connections = extract<2>(prior_direct);
+        }
     }
     std::array<Float3, 4> diagnostic_sums{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}},
                                           Float3{runes::float3{}}};
@@ -196,6 +204,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         UInt medium = camera_medium;
         Float cone_width = primary.cone_width, cone_spread = primary.cone_spread;
         Float3 previous_position = runes::float3{};
+        Float3 finite_selection_reference = runes::float3{};
         Pdf previous_pdf = solid_angle_pdf(Float{0.f});
         // Angular MIS applies to the entire source integral until the next
         // real scattering event. Null interfaces preserve this weight.
@@ -222,10 +231,56 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                     if_(hit.hit, [&] { distance = hit.t; });
                     Float3 segment_emission = runes::float3{};
                     volume::Collision collision;
+                    const auto segment_origin = Float3{origin};
+                    FiniteLightEndpoint endpoint;
+                    if (direct_mis && lights.count && volumes.scattering)
+                        endpoint = sample_finite_light_endpoint(
+                            lights, light_sampler, scene, origin, random.selection_raw,
+                            random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)]);
                     if (!volumes.scattering && !volumes.emissive)
                         throughput = throughput * volume::transmittance(volumes, origin, direction, distance,
                                                                         volume_seed, invalid, medium, method, options);
-                    else if (volume_sampling == VolumeSamplingKind::Functional) {
+                    else if (direct_mis) {
+                        const auto segment = volume::sample_direct_segment(
+                            volumes, origin, direction, distance, throughput, volume_seed, invalid, medium,
+                            endpoint.position, endpoint.valid, Bool{bounce < max_depth}, stats);
+                        throughput = segment.continuation.throughput;
+                        collision = segment.continuation.collision;
+                        segment_emission = segment.source_radiance;
+                        if (volumes.emitters.empty()) radiance += segment_emission;
+                        if_(segment.direct_sample.valid & (invalid == 0u), [&] {
+                            const auto t = segment.direct_sample.distance;
+                            const auto position = origin + scale(direction, t);
+                            const auto direct_width = cone_width + t * cone_spread;
+                            const auto direct_spread = minimum(cone_spread + 1.f, 2.f);
+                            const auto light = evaluate_finite_endpoint(position, endpoint, invalid);
+                            if_(light.valid & (has_measure(light.pdf, PdfMeasure::SolidAngle) |
+                                               has_measure(light.pdf, PdfMeasure::Discrete)),
+                                [&] {
+                                    volume::PhaseMixture phase(
+                                        volumes, volume::RayPoint{origin, direction, t, distance}, medium);
+                                    if (stats) stats->extinction_queries += 1u;
+                                    const auto evaluation = phase.evaluate(direction, light.wi);
+                                    Float3 emitted = light.radiance;
+                                    if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
+                                        if_(light.endpoint.hit, [&] {
+                                            emitted = scale(emitted, cutout_coverage(scene, materials, light.endpoint,
+                                                                                     direct_width, direct_spread,
+                                                                                     Ray{position, light.wi, Float{0.f},
+                                                                                         Float{ray_max}}));
+                                        });
+                                    if (stats) stats->direct_connections += 1u;
+                                    const auto tr = connection_transmittance(
+                                        scene, materials, volumes, light.shadow, direct_width, direct_spread,
+                                        sampling::pcg_hash(random.shadow_cutout_raw ^ 0x510e527fu),
+                                        sampling::pcg_hash(volume_shadow_seed ^ 0x9b05688cu), medium, invalid, method,
+                                        options);
+                                    radiance +=
+                                        scale(segment.direct_sample.scattering_weight * evaluation.value * emitted * tr,
+                                              power_heuristic(light.pdf, evaluation.pdf) / light.pdf.value);
+                                });
+                        });
+                    } else if (volume_sampling == VolumeSamplingKind::Functional) {
                         if (functional.guide == FunctionalGuideKind::Rrt) {
                             const auto norm = maximum_component(volume_guide);
                             if_(norm > 0.f, [&] {
@@ -234,18 +289,23 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                 extract<2>(volume_guide) / norm);
                             });
                         }
-                        const auto sample = volume::sample_functional(
+                        const auto sample = volume::sample_functional_segment(
                             volumes, origin, direction, distance, throughput, volume_seed, invalid, medium, method,
                             Bool{bounce < max_depth}, [&](F t) { return fluence.at(origin + scale(direction, t)); },
                             volume_guide, functional, options);
                         volume_guide = volume_guide * sample.guide_factor;
-                        collision = sample.collision;
-                        segment_emission = sample.emission;
+                        collision = sample.segment.continuation.collision;
+                        throughput = sample.segment.continuation.throughput;
+                        segment_emission = sample.segment.source_radiance;
                         if (volumes.emitters.empty()) radiance += segment_emission;
-                    } else
-                        collision =
-                            volume::sample(volumes, origin, direction, distance, throughput, volume_seed, invalid,
-                                           medium, volumes.emitters.empty() ? &radiance : &segment_emission, stats);
+                    } else {
+                        const auto segment = volume::sample_collision_segment(
+                            volumes, origin, direction, distance, throughput, volume_seed, invalid, medium, stats);
+                        throughput = segment.continuation.throughput;
+                        collision = segment.continuation.collision;
+                        segment_emission = segment.source_radiance;
+                        if (volumes.emitters.empty()) radiance += segment_emission;
+                    }
                     if (!volumes.emitters.empty()) radiance = radiance + scale(segment_emission, emission_mis_weight);
                     if_((invalid != 0u) | (volume::absolute_max_component(throughput) == 0.f), [&] { break_(); });
                     if_(collision.scattered, [&] {
@@ -264,8 +324,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                 lights, light_sampler, scene, position, random.selection_raw,
                                 random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
                                 random[dimension(Dimension::light_v)], invalid);
-                            if_(light.valid & (has_measure(light.pdf, PdfMeasure::SolidAngle) |
-                                               has_measure(light.pdf, PdfMeasure::Discrete)),
+                            if_(light.valid & (!Bool{direct_mis} | !light.finite) &
+                                    (has_measure(light.pdf, PdfMeasure::SolidAngle) |
+                                     has_measure(light.pdf, PdfMeasure::Discrete)),
                                 [&] {
                                     const auto evaluation = phase.evaluate(direction, light.wi);
                                     Float3 emitted = light.radiance;
@@ -330,6 +391,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                             throughput = scale(throughput, 1.f / survival);
                         });
                         previous_position = position;
+                        finite_selection_reference = direct_mis ? Float3{segment_origin} : Float3{position};
                         previous_pdf = evaluation.pdf;
                         if (mnee) manifold_path.start(receiver, wi, max_depth - bounce - 1u);
                         if (!volumes.emitters.empty())
@@ -399,8 +461,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         Float weight = 1.f;
                         if_(has_measure(previous_pdf, PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f),
                             [&] {
-                                const auto competing = surface_light_pdf(lights, light_sampler, scene, hit, surface,
-                                                                         previous_position, invalid);
+                                const auto competing =
+                                    surface_light_pdf(lights, light_sampler, scene, hit, surface, previous_position,
+                                                      finite_selection_reference, invalid);
                                 // A failed PDF is not an absent MIS competitor.
                                 if_(invalid != 0u, [&] { break_(); });
                                 weight = power_heuristic(previous_pdf, competing);
@@ -517,6 +580,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         throughput = scale(throughput, 1.f / survival);
                     });
                     previous_position = surface.position;
+                    finite_selection_reference = surface.position;
                     previous_pdf = scattered.pdf;
                     direction = scale(scattered.wi, 1.f / sqrt(length_squared));
                     if (!volumes.emitters.empty()) {
@@ -552,6 +616,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     sums.write(pixel, sum);
     invalid_pixels->write(pixel, numerical_status);
     if (stats) counts->write(pixel, make_uint3(stats->extinction_queries, stats->emission_queries, stats->intervals));
+    if (!direct_counts.empty())
+        direct_counts->write(
+            pixel, make_uint3(stats->direct_attempts, stats->direct_tracking_events, stats->direct_connections));
     for (unsigned i = 0; i < 4; ++i)
         if (mask & (1u << i)) aovs[i]->write(pixel, diagnostic_sums[i]);
 }
@@ -572,7 +639,7 @@ struct MegaPathIntegrator::Impl {
     runes::Buffer<std::uint32_t> invalid;
     runes::Buffer<std::uint32_t> candidate_invalid, urm_required;
     runes::Buffer<runes::uint3> volume_counts;
-    runes::Buffer<runes::uint3> candidate_counts;
+    runes::Buffer<runes::uint3> candidate_counts, direct_counts, candidate_direct_counts;
     runes::Buffer<runes::float3> urm_samples, urm_means;
     runes::UniformValue<runes::uint3> batch;
     Pipeline pipeline;
@@ -612,6 +679,7 @@ struct MegaPathIntegrator::Impl {
         check_gpu(commands.copy(candidate_sums, sums, pixels));
         check_gpu(commands.copy(candidate_invalid, invalid, pixels));
         if (!volume_counts.empty()) check_gpu(commands.copy(candidate_counts, volume_counts, pixels));
+        if (!direct_counts.empty()) check_gpu(commands.copy(candidate_direct_counts, direct_counts, pixels));
         for (unsigned i = 0; i < 4; ++i)
             if (aov_mask & (1u << i)) check_gpu(commands.copy(candidate_aovs[i], aovs[i], pixels));
         return check_gpu(device.submit(std::move(commands)));
@@ -622,6 +690,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                        const RenderResources &resources, std::uint32_t width, std::uint32_t height,
                                        const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {
+    validate_volume_direct_sampling(settings);
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || width > std::numeric_limits<int>::max() / 3 || height > std::numeric_limits<int>::max() ||
@@ -643,12 +712,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->sums = device.create_buffer<runes::float3>(count);
     impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
+    if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint3>(count);
     impl_->validate_numerics = settings.validate_numerics || !volumes.regions.empty();
     impl_->urm = settings.transmittance == TransmittanceKind::UnbiasedRayMarching;
     if (impl_->urm) {
         impl_->candidate_sums = device.create_buffer<runes::float3>(count);
         impl_->candidate_invalid = device.create_buffer<std::uint32_t>(count);
         if (settings.volume_statistics) impl_->candidate_counts = device.create_buffer<runes::uint3>(count);
+        if (!impl_->direct_counts.empty()) impl_->candidate_direct_counts = device.create_buffer<runes::uint3>(count);
     }
     impl_->urm_samples = device.create_buffer<runes::float3>(impl_->urm ? count : 1);
     impl_->urm_means = device.create_buffer<runes::float3>(impl_->urm ? count : 1);
@@ -667,9 +738,20 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     upload.finish();
     PreparationPhase record{observer, "record_kernel"};
     using namespace gpu;
-    PathContext context{scene,          resources,     settings,    width,         height,
-                        mnee,           render_aovs,   impl_->aovs, render_counts, impl_->volume_counts,
-                        render_invalid, impl_->invalid};
+    PathContext context{scene,
+                        resources,
+                        settings,
+                        width,
+                        height,
+                        mnee,
+                        render_aovs,
+                        impl_->aovs,
+                        render_counts,
+                        impl_->volume_counts,
+                        impl_->urm ? impl_->candidate_direct_counts : impl_->direct_counts,
+                        impl_->direct_counts,
+                        render_invalid,
+                        impl_->invalid};
     Kernel2D kernel = [context](BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
                                 Uniform<runes::uint3> batch, BufferReadWrite<runes::float3> samples_scratch,
                                 BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required) {
@@ -692,6 +774,12 @@ VolumeStatistics MegaPathIntegrator::volume_statistics() const {
             result.coefficient_queries += value[0];
             result.emission_queries += value[1];
             result.intervals += value[2];
+        }
+    if (!impl_->direct_counts.empty())
+        for (const auto value : check_gpu(impl_->direct_counts.download())) {
+            result.direct_attempts += value[0];
+            result.direct_tracking_events += value[1];
+            result.direct_connections += value[2];
         }
     return result;
 }

@@ -123,7 +123,8 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                            {"light_sampler", light_sampler_name(o.light_sampler)},
                            {"mnee", o.mnee},
                            {"transmittance", transmittance_name(o.transmittance)},
-                           {"volume_sampling", volume_sampling_name(o.volume_sampling)}};
+                           {"volume_sampling", volume_sampling_name(o.volume_sampling)},
+                           {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
         configuration["transmittance_parameters"] = {{"ray_steps", o.ray_marching_steps},
                                                      {"series_order", series_order_name(o.series_order)}};
         configuration["functional_sampling"] = {{"guide_rate", o.functional.guide_rate},
@@ -198,20 +199,21 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             }
         };
         stage("prepare_renderer", [&] {
-            const RenderSettings settings{o.seed,
-                                          o.depth,
-                                          o.sampler,
-                                          o.light_sampler,
-                                          o.aovs,
-                                          o.validate_numerics,
-                                          o.transmittance,
-                                          o.volume_sampling,
-                                          o.volume_statistics,
-                                          o.functional,
-                                          o.volume_control,
-                                          o.ray_marching_steps,
-                                          o.series_order,
-                                          o.mnee};
+            const RenderSettings settings{.seed = o.seed,
+                                          .depth = o.depth,
+                                          .sampler = o.sampler,
+                                          .light_sampler = o.light_sampler,
+                                          .aovs = o.aovs,
+                                          .validate_numerics = o.validate_numerics,
+                                          .transmittance = o.transmittance,
+                                          .volume_sampling = o.volume_sampling,
+                                          .volume_statistics = o.volume_statistics,
+                                          .functional = o.functional,
+                                          .volume_control = o.volume_control,
+                                          .ray_marching_steps = o.ray_marching_steps,
+                                          .series_order = o.series_order,
+                                          .mnee = o.mnee,
+                                          .volume_direct_sampling = o.volume_direct_sampling};
             {
                 PreparationPhase phase{observe, "upload_scene_and_build"};
                 gpu_scene = upload_scene(*device, host, &startup);
@@ -320,7 +322,10 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             const auto counts = renderer->volume_statistics();
             metadata["volume_statistics"] = {{"coefficient_queries", counts.coefficient_queries},
                                              {"emission_queries", counts.emission_queries},
-                                             {"intervals", counts.intervals}};
+                                             {"intervals", counts.intervals},
+                                             {"direct_attempts", counts.direct_attempts},
+                                             {"direct_tracking_events", counts.direct_tracking_events},
+                                             {"direct_connections", counts.direct_connections}};
         }
         metadata.update(
             {{"format", "sowilo.render"},

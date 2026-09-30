@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert (root / target).read_bytes().startswith(b"P6\n2 2\n255\n")
         record = json.loads((root / target).with_suffix(".json").read_text(encoding="utf-8"))
         assert record["tone_mapping"] == "standard" and record["exposure_ev"] == 0
+        assert record["volume_direct_sampling"] == "collision"
         assert "stages_cpu_ms" in record["timing"] and "Stage timings" not in result.stdout
         assert "Render time:" in result.stdout and "ETA" in result.stderr
         assert "\x1b" not in result.stderr and "\r" not in result.stderr
@@ -65,6 +66,17 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     assert "validate_result" not in normal["timing"]["stages_cpu_ms"]
     assert "check_numerics" in normal["timing"]["stages_cpu_ms"]
     assert normal["numerics"]["failed_pixels"] == 0 and "Sowilo warning:" not in result.stderr
+    invoke(["--path", "direct-mode", "--volume-direct-sampling", "distance-equiangular-mis"], quiet=True)
+    direct_mode = json.loads((root / "direct-mode/direct-mode.json").read_text(encoding="utf-8"))
+    assert direct_mode["volume_direct_sampling"] == "distance-equiangular-mis"
+    assert direct_mode["volume_sampling"] == "collision" and direct_mode["transmittance"] == "rrt"
+    assert (root / "timed/timed.ppm").read_bytes() == (root / "direct-mode/direct-mode.ppm").read_bytes()
+    direct_conflicts = [(["--volume-sampling", "functional"], "--volume-sampling collision")]
+    direct_conflicts += [(["--transmittance", mode], "unbiased")
+                         for mode in ("rm-midpoint", "rm-jittered", "urm-biased")]
+    for extra, reason in direct_conflicts:
+        rejected = invoke(["--volume-direct-sampling", "distance-equiangular-mis", *extra], 2)
+        assert reason in rejected.stderr
     invoke(["--path", "diagnosed", "--validate-numerics"], quiet=True)
     diagnosed = json.loads((root / "diagnosed/diagnosed.json").read_text())
     assert "validate_result" in diagnosed["timing"]["stages_cpu_ms"]

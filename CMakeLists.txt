@@ -153,6 +153,7 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
+            volume/medium_ray_query volume/segment_result volume/direct_sampling
             volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
             volume/tracking_common volume/tracking_options volume/tracking_segment volume/residual_control volume/delta_tracking
             volume/optical_depth volume/ray_marching volume/power_series volume/unbiased_ray_marching
@@ -176,6 +177,15 @@ if(SOWILO_BUILD_TESTS)
     add_executable(sowilo_volume_transport_tests tests/volume_transport_tests.cpp)
     target_link_libraries(sowilo_volume_transport_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_transport.interpreter COMMAND sowilo_volume_transport_tests interpreter)
+    add_executable(sowilo_volume_traversal_tests tests/volume_traversal_tests.cpp)
+    target_link_libraries(sowilo_volume_traversal_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb sowilo_device Runes::Interpreter)
+    add_test(NAME sowilo.volume_traversal.interpreter COMMAND sowilo_volume_traversal_tests interpreter)
+    add_executable(sowilo_volume_direct_tests tests/volume_direct_tests.cpp)
+    target_link_libraries(sowilo_volume_direct_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
+    add_test(NAME sowilo.volume_direct.interpreter COMMAND sowilo_volume_direct_tests interpreter)
+    add_executable(sowilo_volume_direct_numeric_tests tests/volume_direct_numeric_tests.cpp)
+    target_link_libraries(sowilo_volume_direct_numeric_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_device Runes::Interpreter)
+    add_test(NAME sowilo.volume_direct_numeric.interpreter COMMAND sowilo_volume_direct_numeric_tests interpreter)
     add_executable(sowilo_volume_function_tests tests/volume_function_tests.cpp)
     target_link_libraries(sowilo_volume_function_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_function.interpreter COMMAND sowilo_volume_function_tests interpreter)
@@ -310,7 +320,7 @@ if(SOWILO_BUILD_TESTS)
         if(SOWILO_ENABLE_${sowilo_backend_upper})
             add_test(NAME sowilo.display.${sowilo_backend_name}
                 COMMAND sowilo_display_tests ${sowilo_backend_name})
-            foreach(suite IN ITEMS volume_data volume_transport volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
+            foreach(suite IN ITEMS volume_data volume_transport volume_traversal volume_direct volume_direct_numeric volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
                 add_test(NAME sowilo.${suite}.${sowilo_backend_name}
                     COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
             endforeach()

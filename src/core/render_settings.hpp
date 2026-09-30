@@ -1,6 +1,8 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <array>
+#include <stdexcept>
 #include <string_view>
 
 namespace sowilo {
@@ -24,6 +26,7 @@ enum class TransmittanceKind {
 enum class SeriesOrderDistribution { Poisson, Geometric };
 
 enum class VolumeSamplingKind { Functional, Collision };
+enum class VolumeDirectSamplingKind { Collision, DistanceEquiangularMis };
 enum class FunctionalGuideKind { Rrt, Estimator };
 enum class VolumeControlKind { Constant, TrilinearContinuous, TrilinearDiscontinuous };
 enum class VolumeControlGrid { Bounds, Voxel8 };
@@ -76,6 +79,9 @@ inline constexpr std::array series_order_choices{Choice{"poisson", SeriesOrderDi
                                                  Choice{"geometric", SeriesOrderDistribution::Geometric}};
 inline constexpr std::array volume_sampling_choices{Choice{"functional", VolumeSamplingKind::Functional},
                                                     Choice{"collision", VolumeSamplingKind::Collision}};
+inline constexpr std::array volume_direct_sampling_choices{
+    Choice{"collision", VolumeDirectSamplingKind::Collision},
+    Choice{"distance-equiangular-mis", VolumeDirectSamplingKind::DistanceEquiangularMis}};
 inline constexpr std::array functional_guide_choices{Choice{"rrt", FunctionalGuideKind::Rrt},
                                                      Choice{"estimator", FunctionalGuideKind::Estimator}};
 inline constexpr std::array volume_control_choices{
@@ -99,6 +105,9 @@ inline constexpr std::string_view series_order_name(SeriesOrderDistribution kind
 }
 inline constexpr std::string_view volume_sampling_name(VolumeSamplingKind kind) {
     return choice_name(kind, volume_sampling_choices, "collision");
+}
+inline constexpr std::string_view volume_direct_sampling_name(VolumeDirectSamplingKind kind) {
+    return choice_name(kind, volume_direct_sampling_choices, "collision");
 }
 inline constexpr std::string_view functional_guide_name(FunctionalGuideKind kind) {
     return choice_name(kind, functional_guide_choices, "rrt");
@@ -126,5 +135,29 @@ struct RenderSettings {
     std::uint32_t ray_marching_steps{16};
     SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
     bool mnee{false};
+    VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
 };
+
+// Shared by CLI parsing and integrator construction. Direct-distance MIS keeps
+// collision continuation and requires an unbiased connection transmittance.
+inline void validate_volume_direct_sampling(VolumeDirectSamplingKind direct, VolumeSamplingKind continuation,
+                                            TransmittanceKind transmittance) {
+    if (direct != VolumeDirectSamplingKind::Collision && direct != VolumeDirectSamplingKind::DistanceEquiangularMis)
+        throw std::invalid_argument("invalid volume direct sampling kind");
+    if (direct == VolumeDirectSamplingKind::Collision) return;
+    if (continuation != VolumeSamplingKind::Collision)
+        throw std::invalid_argument(
+            "--volume-direct-sampling distance-equiangular-mis requires --volume-sampling collision");
+    if (transmittance == TransmittanceKind::RayMarchingMidpoint ||
+        transmittance == TransmittanceKind::RayMarchingJittered ||
+        transmittance == TransmittanceKind::BiasedRayMarching)
+        throw std::invalid_argument(
+            "--volume-direct-sampling distance-equiangular-mis requires an unbiased --transmittance estimator; rm-midpoint, rm-jittered and urm-biased are unsupported");
+    const bool known = std::any_of(transmittance_choices.begin(), transmittance_choices.end(),
+                                   [&](const auto &choice) { return choice.value == transmittance; });
+    if (!known) throw std::invalid_argument("invalid transmittance kind for volume direct sampling");
+}
+inline void validate_volume_direct_sampling(const RenderSettings &settings) {
+    validate_volume_direct_sampling(settings.volume_direct_sampling, settings.volume_sampling, settings.transmittance);
+}
 } // namespace sowilo

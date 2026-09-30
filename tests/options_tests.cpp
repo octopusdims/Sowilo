@@ -161,6 +161,73 @@ int main() {
         check(parse({"a.json", "--volume-sampling", "collision"}).volume_sampling ==
                   sowilo::VolumeSamplingKind::Collision,
               "legacy collision sampling option");
+        check(defaults.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision &&
+                  sowilo::RenderSettings{}.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision,
+              "direct-distance MIS must remain opt-in");
+        const auto direct = parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis"});
+        check(direct.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis &&
+                  direct.volume_sampling == sowilo::VolumeSamplingKind::Collision &&
+                  direct.transmittance == sowilo::TransmittanceKind::ResidualRatio,
+              "direct-distance sampling preserves continuation and transmittance defaults");
+        check(sowilo::volume_direct_sampling_name(direct.volume_direct_sampling) == "distance-equiangular-mis",
+              "direct-distance mode metadata name");
+        check(sowilo::render_usage(true).find("--volume-direct-sampling") != std::string::npos,
+              "direct-distance option missing from advanced help");
+        rejects({"a.json", "--volume-direct-sampling"});
+        rejects({"a.json", "--volume-direct-sampling", "bad"});
+        rejects({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--volume-sampling", "functional"});
+        for (const auto mode : {"dt", "rt", "rdt", "rrt", "ps-single", "ps-truncated", "ps-recursive", "ps-cmf",
+                                "ps-cmf-majorant", "urm"}) {
+            const auto option =
+                parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--transmittance", mode});
+            sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
+                .transmittance = option.transmittance, .volume_direct_sampling = option.volume_direct_sampling});
+        }
+        for (const auto mode : {"rm-midpoint", "rm-jittered", "urm-biased"}) {
+            const auto legacy = parse({"a.json", "--transmittance", mode});
+            sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{.transmittance = legacy.transmittance});
+            rejects({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--transmittance", mode});
+            bool host_rejected = false;
+            try {
+                sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
+                    .transmittance = legacy.transmittance,
+                    .volume_direct_sampling = sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis});
+            } catch (const std::invalid_argument &error) {
+                host_rejected = std::string_view(error.what()).find("unbiased") != std::string_view::npos;
+            }
+            check(host_rejected, "C++ caller accepted a biased direct-distance MIS configuration");
+        }
+        bool functional_rejected = false;
+        try {
+            sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
+                .volume_sampling = sowilo::VolumeSamplingKind::Functional,
+                .volume_direct_sampling = sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis});
+        } catch (const std::invalid_argument &error) {
+            functional_rejected =
+                std::string_view(error.what()).find("--volume-sampling collision") != std::string_view::npos;
+        }
+        check(functional_rejected, "C++ caller accepted functional continuation with direct-distance MIS");
+        for (const auto settings :
+             {sowilo::RenderSettings{.volume_direct_sampling = static_cast<sowilo::VolumeDirectSamplingKind>(~0u)},
+              sowilo::RenderSettings{.transmittance = static_cast<sowilo::TransmittanceKind>(~0u),
+                                     .volume_direct_sampling =
+                                         sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis}}) {
+            bool rejected = false;
+            try {
+                sowilo::validate_volume_direct_sampling(settings);
+            } catch (const std::invalid_argument &) {
+                rejected = true;
+            }
+            check(rejected, "C++ caller accepted an invalid direct-distance sampling enum");
+        }
+        check(parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--volume-sampling",
+                     "functional", "--volume-direct-sampling", "collision"})
+                      .volume_sampling == sowilo::VolumeSamplingKind::Functional,
+              "validate the final direct mode after repeated options");
+        check(parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--transmittance", "rm-midpoint",
+                     "--transmittance", "rrt"})
+                      .transmittance == sowilo::TransmittanceKind::ResidualRatio,
+              "validate the final transmittance after repeated options");
         check(parse({"a.json", "--volume-statistics"}).volume_statistics, "volume query statistics option");
         check(parse({"a.json", "--volume-guide-rate", "4"}).functional.guide_rate == 4, "functional guide rate option");
         check(parse({"a.json", "--volume-guide", "estimator"}).functional.guide ==

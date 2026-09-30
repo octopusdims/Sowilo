@@ -40,6 +40,8 @@ constexpr std::array options{
     Option{"--ray-steps", "N", "Ray-marching samples across heterogeneous support (16)", 1, true},
     Option{"--series-order", "NAME", "Single-term order: poisson (default) or geometric", 1, true},
     Option{"--volume-sampling", "NAME", "collision (default) or functional distance sampling", 1, true},
+    Option{"--volume-direct-sampling", "NAME",
+           "collision (default) or distance-equiangular-mis (collision continuation, unbiased T)", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--volume-guide-rate", "N", "Functional guide Poisson rate multiplier (1)", 1, true},
     Option{"--volume-guide", "NAME", "Functional guide: rrt (default) or estimator", 1, true},
@@ -194,6 +196,10 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 else if (arg == "--volume-sampling")
                     o.volume_sampling = parse_choice(take(), volume_sampling_choices,
                                                      "--volume-sampling must be functional or collision");
+                else if (arg == "--volume-direct-sampling")
+                    o.volume_direct_sampling =
+                        parse_choice(take(), volume_direct_sampling_choices,
+                                     "--volume-direct-sampling must be collision or distance-equiangular-mis");
                 else if (arg == "--volume-statistics")
                     o.volume_statistics = true;
                 else if (arg == "--volume-guide-rate")
@@ -289,6 +295,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
     if (o.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
     if (o.volume_control.grid == VolumeControlGrid::Voxel8 && o.volume_control.resolution)
         throw std::invalid_argument("voxel8 fixes cell size; omit --volume-control-resolution");
+    validate_volume_direct_sampling(o.volume_direct_sampling, o.volume_sampling, o.transmittance);
     if (o.output_name && !safe_name(*o.output_name))
         throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
     return cli;

@@ -33,6 +33,39 @@ inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface
     return result;
 }
 
+// Unit direction and world-distance endpoints. The physical segment starts at
+// zero; trace_t_min only excludes self intersections and must not shorten it.
+// Consumers retain their own stopping rule and response to an opaque boundary.
+template <class Continue, class Segment, class Blocked>
+void visit_straight_medium_segments(const GpuScene &scene, const GpuMaterials &materials, V3 origin, V3 direction,
+                                    F limit, F trace_t_min, F cone_width, F cone_spread, UInt cutout_seed, UInt medium,
+                                    UInt &invalid, Continue &&keep_going, Segment &&segment, Blocked &&blocked) {
+    Float start = 0.f, tmin = trace_t_min;
+    while_([&] { return keep_going(tmin) & (invalid == 0u); },
+           [&] {
+               const auto hit = trace_accepted(scene, materials, Ray{origin, direction, tmin, limit}, cone_width,
+                                               cone_spread, sampling::pcg_step(cutout_seed));
+               Float end = limit;
+               if_(hit.hit, [&] { end = hit.t; });
+               segment(start, end, medium);
+               if_(!hit.hit, [&] { break_(); });
+               if (scene.has_medium_interfaces) {
+                   const auto boundary = scene.instance_media->read(hit.instance_index);
+                   // Only a null interface leaves a straight connection unchanged.
+                   if_((extract<3>(boundary) & 2u) == 0u, [&] {
+                       blocked();
+                       break_();
+                   });
+                   medium = medium_on_side(scene, hit, boundary_normal(scene, hit), direction, medium);
+                   start = end;
+                   tmin = maximum(next_float_up(end), 0x1p-126f);
+               } else {
+                   blocked();
+                   break_();
+               }
+           });
+}
+
 inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                                        const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed,
                                        UInt volume_seed, UInt medium, UInt &invalid,
@@ -58,29 +91,16 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
             [&] { tr = runes::float3{}; });
         return tr;
     }
-    Float start = 0.f, tmin = shadow.t_min * length;
-    while_([&] { return (tmin < limit) & (volume::absolute_max_component(tr) > 0.f) & (invalid == 0u); },
-           [&] {
-               const auto hit = trace_accepted(scene, materials, Ray{shadow.origin, direction, tmin, limit}, cone_width,
-                                               cone_spread, sampling::pcg_step(cutout_seed));
-               Float end = limit;
-               if_(hit.hit, [&] { end = hit.t; });
-               if (!volumes.regions.empty())
-                   tr = tr * volume::transmittance(volumes, shadow.origin + scale(direction, start), direction,
-                                                   end - start, sampling::pcg_step(volume_seed), invalid, medium,
-                                                   method, options);
-               if_(!hit.hit, [&] { break_(); });
-               const auto boundary = scene.instance_media->read(hit.instance_index);
-               // A refracting surface blocks a straight NEE connection. Only a null
-               // interface leaves that connection unchanged and can be skipped here.
-               if_((extract<3>(boundary) & 2u) == 0u, [&] {
-                   tr = runes::float3{};
-                   break_();
-               });
-               medium = medium_on_side(scene, hit, boundary_normal(scene, hit), direction, medium);
-               start = end;
-               tmin = maximum(next_float_up(end), 0x1p-126f);
-           });
+    visit_straight_medium_segments(
+        scene, materials, shadow.origin, direction, limit, shadow.t_min * length, cone_width, cone_spread, cutout_seed,
+        medium, invalid, [&](F tmin) { return (tmin < limit) & (volume::absolute_max_component(tr) > 0.f); },
+        [&](F start, F end, UInt current_medium) {
+            if (!volumes.regions.empty())
+                tr = tr * volume::transmittance(volumes, shadow.origin + scale(direction, start), direction,
+                                                end - start, sampling::pcg_step(volume_seed), invalid, current_medium,
+                                                method, options);
+        },
+        [&] { tr = runes::float3{}; });
     return tr;
 }
 } // namespace sowilo::gpu

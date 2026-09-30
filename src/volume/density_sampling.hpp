@@ -39,13 +39,12 @@ struct RayPoint {
 };
 // Shared by traversal and event-local phase queries. Directions are transformed
 // without normalization, so t stays in world metres and support is [enter,exit).
-struct RayDensityQuery {
+struct RayRegionGeometry {
     const GpuVolume *region;
     Float3 origin, direction;
     Float enter = 0.f, exit;
     Bool intersects = true;
-    std::unique_ptr<NanoAccessor> reader;
-    RayDensityQuery(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
+    RayRegionGeometry(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
         : region(&v), origin(transformed(v.world_to_local, o, true)),
           direction(transformed(v.world_to_local, d, false)), exit(limit) {
         if (v.medium_id) intersects = medium == v.medium_id;
@@ -66,9 +65,17 @@ struct RayDensityQuery {
             axis(extract<2>(origin), extract<2>(direction), 2);
         }
         intersects = intersects & (exit > enter);
-        if (v.grid) reader = std::make_unique<NanoAccessor>(v.density, v.root_byte);
     }
     Bool active(F t) const { return intersects & (t >= enter) & (t < exit); }
+};
+// Event-local queries retain their convenient owning interface. Persistent ray
+// traversal instead shares the geometry and gives each cursor its own accessor.
+struct RayDensityQuery : RayRegionGeometry {
+    std::unique_ptr<NanoAccessor> reader;
+    RayDensityQuery(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
+        : RayRegionGeometry(v, o, d, limit, medium) {
+        if (v.grid) reader = std::make_unique<NanoAccessor>(v.density, v.root_byte);
+    }
     Float density(F t) {
         Float result = 0.f;
         if_(active(t), [&] { result = density_at(*region, origin + scale(direction, t), reader.get()); });

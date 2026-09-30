@@ -1,5 +1,7 @@
 #pragma once
+#include "volume/segment_result.hpp"
 #include <numbers>
+#include <utility>
 #include "volume/transmittance_function.hpp"
 #include "volume/delta_tracking.hpp"
 #include "volume/phase.hpp"
@@ -427,6 +429,26 @@ FunctionalSample sample_functional(const GpuVolumes &volumes, V3 origin, V3 dire
         });
     check_tracking_weight(beta, invalid);
     check_tracking_weight(result.emission, invalid);
+    return result;
+}
+// Keep conditional quadrature metadata with the functional sampler, while
+// exposing the same transport/source contract to the integrator.
+struct FunctionalSegmentSample {
+    MediumSegmentResult segment;
+    Float3 guide_factor = runes::float3{1, 1, 1};
+};
+template <class Fluence>
+FunctionalSegmentSample
+sample_functional_segment(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, V3 incident, UInt seed,
+                          UInt &invalid, UInt medium, TransmittanceMethod method, Bool scatter, Fluence &&fluence,
+                          V3 importance, FunctionalSamplingSettings settings, const TransmittanceOptions &options) {
+    Float3 beta = incident;
+    const auto sample = sample_functional(volumes, origin, direction, limit, beta, seed, invalid, medium, method,
+                                          scatter, std::forward<Fluence>(fluence), importance, settings, options);
+    FunctionalSegmentSample result;
+    result.segment.continuation = medium_continuation(sample.collision, beta);
+    result.segment.source_radiance = sample.emission;
+    result.guide_factor = sample.guide_factor;
     return result;
 }
 } // namespace sowilo::gpu::volume

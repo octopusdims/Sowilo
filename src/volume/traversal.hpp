@@ -1,5 +1,5 @@
 #pragma once
-#include "volume/density_sampling.hpp"
+#include "volume/medium_ray_query.hpp"
 #include "volume/tracking_options.hpp"
 #include "volume/control_polynomial.hpp"
 #include <algorithm>
@@ -25,10 +25,31 @@ struct Interval {
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
 };
-struct RegionRay : RayDensityQuery {
-    using RayDensityQuery::RayDensityQuery;
+struct RegionTraversalCursor {
+    const RayRegionGeometry &geometry;
+    const GpuVolume *const region;
+    const Float3 &origin, &direction;
+    const Float &enter, &exit;
+    const Bool &intersects;
+    std::unique_ptr<NanoAccessor> reader;
     Float3 cell_low = runes::float3{}, cell_high = runes::float3{};
     UInt cell_index = 0u;
+    explicit RegionTraversalCursor(const RayRegionGeometry &ray)
+        : geometry(ray), region(ray.region), origin(ray.origin), direction(ray.direction), enter(ray.enter),
+          exit(ray.exit), intersects(ray.intersects) {
+        if (region->grid) reader = std::make_unique<NanoAccessor>(region->density, region->root_byte);
+    }
+    void reset() {
+        if (reader) reader->reset();
+        cell_low = cell_high = runes::float3{};
+        cell_index = 0u;
+    }
+    Bool active(F t) const { return geometry.active(t); }
+    Float density(F t) {
+        Float result = 0.f;
+        if_(active(t), [&] { result = density_at(*region, origin + scale(direction, t), reader.get()); });
+        return result;
+    }
     void interval(F t, Interval &segment, bool include_emission) {
         const auto &v = *region;
         if_(intersects & (enter > t), [&] { segment.end = minimum(segment.end, enter); });
@@ -186,23 +207,34 @@ struct RegionRay : RayDensityQuery {
         });
     }
 };
-class Walker {
-    std::vector<std::unique_ptr<RegionRay>> rays;
+// Owning single-region compatibility interface. Multi-region traversal keeps
+// ownership in MediumRayQuery so cursor state never owns the shared geometry.
+class RegionRay : public RegionTraversalCursor {
+    std::unique_ptr<const RayRegionGeometry> owned_geometry_;
+    explicit RegionRay(std::unique_ptr<const RayRegionGeometry> geometry)
+        : RegionTraversalCursor(*geometry), owned_geometry_(std::move(geometry)) {}
+
+  public:
+    RegionRay(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
+        : RegionRay(std::make_unique<const RayRegionGeometry>(v, o, d, limit, medium)) {}
+};
+
+class MediumTraversalCursor {
+    std::vector<std::unique_ptr<RegionTraversalCursor>> rays;
     bool include_emission;
     TrackingStatistics *statistics;
     bool trilinear;
 
   public:
-    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
-           TrackingStatistics *stats = nullptr, bool control = true)
-        : include_emission(emission), statistics(stats), trilinear(volumes.trilinear && control) {
-        for (const auto &v : volumes.regions) {
-            const auto extinction = v.sigma_a + v.sigma_s;
-            // Select resources while recording the kernel. Source-only regions
-            // cannot affect visibility or free flight without emission output.
-            if (!include_emission && std::max({extinction.x, extinction.y, extinction.z}) == 0.f) continue;
-            rays.push_back(std::make_unique<RegionRay>(v, o, d, limit, medium));
-        }
+    explicit MediumTraversalCursor(const MediumRayQuery &query, TrackingStatistics *stats = nullptr,
+                                   bool control = true)
+        : include_emission(query.includes_emission()), statistics(stats), trilinear(query.trilinear() && control) {
+        for (const auto &ray : query.regions()) rays.push_back(std::make_unique<RegionTraversalCursor>(*ray));
+    }
+    // Reset mutable caches without changing the ray, emission policy, query
+    // statistics, or any estimator-owned random stream/progress.
+    void reset() {
+        for (auto &ray : rays) ray->reset();
     }
     Interval interval(F t, F limit, bool control = true) {
         if (statistics) statistics->intervals += 1u;
@@ -253,5 +285,27 @@ class Walker {
                 });
         return result;
     }
+};
+
+// Compatibility facade for existing estimators. New code can share a read-only
+// query between cursors without sharing their mutable NanoVDB/control caches.
+class Walker {
+    MediumRayQuery query_;
+    MediumTraversalCursor cursor_;
+
+  public:
+    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
+           TrackingStatistics *stats = nullptr, bool control = true)
+        : query_(volumes, o, d, limit, medium, emission), cursor_(query_, stats, control) {}
+    Walker(const Walker &) = delete;
+    Walker &operator=(const Walker &) = delete;
+    Walker(Walker &&) = delete;
+    Walker &operator=(Walker &&) = delete;
+    const MediumRayQuery &query() const { return query_; }
+    void reset() { cursor_.reset(); }
+    Interval interval(F t, F limit, bool control = true) { return cursor_.interval(t, limit, control); }
+    Coefficients coefficients(F t) { return cursor_.coefficients(t); }
+    Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }
+    Float3 grid_emission(F t) { return cursor_.grid_emission(t); }
 };
 } // namespace sowilo::gpu::volume

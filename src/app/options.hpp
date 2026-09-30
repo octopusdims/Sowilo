@@ -32,6 +32,7 @@ struct RenderOptions {
     std::uint32_t ray_marching_steps{16};
     SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
     bool mnee{false};
+    VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
 };
 struct CliOptions {
     Command command{Command::Render};
