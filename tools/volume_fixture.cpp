@@ -6,8 +6,8 @@
 #include <iostream>
 int main(int argc, char **argv) {
     try {
-        if (argc != 2) {
-            std::cerr << "Usage: sowilo_volume_fixture OUTPUT.vdb\n";
+        if (argc != 2 && argc != 3) {
+            std::cerr << "Usage: sowilo_volume_fixture OUTPUT.vdb [ATTRIBUTES.vdb]\n";
             return 2;
         }
         openvdb::initialize();
@@ -32,6 +32,31 @@ int main(int argc, char **argv) {
         if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path());
         openvdb::io::File(path.string()).write(openvdb::GridPtrVec{grid});
         std::cout << "Wrote " << path.string() << " (density FloatGrid)\n";
+        if (argc == 3) {
+            auto height = openvdb::FloatGrid::create(0.f);
+            auto direction = openvdb::FloatGrid::create(-.5f);
+            height->setName("height");
+            direction->setName("direction");
+            // Attribute voxels are twice as wide as density voxels. Their
+            // original transform is retained independently by each binding.
+            auto attributes_transform = openvdb::math::Transform::createLinearTransform(.08);
+            attributes_transform->postTranslate(openvdb::Vec3d(0., -1.2, 0.));
+            height->setTransform(attributes_transform);
+            direction->setTransform(attributes_transform->copy());
+            auto height_access = height->getAccessor();
+            auto direction_access = direction->getAccessor();
+            for (int y = 0; y <= 36; ++y)
+                for (int x = -16; x <= 16; ++x)
+                    for (int z = -16; z <= 16; ++z) {
+                        height_access.setValue({x, y, z}, y / 36.f);
+                        direction_access.setValue({x, y, z}, y / 36.f - .5f);
+                    }
+            const std::filesystem::path attributes_path{argv[2]};
+            if (!attributes_path.parent_path().empty())
+                std::filesystem::create_directories(attributes_path.parent_path());
+            openvdb::io::File(attributes_path.string()).write(openvdb::GridPtrVec{height, direction});
+            std::cout << "Wrote " << attributes_path.string() << " (height and signed direction FloatGrids)\n";
+        }
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

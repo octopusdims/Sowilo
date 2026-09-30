@@ -15,7 +15,8 @@ and rotated latitude-longitude or equal-area HDR environments. Scene Film contro
 preserve ISO, per-sample XYZ clamping and daylight white balance.
 Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
 Both backends also support headless rendering.
-Homogeneous media and OpenVDB/NanoVDB grids support RGB absorption, multiple
+Homogeneous media and OpenVDB/NanoVDB grids support spatial RGB albedo and HG
+anisotropy through shared scalar fields, RGB absorption, multiple
 scattering, volume shadows and additive regions. Mesh interior/exterior media,
 relative dielectric IORs, null boundaries and camera media support nested
 liquids and glass. Volume sources support constant emission, independent

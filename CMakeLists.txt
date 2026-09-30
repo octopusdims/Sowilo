@@ -62,6 +62,8 @@ include(cmake/VolumeDependencies.cmake)
 find_package(ZLIB REQUIRED)
 add_library(sowilo_volume_data STATIC
     src/volume/majorant_tree.cpp
+    src/volume/field_asset.cpp
+    src/volume/field.cpp
     src/volume/density_grid.cpp)
 target_link_libraries(sowilo_volume_data PUBLIC sowilo_core PRIVATE sowilo_nanovdb)
 add_library(sowilo_volume_io STATIC src/volume/vdb/vdb_loader.cpp src/volume/vdb/nvdb_loader.cpp)
@@ -75,7 +77,8 @@ if(SOWILO_ENABLE_OPENVDB)
     add_executable(sowilo_volume_fixture tools/volume_fixture.cpp)
     target_link_libraries(sowilo_volume_fixture PRIVATE OpenVDB::openvdb)
 endif()
-add_library(sowilo_gpu_volumes STATIC src/volume/gpu_volumes.cpp src/volume/emitter_distribution.cpp)
+add_library(sowilo_gpu_volumes STATIC src/volume/gpu_volumes.cpp src/volume/emitter_distribution.cpp
+    src/volume/field_sampling.cpp)
 target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime PRIVATE sowilo_volume_data)
 
 include(cmake/ImageDependencies.cmake)
@@ -152,6 +155,7 @@ if(SOWILO_BUILD_TESTS)
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
+            volume/field_asset volume/field volume/field_sampling
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
             volume/medium_ray_query volume/segment_result volume/direct_sampling
             volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
@@ -174,6 +178,19 @@ if(SOWILO_BUILD_TESTS)
         target_compile_definitions(sowilo_volume_data_tests PRIVATE NANOVDB_USE_OPENVDB NANOVDB_USE_TBB)
     endif()
     add_test(NAME sowilo.volume_data.interpreter COMMAND sowilo_volume_data_tests interpreter)
+    add_executable(sowilo_volume_field_tests tests/volume_field_tests.cpp)
+    target_link_libraries(sowilo_volume_field_tests PRIVATE sowilo_volume_io sowilo_gpu_volumes sowilo_nanovdb
+        sowilo_device Runes::Interpreter ZLIB::ZLIB)
+    target_compile_definitions(sowilo_volume_field_tests PRIVATE NANOVDB_USE_ZIP)
+    target_compile_definitions(sowilo_volume_field_tests PRIVATE SOWILO_HAS_OPENVDB=$<BOOL:${SOWILO_ENABLE_OPENVDB}>)
+    if(SOWILO_ENABLE_OPENVDB)
+        target_link_libraries(sowilo_volume_field_tests PRIVATE OpenVDB::openvdb)
+    endif()
+    add_test(NAME sowilo.volume_field.interpreter COMMAND sowilo_volume_field_tests interpreter)
+    add_executable(sowilo_volume_material_tests tests/volume_material_tests.cpp)
+    target_link_libraries(sowilo_volume_material_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
+        sowilo_device Runes::Interpreter)
+    add_test(NAME sowilo.volume_material.interpreter COMMAND sowilo_volume_material_tests interpreter)
     add_executable(sowilo_volume_transport_tests tests/volume_transport_tests.cpp)
     target_link_libraries(sowilo_volume_transport_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_transport.interpreter COMMAND sowilo_volume_transport_tests interpreter)
@@ -234,7 +251,8 @@ if(SOWILO_BUILD_TESTS)
         FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")
     add_test(NAME sowilo.geometry.obj_repair COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/obj_repair_tests.py)
     add_executable(sowilo_scene_tests tests/scene_tests.cpp)
-    target_link_libraries(sowilo_scene_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json sowilo_stb sowilo_exr)
+    target_link_libraries(sowilo_scene_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json sowilo_stb sowilo_exr
+        sowilo_nanovdb ZLIB::ZLIB)
     target_compile_definitions(sowilo_scene_tests PRIVATE SOWILO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME sowilo.scene COMMAND sowilo_scene_tests)
     add_executable(sowilo_ply_tests tests/ply_tests.cpp)
@@ -320,7 +338,7 @@ if(SOWILO_BUILD_TESTS)
         if(SOWILO_ENABLE_${sowilo_backend_upper})
             add_test(NAME sowilo.display.${sowilo_backend_name}
                 COMMAND sowilo_display_tests ${sowilo_backend_name})
-            foreach(suite IN ITEMS volume_data volume_transport volume_traversal volume_direct volume_direct_numeric volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
+            foreach(suite IN ITEMS volume_data volume_field volume_material volume_transport volume_traversal volume_direct volume_direct_numeric volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
                 add_test(NAME sowilo.${suite}.${sowilo_backend_name}
                     COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
             endforeach()
@@ -346,6 +364,15 @@ if(SOWILO_BUILD_TESTS)
                     $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/smoke.json
                     ${sowilo_backend_name} ${sowilo_cli_preview_argument})
                 set_tests_properties(sowilo.volume_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 200)
+                set(sowilo_material_preview_argument)
+                if(sowilo_cli_preview_argument)
+                    set(sowilo_material_preview_argument --preview)
+                endif()
+                add_test(NAME sowilo.volume_material_cli.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_material_cli_tests.py $<TARGET_FILE:sowilo>
+                    $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/spatial-smoke.json
+                    ${sowilo_backend_name} ${sowilo_material_preview_argument})
+                set_tests_properties(sowilo.volume_material_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 260)
             endif()
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>

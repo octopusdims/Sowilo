@@ -20,10 +20,13 @@ struct Interval {
     Float3 residual_minimum = runes::float3{}, residual_maximum = runes::float3{};
     // Importance/support proxies, never substitutes for physical coefficients.
     Float3 scattering_average = runes::float3{};
+    // Source proposal includes density grids and material-varying homogeneous
+    // emission. This proxy only establishes support, never replaces emission.
     Float grid_source_bound = 0.f;
     Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
     Float3 homogeneous_emission = runes::float3{};
     Bool heterogeneous = false;
+    Bool scattering_varying = false, emission_varying = false;
 };
 struct RegionTraversalCursor {
     const RayRegionGeometry &geometry;
@@ -57,13 +60,30 @@ struct RegionTraversalCursor {
             segment.end = minimum(segment.end, exit);
             if (!v.grid) {
                 segment.homogeneous_extinction =
-                    segment.homogeneous_extinction + Float3{to_runes(v.sigma_a + v.sigma_s)};
-                segment.homogeneous_scattering = segment.homogeneous_scattering + Float3{to_runes(v.sigma_s)};
-                segment.scattering_average += Float3{to_runes(v.sigma_s)};
-                if (include_emission)
-                    segment.homogeneous_emission = segment.homogeneous_emission + Float3{to_runes(v.emission)};
+                    segment.homogeneous_extinction + Float3{to_runes(volume_extinction(v))};
+                segment.scattering_average += Float3{to_runes(volume_scattering_bound(v))};
+                if (v.scattering_varying) {
+                    segment.scattering_varying = true;
+                    segment.heterogeneous = true;
+                } else {
+                    segment.homogeneous_scattering += Float3{to_runes(v.material ? v.scattering_upper : v.sigma_s)};
+                }
+                if (include_emission) {
+                    if (v.emission_varying) {
+                        segment.grid_source_bound += 1.f;
+                        segment.emission_varying = true;
+                        segment.heterogeneous = true;
+                    } else if (v.thermal) {
+                        segment.homogeneous_emission += emission_at(v, origin + scale(direction, t), Float{1.f});
+                    } else {
+                        segment.homogeneous_emission += Float3{to_runes(v.emission)};
+                    }
+                }
             } else {
                 segment.heterogeneous = true;
+                if (volume_has_scattering(v))
+                    segment.scattering_varying = true;
+                if (include_emission && v.emissive) segment.emission_varying = true;
                 UInt index = 0u;
                 Float3 lo = to_runes(v.control_bounds.min), hi = to_runes(v.control_bounds.max);
                 const auto p = origin + scale(direction, t);
@@ -131,7 +151,7 @@ struct RegionTraversalCursor {
                     cell_high = hi;
                     cell_index = index;
                 }
-                const auto st = v.sigma_a + v.sigma_s;
+                const auto st = volume_extinction(v);
                 const float extinction = std::max({st.x, st.y, st.z});
                 const auto maximum_density = bitcast<float>(extract<0>(node));
                 const auto extinction_bound = scale(Float3{to_runes(st)}, maximum_density * v.density_scale);
@@ -139,8 +159,14 @@ struct RegionTraversalCursor {
                     scale(Float3{to_runes(st)}, bitcast<float>(extract<2>(node)) * v.density_scale);
                 const auto extinction_average =
                     scale(Float3{to_runes(st)}, bitcast<float>(extract<3>(node)) * v.density_scale);
-                segment.scattering_average +=
-                    scale(Float3{to_runes(v.sigma_s)}, bitcast<float>(extract<3>(node)) * v.density_scale);
+                // A material may scatter only in a small subset of this cell.
+                // Use a conservative support proxy rather than a representative
+                // albedo value or an underflowed mean density.
+                if (v.material)
+                    segment.scattering_average += extinction_bound * Float3{to_runes(v.albedo.upper)};
+                else
+                    segment.scattering_average +=
+                        scale(Float3{to_runes(v.sigma_s)}, bitcast<float>(extract<3>(node)) * v.density_scale);
                 if (include_emission && v.emissive) segment.grid_source_bound += maximum_density * v.density_scale;
                 // Keep per-channel grid bounds separate from homogeneous media
                 // and emission proposals for residual transmittance tracking.
@@ -195,7 +221,7 @@ struct RegionTraversalCursor {
             const std::array<Float, 4> c{
                 Float{a[0] + (b[0] - a[0]) * px}, Float{a[1] + (b[1] - a[1]) * px + (b[0] - a[0]) * qx},
                 Float{a[2] + (b[2] - a[2]) * px + (b[1] - a[1]) * qx}, Float{(b[2] - a[2]) * qx}};
-            const Float3 st = to_runes(v.sigma_a + v.sigma_s);
+            const Float3 st = to_runes(volume_extinction(v));
             for (unsigned i = 0; i < 4; ++i) segment.polynomial.c[i] += scale(st, c[i] * v.density_scale);
             const auto bounds = v.trilinear_control->read(cell_index * 3u + 2u);
             const auto lo = segment.residual_minimum + scale(st, extract<0>(bounds) * v.density_scale);
@@ -258,11 +284,21 @@ class MediumTraversalCursor {
         Coefficients result;
         for (auto &r : rays) {
             const auto d = r->density(t);
-            result.extinction = result.extinction + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)}, d);
-            result.scattering = result.scattering + scale(Float3{to_runes(r->region->sigma_s)}, d);
-            if (include_emission && (r->region->emission.x > 0.f || r->region->emission.y > 0.f ||
-                                     r->region->emission.z > 0.f || r->region->thermal))
-                result.emission = result.emission + emission_at(*r->region, r->origin + scale(r->direction, t), d);
+            const auto local = r->origin + scale(r->direction, t);
+            const auto value = coefficients_at(*r->region, local, d, include_emission);
+            result.extinction += value.extinction;
+            result.scattering += value.scattering;
+            result.absorption += value.absorption;
+            if (include_emission && r->region->emissive) result.emission += value.emission;
+        }
+        return result;
+    }
+    Float3 scattering(F t) {
+        if (statistics) statistics->extinction_queries += 1u;
+        Float3 result = runes::float3{};
+        for (auto &r : rays) {
+            const auto d = r->density(t);
+            result += scattering_at(*r->region, r->origin + scale(r->direction, t), d);
         }
         return result;
     }
@@ -271,14 +307,15 @@ class MediumTraversalCursor {
         Float3 result = runes::float3{};
         for (auto &r : rays)
             if (r->region->grid)
-                result = result + scale(Float3{to_runes(r->region->sigma_a + r->region->sigma_s)}, r->density(t));
+                result = result + extinction_at(*r->region, r->density(t));
         return result;
     }
+    // Source terms not integrated analytically by homogeneous_emission.
     Float3 grid_emission(F t) {
         if (statistics) statistics->emission_queries += 1u;
         Float3 result = runes::float3{};
         for (auto &r : rays)
-            if (r->region->grid && r->region->emissive)
+            if ((r->region->grid || r->region->emission_varying) && r->region->emissive)
                 if_(r->active(t), [&] {
                     const auto density = r->density(t);
                     result += emission_at(*r->region, r->origin + scale(r->direction, t), density);
@@ -305,6 +342,7 @@ class Walker {
     void reset() { cursor_.reset(); }
     Interval interval(F t, F limit, bool control = true) { return cursor_.interval(t, limit, control); }
     Coefficients coefficients(F t) { return cursor_.coefficients(t); }
+    Float3 scattering(F t) { return cursor_.scattering(t); }
     Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }
     Float3 grid_emission(F t) { return cursor_.grid_emission(t); }
 };

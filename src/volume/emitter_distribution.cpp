@@ -90,7 +90,14 @@ VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v, const M
                     const double x = kelvin * (1024. / 50000.);
                     const auto i = std::min(unsigned(x), 1023u);
                     const auto rgb = thermal_table[i] * float(1. - (x - i)) + thermal_table[i + 1] * float(x - i);
-                    source += luminance(v.sigma_a * rgb) * v.emission_scale;
+                    // Keep all coefficient factors in FP64 until density is
+                    // included below. A per-unit FP32 absorption bound can
+                    // round to zero while the physical grid source is nonzero.
+                    const auto st = v.material ? v.sigma_t : v.sigma_a;
+                    const auto a = v.material ? v.albedo.lower : Vec3{};
+                    source += (.2126 * double(st.x) * (1. - double(a.x)) * rgb.x +
+                               .7152 * double(st.y) * (1. - double(a.y)) * rgb.y +
+                               .0722 * double(st.z) * (1. - double(a.z)) * rgb.z) * v.emission_scale;
                 }
             }
             mass = source * node.maximum * (v.grid ? v.density_scale : 1.f) * volume * fraction;

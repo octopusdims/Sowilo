@@ -6,7 +6,7 @@
 namespace sowilo {
 
 inline float maximum_extinction(const Medium &medium) {
-    const auto extinction = medium.sigma_a + medium.sigma_s;
+    const auto extinction = medium.material ? medium.material->extinction : medium.sigma_a + medium.sigma_s;
     return std::max({extinction.x, extinction.y, extinction.z});
 }
 

@@ -39,8 +39,20 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
                       .object_to_world = host.media[id].object_to_world,
                       .boundary_medium = true};
         const auto &medium = host.media[id];
+        bool absorbing = std::max({medium.sigma_a.x, medium.sigma_a.y, medium.sigma_a.z}) > 0.f;
+        if (medium.material) {
+            absorbing = false;
+            if (medium.material->albedo) {
+                const auto st = medium.material->extinction, a = medium.material->albedo->lower;
+                // Determine support before multiplying coefficients. A tiny
+                // per-unit absorption can remain nonzero after density scaling.
+                absorbing = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) ||
+                            (st.z > 0.f && a.z < 1.f);
+            }
+        }
+        const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && absorbing;
         if (medium.kind == MediumKind::Homogeneous &&
-            std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f) {
+            (std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f || thermal_source)) {
             Bounds proposal;
             bool bounded = false;
             const auto world_to_local = inverse_affine(region.object_to_world);

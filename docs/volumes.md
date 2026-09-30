@@ -4,21 +4,26 @@ The volume pipeline reads `.nvdb` directly, or imports `.vdb` on the CPU and
 converts it with the official `createNanoGrid` interface. Both paths upload the
 prepared NanoVDB buffer without resampling or quantization. A cached
 device reader and separate majorant octree serve density lookup and traversal.
-The Runes implementation supports static RGB absorption, HG scattering, multiple
+The Runes implementation supports spatial RGB albedo and HG anisotropy, multiple
 scattering, volume shadows and additive overlapping regions. Surface and volume
 events share the path depth; null collisions and region boundaries do not consume it.
 
 ## Module boundaries
 
-`src/volume/` owns density assets, majorant/control hierarchies, media and
+`src/volume/` owns scalar field assets, majorant/control hierarchies, media and
 regions, GPU upload and transport. Its `vdb/` directory groups the concrete
 NanoVDB storage, layout and device reader with the `.vdb` and `.nvdb` importers.
 `vdb/loaders.hpp` is the shared import interface; `sowilo_volume_io` provides
 both loaders without depending on scene parsing. OpenVDB and file compression
 dependencies stay on that target. The scene loader only assembles volume assets.
 
-`density_grid.cpp` validates and prepares each asset in one place, including
-serialization and layout checks. `DensityGrid::bounds()` and `maximum()` expose
+`field_asset.cpp` validates scalar storage, transforms, background and all stored
+values without constructing a density hierarchy. `FieldAsset` is immutable through
+shared const references; `FieldBinding` adds placement in material coordinates.
+`field.hpp` describes the bounded field expressions and their verified ranges;
+`field_sampling.hpp` prepares shared GPU resources and evaluates them.
+`density_grid.cpp` adds nonnegative, zero-background support and acceleration.
+`DensityGrid::bounds()` and `maximum()` expose
 field queries without requiring callers to know the hierarchy's root layout.
 The hierarchy remains available to algorithms that traverse it. Rebuilding it
 uses `rebuild_density_hierarchy` directly and returns only `DensityHierarchy`,
@@ -151,12 +156,100 @@ coefficients. Homogeneous regions require local `min`/`max`. Grid bounds are
 derived from the complete nonzero density support, including inactive values
 and the one-voxel trilinear halo; grid regions reject explicit bounds.
 
-Only affine, finite, nonnegative, zero-background **FloatGrid** inputs are
-supported. Quantized grids, motion and unbounded non-vacuum `environment_medium`
+Density inputs must be affine, finite, nonnegative, zero-background **FloatGrid**.
+General material attributes may contain finite signed values and a nonzero
+background. Quantized grids, motion and unbounded non-vacuum `environment_medium`
 are deferred. A pure volume scene
 can omit geometry, instances and surfaces; no triangle acceleration structure
 is created, and the application does not require hardware ray tracing for them.
 Empty and vacuum regions produce no transport resources.
+
+## Spatial volume materials
+
+Named materials keep extinction independent of spatial scattering properties:
+`sigma_t = density * extinction`, `sigma_s = sigma_t * albedo`, and
+`sigma_a = sigma_t * (1 - albedo)`. `extinction` is constant nonnegative linear RGB in
+inverse world metres. RGB `albedo` must stay in `[0,1]`; scalar `anisotropy` must
+stay strictly between `-1` and `1`. Positive anisotropy scatters forward. A
+material defaults to white albedo and isotropic HG. The legacy `sigma_a`,
+`sigma_s` and `g` scene syntax retains its original coefficient arithmetic.
+It cannot be combined with `material` on the same medium.
+
+```json
+{
+  "volume_fields": [
+    {"id":"height", "type":"grid", "filename":"attributes.vdb", "grid":"height", "translate":[0,0.2,0]},
+    {"id":"color", "type":"color_ramp", "input":"height", "points":[
+      {"position":0, "value":[0.9,0.2,0.1]},
+      {"position":1, "value":[0.1,0.4,0.95]}]},
+    {"id":"g", "type":"remap", "input":"height", "scale":1.2, "offset":-0.6}
+  ],
+  "volume_materials": [
+    {"id":"smoke-material", "extinction":[2.1,2.1,2.1], "albedo":"color", "anisotropy":"g"}
+  ],
+  "media": [
+    {"id":"smoke", "type":"grid", "filename":"density.vdb", "material":"smoke-material"}
+  ],
+  "volumes": [{"id":"smoke-region", "medium":"smoke"}]
+}
+```
+
+`volume_fields` supports the following operations. Inputs reference IDs, and
+forward references are allowed. Cycles and more than 64 reachable nodes fail
+before upload. Material parameters may also be literal scalar/RGB constants.
+
+| Type | Parameters | Result |
+|---|---|---|
+| `constant` | `value`: scalar or RGB | scalar or color |
+| `grid` | `filename`, `grid` (default `density`), matrix or TRS | FP32 scalar |
+| `remap` | `input`, `scale`, `offset` | scalar affine remap |
+| `scalar_ramp` | `input`, sorted `points` with `position` and scalar `value` | scalar |
+| `color_ramp` | `input`, sorted `points` with `position` and RGB `value` | color |
+| `rgb` | scalar inputs `r`, `g`, `b` | RGB color |
+
+Ramps linearly interpolate between knots and hold the first/last endpoint
+outside their domain. Parameter ranges include inactive tiles and background;
+an invalid albedo or anisotropy range is rejected without sampling representative
+positions. Native vector grids and procedural shader graphs are not supported.
+
+The coordinate convention is
+`world = region_placement * field_placement * grid_original_transform * index`.
+For mesh boundary media, the medium's placement supplies `region_placement`.
+Field placement is in material-local units; `meters_per_unit` applies to the
+region's world placement. Different attributes can use different files, grids,
+original transforms and placements. Their extent and background do not activate
+the medium or expand density support. A homogeneous region uses constant density
+one. Assets are shared by file/grid, independently of placement; ordinary
+attributes build no density majorant/control hierarchy.
+
+Transport queries distinguish constant extinction, scattering and source terms.
+Changing albedo or anisotropy does not change shadow transmittance or its control
+field. Shadow queries read no material attributes. Scattering queries omit HG;
+real event phase evaluation caches local HG and RGB scattering weights. Both
+distance sampling and phase use the same ray-local coordinate arithmetic.
+Constant materials retain specialized evaluation without attribute buffers.
+
+Thermal emission multiplies the local absorption coefficient by the blackbody
+source. White albedo therefore removes absorption-based thermal emission while
+preserving independent emission. Source proposals use conservative ranges,
+including spatial sources within homogeneous extinction. Independent emission
+grids retain their own finite support, including when extinction is zero.
+
+Generate the supplied examples with:
+
+```powershell
+build-release/sowilo_volume_fixture.exe out/volume-example/density.vdb out/volume-example/attributes.vdb
+build-release/sowilo.exe --backend vulkan --validate scenes/volumes/spatial-smoke.json
+build-release/sowilo.exe --backend vulkan scenes/volumes/spatial-smoke.json --spp 64 --film exr --path out/volume-example --out spatial-smoke
+build-release/sowilo.exe --backend vulkan scenes/volumes/anisotropy-smoke.json --spp 64 --film exr --path out/volume-example --out anisotropy-smoke
+```
+
+The first-stage verification results and upload/timing measurements are recorded
+in [spatial volume material validation](volume-material-validation.md).
+
+The first scene varies RGB scattering and HG independently. The second keeps
+albedo constant and varies HG. The attribute file uses signed values, nonzero
+background and an original voxel transform different from density.
 
 ## Mesh medium boundaries
 

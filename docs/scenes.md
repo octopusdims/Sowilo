@@ -9,7 +9,8 @@ bounded homogeneous/grid media, perspective/thin-lens, orthographic and panorama
 pixel reconstruction filters and continuous translation motion blur.
 Unsupported properties and types are errors; they are not discarded or approximated
 by the loader. Object and resource IDs must be unique within their respective arrays.
-The `media` and `volumes` schemas, instance `interior`/`exterior`, camera media,
+The `volume_fields`, `volume_materials`, `media` and `volumes` schemas,
+instance `interior`/`exterior`, camera media,
 emission fields, coefficient units and OpenVDB/NanoVDB restrictions
 are documented in [volume rendering](volumes.md).
 

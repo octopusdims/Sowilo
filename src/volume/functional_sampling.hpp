@@ -184,7 +184,27 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes, V3 origi
                 control.c[0] = segment.homogeneous_extinction;
                 const TransmittancePiece piece{Float{t}, segment.end, absolute_components(prefix_guide),
                                                segment.homogeneous_extinction, control};
-                if_(scatter & (maximum_component(segment.homogeneous_scattering) > 0.f), [&] {
+                // Constant extinction does not imply constant scattering. Keep
+                // the analytic transmittance proposal, evaluating albedo at
+                // actual quadrature nodes for spatial material fields.
+                if_(scatter & segment.scattering_varying & (maximum_component(segment.scattering_average) > 0.f), [&] {
+                    DistanceReservoir node;
+                    node.observe_scattering(piece, proposal_importance, candidate_state, invalid,
+                                             [&](F position) { return walker.scattering(position); },
+                                             fluence, settings.quadrature_samples);
+                    if_((node.mass > 0.f) & (invalid == 0u), [&] {
+                        collision_mass += node.mass;
+                        if_(open_random(candidate_state) * collision_mass < node.mass, [&] {
+                            selected_distance = node.distance;
+                            selected_numerator = original * prefix_target *
+                                                 exponential(segment.homogeneous_extinction, node.distance - t) *
+                                                 node.scattering;
+                            selected_guide = node.transmittance * node.scattering;
+                            selected_weight = node.point_weight;
+                        });
+                    });
+                });
+                if_(scatter & !segment.scattering_varying & (maximum_component(segment.homogeneous_scattering) > 0.f), [&] {
                     DistanceReservoir node;
                     node.observe(
                         piece, proposal_importance * absolute_components(prefix_guide) * segment.homogeneous_scattering,
@@ -238,10 +258,7 @@ FunctionalSample sample_functional_estimator(const GpuVolumes &volumes, V3 origi
                     for_(settings.quadrature_samples, [&](UInt) {
                         const auto position =
                             minimum(next_float_down(segment.end), t + length * open_random(candidate_state));
-                        const PhaseMixture phase(volumes, RayPoint{origin, direction, Float{position}, Float{limit}},
-                                                 medium);
-                        if (statistics) statistics->extinction_queries += 1u;
-                        const auto sigma = phase.scattering_coefficient();
+                        const auto sigma = walker.scattering(position);
                         const auto guide = guide_at(position);
                         Float3 target = guide;
                         if (settings.guide == FunctionalGuideKind::Rrt) target = value_at(position, function_seed);
@@ -360,10 +377,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes, V3 origin, V3 dire
                 collision.observe_scattering(
                     piece, importance, proposal_state, invalid,
                     [&](F position) {
-                        const PhaseMixture phase(volumes, RayPoint{origin, direction, Float{position}, Float{limit}},
-                                                 medium);
-                        if (statistics) statistics->extinction_queries += 1u;
-                        return phase.scattering_coefficient();
+                        return walker.scattering(position);
                     },
                     fluence, settings.quadrature_samples);
             });

@@ -23,7 +23,8 @@ template <class Node> void check_children(const Node &node, const void *buffer, 
 }
 } // namespace
 
-std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path &path, const std::string &name) {
+namespace {
+template <bool Density> auto load_nvdb(const std::filesystem::path &path, const std::string &name) {
     auto handle = nanovdb::io::readGrid(path.string(), name);
     const auto bytes = handle.bufferSize();
     const auto *grid = handle.grid<float>();
@@ -51,6 +52,16 @@ std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path
         for (unsigned c = 0; c < 3; ++c) index_to_object(r, c) = float(map.mMatD[3 * r + c]);
         index_to_object(r, 3) = float(map.mVecD[r]);
     }
-    return std::make_shared<DensityGrid>(prepare_density_grid(handle, index_to_object));
+    if constexpr (Density)
+        return std::make_shared<DensityGrid>(prepare_density_grid(handle, index_to_object));
+    else
+        return std::make_shared<FieldAsset>(prepare_field_asset(handle, index_to_object));
+}
+} // namespace
+std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path &path, const std::string &name) {
+    return load_nvdb<true>(path, name);
+}
+std::shared_ptr<const FieldAsset> load_nvdb_field(const std::filesystem::path &path, const std::string &name) {
+    return load_nvdb<false>(path, name);
 }
 } // namespace sowilo

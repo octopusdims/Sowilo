@@ -33,12 +33,12 @@ inline Float3 sample_phase(V3 w, F g, F u, F v) {
 // phase mixture and the full scalar proposal PDF for every sampled direction.
 class PhaseMixture {
     std::vector<Float3> scattering;
-    std::vector<float> anisotropy;
+    std::vector<Float> anisotropy;
     Float3 total = runes::float3{};
     Float proposal_total = 0.f;
-    void add(const GpuVolume &v, F density) {
-        scattering.push_back(scale(Float3{to_runes(v.sigma_s)}, density));
-        anisotropy.push_back(v.g);
+    void add(const GpuVolume &v, V3 local, F density) {
+        scattering.push_back(scattering_at(v, local, density));
+        anisotropy.push_back(anisotropy_at(v, local));
         total = total + scattering.back();
         proposal_total += maximum_component(scattering.back());
     }
@@ -48,20 +48,20 @@ class PhaseMixture {
     // share exactly the same coordinate arithmetic and half-open ray interval.
     PhaseMixture(const GpuVolumes &volumes, const RayPoint &point, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
-            if (std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) == 0.f) continue;
+            if (!volume_has_scattering(v)) continue;
             RayDensityQuery query(v, point.origin, point.direction, point.limit, medium);
-            add(v, query.density(point.distance));
+            add(v, query.origin + scale(query.direction, point.distance), query.density(point.distance));
         }
     }
     PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
         for (const auto &v : volumes.regions) {
-            if (std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) == 0.f) continue;
+            if (!volume_has_scattering(v)) continue;
             const auto p = transformed(v.world_to_local, position, true);
             Bool inside = v.unbounded ? Bool{true} : contains(v.bounds, p);
             if (v.medium_id) inside = inside & (medium == v.medium_id);
             Float density = 0.f;
             if_(inside, [&] { density = density_at(v, p); });
-            add(v, density);
+            add(v, p, density);
         }
     }
     struct Evaluation {
@@ -73,7 +73,7 @@ class PhaseMixture {
         Float3 sum = runes::float3{};
         Float pdf = 0.f;
         for (unsigned i = 0; i < scattering.size(); ++i) {
-            const auto p = phase(w, wi, Float{anisotropy[i]});
+            const auto p = phase(w, wi, anisotropy[i]);
             sum = sum + scale(scattering[i], p);
             pdf += maximum_component(scattering[i]) * p;
         }

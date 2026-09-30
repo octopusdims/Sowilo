@@ -462,6 +462,51 @@ std::shared_ptr<DensityGrid> field(float value) {
     auto handle = nanovdb::tools::createNanoGrid(grid, nanovdb::tools::StatsMode::Disable);
     return std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
 }
+void boundary_thermal_material_proposal(Device &device) {
+    HostScene host;
+    host.camera = {{13, 1, -3}, {13, 1, 4}, {0, 1, 0}, 45};
+    auto material = std::make_shared<MediumMaterial>(MediumMaterial{
+        .name = "thermal", .extinction = {.2f, .3f, .4f}, .albedo = field_constant(Vec3{.25f, .5f, .75f})});
+    Medium medium{.name = "boundary thermal", .kind = MediumKind::Homogeneous};
+    medium.material = material;
+    medium.temperature_grid = field(3000);
+    medium.emission_scale = 1e-5f;
+    Mat4 placement;
+    placement(0, 0) = placement(1, 1) = placement(2, 2) = 2.f;
+    placement(0, 3) = 10.f; placement(1, 3) = -2.f; placement(2, 3) = 1.f;
+    medium.object_to_world = placement;
+    host.media.push_back(std::move(medium));
+    host.materials.push_back({.name = "interface", .kind = MaterialKind::Interface});
+    host.meshes.push_back(make_box_mesh({0, 0, 0}, {3, 3, 3}));
+    host.instances.push_back({.mesh_index = 0,
+                              .material_index = 0,
+                              .object_to_world = placement,
+                              .world_to_object = inverse_affine(placement),
+                              .reverse_orientation = true,
+                              .medium_interface = MediumInterface{0u, ~0u}});
+    const auto resources = prepare_render_resources(device, host, RenderSettings{});
+    check(resources.volumes.regions.size() == 1 && resources.volumes.regions[0].thermal &&
+              resources.volumes.regions[0].unbounded && resources.volumes.emissive,
+          "thermal-only homogeneous boundary material must retain its physical source");
+    check(resources.volumes.emitters.size() == 1,
+          "thermal-only homogeneous boundary material lacks finite emitter proposal");
+    const auto &emitter = resources.volumes.emitters[0];
+    for (unsigned c = 0; c < 8; ++c) {
+        const Vec3 unit{c & 4 ? 1.f : 0.f, c & 2 ? 1.f : 0.f, c & 1 ? 1.f : 0.f};
+        const auto expected = transform_point(placement, unit * 3.f);
+        const auto actual = transform_point(emitter.unit_to_world, unit);
+        near(length(actual - expected), 0, 1e-6,
+             "boundary thermal proposal must cover transformed mesh support");
+    }
+
+    auto white = std::make_shared<MediumMaterial>(*material);
+    white->albedo = field_constant(Vec3{1, 1, 1});
+    host.media[0].material = white;
+    const auto conservative = prepare_render_resources(device, host, RenderSettings{});
+    check(!conservative.volumes.emissive && conservative.volumes.emitters.empty() &&
+              !conservative.volumes.regions[0].thermal,
+          "white albedo must suppress both thermal source and emitter proposal");
+}
 void grid_sources(Device &device, unsigned count) {
     HostScene host;
     host.media.push_back({.name = "density", .kind = MediumKind::Grid, .grid = field(1), .emission = {2, 1, .5f}});
@@ -562,6 +607,7 @@ int main(int argc, char **argv) {
         mis_energy(device, native ? 32768 : 4096, 2.f, false);
         mis_energy(device, native ? 32768 : 4096, .15f, true);
         grid_sources(device, native ? 32768 : 4096);
+        boundary_thermal_material_proposal(device);
         if (native) native_integration(device);
         if (native) scattering_integration(device);
         return 0;

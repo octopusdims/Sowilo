@@ -1,0 +1,20 @@
+{
+  "format": "sowilo.scene",
+  "integrator": {"type": "path"},
+  "camera": {"type": "pinhole", "origin": [3, 1, -5], "target": [0, 0.1, 0], "fov": 40},
+  "film": {"resolution": [512, 512]},
+  "volume_fields": [
+    {"id": "direction", "type": "grid", "filename": "../../out/volume-example/attributes.vdb", "grid": "direction", "translate": [0, 0.2, 0]},
+    {"id": "g", "type": "remap", "input": "direction", "scale": 1.6, "offset": 0}
+  ],
+  "volume_materials": [{"id": "smoke-phase", "extinction": [2.1, 2.1, 2.1], "albedo": [0.95, 0.95, 0.95], "anisotropy": "g"}],
+  "media": [{"id": "smoke", "type": "grid", "filename": "../../out/volume-example/density.vdb", "material": "smoke-phase"}],
+  "volumes": [{"id": "smoke-region", "medium": "smoke"}],
+  "surfaces": [{"id": "matte", "type": "matte", "color": [0.35, 0.35, 0.35]}],
+  "area_emitters": [{"id": "key", "type": "area", "radiance": [14, 12, 9], "double_sided": true}],
+  "geometry": [
+    {"id": "floor", "type": "quad", "p0": [-8, -1.3, -8], "p1": [-8, -1.3, 8], "p2": [8, -1.3, 8], "p3": [8, -1.3, -8]},
+    {"id": "light", "type": "quad", "p0": [-1.5, 3, -1.5], "p1": [1.5, 3, -1.5], "p2": [1.5, 3, 1.5], "p3": [-1.5, 3, 1.5]}
+  ],
+  "instances": [{"id": "floor", "geometry": "floor", "surface": "matte"}, {"id": "light", "geometry": "light", "surface": "matte", "area_emitter": "key"}]
+}

@@ -55,6 +55,9 @@ struct HostScene {
     std::vector<AreaEmitter> emitters;
     std::vector<AnalyticLight> lights;
     std::optional<Environment> environment;
+    // Named volume nodes are immutable and shareable across materials/media.
+    std::vector<VolumeFieldRef> volume_fields;
+    std::vector<std::shared_ptr<const MediumMaterial>> volume_materials;
 };
 
 // Reads and validates a sowilo.scene document; performs no GPU work.

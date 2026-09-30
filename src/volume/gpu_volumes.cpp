@@ -25,6 +25,17 @@ void validate_medium(const Medium &medium) {
     if (medium.temperature_grid)
         validate_temperature_range(medium.temperature_grid->maximum(), medium.temperature_offset,
                                    medium.temperature_scale);
+    if (medium.material) {
+        const auto &m = *medium.material;
+        if (!nonnegative(m.extinction) || !m.albedo || !m.anisotropy ||
+            m.albedo->type != VolumeFieldType::Color || m.anisotropy->type != VolumeFieldType::Scalar ||
+            !finite(m.albedo->lower) || !finite(m.albedo->upper) ||
+            m.albedo->lower.x < 0.f || m.albedo->lower.y < 0.f || m.albedo->lower.z < 0.f ||
+            m.albedo->upper.x > 1.f || m.albedo->upper.y > 1.f || m.albedo->upper.z > 1.f ||
+            !valid_phase_asymmetry(m.anisotropy->lower.x) || !valid_phase_asymmetry(m.anisotropy->upper.x))
+            throw std::invalid_argument(
+                "volume material requires nonnegative extinction, RGB albedo in [0,1] and -1 < g < 1");
+    }
 }
 
 struct GridBuffers {
@@ -34,7 +45,8 @@ struct GridBuffers {
     std::vector<MajorantNode> nodes;
     VolumeBounds bounds;
 };
-GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid, VolumeControlSettings settings) {
+GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid, VolumeControlSettings settings,
+                           FieldUploadCache &fields) {
     DensityHierarchy control_hierarchy;
     const bool rebuild = settings.resolution || settings.kind != VolumeControlKind::Constant ||
                          settings.grid != VolumeControlGrid::Bounds;
@@ -50,7 +62,7 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
                          std::bit_cast<std::uint32_t>(node.minimum), std::bit_cast<std::uint32_t>(node.average)});
     }
     // Runes also checks the backend's actual maximum storage-buffer range.
-    auto density = check_gpu(device.create_buffer<std::uint32_t>(grid.nano.words));
+    auto density = fields.asset_buffer(grid);
     auto majorants = check_gpu(device.create_buffer<runes::uint4>(nodes));
     runes::Buffer<runes::float4> trilinear;
     if (!control_hierarchy.controls.empty()) {
@@ -73,6 +85,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
     GpuVolumes result;
     result.trilinear = settings.kind != VolumeControlKind::Constant;
     std::map<const DensityGrid *, GridBuffers> shared;
+    FieldUploadCache fields(device);
     using ControlKey = std::tuple<const DensityGrid *, double, double, double, double>;
     std::map<ControlKey, runes::Buffer<runes::float3>> controls;
     runes::Buffer<runes::float3> blackbody;
@@ -80,7 +93,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
     auto buffers = [&](const DensityGrid &grid) -> const GridBuffers & {
         auto [it, inserted] = shared.try_emplace(&grid);
         if (inserted) {
-            it->second = upload_density(device, grid, settings);
+            it->second = upload_density(device, grid, settings, fields);
             result.density_bytes += grid.nano.words.size() * 4;
             result.majorant_bytes += it->second.nodes.size() * sizeof(runes::uint4);
             if (!it->second.trilinear.empty())
@@ -94,8 +107,14 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         if (medium.kind == MediumKind::Vacuum) return;
         validate_medium(medium);
         const auto extinction = maximum_extinction(medium);
-        const bool thermal = medium.temperature_grid && medium.emission_scale > 0.f &&
-                             std::max({medium.sigma_a.x, medium.sigma_a.y, medium.sigma_a.z}) > 0.f;
+        const auto absorption = medium.material
+                                    ? medium.material->extinction * (Vec3{1, 1, 1} - medium.material->albedo->lower)
+                                    : medium.sigma_a;
+        const auto st = medium.material ? medium.material->extinction : medium.sigma_a;
+        const auto a = medium.material ? medium.material->albedo->lower : Vec3{};
+        const bool has_absorption = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) ||
+                                    (st.z > 0.f && a.z < 1.f);
+        const bool thermal = medium.temperature_grid && medium.emission_scale > 0.f && has_absorption;
         const bool emissive = std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f || thermal;
         if (extinction == 0.f && !emissive) return;
         GpuVolume v;
@@ -105,6 +124,13 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         v.sigma_a = medium.sigma_a;
         v.sigma_s = medium.sigma_s;
         v.g = medium.g;
+        if (medium.material) {
+            v.material = true;
+            v.sigma_t = medium.material->extinction;
+            v.scattering_upper = v.sigma_t * medium.material->albedo->upper;
+            v.absorption_upper = absorption;
+            v.scattering_varying = !medium.material->albedo->constant();
+        }
         v.grid = medium.kind == MediumKind::Grid;
         v.medium_id = region.boundary_medium ? region.medium_index + 1u : 0u;
         v.unbounded = region.boundary_medium && !v.grid;
@@ -115,6 +141,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             const auto &grid = *medium.grid;
             if (!has_volume_density(medium)) return;
             v.world_to_local = grid.object_to_index * v.world_to_local;
+            v.local_to_material = grid.index_to_object;
             (void)inverse_affine(v.world_to_local);
             v.bounds = volume_local_bounds(region, medium);
             v.root_byte = grid.nano.root_byte;
@@ -125,28 +152,33 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             v.density = data.density;
             v.majorants = data.majorants;
             v.trilinear_control = data.trilinear;
-            if (thermal) {
-                const auto &temperature = *medium.temperature_grid;
-                v.temperature_varying = !temperature.empty();
-                if (v.temperature_varying) v.temperature = buffers(temperature).density;
-                v.temperature_root = temperature.nano.root_byte;
-                v.temperature_bounds = temperature.bounds();
-                v.local_to_temperature = temperature.object_to_index * grid.index_to_object;
-                (void)inverse_affine(v.local_to_temperature);
-                v.temperature_scale = medium.temperature_scale;
-                v.temperature_offset = medium.temperature_offset;
-                v.emission_scale = medium.emission_scale;
-                v.thermal = true;
-                if (!blackbody_uploaded) {
-                    std::vector<runes::float3> samples;
-                    samples.reserve(8193);
-                    for (unsigned i = 0; i <= 8192; ++i)
-                        samples.push_back(to_runes(blackbody_rgb(maximum_blackbody_temperature * i / 8192.)));
-                    blackbody = check_gpu(device.create_buffer<runes::float3>(samples));
-                    blackbody_uploaded = true;
-                }
-                v.blackbody = blackbody;
+        }
+        if (medium.material) {
+            v.albedo = bind_field(upload_field(medium.material->albedo, fields), v.local_to_material);
+            v.anisotropy = bind_field(upload_field(medium.material->anisotropy, fields), v.local_to_material);
+        }
+        if (thermal) {
+            const auto &temperature = *medium.temperature_grid;
+            v.temperature_varying = !temperature.empty();
+            if (v.temperature_varying) v.temperature = buffers(temperature).density;
+            v.temperature_root = temperature.nano.root_byte;
+            v.temperature_bounds = temperature.bounds();
+            v.local_to_temperature = temperature.object_to_index * v.local_to_material;
+            (void)inverse_affine(v.local_to_temperature);
+            v.temperature_scale = medium.temperature_scale;
+            v.temperature_offset = medium.temperature_offset;
+            v.emission_scale = medium.emission_scale;
+            v.thermal = true;
+            v.emission_varying = v.temperature_varying || v.scattering_varying;
+            if (!blackbody_uploaded) {
+                std::vector<runes::float3> samples;
+                samples.reserve(8193);
+                for (unsigned i = 0; i <= 8192; ++i)
+                    samples.push_back(to_runes(blackbody_rgb(maximum_blackbody_temperature * i / 8192.)));
+                blackbody = check_gpu(device.create_buffer<runes::float3>(samples));
+                blackbody_uploaded = true;
             }
+            v.blackbody = blackbody;
         }
         if (!v.unbounded &&
             (!finite(v.bounds.min) || !finite(v.bounds.max) ||
@@ -173,7 +205,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
                 }
                 diagonal = std::max(diagonal, std::sqrt(length_squared));
             }
-            const auto st = v.sigma_a + v.sigma_s;
+            const auto st = volume_extinction(v);
             const double coefficient[]{double(st.x) * v.density_scale, double(st.y) * v.density_scale,
                                        double(st.z) * v.density_scale};
             const ControlKey key{medium.grid.get(), diagonal, coefficient[0], coefficient[1], coefficient[2]};
@@ -215,7 +247,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         if (!(total_bound < double(std::numeric_limits<float>::max()) / 4.))
             throw std::invalid_argument("overlapping extinction majorants exceed FP32 capacity");
         result.emissive |= emissive;
-        result.scattering |= std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) > 0.f;
+        result.scattering |= volume_has_scattering(v);
         if (emissive) emission_proposals.push_back(make_volume_emission_proposal(v, medium));
         result.regions.push_back(std::move(v));
     };
@@ -231,6 +263,7 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
             source.grid = medium.emission_grid;
             source.sigma_a = {};
             source.sigma_s = {};
+            source.material.reset();
             source.density_scale = 1.f;
             source.temperature_grid.reset();
             source.emission_grid.reset();
@@ -238,9 +271,11 @@ GpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> m
         }
     }
     upload_volume_emitters(device, emission_proposals, result);
+    result.field_bytes = fields.bytes - result.density_bytes;
     if (metrics) {
         metrics->count("volume_regions", result.regions.size());
         metrics->count("volume_density_bytes", result.density_bytes);
+        metrics->count("volume_field_bytes", result.field_bytes);
         metrics->count("volume_majorant_bytes", result.majorant_bytes);
         metrics->count("volume_residual_control_bytes", result.residual_control_bytes);
         metrics->count("volume_emitter_bytes", result.emitter_bytes);

@@ -3,6 +3,9 @@
 #include "geometry/obj_loader.hpp"
 #include "light/environment_image_loader.hpp"
 #include "texture/image_loader.hpp"
+#include "volume/density_grid.hpp"
+#include <nanovdb/tools/CreateNanoGrid.h>
+#include <nanovdb/io/IO.h>
 
 #include <nlohmann/json.hpp>
 #include <stb_image_write.h>
@@ -689,6 +692,177 @@ void test_volumes(const std::filesystem::path &temp) {
     document["media"][0]["emission"] = {-1, 0, 0};
     rejects([&] { (void)load(); }, "nonnegative");
 }
+void test_volume_materials(const std::filesystem::path &temp) {
+    Json document{
+        {"format", "sowilo.scene"},
+        {"integrator", {{"type", "path"}}},
+        {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
+        {"volume_fields", Json::array({
+            {{"id", "albedo"}, {"type", "color_ramp"}, {"input", "mapped"},
+             {"points", Json::array({{{"position", 0}, {"value", {.1, .3, .5}}},
+                                    {{"position", 1}, {"value", {.9, .7, .6}}}})}},
+            {{"id", "mapped"}, {"type", "remap"}, {"input", "seed"}, {"scale", -2}, {"offset", .75}},
+            {{"id", "phase"}, {"type", "scalar_ramp"}, {"input", "seed"},
+             {"points", Json::array({{{"position", 0}, {"value", -.5}}, {{"position", .5}, {"value", .5}}})}},
+            {{"id", "rgb"}, {"type", "rgb"}, {"r", "seed"}, {"g", .5}, {"b", .75}},
+            {{"id", "seed"}, {"type", "constant"}, {"value", .25}},
+            {{"id", "signed"}, {"type", "constant"}, {"value", -2}}
+        })},
+        {"volume_materials", Json::array({{{"id", "smoke"}, {"extinction", {.4, .6, .8}},
+                                          {"albedo", "albedo"}, {"anisotropy", "phase"}},
+                                         {{"id", "defaults"}, {"extinction", {1, 2, 3}}}})},
+        {"media", Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"material", "smoke"}, {"ior", 1.1}},
+                               {{"id", "fog-copy"}, {"type", "homogeneous"}, {"material", "smoke"}}})},
+        {"volumes", Json::array({{{"id", "region"}, {"medium", "fog"}, {"min", {-1, -1, 0}}, {"max", {1, 1, 2}}}})}};
+    const auto path = temp / "volume-materials.json";
+    auto load = [&] {
+        write_text(path, document.dump());
+        return load_scene(path);
+    };
+    auto parsed = load();
+    check(parsed.volume_fields.size() == 6 && parsed.volume_materials.size() == 2,
+          "named volume fields/materials inventory");
+    check(parsed.media[0].material == parsed.volume_materials[0] && parsed.media[1].material == parsed.media[0].material,
+          "media share immutable volume material");
+    check(near(parsed.media[0].material->extinction, {.4f, .6f, .8f}) && near(parsed.media[0].ior, 1.1f),
+          "material extinction and medium IOR");
+    check(near(parsed.volume_fields[1]->lower, {.25f, .25f, .25f}) &&
+              near(parsed.volume_fields[1]->upper, {.25f, .25f, .25f}),
+          "forward scalar references and negative affine remap");
+    check(near(parsed.volume_fields[0]->lower, {.3f, .4f, .525f}) &&
+              near(parsed.volume_fields[0]->upper, {.3f, .4f, .525f}),
+          "color ramp range propagation");
+    check(near(parsed.volume_fields[2]->lower.x, 0.f) && near(parsed.volume_fields[3]->lower, {.25f, .5f, .75f}),
+          "scalar ramp and scalar RGB composition");
+    check(near(parsed.volume_materials[1]->albedo->constant_value(), {1, 1, 1}) &&
+              parsed.volume_materials[1]->anisotropy->constant_value().x == 0.f,
+          "new material defaults white albedo and isotropic phase");
+    const Json clean = document;
+    auto bad = [&](std::string_view expected) { rejects([&] { (void)load(); }, expected); document = clean; };
+    document["media"][0]["sigma_s"] = {0, 0, 0};
+    bad("cannot combine");
+    document["media"][0]["material"] = "missing";
+    bad("unknown reference");
+    document["volume_materials"][0]["albedo"] = "missing";
+    bad("unknown reference");
+    document["volume_materials"][0]["albedo"] = "seed";
+    bad("RGB");
+    document["volume_materials"][0]["anisotropy"] = "albedo";
+    bad("scalar");
+    document["volume_materials"][0]["albedo"] = {1.01, 0, 0};
+    bad("[0,1]");
+    document["volume_materials"][0]["anisotropy"] = -1;
+    bad("strictly between");
+    document["volume_materials"][0]["extinction"] = {-1, 0, 0};
+    bad("nonnegative");
+    document["volume_materials"][0].erase("extinction");
+    bad("required property");
+    document["volume_fields"][1]["input"] = "albedo";
+    bad("cycle");
+    document["volume_fields"][1]["input"] = "missing";
+    bad("unknown reference");
+    document["volume_fields"].push_back(document["volume_fields"][0]);
+    bad("duplicate id");
+    document["volume_materials"].push_back(document["volume_materials"][0]);
+    bad("duplicate id");
+    document["volume_fields"][0]["points"][1]["position"] = 0;
+    bad("ramp");
+    document["volume_fields"][3]["r"] = "albedo";
+    bad("scalar");
+    document["volume_fields"][5]["type"] = "noise";
+    bad("unsupported volume field");
+    document["volume_fields"][5]["value"] = 1e100;
+    bad("finite float range");
+
+    // A legacy scene keeps its original coefficient bits without conversion
+    // through sigma_t and albedo, including signed-zero coefficient channels.
+    document.erase("volume_materials");
+    document.erase("volume_fields");
+    document["media"] = Json::array({{{"id", "fog"}, {"type", "homogeneous"},
+                                      {"sigma_a", {.1, .3, -0.0}}, {"sigma_s", {.7, .2, 0.0}}, {"g", .33}}});
+    const auto legacy = load().media[0];
+    check(!legacy.material && std::bit_cast<std::uint32_t>(legacy.sigma_a.x) == std::bit_cast<std::uint32_t>(.1f) &&
+              std::bit_cast<std::uint32_t>(legacy.sigma_a.z) == std::bit_cast<std::uint32_t>(-0.f) &&
+              std::bit_cast<std::uint32_t>(legacy.sigma_s.x) == std::bit_cast<std::uint32_t>(.7f),
+          "legacy constant coefficient bits preserved");
+
+    nanovdb::tools::build::FloatGrid source(.2f, "attribute");
+    source.getAccessor().setValue({0, 0, 0}, -.4f);
+    source.getAccessor().setValue({1, 0, 0}, .8f);
+    source.tree().root().addTile<1>({32, 0, 0}, -.3f, false);
+    source.setTransform(.5, nanovdb::Vec3d(4, 5, 6));
+    nanovdb::io::writeGrid((temp / "attribute.nvdb").string(), nanovdb::tools::createNanoGrid(source));
+    nanovdb::tools::build::FloatGrid density(0.f, "density");
+    density.getAccessor().setValue({0, 0, 0}, 2.f);
+    nanovdb::io::writeGrid((temp / "density.nvdb").string(), nanovdb::tools::createNanoGrid(density));
+
+    document = clean;
+    document["meters_per_unit"] = .01;
+    document["volume_fields"] = Json::array({
+        {{"id", "property"}, {"type", "grid"}, {"filename", "attribute.nvdb"}, {"grid", "attribute"},
+         {"translate", {1, 2, 3}}, {"scale", {2, 3, 4}}},
+        {{"id", "other-placement"}, {"type", "grid"}, {"filename", "attribute.nvdb"}, {"grid", "attribute"},
+         {"translate", {8, 9, 10}}},
+        {{"id", "color"}, {"type", "color_ramp"}, {"input", "property"},
+         {"points", Json::array({{{"position", -.4}, {"value", {0, .2, 1}}},
+                                {{"position", .8}, {"value", {1, .8, .1}}}})}},
+        {{"id", "density-property"}, {"type", "grid"}, {"filename", "density.nvdb"}},
+        {{"id", "density-albedo"}, {"type", "color_ramp"}, {"input", "density-property"},
+         {"points", Json::array({{{"position", 0}, {"value", {.2, .4, .6}}},
+                                {{"position", 2}, {"value", {.8, .7, .3}}}})}}
+    });
+    document["volume_materials"][0]["albedo"] = "color";
+    document["volume_materials"][0]["anisotropy"] = "property";
+    document["media"][0] = {{"id", "fog"}, {"type", "grid"}, {"material", "smoke"}, {"filename", "density.nvdb"}};
+    document["volumes"][0].erase("min");
+    document["volumes"][0].erase("max");
+    parsed = load();
+    check(near(parsed.volume_fields[0]->lower.x, -.4f) && near(parsed.volume_fields[0]->upper.x, .8f),
+          "general attribute importer retains signed values and nonzero background");
+    const auto &first = parsed.volume_fields[0]->binding;
+    const auto &second = parsed.volume_fields[1]->binding;
+    check(first.asset == second.asset && near(first.asset->background, .2f) &&
+              near(first.asset->index_to_object(0, 0), .5f) && near(first.asset->index_to_object(0, 3), 4.f),
+          "field bindings share native grid asset and its original transform");
+    check(near(first.field_to_material(0, 0), 2.f) && near(first.field_to_material(0, 3), 1.f) &&
+              near(second.field_to_material(0, 3), 8.f),
+          "field placements remain independent and apply source unit conversion once at region");
+    const auto &density_asset = *parsed.media[0].grid;
+    check(density_asset.range_max == 2.f && density_asset.maximum() >= density_asset.range_max &&
+              near(density_asset.maximum(), 2.f) && parsed.media[0].material->anisotropy == parsed.volume_fields[0],
+          "independent density and property assets");
+    check(parsed.volume_fields[3]->binding.asset == std::static_pointer_cast<const FieldAsset>(parsed.media[0].grid),
+          "density and attribute roles share one immutable file/grid asset");
+    check(near(parsed.volumes[0].object_to_world(0, 0), .01f), "field placement does not alter region world units");
+    document["volume_materials"][0]["albedo"] = "property";
+    rejects([&] { (void)load(); }, "RGB");
+    document["volume_materials"][0]["albedo"] = "color";
+    document["volume_fields"][0]["scale"] = {0, 1, 1};
+    rejects([&] { (void)load(); }, "invertible");
+    document["volume_fields"][0]["scale"] = {2, 3, 4};
+    document["volume_fields"][0]["grid"] = "missing";
+    rejects([&] { (void)load(); }, "missing");
+    document["volume_fields"][0]["grid"] = "attribute";
+    document["volume_materials"][0]["albedo"] = "density-albedo";
+    document["media"][0]["emission"] = {1, 1, 1};
+    document["media"][0]["emission_grid"] = "density";
+    document["media"][0]["temperature_grid"] = "density";
+    document["media"][0]["temperature_scale"] = 1500;
+    parsed = load();
+    check(parsed.media[0].grid == parsed.media[0].emission_grid && parsed.media[0].grid == parsed.media[0].temperature_grid &&
+              parsed.volume_fields[3]->binding.asset == std::static_pointer_cast<const FieldAsset>(parsed.media[0].grid),
+          "density/emission/temperature/property roles share canonical asset");
+    document["media"][0] = {{"id", "fog"}, {"type", "homogeneous"}, {"material", "smoke"},
+                            {"filename", "density.nvdb"}, {"temperature_grid", "density"}, {"temperature_scale", 1500}};
+    document["volumes"][0]["min"] = {-1, -1, 0};
+    document["volumes"][0]["max"] = {1, 1, 2};
+    parsed = load();
+    check(!parsed.media[0].grid && parsed.media[0].temperature_grid && parsed.media[0].temperature_scale == 1500.f,
+          "homogeneous material permits independent thermal field");
+    check(parsed.volume_fields[3]->binding.asset == std::static_pointer_cast<const FieldAsset>(parsed.media[0].temperature_grid),
+          "homogeneous thermal and attribute roles share canonical asset");
+}
+
 void test_medium_boundaries(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     document.erase("environment_medium");
@@ -735,6 +909,7 @@ int main() {
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_volumes(temp.path);
+        test_volume_materials(temp.path);
         test_medium_boundaries(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
