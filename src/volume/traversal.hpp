@@ -2,34 +2,14 @@
 #include "volume/medium_ray_query.hpp"
 #include "volume/tracking_options.hpp"
 #include "volume/control_polynomial.hpp"
+#include "volume/interval.hpp"
+#include "volume/runtime_traversal.hpp"
 #include <algorithm>
 #include <limits>
 #include <memory>
 #include <vector>
 
 namespace sowilo::gpu::volume {
-struct Interval {
-    Float end;
-    // Pure extinction bound and actual collision/source Poisson rate are
-    // distinct: source-only grids need candidates even with zero extinction.
-    Float extinction_majorant = 0.f, candidate_rate = 0.f;
-    // Conservative heterogeneous RGB bounds, including independently varying
-    // physical fields even when no density grid exists, excluding constant terms.
-    Float3 heterogeneous_extinction_bound = runes::float3{};
-    Float3 heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
-    Float3 heterogeneous_extinction_control = runes::float3{};
-    ControlPolynomial polynomial;
-    Float3 residual_minimum = runes::float3{}, residual_maximum = runes::float3{};
-    // Importance/support proxies, never substitutes for physical coefficients.
-    Float3 scattering_average = runes::float3{};
-    // Source proposal includes density grids and material-varying homogeneous
-    // emission. This proxy only establishes support, never replaces emission.
-    Float grid_source_bound = 0.f;
-    Float3 homogeneous_extinction = runes::float3{}, homogeneous_scattering = runes::float3{};
-    Float3 homogeneous_emission = runes::float3{};
-    Bool heterogeneous = false;
-    Bool scattering_varying = false, emission_varying = false;
-};
 struct RegionTraversalCursor {
     const RayRegionGeometry &geometry;
     const GpuVolume *const region;
@@ -293,6 +273,7 @@ class RegionRay : public RegionTraversalCursor {
 };
 
 class MediumTraversalCursor {
+    std::unique_ptr<RuntimeTraversalCursor> runtime_;
     std::vector<std::unique_ptr<RegionTraversalCursor>> rays;
     bool include_emission;
     TrackingStatistics *statistics;
@@ -302,14 +283,20 @@ class MediumTraversalCursor {
     explicit MediumTraversalCursor(const MediumRayQuery &query, TrackingStatistics *stats = nullptr,
                                    bool control = true)
         : include_emission(query.includes_emission()), statistics(stats), trilinear(query.trilinear() && control) {
+        if (query.runtime()) {
+            runtime_ = std::make_unique<RuntimeTraversalCursor>(*query.runtime(), stats, control);
+            return;
+        }
         for (const auto &ray : query.regions()) rays.push_back(std::make_unique<RegionTraversalCursor>(*ray));
     }
     // Reset mutable caches without changing the ray, emission policy, query
     // statistics, or any estimator-owned random stream/progress.
     void reset() {
+        if (runtime_) { runtime_->reset(); return; }
         for (auto &ray : rays) ray->reset();
     }
     Interval interval(F t, F limit, bool control = true) {
+        if (runtime_) return runtime_->interval(t, limit, control);
         if (statistics) statistics->intervals += 1u;
         Interval result{Float{limit}};
         for (auto &r : rays) r->interval(t, result, include_emission);
@@ -327,6 +314,7 @@ class MediumTraversalCursor {
         return result;
     }
     Coefficients coefficients(F t) {
+        if (runtime_) return runtime_->coefficients(t);
         if (statistics) statistics->extinction_queries += 1u;
         Coefficients result;
         for (auto &r : rays) {
@@ -341,6 +329,7 @@ class MediumTraversalCursor {
         return result;
     }
     Float3 scattering(F t) {
+        if (runtime_) return runtime_->scattering(t);
         if (statistics) statistics->extinction_queries += 1u;
         Float3 result = runes::float3{};
         for (auto &r : rays) {
@@ -350,6 +339,7 @@ class MediumTraversalCursor {
         return result;
     }
     Float3 heterogeneous_extinction(F t) {
+        if (runtime_) return runtime_->heterogeneous_extinction(t);
         if (statistics) statistics->extinction_queries += 1u;
         Float3 result = runes::float3{};
         for (auto &r : rays)
@@ -359,6 +349,7 @@ class MediumTraversalCursor {
     }
     // Source terms not integrated analytically by homogeneous_emission.
     Float3 grid_emission(F t) {
+        if (runtime_) return runtime_->grid_emission(t);
         if (statistics) statistics->emission_queries += 1u;
         Float3 result = runes::float3{};
         for (auto &r : rays)

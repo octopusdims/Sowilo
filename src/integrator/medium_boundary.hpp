@@ -72,7 +72,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
                                        volume::TransmittanceMethod method = {},
                                        const volume::TransmittanceOptions &options = {}) {
     Float3 tr = runes::float3{1, 1, 1};
-    if (!scene.has_medium_interfaces && volumes.regions.empty()) {
+    if (!scene.has_medium_interfaces && volumes.empty()) {
         if_(!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed), [&] { tr = runes::float3{}; });
         return tr;
     }
@@ -84,7 +84,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
         if_else(
             unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed),
             [&] {
-                if (!volumes.regions.empty())
+                if (!volumes.empty())
                     tr = volume::transmittance(volumes, shadow.origin, direction, limit, volume_seed, invalid, medium,
                                                method, options);
             },
@@ -95,7 +95,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
         scene, materials, shadow.origin, direction, limit, shadow.t_min * length, cone_width, cone_spread, cutout_seed,
         medium, invalid, [&](F tmin) { return (tmin < limit) & (volume::absolute_max_component(tr) > 0.f); },
         [&](F start, F end, UInt current_medium) {
-            if (!volumes.regions.empty())
+            if (!volumes.empty())
                 tr = tr * volume::transmittance(volumes, shadow.origin + scale(direction, start), direction,
                                                 end - start, sampling::pcg_step(volume_seed), invalid, current_medium,
                                                 method, options);

@@ -1,4 +1,5 @@
 #pragma once
+#include "volume/runtime_volumes.hpp"
 #include "volume/medium.hpp"
 #include "volume/field_sampling.hpp"
 #include "volume/gpu_phase.hpp"
@@ -68,6 +69,11 @@ struct GpuVolumes {
     bool scattering{};
     std::uint64_t residual_control_bytes{};
     bool trilinear{};
+    std::shared_ptr<const RuntimeVolumes> runtime;
+    [[nodiscard]] std::size_t region_count() const { return runtime ? runtime->region_count : regions.size(); }
+    [[nodiscard]] std::size_t emitter_count() const { return runtime ? runtime->emitter_count : emitters.size(); }
+    [[nodiscard]] bool empty() const { return region_count() == 0; }
+    [[nodiscard]] bool has_emitters() const { return emitter_count() != 0; }
 };
 inline Vec3 volume_extinction(const GpuVolume &v) { return v.material ? v.sigma_t : v.sigma_a + v.sigma_s; }
 inline Vec3 volume_scattering_bound(const GpuVolume &v) { return v.material ? v.scattering_upper : v.sigma_s; }
@@ -93,5 +99,9 @@ inline bool volume_emission_constant(const GpuVolume &v) { return !v.grid && !v.
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] GpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
                                         StartupMetrics * = nullptr, VolumeControlSettings = {});
+// Runtime tables and aggregates capture a fixed resource count. The legacy
+// uploader remains available for low-level descriptor contract checks.
+[[nodiscard]] GpuVolumes upload_compact_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
+                                              StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

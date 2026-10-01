@@ -1,15 +1,11 @@
 #pragma once
 #include "volume/density_sampling.hpp"
+#include "volume/runtime_medium_query.hpp"
 #include <algorithm>
 #include <memory>
 #include <vector>
 
 namespace sowilo::gpu::volume {
-struct ScatteringSupport {
-    Bool valid = false;
-    Float begin = 0.f, end = 0.f;
-};
-
 // Immutable geometry for one complete physical ray segment. It contains no
 // density accessor or control-cell cache, so independent traversal cursors may
 // safely visit the segment in different orders. GPU volumes must outlive it.
@@ -18,10 +14,16 @@ class MediumRayQuery {
     Float3 origin_, direction_;
     Float limit_;
     bool include_emission_, trilinear_;
+    std::unique_ptr<const RuntimeMediumRayQuery> runtime_;
 
   public:
     MediumRayQuery(const GpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
         : origin_(o), direction_(d), limit_(limit), include_emission_(emission), trilinear_(volumes.trilinear) {
+        if (volumes.runtime) {
+            runtime_ = std::make_unique<const RuntimeMediumRayQuery>(volumes.runtime->tables, volumes.runtime->aggregate,
+                                                                    o, d, limit, medium, emission, trilinear_);
+            return;
+        }
         for (const auto &v : volumes.regions) {
             const auto extinction = volume_extinction(v);
             // Keep the legacy resource selection and region order. An emitting
@@ -31,6 +33,7 @@ class MediumRayQuery {
         }
     }
     const auto &regions() const { return rays_; }
+    const RuntimeMediumRayQuery *runtime() const { return runtime_.get(); }
     const Float3 &origin() const { return origin_; }
     const Float3 &direction() const { return direction_; }
     const Float &limit() const { return limit_; }
@@ -41,6 +44,7 @@ class MediumRayQuery {
     // physical segment and active boundary medium. Gaps deliberately remain in
     // the hull; a distance proposal there simply has zero physical contribution.
     ScatteringSupport scattering_support() const {
+        if (runtime_) return runtime_->scattering_support();
         ScatteringSupport result;
         result.begin = limit_;
         for (const auto &ray : rays_) {

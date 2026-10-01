@@ -5,6 +5,8 @@
 #include "renderer/resources.hpp"
 #include "light/source_sampling.hpp"
 #include "test_device.hpp"
+#include "volume_test_upload.hpp"
+#include "volume/runtime_volumes.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <algorithm>
 #include <array>
@@ -143,7 +145,7 @@ GpuVolumes upload(Device &device, const Scenario &s) {
         media.push_back(std::move(medium));
         regions.push_back({.medium_index = i, .bounds = {{0, 0, 0}, {7, 7, 7}}});
     }
-    return upload_volumes(device, media, regions);
+    return test_upload_volumes(device, media, regions);
 }
 
 std::array<Moments, 3> sample_means(Device &device, const Scenario &s, unsigned count,
@@ -438,6 +440,9 @@ void native_area_energy(Device &device, unsigned count, bool split_by_interface 
     auto settings = direct_settings();
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator integrator(device, geometry, resources, 8, 8, settings);
     (void)integrator.render_batch(std::max(128u, count / 64u));
     const auto actual = film_moments(integrator.film());
@@ -495,6 +500,9 @@ void native_multisource_energy(Device &device, unsigned count) {
                                (split_by_interface ? " split" : " whole");
             std::cout << label << " started" << std::endl;
             const auto resources = prepare_render_resources(device, host, settings);
+            check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+            check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+                  "renderer resources retained legacy volume descriptors");
             check(resources.lights.count == 4u,
                   "multi-area fixture must contain four independently selected triangles");
             if (kind == LightSamplerKind::Bvh) verify_spatial_pmf_shift(device, resources.light_sampler);
@@ -509,7 +517,7 @@ void native_multisource_energy(Device &device, unsigned count) {
         }
     }
 }
-void native_transmittance_methods(Device &device, unsigned count) {
+void native_transmittance_methods(Device &device, unsigned count, unsigned selected_method = ~0u) {
     constexpr std::array methods{TransmittanceKind::Delta,
                                  TransmittanceKind::Ratio,
                                  TransmittanceKind::ResidualDelta,
@@ -520,15 +528,22 @@ void native_transmittance_methods(Device &device, unsigned count) {
                                  TransmittanceKind::PowerSeriesCmf,
                                  TransmittanceKind::UnbiasedRayMarching,
                                  TransmittanceKind::PowerSeriesCmfMajorant};
+    if (selected_method != ~0u && selected_method >= methods.size())
+        throw std::invalid_argument("unknown native transmittance method case");
     const auto host = native_area_scene();
     const auto expected = area_reference();
     const auto geometry = upload_scene(device, host);
     auto settings = direct_settings();
     const auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     // Homogeneous control is intentional: this isolates compatibility of each
     // connection estimator with distance/phase MIS. Heterogeneous statistics
     // and URM scratch replay have separate tests, with independent references.
-    for (const auto method : methods) {
+    for (unsigned index = 0; index < methods.size(); ++index) {
+        if (selected_method != ~0u && selected_method != index) continue;
+        const auto method = methods[index];
         settings.transmittance = method;
         const auto label = std::string{"native transmittance "} + std::string{transmittance_name(method)};
         std::cout << label << " started" << std::endl;
@@ -565,6 +580,9 @@ void native_independent_source(Device &device, unsigned count) {
     settings.volume_statistics = true;
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     check(resources.volumes.emissive && !resources.volumes.scattering, "independent source fixture classification");
     MegaPathIntegrator zero(device, geometry, resources, 8, 8, settings);
     (void)zero.render_batch(std::max(128u, count / 64u));
@@ -593,6 +611,9 @@ void native_replay_and_statistics(Device &device, VolumeDirectSamplingKind direc
     settings.volume_statistics = true;
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     auto stream = require(device.default_stream());
     auto complete = [&](MegaPathIntegrator &integrator, unsigned count) {
         const auto first = integrator.completed_spp();
@@ -654,7 +675,13 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(backend);
         const unsigned count = argc > 3 ? unsigned(std::stoul(argv[3])) : backend == "interpreter" ? 2048u : 32768u;
         auto run = [&](const char *name, auto test) {
-            if (argc > 2 && std::string_view{argv[2]} != name && std::string_view{argv[2]} != "all") return;
+            if (argc > 2) {
+                const std::string_view selection{argv[2]};
+                const bool production = std::string_view{name}.starts_with("native-");
+                const bool replay_group = selection == "native-replay" &&
+                                          std::string_view{name}.starts_with("native-replay-");
+                if (selection == "core" ? production : selection != name && selection != "all" && !replay_group) return;
+            }
             const auto start = std::chrono::steady_clock::now();
             std::cout << name << " started" << std::endl;
             test();
@@ -690,10 +717,14 @@ int main(int argc, char **argv) {
             run("native-area", [&] { native_area_energy(device, count); });
             run("native-interface", [&] { native_area_energy(device, count, true); });
             run("native-multisource", [&] { native_multisource_energy(device, count); });
-            run("native-methods", [&] { native_transmittance_methods(device, count); });
+            run("native-methods", [&] {
+                native_transmittance_methods(device, count, argc > 4 ? unsigned(std::stoul(argv[4])) : ~0u);
+            });
             run("native-source", [&] { native_independent_source(device, count); });
-            run("native-replay", [&] {
+            run("native-replay-mis", [&] {
                 native_replay_and_statistics(device, VolumeDirectSamplingKind::DistanceEquiangularMis);
+            });
+            run("native-replay-collision", [&] {
                 native_replay_and_statistics(device, VolumeDirectSamplingKind::Collision);
             });
         }

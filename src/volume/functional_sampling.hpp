@@ -352,7 +352,7 @@ FunctionalSample sample_functional(const GpuVolumes &volumes, V3 origin, V3 dire
         throw std::invalid_argument("functional guide rate and quadrature count must be positive");
     if_(!finite3(importance) | (maximum_component(-importance) > 0.f) | !(maximum_component(importance) > 0.f),
         [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
-    bool has_grid = false;
+    bool has_grid = volumes.runtime && volumes.runtime->heterogeneous;
     for (const auto &region : volumes.regions) has_grid |= region.grid || region.extinction_varying;
     auto estimator = method.kind();
     const bool tracking = estimator == TransmittanceKind::Delta || estimator == TransmittanceKind::Ratio ||

@@ -78,7 +78,7 @@ if(SOWILO_ENABLE_OPENVDB)
     target_link_libraries(sowilo_volume_fixture PRIVATE OpenVDB::openvdb)
 endif()
 add_library(sowilo_gpu_volumes STATIC src/volume/gpu_volumes.cpp src/volume/emitter_distribution.cpp
-    src/volume/field_sampling.cpp)
+    src/volume/field_sampling.cpp src/volume/aggregate.cpp src/volume/volume_arena.cpp src/volume/runtime_volumes.cpp)
 target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime PRIVATE sowilo_volume_data)
 
 include(cmake/ImageDependencies.cmake)
@@ -156,6 +156,10 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
             volume/field_asset volume/field volume/field_sampling volume/phase_descriptor volume/gpu_phase
+            volume/aggregate volume/gpu_volume_tables volume/volume_arena volume/arena_nano_reader
+            volume/ray_query_types volume/interval volume/phase_function volume/emitter_query_types
+            volume/runtime_field volume/runtime_material volume/runtime_medium_query volume/runtime_traversal
+            volume/runtime_phase volume/runtime_emitter_sampling volume/runtime_volumes
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
             volume/medium_ray_query volume/segment_result volume/direct_sampling
             volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
@@ -199,6 +203,11 @@ if(SOWILO_BUILD_TESTS)
     target_link_libraries(sowilo_volume_extinction_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
         sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_extinction.interpreter COMMAND sowilo_volume_extinction_tests interpreter)
+    # One frozen pre-fold reference and the actual production URM entry.
+    # Link Interpreter for test_device, but register only focused Vulkan checks.
+    add_executable(sowilo_volume_urm_fold_tests tests/volume_urm_fold_tests.cpp)
+    target_link_libraries(sowilo_volume_urm_fold_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
+        sowilo_device Runes::Interpreter)
     add_executable(sowilo_volume_transport_tests tests/volume_transport_tests.cpp)
     target_link_libraries(sowilo_volume_transport_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_transport.interpreter COMMAND sowilo_volume_transport_tests interpreter)
@@ -217,6 +226,20 @@ if(SOWILO_BUILD_TESTS)
     add_executable(sowilo_volume_light_tests tests/volume_light_tests.cpp)
     target_link_libraries(sowilo_volume_light_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_light.interpreter COMMAND sowilo_volume_light_tests interpreter)
+    foreach(suite IN ITEMS volume_aggregate volume_arena volume_runtime)
+        add_executable(sowilo_${suite}_tests tests/${suite}_tests.cpp)
+        target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
+            sowilo_device Runes::Interpreter)
+        add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
+    endforeach()
+    # Compile the same physical regression suites against the compact runtime.
+    # The adapter retains explicit low-level legacy descriptor-contract checks.
+    foreach(suite IN ITEMS volume_extinction volume_transport volume_direct volume_function volume_light)
+        add_executable(sowilo_${suite}_compact_tests tests/${suite}_tests.cpp)
+        target_compile_definitions(sowilo_${suite}_compact_tests PRIVATE SOWILO_TEST_COMPACT_VOLUMES=1)
+        target_link_libraries(sowilo_${suite}_compact_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb
+            sowilo_device Runes::Interpreter)
+    endforeach()
     add_executable(sowilo_texture_encoding_tests tests/texture_encoding_tests.cpp)
     target_link_libraries(sowilo_texture_encoding_tests PRIVATE sowilo_core)
     add_test(NAME sowilo.texture_encoding COMMAND sowilo_texture_encoding_tests)
@@ -346,16 +369,266 @@ if(SOWILO_BUILD_TESTS)
         if(SOWILO_ENABLE_${sowilo_backend_upper})
             add_test(NAME sowilo.display.${sowilo_backend_name}
                 COMMAND sowilo_display_tests ${sowilo_backend_name})
-            foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_extinction volume_transport volume_traversal volume_direct volume_direct_numeric volume_function volume_light film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
+            if(sowilo_backend STREQUAL "Vulkan")
+                foreach(contract IN ITEMS low-taps endpoint-taps biased)
+                    add_test(NAME sowilo.volume_urm_fold_${contract}.vulkan
+                        COMMAND sowilo_volume_urm_fold_tests vulkan ${contract})
+                    set_tests_properties(sowilo.volume_urm_fold_${contract}.vulkan PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                endforeach()
+            endif()
+            foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_traversal volume_direct_numeric film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
                 add_test(NAME sowilo.${suite}.${sowilo_backend_name}
                     COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
             endforeach()
-            set_tests_properties(sowilo.mega_path.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
-            if(sowilo_backend STREQUAL "Vulkan")
-                # Debug IR recording and validation exceed the Release test budget.
-                set_tests_properties(sowilo.volume_transport.vulkan PROPERTIES
+            add_test(NAME sowilo.volume_transport.${sowilo_backend_name}
+                COMMAND sowilo_volume_transport_tests ${sowilo_backend_name} core)
+            set_tests_properties(sowilo.volume_transport.${sowilo_backend_name} PROPERTIES
+                TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
+            # These production renderer contracts use the same compact upload in
+            # both test executables. Keep their full checks in individual tests.
+            foreach(contract IN ITEMS urm_batch_publication renders mesh_boundaries absorption_primary)
+                add_test(NAME sowilo.volume_transport_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_transport_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_transport_${contract}.${sowilo_backend_name} PROPERTIES
                     TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
-            endif()
+            endforeach()
+            foreach(suite IN ITEMS volume_light)
+                add_test(NAME sowilo.${suite}.${sowilo_backend_name}
+                    COMMAND sowilo_${suite}_tests ${sowilo_backend_name} core)
+                set_tests_properties(sowilo.${suite}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+            endforeach()
+            # Bound each adapter's original direct core selectors separately.
+            # The original test names keep rgb; production contracts below remain
+            # registered once and retain their original arguments and budgets.
+            foreach(suite IN ITEMS volume_direct volume_direct_compact)
+                foreach(contract IN ITEMS rgb spot zero grid-overlap source degenerate split)
+                    set(direct_core_test_name sowilo.${suite}_${contract}.${sowilo_backend_name})
+                    if(contract STREQUAL "rgb")
+                        set(direct_core_test_name sowilo.${suite}.${sowilo_backend_name})
+                    endif()
+                    add_test(NAME ${direct_core_test_name}
+                        COMMAND sowilo_${suite}_tests ${sowilo_backend_name} ${contract})
+                    # Both live core adapters currently use Release 600 / Debug
+                    # 1200. Preserve those actual budgets for each selector.
+                    set_tests_properties(${direct_core_test_name} PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                endforeach()
+            endforeach()
+            foreach(contract IN ITEMS native-area native-interface native-multisource native-source native-replay-mis native-replay-collision)
+                set(direct_test_name sowilo.volume_direct_${contract}.${sowilo_backend_name})
+                if(contract STREQUAL "native-replay-mis")
+                    set(direct_test_name sowilo.volume_direct_native-replay.${sowilo_backend_name})
+                elseif(contract STREQUAL "native-replay-collision")
+                    set(direct_test_name sowilo.volume_direct_native-replay_collision.${sowilo_backend_name})
+                endif()
+                add_test(NAME ${direct_test_name}
+                    COMMAND sowilo_volume_direct_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(${direct_test_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+            endforeach()
+            foreach(method_case RANGE 0 9)
+                set(method_test_name sowilo.volume_direct_native-methods_${method_case}.${sowilo_backend_name})
+                if(method_case EQUAL 0)
+                    set(method_test_name sowilo.volume_direct_native-methods.${sowilo_backend_name})
+                endif()
+                add_test(NAME ${method_test_name}
+                    COMMAND sowilo_volume_direct_tests ${sowilo_backend_name} native-methods 32768 ${method_case})
+                set_tests_properties(${method_test_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
+            endforeach()
+            foreach(contract IN ITEMS boundary_thermal_material_proposal native_integration scattering_integration)
+                add_test(NAME sowilo.volume_light_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_light_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_light_${contract}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
+            endforeach()
+            set_tests_properties(sowilo.mega_path.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
+            foreach(suite IN ITEMS volume_aggregate volume_arena)
+                if(suite STREQUAL "volume_arena")
+                    add_test(NAME sowilo.${suite}.${sowilo_backend_name}
+                        COMMAND sowilo_${suite}_tests ${sowilo_backend_name} original)
+                else()
+                    add_test(NAME sowilo.${suite}.${sowilo_backend_name}
+                        COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
+                endif()
+                set_tests_properties(sowilo.${suite}.${sowilo_backend_name} PROPERTIES TIMEOUT 400)
+            endforeach()
+            foreach(contract IN ITEMS field-opcodes-color-single field-opcodes-color-dual field-opcodes-scalar)
+                add_test(NAME sowilo.volume_arena_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_arena_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_arena_${contract}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+            endforeach()
+            foreach(contract IN ITEMS field-capacity-2 field-capacity-7 field-capacity-64)
+                add_test(NAME sowilo.volume_arena_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_arena_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_arena_${contract}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+            endforeach()
+            foreach(contract IN ITEMS phase-capabilities-cached phase-capabilities-overflow phase-capabilities-dual)
+                add_test(NAME sowilo.volume_runtime_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_runtime_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_runtime_${contract}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+            endforeach()
+            foreach(contract IN ITEMS region-capacity-1 region-capacity-7 region-capacity-64 region-capacity-96)
+                add_test(NAME sowilo.volume_runtime_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_runtime_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_runtime_${contract}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+            endforeach()
+            foreach(contract IN ITEMS overflow-capabilities-7 overflow-capabilities-64 overflow-capabilities-96)
+                add_test(NAME sowilo.volume_runtime_${contract}.${sowilo_backend_name}
+                    COMMAND sowilo_volume_runtime_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(sowilo.volume_runtime_${contract}.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+            endforeach()
+            # Keep independent runtime contracts bounded and individually visible.
+            # The parity contract keeps the original native test name.
+            foreach(contract IN ITEMS parity overflow constant scaling large-thin emitter phase geometry query-cache query-cache-overflow)
+                if(contract STREQUAL "phase")
+                    foreach(phase_case RANGE 0 6)
+                        set(phase_test_name sowilo.volume_runtime_phase_${phase_case}.${sowilo_backend_name})
+                        if(phase_case EQUAL 0)
+                            set(phase_test_name sowilo.volume_runtime_phase.${sowilo_backend_name})
+                        endif()
+                        add_test(NAME ${phase_test_name}
+                            COMMAND sowilo_volume_runtime_tests ${sowilo_backend_name} phase ${phase_case})
+                        set_tests_properties(${phase_test_name} PROPERTIES
+                            TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+                    endforeach()
+                    continue()
+                endif()
+                set(runtime_test_name sowilo.volume_runtime_${contract}.${sowilo_backend_name})
+                if(contract STREQUAL "parity")
+                    set(runtime_test_name sowilo.volume_runtime.${sowilo_backend_name})
+                endif()
+                add_test(NAME ${runtime_test_name}
+                    COMMAND sowilo_volume_runtime_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(${runtime_test_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,800,400>")
+            endforeach()
+            foreach(suite IN ITEMS volume_light)
+                set(compact_contract)
+                if(suite STREQUAL "volume_transport" OR suite STREQUAL "volume_direct" OR suite STREQUAL "volume_light")
+                    set(compact_contract core)
+                endif()
+                add_test(NAME sowilo.${suite}_compact.${sowilo_backend_name}
+                    COMMAND sowilo_${suite}_compact_tests ${sowilo_backend_name} ${compact_contract})
+                set_tests_properties(sowilo.${suite}_compact.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+            endforeach()
+            # Bound only the compact adapter's original transport core cases.
+            # Legacy core, four production contracts and compact light stay as-is.
+            foreach(contract IN ITEMS transport residual_tracking poisson_cmf_orders loose_majorant_series
+                    paper_series_statistics cmf_guiding voxel_aligned_controls urm_physical_endpoints
+                    marching_common_shift optical_depth_reuse physical_optical_depth_range urm_tail_and_polynomial
+                    urm_scratch_replay signed_collision_and_emission shadow_roulette paper_control
+                    hg phase_mixture majorant_violation tracking_contracts
+                    inactive_regions upload_contract traversal_intervals density_queries
+                    volume_emission emission_independent_transport)
+                set(compact_transport_test_name sowilo.volume_transport_compact_${contract}.${sowilo_backend_name})
+                if(contract STREQUAL "transport")
+                    set(compact_transport_test_name sowilo.volume_transport_compact.${sowilo_backend_name})
+                endif()
+                add_test(NAME ${compact_transport_test_name}
+                    COMMAND sowilo_volume_transport_compact_tests ${sowilo_backend_name} ${contract})
+                set_tests_properties(${compact_transport_test_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+            endforeach()
+            # Preserve every physical extinction contract for both adapters.
+            # Keep the original test names for bounds; shadow methods retain
+            # their original indices, controls, grid modes, seeds and samples.
+            foreach(suite IN ITEMS volume_extinction volume_extinction_compact)
+                foreach(contract IN ITEMS bounds shadows continuation underflow-source replay)
+                    if(contract STREQUAL "shadows")
+                        foreach(method_case RANGE 0 11)
+                            add_test(NAME sowilo.${suite}_shadows_${method_case}.${sowilo_backend_name}
+                                COMMAND sowilo_${suite}_tests ${sowilo_backend_name} shadows ${method_case})
+                            set_tests_properties(sowilo.${suite}_shadows_${method_case}.${sowilo_backend_name} PROPERTIES
+                                TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
+                        endforeach()
+                        continue()
+                    endif()
+                    set(extinction_test_name sowilo.${suite}_${contract}.${sowilo_backend_name})
+                    if(contract STREQUAL "bounds")
+                        set(extinction_test_name sowilo.${suite}.${sowilo_backend_name})
+                    endif()
+                    add_test(NAME ${extinction_test_name}
+                        COMMAND sowilo_${suite}_tests ${sowilo_backend_name} ${contract})
+                    set_tests_properties(${extinction_test_name} PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                endforeach()
+            endforeach()
+            foreach(suite IN ITEMS volume_function volume_function_compact)
+                foreach(contract IN ITEMS tiny_proposal sampling_homogeneous sampling_grid sampling_source
+                        sampling_without_emission sampling_settings sampling_continuous sampling_discontinuous
+                        phase_position_homogeneous phase_position_grid trilinear_integral trilinear_integral_tiny
+                        homogeneous_source estimator_guided_sampling functional_parameters
+                        homogeneous_estimator_extension long_homogeneous_source)
+                    # Each compact functional-parameter config retains all six variants
+                    # and their shared comparisons; the legacy complete contract remains.
+                    if(suite STREQUAL "volume_function_compact" AND contract STREQUAL "functional_parameters")
+                        foreach(parameter_configuration RANGE 0 3)
+                            set(parameter_test_name sowilo.volume_function_compact_functional_parameters_${parameter_configuration}.${sowilo_backend_name})
+                            if(parameter_configuration EQUAL 0)
+                                set(parameter_test_name sowilo.volume_function_compact_functional_parameters.${sowilo_backend_name})
+                            endif()
+                            add_test(NAME ${parameter_test_name}
+                                COMMAND sowilo_volume_function_compact_tests ${sowilo_backend_name} ${contract} ${parameter_configuration})
+                            set_tests_properties(${parameter_test_name} PROPERTIES
+                                TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                        endforeach()
+                        continue()
+                    endif()
+                    # Optional bounded compact-only homogeneous extension configs.
+                    # The legacy adapter keeps its complete twelve-config test.
+                    if(suite STREQUAL "volume_function_compact" AND contract STREQUAL "homogeneous_estimator_extension")
+                        foreach(extension_configuration RANGE 0 11)
+                            set(extension_test_name sowilo.volume_function_compact_homogeneous_estimator_extension_${extension_configuration}.${sowilo_backend_name})
+                            if(extension_configuration EQUAL 0)
+                                set(extension_test_name sowilo.volume_function_compact_homogeneous-extension.${sowilo_backend_name})
+                            endif()
+                            add_test(NAME ${extension_test_name}
+                                COMMAND sowilo_volume_function_compact_tests ${sowilo_backend_name} ${contract} ${extension_configuration})
+                            set_tests_properties(${extension_test_name} PROPERTIES
+                                TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                        endforeach()
+                        continue()
+                    endif()
+                    if(contract STREQUAL "estimator_guided_sampling")
+                        foreach(guiding_configuration RANGE 0 5)
+                            set(guiding_test_name sowilo.${suite}_estimator_guided_sampling_${guiding_configuration}.${sowilo_backend_name})
+                            if(guiding_configuration EQUAL 0)
+                                set(guiding_test_name sowilo.${suite}_guiding.${sowilo_backend_name})
+                            endif()
+                            add_test(NAME ${guiding_test_name}
+                                COMMAND sowilo_${suite}_tests ${sowilo_backend_name} ${contract} ${guiding_configuration})
+                            set_tests_properties(${guiding_test_name} PROPERTIES
+                                TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                        endforeach()
+                        continue()
+                    endif()
+                    set(function_test_name sowilo.${suite}_${contract}.${sowilo_backend_name})
+                    # Retain the five original CTest identities for one exact
+                    # contract each; the remaining names are new registrations.
+                    if(contract STREQUAL "tiny_proposal")
+                        set(function_test_name sowilo.${suite}.${sowilo_backend_name})
+                    elseif(contract STREQUAL "sampling_settings")
+                        set(function_test_name sowilo.${suite}_controls.${sowilo_backend_name})
+                    elseif(contract STREQUAL "phase_position_homogeneous")
+                        set(function_test_name sowilo.${suite}_phase-source.${sowilo_backend_name})
+                    elseif(contract STREQUAL "homogeneous_estimator_extension")
+                        set(function_test_name sowilo.${suite}_homogeneous-extension.${sowilo_backend_name})
+                    endif()
+                    add_test(NAME ${function_test_name}
+                        COMMAND sowilo_${suite}_tests ${sowilo_backend_name} ${contract})
+                    set_tests_properties(${function_test_name} PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                endforeach()
+            endforeach()
             set(sowilo_cli_preview_argument)
             if(SOWILO_BUILD_PREVIEW AND
                ((sowilo_backend STREQUAL "Vulkan" AND NOT APPLE) OR
@@ -367,11 +640,24 @@ if(SOWILO_BUILD_TESTS)
                 ${CMAKE_CURRENT_SOURCE_DIR}/scenes/cornell_box/scene.json ${sowilo_backend_name} ${sowilo_cli_preview_argument})
             set_tests_properties(sowilo.cli.render.${sowilo_backend_name} PROPERTIES TIMEOUT 400)
             if(SOWILO_ENABLE_OPENVDB)
+                # Keep the complete CLI render comparisons in one process.
+                # Six renders, plus two preview renders when requested; every
+                # child process and the whole script have explicit deadlines.
+                set(volume_cli_max_renders 6)
+                if(sowilo_cli_preview_argument)
+                    set(volume_cli_max_renders 8)
+                endif()
+                math(EXPR volume_cli_release_timeout "${volume_cli_max_renders} * 150 + 30 + 30 + 30")
+                math(EXPR volume_cli_debug_timeout "${volume_cli_max_renders} * 300 + 60 + 60 + 60")
                 add_test(NAME sowilo.volume_cli.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_cli_tests.py $<TARGET_FILE:sowilo>
                     $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/smoke.json
-                    ${sowilo_backend_name} ${sowilo_cli_preview_argument})
-                set_tests_properties(sowilo.volume_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 200)
+                    ${sowilo_backend_name} ${sowilo_cli_preview_argument}
+                    --process-seconds "$<IF:$<CONFIG:Debug>,300,150>"
+                    --fixture-seconds "$<IF:$<CONFIG:Debug>,60,30>"
+                    --margin-seconds "$<IF:$<CONFIG:Debug>,60,30>")
+                set_tests_properties(sowilo.volume_cli.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,${volume_cli_debug_timeout},${volume_cli_release_timeout}>")
                 set(sowilo_material_preview_argument)
                 if(sowilo_cli_preview_argument)
                     set(sowilo_material_preview_argument --preview)
@@ -379,14 +665,35 @@ if(SOWILO_BUILD_TESTS)
                 add_test(NAME sowilo.volume_material_cli.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_material_cli_tests.py $<TARGET_FILE:sowilo>
                     $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/spatial-smoke.json
-                    ${sowilo_backend_name} ${sowilo_material_preview_argument})
-                set_tests_properties(sowilo.volume_material_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 260)
+                    ${sowilo_backend_name} ${sowilo_material_preview_argument}
+                    --render-timeout-seconds "$<IF:$<CONFIG:Debug>,360,180>"
+                    --fixture-timeout-seconds "$<IF:$<CONFIG:Debug>,60,30>"
+                    --total-timeout-seconds "$<IF:$<CONFIG:Debug>,3000,1500>")
+                set_tests_properties(sowilo.volume_material_cli.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,3040,1520>")
+                set(sowilo_coefficient_cli_renders_per_scene 9)
+                if(sowilo_material_preview_argument)
+                    set(sowilo_coefficient_cli_renders_per_scene 13)
+                endif()
+                # Two complete scenes, measured 210s per-render bound, scene
+                # margins, one fixture, total margin, then 60s CTest overhead.
+                # Debug follows the existing native 2x budget policy.
+                math(EXPR sowilo_coefficient_cli_release_timeout
+                    "2 * ${sowilo_coefficient_cli_renders_per_scene} * 210 + 2 * 60 + 60 + 60 + 60")
+                math(EXPR sowilo_coefficient_cli_debug_timeout
+                    "2 * ${sowilo_coefficient_cli_release_timeout}")
                 add_test(NAME sowilo.volume_coefficient_cli.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_coefficient_cli_tests.py $<TARGET_FILE:sowilo>
                     $<TARGET_FILE:sowilo_volume_fixture> ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/spatial-extinction.json
                     ${CMAKE_CURRENT_SOURCE_DIR}/scenes/volumes/dual-hg-smoke.json
-                    ${sowilo_backend_name} ${sowilo_material_preview_argument})
-                set_tests_properties(sowilo.volume_coefficient_cli.${sowilo_backend_name} PROPERTIES TIMEOUT 600)
+                    ${sowilo_backend_name} ${sowilo_material_preview_argument}
+                    --render-timeout-seconds "$<IF:$<CONFIG:Debug>,420,210>"
+                    --fixture-timeout-seconds "$<IF:$<CONFIG:Debug>,120,60>"
+                    --scene-margin-seconds "$<IF:$<CONFIG:Debug>,120,60>"
+                    --total-margin-seconds "$<IF:$<CONFIG:Debug>,120,60>"
+                    --output-directory "${CMAKE_CURRENT_BINARY_DIR}/volume-coefficient-cli-${sowilo_backend_name}-$<CONFIG>")
+                set_tests_properties(sowilo.volume_coefficient_cli.${sowilo_backend_name} PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,${sowilo_coefficient_cli_debug_timeout},${sowilo_coefficient_cli_release_timeout}>")
             endif()
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>

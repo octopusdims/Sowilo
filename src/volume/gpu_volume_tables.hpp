@@ -1,0 +1,197 @@
+#pragma once
+#include "core/runes.hpp"
+#include "core/dsl_math.hpp"
+#include "volume/bounds.hpp"
+#include <array>
+#include <cstdint>
+#include <source_location>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+namespace sowilo {
+namespace volume_table {
+enum class MaterialFieldRole : unsigned { Extinction, Albedo, G1, G2, Weight };
+}
+// Immutable upload metadata used only by C++ kernel recording. Defaults retain
+// every path for manually assembled resource sets. An uploaded summary can
+// remove only capabilities absent from the validated, final packed tables.
+struct VolumeRecordingCapabilities {
+    std::uint32_t region_flags = ~0u, field_opcode_mask = ~0u;
+    // Largest node count in every validated packed field, including fields
+    // unused by current materials/regions. Manual resource sets keep64.
+    std::uint32_t max_field_nodes = 64u;
+    // Complete final region table cardinality, including independent sources.
+    // Manual resource sets keep the original 64-region physical allocation.
+    std::uint32_t region_count = 64u;
+    // Manual tables retain both cached and complete overflow traversal.
+    // A validated complete upload alone certifies at most 64 unique regions.
+    // Phase keeps the same 64-region / 128-lobe logical thresholds.
+    bool may_overflow_region_cache = true;
+    bool nonconstant_fields = true;
+    // Legacy regions use single HG; this summary covers every packed material.
+    bool dual_hg = true;
+    std::array<bool, 5> nonconstant_material_fields{true, true, true, true, true};
+    bool may_have_region(unsigned mask) const { return (region_flags & mask) != 0u; }
+    bool may_have_field_opcode(unsigned opcode) const { return (field_opcode_mask & (1u << opcode)) != 0u; }
+    bool may_have_nonconstant_material_field(volume_table::MaterialFieldRole role) const {
+        return nonconstant_material_fields[static_cast<unsigned>(role)];
+    }
+};
+// One fixed resource set, regardless of scene instance/field/asset count. All
+// offsets below address uint4/float4 rows; NanoVDB addresses alone use bytes.
+struct GpuVolumeTables {
+    runes::Buffer<std::uint32_t> words;
+    runes::Buffer<runes::uint4> meta;
+    runes::Buffer<runes::float4> values;
+    VolumeRecordingCapabilities recording;
+};
+namespace volume_table {
+inline constexpr std::uint32_t invalid = ~0u;
+inline constexpr unsigned header_rows = 3, region_meta_stride = 3, region_value_stride = 19;
+inline constexpr unsigned material_meta_stride = 2, material_value_stride = 3;
+inline constexpr unsigned field_node_meta_stride = 2, field_node_value_stride = 6;
+inline constexpr unsigned cell_value_stride = 8, emitter_value_stride = 7;
+enum RegionFlag : std::uint32_t {
+    Grid = 1u, Material = 2u, Unbounded = 4u, Emissive = 8u, Thermal = 16u,
+    ExtinctionVarying = 32u, ScatteringVarying = 64u, EmissionVarying = 128u,
+    TemperatureVarying = 256u, TrilinearControl = 512u, ScatteringSupport = 1024u,
+};
+enum FieldFlag : std::uint32_t { Scalar = 1u, Constant = 2u };
+// Meta header 0: regions base/count, materials base/count.
+//             1: assets base/count, fields base/count.
+//             2: emitters base/count, blackbody value base, reserved.
+// Region meta 0: flags, medium identity, material ID, density asset ID.
+//             1: cell meta base/count, region value base, temperature asset ID.
+//             2: emitter ID, reserved x3.
+// Region values: world_to_local[0..2], support min[3](w=density scale),
+// support max[4](w=emission proposal rate), local_to_world[5..7], control
+// min/max[8..9], sigma_a/s[10..11], emission[12](w=legacy g),
+// local_to_temperature[13..15], temperature scale/offset/emission scale[16],
+// conservative world min/max[17..18]. Temperature support is the asset's
+// density hierarchy support, stored in asset values rows 1/2.
+// Material meta 0: extinction, albedo, g1, g2 field IDs.
+//               1: weight field ID, PhaseKind, reserved, material value base.
+// Material values: extinction lower/upper/midpoint.
+// Asset meta: arena byte base, relative root byte, word count, value base.
+// Asset values: background/range min/range max, support min/max (density only).
+// Field meta: node meta base, node count, value base, FieldFlag.
+// Field values: lower/upper. Node meta 0: VolumeFieldOp, input indices[3];
+// node meta 1: value base, asset ID, ramp value base/count. Node values:
+// lower/upper/parameters, to_index[3]. Ramp row: position/value RGB.
+// Cell meta: children local index (zero=leaf), value base, reserved x2.
+// Cell values: extinction upper/lower/mean (w=density max/min/mean),
+// residual control, signed residual min/max, trilinear corners[2].
+// Emitter meta: node value base/count, emitter value base, region ID.
+// Emitter values: unit_to_world[3], world_to_unit[3], CDFlo/hi/volume scale.
+// Emitter node: CDFlo/hi/unit PDF/bitcast(local child index).
+}
+} // namespace sowilo
+
+namespace sowilo::gpu::volume {
+// Physical allocation buckets use the complete validated region count. The
+// logical query/phase limits remain 64 regions / 128 lobes, including overflow.
+inline unsigned runtime_region_storage_capacity(std::uint32_t region_count) {
+    unsigned capacity = 1u;
+    while (capacity < 64u && capacity < region_count) capacity *= 2u;
+    return capacity;
+}
+// Only the selected host alternative constructs a Runes Array. Monostate
+// prevents a default alternative from recording an extra private allocation.
+// std::visit dispatches while recording, never in the generated GPU program.
+template <typename T> class RuntimePrivateArray {
+    using Storage = std::variant<std::monostate,
+        Array<T, 1>, Array<T, 2>, Array<T, 4>, Array<T, 8>,
+        Array<T, 16>, Array<T, 32>, Array<T, 64>, Array<T, 128>>;
+    Storage storage_;
+  public:
+    explicit RuntimePrivateArray(unsigned capacity = 64u) {
+        switch (capacity) {
+        case 1u: storage_.template emplace<Array<T, 1>>(); break;
+        case 2u: storage_.template emplace<Array<T, 2>>(); break;
+        case 4u: storage_.template emplace<Array<T, 4>>(); break;
+        case 8u: storage_.template emplace<Array<T, 8>>(); break;
+        case 16u: storage_.template emplace<Array<T, 16>>(); break;
+        case 32u: storage_.template emplace<Array<T, 32>>(); break;
+        case 64u: storage_.template emplace<Array<T, 64>>(); break;
+        case 128u: storage_.template emplace<Array<T, 128>>(); break;
+        default: throw std::invalid_argument("invalid volume private storage bucket");
+        }
+    }
+    template <typename I> Var<T> read(I &&index,
+        const std::source_location &where = std::source_location::current()) const {
+        return std::visit([&](const auto &array) -> Var<T> {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
+                throw std::logic_error("volume private storage is not initialized");
+            else return array.read(std::forward<I>(index), where);
+        }, storage_);
+    }
+    template <typename I, typename V> void write(I &&index, V &&value,
+        const std::source_location &where = std::source_location::current()) const {
+        std::visit([&](const auto &array) {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
+                throw std::logic_error("volume private storage is not initialized");
+            else array.write(std::forward<I>(index), std::forward<V>(value), where);
+        }, storage_);
+    }
+};
+inline Float3 table_transform(const GpuVolumeTables &tables, U row, V3 p, bool point = true) {
+    const auto x = tables.values->read(row), y = tables.values->read(row + 1u), z = tables.values->read(row + 2u);
+    auto dot = [&](V4 r) {
+        auto result = extract<0>(p)*extract<0>(r) + extract<1>(p)*extract<1>(r) + extract<2>(p)*extract<2>(r);
+        if (point) result = result + extract<3>(r);
+        return result;
+    };
+    return make_float3(dot(x), dot(y), dot(z));
+}
+// This view is entirely addressed by expressions. It never contains or
+// dispatches over captured host GpuVolume objects.
+struct TableRegion {
+    const GpuVolumeTables &tables;
+    UInt id, flags, medium_id, material_id, density_asset, cells, cell_count, value_base, temperature_asset;
+    explicit TableRegion(const GpuVolumeTables &t, U index)
+        : tables(t), id(index), flags(0u), medium_id(0u), material_id(0u), density_asset(0u),
+          cells(0u), cell_count(0u), value_base(0u), temperature_asset(0u) {
+        const auto header = tables.meta->read(0u);
+        const auto base = extract<0>(header) + id * volume_table::region_meta_stride;
+        const auto a = tables.meta->read(base), b = tables.meta->read(base + 1u);
+        flags = extract<0>(a); medium_id = extract<1>(a); material_id = extract<2>(a); density_asset = extract<3>(a);
+        cells = extract<0>(b); cell_count = extract<1>(b); value_base = extract<2>(b); temperature_asset = extract<3>(b);
+    }
+    Bool has(unsigned mask) const { return (flags & mask) != 0u; }
+    Float4 value(unsigned row) const { return tables.values->read(value_base + row); }
+    Float3 to_local(V3 p, bool point = true) const { return table_transform(tables, value_base, p, point); }
+    Float3 to_world(V3 p, bool point = true) const { return table_transform(tables, value_base + 5u, p, point); }
+    UInt4 material(unsigned row = 0) const {
+        const auto header = tables.meta->read(0u);
+        return tables.meta->read(extract<2>(header) + material_id * volume_table::material_meta_stride + row);
+    }
+    UInt4 cell(U index) const { return tables.meta->read(cells + index); }
+    Float4 cell_value(U index, unsigned row) const {
+        return tables.values->read(extract<1>(cell(index)) + row);
+    }
+    Float3 extinction_proxy() const {
+        Float3 result = xyz(value(10)) + xyz(value(11));
+        if (tables.recording.may_have_region(volume_table::Material)) if_(has(volume_table::Material), [&] {
+            result = xyz(tables.values->read(extract<3>(material(1)) + 2u));
+        });
+        return result;
+    }
+    Float3 extinction_upper() const { return xyz(cell_value(UInt{0u}, 0)); }
+    Float3 extinction_lower() const { return xyz(cell_value(UInt{0u}, 1)); }
+    Bool extinction_constant() const {
+        return !has(volume_table::Grid | volume_table::ExtinctionVarying);
+    }
+    Bool scattering_constant() const {
+        return !has(volume_table::Grid | volume_table::ExtinctionVarying | volume_table::ScatteringVarying);
+    }
+    Bool emission_constant() const { return !has(volume_table::Grid | volume_table::EmissionVarying); }
+};
+inline UInt4 table_asset(const GpuVolumeTables &tables, U id) {
+    return tables.meta->read(extract<0>(tables.meta->read(1u)) + id);
+}
+inline UInt4 table_field(const GpuVolumeTables &tables, U id) {
+    return tables.meta->read(extract<2>(tables.meta->read(1u)) + id);
+}
+} // namespace sowilo::gpu::volume

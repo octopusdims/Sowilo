@@ -1,28 +1,22 @@
 #pragma once
 #include "volume/density_sampling.hpp"
+#include "volume/emitter_query_types.hpp"
+#include "volume/runtime_emitter_sampling.hpp"
+#include "volume/runtime_volumes.hpp"
 #include "volume/tracking_common.hpp"
 #include "sampling/pdf.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float emission_max_abs(V3 v) {
-    return maximum(absolute(extract<0>(v)), maximum(absolute(extract<1>(v)), absolute(extract<2>(v))));
-}
-inline void emitter_child_bounds(UInt child, Float3 &lo, Float3 &hi) {
-    const auto mid = scale(lo + hi, .5f);
-    Float lx = extract<0>(lo), ly = extract<1>(lo), lz = extract<2>(lo);
-    Float hx = extract<0>(hi), hy = extract<1>(hi), hz = extract<2>(hi);
-    if_else((child & 4u) != 0u, [&] { lx = extract<0>(mid); }, [&] { hx = extract<0>(mid); });
-    if_else((child & 2u) != 0u, [&] { ly = extract<1>(mid); }, [&] { hy = extract<1>(mid); });
-    if_else((child & 1u) != 0u, [&] { lz = extract<2>(mid); }, [&] { hz = extract<2>(mid); });
-    lo = make_float3(lx, ly, lz);
-    hi = make_float3(hx, hy, hz);
-}
 
 // Marginalize the sampled source position along the entire ray:
 // q_omega(w) = integral q_V(x+t*w) t^2 dt.
 // Every overlapping cell/emitter contributes. Neither a sampled endpoint PDF
 // nor q_V*r^2 at one point is a solid-angle PDF suitable for angular MIS.
 inline Pdf emission_direction_pdf(const GpuVolumes &volumes, V3 reference, V3 wi, UInt &invalid) {
+    if (volumes.runtime) {
+        const auto &runtime = *volumes.runtime;
+        return runtime_emission_direction_pdf(runtime.tables, runtime.emitter_aggregate, reference, wi, invalid);
+    }
     Float pdf = 0.f;
     for (const auto &emitter : volumes.emitters) {
         const auto origin = transformed(emitter.world_to_unit, reference, true);
@@ -96,13 +90,12 @@ inline Pdf emission_direction_pdf(const GpuVolumes &volumes, V3 reference, V3 wi
     return solid_angle_pdf(pdf);
 }
 
-struct EmissionDirectionSample {
-    Bool valid = false;
-    Float3 wi = runes::float3{};
-    Pdf pdf = solid_angle_pdf(Float{0.f});
-};
 inline EmissionDirectionSample sample_emission_direction(const GpuVolumes &volumes, V3 reference, UInt &state,
                                                          UInt &invalid) {
+    if (volumes.runtime) {
+        const auto &runtime = *volumes.runtime;
+        return runtime_sample_emission_direction(runtime.tables, runtime.emitter_aggregate, reference, state, invalid);
+    }
     EmissionDirectionSample result;
     const auto choice = random(state), x = random(state), y = random(state), z = random(state);
     for (const auto &emitter : volumes.emitters) {

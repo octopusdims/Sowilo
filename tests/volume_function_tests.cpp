@@ -1,11 +1,18 @@
 #include "volume/functional_sampling.hpp"
 #include "volume/density_grid.hpp"
 #include "test_device.hpp"
+#include "volume_test_upload.hpp"
+#include "volume/runtime_volumes.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>
+#include <charconv>
+#include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <string_view>
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
@@ -16,6 +23,20 @@ void check(bool ok, const std::string &why) {
 void near(double a, double b, double tolerance, const std::string &why) {
     check(std::isfinite(a) && std::abs(a - b) <= tolerance,
           why + ": " + std::to_string(a) + " != " + std::to_string(b));
+}
+template <class Kernel>
+auto compile_with_progress(Device &device, const Kernel &kernel, std::string_view stage) {
+    if (kernel.build_error()) {
+        std::cout << stage << " recording failed: " << kernel.build_error()->describe() << std::endl;
+        throw std::runtime_error(kernel.build_error()->describe());
+    }
+    std::cout << stage << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
+    const auto started = std::chrono::steady_clock::now();
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+    std::cout << stage << " compiled host_wall_ms="
+              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
+              << std::endl;
+    return pipeline;
 }
 void tiny_proposal_test(Device &device) {
     constexpr unsigned count = 256;
@@ -34,7 +55,7 @@ void tiny_proposal_test(Device &device) {
             volume::UnitFluence{}, 1);
         out.write(id, make_float3(cast<float>(invalid), reservoir.mass / 4e-38f, reservoir.distance));
     };
-    const auto pipeline = require(device.compile(kernel));
+    const auto pipeline = compile_with_progress(device, kernel, "tiny_proposal");
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), count));
     require(require(device.submit(std::move(commands))).wait());
@@ -80,7 +101,7 @@ void sampling_test(Device &device, unsigned count, bool grid, bool emission_only
     }
     const std::array media{medium};
     const std::array regions{Volume{.name = "slab", .medium_index = 0, .bounds = {{0, 0, 0}, {7, 7, 7}}}};
-    const auto volumes = upload_volumes(device, media, regions, nullptr, controls);
+    const auto volumes = test_upload_volumes(device, media, regions, nullptr, controls);
     constexpr unsigned fields = 7;
     auto output = device.create_buffer<float3>(count * fields);
     auto errors = device.create_buffer<std::uint32_t>(count);
@@ -117,7 +138,7 @@ void sampling_test(Device &device, unsigned count, bool grid, bool emission_only
             out.write(id * fields + 6u, result.guide_factor);
             status.write(id, invalid);
         };
-        const auto pipeline = require(device.compile(kernel));
+        const auto pipeline = compile_with_progress(device, kernel, "sampling mode=" + std::string{transmittance_name(mode)});
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output, errors), count));
         require(require(device.submit(std::move(commands))).wait());
@@ -183,7 +204,7 @@ void phase_position_test(Device &device, unsigned count, bool functional) {
     region.object_to_world(0, 0) = .001f;
     region.object_to_world(0, 3) = 2048.f;
     const std::array regions{region};
-    const auto volumes = upload_volumes(device, media, regions);
+    const auto volumes = test_upload_volumes(device, media, regions);
     auto output = device.create_buffer<uint2>(count);
     Kernel1D kernel = [=](BufferWrite<uint2> out) {
         using namespace sowilo::gpu;
@@ -213,7 +234,7 @@ void phase_position_test(Device &device, unsigned count, bool functional) {
             [&] { witness = 1u; });
         out.write(id, make_uint2(invalid, witness));
     };
-    const auto pipeline = require(device.compile(kernel));
+    const auto pipeline = compile_with_progress(device, kernel, "phase_position functional=" + std::to_string(functional));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), count));
     require(require(device.submit(std::move(commands))).wait());
@@ -264,7 +285,7 @@ void trilinear_integral_test(Device &device, bool tiny = false) {
          density(local_origin + local_direction * local_length)) /
         6.;
     for (auto kind : {VolumeControlKind::TrilinearContinuous, VolumeControlKind::TrilinearDiscontinuous}) {
-        const auto volumes = upload_volumes(device, media, regions, nullptr, {kind, 4});
+        const auto volumes = test_upload_volumes(device, media, regions, nullptr, {kind, 4});
         auto output = device.create_buffer<float3>(1024);
         auto errors = device.create_buffer<std::uint32_t>(1024);
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
@@ -277,7 +298,8 @@ void trilinear_integral_test(Device &device, bool tiny = false) {
                                             TransmittanceKind::ResidualRatio, {.roulette = false}));
             status.write(id, invalid);
         };
-        const auto pipeline = require(device.compile(kernel));
+        const auto pipeline = compile_with_progress(device, kernel,
+            "trilinear_integral tiny=" + std::to_string(tiny) + " control=" + std::to_string(unsigned(kind)));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output, errors), 1024));
         require(require(device.submit(std::move(commands))).wait());
@@ -300,7 +322,7 @@ void homogeneous_source_test(Device &device, unsigned count) {
     const std::array media{Medium{.kind = MediumKind::Grid, .sigma_a = {.1f, .2f, .3f}, .grid = grid},
                            Medium{.kind = MediumKind::Homogeneous, .emission = {.4f, .2f, .1f}}};
     const std::array regions{Volume{.medium_index = 0}, Volume{.medium_index = 1, .bounds = {{0, 0, 0}, {7, 7, 7}}}};
-    const auto volumes = upload_volumes(device, media, regions, nullptr, {VolumeControlKind::TrilinearContinuous, 4});
+    const auto volumes = test_upload_volumes(device, media, regions, nullptr, {VolumeControlKind::TrilinearContinuous, 4});
     auto output = device.create_buffer<float3>(count);
     auto flags = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
@@ -324,7 +346,7 @@ void homogeneous_source_test(Device &device, unsigned count) {
         out.write(id, result.emission);
         errors.write(id, invalid);
     };
-    const auto pipeline = require(device.compile(kernel));
+    const auto pipeline = compile_with_progress(device, kernel, "homogeneous_source");
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output, flags), count));
     require(require(device.submit(std::move(commands))).wait());
@@ -347,7 +369,7 @@ void homogeneous_source_test(Device &device, unsigned count) {
     }
     std::cout << "homogeneous source under trilinear attenuation passed\n";
 }
-void estimator_guided_sampling_test(Device &device, unsigned count) {
+void estimator_guided_sampling_test(Device &device, unsigned count, unsigned selected_configuration = ~0u) {
     nanovdb::tools::build::FloatGrid source(0.f);
     auto access = source.getAccessor();
     for (int x = 0; x < 8; ++x)
@@ -361,52 +383,176 @@ void estimator_guided_sampling_test(Device &device, unsigned count) {
                                   .grid = density,
                                   .emission = {.4f, .2f, .1f}}};
     const std::array regions{Volume{.medium_index = 0, .bounds = {{0, 0, 0}, {7, 7, 7}}}};
-    const auto volumes = upload_volumes(device, media, regions);
+    const auto volumes = test_upload_volumes(device, media, regions);
     constexpr unsigned fields = 3;
+    unsigned configuration_index = 0;
     for (const auto estimator : {TransmittanceKind::PowerSeriesCmf, TransmittanceKind::PowerSeriesCmfMajorant,
                                  TransmittanceKind::UnbiasedRayMarching})
         for (const auto guide : {FunctionalGuideKind::Estimator, FunctionalGuideKind::Rrt}) {
+            const auto configuration = configuration_index++;
+            if (selected_configuration != ~0u && selected_configuration != configuration) continue;
+            std::cout << "estimator_guided_sampling configuration=" << configuration
+                      << " estimator=" << transmittance_name(estimator) << " guide=" << functional_guide_name(guide)
+                      << " samples=" << count << " started" << std::endl;
             unsigned capacity = 1;
             auto output = device.create_buffer<float3>(count * fields);
             auto errors = device.create_buffer<std::uint32_t>(count);
+            auto capacity_uniform = device.create_uniform(std::uint32_t{capacity});
+            const auto compile_stage = "estimator_guided_sampling configuration=" + std::to_string(configuration) +
+                " estimator=" + std::string{transmittance_name(estimator)} +
+                " guide=" + std::string{functional_guide_name(guide)} + " capacity=runtime";
+            std::cout << compile_stage << " recording started" << std::endl;
+            Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status,
+                                  BufferReadWrite<float3> tuples, BufferReadWrite<float3> symmetric,
+                                  BufferReadWrite<std::uint32_t> needed,
+                                  Uniform<std::uint32_t> cap) {
+                using namespace sowilo::gpu;
+                const auto id = dispatch_id().x;
+                needed.write(id, 0u);
+                volume::UrmWorkspace workspace{tuples, symmetric, needed, id, cap.value()};
+                const auto method = estimator == TransmittanceKind::UnbiasedRayMarching
+                                        ? volume::TransmittanceMethod{workspace}
+                                        : volume::TransmittanceMethod{estimator};
+                UInt invalid = 0u;
+                Float3 beta = float3{1, 1, 1};
+                const auto result = volume::sample_functional(
+                    volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}}, Float{9.f}, beta,
+                    sampling::pcg_hash(id + 1531u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
+                    Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{1, 2, guide});
+                Float3 escape = float3{}, scatter = float3{};
+                if_else(result.collision.scattered, [&] { scatter = beta; }, [&] { escape = beta; });
+                out.write(id * fields, escape);
+                out.write(id * fields + 1u, scatter);
+                out.write(id * fields + 2u, result.emission);
+                status.write(id, invalid);
+            };
+            const auto pipeline = compile_with_progress(device, kernel, compile_stage);
             for (;;) {
                 auto samples = device.create_buffer<float3>(count * capacity);
                 auto means = device.create_buffer<float3>(count * capacity);
                 auto required = device.create_buffer<std::uint32_t>(count);
-                Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status,
-                                      BufferReadWrite<float3> tuples, BufferReadWrite<float3> symmetric,
-                                      BufferReadWrite<std::uint32_t> needed) {
-                    using namespace sowilo::gpu;
-                    const auto id = dispatch_id().x;
-                    needed.write(id, 0u);
-                    volume::UrmWorkspace workspace{tuples, symmetric, needed, id, capacity};
-                    const auto method = estimator == TransmittanceKind::UnbiasedRayMarching
-                                            ? volume::TransmittanceMethod{workspace}
-                                            : volume::TransmittanceMethod{estimator};
-                    UInt invalid = 0u;
-                    Float3 beta = float3{1, 1, 1};
-                    const auto result = volume::sample_functional(
-                        volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}}, Float{9.f}, beta,
-                        sampling::pcg_hash(id + 1531u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
-                        Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{1, 2, guide});
-                    Float3 escape = float3{}, scatter = float3{};
-                    if_else(result.collision.scattered, [&] { scatter = beta; }, [&] { escape = beta; });
-                    out.write(id * fields, escape);
-                    out.write(id * fields + 1u, scatter);
-                    out.write(id * fields + 2u, result.emission);
-                    status.write(id, invalid);
-                };
-                const auto pipeline = require(device.compile(kernel));
+                const auto stage = "estimator_guided_sampling configuration=" + std::to_string(configuration) +
+                    " estimator=" + std::string{transmittance_name(estimator)} +
+                    " guide=" + std::string{functional_guide_name(guide)} + " capacity=" + std::to_string(capacity);
                 CommandEncoder commands;
-                require(commands.dispatch(pipeline(output, errors, samples, means, required), count));
-                require(require(device.submit(std::move(commands))).wait());
+                std::cout << stage << " dispatch recording started" << std::endl;
+                const auto dispatch_started = std::chrono::steady_clock::now();
+                require(commands.update(capacity_uniform, capacity));
+                require(commands.dispatch(pipeline(output, errors, samples, means, required, capacity_uniform), count));
+                std::cout << stage << " dispatch recording ended host_wall_ms="
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dispatch_started).count()
+                          << std::endl;
+                {
+                    std::cout << stage << " submit started" << std::endl;
+                    const auto submit_started = std::chrono::steady_clock::now();
+                    const auto submission = require(device.submit(std::move(commands)));
+                    std::cout << stage << " submit ended host_wall_ms="
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit_started).count()
+                              << std::endl;
+                    std::cout << stage << " wait started" << std::endl;
+                    const auto wait_started = std::chrono::steady_clock::now();
+                    require(submission.wait());
+                    std::cout << stage << " wait ended host_wall_ms="
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_started).count()
+                              << std::endl;
+                }
                 unsigned next = capacity;
-                for (const auto value : require(required.download())) next = std::max(next, value);
+                {
+                    std::cout << stage << " needed download started" << std::endl;
+                    const auto download_started = std::chrono::steady_clock::now();
+                    const auto required_values = require(required.download());
+                    std::cout << stage << " needed download ended host_wall_ms="
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - download_started).count()
+                              << " values=" << required_values.size() << std::endl;
+                    for (const auto value : required_values) next = std::max(next, value);
+                }
                 if (next == capacity) break;
+                std::cout << stage << " scratch growth next_capacity=" << next << std::endl;
                 capacity = next;
             }
+            const auto final_stage = "estimator_guided_sampling configuration=" + std::to_string(configuration) +
+                " estimator=" + std::string{transmittance_name(estimator)} +
+                " guide=" + std::string{functional_guide_name(guide)} + " capacity=" + std::to_string(capacity);
+            std::cout << final_stage << " output download started" << std::endl;
+            const auto output_download_started = std::chrono::steady_clock::now();
             const auto values = require(output.download());
+            std::cout << final_stage << " output download ended host_wall_ms="
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - output_download_started).count()
+                      << " values=" << values.size() << std::endl;
+            std::cout << final_stage << " status download started" << std::endl;
+            const auto status_download_started = std::chrono::steady_clock::now();
             const auto flags = require(errors.download());
+            std::cout << final_stage << " status download ended host_wall_ms="
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - status_download_started).count()
+                      << " values=" << flags.size() << std::endl;
+            if (estimator == TransmittanceKind::UnbiasedRayMarching) {
+                check(capacity <= std::numeric_limits<unsigned>::max() - 8u,
+                      "estimator-guided ample replay capacity overflow");
+                const auto ample_capacity = capacity + 8u;
+                const auto ample_stage = "estimator_guided_sampling configuration=" + std::to_string(configuration) +
+                    " estimator=" + std::string{transmittance_name(estimator)} +
+                    " guide=" + std::string{functional_guide_name(guide)} +
+                    " ample capacity=" + std::to_string(ample_capacity);
+                std::cout << ample_stage << " comparison replay samples=" << count << std::endl;
+                auto ample_output = device.create_buffer<float3>(count * fields);
+                auto ample_errors = device.create_buffer<std::uint32_t>(count);
+                auto ample_samples = device.create_buffer<float3>(std::size_t(count) * ample_capacity);
+                auto ample_means = device.create_buffer<float3>(std::size_t(count) * ample_capacity);
+                auto ample_required = device.create_buffer<std::uint32_t>(count);
+                CommandEncoder commands;
+                std::cout << ample_stage << " dispatch recording started" << std::endl;
+                const auto dispatch_started = std::chrono::steady_clock::now();
+                require(commands.update(capacity_uniform, ample_capacity));
+                require(commands.dispatch(pipeline(ample_output, ample_errors, ample_samples, ample_means,
+                                                    ample_required, capacity_uniform), count));
+                std::cout << ample_stage << " dispatch recording ended host_wall_ms="
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dispatch_started).count()
+                          << std::endl;
+                {
+                    std::cout << ample_stage << " submit started" << std::endl;
+                    const auto submit_started = std::chrono::steady_clock::now();
+                    const auto submission = require(device.submit(std::move(commands)));
+                    std::cout << ample_stage << " submit ended host_wall_ms="
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit_started).count()
+                              << std::endl;
+                    std::cout << ample_stage << " wait started" << std::endl;
+                    const auto wait_started = std::chrono::steady_clock::now();
+                    require(submission.wait());
+                    std::cout << ample_stage << " wait ended host_wall_ms="
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_started).count()
+                              << std::endl;
+                }
+                std::cout << ample_stage << " needed download started" << std::endl;
+                const auto needed_download_started = std::chrono::steady_clock::now();
+                const auto ample_needed = require(ample_required.download());
+                std::cout << ample_stage << " needed download ended host_wall_ms="
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - needed_download_started).count()
+                          << " values=" << ample_needed.size() << std::endl;
+                for (const auto value : ample_needed)
+                    check(value == 0u, "estimator-guided ample replay still needs scratch growth");
+                std::cout << ample_stage << " output download started" << std::endl;
+                const auto output_download_started = std::chrono::steady_clock::now();
+                const auto ample_values = require(ample_output.download());
+                std::cout << ample_stage << " output download ended host_wall_ms="
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - output_download_started).count()
+                          << " values=" << ample_values.size() << std::endl;
+                std::cout << ample_stage << " status download started" << std::endl;
+                const auto status_download_started = std::chrono::steady_clock::now();
+                const auto ample_flags = require(ample_errors.download());
+                std::cout << ample_stage << " status download ended host_wall_ms="
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - status_download_started).count()
+                          << " values=" << ample_flags.size() << std::endl;
+                check(ample_values.size() == values.size() && ample_flags.size() == flags.size(),
+                      "estimator-guided ample replay changed output/status dimensions");
+                for (const auto value : ample_flags)
+                    check(value == 0u, "estimator-guided ample replay numerical failure");
+                for (unsigned i = 0; i < values.size(); ++i)
+                    check(std::memcmp(ample_values[i].data.data(), values[i].data.data(), 3u * sizeof(float)) == 0,
+                          "estimator-guided ample replay changed escape/scatter/emission bits");
+                check(std::memcmp(ample_flags.data(), flags.data(), flags.size() * sizeof(std::uint32_t)) == 0,
+                      "estimator-guided ample replay changed numerical status bits");
+                std::cout << ample_stage << " comparison replay passed samples=" << count << std::endl;
+            }
             std::array<std::array<double, 3>, fields> sums{}, squares{};
             for (unsigned i = 0; i < count; ++i) {
                 check(flags[i] == 0, "estimator-guided functional numerical failure");
@@ -432,10 +578,11 @@ void estimator_guided_sampling_test(Device &device, unsigned count) {
                 }
             }
             std::cout << "estimator-guided functional estimator=" << transmittance_name(estimator)
-                      << " guide=" << functional_guide_name(guide) << " samples=" << count << " passed\n";
+                      << " guide=" << functional_guide_name(guide) << " samples=" << count
+                      << " configuration=" << configuration << " passed" << std::endl;
         }
 }
-void functional_parameters_test(Device &device) {
+void functional_parameters_test(Device &device, unsigned selected_configuration = ~0u) {
     nanovdb::tools::build::FloatGrid source(0.f);
     auto access = source.getAccessor();
     for (int x = 0; x < 8; ++x)
@@ -446,18 +593,23 @@ void functional_parameters_test(Device &device) {
     const std::array media{
         Medium{.kind = MediumKind::Grid, .sigma_a = {.12f, .24f, .36f}, .sigma_s = {.18f, .16f, .14f}, .grid = grid}};
     const std::array regions{Volume{.medium_index = 0}};
-    const auto volumes = upload_volumes(device, media, regions);
+    const auto volumes = test_upload_volumes(device, media, regions);
     // Baseline, guide rate, fluence, control, then invalid callback values.
     constexpr std::array fluence_values{1.f, 1.f, 10.f, 1.f, std::numeric_limits<float>::quiet_NaN(), -1.f};
     constexpr unsigned count = 16, variants = fluence_values.size();
     auto output = device.create_buffer<float3>(count * variants);
+    unsigned parameter_configuration_index = 0;
     for (auto method : {TransmittanceKind::ResidualRatio, TransmittanceKind::PowerSeriesCmf})
         for (auto guide : {FunctionalGuideKind::Rrt, FunctionalGuideKind::Estimator}) {
+            const auto configuration_index = parameter_configuration_index++;
+            if (selected_configuration != ~0u && selected_configuration != configuration_index) continue;
             unsigned fluence_calls = 0;
-            Kernel1D kernel = [=, &fluence_calls](BufferWrite<float3> out) {
-                using namespace sowilo::gpu;
-                const auto id = dispatch_id().x;
-                for (unsigned variant = 0; variant < variants; ++variant) {
+            // Each variant has independent beta, failure state and the same seed.
+            // Retain the shared output and compare all six variants after all six dispatch waits.
+            for (unsigned variant = 0; variant < variants; ++variant) {
+                Kernel1D kernel = [=, &fluence_calls](BufferWrite<float3> out) {
+                    using namespace sowilo::gpu;
+                    const auto id = dispatch_id().x;
                     UInt invalid = 0u;
                     Float3 beta = float3{1, 1, 1};
                     const auto sample = volume::sample_functional(
@@ -471,12 +623,14 @@ void functional_parameters_test(Device &device) {
                         {.control = variant == 3 ? volume::ResidualControl::Minimum : volume::ResidualControl::Paper});
                     out.write(id * variants + variant,
                               make_float3(sample.collision.distance, extract<0>(beta), cast<float>(invalid)));
-                }
-            };
-            const auto pipeline = require(device.compile(kernel));
-            CommandEncoder commands;
-            require(commands.dispatch(pipeline(output), count));
-            require(require(device.submit(std::move(commands))).wait());
+                };
+                const auto pipeline = compile_with_progress(device, kernel,
+                    "functional_parameters estimator=" + std::string{transmittance_name(method)} +
+                    " guide=" + std::string{functional_guide_name(guide)} + " variant=" + std::to_string(variant));
+                CommandEncoder commands;
+                require(commands.dispatch(pipeline(output), count));
+                require(require(device.submit(std::move(commands))).wait());
+            }
             check(fluence_calls > 0, "functional method discarded the fluence callback");
             const auto values = require(output.download());
             bool rate_changed = false, fluence_changed = false, control_changed = false;
@@ -501,7 +655,7 @@ void functional_parameters_test(Device &device) {
             check(fluence_changed, "functional method ignored fluence");
         }
 }
-void homogeneous_estimator_extension_test(Device &device) {
+void homogeneous_estimator_extension_test(Device &device, unsigned selected_configuration = ~0u) {
     nanovdb::tools::build::FloatGrid source(0.f);
     auto access = source.getAccessor();
     for (int x = 0; x < 8; ++x)
@@ -521,48 +675,65 @@ void homogeneous_estimator_extension_test(Device &device) {
     inert_regions[1].object_to_world(0, 0) = 1e10f;
     auto source_media = inert_media;
     source_media[1].emission = {1, 1, 1};
-    const std::array configurations{upload_volumes(device, media, regions),
-                                    upload_volumes(device, inert_media, inert_regions),
-                                    upload_volumes(device, source_media, inert_regions)};
+    const std::array configurations{test_upload_volumes(device, media, regions),
+                                    test_upload_volumes(device, inert_media, inert_regions),
+                                    test_upload_volumes(device, source_media, inert_regions)};
     constexpr unsigned count = 16;
     auto output = device.create_buffer<float3>(count * 3);
     auto errors = device.create_buffer<std::uint32_t>(count);
     auto samples = device.create_buffer<float3>(count), means = device.create_buffer<float3>(count);
     auto needed = device.create_buffer<std::uint32_t>(count);
+    unsigned extension_configuration_index = 0;
     for (unsigned configuration = 0; configuration < configurations.size(); ++configuration)
         for (auto estimator : {TransmittanceKind::Ratio, TransmittanceKind::UnbiasedRayMarching})
             for (auto guide : {FunctionalGuideKind::Estimator, FunctionalGuideKind::Rrt}) {
+                const auto selected_index = extension_configuration_index++;
+                if (selected_configuration != ~0u && selected_configuration != selected_index) continue;
                 const auto volumes = configurations[configuration];
-                Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status,
-                                      BufferReadWrite<float3> tuples, BufferReadWrite<float3> symmetric,
-                                      BufferReadWrite<std::uint32_t> required) {
-                    using namespace sowilo::gpu;
-                    const auto id = dispatch_id().x;
-                    UInt invalid = 0u;
-                    required.write(id, 0u);
-                    volume::UrmWorkspace workspace{tuples, symmetric, required, id, UInt{1u}};
-                    const auto method = estimator == TransmittanceKind::UnbiasedRayMarching
-                                            ? volume::TransmittanceMethod{workspace}
-                                            : volume::TransmittanceMethod{estimator};
-                    Float3 beta = float3{-1, 2, -3};
-                    const auto result = volume::sample_functional(
-                        volumes, Float3{float3{0, 0, 0}}, Float3{float3{1, 0, 0}}, Float{1e10f}, beta,
-                        sampling::pcg_hash(id + 71u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
-                        Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{1, 1, guide});
-                    out.write(id * 3u, beta);
-                    out.write(id * 3u + 1u, result.emission);
-                    if_(!result.collision.scattered, [&] { invalid = 1u; });
-                    volume::sample_functional(volumes, Float3{float3{0, 0, 0}}, Float3{float3{1, 0, 0}}, Float{0.f},
-                                              beta, sampling::pcg_hash(id + 71u), invalid, UInt{0u}, method, Bool{true},
-                                              volume::UnitFluence{}, Float3{float3{1, 1, 1}},
-                                              FunctionalSamplingSettings{1, 1, guide});
-                    out.write(id * 3u + 2u, beta);
-                    status.write(id, invalid);
-                };
-                const auto pipeline = require(device.compile(kernel));
-                CommandEncoder commands;
-                require(commands.dispatch(pipeline(output, errors, samples, means, needed), count));
-                require(require(device.submit(std::move(commands))).wait());
+                // Record one call at a time, retaining its actual beta/error/scratch state.
+                // The empty second call must not clear the first call's required flag.
+                for (unsigned piece = 0; piece < 2u; ++piece) {
+                    const auto stage = std::string{"homogeneous extension configuration="} +
+                                       std::to_string(configuration) + " estimator=" +
+                                       std::string{transmittance_name(estimator)} + " guide=" +
+                                       std::string{functional_guide_name(guide)} + " piece=" + std::to_string(piece);
+                    std::cout << stage << " recording" << std::endl;
+                    Kernel1D kernel = [=](BufferReadWrite<float3> out, BufferReadWrite<std::uint32_t> status,
+                                          BufferReadWrite<float3> tuples, BufferReadWrite<float3> symmetric,
+                                          BufferReadWrite<std::uint32_t> required) {
+                        using namespace sowilo::gpu;
+                        const auto id = dispatch_id().x;
+                        UInt invalid = 0u;
+                        if (piece != 0u) invalid = status.read(id);
+                        if (piece == 0u) required.write(id, 0u);
+                        volume::UrmWorkspace workspace{tuples, symmetric, required, id, UInt{1u}};
+                        const auto method = estimator == TransmittanceKind::UnbiasedRayMarching
+                                                ? volume::TransmittanceMethod{workspace}
+                                                : volume::TransmittanceMethod{estimator};
+                        Float3 beta = float3{-1, 2, -3};
+                        if (piece != 0u) beta = out.read(id * 3u);
+                        if (piece == 0u) {
+                            const auto result = volume::sample_functional(
+                                volumes, Float3{float3{0, 0, 0}}, Float3{float3{1, 0, 0}}, Float{1e10f}, beta,
+                                sampling::pcg_hash(id + 71u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
+                                Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{1, 1, guide});
+                            out.write(id * 3u, beta);
+                            out.write(id * 3u + 1u, result.emission);
+                            if_(!result.collision.scattered, [&] { invalid = 1u; });
+                        } else {
+                            volume::sample_functional(volumes, Float3{float3{0, 0, 0}}, Float3{float3{1, 0, 0}}, Float{0.f},
+                                                      beta, sampling::pcg_hash(id + 71u), invalid, UInt{0u}, method, Bool{true},
+                                                      volume::UnitFluence{}, Float3{float3{1, 1, 1}},
+                                                      FunctionalSamplingSettings{1, 1, guide});
+                            out.write(id * 3u + 2u, beta);
+                        }
+                        status.write(id, invalid);
+                    };
+                    const auto pipeline = compile_with_progress(device, kernel, stage);
+                    CommandEncoder commands;
+                    require(commands.dispatch(pipeline(output, errors, samples, means, needed), count));
+                    require(require(device.submit(std::move(commands))).wait());
+                }
                 for (auto code : require(errors.download()))
                     check(code == 0, "homogeneous estimator extension numerical failure");
                 for (auto value : require(needed.download()))
@@ -581,7 +752,7 @@ void long_homogeneous_source_test(Device &device) {
     const std::array regions{Volume{.medium_index = 0, .bounds = {{0, 0, 0}, {distance, 1, 1}}}};
     constexpr unsigned count = 16;
     for (auto kind : {VolumeControlKind::TrilinearContinuous, VolumeControlKind::TrilinearDiscontinuous}) {
-        const auto volumes = upload_volumes(device, media, regions, nullptr, {kind, 4});
+        const auto volumes = test_upload_volumes(device, media, regions, nullptr, {kind, 4});
         auto output = device.create_buffer<float3>(count);
         auto errors = device.create_buffer<std::uint32_t>(count);
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
@@ -595,7 +766,8 @@ void long_homogeneous_source_test(Device &device) {
             out.write(id, result.emission);
             status.write(id, invalid);
         };
-        const auto pipeline = require(device.compile(kernel));
+        const auto pipeline = compile_with_progress(device, kernel,
+            "long_homogeneous_source control=" + std::to_string(unsigned(kind)));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output, errors), count));
         require(require(device.submit(std::move(commands))).wait());
@@ -613,23 +785,64 @@ int main(int argc, char **argv) {
         const std::string backend = argc > 1 ? argv[1] : "interpreter";
         auto device = sowilo::test::device(backend);
         const unsigned count = backend == "interpreter" ? 2048 : 32768;
-        tiny_proposal_test(device);
-        sampling_test(device, count, false, false);
-        sampling_test(device, count, true, false);
-        sampling_test(device, count, true, true);
-        sampling_test(device, count, true, false, false);
-        sampling_test(device, count, true, false, true, {4, 3});
-        sampling_test(device, count, true, false, true, {2, 1}, {VolumeControlKind::TrilinearContinuous, 4});
-        sampling_test(device, count, true, false, true, {2, 1}, {VolumeControlKind::TrilinearDiscontinuous, 4});
-        phase_position_test(device, count, false);
-        phase_position_test(device, count, true);
-        trilinear_integral_test(device);
-        trilinear_integral_test(device, true);
-        homogeneous_source_test(device, count);
-        estimator_guided_sampling_test(device, backend == "interpreter" ? 512 : 4096);
-        functional_parameters_test(device);
-        homogeneous_estimator_extension_test(device);
-        long_homogeneous_source_test(device);
+        const std::string_view selection = argc > 2 ? argv[2] : "all";
+        unsigned guiding_configuration = ~0u;
+        unsigned parameter_configuration = ~0u;
+        unsigned homogeneous_extension_configuration = ~0u;
+        if (argc > 3) {
+            if (argc > 4)
+                throw std::invalid_argument("configuration index requires one exact estimator_guided_sampling, functional_parameters or homogeneous_estimator_extension selector");
+            const std::string_view configuration{argv[3]};
+            if (selection == "estimator_guided_sampling") {
+                if (configuration.size() != 1 || configuration[0] < '0' || configuration[0] > '5')
+                    throw std::invalid_argument("estimator_guided_sampling configuration index must be 0..5");
+                guiding_configuration = unsigned(configuration[0] - '0');
+            } else if (selection == "functional_parameters") {
+                if (configuration.size() != 1 || configuration[0] < '0' || configuration[0] > '3')
+                    throw std::invalid_argument("functional_parameters configuration index must be 0..3");
+                parameter_configuration = unsigned(configuration[0] - '0');
+            } else if (selection == "homogeneous_estimator_extension") {
+                const auto parsed = std::from_chars(configuration.data(), configuration.data() + configuration.size(),
+                                                    homogeneous_extension_configuration);
+                if (parsed.ec != std::errc{} || parsed.ptr != configuration.data() + configuration.size() ||
+                    homogeneous_extension_configuration >= 12u)
+                    throw std::invalid_argument("homogeneous_estimator_extension configuration index must be 0..11");
+            } else {
+                throw std::invalid_argument("configuration index requires the exact estimator_guided_sampling, functional_parameters or homogeneous_estimator_extension selector");
+            }
+        }
+        bool matched = false;
+        auto run = [&](const char *group, const char *name, auto test) {
+            if (selection != "all" && selection != group && selection != name) return;
+            matched = true;
+            std::cout << name << " started" << std::endl;
+            test();
+            std::cout << name << " passed" << std::endl;
+        };
+        run("sampling", "tiny_proposal", [&] { tiny_proposal_test(device); });
+        run("sampling", "sampling_homogeneous", [&] { sampling_test(device, count, false, false); });
+        run("sampling", "sampling_grid", [&] { sampling_test(device, count, true, false); });
+        run("sampling", "sampling_source", [&] { sampling_test(device, count, true, true); });
+        run("sampling", "sampling_without_emission", [&] { sampling_test(device, count, true, false, false); });
+        run("controls", "sampling_settings", [&] { sampling_test(device, count, true, false, true, {4, 3}); });
+        run("controls", "sampling_continuous", [&] {
+            sampling_test(device, count, true, false, true, {2, 1}, {VolumeControlKind::TrilinearContinuous, 4});
+        });
+        run("controls", "sampling_discontinuous", [&] {
+            sampling_test(device, count, true, false, true, {2, 1}, {VolumeControlKind::TrilinearDiscontinuous, 4});
+        });
+        run("phase-source", "phase_position_homogeneous", [&] { phase_position_test(device, count, false); });
+        run("phase-source", "phase_position_grid", [&] { phase_position_test(device, count, true); });
+        run("controls", "trilinear_integral", [&] { trilinear_integral_test(device); });
+        run("controls", "trilinear_integral_tiny", [&] { trilinear_integral_test(device, true); });
+        run("phase-source", "homogeneous_source", [&] { homogeneous_source_test(device, count); });
+        run("guiding", "estimator_guided_sampling", [&] {
+            estimator_guided_sampling_test(device, backend == "interpreter" ? 512 : 4096, guiding_configuration);
+        });
+        run("guiding", "functional_parameters", [&] { functional_parameters_test(device, parameter_configuration); });
+        run("homogeneous-extension", "homogeneous_estimator_extension", [&] { homogeneous_estimator_extension_test(device, homogeneous_extension_configuration); });
+        run("phase-source", "long_homogeneous_source", [&] { long_homogeneous_source_test(device); });
+        if (!matched) throw std::invalid_argument("unknown volume function contract");
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

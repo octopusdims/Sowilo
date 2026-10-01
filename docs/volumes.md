@@ -33,6 +33,14 @@ leaving the original voxel storage and default hierarchy unchanged.
 `gpu_volumes.hpp` exposes GPU resources
 and a span-based upload interface, with validation, shared asset uploads and
 metrics implemented in `sowilo_gpu_volumes`.
+Renderer preparation uses `upload_compact_volumes`: `volume_arena.cpp` packs
+shared scalar assets, field/material programs and placed regions into three
+pooled buffers. `runtime_volumes.cpp` adds separate two-buffer physical and
+emitter BVHs. `runtime_*` queries consume those tables through the existing
+transport entry points. Region count changes table rows rather than descriptor
+count or recorded loops. The captured-region uploader remains available for
+legacy reader/transport contract comparisons. Representation, addressing and
+overflow behavior are documented in [volume-aggregate.md](volume-aggregate.md).
 The renderer passes only media and regions. Light bounds and upload share CPU
 region queries while retaining their existing validation policies and transform
 evaluation order.
@@ -61,7 +69,8 @@ Traversal transforms directions without normalization so distances stay in
 world metres. Ray activity uses half-open intervals, while phase point queries
 include both bounds. Sampled scattering events pass a `RayPoint` to the phase
 mixture: collision and functional weights use the same `RayDensityQuery` as
-traversal, preserving half-open support and coordinate arithmetic. This avoids
+traversal in the legacy path, or the same `RuntimeMediumRayQuery` in the compact
+path, preserving half-open support and coordinate arithmetic. This avoids
 losing a thin volume when a large world-space translation rounds the event
 position onto a different voxel or outside its support. Standalone world-point
 phase queries remain available. Density cache lifetimes, region accumulation
@@ -165,7 +174,9 @@ background. Quantized grids, motion and unbounded non-vacuum `environment_medium
 are deferred. A pure volume scene
 can omit geometry, instances and surfaces; no triangle acceleration structure
 is created, and the application does not require hardware ray tracing for them.
-Empty and vacuum regions produce no transport resources.
+Empty and vacuum regions produce no physical transport records. The compact
+runtime retains its fixed buffers with minimal dummy storage even when no
+physical records survive validation.
 
 ## Spatial volume materials
 
@@ -476,7 +487,10 @@ Loading builds a sparse octree of local minimum, maximum and mean-density
 proxies, targeting about eight source voxels per cell (4 to 128 cells per axis).
 The conservative bounds include every trilinear corner, inactive values and
 unstored zero background. Constant tiles are counted without voxel expansion.
-Each node occupies 16 bytes; repeated volume instances share the uploaded data.
+Each legacy hierarchy node occupies 16 bytes; repeated volume instances share
+the uploaded data. The compact runtime stores one 16-byte cell metadata row and
+eight float4 value rows for composed bounds, control, residuals and corners.
+Cells share when their material and placement-dependent control inputs match.
 The mean is an average over stencil samples, not an exact ray integral.
 
 Section 5.1's control is precomputed per RGB channel and octree cell:

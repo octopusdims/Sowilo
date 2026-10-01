@@ -10,6 +10,8 @@
 #include "integrator/medium_boundary.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
+#include "volume_test_upload.hpp"
+#include "volume/runtime_volumes.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <algorithm>
 #include <bit>
@@ -49,20 +51,20 @@ std::shared_ptr<DensityGrid> constant_grid() {
 void transport(Device &device, unsigned count) {
     const auto start = std::chrono::steady_clock::now();
     auto host = slab();
-    auto homogeneous = upload_volumes(device, host.media, host.volumes);
+    auto homogeneous = test_upload_volumes(device, host.media, host.volumes);
     host.media[0].sigma_a = host.media[0].sigma_a * .5f;
     host.media[0].sigma_s = host.media[0].sigma_s * .5f;
     host.volumes.push_back(host.volumes[0]);
-    auto overlap = upload_volumes(device, host.media, host.volumes);
+    auto overlap = test_upload_volumes(device, host.media, host.volumes);
     host = slab();
     host.media[0].kind = MediumKind::Grid;
     host.media[0].grid = constant_grid();
-    auto grid = upload_volumes(device, host.media, host.volumes);
+    auto grid = test_upload_volumes(device, host.media, host.volumes);
     auto scaled_host = host;
     scaled_host.media[0].density_scale = 2.f;
     scaled_host.volumes[0].object_to_world(1, 1) = 2.f;
     scaled_host.volumes[0].object_to_world(2, 2) = .25f;
-    const auto scaled_grid = upload_volumes(device, scaled_host.media, scaled_host.volumes);
+    const auto scaled_grid = test_upload_volumes(device, scaled_host.media, scaled_host.volumes);
     host.media[0].sigma_a = host.media[0].sigma_a * .5f;
     host.media[0].sigma_s = host.media[0].sigma_s * .5f;
     host.media.push_back({.name = "homogeneous",
@@ -70,7 +72,7 @@ void transport(Device &device, unsigned count) {
                           .sigma_a = {.1f, .15f, .2f},
                           .sigma_s = {.2f, .1f, .05f}});
     host.volumes.push_back({.name = "overlap", .medium_index = 1, .bounds = {{-10, -10, 0}, {10, 10, 8}}});
-    const auto mixed = upload_volumes(device, host.media, host.volumes);
+    const auto mixed = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float3>(count * 9);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> error) {
@@ -152,7 +154,7 @@ void residual_tracking(Device &device, unsigned count) {
     host.media[0].grid = constant_grid();
     host.media[0].sigma_a = {.1f, .25f, 0};
     host.media[0].sigma_s = {};
-    const auto constant = upload_volumes(device, host.media, host.volumes);
+    const auto constant = test_upload_volumes(device, host.media, host.volumes);
     nanovdb::tools::build::FloatGrid source(0.f);
     auto accessor = source.getAccessor();
     for (int x = 0; x < 8; ++x)
@@ -162,95 +164,118 @@ void residual_tracking(Device &device, unsigned count) {
     auto density = std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
     host.media[0].grid = density;
     check(density->hierarchy.majorants[0].children != 0, "linear density fixture needs interval subdivisions");
-    const auto segmented = upload_volumes(device, host.media, host.volumes);
+    const auto segmented = test_upload_volumes(device, host.media, host.volumes);
     // Retain a valid, deliberately loose single-cell bound. Along x in [0,7],
     // density is linear with midpoint .9 and integral 6.3. This forces both
     // positive and negative residuals in one interval, in either direction.
     density->hierarchy.majorants.resize(1);
     density->hierarchy.majorants[0].children = 0;
     density->hierarchy.majorants[0].average = .9f;
-    const auto ramp = upload_volumes(device, host.media, host.volumes);
+    const auto ramp = test_upload_volumes(device, host.media, host.volumes);
     host.media.push_back({.name = "analytic", .kind = MediumKind::Homogeneous, .sigma_a = {.03f, .06f, .09f}});
     host.volumes.push_back({.name = "analytic", .medium_index = 1, .bounds = {{0, 0, 0}, {7, 7, 7}}});
-    const auto mixed = upload_volumes(device, host.media, host.volumes);
+    const auto mixed = test_upload_volumes(device, host.media, host.volumes);
     host.media.resize(1);
     host.volumes.resize(1);
     host.volumes[0].boundary_medium = true;
-    const auto boundary = upload_volumes(device, host.media, host.volumes);
+    const auto boundary = test_upload_volumes(device, host.media, host.volumes);
     host.volumes[0].boundary_medium = false;
     host.volumes.push_back(host.volumes[0]);
     host.media[0].sigma_a = {.05f, .125f, 0};
-    const auto overlap = upload_volumes(device, host.media, host.volumes);
+    const auto overlap = test_upload_volumes(device, host.media, host.volumes);
     // Extremely dilute coefficients and long segments retain their metric scale.
     host.volumes.resize(1);
     host.media[0].grid = constant_grid();
     host.media[0].sigma_a = {2e-38f, 4e-38f, 0};
     host.volumes[0].object_to_world(0, 0) = 5e36f;
-    const auto dilute = upload_volumes(device, host.media, host.volumes);
+    const auto dilute = test_upload_volumes(device, host.media, host.volumes);
     constexpr unsigned fields = 24;
     auto output = device.create_buffer<float3>(count * fields);
     auto status = device.create_buffer<std::uint32_t>(count);
-    Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
-        const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 719u);
-        UInt invalid = 0u;
-        const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
-        out.write(id * fields,
-                  volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid));
-        out.write(id * fields + 1u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid));
-        out.write(id * fields + 2u, volume::transmittance(ramp, Float3{float3{7, 3, 3}}, Float3{float3{-1, 0, 0}},
-                                                          Float{7.f}, seed, invalid));
-        out.write(id * fields + 3u, volume::transmittance(mixed, origin, direction, Float{7.f}, seed, invalid));
-        out.write(id * fields + 4u, volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid));
-        out.write(id * fields + 5u,
-                  volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid, UInt{1u}));
-        out.write(id * fields + 6u, volume::transmittance(overlap, origin, direction, Float{7.f}, seed, invalid));
-        out.write(id * fields + 7u,
-                  volume::transmittance(dilute, Float3{float3{1e37f, 3, 3}}, direction, Float{1e37f}, seed, invalid));
-        out.write(id * fields + 8u, volume::transmittance(segmented, origin, direction, Float{7.f}, seed, invalid));
-        out.write(id * fields + 9u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                          TransmittanceKind::Ratio));
-        out.write(id * fields + 10u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::Delta));
-        // The paper heuristic can make >1 outcomes too rare in this fixture.
-        // An explicit average control isolates preservation of signed residuals.
-        out.write(id * fields + 11u,
-                  volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                        TransmittanceKind::ResidualRatio,
-                                        {.control = volume::ResidualControl::Average, .roulette = false}));
-        out.write(id * fields + 12u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::ResidualDelta));
-        out.write(id * fields + 13u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
-                                                           seed, invalid, UInt{0u}, TransmittanceKind::ResidualDelta));
-        out.write(id * fields + 14u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::RayMarchingMidpoint));
-        out.write(id * fields + 15u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::RayMarchingJittered));
-        out.write(id * fields + 16u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::PowerSeriesSingle));
-        out.write(id * fields + 17u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::PowerSeriesSingle,
-                                                           {.series_order = SeriesOrderDistribution::Geometric}));
-        out.write(id * fields + 18u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::PowerSeriesTruncated));
-        out.write(id * fields + 19u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::PowerSeriesRecursive));
-        out.write(id * fields + 20u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                           TransmittanceKind::PowerSeriesCmf));
-        out.write(id * fields + 21u,
-                  volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
-                                        UInt{0u}, TransmittanceKind::PowerSeriesTruncated));
-        out.write(id * fields + 22u,
-                  volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
-                                        UInt{0u}, TransmittanceKind::PowerSeriesRecursive));
-        out.write(id * fields + 23u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
-                                                           seed, invalid, UInt{0u}, TransmittanceKind::PowerSeriesCmf));
-        errors.write(id, invalid);
-    };
-    const auto pipeline = require(device.compile(kernel));
-    CommandEncoder commands;
-    require(commands.dispatch(pipeline(output, status), count));
-    require(require(device.submit(std::move(commands))).wait());
+    // Each group records only four original row expressions. The host selection
+    // bounds Callable expansion for both upload adapters without a GPU mode branch.
+    // Keep invalid sticky across dispatches, exactly as in the original one-kernel
+    // call order; group zero initializes it before any status-buffer read.
+    for (unsigned group = 0; group < 6u; ++group) {
+        std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u
+                  << " recording" << std::endl;
+        Kernel1D kernel = [=](BufferWrite<float3> out, BufferReadWrite<std::uint32_t> errors) {
+            using namespace sowilo::gpu;
+            const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 719u);
+            UInt invalid = 0u;
+            if (group != 0u) invalid = errors.read(id);
+            const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
+            if (group == 0u) {
+                out.write(id * fields,
+                          volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid));
+                out.write(id * fields + 1u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 2u, volume::transmittance(ramp, Float3{float3{7, 3, 3}}, Float3{float3{-1, 0, 0}},
+                                                                  Float{7.f}, seed, invalid));
+                out.write(id * fields + 3u, volume::transmittance(mixed, origin, direction, Float{7.f}, seed, invalid));
+            }
+            if (group == 1u) {
+                out.write(id * fields + 4u, volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 5u,
+                          volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid, UInt{1u}));
+                out.write(id * fields + 6u, volume::transmittance(overlap, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 7u,
+                          volume::transmittance(dilute, Float3{float3{1e37f, 3, 3}}, direction, Float{1e37f}, seed, invalid));
+            }
+            if (group == 2u) {
+                out.write(id * fields + 8u, volume::transmittance(segmented, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 9u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                  TransmittanceKind::Ratio));
+                out.write(id * fields + 10u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::Delta));
+                // The paper heuristic can make >1 outcomes too rare in this fixture.
+                // An explicit average control isolates preservation of signed residuals.
+                out.write(id * fields + 11u,
+                          volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                TransmittanceKind::ResidualRatio,
+                                                {.control = volume::ResidualControl::Average, .roulette = false}));
+            }
+            if (group == 3u) {
+                out.write(id * fields + 12u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::ResidualDelta));
+                out.write(id * fields + 13u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
+                                                                   seed, invalid, UInt{0u}, TransmittanceKind::ResidualDelta));
+                out.write(id * fields + 14u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::RayMarchingMidpoint));
+                out.write(id * fields + 15u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::RayMarchingJittered));
+            }
+            if (group == 4u) {
+                out.write(id * fields + 16u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::PowerSeriesSingle));
+                out.write(id * fields + 17u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::PowerSeriesSingle,
+                                                                   {.series_order = SeriesOrderDistribution::Geometric}));
+                out.write(id * fields + 18u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::PowerSeriesTruncated));
+                out.write(id * fields + 19u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::PowerSeriesRecursive));
+            }
+            if (group == 5u) {
+                out.write(id * fields + 20u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                                   TransmittanceKind::PowerSeriesCmf));
+                out.write(id * fields + 21u,
+                          volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
+                                                UInt{0u}, TransmittanceKind::PowerSeriesTruncated));
+                out.write(id * fields + 22u,
+                          volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
+                                                UInt{0u}, TransmittanceKind::PowerSeriesRecursive));
+                out.write(id * fields + 23u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
+                                                                   seed, invalid, UInt{0u}, TransmittanceKind::PowerSeriesCmf));
+            }
+            errors.write(id, invalid);
+        };
+        std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u
+                  << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
+        const auto pipeline = require(device.compile(kernel));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output, status), count));
+        require(require(device.submit(std::move(commands))).wait());
+    }
     const auto values = require(output.download());
     std::array<std::array<double, 3>, fields> sums{}, squares{};
     bool above_one = false;
@@ -326,7 +351,7 @@ void shadow_roulette(Device &device, unsigned count) {
     host.media[0].grid = density;
     host.media[0].sigma_a = {.5f, .6f, .7f};
     host.media[0].sigma_s = {};
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float3>(count * 2);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
@@ -380,12 +405,15 @@ void paper_control(Device &device, unsigned count) {
     host.media[0].sigma_a = {.2f, .3f, .4f};
     host.media[0].sigma_s = {};
     host.volumes.push_back(host.volumes.front());
+    // This is the legacy descriptor allocation ABI. The statistical tracker
+    // below uses the selected test upload implementation independently.
     auto shared = upload_volumes(device, host.media, host.volumes);
     check(shared.residual_control_bytes == sizeof(float3), "identical instances must share controls");
     check(!shared.scattering && !shared.emissive, "pure absorption classification");
     host.volumes.resize(1);
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
-    const auto control = require(volumes.regions[0].residual_control.download())[0];
+    const auto descriptor = upload_volumes(device, host.media, host.volumes);
+    const auto control = require(descriptor.regions[0].residual_control.download())[0];
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto scaled = host;
     scaled.volumes[0].object_to_world(0, 0) = 2.f;
     const auto scaled_volumes = upload_volumes(device, scaled.media, scaled.volumes);
@@ -397,34 +425,69 @@ void paper_control(Device &device, unsigned count) {
     constexpr unsigned fields = 4;
     auto output = device.create_buffer<float3>(count * fields);
     auto counters = device.create_buffer<uint3>(count * fields);
-    Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> stats) {
-        using namespace sowilo::gpu;
-        const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 34819u);
-        for (unsigned method = 0; method < fields; ++method) {
-            UInt invalid = 0u;
-            volume::TrackingStatistics queries;
-            volume::TransmittanceOptions options{.control = method == 1   ? volume::ResidualControl::Minimum
-                                                            : method == 2 ? volume::ResidualControl::Average
-                                                                          : volume::ResidualControl::Paper,
-                                                 .roulette = false,
-                                                 .statistics = &queries};
-            const auto estimator = method == 3 ? TransmittanceKind::Ratio : TransmittanceKind::ResidualRatio;
-            const Float3 origin = float3{2, 3, 3}, direction = float3{1, 0, 0};
-            const auto value = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u},
-                                                     estimator, options);
-            options.statistics = nullptr;
-            const auto plain = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u},
-                                                     estimator, options);
-            out.write(id * fields + method, value);
-            stats.write(id * fields + method,
-                        dsl::make_uint3(queries.extinction_queries, queries.intervals,
-                                        invalid + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
+    // Preserve each original instrumented/plain pair and independent method
+    // state. Only the four recording boundaries move to this host loop.
+    for (unsigned method = 0; method < fields; ++method) {
+        const auto stage = "paper_control method=" + std::to_string(method) +
+            (method == 0 ? " rrt/paper" : method == 1 ? " rrt/minimum" :
+             method == 2 ? " rrt/average" : " ratio");
+        std::cout << stage << " recording samples=" << count << std::endl;
+        Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> stats) {
+            using namespace sowilo::gpu;
+            const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 34819u);
+            {
+                UInt invalid = 0u;
+                volume::TrackingStatistics queries;
+                volume::TransmittanceOptions options{.control = method == 1   ? volume::ResidualControl::Minimum
+                                                                : method == 2 ? volume::ResidualControl::Average
+                                                                              : volume::ResidualControl::Paper,
+                                                     .roulette = false,
+                                                     .statistics = &queries};
+                const auto estimator = method == 3 ? TransmittanceKind::Ratio : TransmittanceKind::ResidualRatio;
+                const Float3 origin = float3{2, 3, 3}, direction = float3{1, 0, 0};
+                const auto value = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u},
+                                                         estimator, options);
+                options.statistics = nullptr;
+                const auto plain = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u},
+                                                         estimator, options);
+                out.write(id * fields + method, value);
+                stats.write(id * fields + method,
+                            dsl::make_uint3(queries.extinction_queries, queries.intervals,
+                                            invalid + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
+            }
+        };
+        if (kernel.build_error()) {
+            std::cout << stage << " recording failed: " << kernel.build_error()->describe() << std::endl;
+            throw std::runtime_error(kernel.build_error()->describe());
         }
-    };
-    const auto pipeline = require(device.compile(kernel));
-    CommandEncoder commands;
-    require(commands.dispatch(pipeline(output, counters), count));
-    require(require(device.submit(std::move(commands))).wait());
+        std::cout << stage << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
+        const auto compile_started = std::chrono::steady_clock::now();
+        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        std::cout << stage << " compiled host_wall_ms="
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_started).count()
+                  << std::endl;
+        CommandEncoder commands;
+        std::cout << stage << " dispatch recording started" << std::endl;
+        const auto dispatch_started = std::chrono::steady_clock::now();
+        require(commands.dispatch(pipeline(output, counters), count));
+        std::cout << stage << " dispatch recording ended host_wall_ms="
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dispatch_started).count()
+                  << std::endl;
+        {
+            std::cout << stage << " submit started" << std::endl;
+            const auto submit_started = std::chrono::steady_clock::now();
+            const auto submission = require(device.submit(std::move(commands)));
+            std::cout << stage << " submit ended host_wall_ms="
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit_started).count()
+                      << std::endl;
+            std::cout << stage << " wait started" << std::endl;
+            const auto wait_started = std::chrono::steady_clock::now();
+            require(submission.wait());
+            std::cout << stage << " wait ended host_wall_ms="
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_started).count()
+                      << std::endl;
+        }
+    }
     const auto values = require(output.download());
     const auto stats = require(counters.download());
     for (unsigned method = 0; method < fields; ++method) {
@@ -484,7 +547,7 @@ void phase_mixture(Device &device, unsigned count) {
     host.media.push_back({.name = "blue", .kind = MediumKind::Homogeneous, .sigma_s = {0, .5f, 2}, .g = -.4f});
     host.volumes.push_back(host.volumes[0]);
     host.volumes[1].medium_index = 1;
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float4>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::gpu;
@@ -517,6 +580,7 @@ void phase_mixture(Device &device, unsigned count) {
     near(float(mean_cosine / count), (.7f - 2 * .4f) / 3, .035f, "sampled anisotropic mixture");
 }
 void majorant_violation(Device &device) {
+    std::cout << "majorant fixture-start" << std::endl;
     auto host = slab();
     auto density = constant_grid();
     host.media[0].kind = MediumKind::Grid;
@@ -526,7 +590,7 @@ void majorant_violation(Device &device) {
     density->hierarchy.majorants[0].minimum = density->hierarchy.majorants[0].maximum * 2.f;
     bool malformed = false;
     try {
-        (void)upload_volumes(device, host.media, host.volumes);
+        (void)test_upload_volumes(device, host.media, host.volumes);
     } catch (const std::invalid_argument &) {
         malformed = true;
     }
@@ -538,7 +602,7 @@ void majorant_violation(Device &device) {
         node.minimum = 0.f;
         node.average = 0.f;
     }
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto lower_host = host;
     auto lower_density = constant_grid();
     for (auto &node : lower_density->hierarchy.majorants) {
@@ -547,9 +611,11 @@ void majorant_violation(Device &device) {
         node.average = 1.75f;
     }
     lower_host.media[0].grid = lower_density;
-    const auto bad_lower = upload_volumes(device, lower_host.media, lower_host.volumes);
+    const auto bad_lower = test_upload_volumes(device, lower_host.media, lower_host.volumes);
     auto residual_host = host;
     residual_host.media[0].grid = constant_grid();
+    // Deliberately overwrite one legacy descriptor buffer; compact upper/lower
+    // bound failure cases above remain on the selected upload implementation.
     auto bad_residual = upload_volumes(device, residual_host.media, residual_host.volumes, nullptr,
                                        {VolumeControlKind::TrilinearContinuous, 1});
     // Physical extinction stays inside its bounds, but the control's signed
@@ -558,51 +624,88 @@ void majorant_violation(Device &device) {
     bad_residual.regions[0].trilinear_control = require(device.create_buffer<float4>(controls));
     constexpr unsigned cases = 9;
     auto output = device.create_buffer<std::uint32_t>(64 * cases);
-    Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
-        using namespace sowilo::gpu;
-        const auto id = dispatch_id().x;
-        UInt invalid = 0u;
-        (void)volume::transmittance(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
-                                    sampling::pcg_hash(id), invalid);
-        out.write(id * cases, invalid);
-        invalid = 0u;
-        Float3 beta = float3{1, 1, 1};
-        (void)volume::sample(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f}, beta,
-                             sampling::pcg_hash(id), invalid);
-        out.write(id * cases + 1u, invalid);
-        invalid = 0u;
-        (void)volume::transmittance(bad_lower, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
-                                    sampling::pcg_hash(id), invalid);
-        out.write(id * cases + 2u, invalid);
-        unsigned index = 3;
-        for (auto mode : {TransmittanceKind::Ratio, TransmittanceKind::Delta}) {
-            invalid = 0u;
-            (void)volume::transmittance(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
-                                        sampling::pcg_hash(id), invalid, UInt{0u}, mode);
-            out.write(id * cases + index++, invalid);
+    std::cout << "majorant fixture-ready" << std::endl;
+    // Host selection records each original row in exactly one three-case group.
+    // Each case keeps its independent status reset; no state crosses groups.
+    for (unsigned group = 0; group < 3u; ++group) {
+        std::cout << "majorant group=" << group << " rows=" << group * 3u << ".." << group * 3u + 2u
+                  << " recording" << std::endl;
+        Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
+            using namespace sowilo::gpu;
+            const auto id = dispatch_id().x;
+            UInt invalid = 0u;
+            if (group == 0u) {
+                (void)volume::transmittance(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
+                                            sampling::pcg_hash(id), invalid);
+                out.write(id * cases, invalid);
+                invalid = 0u;
+                Float3 beta = float3{1, 1, 1};
+                (void)volume::sample(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f}, beta,
+                                     sampling::pcg_hash(id), invalid);
+                out.write(id * cases + 1u, invalid);
+                invalid = 0u;
+                (void)volume::transmittance(bad_lower, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
+                                            sampling::pcg_hash(id), invalid);
+                out.write(id * cases + 2u, invalid);
+            }
+            unsigned index = 3;
+            for (auto mode : {TransmittanceKind::Ratio, TransmittanceKind::Delta}) {
+                if (index / 3u == group) {
+                    invalid = 0u;
+                    (void)volume::transmittance(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
+                                                sampling::pcg_hash(id), invalid, UInt{0u}, mode);
+                    out.write(id * cases + index, invalid);
+                }
+                ++index;
+            }
+            for (auto mode : {TransmittanceKind::Ratio, TransmittanceKind::Delta}) {
+                if (index / 3u == group) {
+                    invalid = 0u;
+                    volume::Walker walker(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
+                    (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid, mode, Float{2.f},
+                                                    Float{5.f});
+                    out.write(id * cases + index, invalid);
+                }
+                ++index;
+            }
+            if (group == 2u) {
+                invalid = 0u;
+                (void)volume::transmittance(bad_residual, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
+                                            sampling::pcg_hash(id), invalid);
+                out.write(id * cases + 7u, invalid);
+                invalid = 0u;
+                volume::Walker walker(bad_residual, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
+                (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid,
+                                                TransmittanceKind::ResidualRatio, Float{2.f}, Float{5.f});
+                out.write(id * cases + 8u, invalid);
+            }
+        };
+        if (kernel.build_error()) {
+            std::cout << "majorant group=" << group << " recording failed: "
+                      << kernel.build_error()->describe() << std::endl;
+            throw std::runtime_error(kernel.build_error()->describe());
         }
-        for (auto mode : {TransmittanceKind::Ratio, TransmittanceKind::Delta}) {
-            invalid = 0u;
-            volume::Walker walker(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
-            (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid, mode, Float{2.f},
-                                            Float{5.f});
-            out.write(id * cases + index++, invalid);
-        }
-        invalid = 0u;
-        (void)volume::transmittance(bad_residual, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
-                                    sampling::pcg_hash(id), invalid);
-        out.write(id * cases + 7u, invalid);
-        invalid = 0u;
-        volume::Walker walker(bad_residual, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
-        (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid,
-                                        TransmittanceKind::ResidualRatio, Float{2.f}, Float{5.f});
-        out.write(id * cases + 8u, invalid);
-    };
-    const auto pipeline = require(device.compile(kernel));
-    CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 64));
-    require(require(device.submit(std::move(commands))).wait());
+        std::cout << "majorant group=" << group << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
+                  << std::endl;
+        const auto started = std::chrono::steady_clock::now();
+        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        std::cout << "majorant group=" << group << " compiled host_wall_ms="
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
+                  << std::endl;
+        std::cout << "majorant group=" << group << " encode-start" << std::endl;
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), 64));
+        std::cout << "majorant group=" << group << " encode-complete" << std::endl;
+        std::cout << "majorant group=" << group << " submit-start" << std::endl;
+        const auto submission = require(device.submit(std::move(commands)));
+        std::cout << "majorant group=" << group << " submit-complete" << std::endl;
+        std::cout << "majorant group=" << group << " wait-start" << std::endl;
+        require(submission.wait());
+        std::cout << "majorant group=" << group << " wait-complete" << std::endl;
+    }
+    std::cout << "majorant readback-start" << std::endl;
     const auto errors = require(output.download());
+    std::cout << "majorant readback-complete values=" << errors.size() << std::endl;
     for (unsigned estimator = 0; estimator < cases; ++estimator) {
         unsigned failed = 0;
         const auto reason =
@@ -611,12 +714,25 @@ void majorant_violation(Device &device) {
             failed += errors[i * cases + estimator] == (volume_failure_flag | failure_bit(reason));
         check(failed > 60, "tracking bound failure lost its classification, case " + std::to_string(estimator));
     }
+    std::cout << "majorant classification-complete" << std::endl;
     host.camera = {{2, 2, 1}, {2, 2, 6}, {0, 1, 0}, .01f};
     RenderSettings settings{.seed = 42, .depth = 0, .volume_sampling = VolumeSamplingKind::Functional};
+    std::cout << "majorant production geometry-upload-start" << std::endl;
     const auto geometry = upload_scene(device, host);
+    std::cout << "majorant production geometry-upload-complete" << std::endl;
+    std::cout << "majorant production resources-start" << std::endl;
     const auto resources = prepare_render_resources(device, host, settings);
+    std::cout << "majorant production resources-complete" << std::endl;
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
+    std::cout << "majorant production constructor-start" << std::endl;
     MegaPathIntegrator invalid_render(device, geometry, resources, 1, 1, settings);
+    std::cout << "majorant production constructor-complete" << std::endl;
+    std::cout << "majorant production render-batch-start" << std::endl;
     (void)invalid_render.render_batch(64);
+    std::cout << "majorant production render-batch-complete" << std::endl;
+    std::cout << "majorant production film-readback-start" << std::endl;
     bool rejected = false;
     try {
         (void)invalid_render.film();
@@ -624,6 +740,7 @@ void majorant_violation(Device &device) {
         rejected =
             std::string(e.what()).find("volume extinction outside conservative bounds at pixel 0") != std::string::npos;
     }
+    std::cout << "majorant production film-readback-complete rejected=" << rejected << std::endl;
     check(rejected, "majorant failure did not reject the Film without opt-in numerical validation");
 }
 void tracking_contracts(Device &device) {
@@ -633,12 +750,12 @@ void tracking_contracts(Device &device) {
     host.media[0].sigma_a = {};
     host.media[0].sigma_s = {};
     host.media[0].emission = {1, 1, 1};
-    const auto source = upload_volumes(device, host.media, host.volumes);
+    const auto source = test_upload_volumes(device, host.media, host.volumes);
     host.media.push_back({.kind = MediumKind::Homogeneous, .sigma_a = {.01f, .02f, .03f}});
     host.volumes.push_back({.medium_index = 1, .bounds = {{0, 0, 0}, {8, 8, 8}}});
-    const auto mixed = upload_volumes(device, host.media, host.volumes);
+    const auto mixed = test_upload_volumes(device, host.media, host.volumes);
     const auto scattering_host = slab();
-    const auto scattering = upload_volumes(device, scattering_host.media, scattering_host.volumes);
+    const auto scattering = test_upload_volumes(device, scattering_host.media, scattering_host.volumes);
     auto output = device.create_buffer<float3>(2);
     auto errors = device.create_buffer<std::uint32_t>(8);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
@@ -830,7 +947,7 @@ void inactive_regions(Device &device) {
             if (variant == 3) host.media[0].density_scale = 0.f;
         }
         const auto lights = make_light_set(host, environment);
-        check(upload_volumes(device, host.media, host.volumes).regions.empty(),
+        check(test_volume_region_count(test_upload_volumes(device, host.media, host.volumes)) == 0,
               "inactive region produced transport resources");
         near(lights.scene_lower.x, reference.scene_lower.x, 0, "inactive volume changed light bounds");
         near(lights.scene_upper.z, reference.scene_upper.z, 0, "inactive volume changed light bounds");
@@ -868,7 +985,7 @@ void upload_contract(Device &device) {
     auto rejects = [&](const char *message) {
         bool rejected = false;
         try {
-            (void)upload_volumes(device, host.media, host.volumes);
+            (void)test_upload_volumes(device, host.media, host.volumes);
         } catch (const std::invalid_argument &e) {
             rejected = std::string(e.what()).find(message) != std::string::npos;
         }
@@ -920,6 +1037,9 @@ void renders(Device &device, bool native) {
     auto geometry = upload_scene(device, host);
     check(!geometry.accel.valid(), "pure volume scene built an acceleration structure");
     auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator full(device, geometry, resources, 2, 2, settings);
     (void)full.render_batch(4);
     auto film = full.film();
@@ -934,11 +1054,17 @@ void renders(Device &device, bool native) {
     host.camera.position = {0, 0, 1};
     host.camera.target = {0, 0, 2};
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator inside(device, geometry, resources, 1, 1, settings);
     (void)inside.render_batch(1);
     near(mean(inside.film()).x, std::exp(-.2f), 1e-5f, "camera inside volume");
     host.volumes[0].object_to_world(2, 2) = 2.f;
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator scaled(device, geometry, resources, 1, 1, settings);
     (void)scaled.render_batch(1);
     near(mean(scaled.film()).x, std::exp(-.6f), 1e-5f, "nonuniform volume scale uses world metres");
@@ -951,6 +1077,9 @@ void renders(Device &device, bool native) {
     host.media[0].g = .3f;
     settings.depth = 16;
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator furnace(device, geometry, resources, 4, 4, settings);
     const auto timing = furnace.render_batch(native ? 512 : 32);
     const auto m = mean(furnace.film());
@@ -968,6 +1097,9 @@ void renders(Device &device, bool native) {
         geometry = upload_scene(device, host);
         settings.depth = 0;
         resources = prepare_render_resources(device, host, settings);
+        check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+              "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator mixed(device, geometry, resources, 2, 2, settings);
         (void)mixed.render_batch(2);
         near(mean(mixed.film()).x, std::exp(-.2f), 1e-5f, "surface clips volume distance");
@@ -984,12 +1116,19 @@ void renders(Device &device, bool native) {
         geometry = upload_scene(device, host);
         settings.depth = 1;
         resources = prepare_render_resources(device, host, settings);
+        check(resources.volumes.empty() && !resources.volumes.runtime,
+              "clear renderer allocated volume transport resources");
+        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+              "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator clear(device, geometry, resources, 4, 4, settings);
         (void)clear.render_batch(256);
         const auto reference = mean(clear.film());
         host.media.push_back({.name = "filter", .kind = MediumKind::Homogeneous, .sigma_a = {.2f, .5f, .8f}});
         host.volumes.push_back({.name = "slab", .medium_index = 0, .bounds = {{-20, -20, 1}, {20, 20, 2}}});
         resources = prepare_render_resources(device, host, settings);
+        check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+              "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator filtered(device, geometry, resources, 4, 4, settings);
         (void)filtered.render_batch(256);
         const auto actual = mean(filtered.film());
@@ -1023,6 +1162,9 @@ void urm_batch_publication(Device &device, bool native) {
                             .volume_statistics = true};
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator whole(device, geometry, resources, 4, 4, settings);
     auto stream = require(device.default_stream());
     auto complete = [&](MegaPathIntegrator &integrator, unsigned count) {
@@ -1081,6 +1223,9 @@ void absorption_primary(Device &device) {
                                 .transmittance = estimator,
                                 .volume_sampling = VolumeSamplingKind::Functional};
         const auto resources = prepare_render_resources(device, host, settings);
+        check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+              "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 32, 32, settings);
         (void)integrator.render_batch(1);
         const auto film = integrator.film();
@@ -1119,6 +1264,9 @@ void mesh_boundaries(Device &device) {
     auto geometry = upload_scene(device, host);
     auto render = [&] {
         auto resources = prepare_render_resources(device, host, settings);
+        check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+              "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
@@ -1147,6 +1295,9 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     expected(render(), 2, 2, "mirrored boundary and misleading shading normals");
     auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     auto out = device.create_buffer<float3>(3);
     auto errors = device.create_buffer<std::uint32_t>(3);
     Kernel1D shadows = [=](BufferWrite<float3> output, BufferWrite<std::uint32_t> error) {
@@ -1193,6 +1344,9 @@ void mesh_boundaries(Device &device) {
     settings.depth = 32;
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator glass(device, geometry, resources, 4, 4, settings);
     (void)glass.render_batch(4096);
     const auto result = mean(glass.film());
@@ -1243,6 +1397,9 @@ void mesh_boundaries(Device &device) {
     settings.depth = 0;
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator clipped(device, geometry, resources, 4, 4, settings);
     (void)clipped.render_batch(4096);
     near(mean(clipped.film()).x, std::exp(-1.f), .006f, "mesh clips density support at the boundary");
@@ -1272,6 +1429,9 @@ void volume_emission(Device &device, unsigned count) {
         .seed = 7, .depth = 0, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
     auto render = [&] {
         const auto resources = prepare_render_resources(device, host, settings);
+        check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+              "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
@@ -1306,19 +1466,19 @@ void volume_emission(Device &device, unsigned count) {
 
     host.media[0].sigma_a = {.2f, .3f, .4f};
     host.media[0].sigma_s = {.4f, .2f, .1f};
-    const auto scattering = upload_volumes(device, host.media, host.volumes);
+    const auto scattering = test_upload_volumes(device, host.media, host.volumes);
     host.media[0].kind = MediumKind::Grid;
     host.media[0].grid = constant_grid();
     host.media[0].sigma_a = {};
     host.media[0].sigma_s = {};
-    const auto grid = upload_volumes(device, host.media, host.volumes);
+    const auto grid = test_upload_volumes(device, host.media, host.volumes);
     auto shifted = std::make_shared<DensityGrid>(*constant_grid());
     shifted->index_to_object(0, 3) = 20;
     shifted->object_to_index = inverse_affine(shifted->index_to_object);
     host.media[0].emission_grid = shifted;
     host.media[0].density_scale = 0;
-    const auto independent = upload_volumes(device, host.media, host.volumes);
-    check(independent.regions.size() == 1 && independent.emissive,
+    const auto independent = test_upload_volumes(device, host.media, host.volumes);
+    check(test_volume_region_count(independent) == 1 && independent.emissive,
           "independent emission support was culled with density");
     const auto light_bounds = make_light_set(host, {});
     check(light_bounds.scene_lower.x > 18.f && light_bounds.scene_upper.x >= 28.f,
@@ -1330,7 +1490,7 @@ void volume_emission(Device &device, unsigned count) {
     host.media[0].temperature_grid = constant_grid();
     host.media[0].temperature_scale = 3000;
     host.media[0].emission_scale = 2;
-    const auto thermal = upload_volumes(device, host.media, host.volumes);
+    const auto thermal = test_upload_volumes(device, host.media, host.volumes);
     for (const bool functional : {false, true}) {
         auto output = device.create_buffer<float3>(count * 4);
         auto status = device.create_buffer<std::uint32_t>(count);
@@ -1380,13 +1540,13 @@ void emission_independent_transport(Device &device) {
     auto host = slab();
     host.media[0].kind = MediumKind::Grid;
     host.media[0].grid = constant_grid();
-    const auto reference = upload_volumes(device, host.media, host.volumes);
+    const auto reference = test_upload_volumes(device, host.media, host.volumes);
     host.media[0].temperature_grid = host.media[0].grid;
     host.media[0].temperature_scale = 3000;
     host.media.push_back(
         {.name = "source", .kind = MediumKind::Grid, .grid = host.media[0].grid, .emission = {1, 2, 3}});
     host.volumes.push_back({.name = "source", .medium_index = 1});
-    const auto emissive = upload_volumes(device, host.media, host.volumes);
+    const auto emissive = test_upload_volumes(device, host.media, host.volumes);
     constexpr unsigned count = 64, fields = 4;
     auto output = device.create_buffer<float3>(count * fields * 2);
     auto status = device.create_buffer<std::uint32_t>(count);
@@ -1471,7 +1631,7 @@ void loose_majorant_series(Device &device) {
     host.media[0].grid = density;
     host.media[0].sigma_a = {1.f, 1.f, 1.f};
     host.media[0].sigma_s = {};
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     constexpr unsigned count = 256, fields = 3;
     auto output = device.create_buffer<float3>(count * fields);
     auto status = device.create_buffer<std::uint32_t>(count);
@@ -1515,7 +1675,7 @@ void paper_series_statistics(Device &device, unsigned count) {
     host.media[0].grid = density;
     host.media[0].sigma_a = {.5f, .5f, .5f};
     host.media[0].sigma_s = {};
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     constexpr std::array methods{TransmittanceKind::PowerSeriesTruncated, TransmittanceKind::PowerSeriesRecursive,
                                  TransmittanceKind::PowerSeriesCmf};
     auto output = device.create_buffer<float3>(count);
@@ -1617,7 +1777,7 @@ void urm_physical_endpoints(Device &device) {
         grid->hierarchy.majorants.push_back({2.f, 0u, 0.f, child & 1u ? 1e-9f : 2.f});
     const std::array media{Medium{.kind = MediumKind::Grid, .sigma_a = {1, 1, 1}, .grid = grid}};
     const std::array regions{Volume{.medium_index = 0}};
-    const auto volumes = upload_volumes(device, media, regions);
+    const auto volumes = test_upload_volumes(device, media, regions);
     auto output = device.create_buffer<float3>(3);
     auto status = device.create_buffer<std::uint32_t>(3);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
@@ -1661,7 +1821,7 @@ void cmf_guiding(Device &device, unsigned count) {
                                    Medium{.kind = MediumKind::Homogeneous, .sigma_a = {.02f, .03f, .04f}}};
             const std::array regions{Volume{.medium_index = 0},
                                      Volume{.medium_index = 1, .bounds = {{0, 0, 0}, {7, 7, 7}}}};
-            const auto volumes = upload_volumes(device, media, regions);
+            const auto volumes = test_upload_volumes(device, media, regions);
             constexpr unsigned fields = 4;
             auto output = device.create_buffer<float3>(count * fields);
             auto errors = device.create_buffer<std::uint32_t>(count);
@@ -1757,7 +1917,7 @@ void marching_common_shift(Device &device, unsigned count) {
     host.media[0].grid = grid;
     host.media[0].sigma_a = {1, 1, 1};
     host.media[0].sigma_s = {};
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float3>(count);
     auto errors = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
@@ -1803,7 +1963,7 @@ void optical_depth_reuse(Device &device) {
     const std::array regions{Volume{.medium_index = 0, .bounds = {{-1, -1, -1}, {16, 8, 8}}},
                              Volume{.medium_index = 1, .bounds = {{1.125f, 0, 0}, {14.375f, 7, 7}}},
                              Volume{.medium_index = 2, .bounds = {{4.125f, 0, 0}, {10.25f, 7, 7}}}};
-    const auto volumes = upload_volumes(device, media, regions, nullptr, {VolumeControlKind::Constant, 8});
+    const auto volumes = test_upload_volumes(device, media, regions, nullptr, {VolumeControlKind::Constant, 8});
     constexpr unsigned count = 8, taps = 32;
     auto output = device.create_buffer<float3>(count * 4);
     auto costs = device.create_buffer<uint3>(count * 3);
@@ -1905,20 +2065,25 @@ void physical_optical_depth_range(Device &device) {
     std::vector<GpuVolumes> volumes;
     for (float tau : depths) {
         host.media[0].sigma_a = {tau, tau, tau};
-        volumes.push_back(upload_volumes(device, host.media, host.volumes));
+        volumes.push_back(test_upload_volumes(device, host.media, host.volumes));
     }
     auto output = device.create_buffer<float3>(count * depths.size() * 3);
     auto status = device.create_buffer<std::uint32_t>(count), required = device.create_buffer<std::uint32_t>(count);
     auto samples = device.create_buffer<float3>(count * capacity),
          means = device.create_buffer<float3>(count * capacity);
-    Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors, BufferReadWrite<float3> tuples,
-                          BufferReadWrite<float3> symmetric, BufferReadWrite<std::uint32_t> needed) {
-        using namespace sowilo::gpu;
-        const auto id = dispatch_id().x;
-        UInt invalid = 0u;
-        needed.write(id, 0u);
-        volume::UrmWorkspace workspace{tuples, symmetric, needed, id, UInt{capacity}};
-        for (unsigned d = 0; d < depths.size(); ++d) {
+    // Keep the original depth-major method order, workspace and sticky status.
+    // Each depth records the original three method calls independently.
+    for (unsigned d = 0; d < depths.size(); ++d) {
+        std::cout << "physical depth_index=" << d << " tau=" << depths[d] << " recording" << std::endl;
+        Kernel1D kernel = [=](BufferWrite<float3> out, BufferReadWrite<std::uint32_t> errors,
+                              BufferReadWrite<float3> tuples, BufferReadWrite<float3> symmetric,
+                              BufferReadWrite<std::uint32_t> needed) {
+            using namespace sowilo::gpu;
+            const auto id = dispatch_id().x;
+            UInt invalid = 0u;
+            if (d != 0u) invalid = errors.read(id);
+            if (d == 0u) needed.write(id, 0u);
+            volume::UrmWorkspace workspace{tuples, symmetric, needed, id, UInt{capacity}};
             unsigned method = 0;
             for (auto kind : {TransmittanceKind::RayMarchingMidpoint, TransmittanceKind::PowerSeriesCmf,
                               TransmittanceKind::UnbiasedRayMarching}) {
@@ -1929,13 +2094,24 @@ void physical_optical_depth_range(Device &device) {
                                                     ? volume::TransmittanceMethod{workspace}
                                                     : volume::TransmittanceMethod{kind}));
             }
+            errors.write(id, invalid);
+        };
+        if (kernel.build_error()) {
+            std::cout << "physical depth_index=" << d << " recording failed: "
+                      << kernel.build_error()->describe() << std::endl;
+            throw std::runtime_error(kernel.build_error()->describe());
         }
-        errors.write(id, invalid);
-    };
-    const auto pipeline = require(device.compile(kernel));
-    CommandEncoder commands;
-    require(commands.dispatch(pipeline(output, status, samples, means, required), count));
-    require(require(device.submit(std::move(commands))).wait());
+        std::cout << "physical depth_index=" << d << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
+                  << std::endl;
+        const auto started = std::chrono::steady_clock::now();
+        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        std::cout << "physical depth_index=" << d << " compiled host_wall_ms="
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
+                  << std::endl;
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output, status, samples, means, required), count));
+        require(require(device.submit(std::move(commands))).wait());
+    }
     for (auto error : require(status.download())) check(error == 0, "physical optical-depth range numerical failure");
     for (auto n : require(required.download())) check(n == 0, "physical-depth fixture needs scratch replay");
     const auto values = require(output.download());
@@ -2050,7 +2226,7 @@ void urm_scratch_replay(Device &device, unsigned count) {
     auto host = slab();
     host.media[0].kind = MediumKind::Grid;
     host.media[0].grid = constant_grid();
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     Kernel1D missing_workspace = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
         UInt invalid = 0u;
@@ -2107,7 +2283,7 @@ void signed_collision_and_emission(Device &device) {
     host.media[0].kind = MediumKind::Grid;
     host.media[0].grid = constant_grid();
     host.media[0].emission = {.3f, .2f, .1f};
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     constexpr unsigned count = 256, fields = 4;
     auto output = device.create_buffer<float3>(count * fields);
     auto status = device.create_buffer<uint2>(count);
@@ -2157,7 +2333,14 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(backend);
         const bool native = backend != "interpreter";
         auto run = [&](const char *name, auto test) {
-            if (argc > 2 && std::string_view{argv[2]} != name) return;
+            if (argc > 2) {
+                const std::string_view selection{argv[2]};
+                const bool production = std::string_view{name} == "urm_batch_publication" ||
+                                        std::string_view{name} == "renders" ||
+                                        std::string_view{name} == "mesh_boundaries" ||
+                                        std::string_view{name} == "absorption_primary";
+                if (selection == "core" ? production : selection != name) return;
+            }
             std::cout << name << " started" << std::endl;
             const auto start = std::chrono::steady_clock::now();
             test();

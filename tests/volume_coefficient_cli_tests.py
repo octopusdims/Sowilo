@@ -1,11 +1,14 @@
 """Native CLI contracts for independent spatial extinction and dual HG materials.
 
 Usage: volume_coefficient_cli_tests.py BINARY FIXTURE EXTINCTION_SCENE PHASE_SCENE BACKEND
-       [--preview] [--output-directory DIRECTORY]
+       [--preview] [--output-directory DIRECTORY] [--render-timeout-seconds SECONDS]
+       [--fixture-timeout-seconds SECONDS] [--scene-margin-seconds SECONDS] [--total-margin-seconds SECONDS]
 
-Renders run serially at 24x24, 4 spp. Each scene has a 270-second deadline, within
-a 580-second whole-script envelope. Costs describe small correctness renders;
-they do not establish a speedup. Importing this file does not launch the renderer.
+Renders run serially at 24x24, 4 spp. Each of two scenes retains all four modes
+and its shared-asset placement comparison: 13 renders with preview, 9 without.
+Scene and total deadlines derive from this fixed call count and explicit process
+limits. Costs describe small correctness renders; they do not establish a speedup.
+Importing this file does not launch the renderer.
 """
 import argparse
 import copy
@@ -20,7 +23,7 @@ import tempfile
 import time
 
 SIZE, SPP, DEPTH, SEED = 24, 4, 3, 128
-SCENE_SECONDS, TOTAL_SECONDS = 270, 580
+RENDER_SECONDS, FIXTURE_SECONDS, SCENE_MARGIN_SECONDS, TOTAL_MARGIN_SECONDS = 120, 60, 60, 60
 AOVS = ("shadow", "ng", "ns", "ns-raw")
 NATIVE_ERRORS = re.compile(
     r"Vulkan validation error:|SYNC-HAZARD|Shader Validation.*[Ee]rror|"
@@ -45,20 +48,56 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
+def positive_seconds(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("timeout seconds must be finite and positive")
+    return seconds
+
+
+def verification_budget(options):
+    renders_per_scene = 4 * (3 if options.preview else 2) + 1
+    scene_seconds = renders_per_scene * options.render_timeout_seconds + options.scene_margin_seconds
+    total_seconds = 2 * scene_seconds + options.fixture_timeout_seconds + options.total_margin_seconds
+    check(math.isfinite(scene_seconds) and math.isfinite(total_seconds), "coefficient CLI deadline arithmetic overflow")
+    return renders_per_scene, scene_seconds, total_seconds
+
+
+def process_event(name, event, **values):
+    print("coefficient_process=" + json.dumps({"name": name, "event": event, **values},
+          separators=(",", ":"), allow_nan=False), flush=True)
+
+
+def captured_text(value):
+    return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+
+
 def execute(arguments, deadline, directory, name, maximum_seconds=120):
     remaining = deadline - time.monotonic()
     check(remaining > 0, "coefficient CLI verification exceeded its bounded deadline")
     command = [str(value) for value in arguments]
-    write_json(directory / f"{name}.request.json", {"command": command, "timeout_seconds": min(maximum_seconds, remaining)})
+    timeout_seconds = min(maximum_seconds, remaining)
+    write_json(directory / f"{name}.request.json", {"command": command, "timeout_seconds": timeout_seconds,
+               "maximum_process_seconds": maximum_seconds, "deadline_remaining_seconds": remaining})
+    process_event(name, "started", timeout_seconds=timeout_seconds)
+    started = time.monotonic()
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                timeout=min(maximum_seconds, remaining),
+                                timeout=timeout_seconds,
                                 env=dict(os.environ, SOWILO_NO_PROGRESS="1"))
     except subprocess.TimeoutExpired as error:
-        write_json(directory / f"{name}.error.json", {"command": command, "error": str(error)})
+        wall_ms = (time.monotonic() - started) * 1000
+        (directory / f"{name}.stdout.log").write_text(captured_text(error.stdout), encoding="utf-8")
+        (directory / f"{name}.stderr.log").write_text(captured_text(error.stderr), encoding="utf-8")
+        write_json(directory / f"{name}.error.json", {"command": command, "error": str(error),
+                   "timeout_seconds": timeout_seconds, "wall_ms": wall_ms,
+                   "partial_stdout": str(directory / f"{name}.stdout.log"),
+                   "partial_stderr": str(directory / f"{name}.stderr.log")})
+        process_event(name, "timeout", timeout_seconds=timeout_seconds, wall_ms=wall_ms)
         raise AssertionError("coefficient CLI process exceeded its bounded deadline: " + name) from error
     (directory / f"{name}.stdout.log").write_text(result.stdout, encoding="utf-8")
     (directory / f"{name}.stderr.log").write_text(result.stderr, encoding="utf-8")
+    process_event(name, "completed", returncode=result.returncode, wall_ms=(time.monotonic() - started) * 1000)
     check(result.returncode == 0 and not NATIVE_ERRORS.search(result.stdout + result.stderr),
           f"{name} failed native verification:\n{result.stdout}{result.stderr}")
     return result
@@ -155,13 +194,23 @@ def read_images(directory, name, aovs=False):
 
 def verify(options, directory):
     directory.mkdir(parents=True, exist_ok=True)
-    total_deadline = time.monotonic() + TOTAL_SECONDS
+    renders_per_scene, scene_seconds, total_seconds = verification_budget(options)
+    verification_started = time.monotonic()
+    total_deadline = verification_started + total_seconds
     binary, fixture = options.binary, options.fixture
     sources = {"spatial-extinction": options.extinction_scene, "dual-hg-smoke": options.phase_scene}
     summary = {
         "format": "sowilo.volume-coefficient-cli-costs", "format_version": 1, "verification": "running",
         "backend": options.backend, "resolution": [SIZE, SIZE], "spp": SPP, "depth": DEPTH, "seed": SEED,
-        "deadlines_seconds": {"per_scene": SCENE_SECONDS, "total": TOTAL_SECONDS, "per_process": 120, "fixture": 60},
+        "deadlines_seconds": {"per_scene": scene_seconds, "total": total_seconds,
+            "per_process": options.render_timeout_seconds, "fixture": options.fixture_timeout_seconds,
+            "scene_margin": options.scene_margin_seconds, "total_margin": options.total_margin_seconds},
+        "deadline_derivation": {"scene_count": 2, "modes_per_scene": 4,
+            "renders_per_mode": 3 if options.preview else 2, "shared_asset_renders_per_scene": 1,
+            "renders_per_scene": renders_per_scene, "total_renders": 2 * renders_per_scene,
+            "scene": "renders_per_scene * per_process + scene_margin",
+            "total": "scene_count * per_scene + fixture + total_margin"},
+        "verification_script_sha256": digest(Path(__file__)), "preview_requested": options.preview,
         "validation_environment": {key: os.environ.get(key) for key in
             ("RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER", "MTL_SHADER_VALIDATION")},
         "source_sha256": {str(path): digest(path) for path in sources.values()},
@@ -175,12 +224,13 @@ def verify(options, directory):
     write_json(summary_path, summary)
     try:
         density, attributes = directory / "coefficient-density.vdb", directory / "coefficient-attributes.vdb"
-        execute((fixture, density, attributes), total_deadline, directory, "coefficient-fixture", maximum_seconds=60)
+        execute((fixture, density, attributes), total_deadline, directory, "coefficient-fixture",
+                maximum_seconds=options.fixture_timeout_seconds)
         summary["generated_asset_sha256"] = {str(path): digest(path) for path in (density, attributes)}
         for case, kind, phase in (("spatial-extinction", "homogeneous", "hg"), ("dual-hg-smoke", "grid", "dual_hg")):
             source = sources[case]
             document = rewrite_document(source, density, attributes, kind, phase)
-            deadline = min(total_deadline, time.monotonic() + SCENE_SECONDS)
+            deadline = min(total_deadline, time.monotonic() + scene_seconds)
             scene_rows = []
 
             def render(label, arguments=(), current=None, expected_regions=1, counted=False, preview=False,
@@ -194,7 +244,7 @@ def verify(options, directory):
                 execute((binary, scene, "--backend", options.backend, "--size", SIZE, SIZE, "--spp", SPP,
                          "--depth", DEPTH, "--seed", SEED, "--film", "exr", "--path", directory,
                          "--out", name, "--log", directory / f"{name}.renderer.log", "--time", "--validate-numerics",
-                         *arguments), deadline, directory, name)
+                         *arguments), deadline, directory, name, maximum_seconds=options.render_timeout_seconds)
                 wall_ms = (time.monotonic() - before) * 1000
                 record_path = directory / f"{name}.json"
                 record = json.loads(record_path.read_text(encoding="utf-8"))
@@ -233,6 +283,10 @@ def verify(options, directory):
                 scene_rows.append(row)
                 summary["records"].append(row)
                 write_json(summary_path, summary)
+                print("coefficient_render_cost=" + json.dumps({key: row[key] for key in (
+                    "name", "volume_sampling", "transmittance", "volume_direct_sampling", "wall_ms",
+                    "kernel_compile_cpu_ms", "sampling_gpu_ms", "sampling_cpu_ms", "asset_upload_bytes", "upload_bytes")},
+                    separators=(",", ":"), allow_nan=False), flush=True)
                 return images, record
 
             extras = ("--volume-statistics", "--aov", ",".join(AOVS))
@@ -273,19 +327,25 @@ def verify(options, directory):
             summary["scenes"][case]["shared_asset_upload_verified"] = True
             summary["scenes"][case]["derived_upload_bytes"] = {
                 "single_region": scene_rows[0]["upload_bytes"], "displaced_scaled_shared_region": scene_rows[-1]["upload_bytes"]}
+            check(len(scene_rows) == renders_per_scene, "coefficient CLI scene did not retain every planned render")
             write_json(summary_path, summary)
+            check(time.monotonic() <= deadline, "coefficient CLI scene verification exceeded its bounded deadline: " + case)
+        check(len(summary["records"]) == 2 * renders_per_scene, "coefficient CLI did not retain every planned scene/render")
+        check(time.monotonic() <= total_deadline, "coefficient CLI verification exceeded its bounded total deadline")
     except Exception as error:
         summary["verification"] = "failed"
         summary["error"] = str(error)
+        summary["elapsed_wall_ms"] = (time.monotonic() - verification_started) * 1000
         write_json(summary_path, summary)
-        print("coefficient_costs=" + json.dumps(summary, separators=(",", ":"), allow_nan=False))
+        print("coefficient_costs=" + json.dumps(summary, separators=(",", ":"), allow_nan=False), flush=True)
         raise
     summary["verification"] = "passed"
+    summary["elapsed_wall_ms"] = (time.monotonic() - verification_started) * 1000
     write_json(summary_path, summary)
     # CTest retains this evidence even when generated assets were temporary.
-    print("coefficient_costs=" + json.dumps(summary, separators=(",", ":"), allow_nan=False))
+    print("coefficient_costs=" + json.dumps(summary, separators=(",", ":"), allow_nan=False), flush=True)
     print(f"{options.backend}: spatial extinction and dual HG collision/functional/direct MIS, actual functional URM "
-          f"outputs/counters, shared assets, statistics/AOV and requested preview passed; costs: {summary_path}")
+          f"outputs/counters, shared assets, statistics/AOV and requested preview passed; costs: {summary_path}", flush=True)
 
 
 def main(argv=None):
@@ -297,6 +357,10 @@ def main(argv=None):
     parser.add_argument("backend", choices=("vulkan", "metal"))
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--output-directory", type=Path)
+    parser.add_argument("--render-timeout-seconds", type=positive_seconds, default=RENDER_SECONDS)
+    parser.add_argument("--fixture-timeout-seconds", type=positive_seconds, default=FIXTURE_SECONDS)
+    parser.add_argument("--scene-margin-seconds", type=positive_seconds, default=SCENE_MARGIN_SECONDS)
+    parser.add_argument("--total-margin-seconds", type=positive_seconds, default=TOTAL_MARGIN_SECONDS)
     options = parser.parse_args(argv)
     for key in ("binary", "fixture", "extinction_scene", "phase_scene", "output_directory"):
         value = getattr(options, key)

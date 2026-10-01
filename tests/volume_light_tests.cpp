@@ -5,11 +5,14 @@
 #include "volume/blackbody.hpp"
 #include "sampling/warp.hpp"
 #include "test_device.hpp"
+#include "volume_test_upload.hpp"
+#include "volume/runtime_volumes.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>
 #include <bit>
 #include <iostream>
 #include <numbers>
+#include <string_view>
 
 namespace {
 using namespace sowilo;
@@ -62,8 +65,8 @@ void directional_pdf(Device &device, unsigned count) {
     HostScene host;
     host.media.push_back({.name = "unit", .kind = MediumKind::Homogeneous, .emission = {1, 1, 1}});
     host.volumes.push_back({.medium_index = 0, .bounds = {{0, 0, 0}, {1, 1, 1}}});
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
-    check(volumes.emitters.size() == 1, "homogeneous emitter not prepared");
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
+    check(test_volume_emitter_count(volumes) == 1, "homogeneous emitter not prepared");
     auto output = device.create_buffer<float4>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
@@ -102,7 +105,7 @@ void directional_pdf(Device &device, unsigned count) {
     host.media.push_back({.name = "overlap", .kind = MediumKind::Homogeneous, .emission = {7, 7, 7}});
     host.volumes.push_back(host.volumes[0]);
     host.volumes[1].medium_index = 1;
-    const auto overlap = upload_volumes(device, host.media, host.volumes);
+    const auto overlap = test_upload_volumes(device, host.media, host.volumes);
     auto pdfs = device.create_buffer<float4>(count);
     Kernel1D normalization = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
@@ -201,7 +204,7 @@ void scale_invariance(Device &device) {
         region.object_to_world(1, 1) = scales[i];
         region.object_to_world(2, 2) = scales[i];
         host.volumes.push_back(region);
-        volumes[i] = upload_volumes(device, host.media, host.volumes);
+        volumes[i] = test_upload_volumes(device, host.media, host.volumes);
     }
     auto output = device.create_buffer<float>(3);
     auto status = device.create_buffer<std::uint32_t>(1);
@@ -241,7 +244,7 @@ void sheared_pdf(Device &device) {
         region.object_to_world(y, y) = reverse ? 4098.f : 4097.f;
         region.object_to_world(z, z) = stretch;
         host.volumes.push_back(region);
-        volumes[i] = upload_volumes(device, host.media, host.volumes);
+        volumes[i] = test_upload_volumes(device, host.media, host.volumes);
         origins[i][z] = -stretch;
         directions[i][z] = 1.f;
         expected[i] = stretch * stretch * 7.f / 3.f;
@@ -277,7 +280,7 @@ void anisotropic_pdf(Device &device) {
     region.object_to_world(0, 0) = 1e20f;
     region.object_to_world(1, 1) = region.object_to_world(2, 2) = 1e-10f;
     host.volumes.push_back(region);
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float>(1);
     auto status = device.create_buffer<std::uint32_t>(1);
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
@@ -318,7 +321,7 @@ double reference_illumination(const HostScene &host, bool phase = false, float a
 
 void mis_energy(Device &device, unsigned count, float size, bool phase) {
     auto host = source_scene(size);
-    const auto volumes = upload_volumes(device, host.media, host.volumes);
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float4>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
@@ -379,6 +382,9 @@ void native_integration(Device &device) {
         .seed = 711, .depth = 1, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator full(device, geometry, resources, 4, 4, settings),
         split(device, geometry, resources, 4, 4, settings);
     (void)full.render_batch(256);
@@ -404,6 +410,9 @@ void native_integration(Device &device) {
     environment.image = {1, 1, {{.25f, .5f, .75f}}};
     host.environment = environment;
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator mixed(device, geometry, resources, 4, 4, settings);
     (void)mixed.render_batch(512);
     mean = 0.;
@@ -424,7 +433,10 @@ void native_integration(Device &device) {
                               .medium_interface = MediumInterface{0u, ~0u}});
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
-    check(resources.volumes.emitters.size() == 1, "mesh homogeneous source lacks a finite proposal");
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
+    check(test_volume_emitter_count(resources.volumes) == 1, "mesh homogeneous source lacks a finite proposal");
     MegaPathIntegrator boundary(device, geometry, resources, 4, 4, settings);
     (void)boundary.render_batch(512);
     const auto film = boundary.film();
@@ -439,6 +451,9 @@ void native_integration(Device &device) {
     host.materials[1].roughness = 0.f;
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     auto output = device.create_buffer<float3>(1);
     auto errors = device.create_buffer<std::uint32_t>(1);
     Kernel1D blocked = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
@@ -454,6 +469,9 @@ void native_integration(Device &device) {
     host.camera = {{0, 0, 1}, {0, 0, 3}, {0, 1, 0}, .001f};
     settings.depth = 1;
     resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
     near(delta.film().average(0).x, 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
@@ -492,16 +510,32 @@ void boundary_thermal_material_proposal(Device &device) {
                               .reverse_orientation = true,
                               .medium_interface = MediumInterface{0u, ~0u}});
     const auto resources = prepare_render_resources(device, host, RenderSettings{});
-    check(resources.volumes.regions.size() == 1 && resources.volumes.regions[0].thermal &&
-              resources.volumes.regions[0].unbounded && resources.volumes.emissive,
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
+    check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive,
           "thermal-only homogeneous boundary material must retain its physical source");
-    check(resources.volumes.emitters.size() == 1,
+    const auto metadata = require(resources.volumes.runtime->tables.meta.download());
+    check(metadata.size() >= volume_table::header_rows && metadata[0][0] < metadata.size(),
+          "thermal-only homogeneous boundary material has invalid runtime metadata");
+    const auto flags = metadata[metadata[0][0]][0];
+    check((flags & volume_table::Thermal) != 0 && (flags & volume_table::Unbounded) != 0,
+          "thermal-only homogeneous boundary material lost thermal or unbounded support");
+    check(test_volume_emitter_count(resources.volumes) == 1,
           "thermal-only homogeneous boundary material lacks finite emitter proposal");
-    const auto &emitter = resources.volumes.emitters[0];
+    check(metadata[2][0] < metadata.size() && metadata[2][1] == 1,
+          "thermal boundary proposal is absent from runtime emitter metadata");
+    const auto emitter_value_base = metadata[metadata[2][0]][2];
+    const auto values = require(resources.volumes.runtime->tables.values.download());
+    check(std::uint64_t(emitter_value_base) + 3 <= values.size(), "thermal boundary proposal has an invalid matrix span");
+    Mat4 unit_to_world;
+    for (unsigned row = 0; row < 3; ++row)
+        for (unsigned column = 0; column < 4; ++column)
+            unit_to_world(row, column) = values[emitter_value_base + row][column];
     for (unsigned c = 0; c < 8; ++c) {
         const Vec3 unit{c & 4 ? 1.f : 0.f, c & 2 ? 1.f : 0.f, c & 1 ? 1.f : 0.f};
         const auto expected = transform_point(placement, unit * 3.f);
-        const auto actual = transform_point(emitter.unit_to_world, unit);
+        const auto actual = transform_point(unit_to_world, unit);
         near(length(actual - expected), 0, 1e-6,
              "boundary thermal proposal must cover transformed mesh support");
     }
@@ -510,29 +544,37 @@ void boundary_thermal_material_proposal(Device &device) {
     white->albedo = field_constant(Vec3{1, 1, 1});
     host.media[0].material = white;
     const auto conservative = prepare_render_resources(device, host, RenderSettings{});
-    check(!conservative.volumes.emissive && conservative.volumes.emitters.empty() &&
-              !conservative.volumes.regions[0].thermal,
+    check(bool(conservative.volumes.runtime), "renderer resources must use compact volume tables");
+    check(conservative.volumes.regions.empty() && conservative.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
+    check(!conservative.volumes.emissive && test_volume_emitter_count(conservative.volumes) == 0 &&
+              test_volume_region_count(conservative.volumes) == 1,
           "white albedo must suppress both thermal source and emitter proposal");
+    const auto conservative_metadata = require(conservative.volumes.runtime->tables.meta.download());
+    check(conservative_metadata.size() >= volume_table::header_rows &&
+              conservative_metadata[0][0] < conservative_metadata.size(), "white-albedo runtime region is missing");
+    check((conservative_metadata[conservative_metadata[0][0]][0] & volume_table::Thermal) == 0,
+          "white albedo retained a thermal runtime source");
 }
 void grid_sources(Device &device, unsigned count) {
     HostScene host;
     host.media.push_back({.name = "density", .kind = MediumKind::Grid, .grid = field(1), .emission = {2, 1, .5f}});
     host.volumes.push_back({.medium_index = 0});
-    const auto ordinary = upload_volumes(device, host.media, host.volumes);
+    const auto ordinary = test_upload_volumes(device, host.media, host.volumes);
     auto shifted = field(1);
     shifted->index_to_object(0, 3) = 10;
     shifted->object_to_index = inverse_affine(shifted->index_to_object);
     host.media[0].density_scale = 0;
     host.media[0].emission_grid = shifted;
-    const auto independent = upload_volumes(device, host.media, host.volumes);
-    check(independent.emitters.size() == 1, "independent emission field missing from proposals");
+    const auto independent = test_upload_volumes(device, host.media, host.volumes);
+    check(test_volume_emitter_count(independent) == 1, "independent emission field missing from proposals");
     host.media[0].density_scale = 1;
     host.media[0].emission_grid.reset();
     host.media[0].emission = {};
     host.media[0].sigma_a = {.2f, .2f, .2f};
     host.media[0].temperature_grid = field(3000);
-    const auto thermal = upload_volumes(device, host.media, host.volumes);
-    check(thermal.emitters.size() == 1, "thermal field missing from proposals");
+    const auto thermal = test_upload_volumes(device, host.media, host.volumes);
+    check(test_volume_emitter_count(thermal) == 1, "thermal field missing from proposals");
     auto output = device.create_buffer<float4>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
@@ -574,6 +616,9 @@ void scattering_integration(Device &device) {
         .seed = 918, .depth = 1, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
+    check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
+    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
+          "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator render(device, geometry, resources, 4, 4, settings);
     (void)render.render_batch(2048);
     const auto film = render.film();
@@ -605,18 +650,30 @@ int main(int argc, char **argv) {
         const std::string backend = argc > 1 ? argv[1] : "interpreter";
         auto device = sowilo::test::device(backend);
         const bool native = backend != "interpreter";
-        directional_pdf(device, native ? 32768 : 4096);
-        octree_pdf(device);
-        scale_invariance(device);
-        sheared_pdf(device);
-        anisotropic_pdf(device);
-        mis_energy(device, native ? 32768 : 4096, .15f, false);
-        mis_energy(device, native ? 32768 : 4096, 2.f, false);
-        mis_energy(device, native ? 32768 : 4096, .15f, true);
-        grid_sources(device, native ? 32768 : 4096);
-        boundary_thermal_material_proposal(device);
-        if (native) native_integration(device);
-        if (native) scattering_integration(device);
+        auto run = [&](const char *name, auto test) {
+            if (argc > 2) {
+                const std::string_view selection{argv[2]};
+                const bool production = std::string_view{name} == "boundary_thermal_material_proposal" ||
+                                        std::string_view{name} == "native_integration" ||
+                                        std::string_view{name} == "scattering_integration";
+                if (selection == "core" ? production : selection != name && selection != "all") return;
+            }
+            std::cout << name << " started" << std::endl;
+            test();
+            std::cout << name << " passed" << std::endl;
+        };
+        run("directional_pdf", [&] { directional_pdf(device, native ? 32768 : 4096); });
+        run("octree_pdf", [&] { octree_pdf(device); });
+        run("scale_invariance", [&] { scale_invariance(device); });
+        run("sheared_pdf", [&] { sheared_pdf(device); });
+        run("anisotropic_pdf", [&] { anisotropic_pdf(device); });
+        run("mis_energy_small", [&] { mis_energy(device, native ? 32768 : 4096, .15f, false); });
+        run("mis_energy_large", [&] { mis_energy(device, native ? 32768 : 4096, 2.f, false); });
+        run("mis_energy_phase", [&] { mis_energy(device, native ? 32768 : 4096, .15f, true); });
+        run("grid_sources", [&] { grid_sources(device, native ? 32768 : 4096); });
+        run("boundary_thermal_material_proposal", [&] { boundary_thermal_material_proposal(device); });
+        if (native) run("native_integration", [&] { native_integration(device); });
+        if (native) run("scattering_integration", [&] { scattering_integration(device); });
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

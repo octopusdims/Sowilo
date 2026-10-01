@@ -144,20 +144,13 @@ inline Float3 unbiased_ray_marching(const GpuVolumes &volumes, V3 origin, V3 dir
             if (biased) {
                 estimate = urm_exp(urm_tuple(walker, limit, ray.mean_mass, taps, state, invalid, endpoint_difference));
             } else {
-                if_else(
-                    order == 0u,
-                    [&] {
-                        estimate =
-                            urm_exp(urm_tuple(walker, limit, ray.mean_mass, taps, state, invalid, endpoint_difference));
-                    },
-                    [&] {
-                        const auto base = workspace->pixel * workspace->capacity;
-                        for_(needed, [&](UInt i) {
-                            workspace->samples.write(base + i, urm_tuple(walker, limit, ray.mean_mass, taps, state,
-                                                                         invalid, endpoint_difference));
-                        });
-                        estimate = urm_series(*workspace, order);
-                    });
+                const auto base = workspace->pixel * workspace->capacity;
+                for_(needed, [&](UInt i) {
+                    const auto tuple = urm_tuple(walker, limit, ray.mean_mass, taps, state, invalid, endpoint_difference);
+                    if_else(order == 0u, [&] { estimate = urm_exp(tuple); },
+                            [&] { workspace->samples.write(base + i, tuple); });
+                });
+                if_(order != 0u, [&] { estimate = urm_series(*workspace, order); });
             }
         };
         if (biased)

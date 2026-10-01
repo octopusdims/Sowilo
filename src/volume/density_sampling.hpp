@@ -1,6 +1,7 @@
 #pragma once
 #include "core/runes.hpp"
 #include "volume/gpu_volumes.hpp"
+#include "volume/ray_query_types.hpp"
 #include "volume/vdb/nano_reader.hpp"
 #include <memory>
 
@@ -13,10 +14,6 @@ inline Float3 transformed(const Mat4 &m, V3 p, bool point) {
     };
     return make_float3(row(0), row(1), row(2));
 }
-struct Coefficients {
-    Float3 extinction = runes::float3{}, scattering = runes::float3{};
-    Float3 absorption = runes::float3{}, emission = runes::float3{};
-};
 // Point queries include both faces; ray traversal separately uses [enter, exit).
 inline Bool contains(const VolumeBounds &b, V3 p) {
     return (extract<0>(p) >= b.min.x) & (extract<0>(p) <= b.max.x) & (extract<1>(p) >= b.min.y) &
@@ -58,12 +55,6 @@ inline Float anisotropy_at(const GpuVolume &region, V3 local) {
     if (region.anisotropy.constant) return Float{region.anisotropy.constant_value.x};
     return field_scalar(region.anisotropy, local);
 }
-// A sampled point retains its ray parameterization. Reconstructing a world
-// point and transforming it back can lose thin-volume support at large offsets.
-struct RayPoint {
-    Float3 origin, direction;
-    Float distance, limit;
-};
 // Shared by traversal and event-local phase queries. Directions are transformed
 // without normalization, so t stays in world metres and support is [enter,exit).
 struct RayRegionGeometry {

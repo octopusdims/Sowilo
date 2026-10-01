@@ -229,7 +229,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                 const auto hit = trace_accepted(scene, materials, Ray{origin, direction, Float{0.f}, Float{ray_max}},
                                                 cone_width, cone_spread, random.cutout_raw);
                 UInt volume_shadow_seed = 0u;
-                if (!volumes.regions.empty()) {
+                if (!volumes.empty()) {
                     const auto volume_seed = sampler.next_raw();
                     volume_shadow_seed = sampler.next_raw();
                     Float distance = ray_max;
@@ -252,7 +252,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         throughput = segment.continuation.throughput;
                         collision = segment.continuation.collision;
                         segment_emission = segment.source_radiance;
-                        if (volumes.emitters.empty()) radiance += segment_emission;
+                        if (!volumes.has_emitters()) radiance += segment_emission;
                         if_(segment.direct_sample.valid & (invalid == 0u), [&] {
                             const auto t = segment.direct_sample.distance;
                             const auto position = origin + scale(direction, t);
@@ -302,18 +302,20 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         collision = sample.segment.continuation.collision;
                         throughput = sample.segment.continuation.throughput;
                         segment_emission = sample.segment.source_radiance;
-                        if (volumes.emitters.empty()) radiance += segment_emission;
+                        if (!volumes.has_emitters()) radiance += segment_emission;
                     } else {
                         const auto segment = volume::sample_collision_segment(
                             volumes, origin, direction, distance, throughput, volume_seed, invalid, medium, stats);
                         throughput = segment.continuation.throughput;
                         collision = segment.continuation.collision;
                         segment_emission = segment.source_radiance;
-                        if (volumes.emitters.empty()) radiance += segment_emission;
+                        if (!volumes.has_emitters()) radiance += segment_emission;
                     }
-                    if (!volumes.emitters.empty()) radiance = radiance + scale(segment_emission, emission_mis_weight);
+                    if (volumes.has_emitters()) radiance = radiance + scale(segment_emission, emission_mis_weight);
                     if_((invalid != 0u) | (volume::absolute_max_component(throughput) == 0.f), [&] { break_(); });
-                    if_(collision.scattered, [&] {
+                    // The upload summary is conservative physical support. A
+                    // purely absorbing scene cannot reach this continuation.
+                    if (volumes.scattering) if_(collision.scattered, [&] {
                         if_(bounce == max_depth, [&] { break_(); });
                         const auto position = origin + scale(direction, collision.distance);
                         cone_width += collision.distance * cone_spread;
@@ -353,7 +355,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                     });
                                 });
                         }
-                        if (!volumes.emitters.empty()) {
+                        if (volumes.has_emitters()) {
                             connect_volume_emitters(
                                 volumes, position, sampler, invalid, [&](const auto &light, UInt &source_state) {
                                     const auto evaluation = phase.evaluate(direction, light.wi);
@@ -400,7 +402,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         finite_selection_reference = direct_mis ? Float3{segment_origin} : Float3{position};
                         previous_pdf = evaluation.pdf;
                         if (mnee) manifold_path.start(receiver, wi, max_depth - bounce - 1u);
-                        if (!volumes.emitters.empty())
+                        if (volumes.has_emitters())
                             emission_mis_weight = power_heuristic(
                                 evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid));
                         origin = position;
@@ -506,7 +508,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                 options);
                         });
                     }
-                    if (!volumes.emitters.empty()) {
+                    if (volumes.has_emitters()) {
                         const auto purely_specular =
                             ((material.kind == 2u) | (material.kind == 3u)) & (material.alpha == 0.f);
                         if_(!purely_specular, [&] {
@@ -591,7 +593,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                     finite_selection_reference = surface.position;
                     previous_pdf = scattered.pdf;
                     direction = scale(scattered.wi, 1.f / sqrt(length_squared));
-                    if (!volumes.emitters.empty()) {
+                    if (volumes.has_emitters()) {
                         emission_mis_weight = 1.f;
                         if_(has_measure(scattered.pdf, PdfMeasure::SolidAngle), [&] {
                             emission_mis_weight =
@@ -733,7 +735,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint3>(count);
-    impl_->validate_numerics = settings.validate_numerics || !volumes.regions.empty();
+    impl_->validate_numerics = settings.validate_numerics || !volumes.empty();
     impl_->urm = settings.transmittance == TransmittanceKind::UnbiasedRayMarching;
     if (impl_->urm) {
         impl_->candidate_sums = device.create_buffer<runes::float3>(count);
