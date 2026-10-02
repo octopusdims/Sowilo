@@ -257,8 +257,9 @@ attributes build no density majorant/control hierarchy.
 
 Transport queries distinguish constant extinction, scattering and source terms.
 Changing albedo or phase does not change shadow transmittance or its control
-field. Shadow queries read only density and extinction. Scattering queries omit
-phase; real event phase evaluation caches local lobes and RGB scattering weights. Both
+field. Shadow point queries evaluate only density and extinction; interval
+traversal still reads albedo range metadata for its scattering proxy. Scattering
+queries omit phase; real event phase evaluation caches local lobes and RGB scattering weights. Both
 distance sampling and phase use the same ray-local coordinate arithmetic.
 Constant materials retain specialized evaluation without attribute buffers.
 

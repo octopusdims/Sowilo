@@ -125,3 +125,81 @@ and URM replay. Passing them establishes the tested contracts, not a speedup.
 New performance claims require measurements of the revised binary on independent
 scenes with bounded, trustworthy references and comparable GPU time. The static
 low-order proxy can still lose when it poorly approximates incident radiance.
+
+## Rework verification, 2026-10-02
+
+The source revision is `036480152ad1a97872fc68e7b78b1a936ec6b49c`, with Runes
+`ef1909d4d1d6c73a13b84f9dd4d9d2813ffc1ef1`. The Release renderer SHA256 is
+`621b4113f634eb04e4a4ad2999e6c45892f38391d4da0f062429eab46741ad67`.
+Clang 22.1.8 built with two jobs; native checks ran sequentially on an NVIDIA
+GeForce RTX 4060 Laptop GPU. Source and submodule metadata were clean when the
+benchmark binary was built.
+
+The focused CTest selection passed 12/12: five CPU checks and seven Vulkan
+checks (direction guide, guided phase, collision/RRT replay, direct-MIS/RRT
+replay, functional/URM replay, MNEE and CLI). The CLI check completed 18 renders
+and 11 exact comparisons, including preview/headless, statistics and AOV
+isolation. The benchmark utility was then extended to select comparison modes;
+its complete 32-test CPU suite passed separately. This is selected coverage,
+not the full registered suite.
+
+The guided-phase test checks the full RGB/dual-HG mixture, normalization,
+moments, forced acceptance/replacement, independent random draws, invalid
+RayPoint propagation and complete overflow moments. Its active kernel recorded
+22,394 IR nodes. For flat angular data, both physical and wrapped kernels
+recorded exactly 6,370 nodes and four resources, and produced identical output
+bits. Aggregate-only validation passed separately before the guiding revision;
+see [the aggregate record](volume-aggregate-validation.md).
+
+## Measured regression controls
+
+The two previously regressing controls were selected before this run. They
+diagnose the repair; they are not unseen scenes establishing general benefit.
+Each used 32 by 32 pixels, depth four, collision continuation, RRT, an independent
+sampler, power light sampling, and a 2,000 ms sampling-GPU target. Only
+`collision-phase` and `collision-lighting-cache` were selected. Four independent
+65,536-SPP baseline blocks supplied each FP64-averaged Monte Carlo reference.
+Seven measurement seeds and separate calibration seeds were used. There were
+48 renders: 12 actual pilots, eight reference blocks and 28 measurements.
+
+Both modes in both scenes passed calibration and all fourteen paired-seed
+comparisons passed the unchanged 15% absolute/relative timing gates. Overall
+benchmark wall time was 662.69 seconds. The user closed the game before timing;
+desktop/video background activity remained (31-39% reported GPU utilization
+at low pre-run clocks), and per-render GPU snapshots were retained. These are
+paired measurements under that host load, not isolated-device throughput.
+
+| Control | Phase / cache SPP | Mean phase / cache GPU ms | Cache / phase MSE | Cache / phase mean MSE times GPU |
+| --- | ---: | ---: | ---: | ---: |
+| Flat environment | 13,994 / 13,914 | 1,874.36 / 1,877.11 | 1.00444 | 1.00607 |
+| Dense area light | 10,467 / 10,112 | 1,932.36 / 1,920.24 | 1.04194 | 1.03608 |
+
+The old two-second run's corresponding cost-product ratios were 5.58237 and
+3.02649. The large regressions are removed on these controls, but the revised
+cache does not beat the physical phase here: the dense control's mean cost
+product is still 3.61% higher. Reference block dispersion estimates account for
+about 5.0% and 3.6-3.8% of measured MSE, respectively; they are neither exact
+reference-error bounds nor a correction subtracted from MSE. No significance
+or general speedup claim follows from these two controls.
+
+Cache upload was 8,256 bytes in both scenes; angular guidance was bypassed for
+the flat environment and active for the dense area light. Mean kernel compile
+CPU times (phase/cache) were 5,925/6,033 ms and 13,058/13,136 ms, separately from
+GPU sampling time. Mean cache preparation was approximately 0.20/0.21 ms.
+These costs and the aggregate cursor's private-storage tradeoff remain relevant
+even when a sampling PDF is correct.
+
+Artifacts are in `out/volume-rework-focused-2026-10-02` in the rework checkout:
+configuration, source provenance, scene hashes, calibration, records, EXRs and
+summary. The summary SHA256 is
+`da06f5596824b856508c56bb709d2eea7ded27018da8ede15c85673585308a0c`.
+CTest/JUnit, failed controls and build records are retained under
+`out/volume-rework-2026-10-02` in the original source checkout.
+
+The default remains physical phase with collision direct sampling. Auto remains
+the documented collision fallback, and the lighting cache remains experimental.
+The efficiency stage is not marked complete by this rework.
+
+For the implementation-level comparison with pinned Cycles 5.0 and main
+revisions, including learned-radiance guiding, phase closures and spatial-bound
+guarantees, see [the Cycles comparison](volume-cycles-comparison.md).
