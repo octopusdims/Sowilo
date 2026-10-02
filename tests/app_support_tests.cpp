@@ -1,5 +1,6 @@
 #include "app/progress.hpp"
 #include "app/run_log.hpp"
+#include "app/volume_metadata.hpp"
 #include "core/preparation.hpp"
 #include "core/startup_metrics.hpp"
 #include <fstream>
@@ -129,6 +130,53 @@ int main() {
         check(snapshot.counts.at("bytes") == 12 && snapshot.counts.at("peak") == 8 &&
                   snapshot.cpu_ms.contains("decode") && snapshot.cpu_ms.contains("failure"),
               "startup aggregates must retain repeated and interrupted operations");
+        const auto requested_volume = volume_sampling_metadata(VolumeDirectSamplingKind::Auto,
+                                                               VolumeDirectionGuideKind::LightingCache);
+        check(requested_volume.direct_sampling_requested == "auto" &&
+                  !requested_volume.direct_sampling_effective && requested_volume.direction_guide == "lighting-cache",
+              "preparation must not invent an effective direct sampling choice");
+        for (const auto requested : {VolumeDirectSamplingKind::Collision, VolumeDirectSamplingKind::DistanceEquiangularMis,
+                                     VolumeDirectSamplingKind::Auto}) {
+            check(!volume_sampling_metadata(requested, VolumeDirectionGuideKind::Phase).direct_sampling_effective,
+                  "pre-prepare configuration claims an actual sampling choice");
+            for (const auto effective : {VolumeDirectSamplingKind::Collision,
+                                         VolumeDirectSamplingKind::DistanceEquiangularMis}) {
+                if (requested != VolumeDirectSamplingKind::Auto && requested != effective) continue;
+                for (const auto guide : {VolumeDirectionGuideKind::Phase, VolumeDirectionGuideKind::LightingCache}) {
+                    const auto prepared = volume_sampling_metadata(requested, guide, effective);
+                    check(prepared.direct_sampling_requested == volume_direct_sampling_name(requested) &&
+                              prepared.direct_sampling_effective == volume_direct_sampling_name(effective) &&
+                              prepared.direction_guide == volume_direction_guide_name(guide),
+                          "resolved policy metadata loses the request or actual choice");
+                }
+            }
+        }
+        const auto default_volume = volume_sampling_metadata(RenderSettings{}.volume_direct_sampling,
+                                                              RenderSettings{}.volume_direction_guide,
+                                                              VolumeDirectSamplingKind::Collision);
+        check(default_volume.direct_sampling_requested == "collision" &&
+                  default_volume.direct_sampling_effective == "collision" && default_volume.direction_guide == "phase",
+              "default metadata must retain collision plus phase");
+        const auto invalid_volume_metadata = [](VolumeDirectSamplingKind requested, VolumeDirectionGuideKind guide,
+                                                std::optional<VolumeDirectSamplingKind> effective) {
+            bool rejected = false;
+            try {
+                (void)volume_sampling_metadata(requested, guide, effective);
+            } catch (const std::invalid_argument &) {
+                rejected = true;
+            }
+            check(rejected, "inconsistent volume sampling metadata accepted");
+        };
+        invalid_volume_metadata(VolumeDirectSamplingKind::Auto, VolumeDirectionGuideKind::Phase,
+                                VolumeDirectSamplingKind::Auto);
+        invalid_volume_metadata(VolumeDirectSamplingKind::Collision, VolumeDirectionGuideKind::Phase,
+                                VolumeDirectSamplingKind::DistanceEquiangularMis);
+        invalid_volume_metadata(VolumeDirectSamplingKind::DistanceEquiangularMis, VolumeDirectionGuideKind::Phase,
+                                VolumeDirectSamplingKind::Collision);
+        invalid_volume_metadata(static_cast<VolumeDirectSamplingKind>(~0u), VolumeDirectionGuideKind::Phase, std::nullopt);
+        invalid_volume_metadata(VolumeDirectSamplingKind::Auto, static_cast<VolumeDirectionGuideKind>(~0u), std::nullopt);
+        invalid_volume_metadata(VolumeDirectSamplingKind::Auto, VolumeDirectionGuideKind::LightingCache,
+                                static_cast<VolumeDirectSamplingKind>(~0u));
         std::cout << "app progress and log tests passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

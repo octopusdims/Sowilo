@@ -104,10 +104,12 @@ add_library(sowilo_sampler STATIC src/sampler/sampler.cpp)
 target_link_libraries(sowilo_sampler PUBLIC sowilo_core Runes::Runtime)
 add_library(sowilo_lights STATIC src/light/light_set.cpp src/light/light_sampler.cpp)
 target_link_libraries(sowilo_lights PUBLIC sowilo_gpu_scene sowilo_environment)
+add_library(sowilo_volume_guiding STATIC src/volume/direction_guide.cpp)
+target_link_libraries(sowilo_volume_guiding PUBLIC sowilo_lights Runes::Runtime)
 add_library(sowilo_gpu_materials STATIC src/surface/gpu_materials.cpp)
 target_link_libraries(sowilo_gpu_materials PUBLIC sowilo_core Runes::Runtime)
 add_library(sowilo_render_resources STATIC src/renderer/resources.cpp)
-target_link_libraries(sowilo_render_resources PUBLIC sowilo_lights sowilo_sampler sowilo_film sowilo_gpu_volumes sowilo_gpu_materials)
+target_link_libraries(sowilo_render_resources PUBLIC sowilo_lights sowilo_sampler sowilo_film sowilo_gpu_volumes sowilo_gpu_materials sowilo_volume_guiding)
 add_library(sowilo_integrator STATIC src/integrator/mega_path.cpp)
 target_link_libraries(sowilo_integrator PUBLIC sowilo_gpu_scene sowilo_gpu_film sowilo_render_resources)
 add_library(sowilo_options STATIC src/app/options.cpp)
@@ -160,6 +162,8 @@ if(SOWILO_BUILD_TESTS)
             volume/ray_query_types volume/interval volume/phase_function volume/emitter_query_types
             volume/runtime_field volume/runtime_material volume/runtime_medium_query volume/runtime_traversal
             volume/runtime_phase volume/runtime_emitter_sampling volume/runtime_volumes
+            volume/direct_strategy volume/direction_guide volume/direction_guide_sampling
+            volume/guide_domain volume/guided_phase volume/guided_fluence
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
             volume/medium_ray_query volume/segment_result volume/direct_sampling
             volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
@@ -240,6 +244,20 @@ if(SOWILO_BUILD_TESTS)
         target_link_libraries(sowilo_${suite}_compact_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb
             sowilo_device Runes::Interpreter)
     endforeach()
+    add_executable(sowilo_volume_direct_strategy_tests tests/volume_direct_strategy_tests.cpp)
+    target_link_libraries(sowilo_volume_direct_strategy_tests PRIVATE sowilo_volume_guiding sowilo_volume_data sowilo_nanovdb)
+    add_test(NAME sowilo.volume_direct_strategy COMMAND sowilo_volume_direct_strategy_tests)
+    foreach(suite IN ITEMS volume_direction_guide volume_guided_phase)
+        add_executable(sowilo_${suite}_tests tests/${suite}_tests.cpp)
+        target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_volume_guiding sowilo_gpu_volumes
+            sowilo_volume_data sowilo_nanovdb sowilo_device Runes::Interpreter)
+        add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
+    endforeach()
+    if(SOWILO_ENABLE_VULKAN)
+        add_executable(sowilo_volume_guiding_replay_tests tests/volume_guiding_replay_tests.cpp)
+        target_link_libraries(sowilo_volume_guiding_replay_tests PRIVATE
+            sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
+    endif()
     add_executable(sowilo_texture_encoding_tests tests/texture_encoding_tests.cpp)
     target_link_libraries(sowilo_texture_encoding_tests PRIVATE sowilo_core)
     add_test(NAME sowilo.texture_encoding COMMAND sowilo_texture_encoding_tests)
@@ -255,6 +273,8 @@ if(SOWILO_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_baseline_tests.py)
     add_test(NAME sowilo.benchmark.backend COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmark_backend_tests.py)
+    add_test(NAME sowilo.benchmark.volume_guiding COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmark_volume_guiding_tests.py)
     add_executable(sowilo_display_tests tests/display_tests.cpp)
     target_link_libraries(sowilo_display_tests PRIVATE sowilo_display sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.display.interpreter COMMAND sowilo_display_tests interpreter)
@@ -445,6 +465,11 @@ if(SOWILO_BUILD_TESTS)
                     TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
             endforeach()
             set_tests_properties(sowilo.mega_path.${sowilo_backend_name} PROPERTIES TIMEOUT 180)
+            foreach(suite IN ITEMS volume_direction_guide volume_guided_phase)
+                add_test(NAME sowilo.${suite}.${sowilo_backend_name}
+                    COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
+                set_tests_properties(sowilo.${suite}.${sowilo_backend_name} PROPERTIES TIMEOUT 400)
+            endforeach()
             foreach(suite IN ITEMS volume_aggregate volume_arena)
                 if(suite STREQUAL "volume_arena")
                     add_test(NAME sowilo.${suite}.${sowilo_backend_name}
@@ -629,6 +654,28 @@ if(SOWILO_BUILD_TESTS)
                         TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
                 endforeach()
             endforeach()
+            if(sowilo_backend STREQUAL "Vulkan")
+                foreach(replay_case IN ITEMS collision-rrt mis-rrt functional-urm)
+                    set(replay_test_name sowilo.volume_guiding_replay_functional.vulkan)
+                    if(replay_case STREQUAL "collision-rrt")
+                        set(replay_test_name sowilo.volume_guiding_replay.vulkan)
+                    elseif(replay_case STREQUAL "mis-rrt")
+                        set(replay_test_name sowilo.volume_guiding_replay_mis.vulkan)
+                    endif()
+                    add_test(NAME ${replay_test_name}
+                        COMMAND sowilo_volume_guiding_replay_tests vulkan ${replay_case})
+                    set_tests_properties(${replay_test_name} PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>"
+                        FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")
+                endforeach()
+            endif()
+            if(sowilo_backend STREQUAL "Vulkan")
+                add_test(NAME sowilo.volume_guiding_manifold.vulkan
+                    COMMAND sowilo_manifold_tests vulkan volume-guiding)
+                set_tests_properties(sowilo.volume_guiding_manifold.vulkan PROPERTIES
+                    TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>"
+                    FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")
+            endif()
             set(sowilo_cli_preview_argument)
             if(SOWILO_BUILD_PREVIEW AND
                ((sowilo_backend STREQUAL "Vulkan" AND NOT APPLE) OR
@@ -694,6 +741,17 @@ if(SOWILO_BUILD_TESTS)
                     --output-directory "${CMAKE_CURRENT_BINARY_DIR}/volume-coefficient-cli-${sowilo_backend_name}-$<CONFIG>")
                 set_tests_properties(sowilo.volume_coefficient_cli.${sowilo_backend_name} PROPERTIES
                     TIMEOUT "$<IF:$<CONFIG:Debug>,${sowilo_coefficient_cli_debug_timeout},${sowilo_coefficient_cli_release_timeout}>")
+            endif()
+            if(sowilo_backend STREQUAL "Vulkan")
+                set(sowilo_guiding_preview_argument)
+                if(sowilo_cli_preview_argument)
+                    set(sowilo_guiding_preview_argument --preview)
+                endif()
+                add_test(NAME sowilo.volume_guiding_cli.vulkan COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_guiding_cli_tests.py $<TARGET_FILE:sowilo>
+                    vulkan ${sowilo_guiding_preview_argument}
+                    --output-directory "${CMAKE_CURRENT_BINARY_DIR}/volume-guiding-cli-${sowilo_backend_name}-$<CONFIG>")
+                set_tests_properties(sowilo.volume_guiding_cli.vulkan PROPERTIES TIMEOUT 1800)
             endif()
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>

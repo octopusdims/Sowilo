@@ -2,6 +2,8 @@
 #include "camera/perspective.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/bounds.hpp"
+#include "volume/direct_strategy.hpp"
+#include "volume/guide_domain.hpp"
 #include <set>
 
 namespace sowilo {
@@ -10,6 +12,8 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
                                          const RenderSettings &settings, const PreparationObserver &observer,
                                          StartupMetrics *metrics) {
     PreparationPhase phase{observer, "prepare_render_resources"};
+    validate_volume_direct_sampling(settings);
+    validate_volume_direction_guide(settings.volume_direction_guide);
     RenderResources result;
     const auto camera_data = perspective_data(host.camera);
     result.camera = check_gpu(device.create_buffer<runes::float4>(std::span{camera_data}));
@@ -76,6 +80,23 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     const auto environment =
         host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);
+    const auto decision=choose_volume_direct_sampling(settings.volume_direct_sampling,host,lights,regions);
+    result.volume_direct_sampling=decision.effective;
+    result.volume_direct_sampling_reason=decision.reason;
+    result.volume_optical_depth_bound=decision.optical_depth_bound;
+    if(settings.volume_direction_guide==VolumeDirectionGuideKind::LightingCache) {
+        StartupTimer cache{metrics,"volume_direction_guide_prepare"};
+        if(const auto domain=volume_guide_domain(host.media,regions))
+            result.volume_direction_guide=upload_direction_guide(device,make_direction_guide(lights,environment,*domain));
+        if(metrics) {
+            metrics->count("volume_direction_guide_enabled",result.volume_direction_guide.enabled?1u:0u);
+            metrics->count("volume_direction_guide_bytes",result.volume_direction_guide.upload_bytes);
+            if(result.volume_direction_guide.enabled) {
+                metrics->count("volume_resource_count",1u);
+                metrics->count("volume_gpu_bytes",result.volume_direction_guide.upload_bytes);
+            }
+        }
+    }
     result.volume_fluence = prepare_volume_fluence(lights);
     result.lights = upload_light_set(device, lights, environment);
     result.light_sampler = prepare_light_sampler(device, lights, settings.light_sampler);

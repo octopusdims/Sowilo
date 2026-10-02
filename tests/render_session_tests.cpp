@@ -200,6 +200,155 @@ void drawable_tests() {
     check(restored.completed_spp == 50 && restore.images.front() == 7 && restore.images.back() == 50,
           "restore did not use latest completed image");
 }
+void final_present_retry_tests() {
+    constexpr unsigned target = 4;
+    Fake reference;
+    const auto reference_result = reference.run(target, true);
+    check(reference_result.displayed_spp == target, "retry reference did not publish its final image");
+    const auto same_sampling = [&](const Fake &f) {
+        check(f.counts == reference.counts && f.waits == reference.waits && f.completed == target && !f.pending,
+              "final presentation retry changed sampling or waited without pending work");
+    };
+    const auto retry_callbacks = [target](Fake &f, unsigned &idles, bool advance = true) {
+        auto callbacks = f.callbacks();
+        callbacks.presentation_visible = [&f] { return f.visible; };
+        callbacks.idle = [&f, &idles, advance, target](auto timeout) {
+            check(timeout == RenderSession::poll_interval, "final presentation used a long event sleep");
+            check(!f.pending && f.completed == target, "presentation retry idled before final completion");
+            ++idles;
+            if (advance) f.time += timeout;
+        };
+        return callbacks;
+    };
+
+    Fake transient;
+    unsigned transient_idles{}, transient_final_attempts{};
+    auto transient_callbacks = retry_callbacks(transient, transient_idles);
+    transient_callbacks.present = [&, present = transient_callbacks.present] {
+        const auto drawable = present();
+        return drawable && (transient.completed != target || ++transient_final_attempts > 2);
+    };
+    const auto recovered = transient.run(target, true, transient_callbacks);
+    same_sampling(transient);
+    check(recovered.submitted_spp == target && recovered.completed_spp == target &&
+              recovered.displayed_spp == target && !recovered.cancelled,
+          "transient drawable failure did not publish the completed final Film");
+    check(transient_idles == 2 && transient_final_attempts == 3 && transient.images == reference.images &&
+              transient.image_times.front() == reference.image_times.front() &&
+              transient.image_times.back() == reference.image_times.back() + 2 * RenderSession::poll_interval.count(),
+          "transient retry published early, duplicated a frame or altered the sampling cadence");
+
+    // Both hooks are required. Older callers and callers supplying only one keep the one-attempt behavior.
+    for (unsigned hooks = 0; hooks != 3; ++hooks) {
+        Fake legacy;
+        unsigned legacy_idles{};
+        auto callbacks = legacy.callbacks();
+        callbacks.present = [&, present = callbacks.present] {
+            return present() && legacy.completed != target;
+        };
+        if (hooks == 1) callbacks.presentation_visible = [&] { return legacy.visible; };
+        if (hooks == 2) callbacks.idle = [&](auto) { ++legacy_idles; };
+        const auto unchanged = legacy.run(target, true, callbacks);
+        same_sampling(legacy);
+        check(unchanged.completed_spp == target && unchanged.displayed_spp == 1 && !unchanged.cancelled &&
+                  !legacy_idles && legacy.presents == reference.presents && legacy.ms() == reference.ms() &&
+                  legacy.images == std::vector<unsigned>{1},
+              "missing retry hooks changed the existing one-attempt contract");
+    }
+
+    Fake immediate;
+    unsigned immediate_idles{};
+    const auto immediate_result = immediate.run(target, true, retry_callbacks(immediate, immediate_idles));
+    same_sampling(immediate);
+    check(immediate_result.displayed_spp == target && !immediate_result.cancelled && !immediate_idles &&
+              immediate.presents == reference.presents && immediate.image_times == reference.image_times,
+          "successful final presentation inserted retry work");
+
+    Fake hidden;
+    hidden.visible = false;
+    unsigned hidden_idles{};
+    const auto hidden_result = hidden.run(target, true, retry_callbacks(hidden, hidden_idles));
+    same_sampling(hidden);
+    check(hidden_result.submitted_spp == target && hidden_result.completed_spp == target &&
+              !hidden_result.displayed_spp && !hidden_result.cancelled && !hidden_idles && hidden.images.empty() &&
+              hidden.ms() == reference.ms(),
+          "permanently minimized preview waited or reported an image that was never presented");
+
+    Fake expired;
+    unsigned expired_idles{};
+    auto expired_callbacks = retry_callbacks(expired, expired_idles);
+    expired_callbacks.present = [&, present = expired_callbacks.present] {
+        return present() && expired.completed != target;
+    };
+    // Advance more than the requested interval to model an overslept UI thread and exercise the time bound alone.
+    expired_callbacks.idle = [&](auto timeout) {
+        check(timeout == RenderSession::poll_interval && !expired.pending && expired.completed == target,
+              "deadline retry slept while sampling was pending");
+        ++expired_idles;
+        expired.time += std::chrono::milliseconds{50};
+    };
+    const auto expired_result = expired.run(target, true, expired_callbacks);
+    same_sampling(expired);
+    check(expired_result.completed_spp == target && expired_result.displayed_spp == 1 && !expired_result.cancelled &&
+              expired.images == std::vector<unsigned>{1} && expired_idles == 10 &&
+              expired_idles < RenderSession::final_present_max_attempts &&
+              expired.ms() - reference.ms() == RenderSession::final_present_budget.count(),
+          "unavailable final drawable did not honor its elapsed-time budget");
+
+    Fake frozen;
+    unsigned frozen_idles{}, frozen_final_attempts{};
+    auto frozen_callbacks = retry_callbacks(frozen, frozen_idles, false);
+    frozen_callbacks.present = [&, present = frozen_callbacks.present] {
+        const auto drawable = present();
+        if (frozen.completed == target) ++frozen_final_attempts;
+        return drawable && frozen.completed != target;
+    };
+    const auto frozen_result = frozen.run(target, true, frozen_callbacks);
+    same_sampling(frozen);
+    check(frozen_result.completed_spp == target && frozen_result.displayed_spp == 1 && !frozen_result.cancelled &&
+              frozen_idles == RenderSession::final_present_max_attempts &&
+              frozen_final_attempts == RenderSession::final_present_max_attempts + 1 &&
+              frozen.ms() == reference.ms() && frozen.images == std::vector<unsigned>{1},
+          "nonadvancing presentation clock escaped the retry-attempt bound");
+
+    // Stop requests delivered during idle must be observed before another presentation attempt.
+    for (unsigned interruption = 0; interruption != 3; ++interruption) {
+        Fake interrupted;
+        unsigned interrupted_idles{}, interrupted_final_attempts{};
+        bool closed{};
+        auto callbacks = retry_callbacks(interrupted, interrupted_idles);
+        callbacks.present = [&, present = callbacks.present] {
+            const auto drawable = present();
+            if (interrupted.completed == target) ++interrupted_final_attempts;
+            return drawable && interrupted.completed != target;
+        };
+        callbacks.poll_events = [&, poll = callbacks.poll_events] { return poll() && !closed; };
+        callbacks.idle = [&](auto timeout) {
+            check(timeout == RenderSession::poll_interval && !interrupted.pending && interrupted.completed == target,
+                  "interrupted presentation retry idled with pending sampling");
+            ++interrupted_idles;
+            interrupted.time += timeout;
+            if (interruption == 0) interrupted.stop = true;
+            if (interruption == 1) closed = true;
+            if (interruption == 2) interrupted.visible = false;
+        };
+        const auto stopped = interrupted.run(target, true, callbacks);
+        same_sampling(interrupted);
+        check(stopped.submitted_spp == target && stopped.completed_spp == target && stopped.displayed_spp == 1 &&
+                  stopped.cancelled == (interruption != 2) && interrupted_idles == 1 &&
+                  interrupted_final_attempts == 1 && interrupted.images == std::vector<unsigned>{1},
+              "cancel, close or minimize during idle was ignored before the next presentation");
+    }
+
+    Fake headless;
+    unsigned headless_idles{};
+    const auto headless_result = headless.run(target, false, retry_callbacks(headless, headless_idles));
+    same_sampling(headless);
+    check(headless_result.completed_spp == target && !headless_result.displayed_spp && !headless_result.cancelled &&
+              !headless_idles && !headless.presents && headless.images.empty() && headless.ms() == reference.ms(),
+          "headless rendering performed presentation retry work");
+}
+
 } // namespace
 int main() {
     try {
@@ -207,6 +356,7 @@ int main() {
         cadence_tests();
         cancellation_and_failure_tests();
         drawable_tests();
+        final_present_retry_tests();
         std::cout << "Automatic scheduling, UI polling, preview cadence, cancellation and failures passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

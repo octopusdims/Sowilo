@@ -15,13 +15,14 @@ class RuntimePhaseMixture {
     RayPoint point_;
     UInt medium_;
     TrackingStatistics *statistics_;
-    bool dual_hg_,may_overflow_;
+    bool dual_hg_,may_overflow_,prepare_proposal_moment_;
     RuntimePrivateArray<runes::float3> scattering_;
     RuntimePrivateArray<float> anisotropy_, lobe_weight_, proposal_mass_;
     UInt region_count_ = 0u, lobe_count_ = 0u;
     Bool overflow_ = false;
     Float3 total_ = runes::float3{};
     Float proposal_scale_ = 0.f, proposal_total_ = 0.f;
+    Float proposal_moment_ = 0.f;
 
     template <class Visitor> void visit_regions(Visitor &&visitor) const {
         query_.for_each_active(point_.distance, [&](const RuntimeRayRegionGeometry &geometry) {
@@ -99,23 +100,28 @@ class RuntimePhaseMixture {
                 scattering_.write(i, safe_divide(coefficient, total_));
                 proposal_mass_.write(i, mass);
                 proposal_total_ += mass;
+                if (prepare_proposal_moment_) proposal_moment_ += mass * anisotropy_.read(i);
             });
         };
         if (may_overflow_)
             if_else(overflow_, [&] {
                 // Never normalize a truncated event mixture. The second pass sees
                 // every physical region and uses the first pass's complete totals.
-                visit_prepared_lobes([&](V3, F, F, F mass) { proposal_total_ += mass; });
+                visit_prepared_lobes([&](V3, F g, F, F mass) {
+                    proposal_total_ += mass;
+                    if (prepare_proposal_moment_) proposal_moment_ += mass * g;
+                });
             }, cached);
         else cached();
     }
 
   public:
     RuntimePhaseMixture(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, const RayPoint &point,
-                        UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr)
+                        UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr,
+                        bool prepare_proposal_moment = false)
         : query_(tables, aggregate, point.origin, point.direction, point.limit, medium), point_(point),
           medium_(medium), statistics_(statistics), dual_hg_(tables.recording.dual_hg),
-          may_overflow_(tables.recording.may_overflow_region_cache),
+          may_overflow_(tables.recording.may_overflow_region_cache),prepare_proposal_moment_(prepare_proposal_moment),
           scattering_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           anisotropy_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           lobe_weight_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
@@ -123,11 +129,12 @@ class RuntimePhaseMixture {
         prepare();
     }
     RuntimePhaseMixture(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
-                        UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr)
+                        UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr,
+                        bool prepare_proposal_moment = false)
         : query_(tables, aggregate, position, medium),
           point_{Float3{position}, Float3{runes::float3{}}, Float{0.f}, Float{0.f}},
           medium_(medium), statistics_(statistics), dual_hg_(tables.recording.dual_hg),
-          may_overflow_(tables.recording.may_overflow_region_cache),
+          may_overflow_(tables.recording.may_overflow_region_cache),prepare_proposal_moment_(prepare_proposal_moment),
           scattering_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           anisotropy_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           lobe_weight_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
@@ -141,6 +148,12 @@ class RuntimePhaseMixture {
         return result;
     }
     Bool geometry_failed() const { return query_.geometry_failed(); }
+    Float proposal_first_moment() const {
+        Float result=0.f;
+        if (prepare_proposal_moment_) if_(proposal_total_>0.f,[&]{result=proposal_moment_/proposal_total_;});
+        if_(query_.geometry_failed(),[&]{result=runtime_geometry_nan();});
+        return result;
+    }
     Bool overflowed() const { return overflow_; }
     UInt cached_regions() const {
         UInt result = region_count_;

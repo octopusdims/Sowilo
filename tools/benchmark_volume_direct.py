@@ -37,18 +37,20 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def capture(command, cwd=None):
+def capture(command, cwd=None, timeout=None):
+    limits = {"timeout": timeout} if timeout is not None else {}
     result = subprocess.run(list(map(str, command)), cwd=cwd, capture_output=True,
-                            text=True, encoding="utf-8", errors="replace", check=False)
+                            text=True, encoding="utf-8", errors="replace", check=False, **limits)
     return {"command": list(map(str, command)), "returncode": result.returncode,
             "stdout": result.stdout, "stderr": result.stderr}
 
 
-def gpu_snapshot():
+def gpu_snapshot(capture_operation=None):
+    capture_operation = capture_operation or capture
     command = ["nvidia-smi", "--query-gpu=name,uuid,driver_version,pstate,temperature.gpu,"
                "clocks.gr,clocks.mem,power.draw,utilization.gpu", "--format=csv,noheader"]
     try:
-        result = capture(command)
+        result = capture_operation(command)
         return {"utc": datetime.now(timezone.utc).isoformat(), **result}
     except OSError as error:
         return {"unavailable": str(error)}
@@ -141,10 +143,11 @@ def prepare(args):
     return manifest
 
 
-def source_provenance(folder):
+def source_provenance(folder, capture_operation=None):
+    capture_operation = capture_operation or capture
     sources = {}
     for name, root in (("Sowilo", ROOT), ("Runes", ROOT / "src/runes")):
-        git = lambda *args: capture(["git", "-C", root, *args])
+        git = lambda *args: capture_operation(["git", "-C", root, *args])
         listing = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
         if listing["returncode"]:
             raise RuntimeError("Cannot capture source files: " + str(root))
@@ -164,7 +167,9 @@ def source_provenance(folder):
     return sources
 
 
-def provenance(args, config):
+def provenance(args, config, capture_operation=None, gpu_operation=None):
+    capture_operation = capture_operation or capture
+    gpu_operation = gpu_operation or gpu_snapshot
     path = args.output / "provenance.json"
     runtime_files = sorted({p for pattern in ("*.dll", "*.dylib", "*.so", "*.so.*")
                             for p in args.renderer.parent.glob(pattern)})
@@ -177,19 +182,20 @@ def provenance(args, config):
         return saved
     record = {"created_utc": datetime.now(timezone.utc).isoformat(), "platform": platform.platform(),
               "python": sys.version, "numpy": np.__version__, "invocation": sys.argv,
-              "binary_sha256": binaries, "config": config, "sources": source_provenance(args.output),
-              "version": capture([args.renderer, "--version"]),
-              "device_info": capture([args.renderer, "--device-info", "--backend", args.backend]),
-              "submodules": capture(["git", "-C", ROOT, "submodule", "status", "--recursive"]),
-              "gpu": gpu_snapshot(), "power_conditions": "Uncontrolled; driver caches are not cleared."}
+              "binary_sha256": binaries, "config": config,
+              "sources": source_provenance(args.output, capture_operation),
+              "version": capture_operation([args.renderer, "--version"]),
+              "device_info": capture_operation([args.renderer, "--device-info", "--backend", args.backend]),
+              "submodules": capture_operation(["git", "-C", ROOT, "submodule", "status", "--recursive"]),
+              "gpu": gpu_operation(), "power_conditions": "Uncontrolled; driver caches are not cleared."}
     cache = args.renderer.parent / "CMakeCache.txt"
     if cache.exists():
         shutil.copyfile(cache, args.output / "CMakeCache.txt")
         record["cmake_cache_sha256"] = sha(cache)
         compiler = next((line.split("=", 1)[1] for line in cache.read_text(encoding="utf-8").splitlines()
-                         if line.startswith("CMAKE_CXX_COMPILER:FILEPATH=")), None)
+                         if line.startswith(("CMAKE_CXX_COMPILER:FILEPATH=", "CMAKE_CXX_COMPILER:STRING="))), None)
         if compiler:
-            record["compiler_version"] = capture([compiler, "--version"])
+            record["compiler_version"] = capture_operation([compiler, "--version"])
     write_json(path, record)
     return record
 

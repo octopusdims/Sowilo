@@ -75,6 +75,27 @@ SessionResult RenderSession::run() {
         }
         if (result.cancelled) break;
     }
+    // A transient missing drawable at the final completion otherwise has no
+    // later session tick. Retry only presentation; completed Film remains fixed.
+    if (preview_ && !result.cancelled && result.completed_spp == target_ &&
+        result.displayed_spp < result.completed_spp && callbacks_.presentation_visible && callbacks_.idle) {
+        check_stop();
+        const auto deadline = now_() + final_present_budget;
+        for (unsigned attempt = 0; attempt < final_present_max_attempts && !result.cancelled &&
+                                   callbacks_.presentation_visible() && now_() < deadline;
+             ++attempt) {
+            callbacks_.idle(poll_interval);
+            check_stop();
+            if (result.cancelled || !callbacks_.presentation_visible() || now_() >= deadline) break;
+            if (callbacks_.present()) {
+                result.displayed_spp = result.completed_spp;
+                if (callbacks_.presented)
+                    callbacks_.presented(result.displayed_spp,
+                                         std::chrono::duration<double, std::milli>(now_() - start).count());
+                break;
+            }
+        }
+    }
     if (callbacks_.progress) callbacks_.progress(result.completed_spp, true);
     return result;
 }

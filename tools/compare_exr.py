@@ -20,10 +20,11 @@ import numpy as np
 LUMINANCE = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
 
 
-def read_exr(path, reader):
+def read_exr(path, reader, timeout=None):
     with tempfile.TemporaryDirectory(prefix="sowilo-exr-") as folder:
         raw = pathlib.Path(folder) / "pixels.rgba"
-        subprocess.run([str(reader), str(path), str(raw)], check=True, capture_output=True, text=True)
+        limits = {"timeout": timeout} if timeout is not None else {}
+        subprocess.run([str(reader), str(path), str(raw)], check=True, capture_output=True, text=True, **limits)
         with raw.open("rb") as stream:
             dimensions = np.fromfile(stream, dtype="<u4", count=2)
             if len(dimensions) != 2 or np.any(dimensions == 0):

@@ -6,8 +6,11 @@
 #include "surface/gpu_materials.hpp"
 #include "test_device.hpp"
 #include "volume/phase.hpp"
+#include "volume/guided_phase.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <iostream>
@@ -15,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -562,12 +566,211 @@ void volume_receiver(Device &device) {
         {static_cast<float>(2. * reference), static_cast<float>(reference), static_cast<float>(.5 * reference)},
         "fixed fog receiver phase and bent air-segment extinction", .025);
 }
+// This is conditional on a real scattering vertex, just like the production
+// volume MNEE callback. Its collision weight already contains sigma_s; the
+// connection contributes normalized physical phase, not phase/proposal density.
+void volume_guiding_receiver(Device &device) {
+    auto host = lit_slab(1.5f);
+    host.instances.erase(host.instances.begin() + 1);
+    constexpr Vec3 extinction{.2f, .3f, .4f};
+    constexpr float asymmetry = .6f;
+    host.media.push_back({.name = "RGB boundary and finite fog", .kind = MediumKind::Homogeneous,
+                          .sigma_s = extinction, .g = asymmetry});
+    host.media.push_back({.name = "glass", .kind = MediumKind::Vacuum, .ior = 1.5f});
+    host.instances[0].medium_interface = MediumInterface{1u, 0u};
+    host.camera.medium_index = 0u;
+    // Preserve the boundary fog and vacuum glass. Two finite fog regions
+    // provide a cache domain whose union box contains the receiver. Their
+    // x intervals lie outside every referenced slab path [-.2, 1.8], so
+    // they never add extinction or scattering to this conditional connection.
+    host.volumes.push_back({.name = "off-path left finite fog", .medium_index = 0u,
+                            .bounds = {{-3, -3, -.5f}, {-2, 3, 3.5f}}});
+    host.volumes.push_back({.name = "off-path right finite fog", .medium_index = 0u,
+                            .bounds = {{2, -3, -.5f}, {3, 3, 3.5f}}});
+    // Snell's tangential direction has the target x sign in all three
+    // positive-length parallel layers. Each x coordinate is therefore between
+    // receiver.x=0 and target.x; the whole source rectangle fits in this gap.
+    const double left_limit = host.volumes[0].bounds.max.x, right_limit = host.volumes[1].bounds.min.x;
+    const auto &emitter_mesh = host.meshes[host.instances[1].mesh_index];
+    check(left_limit < 0. && right_limit > 0. && !emitter_mesh.vertices.empty(),
+          "off-path supports do not leave the receiver in the physical gap");
+    for (const auto &vertex : emitter_mesh.vertices)
+        check(vertex.position.x > left_limit && vertex.position.x < right_limit,
+              "the area source extends into an extra finite fog region");
+    RenderSettings settings;
+    settings.mnee = true;
+    settings.volume_direction_guide = VolumeDirectionGuideKind::LightingCache;
+    const auto scene = upload_scene(device, host);
+    const auto resources = prepare_render_resources(device, host, settings);
+    check(settings.mnee && resources.volume_direction_guide.enabled &&
+              !resources.volume_direction_guide.table.empty() && resources.volume_direction_guide.upload_bytes > 0,
+          "finite volume MNEE fixture did not prepare a real lighting cache");
+    check(resources.volumes.scattering && bool(resources.volumes.runtime),
+          "cached volume MNEE fixture did not prepare physical compact scattering");
+    check(resources.volume_direct_sampling == VolumeDirectSamplingKind::Collision,
+          "fixture changed its explicit collision direct strategy");
+
+    // Read the actual uploaded affine illumination proxy. The physical radiance oracle
+    // below is an independent FP64 Snell/Fresnel/HG/Beer-Lambert quadrature.
+    HostDirectionGuide actual_cache;
+    actual_cache.enabled = true;
+    actual_cache.angular_enabled = resources.volume_direction_guide.angular_enabled;
+    actual_cache.table = require(resources.volume_direction_guide.table.download());
+    check(actual_cache.table.size() >= direction_guide_header_rows, "cache header is missing");
+    const auto &low = actual_cache.table[0], &high = actual_cache.table[1], &inverse = actual_cache.table[2];
+    actual_cache.bounds = {{low[0], low[1], low[2]}, {high[0], high[1], high[2]}};
+    actual_cache.resolution = {static_cast<unsigned>(low[3]), static_cast<unsigned>(high[3]),
+                               static_cast<unsigned>(inverse[3])};
+    actual_cache.cell_count = static_cast<unsigned>(actual_cache.table[3][1]);
+    check(actual_cache.resolution == std::array<unsigned, 3>{8, 8, 8} && actual_cache.cell_count == 512u &&
+              actual_cache.table.size() == direction_guide_header_rows +
+                  std::size_t(actual_cache.cell_count) &&
+              resources.volume_direction_guide.upload_bytes == actual_cache.bytes() &&
+              direction_guide_valid_at(actual_cache, {}),
+          "actual cache dimensions, upload size or receiver support are incorrect");
+
+    const double g = asymmetry;
+    // The glass is still vacuum; only the two exterior air segments carry
+    // RGB fog extinction. Every path has x in [-.2, 1.8], so the two finite
+    // regions are disjoint from it. No light was added for the proposal:
+    // the only emitter is still the independently referenced area source.
+    constexpr unsigned resolution = 128;
+    const std::array<double, 3> coefficient{extinction.x, extinction.y, extinction.z};
+    const std::array<double, 3> source_radiance{2., 1., .5};
+    std::array<double, 3> reference{};
+    for (unsigned y = 0; y < resolution; ++y)
+        for (unsigned x = 0; x < resolution; ++x) {
+            const double u = -.2 + 2. * (x + .5) / resolution, v = -1. + 2. * (y + .5) / resolution;
+            const double radius = std::hypot(u, v);
+            const auto path = slab_reference(radius, 1.5);
+            const double cosine_glass = std::sqrt(1. - path.sine * path.sine / (1.5 * 1.5));
+            const double radial_x = radius > 0. ? u / radius : 0.;
+            const double entry_x = radial_x * path.sine / path.cosine;
+            const double exit_x = entry_x + radial_x * path.sine / (1.5 * cosine_glass);
+            const double low_x = std::min({0., entry_x, exit_x, u});
+            const double high_x = std::max({0., entry_x, exit_x, u});
+            check(path.cosine > 0. && cosine_glass > 0. && low_x > left_limit && high_x < right_limit,
+                  "a refracted reference path intersects an extra finite fog support");
+            // All three straight segments interpolate their checked endpoints;
+            // the exterior two alone carry the active boundary fog.
+            const double distance = 2. / path.cosine;
+            const double hg =
+                (1. - g * g) / (4. * std::numbers::pi * std::pow(1. + g * g - 2. * g * path.cosine, 1.5));
+            for (unsigned channel = 0; channel < 3; ++channel)
+                reference[channel] += path.geometry * path.transmission * hg *
+                                      std::exp(-coefficient[channel] * distance);
+        }
+    const double area_per_sample = 4. / (resolution * resolution);
+    const Vec3 expected{static_cast<float>(reference[0] * area_per_sample * source_radiance[0]),
+                        static_cast<float>(reference[1] * area_per_sample * source_radiance[1]),
+                        static_cast<float>(reference[2] * area_per_sample * source_radiance[2])};
+
+    constexpr unsigned count = 16384;
+    auto output = device.create_buffer<float4>(count * 3u);
+    auto status = device.create_buffer<uint4>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<uint4> errors) {
+        const auto i = dispatch_id().x;
+        UInt state = sampling::pcg_hash(i + 379u), invalid = 0u;
+        gpu::Surface receiver{Float3{float3{}}, Float3{float3{}}, Float3{float3{}}, Float3{float3{0, 0, 1}},
+                              Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const gpu::volume::RayPoint point{Float3{float3{0, 0, -.5f}}, Float3{float3{0, 0, 1}},
+                                          Float{.5f}, Float{3.5f}};
+        const gpu::volume::GuidedPhaseMixture phase(resources.volumes, point, resources.volume_direction_guide, UInt{1u});
+        const auto selection = sampling::pcg_step(state);
+        const auto u = gpu::random(state), v = gpu::random(state);
+        const auto seed_selection = sampling::pcg_step(state);
+        const auto connection =
+            gpu::manifold::sample(scene, resources.materials, resources.lights, resources.light_sampler,
+                                  resources.manifold_seeds, receiver, UInt{2u}, selection, u, v, seed_selection);
+        Float3 radiance = float3{}, value = float3{};
+        Float density = 0.f;
+        UInt measure = static_cast<unsigned>(gpu::PdfMeasure::None);
+        if_(connection.path.valid, [&] {
+            const auto evaluation = phase.evaluate(Float3{float3{0, 0, 1}}, connection.path.direction);
+            const auto incident = gpu::manifold::incident_radiance(
+                scene, resources.materials, resources.volumes, receiver, connection, UInt{1u},
+                sampling::pcg_step(state), invalid, gpu::volume::TransmittanceMethod{}, {});
+            // Same value-only contribution as MegaPath's volume manifold
+            // callback. Dividing by the mixed directional PDF would be wrong.
+            radiance = evaluation.value * incident;
+            value = evaluation.value;
+            density = evaluation.pdf.value;
+            measure = evaluation.pdf.measure;
+        });
+        out.write(i * 3u, gpu::pack(radiance, density));
+        out.write(i * 3u + 1u, gpu::pack(connection.path.direction, Float{0.f}));
+        out.write(i * 3u + 2u, gpu::pack(value, cast<float>(phase.guide_active())));
+        errors.write(i, make_uint4(invalid, cast<unsigned>(connection.path.valid), measure, connection.path.vertices));
+    };
+    check(!kernel.build_error(), "cached volume MNEE kernel recording failed");
+    std::cout << "cached volume MNEE compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
+    const auto begin = std::chrono::steady_clock::now();
+    const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+    std::cout << "cached volume MNEE compiled host_ms="
+              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count()
+              << std::endl;
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output, status), count, 64u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    const auto flags = require(status.download());
+    std::array<double, 3> sum{};
+    unsigned connected = 0u, changed_pdf = 0u;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &radiance = values[i * 3u], &direction = values[i * 3u + 1u], &physical = values[i * 3u + 2u];
+        check(flags[i][0] == 0u && physical[3] == 1.f, "cached MNEE lost actual guide support or numerical status");
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            check(std::isfinite(radiance[channel]), "cached MNEE radiance is nonfinite");
+            sum[channel] += radiance[channel];
+        }
+        if (!flags[i][1]) {
+            check(radiance[0] == 0.f && radiance[1] == 0.f && radiance[2] == 0.f && radiance[3] == 0.f,
+                  "failed manifold connection contributed radiance or a PDF");
+            continue;
+        }
+        ++connected;
+        check(flags[i][3] == 2u && flags[i][2] == static_cast<unsigned>(gpu::PdfMeasure::SolidAngle),
+              "cached MNEE connection lost either refraction or its angular PDF measure");
+        const Vec3 wi{direction[0], direction[1], direction[2]};
+        near(length(wi), 1., "cached manifold root direction is normalized", 3e-6);
+        const double physical_phase =
+            (1. - g * g) / (4. * std::numbers::pi * std::pow(1. + g * g - 2. * g * direction[2], 1.5));
+        for (unsigned channel = 0; channel < 3; ++channel)
+            near(physical[channel], physical_phase, "cache changed physical HG at manifold root", 3e-5);
+        const auto slope = direction_guide_slope(actual_cache, {});
+        const double projection = double(slope.x) * wi.x + double(slope.y) * wi.y + double(slope.z) * wi.z;
+        const double maximum = 1. + std::hypot(double(slope.x), double(slope.y), double(slope.z));
+        const double cache_pdf = direction_guide_pdf(actual_cache, {}, wi);
+        const double mixed_pdf = physical_phase * (1. + (projection - g * slope.z) / maximum);
+        check(std::isfinite(cache_pdf) && cache_pdf >= 0. && std::isfinite(radiance[3]) && radiance[3] > 0.f,
+              "actual cache or mixed manifold-direction proposal is invalid");
+        near(radiance[3], mixed_pdf, "manifold root evaluation omitted a mixed proposal component", 3e-5);
+        if (std::abs(radiance[3] - physical_phase) > 1e-4 * (1. + physical_phase)) ++changed_pdf;
+    }
+    check(connected > 0u && changed_pdf > 0u,
+          "cached MNEE fixture did not observe a real root with a nontrivial lighting proposal");
+
+    radiance_near({static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count),
+                   static_cast<float>(sum[2] / count)}, expected,
+                  "actual cached volume MNEE agrees with independent FP64 physical quadrature", .025);
+    std::cout << "cached volume MNEE independent RGB reference passed: roots=" << connected
+              << " changed_PDF=" << changed_pdf << " cache_bytes=" << actual_cache.bytes() << std::endl;
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
-        auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
+        const std::string_view backend = argc > 1 ? argv[1] : "vulkan";
+        const std::string_view selection = argc > 2 ? argv[2] : "all";
+        check(argc <= 3 && (selection == "all" || selection == "volume-guiding"),
+              "manifold selection must be all or volume-guiding");
+        auto device = sowilo::test::device(backend);
         check(device.capabilities().ray_tracing, "manifold tests require hardware ray queries");
+        if (selection == "volume-guiding") {
+            check(backend == "vulkan", "cached volume manifold contract validates Vulkan only");
+            volume_guiding_receiver(device);
+            return 0;
+        }
         planar_connections(device);
         boundary_orientation(device);
         nested_media(device);

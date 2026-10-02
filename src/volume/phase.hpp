@@ -17,6 +17,8 @@ class PhaseMixture {
     std::vector<Float> anisotropy, lobe_weight, proposal_mass;
     Float3 total = runes::float3{};
     Float proposal_scale = 0.f, proposal_total = 0.f;
+    Float proposal_moment = 0.f;
+    bool prepare_proposal_moment_;
     void add(const GpuVolume &v, V3 local, F density) {
         const auto coefficient = scattering_at(v, local, density);
         total = total + coefficient;
@@ -50,16 +52,19 @@ class PhaseMixture {
             normalized_scattering.push_back(safe_divide(scattering[i], total));
             proposal_mass.push_back(mass);
             proposal_total += mass;
+            if (prepare_proposal_moment_) proposal_moment += mass * anisotropy[i];
         }
     }
 
   public:
     // Use a RayPoint for sampled events so distance weights and phase support
     // share exactly the same coordinate arithmetic and half-open ray interval.
-    PhaseMixture(const GpuVolumes &volumes, const RayPoint &point, UInt medium = UInt{0u}) {
+    PhaseMixture(const GpuVolumes &volumes, const RayPoint &point, const UInt &medium = UInt{0u},
+                 bool prepare_proposal_moment = false) : prepare_proposal_moment_(prepare_proposal_moment) {
         if (volumes.runtime) {
             const auto &runtime = *volumes.runtime;
-            runtime_ = std::make_unique<RuntimePhaseMixture>(runtime.tables, runtime.aggregate, point, medium);
+            runtime_ = std::make_unique<RuntimePhaseMixture>(runtime.tables, runtime.aggregate, point, medium,
+                                                           nullptr, prepare_proposal_moment);
             return;
         }
         for (const auto &v : volumes.regions) {
@@ -69,10 +74,12 @@ class PhaseMixture {
         }
         prepare_proposal();
     }
-    PhaseMixture(const GpuVolumes &volumes, V3 position, UInt medium = UInt{0u}) {
+    PhaseMixture(const GpuVolumes &volumes, V3 position, const UInt &medium = UInt{0u},
+                 bool prepare_proposal_moment = false) : prepare_proposal_moment_(prepare_proposal_moment) {
         if (volumes.runtime) {
             const auto &runtime = *volumes.runtime;
-            runtime_ = std::make_unique<RuntimePhaseMixture>(runtime.tables, runtime.aggregate, position, medium);
+            runtime_ = std::make_unique<RuntimePhaseMixture>(runtime.tables, runtime.aggregate, position, medium,
+                                                           nullptr, prepare_proposal_moment);
             return;
         }
         for (const auto &v : volumes.regions) {
@@ -91,6 +98,15 @@ class PhaseMixture {
         Pdf pdf;
     };
     Float3 scattering_coefficient() const { return runtime_ ? runtime_->scattering_coefficient() : total; }
+    // E_p[omega] = proposal_first_moment() * incoming for the same scalar
+    // lobe masses used by sample/evaluate, including RGB overlap and dual HG.
+    // Callers opt in at construction; the old phase path records no accumulation.
+    Float proposal_first_moment() const {
+        if (runtime_) return runtime_->proposal_first_moment();
+        Float result=0.f;
+        if (prepare_proposal_moment_) if_(proposal_total>0.f,[&]{result=proposal_moment/proposal_total;});
+        return result;
+    }
     Evaluation evaluate(V3 w, V3 wi) const {
         if (runtime_) {
             const auto evaluation = runtime_->evaluate(w, wi);

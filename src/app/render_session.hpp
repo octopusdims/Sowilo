@@ -28,6 +28,9 @@ struct SessionCallbacks {
     std::function<void(const BatchStatistics &)> completed;
     std::function<void(std::uint32_t, bool force)> progress;
     std::function<void(std::uint32_t, double elapsed_ms)> presented;
+    // Optional final-frame retry hooks. Hidden windows do not delay completion.
+    std::function<bool()> presentation_visible;
+    std::function<void(std::chrono::milliseconds)> idle;
 };
 struct SessionResult {
     std::uint32_t submitted_spp{}, completed_spp{}, displayed_spp{};
@@ -41,6 +44,8 @@ class RenderSession {
     static constexpr auto poll_interval = std::chrono::milliseconds{5};
     static constexpr auto progress_interval = std::chrono::milliseconds{100};
     static constexpr double preview_hz = 30.;
+    static constexpr auto final_present_budget = std::chrono::milliseconds{500};
+    static constexpr unsigned final_present_max_attempts = 100;
     RenderSession(std::uint32_t target, bool preview, SessionCallbacks, Now now = Clock::now);
     [[nodiscard]] SessionResult run();
 

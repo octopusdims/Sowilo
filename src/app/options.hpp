@@ -33,6 +33,7 @@ struct RenderOptions {
     SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
     bool mnee{false};
     VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
+    VolumeDirectionGuideKind volume_direction_guide{VolumeDirectionGuideKind::Phase};
 };
 struct CliOptions {
     Command command{Command::Render};

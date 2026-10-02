@@ -47,6 +47,11 @@ bool Preview::poll() {
     if (impl_->window.key_pressed(runes::WindowKey::escape)) impl_->window.request_close();
     return open();
 }
+bool Preview::drawable_available() const {
+    if (!open()) return false;
+    const auto [width, height] = impl_->window.framebuffer_size();
+    return width && height;
+}
 bool Preview::present(const GpuFilmView &film, ToneSettings settings) {
     if (!open()) return false;
     if (film.width() != impl_->width || film.height() != impl_->height)
@@ -81,6 +86,7 @@ Preview::Preview(const runes::Device &, std::uint32_t width, std::uint32_t heigh
 Preview::~Preview() = default;
 bool Preview::open() const { return false; }
 bool Preview::poll() { return false; }
+bool Preview::drawable_available() const { return false; }
 bool Preview::present(const GpuFilmView &, ToneSettings) { return false; }
 void Preview::close() {}
 void Preview::resize(std::uint32_t width, std::uint32_t height) { valid_size(width, height); }

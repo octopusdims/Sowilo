@@ -1,4 +1,6 @@
 #include "integrator/mega_path.hpp"
+#include "volume/guided_phase.hpp"
+#include "volume/guided_fluence.hpp"
 #include "integrator/shadow_diagnostic.hpp"
 #include "geometry/ray_offset.hpp"
 #include "camera/perspective.hpp"
@@ -130,12 +132,16 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto &manifold_seeds = context.resources.manifold_seeds;
     const auto &response = context.resources.film;
     const auto &prepared_sampler = context.resources.sampler;
-    const auto &fluence = context.resources.volume_fluence;
+    const auto &direction_guide = context.resources.volume_direction_guide;
+    const volume::GuidedFluence fluence(context.resources.volume_fluence,direction_guide,
+        context.settings.volume_direction_guide==VolumeDirectionGuideKind::LightingCache);
     const auto &max_depth = context.settings.depth;
     const auto &mask = context.settings.aovs;
     const auto &estimator = context.settings.transmittance;
     const auto &volume_sampling = context.settings.volume_sampling;
-    const bool direct_mis = context.settings.volume_direct_sampling == VolumeDirectSamplingKind::DistanceEquiangularMis;
+    const auto effective_direct=context.settings.volume_direct_sampling==VolumeDirectSamplingKind::Auto?
+        context.resources.volume_direct_sampling:context.settings.volume_direct_sampling;
+    const bool direct_mis = effective_direct == VolumeDirectSamplingKind::DistanceEquiangularMis;
     const auto &functional = context.settings.functional;
     const auto &ray_steps = context.settings.ray_marching_steps;
     const auto &series_order = context.settings.series_order;
@@ -262,8 +268,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                             if_(light.valid & (has_measure(light.pdf, PdfMeasure::SolidAngle) |
                                                has_measure(light.pdf, PdfMeasure::Discrete)),
                                 [&] {
-                                    volume::PhaseMixture phase(
-                                        volumes, volume::RayPoint{origin, direction, t, distance}, medium);
+                                    volume::GuidedPhaseMixture phase(
+                                        volumes, volume::RayPoint{origin, direction, t, distance},direction_guide,medium);
                                     if (stats) stats->extinction_queries += 1u;
                                     const auto evaluation = phase.evaluate(direction, light.wi);
                                     Float3 emitted = light.radiance;
@@ -320,8 +326,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         const auto position = origin + scale(direction, collision.distance);
                         cone_width += collision.distance * cone_spread;
                         cone_spread = minimum(cone_spread + 1.f, 2.f);
-                        volume::PhaseMixture phase(
-                            volumes, volume::RayPoint{origin, direction, collision.distance, distance}, medium);
+                        volume::GuidedPhaseMixture phase(
+                            volumes, volume::RayPoint{origin, direction, collision.distance, distance},direction_guide,medium);
                         const Surface receiver{Float3{position},   Float3{runes::float3{}}, Float3{runes::float3{}},
                                                Float3{-direction}, Float2{runes::float2{}}, Float{0.f},
                                                Float{0.f}};
@@ -381,9 +387,14 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                  radiance += throughput * evaluation.value * incident;
                                              });
                         }
-                        const auto wi =
-                            phase.sample(direction, random[dimension(Dimension::bsdf_component)],
-                                         random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)]);
+                        const auto wi = [&] {
+                            if (direction_guide.angular_enabled)
+                                return phase.sample(direction, random[dimension(Dimension::bsdf_component)],
+                                                    random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)],
+                                                    volume::guide_sample_seed(context.settings.seed,pixel,first_sample+offset,bounce));
+                            return phase.sample(direction, random[dimension(Dimension::bsdf_component)],
+                                                random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)]);
+                        }();
                         const auto evaluation = phase.evaluate(direction, wi);
                         if_(!has_measure(evaluation.pdf, PdfMeasure::SolidAngle), [&] {
                             volume::tracking_failure(invalid, NumericalFailure::VolumePhaseSupport);
@@ -712,6 +723,10 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                        const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {
     validate_volume_direct_sampling(settings);
+    validate_volume_direction_guide(settings.volume_direction_guide);
+    if(settings.volume_direct_sampling==VolumeDirectSamplingKind::Auto&&
+       resources.volume_direct_sampling==VolumeDirectSamplingKind::Auto)
+        throw std::invalid_argument("volume direct auto strategy must be resolved during resource preparation");
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || width > std::numeric_limits<int>::max() / 3 || height > std::numeric_limits<int>::max() ||

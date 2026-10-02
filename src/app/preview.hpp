@@ -20,6 +20,8 @@ class Preview {
     Preview &operator=(const Preview &) = delete;
     [[nodiscard]] bool open() const;
     [[nodiscard]] bool poll();
+    // True only for an open window with a nonzero framebuffer; UI-thread calls.
+    [[nodiscard]] bool drawable_available() const;
     // False means the window is closed/minimized or a drawable is temporarily
     // unavailable. A successful frame is complete before this call returns.
     [[nodiscard]] bool present(const GpuFilmView &, ToneSettings = {});

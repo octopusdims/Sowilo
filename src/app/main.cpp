@@ -3,6 +3,7 @@
 #include "app/preview.hpp"
 #include "app/progress.hpp"
 #include "app/run_log.hpp"
+#include "app/volume_metadata.hpp"
 #include "app/render_session.hpp"
 #include "core/runes.hpp"
 #include "scene/gpu_scene.hpp"
@@ -16,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -125,6 +127,10 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                            {"transmittance", transmittance_name(o.transmittance)},
                            {"volume_sampling", volume_sampling_name(o.volume_sampling)},
                            {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
+        const auto requested_volume = volume_sampling_metadata(o.volume_direct_sampling, o.volume_direction_guide);
+        configuration["volume_direct_sampling_requested"] = requested_volume.direct_sampling_requested;
+        configuration["volume_direct_sampling_effective"] = nullptr;
+        configuration["volume_direction_guide"] = requested_volume.direction_guide;
         configuration["transmittance_parameters"] = {{"ray_steps", o.ray_marching_steps},
                                                      {"series_order", series_order_name(o.series_order)}};
         configuration["functional_sampling"] = {{"guide_rate", o.functional.guide_rate},
@@ -213,12 +219,25 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                                           .ray_marching_steps = o.ray_marching_steps,
                                           .series_order = o.series_order,
                                           .mnee = o.mnee,
-                                          .volume_direct_sampling = o.volume_direct_sampling};
+                                          .volume_direct_sampling = o.volume_direct_sampling,
+                                          .volume_direction_guide = o.volume_direction_guide};
             {
                 PreparationPhase phase{observe, "upload_scene_and_build"};
                 gpu_scene = upload_scene(*device, host, &startup);
             }
             resources = prepare_render_resources(*device, host, settings, observe, &startup);
+            const auto resolved_volume = volume_sampling_metadata(
+                o.volume_direct_sampling, o.volume_direction_guide, resources.volume_direct_sampling);
+            configuration["volume_direct_sampling_effective"] = *resolved_volume.direct_sampling_effective;
+            configuration["volume_direct_sampling_reason"] = resources.volume_direct_sampling_reason;
+            if(o.volume_direct_sampling==VolumeDirectSamplingKind::Auto) {
+                if(std::isfinite(resources.volume_optical_depth_bound))
+                    configuration["volume_direct_sampling_optical_depth_bound"] = resources.volume_optical_depth_bound;
+                else configuration["volume_direct_sampling_optical_depth_bound"] = nullptr;
+            }
+            configuration["volume_direction_guide_enabled"] = resources.volume_direction_guide.enabled;
+            configuration["volume_direction_guide_angular_enabled"] = resources.volume_direction_guide.angular_enabled;
+            log.record("INFO", "volume_sampling", configuration.dump());
             renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources, o.width, o.height, settings,
                                                             observe);
         });
@@ -265,7 +284,11 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                                                            {"from_start_ms", elapsed(start)}};
                                                log.record("INFO", "preview", record.dump());
                                                preview_updates.push_back(std::move(record));
-                                           }};
+                                           },
+                                       .presentation_visible = [&] {
+                                           return preview && preview->drawable_available();
+                                       },
+                                       .idle = [](auto delay) { std::this_thread::sleep_for(delay); }};
             session_result = RenderSession{o.spp, bool(preview), std::move(callbacks)}.run();
             progress.finish(completed);
         });

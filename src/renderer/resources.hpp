@@ -11,6 +11,7 @@
 #include "sampler/sampler.hpp"
 #include "surface/gpu_materials.hpp"
 #include "volume/gpu_volumes.hpp"
+#include "volume/direction_guide.hpp"
 
 namespace sowilo {
 
@@ -31,6 +32,10 @@ struct RenderResources {
     GpuFilter filter;
     Camera camera_settings;
     ManifoldSeeds manifold_seeds;
+    GpuDirectionGuide volume_direction_guide;
+    VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
+    std::string_view volume_direct_sampling_reason{"explicit"};
+    double volume_optical_depth_bound{};
 };
 
 [[nodiscard]] RenderResources prepare_render_resources(const runes::Device &, const HostScene &, const RenderSettings &,
