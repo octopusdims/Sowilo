@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <chrono>
+#include <runes/ir/pipeline.hpp>
 
 namespace sowilo {
 
@@ -38,6 +39,8 @@ class MegaPathIntegrator {
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;
+    [[nodiscard]] const runes::ir::PreparationDiagnostics &recording_diagnostics() const;
+    [[nodiscard]] const runes::ir::CompilationDiagnostics &compilation_diagnostics() const;
     // Read status and reject failures when validate_numerics is enabled.
     // Host exports also enforce that setting; preview never reads status.
     void validate() const;

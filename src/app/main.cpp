@@ -32,6 +32,55 @@ std::string utf8(const std::filesystem::path &path) {
     const auto bytes = path.generic_u8string();
     return {bytes.begin(), bytes.end()};
 }
+Json kernel_diagnostics(const sowilo::MegaPathIntegrator &renderer) {
+    const auto &record = renderer.recording_diagnostics();
+    const auto &compile = renderer.compilation_diagnostics();
+    const auto &prepared = compile.preparation;
+    auto metrics = [](const runes::ir::StageMetrics &m) {
+        return Json{{"functions", m.functions}, {"nodes", m.nodes}, {"blocks", m.blocks},
+                    {"statements", m.statements}, {"parameters", m.parameters}, {"locals", m.locals},
+                    {"private_array_declarations", m.private_allocations}, {"private_array_declared_bytes", m.private_bytes},
+                    {"shared_array_declarations", m.shared_allocations}, {"shared_array_declared_bytes", m.shared_bytes}};
+    };
+    Json sources = Json::array();
+    for (const auto &source : record.expansion_sources)
+        sources.push_back({{"function", source.function}, {"recorded_hash", source.recorded_hash},
+                           {"invocations", source.invocations}, {"nodes", source.nodes},
+                           {"statements", source.statements}, {"private_array_declarations", source.private_allocations},
+                           {"file", source.call_site.file}, {"line", source.call_site.line}});
+    const auto &optimized = prepared.optimizations;
+    return {{"version", prepared.version}, {"optimization_enabled", prepared.optimization_enabled},
+            {"recorded", metrics(record.recorded)}, {"expanded", metrics(record.expanded)},
+            {"optimized", metrics(prepared.optimized)}, {"expansion_sources", sources},
+            {"constants_folded", optimized.constants_folded}, {"copy_candidates", optimized.copy_candidates},
+            {"copies_propagated", optimized.copies_propagated},
+            {"constant_branches_removed", optimized.branches_removed}, {"dead_nodes_removed", optimized.dead_nodes_removed},
+            {"recording_cpu_ms", record.recording_ms},
+            {"record_validation_cpu_ms", record.record_validation_ms}, {"expansion_cpu_ms", record.expansion_ms},
+            {"finalization_expanded_validation_cpu_ms", record.expanded_validation_ms},
+            {"compile_input_validation_cpu_ms", prepared.expanded_validation_ms},
+            {"optimization_cpu_ms", prepared.optimization_ms}, {"optimized_validation_cpu_ms", prepared.optimized_validation_ms},
+            {"backend_lowering_and_compile_cpu_ms", compile.backend_lowering_ms},
+            {"backend_compile_stages", {
+                {"spirv_codegen_and_validation_cpu_ms", compile.spirv_codegen_and_validation_ms
+                    ? Json(*compile.spirv_codegen_and_validation_ms) : Json(nullptr)},
+                {"native_pipeline_creation_cpu_ms", compile.native_pipeline_creation_ms
+                    ? Json(*compile.native_pipeline_creation_ms) : Json(nullptr)},
+                {"specialization_cache_hit", compile.specialization_cache_hit
+                    ? Json(*compile.specialization_cache_hit) : Json(nullptr)},
+                {"scope", "Current Vulkan compute compile request: compile_spirv validation/generation/assembly and synchronous vkCreateComputePipelines creation; not driver-internal compiler-only time. Other backends/unexecuted stages are null; inclusive parent also includes mutex/module/layout work."}}},
+            {"backend_cache_lookup_reported", compile.backend_cache_lookup}, {"backend_cache_hit", compile.backend_cache_hit},
+            {"spirv_local_storage", {{"supported", compile.local_storage.supported},
+                                     {"enabled", compile.local_storage.enabled},
+                                     {"control_flow_fallback", compile.local_storage.control_flow_fallback},
+                                     {"eligible", compile.local_storage.eligible},
+                                     {"lowered", compile.local_storage.lowered},
+                                     {"retained", compile.local_storage.retained},
+                                     {"mutable_locals", compile.local_storage.mutable_locals},
+                                     {"function_variables", compile.local_storage.function_variables},
+                                     {"scope", "Lowered IR local bindings and emitted SPIR-V Function variables (including arrays and effect-result storage); not registers, spills or bytes"}}},
+            {"storage_scope", "IR array declarations; not measured registers, spills or device memory"}};
+}
 int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo::OutputPlan &plan,
            Clock::time_point start, double validation_ms) {
     using namespace sowilo;
@@ -375,6 +424,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
              {"stage_scope",
               "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
+        metadata["kernel_preparation"] = kernel_diagnostics(*renderer);
         stage("write_record", [&] {
             output_target = utf8(plan.record);
             std::ofstream file;

@@ -671,6 +671,8 @@ struct MegaPathIntegrator::Impl {
     bool failed{}, validate_numerics{}, urm{};
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
+    runes::ir::PreparationDiagnostics recording;
+    runes::ir::CompilationDiagnostics compilation;
     struct Pending {
         runes::Submission submission;
         runes::Readback<std::uint32_t> required;
@@ -801,9 +803,11 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         trace_paths(context, prior_sums, sums, batch, samples_scratch, means_scratch, required);
     };
     record.finish();
+    impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_gpu(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}}));
+    impl_->pipeline = check_gpu(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1},
+                                                        .diagnostics = &impl_->compilation}));
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
     compile.finish();
@@ -918,6 +922,8 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
+const runes::ir::PreparationDiagnostics &MegaPathIntegrator::recording_diagnostics() const { return active().recording; }
+const runes::ir::CompilationDiagnostics &MegaPathIntegrator::compilation_diagnostics() const { return active().compilation; }
 void MegaPathIntegrator::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
     if (!impl_->validate_numerics || impl_->validated == impl_->completed) return;
