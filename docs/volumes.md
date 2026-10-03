@@ -5,7 +5,7 @@ converts it with the official `createNanoGrid` interface. Both paths upload the
 prepared NanoVDB buffer without resampling or quantization. A cached
 device reader and separate majorant octree serve density lookup and traversal.
 The Runes implementation supports spatial RGB extinction/albedo, single or dual
-HG phase functions, multiple
+HG and Rayleigh phase functions, multiple
 scattering, volume shadows and additive overlapping regions. Surface and volume
 events share the path depth; null collisions and region boundaries do not consume it.
 
@@ -22,7 +22,7 @@ dependencies stay on that target. The scene loader only assembles volume assets.
 values without constructing a density hierarchy. `FieldAsset` is immutable through
 shared const references; `FieldBinding` adds placement in material coordinates.
 `field.hpp` describes the bounded field expressions and their verified ranges;
-`field_sampling.hpp` prepares shared GPU resources and evaluates them.
+`volume_arena.cpp` packs shared field programs and `runtime_field.hpp` evaluates them.
 `density_grid.cpp` adds nonnegative, zero-background support and acceleration.
 `DensityGrid::bounds()` and `maximum()` expose
 field queries without requiring callers to know the hierarchy's root layout.
@@ -38,15 +38,18 @@ shared scalar assets, field/material programs and placed regions into three
 pooled buffers. `runtime_volumes.cpp` adds separate two-buffer physical and
 emitter BVHs. `runtime_*` queries consume those tables through the existing
 transport entry points. Region count changes table rows rather than descriptor
-count or recorded loops. The captured-region uploader remains available for
-legacy reader/transport contract comparisons. Representation, addressing and
+count or recorded loops. The captured-region uploader and its field/phase/density
+helpers live in `tests/reference/` and the test-only `sowilo_volume_reference`
+library for independent HG/dual-HG comparisons. Production headers expose no
+legacy GPU descriptors. `region_plan.hpp` provides CPU-only region metadata for
+arena cells, flags and the shared emission proposal planner. Representation, addressing and
 overflow behavior are documented in [volume-aggregate.md](volume-aggregate.md).
 The renderer passes only media and regions. Light bounds and upload share CPU
 region queries while retaining their existing validation policies and transform
 evaluation order.
 
-Device-side `density_sampling.hpp` owns local transforms and cached/uncached
-density reads. `traversal.hpp` walks region and majorant intervals and sums
+Device-side `runtime_medium_query.hpp` separates immutable local transforms
+from cursor-owned active sets, density caches and numerical failure state. `traversal.hpp` walks region and majorant intervals and sums
 overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
 samples collisions and updates path throughput; `residual_ratio_tracking.hpp`
 estimates segment transmittance, including exact homogeneous attenuation.
@@ -56,9 +59,9 @@ and functional proposal support have different requirements. They share event
 weights and validation in `tracking_common.hpp`, and control/rate preparation
 and checked residual evaluation in `tracking_segment.hpp`. Host policy selection
 still specializes the recorded kernel; it adds no per-ray estimator switch.
-`phase_descriptor.hpp` describes single/dual HG fields; `gpu_phase.hpp` prepares
-their shared resources. `phase.hpp` evaluates and samples the complete mixture,
-including both lobes and all overlapping media. Integrators may continue
+`phase_descriptor.hpp` describes single/dual HG fields and Rayleigh; arena tables
+store their resources. `phase.hpp` exposes prepared events and `phase_closure.hpp`
+dispatches evaluation, sampling and PDF for the complete overlapping mixture. Integrators may continue
 including `transport.hpp`, which collects these entry points.
 
 Keep separate files for independent algorithms, shared data contracts or
@@ -68,9 +71,9 @@ caller; forwarding functions do not need a second public entry point.
 Traversal transforms directions without normalization so distances stay in
 world metres. Ray activity uses half-open intervals, while phase point queries
 include both bounds. Sampled scattering events pass a `RayPoint` to the phase
-mixture: collision and functional weights use the same `RayDensityQuery` as
-traversal in the legacy path, or the same `RuntimeMediumRayQuery` in the compact
-path, preserving half-open support and coordinate arithmetic. This avoids
+mixture: collision, functional and event queries use the same canonical
+`RuntimeMediumRayQuery` coordinates, preserving half-open support and coordinate
+arithmetic. This avoids
 losing a thin volume when a large world-space translation rounds the event
 position onto a different voxel or outside its support. Standalone world-point
 phase queries remain available. Density cache lifetimes, region accumulation
@@ -203,6 +206,16 @@ inside `(-1,1)`; `weight` must stay in `[0,1]`. The phase is
 lobe. `phase` and the shorthand `anisotropy` cannot be combined. All transport
 paths consume the same cached local lobes; direction MIS uses their full scalar
 mixture PDF, including overlapping media.
+
+`{"type":"rayleigh"}` selects the unpolarized Rayleigh distribution
+`3 * (1 + cos(theta)^2) / (16*pi)`. It has no HG parameters: its first moment
+is zero and its second cosine moment is `2/5`. The inverse-CDF polar sample and
+uniform azimuth use the same direction random dimensions as HG. See
+[`scenes/volumes/rayleigh.json`](../scenes/volumes/rayleigh.json) for a complete,
+self-contained scene. HG, dual HG and Rayleigh can overlap; RGB physical weights
+and scalar proposal weights remain distinct and all lobes enter the marginal PDF.
+The optional affine direction guide consumes the proposal's first-moment vector;
+an unsupported moment disables this guide instead of assuming HG behavior.
 
 ```json
 {
@@ -500,9 +513,11 @@ Section 5.1's control is precomputed per RGB channel and octree cell:
 Here `D` is the longest world-space body diagonal of the cell, including affine
 scale/shear, and `range` is the full extinction range before choosing the
 control. Constant cells use their constant extinction. The formula's asymptotic
-cases avoid overflowing the exponential. Controls are independent of ray length;
-identical grid/diagonal/extinction instances share a 16-byte-per-node RGB buffer
-(including the Runes vector's alignment padding).
+cases avoid overflowing the exponential. Controls are independent of ray length.
+The test reference stores this control in a shared 16-byte-per-node RGB buffer
+(including vector alignment padding). Production stores the control in the
+packed cell value rows described above. Matching grid, material,
+extinction/density factors and world diagonal share those cells.
 This implements the paper's approximate compensation heuristic with gamma 2,
 not a strict bound on individual stochastic weights. Homogeneous extinction is integrated
 analytically and does not contribute to the residual sampling rate. The common

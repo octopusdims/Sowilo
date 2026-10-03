@@ -897,7 +897,7 @@ void test_volume_materials(const std::filesystem::path &temp) {
     document["volume_materials"][0]["phase"].erase("g2");
     invalid_stage_two("required property");
     document["volume_materials"][0]["phase"]["type"] = "unsupported";
-    invalid_stage_two("hg or dual_hg");
+    invalid_stage_two("hg, dual_hg or rayleigh");
     document["volume_materials"][0]["anisotropy"] = 0.;
     invalid_stage_two("cannot combine");
     document["volume_materials"][0]["phase"] = {{"type", "hg"}, {"g", "property"}};
@@ -909,6 +909,15 @@ void test_volume_materials(const std::filesystem::path &temp) {
     parsed = load();
     check(!parsed.media[0].material->extinction_field && near(parsed.media[0].material->extinction, {.4f, .6f, .8f}),
           "constant extinction subgraphs collapse to the existing coefficient fast path");
+    document["volume_materials"][0]["phase"] = {{"type", "rayleigh"}};
+    parsed = load();
+    check(parsed.media[0].material->phase->kind == PhaseKind::Rayleigh,
+          "unpolarized Rayleigh phase parses without HG parameters");
+    document["volume_materials"][0]["phase"]["g"] = .2;
+    rejects([&] { (void)load(); }, "unsupported property");
+    document["volume_materials"][0]["phase"].erase("g");
+    document["volume_materials"][0]["anisotropy"] = .2;
+    rejects([&] { (void)load(); }, "cannot combine");
 }
 
 void test_medium_boundaries(const std::filesystem::path &source, const std::filesystem::path &temp) {

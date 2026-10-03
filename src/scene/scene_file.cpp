@@ -465,7 +465,10 @@ struct SceneSections {
                     phase->g1 = volume_field(required(value, "g1", phase_where), phase_where + "/g1");
                     phase->g2 = volume_field(required(value, "g2", phase_where), phase_where + "/g2");
                     phase->weight = volume_field(required(value, "weight", phase_where), phase_where + "/weight");
-                } else fail(phase_where + "/type", "must be hg or dual_hg");
+                } else if (type == "rayleigh") {
+                    fields(value, {"type"}, phase_where);
+                    phase->kind = PhaseKind::Rayleigh;
+                } else fail(phase_where + "/type", "must be hg, dual_hg or rayleigh");
                 guarded([&] { validate_phase_descriptor(*phase); }, phase_where);
                 material->phase = std::move(phase);
             }

@@ -785,6 +785,14 @@ if(SOWILO_BUILD_TESTS)
                     vulkan ${sowilo_guiding_preview_argument}
                     --output-directory "${CMAKE_CURRENT_BINARY_DIR}/volume-guiding-cli-${sowilo_backend_name}-$<CONFIG>")
                 set_tests_properties(sowilo.volume_guiding_cli.vulkan PROPERTIES TIMEOUT 1800)
+                foreach(rayleigh_case IN ITEMS collision-rrt functional-rrt mis-rrt functional-urm)
+                    set(rayleigh_cli_test_name sowilo.volume_rayleigh_cli_${rayleigh_case}.vulkan)
+                    add_test(NAME ${rayleigh_cli_test_name} COMMAND ${Python3_EXECUTABLE} -B
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_rayleigh_cli_tests.py $<TARGET_FILE:sowilo>
+                        vulkan --mode ${rayleigh_case} ${sowilo_guiding_preview_argument}
+                        --output-directory "${CMAKE_CURRENT_BINARY_DIR}/volume-rayleigh-cli-${rayleigh_case}-$<CONFIG>")
+                    set_tests_properties(${rayleigh_cli_test_name} PROPERTIES TIMEOUT 600)
+                endforeach()
             endif()
             add_test(NAME sowilo.cli.contract.${sowilo_backend_name} COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_contract_tests.py $<TARGET_FILE:sowilo>
