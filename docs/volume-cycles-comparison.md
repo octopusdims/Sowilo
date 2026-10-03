@@ -28,6 +28,10 @@ and central sample/evaluate/PDF dispatch, with proposal moments available only
 when supported. The affine guide must not force every future phase to be HG.
 This is an extension limitation, not a discovered error in the tested HG PDFs.
 
+The subsequent value/query/phase rework addresses this limitation through
+`PreparedScatteringEvent` and `PhaseClosure`, adding Rayleigh and a proposal
+first-moment vector. The comparison above describes its pinned baseline.
+
 A field interpreter is not intrinsically the architectural problem: Cycles
 also runs SVM instructions with a private evaluation stack. The relevant costs
 are the executed program, repeated evaluation and live storage, not whether
@@ -44,6 +48,11 @@ scattering proxy using albedo range metadata during interval traversal,
 including shadow traversal. An extinction-only cursor role could omit that
 work; the present implementation does not eliminate every attribute-related
 table read.
+
+The subsequent rework adds `QueryRole::Extinction` to the production cursor and
+skips the scattering proxy and source metadata in shadow traversal. Mutable
+certificates and density caches now belong to each cursor, separately from the
+immutable ray geometry. See [the ownership contract](volume-query-architecture.md).
 
 Thermal source semantics intentionally differ. Cycles Principled constructs
 blackbody emission from temperature and intensity/tint without multiplying by
@@ -139,12 +148,13 @@ This does not validate Sowilo's former scene-wide optical-depth heuristic.
 
 1. Profile the corrected physical-phase baseline. Separate interval traversal,
    null collisions, field evaluation, shadow work and private-memory pressure.
-   First evaluate an extinction-only cursor and tighter certified material
-   bounds on held-out heterogeneous scenes.
-2. Introduce a typed event-phase closure and centralized dispatch before adding
-   non-HG models. Preserve complete overlap PDFs and keep trackers independent
-   of the phase family. A non-HG proposal must expose its actual first moment or
-   bypass the affine guide.
+   The subsequent architecture rework adds an extinction-only cursor; measure
+   its cost alongside tighter certified material bounds on held-out
+   heterogeneous scenes.
+2. The subsequent architecture rework implements a typed event-phase closure,
+   centralized dispatch and Rayleigh. When adding further models, preserve
+   complete overlap PDFs and keep trackers independent of the phase family.
+   A proposal must expose its actual first moment or bypass the affine guide.
 3. If angular variance remains dominant, prototype radiance training separately
    from the physical medium. Freeze an immutable guide during measurement and
    URM replay; count training, transfer and sampling costs. Retain physical-phase
@@ -153,7 +163,7 @@ This does not validate Sowilo's former scene-wide optical-depth heuristic.
    independent equal-time tests. Cycles' successful integration is not evidence
    for Sowilo's withdrawn optical-depth/light-count thresholds.
 
-These are proposals for subsequent work, not claims that this rework implements
+The remaining steps are proposals, not claims that this rework implements
 learned guiding, arbitrary phase closures or local bounds for independent fields.
 Only Sowilo was executed, on Vulkan. No Cycles rendering or cross-renderer
 performance comparison was performed. Downloaded official source snapshots and
