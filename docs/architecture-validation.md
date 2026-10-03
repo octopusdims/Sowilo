@@ -2,8 +2,51 @@
 
 ## Latest integration status on 2026-10-03
 
-This section supersedes the historical checkpoints below. Production integration
-uses clean Runes `b6300fdef001a255b48812ee22b360836df1fa6e`, including branchless
+The complete material, coefficient and four Rayleigh CLI suites now pass on
+clean Sowilo `2101ad12fab0896acdf26765a4c3308af88ea5da` with clean Runes
+`172c4f68e3227a461a451357b26186ae4ff63ea1`. A 207-action clean Release rebuild
+produced the renderer and both CLI helper executables before this run.
+
+| Complete Vulkan CLI suite | Result | Suite wall time |
+| --- | --- | --- |
+| Material | 8/8 renders passed | 419.20 s |
+| Coefficient: spatial extinction and dual HG | 26/26 renders passed | 1471.28 s |
+| Rayleigh: collision/RRT, functional/RRT, MIS/RRT and functional/URM | 4/4 suites, 12/12 renders passed | 346.40 s combined |
+
+All six suites ran serially with their registered sample counts, assertions,
+preview comparisons and original deadlines. Only artifact output directories
+changed. Material retained its 180 s per-render limit, coefficient retained
+210 s, and Rayleigh retained 180 s. Statistics/AOV replay, requested preview
+comparisons and material/coefficient asset-sharing checks all passed.
+
+The [command plan](../out/head-cli-validation-20261003/validation-plan.json),
+[build/runtime manifest](../out/head-cli-validation-20261003/runtime-before.json)
+and [completed audit](../out/head-cli-validation-20261003/audit.json) bind these
+results to the actual executable and inputs. All 849 frozen tracked files and
+10 runtime files matched before and after execution; all 46 render metadata
+records identify the two clean commits above. Renderer SHA256:
+`8076b64cfe595f444011f55a4604772e59b8daa40bb05f8c1ba983f58d964a10`.
+Vulkan validation and synchronization validation were enabled, the Khronos
+validation DLL was observed loaded in the renderer, and captured logs contain
+no reported native validation errors.
+
+The material deadline failure is closed for this identified source, binary and
+run. Its two URM processes took 172.30 s and 141.08 s; the slowest coefficient
+process took 203.22 s. The minimum observed margins are therefore only 7.70 s
+and 6.78 s. Kernel compilation still dominates these processes. This is one
+successful deadline-acceptance run, not proof of stable timing margins or a
+general compile/render speedup; driver-internal caches were not controlled.
+
+The historical results below retain their original source and binary scope.
+This checkpoint does not rerun guiding, the 194 native commands, or the Runes
+suite, and does not rebind their earlier passes to this new executable. Their
+previously recorded results and the earlier material timeout remain historical
+evidence; they do not override the six complete CLI passes above.
+
+## Earlier b6300fd integration on 2026-10-03
+
+At this checkpoint, production integration used clean Runes
+`b6300fdef001a255b48812ee22b360836df1fa6e`, including branchless
 adjacent-float helpers. Before commit review, all 293 frozen Sowilo source/test
 files still matched the hashes used for that integration. The
 [integration report](../out/rounding-production-2026-10-03/review.txt) and
@@ -32,7 +75,7 @@ binaries, commands, source boundaries and unchanged deadlines.
 The earlier paired helper experiment observed native creation changes of
 213.5 to 153.1 s and 235.6 to 150.3 s. Its memory-pressure and driver-cache
 limitations remain; see the [corrected experiment](../out/layered-probe-corrected-2026-10-03/review.txt).
-Shader expansion and the material compilation deadline still need work.
+Shader size and the material compilation deadline remained open at that checkpoint.
 
 ## Commit review on 2026-10-03
 
