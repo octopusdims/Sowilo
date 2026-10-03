@@ -1,6 +1,81 @@
 # Architecture implementation and acceptance
 
-## Latest integration status on 2026-10-03
+## Latest bounded if-conversion integration on 2026-10-04
+
+The tested production integration is Sowilo `16b0d077aa64e8dd6b10c59b4b6615b8cf75e6d7`
+with Runes `eda8638ca2515aaa371bf49436ccbfb0bd611cda`.
+Runes emits `OpSelect` for small branches that assign the same scalar/vector
+local. Each arm has a conservative IR budget of 16; resource accesses, effects,
+division/remainder, floating arithmetic and unsafe conversions retain their
+conditional execution. The change is in SPIR-V emission, without a new optimizer
+dependency or runtime configuration.
+
+The fixed production Functional/URM probe (32x32, 8 SPP, depth 4, seed 310019)
+was measured twice per final variant on the RTX 4060 Laptop GPU:
+
+| Measurement | Runes 172c4f6 baseline | Bounded selection |
+| --- | --- | --- |
+| Native pipeline creation, two runs | 146.23 / 151.48 s | 141.30 / 132.79 s |
+| Mean native pipeline creation | 148.85 s | 137.04 s (7.94% lower) |
+| `OpSelectionMerge` | 24,387 | 15,792 |
+| `OpLabel` | 58,524 | 38,019 |
+| `OpLoad` / `OpStore` | 40,142 / 37,330 | 45,422 / 34,015 |
+| Function variables / `NoContraction` | 12,513 / 10,033 | 12,513 / 10,033 |
+
+All four raw films are byte identical. The
+probe comparison
+retains run order, exact shader/source patches and binary hashes through its
+build manifests. Driver caches were uncontrolled; two samples of one workload
+do not establish a general speedup. The earlier unbounded prototype is retained
+separately and is excluded from the final comparison. Recorded node count stays
+635,875; device functions and persistent pipeline caching remain separate work.
+
+A separate GPU comparison
+kept both shaders resident on the same physical GPU through two Vulkan devices.
+The retained modules were reassembled with the same SDK; their hashes and probe
+source are in the GPU build manifest.
+After 32 warmup SPP each, 12 pairs of 16-SPP batches alternated execution order
+and used matching sample indices. Mean GPU batch time was 491.83 ms for baseline
+and 493.64 ms for selection (0.37% higher), excluding compilation. All measured
+batches are included. Both 224-SPP raw films are byte identical, with zero
+numerical failures and no reported validation errors. This experiment shows a
+small sampling-cost increase on this workload, not a GPU throughput improvement.
+
+An offline `spirv-opt --ssa-rewrite --eliminate-dead-code-aggressive` experiment
+also reached the driver and produced the same 8 SPP film. It reduced total
+`OpVariable` instructions from 12,557 to 131, but took 23.39 s to optimize and
+148.01 s to create the native pipeline. This sequence was not adopted; see the
+optimizer run and
+driver result.
+
+Runes passed 68/68 checks, including the new selection, guarded-effect, cost-limit
+and floating-vector bit tests; the tested tree was verified when committed.
+Sowilo then rebuilt the affected codegen/library and renderer on the two clean
+commits above and passed all six complete Vulkan CLI suites:
+
+| Complete suite | Result | Wall time |
+| --- | --- | --- |
+| Material | 8/8 renders | 374.08 s |
+| Coefficient: spatial extinction and dual HG | 26/26 renders | 1256.71 s |
+| Four Rayleigh modes | 12/12 renders | 299.25 s combined |
+
+All original sample counts, preview/AOV comparisons, sharing assertions and
+deadlines were retained. Material URM took 150.22 / 129.78 s against 180 s;
+dual-HG URM took 165.88 / 171.83 / 177.98 s against 210 s. Minimum observed
+margins were 29.78 s and 32.02 s respectively. These CLI times are deadline
+acceptance evidence, not a paired performance experiment.
+
+The CLI audit verified all
+849 frozen tracked files, 10 runtime files and 46 render-version records.
+Renderer SHA256:
+`83ab9fd0c2f6cd4019df7e678b8dd7758452b2d1b0d8511c9d3d13d236f32279`.
+Vulkan and synchronization validation were enabled; the validation DLL was
+observed loaded and no native validation errors were reported. All
+150 retained EXRs,
+including beauty and AOVs, match the preceding clean baseline byte for byte.
+Guiding and the historical 194 native commands were not rerun at this checkpoint.
+
+## Earlier clean CLI integration on 2026-10-03
 
 The complete material, coefficient and four Rayleigh CLI suites now pass on
 clean Sowilo `2101ad12fab0896acdf26765a4c3308af88ea5da` with clean Runes
