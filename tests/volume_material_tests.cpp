@@ -21,6 +21,8 @@ using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
 namespace {
+constexpr unsigned workgroup_size = 64u;
+
 void check(bool ok, const std::string &why) {
     if (!ok) throw std::runtime_error(why);
 }
@@ -160,12 +162,12 @@ void sampling_contract(Device &device, unsigned count) {
             out.write(id * fields + 4u, volume::transmittance(volumes, origin, direction, Float{8.f}, seed, invalid));
             status.write(id, invalid.load());
         };
-        const auto pipeline = require(device.compile(kernel));
+        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
         const auto compile_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start_time).count();
         CommandEncoder commands;
         require(commands.update(batch_offset, 0u));
-        require(commands.dispatch(pipeline(output, errors, batch_offset), count));
+        require(commands.dispatch(pipeline(output, errors, batch_offset), count, workgroup_size));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         const auto flags = require(errors.download());
@@ -184,9 +186,9 @@ void sampling_contract(Device &device, unsigned count) {
         if (mode == 0 || mode == 1 || mode == 4) {
             CommandEncoder split;
             require(split.update(batch_offset, 0u));
-            require(split.dispatch(pipeline(output, errors, batch_offset), count / 2));
+            require(split.dispatch(pipeline(output, errors, batch_offset), count / 2, workgroup_size));
             require(split.update(batch_offset, count / 2));
-            require(split.dispatch(pipeline(output, errors, batch_offset), count - count / 2));
+            require(split.dispatch(pipeline(output, errors, batch_offset), count - count / 2, workgroup_size));
             require(require(device.submit(std::move(split))).wait());
             const auto replay = require(output.download());
             check(std::memcmp(values.data(), replay.data(), values.size() * sizeof(float3)) == 0,
@@ -239,9 +241,9 @@ void phase_contract(Device &device, unsigned count) {
             Float3{float3{1000000.f, 3, 3}}, w, Float{.0002f}, Float{.0008f}});
         out.write(id * 5u + 4u, local.evaluate(w, w).value);
     };
-    const auto pipeline = require(device.compile(kernel));
+    const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), count));
+    require(commands.dispatch(pipeline(output), count, workgroup_size));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     // At x=2: a=(.25,.3,.8), g=-.3; proposal weights are max RGB scattering.
@@ -301,9 +303,9 @@ void source_and_fast_paths(Device &device) {
         out.write(3u, coefficients.absorption.load());
         out.write(4u, coefficients.emission.load());
     };
-    const auto pipeline = require(device.compile(kernel));
+    const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 1));
+    require(commands.dispatch(pipeline(output), 1, workgroup_size));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const auto bb = blackbody_rgb(3000);
@@ -382,9 +384,9 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
                 cast<float>(statistics.emission_queries.load()), cast<float>(statistics.intervals.load())));
             status.write(id, invalid.load());
         };
-        const auto pipeline = require(device.compile(kernel));
+        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output, errors, tuples, means, required), count));
+        require(commands.dispatch(pipeline(output, errors, tuples, means, required), count, workgroup_size));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (const auto error : require(errors.download())) check(error == 0, "source-only estimator numerical failure");
@@ -463,9 +465,9 @@ void scaled_material_support(Device &device) {
         out.write(4u, coefficient.absorption.load());
         out.write(5u, coefficient.emission.load());
     };
-    const auto pipeline = require(device.compile(kernel));
+    const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 1));
+    require(commands.dispatch(pipeline(output), 1, workgroup_size));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const double expected_scattering = double(material->extinction.x) * density->range_max * material->albedo->upper.x;
