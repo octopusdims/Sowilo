@@ -70,23 +70,23 @@ namespace gpu::manifold {
 
 inline Float3 seed_direction(const ManifoldSeeds &seeds, const GpuScene &scene, V3 receiver_position,
                              V3 target_position, U index) {
-    Float3 delta = target_position - receiver_position;
+    Var<runes::float3> delta = target_position - receiver_position;
     if (seeds.count)
         if_(index > 0u, [&] {
             const auto instance = seeds.instances->read(index - 1u);
-            Float3 position = affine(scene.transforms, instance).point(seeds.positions->read(index - 1u));
+            Var<runes::float3> position = affine(scene.transforms, instance).point(seeds.positions->read(index - 1u));
             if (!scene.velocities.empty() && scene.time)
-                position = position + scale(scene.velocities->read(instance), *scene.time);
-            const auto candidate = position - receiver_position;
-            if_(absolute_max(candidate) > 0.f, [&] { delta = candidate; });
+                position.store(position.load() + scale(scene.velocities->read(instance), *scene.time));
+            const auto candidate = position.load() - receiver_position;
+            if_(absolute_max(candidate) > 0.f, [&] { delta.store(candidate); });
         });
-    Float3 direction = runes::float3{};
-    const auto magnitude = absolute_max(delta);
+    Var<runes::float3> direction = runes::float3{};
+    const auto magnitude = absolute_max(delta.load());
     if_(magnitude > 0.f, [&] {
-        direction = normalized(
-            make_float3(extract<0>(delta) / magnitude, extract<1>(delta) / magnitude, extract<2>(delta) / magnitude));
+        direction.store(normalized(
+            make_float3(extract<0>(delta.load()) / magnitude, extract<1>(delta.load()) / magnitude, extract<2>(delta.load()) / magnitude)));
     });
-    return direction;
+    return direction.load();
 }
 
 } // namespace gpu::manifold

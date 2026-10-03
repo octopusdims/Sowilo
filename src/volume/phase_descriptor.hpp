@@ -2,7 +2,7 @@
 #include "volume/field.hpp"
 
 namespace sowilo {
-enum class PhaseKind { Hg, DualHg };
+enum class PhaseKind { Hg, DualHg, Rayleigh };
 // Weight selects g1; its complement selects g2. Every parameter is evaluated
 // in the same material/query frame as the scattering coefficient.
 struct MediumPhase {
@@ -22,6 +22,7 @@ inline void validate_phase_descriptor(const MediumPhase &phase) {
         if (!(field->lower.x > -1.f && field->upper.x < 1.f))
             throw std::invalid_argument("volume phase asymmetry must lie strictly inside (-1,1)");
     };
+    if (phase.kind == PhaseKind::Rayleigh) return;
     if (phase.kind != PhaseKind::Hg && phase.kind != PhaseKind::DualHg)
         throw std::invalid_argument("unknown volume phase kind");
     asymmetry(phase.g1);

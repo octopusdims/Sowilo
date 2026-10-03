@@ -215,22 +215,22 @@ void sampled_values(Device &device, bool native) {
         const auto draw = in.read(i);
         const auto light =
             gpu::sample_area(lights, scene, cast<std::uint32_t>(extract<0>(draw)), extract<1>(draw), extract<2>(draw));
-        out.write(i * 6u, gpu::pack(light.position, light.pdf.value));
-        out.write(i * 6u + 1u, gpu::pack(light.normal, cast<float>(light.pdf.measure)));
-        out.write(i * 6u + 2u, gpu::pack(light.radiance, cast<float>(light.double_sided)));
+        out.write(i * 6u, gpu::pack(light.position.load(), light.pdf.value.load()));
+        out.write(i * 6u + 1u, gpu::pack(light.normal.load(), cast<float>(light.pdf.measure.load())));
+        out.write(i * 6u + 2u, gpu::pack(light.radiance.load(), cast<float>(light.double_sided.load())));
         // Original endpoints give distance^2=4 and cos_light=1. The selected
         // density therefore includes the full source mixture factor 1/4.
-        const auto conditional = gpu::area_to_solid_angle(light.pdf, Float{4.f}, Float{1.f});
+        const auto conditional = gpu::area_to_solid_angle(light.pdf.load(), Float{4.f}, Float{1.f});
         const auto selected = gpu::selected_light_pdf(conditional, probability);
-        const auto wrong_units = gpu::selected_light_pdf(light.pdf, probability);
+        const auto wrong_units = gpu::selected_light_pdf(light.pdf.load(), probability);
         out.write(i * 6u + 3u,
                   make_float4(conditional.value, selected.value, cast<float>(selected.measure), wrong_units.value));
         const auto empty = gpu::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
-        out.write(i * 6u + 4u, gpu::pack(empty.radiance, empty.pdf.value));
+        out.write(i * 6u + 4u, gpu::pack(empty.radiance.load(), empty.pdf.value.load()));
         out.write(i * 6u + 5u,
                   gpu::pack(gpu::area_emission(GpuAreaLights{}, scene,
                                                gpu::Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{}}},
-                                               light.normal),
+                                               light.normal.load()),
                             Float{0.f}));
     };
     auto pipeline = require(device.compile(kernel));
@@ -333,17 +333,17 @@ void shadow_segments(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto x = cast<float>(i) * 2.f;
-        UInt first_triangle = 0u;
-        if_(i != 0u, [&] { first_triangle = 3u * i - 1u; });
+        Var<std::uint32_t> first_triangle = 0u;
+        if_(i != 0u, [&] { first_triangle.store(3u * i - 1u); });
         const auto point = make_float3(x, Float{0.f}, Float{0.f});
         const auto endpoint = make_float3(x, Float{0.f}, Float{2.f});
         const auto shadow = gpu::area_shadow_ray(
             point, Float3{float3{0, 0, 1}}, endpoint, Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}},
-            gpu::triangle_position_error(scene, first_triangle, gpu::world_triangle(scene, first_triangle, UInt{0u}),
+            gpu::triangle_position_error(scene, first_triangle.load(), gpu::world_triangle(scene, first_triangle.load(), UInt{0u}),
                                          point),
-            gpu::triangle_position_error(scene, first_triangle + 1u,
-                                         gpu::world_triangle(scene, first_triangle + 1u, UInt{0u}), endpoint),
-            scene.traversal_error->read(first_triangle + 1u));
+            gpu::triangle_position_error(scene, first_triangle.load() + 1u,
+                                         gpu::world_triangle(scene, first_triangle.load() + 1u, UInt{0u}), endpoint),
+            scene.traversal_error->read(first_triangle.load() + 1u));
         const auto hit = scene.accel->occluded(shadow);
         const auto unbounded = scene.accel->occluded(Ray{shadow.origin, shadow.direction, Float{0.f}, Float{10.f}});
         out.write(i * 3u, make_float4(cast<float>(hit), cast<float>(unbounded), shadow.t_min, shadow.t_max));
@@ -550,16 +550,16 @@ void reordered_light_dispatch(Device &device) {
         const auto id = dispatch_id().x;
         const Float3 point = float3{1, 2, 10}, normal = float3{0, 0, 1};
         const gpu::Surface reference{point, normal, normal, normal, Float2{float2{}}, Float{0.f}, Float{0.f}};
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         // Four equal-width integer buckets select each explicit light ID.
         const auto raw = id * 0x40000000u + 0x20000000u;
         const auto light =
             gpu::sample_light(lights, sampler, scene, reference, raw, Float{.2f}, Float{.25f}, Float{.5f}, invalid);
-        out.write(id * 3u, gpu::pack(light.radiance, light.pdf.value));
-        out.write(id * 3u + 1u, gpu::pack(light.wi, cast<float>(light.valid)));
+        out.write(id * 3u, gpu::pack(light.radiance.load(), light.pdf.value.load()));
+        out.write(id * 3u + 1u, gpu::pack(light.wi.load(), cast<float>(light.valid.load())));
         out.write(id * 3u + 2u,
-                  make_float4(cast<float>(invalid), gpu::environment_light_pdf(lights, sampler, point, light.wi).value,
-                              cast<float>(light.pdf.measure), Float{0.f}));
+                  make_float4(cast<float>(invalid.load()), gpu::environment_light_pdf(lights, sampler, point, light.wi.load()).value,
+                              cast<float>(light.pdf.measure.load()), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -609,13 +609,13 @@ void analytic_lights(Device &device) {
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
             gpu::Surface reference;
-            reference.position = gpu::make_float3(0.f, 0.f, -cast<float>(i) * 2.f);
-            reference.ng = float3{0, 0, 1};
-            UInt invalid = 0u;
+            reference.position.store(gpu::make_float3(0.f, 0.f, -cast<float>(i) * 2.f));
+            reference.ng.store(float3{0, 0, 1});
+            Var<std::uint32_t> invalid = 0u;
             const auto sample = gpu::sample_light(lights, sampler, GpuScene{}, reference, UInt{0u}, Float{.5f},
                                                   Float{.5f}, Float{.5f}, invalid);
-            out.write(i, gpu::pack(sample.radiance, sample.pdf.value));
-            if_(!sample.valid | !gpu::has_measure(sample.pdf, gpu::PdfMeasure::Discrete) | (invalid != 0u),
+            out.write(i, gpu::pack(sample.radiance.load(), sample.pdf.value.load()));
+            if_(!sample.valid.load() | !gpu::has_measure(sample.pdf.load(), gpu::PdfMeasure::Discrete) | (invalid.load() != 0u),
                 [&] { out.write(i, float4{-1, -1, -1, -1}); });
         };
         const auto pipeline = require(device.compile(kernel));
@@ -653,10 +653,10 @@ void analytic_lights(Device &device) {
     auto output = device.create_buffer<float>(3);
     Kernel1D kernel = [&](BufferWrite<float> out) {
         const auto i = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const auto sample = gpu::sample_volume_light(lights, sampler, GpuScene{}, input->read(i), UInt{0u}, Float{.5f},
                                                      Float{.5f}, Float{.5f}, invalid);
-        out.write(i, extract<0>(sample.radiance));
+        out.write(i, extract<0>(sample.radiance.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -697,19 +697,19 @@ void deferred_finite_endpoints(Device &device) {
         const Float3 selection_reference = float3{0, 0, -2}, receiver = float3{0, 0, 2};
         const auto endpoint = gpu::sample_finite_light_endpoint(lights, sampler, scene, selection_reference,
                                                                 input->read(id), Float{.25f}, Float{.5f});
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const auto front = gpu::evaluate_finite_endpoint(receiver, endpoint, invalid);
         const auto back = gpu::evaluate_finite_endpoint(selection_reference, endpoint, invalid);
-        const auto coincident = gpu::evaluate_finite_endpoint(endpoint.position, endpoint, invalid);
+        const auto coincident = gpu::evaluate_finite_endpoint(endpoint.position.load(), endpoint, invalid);
         const auto old = gpu::sample_volume_light(lights, sampler, scene, selection_reference, input->read(id),
                                                   Float{.2f}, Float{.25f}, Float{.5f}, invalid);
-        out.write(id * 5u, make_float4(cast<float>(endpoint.source_id), endpoint.source_pmf,
-                                       cast<float>(endpoint.valid), cast<float>(front.valid)));
-        out.write(id * 5u + 1u, gpu::pack(front.radiance, front.pdf.value));
-        out.write(id * 5u + 2u, make_float4(cast<float>(back.valid), cast<float>(old.finite),
-                                            cast<float>(coincident.valid), cast<float>(invalid)));
-        out.write(id * 5u + 3u, gpu::pack(endpoint.position, cast<float>(front.pdf.measure)));
-        out.write(id * 5u + 4u, gpu::pack(front.shadow.origin, front.shadow.t_max));
+        out.write(id * 5u, make_float4(cast<float>(endpoint.source_id.load()), endpoint.source_pmf.load(),
+                                       cast<float>(endpoint.valid.load()), cast<float>(front.valid.load())));
+        out.write(id * 5u + 1u, gpu::pack(front.radiance.load(), front.pdf.value.load()));
+        out.write(id * 5u + 2u, make_float4(cast<float>(back.valid.load()), cast<float>(old.finite.load()),
+                                            cast<float>(coincident.valid.load()), cast<float>(invalid.load())));
+        out.write(id * 5u + 3u, gpu::pack(endpoint.position.load(), cast<float>(front.pdf.measure.load())));
+        out.write(id * 5u + 4u, gpu::pack(front.shadow.origin.load(), front.shadow.t_max.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -769,19 +769,19 @@ void frozen_source_reference(Device &device) {
         const Float3 origin = float3{-20, 1, 10}, receiver = float3{20, 2, 8};
         const auto endpoint = gpu::sample_finite_light_endpoint(lights, sampler, scene, origin, sampling::pcg_hash(id),
                                                                 Float{.25f}, Float{.5f});
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const auto evaluated = gpu::evaluate_finite_endpoint(receiver, endpoint, invalid);
         gpu::Surface emitter;
-        emitter.position = endpoint.position;
-        emitter.ng = endpoint.normal;
+        emitter.position.store(endpoint.position.load());
+        emitter.ng.store(endpoint.normal.load());
         const auto frozen =
-            gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit, emitter, receiver, origin, invalid);
-        const auto local = gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit, emitter, receiver, invalid);
-        out.write(id * 2u, make_float4(evaluated.pdf.value, frozen.value, local.value, cast<float>(invalid)));
+            gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, origin, invalid);
+        const auto local = gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, invalid);
+        out.write(id * 2u, make_float4(evaluated.pdf.value.load(), frozen.value, local.value, cast<float>(invalid.load())));
         out.write(id * 2u + 1u,
-                  make_float4(endpoint.source_pmf, gpu::light_source_pmf(sampler, endpoint.source_id, origin),
-                              gpu::light_source_pmf(sampler, endpoint.source_id, receiver),
-                              cast<float>(evaluated.valid)));
+                  make_float4(endpoint.source_pmf.load(), gpu::light_source_pmf(sampler, endpoint.source_id.load(), origin),
+                              gpu::light_source_pmf(sampler, endpoint.source_id.load(), receiver),
+                              cast<float>(evaluated.valid.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

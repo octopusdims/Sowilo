@@ -2,7 +2,9 @@
 
 #include "scene/scene.hpp"
 #include <runes/raytracing.hpp>
+#include <memory>
 #include "core/dsl_math.hpp"
+#include "geometry/ray_state.hpp"
 
 namespace sowilo {
 
@@ -40,7 +42,7 @@ struct GpuScene {
     std::vector<MovingInstance> moving;
     runes::Buffer<runes::float3> velocities;
     // Populated only while recording a sample. The uploaded scene remains immutable.
-    std::optional<runes::Float> time;
+    std::shared_ptr<const runes::Float> time;
 };
 
 // Builds static native structures and uploads shading data using only Runes.
@@ -55,20 +57,20 @@ struct GpuScene {
 namespace sowilo::gpu {
 inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
-    auto result = scene.accel->trace_closest(ray);
+    HitState result{scene.accel->trace_closest(ray)};
     for (const auto &moving : scene.moving) {
-        Float time = 0.f;
-        if (scene.time) time = *scene.time;
-        Float limit = ray.t_max;
-        if_(result.hit, [&] { limit = result.t; });
-        const auto offset = scale(Float3{runes::float3{moving.velocity.x, moving.velocity.y, moving.velocity.z}}, time);
-        const auto hit = moving.accel->trace_closest(Ray{ray.origin - offset, ray.direction, ray.t_min, limit});
+        Var<float> time = 0.f;
+        if (scene.time) time.store(*scene.time);
+        Var<float> limit = ray.t_max;
+        if_(result.hit.load(), [&] { limit.store(result.t.load()); });
+        const auto offset = scale(Float3{runes::float3{moving.velocity.x, moving.velocity.y, moving.velocity.z}}, time.load());
+        const auto hit = moving.accel->trace_closest(Ray{ray.origin - offset, ray.direction, ray.t_min, limit.load()});
         if_(hit.hit, [&] {
-            result = hit;
-            result.instance_index = moving.index;
+            result.store(hit);
+            result.instance_index.store(moving.index);
         });
     }
-    return result;
+    return result.load();
 }
 inline Bool occluded_scene(const GpuScene &scene, const Ray &ray) {
     if (!scene.accel.valid()) return Bool{false};

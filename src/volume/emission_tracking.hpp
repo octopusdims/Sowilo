@@ -6,47 +6,47 @@ namespace sowilo::gpu::volume {
 // Unbiased source integral on a fixed direction, with extinction (including
 // scattering) in the transmittance. No phase direction is sampled on this ray.
 // beta is retained across null mesh interfaces by the integrator.
-inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Float3 &beta, UInt seed,
-                                UInt &invalid, UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr) {
+inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta, UInt seed,
+                                Var<std::uint32_t> &invalid, UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, true, statistics, false);
-    Float3 emitted = runes::float3{};
-    UInt state = seed;
-    Float t = 0.f;
-    while_([&] { return (t < limit) & (invalid == 0u) & (absolute_max_component(beta) > 0.f); },
+    Var<runes::float3> emitted = runes::float3{};
+    Var<std::uint32_t> state = seed;
+    Var<float> t = 0.f;
+    while_([&] { return (t.load() < limit) & (invalid.load() == 0u) & (absolute_max_component(beta.load()) > 0.f); },
            [&] {
-               const auto segment = walker.interval(t, limit);
-               check_interval(t, segment.end, invalid);
-               check_tracking_rate(segment.candidate_rate, invalid);
-               if_(invalid != 0u, [&] { break_(); });
-               if_(!segment.heterogeneous, [&] {
-                   emitted = emitted + beta * segment.homogeneous_emission *
-                                           attenuation_integral(segment.homogeneous_extinction, segment.end - t);
-                   beta = beta * exponential(segment.homogeneous_extinction, segment.end - t);
-                   t = segment.end;
+               const auto segment = walker.interval(t.load(), limit);
+               check_interval(t.load(), segment.end.load(), invalid);
+               check_tracking_rate(segment.candidate_rate.load(), invalid);
+               if_(invalid.load() != 0u, [&] { break_(); });
+               if_(!segment.heterogeneous.load(), [&] {
+                   emitted.store(emitted.load() + beta.load() * segment.homogeneous_emission.load() *
+                                           attenuation_integral(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
+                   beta.store(beta.load() * exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
+                   t.store(segment.end.load());
                    continue_();
                });
-               if_(segment.candidate_rate == 0.f, [&] {
-                   emitted = emitted + scale(beta * segment.homogeneous_emission, segment.end - t);
-                   t = segment.end;
+               if_(segment.candidate_rate.load() == 0.f, [&] {
+                   emitted.store(emitted.load() + scale(beta.load() * segment.homogeneous_emission.load(), segment.end.load() - t.load()));
+                   t.store(segment.end.load());
                    continue_();
                });
-               while_([&] { return (t < segment.end) & (invalid == 0u); },
+               while_([&] { return (t.load() < segment.end.load()) & (invalid.load() == 0u); },
                       [&] {
-                          const auto candidate = next_candidate(t, segment.candidate_rate, state);
-                          if_(candidate >= segment.end, [&] {
-                              t = segment.end;
+                          const auto candidate = next_candidate(t.load(), segment.candidate_rate.load(), state);
+                          if_(candidate >= segment.end.load(), [&] {
+                              t.store(segment.end.load());
                               break_();
                           });
-                          t = candidate;
-                          const auto c = walker.coefficients(t);
-                          check_majorant(c, segment.extinction_majorant, invalid);
-                          if_(invalid != 0u, [&] { break_(); });
-                          emitted = emitted + scale(beta * c.emission, 1.f / segment.candidate_rate);
-                          beta = beta * (splat(Float{1.f}) - scale(c.extinction, 1.f / segment.candidate_rate));
+                          t.store(candidate);
+                          const auto c = walker.coefficients(t.load());
+                          check_majorant(c, segment.extinction_majorant.load(), invalid);
+                          if_(invalid.load() != 0u, [&] { break_(); });
+                          emitted.store(emitted.load() + scale(beta.load() * c.emission.load(), 1.f / segment.candidate_rate.load()));
+                          beta.store(beta.load() * (splat(Float{1.f}) - scale(c.extinction.load(), 1.f / segment.candidate_rate.load())));
                       });
            });
     // Validated extinction and checked majorants keep transmittance in [0,1].
-    check_tracking_weight(emitted, invalid);
-    return emitted;
+    check_tracking_weight(emitted.load(), invalid);
+    return emitted.load();
 }
 } // namespace sowilo::gpu::volume

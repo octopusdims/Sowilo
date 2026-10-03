@@ -119,14 +119,14 @@ void accumulation_tests(runes::Device &device) {
         const auto bounds = range.value();
         const auto first = extract<0>(bounds), samples = extract<1>(bounds);
         gpu::FilmSum total{sums.read(pixel), residuals.read(pixel)};
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         for_(0u, samples, 1u, [&](UInt i) {
             const auto valid = total.add(input.read(pixel * count + first + i));
-            if_(!valid, [&] { invalid = 1u; });
+            if_(!valid, [&] { invalid.store(1u); });
         });
-        sums.write(pixel, total.sum);
-        residuals.write(pixel, total.residual);
-        failures.write(pixel, invalid);
+        sums.write(pixel, total.sum.load());
+        residuals.write(pixel, total.residual.load());
+        failures.write(pixel, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
     const auto dispatch = [&](unsigned first, unsigned n) {
@@ -173,11 +173,11 @@ void accumulation_tests(runes::Device &device) {
         const auto i = dispatch_id().x;
         gpu::FilmSum total{Float3{float3{std::numeric_limits<float>::max(), 0, 0}}, Float3{float3{0, 1, 0}}};
         const auto valid = total.add(values.read(i));
-        UInt status = 0u;
-        if_(!valid, [&] { status = 1u; });
-        flags.write(i, status);
-        output.write(2u * i, total.sum);
-        output.write(2u * i + 1u, total.residual);
+        Var<std::uint32_t> status = 0u;
+        if_(!valid, [&] { status.store(1u); });
+        flags.write(i, status.load());
+        output.write(2u * i, total.sum.load());
+        output.write(2u * i + 1u, total.residual.load());
     };
     const auto bad_pipeline = require(device.compile(bad, {.fast_math = false}));
     CommandEncoder bad_commands;

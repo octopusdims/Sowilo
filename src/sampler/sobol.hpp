@@ -59,13 +59,13 @@ inline constexpr auto sobol_directions = [] {
     return table;
 }();
 template <typename U> auto sobol_hash(U a, U b, U c, U d) {
-    U h = (a ^ 2166136261u) * 16777619u;
-    h = (h ^ b) * 16777619u;
-    h = (h ^ c) * 16777619u;
-    h = (h ^ d) * 16777619u;
-    h = (h ^ (h >> 16u)) * 0x7feb352du;
-    h = (h ^ (h >> 15u)) * 0x846ca68bu;
-    return h ^ (h >> 16u);
+    const auto h0 = (a ^ 2166136261u) * 16777619u;
+    const auto h1 = (h0 ^ b) * 16777619u;
+    const auto h2 = (h1 ^ c) * 16777619u;
+    const auto h3 = (h2 ^ d) * 16777619u;
+    const auto h4 = (h3 ^ (h3 >> 16u)) * 0x7feb352du;
+    const auto h5 = (h4 ^ (h4 >> 15u)) * 0x846ca68bu;
+    return h5 ^ (h5 >> 16u);
 }
 inline std::uint32_t sobol_word(std::uint64_t seed, std::uint32_t pixel, std::uint32_t sample,
                                 std::uint32_t dimension) {
@@ -81,7 +81,7 @@ inline std::uint32_t sobol_word(std::uint64_t seed, std::uint32_t pixel, std::ui
 namespace sowilo::gpu {
 
 class SobolSampler {
-    runes::UInt seed_, pixel_, sample_, dimension_{0u};
+    runes::Var<std::uint32_t> seed_, pixel_, sample_, dimension_{0u};
     std::uint32_t high_;
     runes::Buffer<std::uint32_t> directions_;
 
@@ -92,19 +92,19 @@ class SobolSampler {
 
     [[nodiscard]] runes::UInt next_raw() {
         using namespace runes;
-        UInt word = 0u;
+        Var<std::uint32_t> word = 0u;
         if_else(
-            dimension_ < 32u,
+            dimension_.load() < 32u,
             [&] {
-                word = sampling::sobol_hash(pixel_, dimension_, seed_, UInt{high_});
+                word.store(sampling::sobol_hash(pixel_.load(), dimension_.load(), seed_.load(), UInt{high_}));
                 for_(0u, 32u, 1u, [&](UInt bit) {
-                    if_(((sample_ >> bit) & 1u) != 0u,
-                        [&] { word = word ^ directions_->read(dimension_ * 32u + bit); });
+                    if_(((sample_.load() >> bit) & 1u) != 0u,
+                        [&] { word.store(word.load() ^ directions_->read(dimension_.load() * 32u + bit)); });
                 });
             },
-            [&] { word = sampling::sobol_hash(pixel_, sample_, dimension_, UInt{seed_ ^ high_}); });
-        dimension_ = dimension_ + 1u;
-        return word;
+            [&] { word.store(sampling::sobol_hash(pixel_.load(), sample_.load(), dimension_.load(), UInt{seed_.load() ^ high_})); });
+        dimension_.store(dimension_.load() + 1u);
+        return word.load();
     }
 };
 

@@ -44,49 +44,49 @@ inline FilterSample sample_filter(const GpuFilter &filter, F u) {
         return {Float{.5f + (2.f * u - 1.f) * s.radius}, Float{1.f}};
     }
     if (s.kind == FilterKind::Tent) {
-        Float x = 0.f;
+        Var<float> x = 0.f;
         if_else(
-            u < .5f, [&] { x = s.radius * (sqrt(2.f * u) - 1.f); },
-            [&] { x = s.radius * (1.f - sqrt(2.f - 2.f * u)); });
-        return {Float{.5f + x}, Float{1.f}};
+            u < .5f, [&] { x.store(s.radius * (sqrt(2.f * u) - 1.f)); },
+            [&] { x.store(s.radius * (1.f - sqrt(2.f - 2.f * u))); });
+        return {Float{.5f + x.load()}, Float{1.f}};
     }
-    Float sign = 1.f, draw = 2.f * u - 1.f;
+    Var<float> sign = 1.f, draw = 2.f * u - 1.f;
     if_(u < .5f, [&] {
-        sign = -1.f;
-        draw = 1.f - 2.f * u;
+        sign.store(-1.f);
+        draw.store(1.f - 2.f * u);
     });
-    draw = minimum(draw, 0x1.fffffep-1f);
-    UInt lo = 0u, hi = GpuFilter::bins;
-    while_([&] { return hi - lo > 1u; },
+    draw.store(minimum(draw.load(), 0x1.fffffep-1f));
+    Var<std::uint32_t> lo = 0u, hi = GpuFilter::bins;
+    while_([&] { return hi.load() - lo.load() > 1u; },
            [&] {
-               const auto mid = (lo + hi) / 2u;
-               if_else(draw < filter.cdf->read(mid), [&] { hi = mid; }, [&] { lo = mid; });
+               const auto mid = (lo.load() + hi.load()) / 2u;
+               if_else(draw.load() < filter.cdf->read(mid), [&] { hi.store(mid); }, [&] { lo.store(mid); });
            });
-    const auto start = filter.cdf->read(lo), mass = filter.cdf->read(lo + 1u) - start;
-    const auto x = (cast<float>(lo) + (draw - start) / mass) * (s.radius / GpuFilter::bins);
-    Float value = 0.f;
+    const auto start = filter.cdf->read(lo.load()), mass = filter.cdf->read(lo.load() + 1u) - start;
+    const auto x = (cast<float>(lo.load()) + (draw.load() - start) / mass) * (s.radius / GpuFilter::bins);
+    Var<float> value = 0.f;
     if (s.kind == FilterKind::Gaussian) {
         const auto q = s.alpha * s.radius * s.radius;
         const auto relative = x / s.radius, h = maximum(1.f - relative * relative, 0.f), t = q * h;
-        Float factor = 0.f;
+        Var<float> factor = 0.f;
         if_else(
-            t < .01f, [&] { factor = h * (1.f - t * (.5f - t * (1.f / 6.f - t / 24.f))); },
-            [&] { factor = (1.f - exp(-t)) / q; });
-        value = exp(-s.alpha * x * x) * factor;
+            t < .01f, [&] { factor.store(h * (1.f - t * (.5f - t * (1.f / 6.f - t / 24.f)))); },
+            [&] { factor.store((1.f - exp(-t)) / q); });
+        value.store(exp(-s.alpha * x * x) * factor.load());
     } else {
         const auto t = 2.f * x / s.radius;
         if_else(
             t > 1.f,
             [&] {
-                value = ((-s.b - 6 * s.c) * t * t * t + (6 * s.b + 30 * s.c) * t * t + (-12 * s.b - 48 * s.c) * t +
+                value.store(((-s.b - 6 * s.c) * t * t * t + (6 * s.b + 30 * s.c) * t * t + (-12 * s.b - 48 * s.c) * t +
                          8 * s.b + 24 * s.c) /
-                        6.f;
+                        6.f);
             },
             [&] {
-                value = ((12 - 9 * s.b - 6 * s.c) * t * t * t + (-18 + 12 * s.b + 6 * s.c) * t * t + 6 - 2 * s.b) / 6.f;
+                value.store(((12 - 9 * s.b - 6 * s.c) * t * t * t + (-18 + 12 * s.b + 6 * s.c) * t * t + 6 - 2 * s.b) / 6.f);
             });
     }
     const auto density = mass * (GpuFilter::bins / (2.f * s.radius));
-    return {Float{.5f + sign * x}, Float{value / (density * filter.integral)}};
+    return {Float{.5f + sign.load() * x}, Float{value.load() / (density * filter.integral)}};
 }
 } // namespace sowilo::gpu

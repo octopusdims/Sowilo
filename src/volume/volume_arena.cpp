@@ -4,6 +4,7 @@
 #include "volume/blackbody.hpp"
 #include "volume/residual_control.hpp"
 #include "volume/emitter_distribution.hpp"
+#include "volume/region_plan.hpp"
 #include <bit>
 #include <limits>
 #include <map>
@@ -302,7 +303,7 @@ class Packer {
             settings.grid!=VolumeControlGrid::Bounds?rebuild_density_hierarchy(grid.nano,settings):grid.hierarchy;
         return found->second;
     }
-    std::pair<std::uint32_t,std::uint32_t> add_cells(const Medium &m,const GpuVolume &v,double size) {
+    std::pair<std::uint32_t,std::uint32_t> add_cells(const Medium &m,const VolumeRegionPlan &v,double size) {
         const auto st=volume_extinction(v);
         const CellKey key{m.grid.get(),m.material.get(),{st.x,st.y,st.z,v.density_scale},size};
         if(const auto found=cells.find(key);found!=cells.end()) return found->second;
@@ -362,7 +363,7 @@ class Packer {
         const bool emissive=positive(m.emission)||thermal;
         if(!positive(st)&&!emissive) return;
         if(!has_volume_density(m)) return;
-        GpuVolume v;
+        VolumeRegionPlan v;
         v.world_to_local=inverse_affine(region.object_to_world);v.local_to_material=Mat4{};
         v.grid=m.kind==MediumKind::Grid;v.material=bool(m.material);v.unbounded=region.boundary_medium&&!v.grid;
         v.medium_id=region.boundary_medium?region.medium_index+1u:0u;
@@ -547,7 +548,7 @@ void validate_volume_tables(const HostVolumeTables &t) {
     }
     for(unsigned i=0;i<h0[3];++i) {
         const auto &a=t.meta[h0[2]+i*2],&b=t.meta[h0[2]+i*2+1];value_span(b[3],material_value_stride);
-        if(a[0]>=h1[3]||a[1]>=h1[3]||a[2]>=h1[3]||b[0]>=h1[3]||b[1]>unsigned(PhaseKind::DualHg)||
+        if(a[0]>=h1[3]||a[1]>=h1[3]||a[2]>=h1[3]||b[0]>=h1[3]||b[1]>unsigned(PhaseKind::Rayleigh)||
            (b[1]==unsigned(PhaseKind::DualHg)&&a[3]>=h1[3]))throw std::invalid_argument("volume material field reference invalid");
     }
     if(t.regions.size()!=h0[1])throw std::invalid_argument("volume BVH metadata count differs from region table");
@@ -589,13 +590,34 @@ GpuVolumeTables upload_volume_tables(const runes::Device &device,const HostVolum
     validate_volume_tables(tables);
     VolumeRecordingCapabilities recording;
     recording.region_flags=0u;recording.field_opcode_mask=0u;recording.nonconstant_fields=false;
-    recording.nonconstant_material_fields.fill(false);recording.dual_hg=false;
+    recording.nonconstant_material_fields.fill(false);recording.dual_hg=false;recording.rayleigh=false;
     recording.max_field_nodes=0u;
     const auto &regions=tables.meta[0],&fields=tables.meta[1];
     recording.region_count=regions[1];
     recording.may_overflow_region_cache=regions[1]>64u;
-    for(unsigned i=0;i<regions[1];++i)
-        recording.region_flags|=tables.meta[regions[0]+i*volume_table::region_meta_stride][0];
+    recording.may_have_positive_heterogeneous_extinction=false;
+    constexpr unsigned known_region_flags=volume_table::Grid|volume_table::Material|volume_table::Unbounded|
+        volume_table::Emissive|volume_table::Thermal|volume_table::ExtinctionVarying|volume_table::ScatteringVarying|
+        volume_table::EmissionVarying|volume_table::TemperatureVarying|volume_table::TrilinearControl|volume_table::ScatteringSupport;
+    for(unsigned i=0;i<regions[1];++i) {
+        const auto region=regions[0]+i*volume_table::region_meta_stride;
+        const auto flags=tables.meta[region][0];
+        recording.region_flags|=flags;
+        // Unknown flags cannot certify the absence of heterogeneous extinction.
+        if(flags&~known_region_flags) recording.may_have_positive_heterogeneous_extinction=true;
+        if(flags&(volume_table::Grid|volume_table::ExtinctionVarying)) {
+            const auto &cells=tables.meta[region+1u];
+            for(unsigned j=0;j<cells[1];++j) {
+                const auto &upper=tables.values[tables.meta[cells[0]+j][1]];
+                // Validation established finite nonnegative upper bounds. Test
+                // exact signed zero bits so even positive subnormals retain the
+                // generic path, independently of host floating-point FTZ/DAZ.
+                for(unsigned c=0;c<3;++c)
+                    if((std::bit_cast<std::uint32_t>(upper[c])&0x7fffffffu)!=0u)
+                        recording.may_have_positive_heterogeneous_extinction=true;
+            }
+        }
+    }
     for(unsigned i=0;i<fields[3];++i) {
         const auto &field=tables.meta[fields[2]+i];
         recording.nonconstant_fields|=(field[3]&volume_table::Constant)==0u;
@@ -612,6 +634,7 @@ GpuVolumeTables upload_volume_tables(const runes::Device &device,const HostVolum
         const auto &a=tables.meta[regions[2]+i*volume_table::material_meta_stride];
         const auto &b=tables.meta[regions[2]+i*volume_table::material_meta_stride+1u];
         recording.dual_hg|=b[1]==unsigned(PhaseKind::DualHg);
+        recording.rayleigh|=b[1]==unsigned(PhaseKind::Rayleigh);
         material_role(volume_table::MaterialFieldRole::Extinction,a[0]);
         material_role(volume_table::MaterialFieldRole::Albedo,a[1]);
         material_role(volume_table::MaterialFieldRole::G1,a[2]);

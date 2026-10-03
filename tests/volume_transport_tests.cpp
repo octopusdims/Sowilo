@@ -1,3 +1,5 @@
+#include "reference/gpu_volumes.hpp"
+#include "reference/density_sampling.hpp"
 #include "volume/delta_tracking.hpp"
 #include "volume/transmittance.hpp"
 #include "volume/phase.hpp"
@@ -11,6 +13,8 @@
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
 #include "volume_test_upload.hpp"
+#include "volume/volume_arena.hpp"
+#include "reference/volume_traversal.hpp"
 #include "volume/runtime_volumes.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <algorithm>
@@ -78,32 +82,32 @@ void transport(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> error) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{0, 0, -1}, direction = float3{0, 0, 1};
         out.write(id * 9u, volume::transmittance(homogeneous, origin, direction, Float{4.f}, id, invalid));
         out.write(id * 9u + 1u, volume::transmittance(overlap, origin, direction, Float{4.f}, id, invalid));
-        Float3 beta = float3{1, 1, 1};
+        Var<runes::float3> beta = float3{1, 1, 1};
         const auto event =
             volume::sample(homogeneous, origin, direction, Float{4.f}, beta, sampling::pcg_hash(id), invalid);
-        Float3 escape = float3{}, scatter = float3{};
-        if_else(event.scattered, [&] { scatter = beta; }, [&] { escape = beta; });
-        out.write(id * 9u + 2u, escape);
-        out.write(id * 9u + 3u, scatter);
+        Var<runes::float3> escape = float3{}, scatter = float3{};
+        if_else(event.scattered.load(), [&] { scatter.store(beta.load()); }, [&] { escape.store(beta.load()); });
+        out.write(id * 9u + 2u, escape.load());
+        out.write(id * 9u + 3u, scatter.load());
         out.write(id * 9u + 4u, volume::transmittance(grid, Float3{float3{2, 2, -2}}, direction, Float{12.f},
                                                       sampling::pcg_hash(id + 31u), invalid));
-        beta = float3{1, 1, 1};
-        escape = float3{};
-        scatter = float3{};
+        beta.store(float3{1, 1, 1});
+        escape.store(float3{});
+        scatter.store(float3{});
         const auto grid_event = volume::sample(grid, Float3{float3{2, 2, 2}}, direction, Float{2.f}, beta,
                                                sampling::pcg_hash(id + 71u), invalid);
-        if_else(grid_event.scattered, [&] { scatter = beta; }, [&] { escape = beta; });
-        out.write(id * 9u + 5u, escape);
-        out.write(id * 9u + 6u, scatter);
+        if_else(grid_event.scattered.load(), [&] { scatter.store(beta.load()); }, [&] { escape.store(beta.load()); });
+        out.write(id * 9u + 5u, escape.load());
+        out.write(id * 9u + 6u, scatter.load());
         out.write(id * 9u + 7u, volume::transmittance(mixed, Float3{float3{2, 2, 2}}, direction, Float{2.f},
                                                       sampling::pcg_hash(id + 151u), invalid));
         out.write(id * 9u + 8u, volume::transmittance(scaled_grid, Float3{float3{2, 4, .5f}}, direction, Float{.5f},
                                                       sampling::pcg_hash(id + 201u), invalid));
-        error.write(id, invalid);
+        error.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -144,8 +148,8 @@ void transport(Device &device, unsigned count) {
         near(float(scaled_shadow[c] / count), std::exp(-extinction[c]), .035f,
              "grid transform and density scale use world metres");
     }
-    std::cout << "transport samples=" << count << " density bytes=" << grid.density_bytes
-              << " majorant bytes=" << grid.majorant_bytes << " elapsed_ms="
+    std::cout << "transport samples=" << count << " asset bytes=" << grid.runtime->asset_bytes
+              << " cell bytes=" << grid.runtime->cell_bytes << " elapsed_ms="
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << '\n';
 }
 void residual_tracking(Device &device, unsigned count) {
@@ -202,8 +206,8 @@ void residual_tracking(Device &device, unsigned count) {
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferReadWrite<std::uint32_t> errors) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 719u);
-            UInt invalid = 0u;
-            if (group != 0u) invalid = errors.read(id);
+            Var<std::uint32_t> invalid = 0u;
+            if (group != 0u) invalid.store(errors.read(id));
             const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
             if (group == 0u) {
                 out.write(id * fields,
@@ -267,7 +271,7 @@ void residual_tracking(Device &device, unsigned count) {
                 out.write(id * fields + 23u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
                                                                    seed, invalid, UInt{0u}, TransmittanceKind::PowerSeriesCmf));
             }
-            errors.write(id, invalid);
+            errors.write(id, invalid.load());
         };
         std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u
                   << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
@@ -357,13 +361,13 @@ void shadow_roulette(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         for (unsigned method = 0; method < 2; ++method)
             out.write(id * 2u + method,
                       volume::transmittance(volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{7.f},
                                             sampling::pcg_hash(id + 9187u), invalid, UInt{0u},
                                             method == 0 ? TransmittanceKind::Ratio : TransmittanceKind::ResidualRatio));
-        errors.write(id, invalid);
+        errors.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -436,7 +440,7 @@ void paper_control(Device &device, unsigned count) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 34819u);
             {
-                UInt invalid = 0u;
+                Var<std::uint32_t> invalid = 0u;
                 volume::TrackingStatistics queries;
                 volume::TransmittanceOptions options{.control = method == 1   ? volume::ResidualControl::Minimum
                                                                 : method == 2 ? volume::ResidualControl::Average
@@ -452,8 +456,8 @@ void paper_control(Device &device, unsigned count) {
                                                          estimator, options);
                 out.write(id * fields + method, value);
                 stats.write(id * fields + method,
-                            dsl::make_uint3(queries.extinction_queries, queries.intervals,
-                                            invalid + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
+                            dsl::make_uint3(queries.extinction_queries.load(), queries.intervals.load(),
+                                            invalid.load() + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
             }
         };
         if (kernel.build_error()) {
@@ -523,7 +527,7 @@ void hg(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt state = sampling::pcg_hash(id);
+        Var<std::uint32_t> state = sampling::pcg_hash(id);
         const auto u = gpu::random(state), v = gpu::random(state);
         const Float3 w = float3{0, 0, 1};
         out.write(id, make_float3(extract<2>(volume::sample_phase(w, Float{-.85f}, u, v)),
@@ -552,7 +556,7 @@ void phase_mixture(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt state = sampling::pcg_hash(id);
+        Var<std::uint32_t> state = sampling::pcg_hash(id);
         volume::PhaseMixture mixture(volumes, Float3{float3{0, 0, 1}});
         const auto component = gpu::random(state), u = gpu::random(state), v = gpu::random(state);
         const Float3 w = float3{0, 0, 1};
@@ -614,14 +618,22 @@ void majorant_violation(Device &device) {
     const auto bad_lower = test_upload_volumes(device, lower_host.media, lower_host.volumes);
     auto residual_host = host;
     residual_host.media[0].grid = constant_grid();
-    // Deliberately overwrite one legacy descriptor buffer; compact upper/lower
-    // bound failure cases above remain on the selected upload implementation.
-    auto bad_residual = upload_volumes(device, residual_host.media, residual_host.volumes, nullptr,
-                                       {VolumeControlKind::TrilinearContinuous, 1});
-    // Physical extinction stays inside its bounds, but the control's signed
-    // residual bounds deliberately exclude it. A positive rate forces checks.
-    const std::array<float4, 3> controls{float4{}, float4{}, float4{-.5f, .5f, 0, 0}};
-    bad_residual.regions[0].trilinear_control = require(device.create_buffer<float4>(controls));
+    // Corrupt the packed control values while keeping physical extinction and
+    // the upper/lower bounds valid. Both checks exercise production tables.
+    auto bad_residual = test_upload_volumes(device, residual_host.media, residual_host.volumes, nullptr,
+                                            {VolumeControlKind::TrilinearContinuous, 1});
+    auto packed = pack_volume_tables(residual_host.media, residual_host.volumes,
+                                      {VolumeControlKind::TrilinearContinuous, 1});
+    const auto cells = packed.meta[packed.meta[0][0] + 1u];
+    for (unsigned cell = 0; cell < cells[1]; ++cell) {
+        const auto base = packed.meta[cells[0] + cell][1];
+        packed.values[base + 4u] = float4{-.5f, -.5f, -.5f, 0.f};
+        packed.values[base + 5u] = float4{.5f, .5f, .5f, 0.f};
+        packed.values[base + 6u] = packed.values[base + 7u] = float4{};
+    }
+    auto corrupted = std::make_shared<RuntimeVolumes>(*bad_residual.runtime);
+    corrupted->tables = upload_volume_tables(device, packed);
+    bad_residual.runtime = std::move(corrupted);
     constexpr unsigned cases = 9;
     auto output = device.create_buffer<std::uint32_t>(64 * cases);
     std::cout << "majorant fixture-ready" << std::endl;
@@ -633,51 +645,51 @@ void majorant_violation(Device &device) {
         Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             if (group == 0u) {
                 (void)volume::transmittance(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
                                             sampling::pcg_hash(id), invalid);
-                out.write(id * cases, invalid);
-                invalid = 0u;
-                Float3 beta = float3{1, 1, 1};
+                out.write(id * cases, invalid.load());
+                invalid.store(0u);
+                Var<runes::float3> beta = float3{1, 1, 1};
                 (void)volume::sample(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f}, beta,
                                      sampling::pcg_hash(id), invalid);
-                out.write(id * cases + 1u, invalid);
-                invalid = 0u;
+                out.write(id * cases + 1u, invalid.load());
+                invalid.store(0u);
                 (void)volume::transmittance(bad_lower, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
                                             sampling::pcg_hash(id), invalid);
-                out.write(id * cases + 2u, invalid);
+                out.write(id * cases + 2u, invalid.load());
             }
             unsigned index = 3;
             for (auto mode : {TransmittanceKind::Ratio, TransmittanceKind::Delta}) {
                 if (index / 3u == group) {
-                    invalid = 0u;
+                    invalid.store(0u);
                     (void)volume::transmittance(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
                                                 sampling::pcg_hash(id), invalid, UInt{0u}, mode);
-                    out.write(id * cases + index, invalid);
+                    out.write(id * cases + index, invalid.load());
                 }
                 ++index;
             }
             for (auto mode : {TransmittanceKind::Ratio, TransmittanceKind::Delta}) {
                 if (index / 3u == group) {
-                    invalid = 0u;
+                    invalid.store(0u);
                     volume::Walker walker(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
                     (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid, mode, Float{2.f},
                                                     Float{5.f});
-                    out.write(id * cases + index, invalid);
+                    out.write(id * cases + index, invalid.load());
                 }
                 ++index;
             }
             if (group == 2u) {
-                invalid = 0u;
+                invalid.store(0u);
                 (void)volume::transmittance(bad_residual, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f},
                                             sampling::pcg_hash(id), invalid);
-                out.write(id * cases + 7u, invalid);
-                invalid = 0u;
+                out.write(id * cases + 7u, invalid.load());
+                invalid.store(0u);
                 volume::Walker walker(bad_residual, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
                 (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid,
                                                 TransmittanceKind::ResidualRatio, Float{2.f}, Float{5.f});
-                out.write(id * cases + 8u, invalid);
+                out.write(id * cases + 8u, invalid.load());
             }
         };
         if (kernel.build_error()) {
@@ -724,8 +736,7 @@ void majorant_violation(Device &device) {
     const auto resources = prepare_render_resources(device, host, settings);
     std::cout << "majorant production resources-complete" << std::endl;
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     std::cout << "majorant production constructor-start" << std::endl;
     MegaPathIntegrator invalid_render(device, geometry, resources, 1, 1, settings);
     std::cout << "majorant production constructor-complete" << std::endl;
@@ -763,40 +774,40 @@ void tracking_contracts(Device &device) {
         const Float3 origin = float3{2, 2, 2}, direction = float3{0, 0, 1};
         unsigned index = 0;
         for (const auto &volumes : {source, mixed}) {
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             volume::Walker walker(volumes, origin, direction, Float{2.f}, UInt{0u}, true);
             const auto interval = walker.interval(Float{0.f}, Float{2.f});
             const auto tracking = volume::tracking_segment(interval, TransmittanceKind::ResidualRatio,
                                                            volume::ResidualControl::Paper, invalid);
             out.write(index,
-                      make_float3(interval.extinction_majorant, interval.candidate_rate, tracking.candidate_rate));
-            status.write(index++, invalid);
+                      make_float3(interval.extinction_majorant.load(), interval.candidate_rate.load(), tracking.candidate_rate.load()));
+            status.write(index++, invalid.load());
         }
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         volume::check_interval(Float{1.f}, Float{1.f}, invalid);
-        status.write(2u, invalid);
+        status.write(2u, invalid.load());
         // Accumulating a later arithmetic failure must preserve the first cause.
         const Float3 infinite = float3{std::numeric_limits<float>::infinity(), 0, 0};
         volume::check_tracking_weight(infinite, invalid);
-        status.write(3u, invalid);
-        invalid = 0u;
+        status.write(3u, invalid.load());
+        invalid.store(0u);
         volume::check_extinction(infinite, Float3{float3{}}, Float3{float3{1, 1, 1}}, invalid);
-        status.write(4u, invalid);
-        invalid = 0u;
+        status.write(4u, invalid.load());
+        invalid.store(0u);
         volume::check_tracking_rate(Float{-1.f}, invalid);
-        status.write(5u, invalid);
-        invalid = 0u;
-        Float3 beta = float3{1, 1, 1};
+        status.write(5u, invalid.load());
+        invalid.store(0u);
+        Var<runes::float3> beta = float3{1, 1, 1};
         (void)volume::sample_functional(mixed, origin, direction, Float{2.f}, beta, UInt{17u}, invalid, UInt{0u},
                                         TransmittanceKind::ResidualRatio, Bool{true}, volume::UnitFluence{},
                                         Float3{float3{}});
-        status.write(6u, invalid);
-        invalid = 0u;
-        beta = float3{1, 1, 1};
+        status.write(6u, invalid.load());
+        invalid.store(0u);
+        beta.store(float3{1, 1, 1});
         (void)volume::sample_functional(scattering, Float3{float3{0, 0, 1}}, direction, Float{.5f}, beta, UInt{19u},
                                         invalid, UInt{0u}, TransmittanceKind::ResidualRatio, Bool{true},
                                         [](F) { return Float{std::numeric_limits<float>::quiet_NaN()}; });
-        status.write(7u, invalid);
+        status.write(7u, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -840,7 +851,7 @@ void traversal_intervals(Device &device) {
     region.control_bounds = region.bounds;
     region.majorants = require(device.create_buffer<uint4>(nodes));
     region.residual_control = require(device.create_buffer<float3>(std::vector<float3>(nodes.size())));
-    const GpuVolumes volumes{.regions = {region}};
+    const LegacyGpuVolumes volumes{.regions = {region}};
     struct Case {
         float3 origin, direction;
         std::vector<float> ends, majorants;
@@ -869,17 +880,17 @@ void traversal_intervals(Device &device) {
     Kernel1D kernel = [=](BufferRead<float3> rays, BufferWrite<float3> out, BufferWrite<std::uint32_t> count) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        volume::Walker walker(volumes, rays.read(id * 2u), rays.read(id * 2u + 1u), Float{4.f});
-        Float t = 0.f;
-        UInt step = 0u;
-        while_([&] { return (t < 4.f) & (step < max_steps); },
+        volume::reference::Walker walker(volumes, rays.read(id * 2u), rays.read(id * 2u + 1u), Float{4.f});
+        Var<float> t = 0.f;
+        Var<std::uint32_t> step = 0u;
+        while_([&] { return (t.load() < 4.f) & (step.load() < max_steps); },
                [&] {
-                   const auto interval = walker.interval(t, Float{4.f});
-                   out.write(id * max_steps + step, make_float3(t, interval.end, interval.extinction_majorant));
-                   t = interval.end;
-                   step += 1u;
+                   const auto interval = walker.interval(t.load(), Float{4.f});
+                   out.write(id * max_steps + step.load(), make_float3(t.load(), interval.end.load(), interval.extinction_majorant.load()));
+                   t.store(interval.end.load());
+                   step.store(step.load() + (1u));
                });
-        count.write(id, step);
+        count.write(id, step.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -913,7 +924,7 @@ void density_queries(Device &device) {
         const auto p = positions.read(id);
         const auto &region = volumes.regions.front();
         NanoAccessor reader(region.density, region.root_byte);
-        volume::RegionRay ray(region, p, Float3{float3{0, 0, 1}}, Float{1.f});
+        volume::reference::RegionRay ray(region, p, Float3{float3{0, 0, 1}}, Float{1.f});
         out.write(id, make_float3(volume::density_at(region, p, &reader), volume::density_at(region, p),
                                   ray.density(Float{0.f})));
     };
@@ -1038,8 +1049,7 @@ void renders(Device &device, bool native) {
     check(!geometry.accel.valid(), "pure volume scene built an acceleration structure");
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator full(device, geometry, resources, 2, 2, settings);
     (void)full.render_batch(4);
     auto film = full.film();
@@ -1055,16 +1065,14 @@ void renders(Device &device, bool native) {
     host.camera.target = {0, 0, 2};
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator inside(device, geometry, resources, 1, 1, settings);
     (void)inside.render_batch(1);
     near(mean(inside.film()).x, std::exp(-.2f), 1e-5f, "camera inside volume");
     host.volumes[0].object_to_world(2, 2) = 2.f;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator scaled(device, geometry, resources, 1, 1, settings);
     (void)scaled.render_batch(1);
     near(mean(scaled.film()).x, std::exp(-.6f), 1e-5f, "nonuniform volume scale uses world metres");
@@ -1078,8 +1086,7 @@ void renders(Device &device, bool native) {
     settings.depth = 16;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator furnace(device, geometry, resources, 4, 4, settings);
     const auto timing = furnace.render_batch(native ? 512 : 32);
     const auto m = mean(furnace.film());
@@ -1098,8 +1105,7 @@ void renders(Device &device, bool native) {
         settings.depth = 0;
         resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-              "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator mixed(device, geometry, resources, 2, 2, settings);
         (void)mixed.render_batch(2);
         near(mean(mixed.film()).x, std::exp(-.2f), 1e-5f, "surface clips volume distance");
@@ -1118,8 +1124,7 @@ void renders(Device &device, bool native) {
         resources = prepare_render_resources(device, host, settings);
         check(resources.volumes.empty() && !resources.volumes.runtime,
               "clear renderer allocated volume transport resources");
-        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-              "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator clear(device, geometry, resources, 4, 4, settings);
         (void)clear.render_batch(256);
         const auto reference = mean(clear.film());
@@ -1127,8 +1132,7 @@ void renders(Device &device, bool native) {
         host.volumes.push_back({.name = "slab", .medium_index = 0, .bounds = {{-20, -20, 1}, {20, 20, 2}}});
         resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-              "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator filtered(device, geometry, resources, 4, 4, settings);
         (void)filtered.render_batch(256);
         const auto actual = mean(filtered.film());
@@ -1163,8 +1167,7 @@ void urm_batch_publication(Device &device, bool native) {
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator whole(device, geometry, resources, 4, 4, settings);
     auto stream = require(device.default_stream());
     auto complete = [&](MegaPathIntegrator &integrator, unsigned count) {
@@ -1224,8 +1227,7 @@ void absorption_primary(Device &device) {
                                 .volume_sampling = VolumeSamplingKind::Functional};
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-              "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 32, 32, settings);
         (void)integrator.render_batch(1);
         const auto film = integrator.film();
@@ -1265,8 +1267,7 @@ void mesh_boundaries(Device &device) {
     auto render = [&] {
         auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-              "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
@@ -1296,27 +1297,26 @@ void mesh_boundaries(Device &device) {
     expected(render(), 2, 2, "mirrored boundary and misleading shading normals");
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     auto out = device.create_buffer<float3>(3);
     auto errors = device.create_buffer<std::uint32_t>(3);
     Kernel1D shadows = [=](BufferWrite<float3> output, BufferWrite<std::uint32_t> error) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        Float magnitude = 1.f;
-        if_(id == 1u, [&] { magnitude = 7.f; });
-        Float start = -1.f;
-        UInt medium = 0u;
+        Var<float> magnitude = 1.f;
+        if_(id == 1u, [&] { magnitude.store(7.f); });
+        Var<float> start = -1.f;
+        Var<std::uint32_t> medium = 0u;
         if_(id == 2u, [&] {
-            start = 2.f;
-            medium = 2u;
+            start.store(2.f);
+            medium.store(2u);
         });
-        UInt invalid = 0u;
-        const Ray ray{make_float3(Float{0.f}, Float{0.f}, start), make_float3(Float{0.f}, Float{0.f}, magnitude),
-                      Float{0.f}, (6.f - start) / magnitude};
+        Var<std::uint32_t> invalid = 0u;
+        const Ray ray{make_float3(Float{0.f}, Float{0.f}, start.load()), make_float3(Float{0.f}, Float{0.f}, magnitude.load()),
+                      Float{0.f}, (6.f - start.load()) / magnitude.load()};
         output.write(id, connection_transmittance(geometry, resources.materials, resources.volumes, ray, Float{0.f},
-                                                  Float{0.f}, UInt{17u}, UInt{41u}, medium, invalid));
-        error.write(id, invalid);
+                                                  Float{0.f}, UInt{17u}, UInt{41u}, medium.load(), invalid));
+        error.write(id, invalid.load());
     };
     auto pipeline = require(device.compile(shadows));
     CommandEncoder commands;
@@ -1345,8 +1345,7 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator glass(device, geometry, resources, 4, 4, settings);
     (void)glass.render_batch(4096);
     const auto result = mean(glass.film());
@@ -1398,8 +1397,7 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator clipped(device, geometry, resources, 4, 4, settings);
     (void)clipped.render_batch(4096);
     near(mean(clipped.film()).x, std::exp(-1.f), .006f, "mesh clips density support at the boundary");
@@ -1430,8 +1428,7 @@ void volume_emission(Device &device, unsigned count) {
     auto render = [&] {
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-              "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
@@ -1497,23 +1494,23 @@ void volume_emission(Device &device, unsigned count) {
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             const Float3 direction = float3{0, 0, 1};
             auto integrate = [&](const GpuVolumes &volumes, V3 origin, F distance) {
-                Float3 beta = float3{1, 1, 1}, emitted = float3{};
+                Var<runes::float3> beta = float3{1, 1, 1}, emitted = float3{};
                 if (functional)
                     return volume::sample_functional(volumes, origin, direction, distance, beta, sampling::pcg_hash(id),
                                                      invalid, UInt{0u}, TransmittanceKind::ResidualRatio, Bool{false})
-                        .emission;
+                        .emission.load();
                 (void)volume::sample(volumes, origin, direction, distance, beta, sampling::pcg_hash(id), invalid,
                                      UInt{0u}, &emitted);
-                return emitted;
+                return emitted.load();
             };
             out.write(id * 4u, integrate(scattering, Float3{float3{0, 0, -1}}, Float{4.f}));
             out.write(id * 4u + 1u, integrate(grid, Float3{float3{3, 3, -2}}, Float{12.f}));
             out.write(id * 4u + 2u, integrate(independent, Float3{float3{23, 3, -2}}, Float{12.f}));
             out.write(id * 4u + 3u, integrate(thermal, Float3{float3{3, 3, 1}}, Float{5.f}));
-            errors.write(id, invalid);
+            errors.write(id, invalid.load());
         };
         auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
@@ -1553,22 +1550,22 @@ void emission_independent_transport(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{3, 3, 1}, direction = float3{0, 0, 1};
         auto evaluate = [&](const GpuVolumes &volumes, unsigned side) {
             const auto index = (id * 2u + side) * fields;
             const auto seed = sampling::pcg_hash(id);
             out.write(index, volume::transmittance(volumes, origin, direction, Float{5.f}, seed, invalid));
-            Float3 beta = float3{1, 1, 1};
+            Var<runes::float3> beta = float3{1, 1, 1};
             const auto event = volume::sample(volumes, origin, direction, Float{5.f}, beta, seed, invalid);
-            out.write(index + 1u, beta);
-            out.write(index + 2u, make_float3(cast<float>(event.scattered), event.distance, Float{0.f}));
+            out.write(index + 1u, beta.load());
+            out.write(index + 2u, make_float3(cast<float>(event.scattered.load()), event.distance.load(), Float{0.f}));
             volume::PhaseMixture phase(volumes, origin);
             out.write(index + 3u, phase.evaluate(direction, direction).value);
         };
         evaluate(reference, 0);
         evaluate(emissive, 1);
-        errors.write(id, invalid);
+        errors.write(id, invalid.load());
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -1602,9 +1599,9 @@ void poisson_cmf_orders(Device &device) {
     Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        Float mean = 0.f;
-        for (unsigned i = 0; i < means.size(); ++i) if_(id == i, [&] { mean = float(means[i]); });
-        out.write(id, volume::poisson_cmf_99(mean));
+        Var<float> mean = 0.f;
+        for (unsigned i = 0; i < means.size(); ++i) if_(id == i, [&] { mean.store(float(means[i])); });
+        out.write(id, volume::poisson_cmf_99(mean.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -1638,7 +1635,7 @@ void loose_majorant_series(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> error) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 901u);
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{2, 2, 2}, direction = float3{0, 0, 1};
         out.write(id * fields, volume::transmittance(volumes, origin, direction, Float{2.f}, seed, invalid, UInt{0u},
                                                      TransmittanceKind::PowerSeriesSingle));
@@ -1647,7 +1644,7 @@ void loose_majorant_series(Device &device) {
                                                           {.series_order = SeriesOrderDistribution::Geometric}));
         out.write(id * fields + 2u, volume::transmittance(volumes, origin, direction, Float{2.f}, seed, invalid,
                                                           UInt{0u}, TransmittanceKind::PowerSeriesCmf));
-        error.write(id, invalid);
+        error.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -1684,19 +1681,19 @@ void paper_series_statistics(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> cost, BufferWrite<std::uint32_t> status) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
-        std::array<Float, 3> values{Float{0.f}, Float{0.f}, Float{0.f}};
-        std::array<UInt, 3> counts{UInt{0u}, UInt{0u}, UInt{0u}};
+        Var<std::uint32_t> invalid = 0u;
+        std::array<Var<float>, 3> values{0.f, 0.f, 0.f};
+        std::array<Var<unsigned>, 3> counts{0u, 0u, 0u};
         for (unsigned m = 0; m < 3; ++m) {
             volume::TrackingStatistics statistics;
-            values[m] = extract<0>(volume::transmittance(volumes, Float3{float3{2, 2, 2}}, Float3{float3{0, 0, 1}},
+            values[m].store(extract<0>(volume::transmittance(volumes, Float3{float3{2, 2, 2}}, Float3{float3{0, 0, 1}},
                                                          Float{1.f}, sampling::pcg_hash(id + 713u + 7919u * m), invalid,
-                                                         UInt{0u}, methods[m], {.statistics = &statistics}));
-            counts[m] = statistics.extinction_queries;
+                                                         UInt{0u}, methods[m], {.statistics = &statistics})));
+            counts[m].store(statistics.extinction_queries.load());
         }
-        out.write(id, make_float3(values[0], values[1], values[2]));
-        cost.write(id, make_uint3(counts[0], counts[1], counts[2]));
-        status.write(id, invalid);
+        out.write(id, make_float3(values[0].load(), values[1].load(), values[2].load()));
+        cost.write(id, make_uint3(counts[0].load(), counts[1].load(), counts[2].load()));
+        status.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -1749,13 +1746,13 @@ void voxel_aligned_controls(Device &device) {
             using namespace sowilo::gpu;
             for (unsigned i = 0; i < 4; ++i) {
                 const float z = i % 2 ? 2.f : -.5f;
-                volume::RegionRay ray(volumes.regions[0], Float3{float3{2, 2, z}},
+                volume::reference::RegionRay ray(volumes.regions[0], Float3{float3{2, 2, z}},
                                       Float3{float3{0, 0, i < 2 ? 1.f : -1.f}}, Float{32.f});
                 volume::Interval interval;
-                interval.end = 32.f;
+                interval.end.store(32.f);
                 ray.interval(Float{0.f}, interval, false);
-                out.write(i, make_float3(extract<0>(interval.heterogeneous_extinction_average),
-                                         extract<0>(interval.heterogeneous_extinction_bound), ray.density(Float{0.f})));
+                out.write(i, make_float3(extract<0>(interval.heterogeneous_extinction_average.load()),
+                                         extract<0>(interval.heterogeneous_extinction_bound.load()), ray.density(Float{0.f})));
             }
         };
         const auto pipeline = require(device.compile(kernel));
@@ -1786,13 +1783,13 @@ void urm_physical_endpoints(Device &device) {
             const Float3 origin = float3{2, 2, i == 0 ? 2.f : i == 1 ? 7.f : -2.f};
             const Float3 direction = float3{0, 0, i == 1 ? -1.f : 1.f};
             const Float limit = i < 2 ? 5.f : 12.f;
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             volume::Walker walker(volumes, origin, direction, limit, UInt{0u}, false, nullptr, false);
             const auto ray = volume::measure_optical_depth(walker, limit, invalid);
-            const auto difference = volume::urm_endpoint_difference(walker, limit, ray.mean_mass, invalid);
+            const auto difference = volume::urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid);
             const auto expected = i < 2 ? (i == 0 ? 1.f : -1.f) * (1e9f - .5f) : 0.f;
-            out.write(i, make_float3(extract<0>(difference) / ray.mean_mass, Float{expected}, extract<0>(difference)));
-            errors.write(i, invalid);
+            out.write(i, make_float3(extract<0>(difference) / ray.mean_mass.load(), Float{expected}, extract<0>(difference)));
+            errors.write(i, invalid.load());
         }
     };
     const auto pipeline = require(device.compile(kernel));
@@ -1829,16 +1826,16 @@ void cmf_guiding(Device &device, unsigned count) {
                 using namespace sowilo::gpu;
                 const auto id = dispatch_id().x;
                 const Float3 origin = float3{2, 2, split - 1.5f}, direction = float3{0, 0, 1};
-                UInt invalid = 0u;
+                Var<std::uint32_t> invalid = 0u;
                 volume::Walker walker(volumes, origin, direction, Float{3.f}, UInt{0u}, false, nullptr, false);
                 const auto ray = volume::measure_optical_depth(walker, Float{3.f}, invalid);
                 const auto u = (cast<float>(id % 4u) + .5f) / 4.f;
                 out.write(id * fields,
-                          volume::optical_depth_sample(walker, Float{3.f}, mean_guide ? ray.mean_mass : ray.majorant, u,
+                          volume::optical_depth_sample(walker, Float{3.f}, mean_guide ? ray.mean_mass.load() : ray.majorant.load(), u,
                                                        mean_guide ? volume::OpticalDepthMeasure::Mean
                                                                   : volume::OpticalDepthMeasure::Majorant,
                                                        invalid, volume::OpticalDepthIntegrand::MajorantResidual));
-                out.write(id * fields + 1u, make_float3(ray.majorant, ray.mean_mass, extract<2>(ray.homogeneous)));
+                out.write(id * fields + 1u, make_float3(ray.majorant.load(), ray.mean_mass.load(), extract<2>(ray.homogeneous.load())));
                 const auto seed = sampling::pcg_hash(id + 947u);
                 const auto full =
                     volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u}, estimator);
@@ -1850,7 +1847,7 @@ void cmf_guiding(Device &device, unsigned count) {
                                           Float{3.f}, seed, invalid, UInt{0u}, estimator);
                 out.write(id * fields + 3u, make_float3(volume::absolute_max_component(prepared - full),
                                                         extract<0>(reverse), extract<2>(reverse)));
-                status.write(id, invalid);
+                status.write(id, invalid.load());
             };
             const auto pipeline = require(device.compile(kernel));
             CommandEncoder commands;
@@ -1924,12 +1921,12 @@ void marching_common_shift(Device &device, unsigned count) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
         const auto seed = sampling::pcg_hash(id + 1337u);
-        UInt invalid = 0u, state = seed;
+        Var<std::uint32_t> invalid = 0u, state = seed;
         const auto offset = volume::open_random(state);
         const auto result = volume::ray_marching(volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{7.f},
                                                  seed, invalid, UInt{0u}, 4, true);
-        out.write(id, make_float3(extract<0>(result.optical_depth), extract<0>(result.transmittance), offset));
-        status.write(id, invalid);
+        out.write(id, make_float3(extract<0>(result.optical_depth.load()), extract<0>(result.transmittance.load()), offset));
+        status.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -1971,69 +1968,69 @@ void optical_depth_reuse(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> queries, BufferWrite<std::uint32_t> status) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        Float3 origin = float3{-2, 3, 3}, direction = float3{1, 0, 0};
+        Var<runes::float3> origin = float3{-2, 3, 3}, direction = float3{1, 0, 0};
         if_((id & 1u) != 0u, [&] {
-            origin = float3{18, 3, 3};
-            direction = float3{-1, 0, 0};
+            origin.store(float3{18, 3, 3});
+            direction.store(float3{-1, 0, 0});
         });
         const Float limit = 20.f;
-        UInt invalid = 0u;
-        volume::Walker measure(volumes, origin, direction, limit, UInt{0u}, false, nullptr, false);
+        Var<std::uint32_t> invalid = 0u;
+        volume::Walker measure(volumes, origin.load(), direction.load(), limit, UInt{0u}, false, nullptr, false);
         const auto ray = volume::measure_optical_depth(measure, limit, invalid);
         for (unsigned mode = 0; mode < 3; ++mode) {
             volume::TrackingStatistics slow_cost, fast_cost;
-            volume::Walker slow(volumes, origin, direction, limit, UInt{0u}, false, &slow_cost, false);
-            volume::Walker fast(volumes, origin, direction, limit, UInt{0u}, false, &fast_cost, false);
+            volume::Walker slow(volumes, origin.load(), direction.load(), limit, UInt{0u}, false, &slow_cost, false);
+            volume::Walker fast(volumes, origin.load(), direction.load(), limit, UInt{0u}, false, &fast_cost, false);
             volume::OpticalDepthCursor cursor;
-            const auto total = mode == 0 ? ray.heterogeneous_length : mode == 1 ? ray.majorant : ray.mean_mass;
+            const auto total = mode == 0 ? ray.heterogeneous_length.load() : mode == 1 ? ray.majorant.load() : ray.mean_mass.load();
             const auto measure = mode == 0   ? volume::OpticalDepthMeasure::Length
                                  : mode == 1 ? volume::OpticalDepthMeasure::Majorant
                                              : volume::OpticalDepthMeasure::Mean;
-            Float error = 0.f;
+            Var<float> error = 0.f;
             for_(taps, [&](UInt i) {
                 // Include the exact lower endpoint and approach the upper one.
                 const auto u =
                     minimum((cast<float>(i) + cast<float>(id) / 8.f) / float(taps - 1), next_float_down(Float{1.f}));
                 const auto expected = volume::optical_depth_sample(slow, limit, total, u, measure, invalid);
                 const auto actual = cursor.sample(fast, limit, total, u, measure, invalid);
-                error = maximum(error, maximum_component(volume::absolute_components(actual - expected)) /
-                                           (1.f + maximum_component(volume::absolute_components(expected))));
+                error.store(maximum(error.load(), maximum_component(volume::absolute_components(actual - expected)) /
+                                           (1.f + maximum_component(volume::absolute_components(expected)))));
             });
-            out.write(id * 4u + mode, make_float3(error, cast<float>(slow_cost.extinction_queries),
-                                                  cast<float>(fast_cost.extinction_queries)));
-            queries.write(id * 3u + mode, make_uint3(slow_cost.intervals, fast_cost.intervals, invalid));
+            out.write(id * 4u + mode, make_float3(error.load(), cast<float>(slow_cost.extinction_queries.load()),
+                                                  cast<float>(fast_cost.extinction_queries.load())));
+            queries.write(id * 3u + mode, make_uint3(slow_cost.intervals.load(), fast_cost.intervals.load(), invalid.load()));
         }
-        volume::Walker walk(volumes, origin, direction, limit, UInt{0u}, true, nullptr, false);
+        volume::Walker walk(volumes, origin.load(), direction.load(), limit, UInt{0u}, true, nullptr, false);
         volume::RayOpticalDepth prefix;
-        Float t = 0.f, error = 0.f;
-        while_([&] { return (t < limit) & (invalid == 0u); },
+        Var<float> t = 0.f, error = 0.f;
+        while_([&] { return (t.load() < limit) & (invalid.load() == 0u); },
                [&] {
-                   const auto segment = walk.interval(t, limit, false);
-                   volume::check_interval(t, segment.end, invalid);
-                   if_(invalid != 0u, [&] { break_(); });
+                   const auto segment = walk.interval(t.load(), limit, false);
+                   volume::check_interval(t.load(), segment.end.load(), invalid);
+                   if_(invalid.load() != 0u, [&] { break_(); });
                    // Emission-only boundaries subdivide this traversal, but not the
                    // independent visibility traversal. Check interior and boundary prefixes.
                    for_(2u, [&](UInt endpoint) {
-                       Float position = t + .37f * (segment.end - t);
-                       if_(endpoint == 1u, [&] { position = segment.end; });
-                       auto prepared = prefix;
-                       volume::accumulate_optical_depth(prepared, segment, position - t);
-                       volume::Walker fresh(volumes, origin, direction, position, UInt{0u}, false, nullptr, false);
-                       const auto expected = volume::measure_optical_depth(fresh, position, invalid);
-                       auto compare = [&](F a, F b) { error = maximum(error, absolute(a - b) / (1.f + absolute(b))); };
-                       compare(prepared.majorant, expected.majorant);
-                       compare(prepared.mean_mass, expected.mean_mass);
-                       compare(prepared.residual_mass, expected.residual_mass);
-                       compare(prepared.heterogeneous_length, expected.heterogeneous_length);
+                       Var<float> position = t.load() + .37f * (segment.end.load() - t.load());
+                       if_(endpoint == 1u, [&] { position.store(segment.end.load()); });
+                       auto prepared = prefix.clone();
+                       volume::accumulate_optical_depth(prepared, segment, position.load() - t.load());
+                       volume::Walker fresh(volumes, origin.load(), direction.load(), position.load(), UInt{0u}, false, nullptr, false);
+                       const auto expected = volume::measure_optical_depth(fresh, position.load(), invalid);
+                       auto compare = [&](F a, F b) { error.store(maximum(error.load(), absolute(a - b) / (1.f + absolute(b)))); };
+                       compare(prepared.majorant.load(), expected.majorant.load());
+                       compare(prepared.mean_mass.load(), expected.mean_mass.load());
+                       compare(prepared.residual_mass.load(), expected.residual_mass.load());
+                       compare(prepared.heterogeneous_length.load(), expected.heterogeneous_length.load());
                        compare(
-                           maximum_component(volume::absolute_components(prepared.homogeneous - expected.homogeneous)),
+                           maximum_component(volume::absolute_components(prepared.homogeneous.load() - expected.homogeneous.load())),
                            Float{0.f});
                    });
-                   volume::accumulate_optical_depth(prefix, segment, segment.end - t);
-                   t = segment.end;
+                   volume::accumulate_optical_depth(prefix, segment, segment.end.load() - t.load());
+                   t.store(segment.end.load());
                });
-        out.write(id * 4u + 3u, make_float3(error, prefix.majorant, ray.majorant));
-        status.write(id, invalid);
+        out.write(id * 4u + 3u, make_float3(error.load(), prefix.majorant.load(), ray.majorant.load()));
+        status.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -2080,8 +2077,8 @@ void physical_optical_depth_range(Device &device) {
                               BufferReadWrite<std::uint32_t> needed) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
-            if (d != 0u) invalid = errors.read(id);
+            Var<std::uint32_t> invalid = 0u;
+            if (d != 0u) invalid.store(errors.read(id));
             if (d == 0u) needed.write(id, 0u);
             volume::UrmWorkspace workspace{tuples, symmetric, needed, id, UInt{capacity}};
             unsigned method = 0;
@@ -2094,7 +2091,7 @@ void physical_optical_depth_range(Device &device) {
                                                     ? volume::TransmittanceMethod{workspace}
                                                     : volume::TransmittanceMethod{kind}));
             }
-            errors.write(id, invalid);
+            errors.write(id, invalid.load());
         };
         if (kernel.build_error()) {
             std::cout << "physical depth_index=" << d << " recording failed: "
@@ -2142,21 +2139,21 @@ void urm_tail_and_polynomial(Device &device) {
                         BufferReadWrite<std::uint32_t> needed, BufferWrite<float3> out, BufferWrite<uint2> counts) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt target = 14u;
-        if_(id == 1u, [&] { target = 64u; });
-        UInt draw = 0u;
+        Var<std::uint32_t> target = 14u;
+        if_(id == 1u, [&] { target.store(64u); });
+        Var<std::uint32_t> draw = 0u;
         const auto order = volume::urm_order_from_bits([&] {
-            UInt bits = draw;
-            if_(draw == 1u, [&] { bits = 5u; });
-            if_(draw == 2u, [&] { bits = 10u; });
-            if_(draw == target + 1u, [&] { bits = draw + 2u; });
-            draw += 1u;
-            return bits;
+            Var<std::uint32_t> bits = draw.load();
+            if_(draw.load() == 1u, [&] { bits.store(5u); });
+            if_(draw.load() == 2u, [&] { bits.store(10u); });
+            if_(draw.load() == target.load() + 1u, [&] { bits.store(draw.load() + 2u); });
+            draw.store(draw.load() + (1u));
+            return bits.load();
         });
         volume::UrmWorkspace workspace{tuples, symmetric, needed, id, UInt{capacity}};
         for_(order + 1u, [&](UInt i) { tuples.write(id * capacity + i, Float3{float3{-1, -1, -1}}); });
         out.write(id, volume::urm_series(workspace, order));
-        counts.write(id, make_uint2(order, draw));
+        counts.write(id, make_uint2(order, draw.load()));
     };
     const auto tail_pipeline = require(device.compile(tail));
     CommandEncoder tail_commands;
@@ -2229,7 +2226,7 @@ void urm_scratch_replay(Device &device, unsigned count) {
     const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     Kernel1D missing_workspace = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         out.write(0u, volume::transmittance(volumes, Float3{float3{2, 2, 2}}, Float3{float3{0, 0, 1}}, Float{2.f},
                                             UInt{911u}, invalid, UInt{0u}, TransmittanceKind::UnbiasedRayMarching));
     };
@@ -2245,13 +2242,13 @@ void urm_scratch_replay(Device &device, unsigned count) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
         need.write(id, 0u);
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         volume::UrmWorkspace workspace{samples, means, need, id, cap.value()};
         const auto value = volume::transmittance(volumes, Float3{float3{2, 2, 2}}, Float3{float3{0, 0, 1}}, Float{2.f},
                                                  sampling::pcg_hash(id + 911u), invalid, UInt{0u},
                                                  volume::TransmittanceMethod{workspace});
         out.write(id, value);
-        error.write(id, invalid);
+        error.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     auto evaluate = [&](unsigned size) {
@@ -2290,22 +2287,22 @@ void signed_collision_and_emission(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint2> flags) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{2, 2, 2}, direction = float3{0, 0, 1};
-        Float3 positive = float3{1, 2, 3}, negative = float3{-1, -2, -3};
+        Var<runes::float3> positive = float3{1, 2, 3}, negative = float3{-1, -2, -3};
         const auto seed = sampling::pcg_hash(id + 1861u);
         const auto a = volume::sample(volumes, origin, direction, Float{2.f}, positive, seed, invalid);
         const auto b = volume::sample(volumes, origin, direction, Float{2.f}, negative, seed, invalid);
-        if_((a.scattered != b.scattered) | (a.distance != b.distance), [&] { invalid = 1u; });
-        out.write(id * fields, positive);
-        out.write(id * fields + 1u, negative);
-        positive = float3{1, 2, 3};
-        negative = float3{-1, -2, -3};
+        if_((a.scattered.load() != b.scattered.load()) | (a.distance.load() != b.distance.load()), [&] { invalid.store(1u); });
+        out.write(id * fields, positive.load());
+        out.write(id * fields + 1u, negative.load());
+        positive.store(float3{1, 2, 3});
+        negative.store(float3{-1, -2, -3});
         out.write(id * fields + 2u,
                   volume::emission_integral(volumes, origin, direction, Float{2.f}, positive, seed, invalid));
         out.write(id * fields + 3u,
                   volume::emission_integral(volumes, origin, direction, Float{2.f}, negative, seed, invalid));
-        flags.write(id, make_uint2(invalid, cast<unsigned>(a.scattered)));
+        flags.write(id, make_uint2(invalid.load(), cast<unsigned>(a.scattered.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

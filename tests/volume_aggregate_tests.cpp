@@ -209,7 +209,7 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
         const auto origin = origins.read(query), direction = directions.read(query);
         const auto medium = identities.read(query);
         const auto width = stride.value();
-        UInt bounds_tests = 0u, leaf_visits = 0u;
+        Var<std::uint32_t> bounds_tests = 0u, leaf_visits = 0u;
         auto visitor = [&](UInt id, F begin, F end) {
             const auto index = query * width + id;
             visited.write(index, visited.read(index) + 1u);
@@ -222,7 +222,7 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
             visit_aggregate_ray(aggregate, xyz(origin), xyz(direction), extract<3>(origin), medium,
                                 visitor, &bounds_tests, &leaf_visits, begins.read(query));
         });
-        costs.write(query, make_uint2(bounds_tests, leaf_visits));
+        costs.write(query, make_uint2(bounds_tests.load(), leaf_visits.load()));
     };
     check(!kernel.build_error(), "aggregate DSL recording failed");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
@@ -359,19 +359,19 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
         using namespace sowilo::gpu::volume;
         const auto query = dispatch_id().x;
         const auto origin = origins.read(query), direction = directions.read(query);
-        Float nearest = extract<3>(origin);
-        UInt chosen = invalid, bounds_tests = 0u, leaf_visits = 0u;
+        Var<float> nearest = extract<3>(origin);
+        Var<std::uint32_t> chosen = invalid, bounds_tests = 0u, leaf_visits = 0u;
         visit_aggregate_ray(aggregate, xyz(origin), xyz(direction), extract<3>(origin), identities.read(query),
             [&](UInt id, F entry, F) {
-                if_((entry < nearest) | ((entry == nearest) & (id < chosen)), [&] {
-                    nearest = entry;
-                    chosen = id;
+                if_((entry < nearest.load()) | ((entry == nearest.load()) & (id < chosen.load())), [&] {
+                    nearest.store(entry);
+                    chosen.store(id);
                 });
             }, &bounds_tests, &leaf_visits, begins.read(query), &nearest);
-        UInt found = 0u;
-        if_(chosen != invalid, [&] { found = 1u; });
-        costs.write(query, make_uint4(bounds_tests, leaf_visits, chosen, found));
-        distance.write(query, nearest);
+        Var<std::uint32_t> found = 0u;
+        if_(chosen.load() != invalid, [&] { found.store(1u); });
+        costs.write(query, make_uint4(bounds_tests.load(), leaf_visits.load(), chosen.load(), found.load()));
+        distance.write(query, nearest.load());
     };
     check(!kernel.build_error(), "aggregate closest DSL recording failed");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
@@ -409,12 +409,12 @@ void groups_and_empty(Device &device) {
     Kernel1D default_kernel = [](BufferWrite<unsigned> out) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
-        UInt callbacks = 0u;
+        Var<std::uint32_t> callbacks = 0u;
         const GpuVolumeAggregate absent;
         visit_aggregate_ray(absent, Float3{float3{}}, Float3{float3{1, 0, 0}}, Float{1.f}, UInt{0u},
-                            [&](UInt, F, F) { callbacks += 1u; });
-        visit_aggregate_point(absent, Float3{float3{}}, UInt{0u}, [&](UInt) { callbacks += 1u; });
-        out.write(0u, callbacks);
+                            [&](UInt, F, F) { callbacks.store(callbacks.load() + (1u)); });
+        visit_aggregate_point(absent, Float3{float3{}}, UInt{0u}, [&](UInt) { callbacks.store(callbacks.load() + (1u)); });
+        out.write(0u, callbacks.load());
     };
     check(default_kernel.captures().empty(), "absent aggregate captured empty resources");
     const auto default_pipeline = require(device.compile(default_kernel));
@@ -590,40 +590,40 @@ void conservative_local_frames(Device &device) {
             const Float3 origin = to_runes(test.origin), direction = to_runes(test.direction);
             auto local = [&](V3 p, bool point) {
                 auto row = [&](unsigned r) {
-                    auto value = extract<0>(p) * test.world_to_local(r, 0) +
+                    Var<float> value = extract<0>(p) * test.world_to_local(r, 0) +
                                  extract<1>(p) * test.world_to_local(r, 1) +
                                  extract<2>(p) * test.world_to_local(r, 2);
-                    if (point) value = value + test.world_to_local(r, 3);
-                    return value;
+                    if (point) value.store(value.load() + test.world_to_local(r, 3));
+                    return value.load();
                 };
                 return make_float3(row(0), row(1), row(2));
             };
             const auto o = local(origin, true), d = local(direction, false);
-            Float enter = 0.f, exit = test.limit;
-            Bool hit = true;
+            Var<float> enter = 0.f, exit = test.limit;
+            Var<bool> hit = true;
             auto narrow = [&](F p, F w, float lo, float hi) {
-                if_else(w == 0.f, [&] { hit = hit & (p >= lo) & (p <= hi); }, [&] {
+                if_else(w == 0.f, [&] { hit.store(hit.load() & (p >= lo) & (p <= hi)); }, [&] {
                     const auto a0 = (lo - p) / w, a1 = (hi - p) / w;
-                    enter = maximum(enter, minimum(a0, a1));
-                    exit = minimum(exit, maximum(a0, a1));
+                    enter.store(maximum(enter.load(), minimum(a0, a1)));
+                    exit.store(minimum(exit.load(), maximum(a0, a1)));
                 });
             };
             narrow(extract<0>(o), extract<0>(d), test.local.min.x, test.local.max.x);
             narrow(extract<1>(o), extract<1>(d), test.local.min.y, test.local.max.y);
             narrow(extract<2>(o), extract<2>(d), test.local.min.z, test.local.max.z);
-            const Float t = test.use_entry ? Float{enter} : Float{.5f};
-            hit = hit & (exit > enter) & (t >= enter) & (t < exit);
-            UInt covered = 0u, lost = 0u, point_covered = 0u, point_plain = 0u;
+            const Float t = test.use_entry ? Float{enter.load()} : Float{.5f};
+            hit.store(hit.load() & (exit.load() > enter.load()) & (t >= enter.load()) & (t < exit.load()));
+            Var<std::uint32_t> covered = 0u, lost = 0u, point_covered = 0u, point_plain = 0u;
             // These are [t,t] broad queries of the original world ray. The
             // independent narrow calculation never reconstructs a world point.
             visit_aggregate_ray(aggregate, origin, direction, t, UInt{0u},
-                [&](UInt, F, F) { covered += 1u; }, nullptr, nullptr, t);
+                [&](UInt, F, F) { covered.store(covered.load() + (1u)); }, nullptr, nullptr, t);
             visit_aggregate_ray(plain, origin, direction, t, UInt{0u},
-                [&](UInt, F, F) { lost += 1u; }, nullptr, nullptr, t);
-            visit_aggregate_point(aggregate, Float3{to_runes(test.point)}, UInt{0u}, [&](UInt) { point_covered += 1u; });
-            visit_aggregate_point(plain, Float3{to_runes(test.point)}, UInt{0u}, [&](UInt) { point_plain += 1u; });
-            out.write(0u, make_uint4(covered, lost, point_covered, point_plain));
-            recorded.write(0u, make_float4(t, enter, exit, cast<float>(hit)));
+                [&](UInt, F, F) { lost.store(lost.load() + (1u)); }, nullptr, nullptr, t);
+            visit_aggregate_point(aggregate, Float3{to_runes(test.point)}, UInt{0u}, [&](UInt) { point_covered.store(point_covered.load() + (1u)); });
+            visit_aggregate_point(plain, Float3{to_runes(test.point)}, UInt{0u}, [&](UInt) { point_plain.store(point_plain.load() + (1u)); });
+            out.write(0u, make_uint4(covered.load(), lost.load(), point_covered.load(), point_plain.load()));
+            recorded.write(0u, make_float4(t, enter.load(), exit.load(), cast<float>(hit.load())));
         };
         check(!kernel.build_error(), "independent local-frame cone DSL recording failed");
         const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
@@ -645,9 +645,9 @@ void conservative_local_frames(Device &device) {
     Kernel1D fallback_kernel = [=](BufferWrite<unsigned> out) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
-        UInt count = 0u;
-        visit_aggregate_point(aggregate, Float3{float3{100, 100, 100}}, UInt{0u}, [&](UInt) { count += 1u; });
-        out.write(0u, count);
+        Var<std::uint32_t> count = 0u;
+        visit_aggregate_point(aggregate, Float3{float3{100, 100, 100}}, UInt{0u}, [&](UInt) { count.store(count.load() + (1u)); });
+        out.write(0u, count.load());
     };
     const auto pipeline = require(device.compile(fallback_kernel));
     CommandEncoder commands;

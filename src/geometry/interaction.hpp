@@ -14,8 +14,8 @@ struct TriangleData {
     Float2 uv;
     Float3 grad_u;
     Float3 grad_v;
-    Float3 dpdu = runes::float3{};
-    Float4 barycentric_derivatives = runes::float4{};
+    Var<runes::float3> dpdu = runes::float3{};
+    Var<runes::float4> barycentric_derivatives = runes::float4{};
 };
 inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, bool derivatives = false) {
     const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index);
@@ -28,9 +28,9 @@ inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, boo
     const auto ng = scale(area_vector, 1.f / area2);
     const auto triangle_uvs = (scene.instance_flags->read(hit.instance_index) & TriangleUVs) != 0u;
     auto corner_uv = [&](U index, runes::float2 fallback) {
-        auto uv = scene.uvs->read(index);
-        if_(triangle_uvs & (extract<3>(scene.normals->read(index)) < 2.f), [&] { uv = fallback; });
-        return uv;
+        Var<runes::float2> uv = scene.uvs->read(index);
+        if_(triangle_uvs & (extract<3>(scene.normals->read(index)) < 2.f), [&] { uv.store(fallback); });
+        return uv.load();
     };
     const auto uv0 = corner_uv(extract<0>(triangle.indices), {0, 0}),
                uv1 = corner_uv(extract<1>(triangle.indices), {1, 0}),
@@ -50,13 +50,12 @@ inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, boo
         if_else(
             absolute(determinant) > 1e-9f,
             [&] {
-                result.dpdu = scale(scale(e1, dv2) - scale(e2, dv1), 1.f / determinant);
-                result.barycentric_derivatives =
-                    make_float4(dv2 / determinant, -dv1 / determinant, -du2 / determinant, du1 / determinant);
+                result.dpdu.store(scale(scale(e1, dv2) - scale(e2, dv1), 1.f / determinant));
+                result.barycentric_derivatives.store(make_float4(dv2 / determinant, -dv1 / determinant, -du2 / determinant, du1 / determinant));
             },
             [&] {
                 const Frame frame{ng};
-                result.dpdu = frame.tangent;
+                result.dpdu.store(frame.tangent.load());
             });
     }
     return result;
@@ -83,19 +82,19 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
                    normals.raw_ns};
     if (derivatives) {
         // Source normal maps use an orthogonal, right-handed shading frame.
-        result.dpdv = cross3(ns, data.dpdu);
-        result.dpdu = cross3(result.dpdv, ns);
-        if_(dot3(result.dpdu, result.dpdu) < 1e-20f, [&] {
+        result.dpdv.store(cross3(ns, data.dpdu.load()));
+        result.dpdu.store(cross3(result.dpdv.load(), ns));
+        if_(dot3(result.dpdu.load(), result.dpdu.load()) < 1e-20f, [&] {
             const Frame frame{ns};
-            result.dpdu = frame.tangent;
-            result.dpdv = frame.bitangent;
+            result.dpdu.store(frame.tangent.load());
+            result.dpdv.store(frame.bitangent.load());
         });
-        const auto d = data.barycentric_derivatives;
-        result.dndu = scale(normals.n1 - normals.n0, extract<0>(d)) + scale(normals.n2 - normals.n0, extract<1>(d));
-        result.dndv = scale(normals.n1 - normals.n0, extract<2>(d)) + scale(normals.n2 - normals.n0, extract<3>(d));
+        const auto d = data.barycentric_derivatives.load();
+        result.dndu.store(scale(normals.n1 - normals.n0, extract<0>(d)) + scale(normals.n2 - normals.n0, extract<1>(d)));
+        result.dndv.store(scale(normals.n1 - normals.n0, extract<2>(d)) + scale(normals.n2 - normals.n0, extract<3>(d)));
         if_(dot3(normals.raw_ns, ns) < 0.f, [&] {
-            result.dndu = -result.dndu;
-            result.dndv = -result.dndv;
+            result.dndu.store(-result.dndu.load());
+            result.dndv.store(-result.dndv.load());
         });
     }
     return result;

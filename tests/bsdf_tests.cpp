@@ -116,15 +116,15 @@ void bsdf_values(Device &device) {
         const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
         const auto importance = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
         const auto sample = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
-        out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
-        out.write(i * 5u + 1u, gpu::pack(sample.wi, sample.pdf.value));
-        out.write(i * 5u + 2u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
+        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
+        out.write(i * 5u + 2u, gpu::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
         out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
                                            gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
-                                           cast<float>(e.pdf.measure), gpu::diffuse_fresnel(m.eta)));
-        const auto co = gpu::absolute(gpu::dot3(s.wo, s.ns));
-        out.write(i * 5u + 4u, make_float4(gpu::dielectric_fresnel(co, m.eta), gpu::substrate_probability(m, co),
-                                           importance.pdf.value, extract<0>(importance.f)));
+                                           cast<float>(e.pdf.measure.load()), gpu::diffuse_fresnel(m.eta.load())));
+        const auto co = gpu::absolute(gpu::dot3(s.wo.load(), s.ns.load()));
+        out.write(i * 5u + 4u, make_float4(gpu::dielectric_fresnel(co, m.eta.load()), gpu::substrate_probability(m, co),
+                                           importance.pdf.value.load(), extract<0>(importance.f.load())));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     unsigned rejected = 0, diffuse = 0, glossy = 0;
@@ -243,7 +243,7 @@ void energy_conservation(Device &device) {
                              gpu::xyz(outgoing), Float2{float2{}},        Float{0.f},
                              Float{0.f}};
         const auto scattering = gpu::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
-        out.write(i, gpu::pack(scattering.weight, cast<float>(gpu::valid_scatter_pdf(scattering))));
+        out.write(i, gpu::pack(scattering.weight.load(), cast<float>(gpu::valid_scatter_pdf(scattering))));
     };
     const auto output = run(device, kernel, input, static_cast<std::uint32_t>(materials.size() * samples), 1);
     for (unsigned material = 0; material < materials.size(); ++material) {
@@ -420,13 +420,13 @@ void conductor_dielectric_values(Device &device) {
         const auto radiance = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
         const auto importance =
             gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
-        out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
-        out.write(i * 5u + 1u, gpu::pack(radiance.wi, radiance.pdf.value));
-        out.write(i * 5u + 2u, gpu::pack(radiance.weight, radiance.eta));
+        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, gpu::pack(radiance.wi.load(), radiance.pdf.value.load()));
+        out.write(i * 5u + 2u, gpu::pack(radiance.weight.load(), radiance.eta.load()));
         out.write(i * 5u + 3u,
-                  make_float4(cast<float>(radiance.flags), cast<float>(radiance.pdf.measure),
+                  make_float4(cast<float>(radiance.flags.load()), cast<float>(radiance.pdf.measure.load()),
                               cast<float>(gpu::is_delta(radiance)), cast<float>(gpu::transmits(radiance))));
-        out.write(i * 5u + 4u, gpu::pack(importance.weight, importance.eta));
+        out.write(i * 5u + 4u, gpu::pack(importance.weight.load(), importance.eta.load()));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     unsigned reflections = 0, transmissions = 0, inside_tir = 0;

@@ -68,12 +68,12 @@ std::vector<float4> evaluate_cases(Device &device, const std::vector<Case> &inpu
         const auto sample = gpu::sample_dielectric(m, s, extract<3>(ng), extract<3>(wi), extract<0>(draws));
         const auto importance = gpu::sample_dielectric(m, s, extract<3>(ng), extract<3>(wi), extract<0>(draws),
                                                        gpu::TransportMode::Importance);
-        out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
-        out.write(i * 5u + 1u, gpu::pack(ei.f, ei.pdf.value));
-        out.write(i * 5u + 2u, gpu::pack(sample.wi, sample.pdf.value));
-        out.write(i * 5u + 3u, gpu::pack(sample.weight, sample.eta));
-        out.write(i * 5u + 4u, make_float4(extract<0>(importance.weight), cast<float>(sample.flags),
-                                           cast<float>(sample.pdf.measure), importance.eta));
+        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, gpu::pack(ei.f.load(), ei.pdf.value.load()));
+        out.write(i * 5u + 2u, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
+        out.write(i * 5u + 3u, gpu::pack(sample.weight.load(), sample.eta.load()));
+        out.write(i * 5u + 4u, make_float4(extract<0>(importance.weight.load()), cast<float>(sample.flags.load()),
+                                           cast<float>(sample.pdf.measure.load()), importance.eta.load()));
     };
     return run(device, kernel, data, static_cast<unsigned>(inputs.size()), 5);
 }

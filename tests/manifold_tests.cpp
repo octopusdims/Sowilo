@@ -68,20 +68,23 @@ std::vector<Result> connections(Device &device, const HostScene &host, std::span
                               gpu::Float2{runes::float2{}},
                               gpu::Float{0.f},
                               gpu::Float{0.f}};
-        receiver.position = float3{0, 0, 0};
-        receiver.ng = receiver.ns = receiver.wo = float3{0, 0, 1};
-        receiver.uv = float2{};
-        receiver.footprint_u = receiver.footprint_v = 0.f;
+        receiver.position.store(float3{0, 0, 0});
+        receiver.ng.store(float3{0, 0, 1});
+        receiver.ns.store(float3{0, 0, 1});
+        receiver.wo.store(float3{0, 0, 1});
+        receiver.uv.store(float2{});
+        receiver.footprint_u.store(0.f);
+        receiver.footprint_v.store(0.f);
         const gpu::manifold::Target target{make_float3(extract<0>(query), extract<1>(query), extract<2>(query)),
                                            Float3{to_runes(target_normal)}};
         const auto result =
             seed ? gpu::manifold::solve(scene, materials, receiver, target, cast<unsigned>(extract<3>(query)),
                                         gpu::normalized(Float3{to_runes(*seed)}))
                  : gpu::manifold::solve(scene, materials, receiver, target, cast<unsigned>(extract<3>(query)));
-        output.write(i * 3u, gpu::pack(result.direction, result.geometry));
-        output.write(i * 3u + 1u, gpu::pack(result.last_direction, Float{0.f}));
-        output.write(i * 3u + 2u, gpu::pack(result.weight, Float{0.f}));
-        status.write(i, make_uint2(cast<unsigned>(result.valid), result.vertices));
+        output.write(i * 3u, gpu::pack(result.direction.load(), result.geometry.load()));
+        output.write(i * 3u + 1u, gpu::pack(result.last_direction.load(), Float{0.f}));
+        output.write(i * 3u + 2u, gpu::pack(result.weight.load(), Float{0.f}));
+        status.write(i, make_uint2(cast<unsigned>(result.valid.load()), result.vertices.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -273,8 +276,8 @@ void critical_angle(Device &device) {
     auto status = device.create_buffer<uint2>(2);
     Kernel1D kernel = [=](BufferWrite<uint2> status) {
         const auto i = dispatch_id().x;
-        Float angle = static_cast<float>(critical - step);
-        if_(i == 1u, [&] { angle = static_cast<float>(critical + step); });
+        Var<float> angle = static_cast<float>(critical - step);
+        if_(i == 1u, [&] { angle.store(static_cast<float>(critical + step)); });
         gpu::Surface receiver{Float3{float3{}},
                               Float3{float3{0, 0, 1}},
                               Float3{float3{0, 0, 1}},
@@ -284,9 +287,9 @@ void critical_angle(Device &device) {
                               Float{0.f}};
         const auto path = gpu::manifold::walk(scene, materials, receiver,
                                               gpu::manifold::Target{Float3{float3{0, 0, 2}}, Float3{float3{0, 0, -1}}},
-                                              make_float3(sin(angle), Float{0.f}, cos(angle)), UInt{1u},
+                                              make_float3(sin(angle.load()), Float{0.f}, cos(angle.load())), UInt{1u},
                                               [](gpu::V3, gpu::V3, gpu::V3, const gpu::Hit &, bool) {});
-        status.write(i, make_uint2(cast<unsigned>(path.valid), path.vertices));
+        status.write(i, make_uint2(cast<unsigned>(path.valid.load()), path.vertices.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -369,23 +372,23 @@ void curved_derivatives(Device &device) {
                               Float{0.f}};
         const auto central = gpu::normalized(Float3{float3{.079f, .041f, 1.f}});
         const gpu::Frame frame{central};
-        Float3 direction = central;
+        Var<runes::float3> direction = central;
         if_(i > 0u, [&] {
-            Float h = .001f;
-            if_(i > 4u, [&] { h = .0005f; });
+            Var<float> h = .001f;
+            if_(i > 4u, [&] { h.store(.0005f); });
             const auto axis = (i - 1u) % 4u;
-            Float3 tangent = frame.tangent;
-            if_(axis >= 2u, [&] { tangent = frame.bitangent; });
-            if_((axis % 2u) == 1u, [&] { h = -h; });
-            direction = gpu::normalized(central + gpu::scale(tangent, h));
+            Var<runes::float3> tangent = frame.tangent.load();
+            if_(axis >= 2u, [&] { tangent.store(frame.bitangent.load()); });
+            if_((axis % 2u) == 1u, [&] { h.store(-h.load()); });
+            direction.store(gpu::normalized(central + gpu::scale(tangent.load(), h.load())));
         });
         const auto path = gpu::manifold::walk(
             scene, materials, receiver, gpu::manifold::Target{Float3{float3{0, 0, 3}}, Float3{float3{0, 0, -1}}},
-            direction, UInt{2u}, [](gpu::V3, gpu::V3, gpu::V3, const gpu::Hit &, bool) {});
-        output.write(i * 3u, gpu::pack(path.position, Float{0.f}));
-        output.write(i * 3u + 1u, gpu::pack(path.dpdu, Float{0.f}));
-        output.write(i * 3u + 2u, gpu::pack(path.dpdv, Float{0.f}));
-        status.write(i, make_uint2(cast<unsigned>(path.valid), path.vertices));
+            direction.load(), UInt{2u}, [](gpu::V3, gpu::V3, gpu::V3, const gpu::Hit &, bool) {});
+        output.write(i * 3u, gpu::pack(path.position.load(), Float{0.f}));
+        output.write(i * 3u + 1u, gpu::pack(path.dpdu.load(), Float{0.f}));
+        output.write(i * 3u + 2u, gpu::pack(path.dpdv.load(), Float{0.f}));
+        status.write(i, make_uint2(cast<unsigned>(path.valid.load()), path.vertices.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -515,7 +518,7 @@ void volume_receiver(Device &device) {
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> output, BufferWrite<std::uint32_t> status) {
         const auto i = dispatch_id().x;
-        UInt state = sampling::pcg_hash(i + 379u), invalid = 0u;
+        Var<std::uint32_t> state = sampling::pcg_hash(i + 379u), invalid = 0u;
         gpu::Surface receiver{Float3{float3{}}, Float3{float3{}}, Float3{float3{}}, Float3{float3{0, 0, 1}},
                               Float2{float2{}}, Float{0.f},       Float{0.f}};
         const auto selection = sampling::pcg_step(state);
@@ -524,16 +527,16 @@ void volume_receiver(Device &device) {
         const auto connection =
             gpu::manifold::sample(scene, resources.materials, resources.lights, resources.light_sampler,
                                   resources.manifold_seeds, receiver, UInt{2u}, selection, u, v, seed_selection);
-        Float3 radiance = float3{};
-        if_(connection.path.valid, [&] {
+        Var<runes::float3> radiance = float3{};
+        if_(connection.path.valid.load(), [&] {
             const auto incident = gpu::manifold::incident_radiance(
                 scene, resources.materials, resources.volumes, receiver, connection, UInt{1u},
                 sampling::pcg_step(state), invalid, gpu::volume::TransmittanceMethod{}, {});
-            const gpu::volume::PhaseMixture phase(resources.volumes, receiver.position, UInt{1u});
-            radiance = incident * phase.evaluate(Float3{float3{0, 0, 1}}, connection.path.direction).value;
+            gpu::volume::PhaseMixture phase(resources.volumes, receiver.position.load(), UInt{1u});
+            radiance.store(incident * phase.evaluate(Float3{float3{0, 0, 1}}, connection.path.direction.load()).value);
         });
-        output.write(i, radiance);
-        status.write(i, invalid);
+        output.write(i, radiance.load());
+        status.write(i, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -670,37 +673,37 @@ void volume_guiding_receiver(Device &device) {
     auto status = device.create_buffer<uint4>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<uint4> errors) {
         const auto i = dispatch_id().x;
-        UInt state = sampling::pcg_hash(i + 379u), invalid = 0u;
+        Var<std::uint32_t> state = sampling::pcg_hash(i + 379u), invalid = 0u;
         gpu::Surface receiver{Float3{float3{}}, Float3{float3{}}, Float3{float3{}}, Float3{float3{0, 0, 1}},
                               Float2{float2{}}, Float{0.f}, Float{0.f}};
         const gpu::volume::RayPoint point{Float3{float3{0, 0, -.5f}}, Float3{float3{0, 0, 1}},
                                           Float{.5f}, Float{3.5f}};
-        const gpu::volume::GuidedPhaseMixture phase(resources.volumes, point, resources.volume_direction_guide, UInt{1u});
+        gpu::volume::GuidedPhaseMixture phase(resources.volumes, point, resources.volume_direction_guide, UInt{1u});
         const auto selection = sampling::pcg_step(state);
         const auto u = gpu::random(state), v = gpu::random(state);
         const auto seed_selection = sampling::pcg_step(state);
         const auto connection =
             gpu::manifold::sample(scene, resources.materials, resources.lights, resources.light_sampler,
                                   resources.manifold_seeds, receiver, UInt{2u}, selection, u, v, seed_selection);
-        Float3 radiance = float3{}, value = float3{};
-        Float density = 0.f;
-        UInt measure = static_cast<unsigned>(gpu::PdfMeasure::None);
-        if_(connection.path.valid, [&] {
-            const auto evaluation = phase.evaluate(Float3{float3{0, 0, 1}}, connection.path.direction);
+        Var<runes::float3> radiance = float3{}, value = float3{};
+        Var<float> density = 0.f;
+        Var<std::uint32_t> measure = static_cast<unsigned>(gpu::PdfMeasure::None);
+        if_(connection.path.valid.load(), [&] {
+            const auto evaluation = phase.evaluate(Float3{float3{0, 0, 1}}, connection.path.direction.load());
             const auto incident = gpu::manifold::incident_radiance(
                 scene, resources.materials, resources.volumes, receiver, connection, UInt{1u},
                 sampling::pcg_step(state), invalid, gpu::volume::TransmittanceMethod{}, {});
             // Same value-only contribution as MegaPath's volume manifold
             // callback. Dividing by the mixed directional PDF would be wrong.
-            radiance = evaluation.value * incident;
-            value = evaluation.value;
-            density = evaluation.pdf.value;
-            measure = evaluation.pdf.measure;
+            radiance.store(evaluation.value * incident);
+            value.store(evaluation.value);
+            density.store(evaluation.pdf.value);
+            measure.store(evaluation.pdf.measure);
         });
-        out.write(i * 3u, gpu::pack(radiance, density));
-        out.write(i * 3u + 1u, gpu::pack(connection.path.direction, Float{0.f}));
-        out.write(i * 3u + 2u, gpu::pack(value, cast<float>(phase.guide_active())));
-        errors.write(i, make_uint4(invalid, cast<unsigned>(connection.path.valid), measure, connection.path.vertices));
+        out.write(i * 3u, gpu::pack(radiance.load(), density.load()));
+        out.write(i * 3u + 1u, gpu::pack(connection.path.direction.load(), Float{0.f}));
+        out.write(i * 3u + 2u, gpu::pack(value.load(), cast<float>(phase.guide_active())));
+        errors.write(i, make_uint4(invalid.load(), cast<unsigned>(connection.path.valid.load()), measure.load(), connection.path.vertices.load()));
     };
     check(!kernel.build_error(), "cached volume MNEE kernel recording failed");
     std::cout << "cached volume MNEE compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;

@@ -125,12 +125,12 @@ void numerical_values(Device &device) {
         const auto e = gpu::evaluate_conductor(m, s, gpu::xyz(wi));
         const auto importance = gpu::evaluate_conductor(m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
         const auto sample = gpu::sample_conductor(m, s, Float{.7f}, extract<3>(k), extract<3>(ng));
-        out.write(index * 5u, gpu::pack(e.f, e.pdf.value));
-        out.write(index * 5u + 1u, gpu::pack(importance.f, importance.pdf.value));
-        out.write(index * 5u + 2u, gpu::pack(sample.wi, sample.pdf.value));
-        out.write(index * 5u + 3u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
-        out.write(index * 5u + 4u, make_float4(cast<float>(sample.flags), sample.eta,
-                                               cast<float>(gpu::is_delta(sample)), cast<float>(e.pdf.measure)));
+        out.write(index * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(index * 5u + 1u, gpu::pack(importance.f.load(), importance.pdf.value.load()));
+        out.write(index * 5u + 2u, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
+        out.write(index * 5u + 3u, gpu::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
+        out.write(index * 5u + 4u, make_float4(cast<float>(sample.flags.load()), sample.eta.load(),
+                                               cast<float>(gpu::is_delta(sample)), cast<float>(e.pdf.measure.load())));
     };
     const auto values = run(device, kernel, data, static_cast<unsigned>(inputs.size()), 5);
     unsigned nulls = 0, valid = 0;
@@ -208,7 +208,7 @@ void integrated_energy_and_density(Device &device) {
                              gpu::xyz(wo),     Float2{float2{}},        Float{0.f},
                              Float{0.f}};
         const auto sample = gpu::sample_conductor(m, s, Float{.5f}, extract<0>(draws), extract<1>(draws));
-        out.write(i, gpu::pack(sample.weight, cast<float>(gpu::valid_scatter_pdf(sample))));
+        out.write(i, gpu::pack(sample.weight.load(), cast<float>(gpu::valid_scatter_pdf(sample))));
     };
     const auto result = run(device, kernel, data, static_cast<unsigned>(materials.size()) * samples, 1);
     for (unsigned k = 0; k != materials.size(); ++k) {

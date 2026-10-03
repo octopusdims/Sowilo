@@ -14,34 +14,41 @@ struct Target {
     Float3 position, normal;
 };
 struct Connection {
-    Bool valid{false};
-    Bool reversed{false};
-    Float3 direction = runes::float3{}, last_direction = runes::float3{};
-    Float geometry{0.f};
-    Float3 weight = runes::float3{1, 1, 1};
-    UInt vertices{0u};
+    Var<bool> valid{false};
+    Var<bool> reversed{false};
+    Var<runes::float3> direction = runes::float3{}, last_direction = runes::float3{};
+    Var<float> geometry{0.f};
+    Var<runes::float3> weight = runes::float3{1, 1, 1};
+    Var<std::uint32_t> vertices{0u};
     Chain chain;
+    void store(const Connection &other) {
+        valid.store(other.valid.load()); reversed.store(other.reversed.load());
+        direction.store(other.direction.load()); last_direction.store(other.last_direction.load());
+        geometry.store(other.geometry.load()); weight.store(other.weight.load());
+        vertices.store(other.vertices.load()); chain.store(other.chain);
+    }
+
 };
 
 struct DifferentialRay {
-    Float3 position, direction;
-    Float3 dpdu = runes::float3{}, dpdv = runes::float3{};
-    Float3 dddu, dddv;
+    Var<runes::float3> position, direction;
+    Var<runes::float3> dpdu = runes::float3{}, dpdv = runes::float3{};
+    Var<runes::float3> dddu, dddv;
     explicit DifferentialRay(V3 p, V3 d)
-        : position{p}, direction{d}, dddu{Frame{d}.tangent}, dddv{Frame{d}.bitangent} {}
+        : position{p}, direction{d}, dddu{Frame{d}.tangent.load()}, dddv{Frame{d}.bitangent.load()} {}
 
     Float3 intersect_derivative(V3 dp, V3 dd, F distance, V3 normal) const {
         const auto delta = dp + scale(dd, distance);
-        return delta - scale(direction, dot3(normal, delta) / dot3(normal, direction));
+        return delta - scale(direction.load(), dot3(normal, delta) / dot3(normal, direction.load()));
     }
 };
 
 struct Walk {
-    Bool valid{false};
-    Float3 position = runes::float3{}, last_direction = runes::float3{};
-    Float3 dpdu = runes::float3{}, dpdv = runes::float3{};
-    Float3 weight = runes::float3{1, 1, 1};
-    UInt vertices{0u};
+    Var<bool> valid{false};
+    Var<runes::float3> position = runes::float3{}, last_direction = runes::float3{};
+    Var<runes::float3> dpdu = runes::float3{}, dpdv = runes::float3{};
+    Var<runes::float3> weight = runes::float3{1, 1, 1};
+    Var<std::uint32_t> vertices{0u};
 };
 
 // Eliminate internal vertices by exact reflection/refraction. Projection
@@ -51,85 +58,85 @@ template <typename Segment>
 Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver, const Target &target,
           V3 direction, const Chain &chain, Segment &&segment) {
     Walk result;
-    DifferentialRay ray{receiver.position, direction};
-    Float3 origin = offset_ray_origin(receiver.position, receiver.ng, direction, receiver.position_error);
-    while_([&] { return chain.valid & (result.vertices < chain.count); },
+    DifferentialRay ray{receiver.position.load(), direction};
+    Var<runes::float3> origin = offset_ray_origin(receiver.position.load(), receiver.ng.load(), direction, receiver.position_error.load());
+    while_([&] { return chain.valid.load() & (result.vertices.load() < chain.count.load()); },
            [&] {
-               const auto hit = trace_scene(scene, Ray{origin, ray.direction, Float{0.f}, Float{ray_max}});
+               const auto hit = trace_scene(scene, Ray{origin.load(), ray.direction.load(), Float{0.f}, Float{ray_max}});
                if_(!hit.hit, [&] { break_(); });
-               const auto vertex = interaction(scene, materials, hit, ray.direction);
+               const auto vertex = interaction(scene, materials, hit, ray.direction.load());
                const auto &surface = vertex.surface;
-               if_(!vertex.null_boundary & !matches(chain, result.vertices, hit.instance_index, vertex.event), [&] {
+               if_(!vertex.null_boundary.load() & !matches(chain, result.vertices.load(), hit.instance_index, vertex.event.load()), [&] {
                    // Visibility is independent of projection. An unrelated obstacle
                    // must not prevent Newton from reaching its intended caster.
-                   origin = offset_ray_origin(surface.position, surface.ng, ray.direction, surface.position_error);
+                   origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), ray.direction.load(), surface.position_error.load()));
                    continue_();
                });
-               if_(!vertex.null_boundary & !vertex.supported, [&] { break_(); });
-               const auto distance = dot3(surface.position - ray.position, ray.direction);
-               const auto pu = ray.intersect_derivative(ray.dpdu, ray.dddu, distance, surface.ng);
-               const auto pv = ray.intersect_derivative(ray.dpdv, ray.dddv, distance, surface.ng);
-               if_(vertex.null_boundary, [&] {
-                   segment(ray.position, surface.position, ray.direction, hit, true);
-                   ray.position = surface.position;
-                   ray.dpdu = pu;
-                   ray.dpdv = pv;
-                   origin = offset_ray_origin(surface.position, surface.ng, ray.direction, surface.position_error);
+               if_(!vertex.null_boundary.load() & !vertex.supported.load(), [&] { break_(); });
+               const auto distance = dot3(surface.position.load() - ray.position.load(), ray.direction.load());
+               const auto pu = ray.intersect_derivative(ray.dpdu.load(), ray.dddu.load(), distance, surface.ng.load());
+               const auto pv = ray.intersect_derivative(ray.dpdv.load(), ray.dddv.load(), distance, surface.ng.load());
+               if_(vertex.null_boundary.load(), [&] {
+                   segment(ray.position.load(), surface.position.load(), ray.direction.load(), hit, true);
+                   ray.position.store(surface.position.load());
+                   ray.dpdu.store(pu);
+                   ray.dpdv.store(pv);
+                   origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), ray.direction.load(), surface.position_error.load()));
                    continue_();
                });
 
                const auto scattered = sample_smooth(vertex);
-               if_(!accepted_event(vertex.event, scattered), [&] { break_(); });
+               if_(!accepted_event(vertex.event.load(), scattered), [&] { break_(); });
 
-               Float3 n = surface.ns;
-               if_(dot3(n, ray.direction) > 0.f, [&] { n = -n; });
-               const SmoothNormalDifferential normal{scene, hit, n};
+               Var<runes::float3> n = surface.ns.load();
+               if_(dot3(n.load(), ray.direction.load()) > 0.f, [&] { n.store(-n.load()); });
+               const SmoothNormalDifferential normal{scene, hit, n.load()};
                const auto nu = normal.evaluate(pu), nv = normal.evaluate(pv);
-               const auto ci = clamp(-dot3(n, ray.direction), 0.f, 1.f);
-               Float3 du = ray.dddu, dv = ray.dddv;
+               const auto ci = clamp(-dot3(n.load(), ray.direction.load()), 0.f, 1.f);
+               Var<runes::float3> du = ray.dddu.load(), dv = ray.dddv.load();
                if_else(
-                   vertex.event == static_cast<unsigned>(Event::Reflection),
+                   vertex.event.load() == static_cast<unsigned>(Event::Reflection),
                    [&] {
-                       du = reflect_derivative(ray.direction, ray.dddu, n, nu);
-                       dv = reflect_derivative(ray.direction, ray.dddv, n, nv);
+                       du.store(reflect_derivative(ray.direction.load(), ray.dddu.load(), n.load(), nu));
+                       dv.store(reflect_derivative(ray.direction.load(), ray.dddv.load(), n.load(), nv));
                    },
                    [&] {
-                       if_(vertex.eta != 1.f, [&] {
-                           const auto mu = 1.f / vertex.eta;
-                           const auto ct = sqrt(1.f - maximum(1.f - ci * ci, 0.f) / (vertex.eta * vertex.eta));
-                           const auto q = ci / vertex.eta - ct;
+                       if_(vertex.eta.load() != 1.f, [&] {
+                           const auto mu = 1.f / vertex.eta.load();
+                           const auto ct = sqrt(1.f - maximum(1.f - ci * ci, 0.f) / (vertex.eta.load() * vertex.eta.load()));
+                           const auto q = ci / vertex.eta.load() - ct;
                            auto derivative = [&](V3 dd, V3 dn) {
-                               const auto dc = -dot3(dn, ray.direction) - dot3(n, dd);
-                               return scale(dd, mu) + scale(n, (mu - mu * mu * ci / ct) * dc) + scale(dn, q);
+                               const auto dc = -dot3(dn, ray.direction.load()) - dot3(n.load(), dd);
+                               return scale(dd, mu) + scale(n.load(), (mu - mu * mu * ci / ct) * dc) + scale(dn, q);
                            };
-                           du = derivative(ray.dddu, nu);
-                           dv = derivative(ray.dddv, nv);
+                           du.store(derivative(ray.dddu.load(), nu));
+                           dv.store(derivative(ray.dddv.load(), nv));
                        });
                    });
-               segment(ray.position, surface.position, ray.direction, hit, true);
-               result.vertices += 1u;
-               result.weight *= scale(scattered.weight, scattered.pdf.value);
-               ray.position = surface.position;
-               ray.direction = normalized(scattered.wi);
-               ray.dpdu = pu;
-               ray.dpdv = pv;
-               ray.dddu = du;
-               ray.dddv = dv;
-               origin = offset_ray_origin(surface.position, surface.ng, ray.direction, surface.position_error);
+               segment(ray.position.load(), surface.position.load(), ray.direction.load(), hit, true);
+               result.vertices.store(result.vertices.load() + (1u));
+               result.weight.store(result.weight.load() * (scale(scattered.weight.load(), scattered.pdf.value.load())));
+               ray.position.store(surface.position.load());
+               ray.direction.store(normalized(scattered.wi.load()));
+               ray.dpdu.store(pu);
+               ray.dpdv.store(pv);
+               ray.dddu.store(du.load());
+               ray.dddv.store(dv.load());
+               origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), ray.direction.load(), surface.position_error.load()));
            });
-    if_(chain.valid & (chain.count > 0u) & (result.vertices == chain.count), [&] {
-        const auto cosine = dot3(ray.direction, target.normal);
+    if_(chain.valid.load() & (chain.count.load() > 0u) & (result.vertices.load() == chain.count.load()), [&] {
+        const auto cosine = dot3(ray.direction.load(), target.normal);
         if_(absolute(cosine) > 1e-7f, [&] {
-            const auto end = dot3(target.position - origin, target.normal) / cosine;
+            const auto end = dot3(target.position - origin.load(), target.normal) / cosine;
             if_(end > 0.f, [&] {
-                result.position = origin + scale(ray.direction, end);
-                result.last_direction = ray.direction;
-                const auto distance = dot3(result.position - ray.position, ray.direction);
-                result.dpdu = ray.intersect_derivative(ray.dpdu, ray.dddu, distance, target.normal);
-                result.dpdv = ray.intersect_derivative(ray.dpdv, ray.dddv, distance, target.normal);
-                result.valid = true;
+                result.position.store(origin.load() + scale(ray.direction.load(), end));
+                result.last_direction.store(ray.direction.load());
+                const auto distance = dot3(result.position.load() - ray.position.load(), ray.direction.load());
+                result.dpdu.store(ray.intersect_derivative(ray.dpdu.load(), ray.dddu.load(), distance, target.normal));
+                result.dpdv.store(ray.intersect_derivative(ray.dpdv.load(), ray.dddv.load(), distance, target.normal));
+                result.valid.store(true);
                 const Hit endpoint{Bool{false}, Float{end}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
-                segment(ray.position, result.position, ray.direction, endpoint, false);
+                segment(ray.position.load(), result.position.load(), ray.direction.load(), endpoint, false);
             });
         });
     });
@@ -147,28 +154,28 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
                         const Target &target, const Chain &chain, V3 seed) {
     Connection result;
-    result.chain = chain;
-    const auto delta = target.position - receiver.position;
+    result.chain.store(chain);
+    const auto delta = target.position - receiver.position.load();
     const auto distance2 = dot3(delta, delta);
     const Frame endpoint_frame{target.normal};
-    Float3 direction = normalized(seed), best_direction = direction, step = runes::float3{};
-    Float best_error = std::numeric_limits<float>::max();
-    if_(result.chain.valid, [&] {
+    Var<runes::float3> direction = normalized(seed), best_direction = direction.load(), step = runes::float3{};
+    Var<float> best_error = std::numeric_limits<float>::max();
+    if_(result.chain.valid.load(), [&] {
         for_(0u, 32u, 1u, [&](UInt iteration) {
             const auto path =
-                walk(scene, materials, receiver, target, direction, result.chain, [](V3, V3, V3, const Hit &, bool) {});
-            const auto residual = path.position - target.position;
+                walk(scene, materials, receiver, target, direction.load(), result.chain, [](V3, V3, V3, const Hit &, bool) {});
+            const auto residual = path.position.load() - target.position;
             const auto error = dot3(residual, residual);
-            if_(path.valid & (error < best_error), [&] {
-                const auto a = dot3(endpoint_frame.tangent, path.dpdu), b = dot3(endpoint_frame.tangent, path.dpdv);
-                const auto c = dot3(endpoint_frame.bitangent, path.dpdu), d = dot3(endpoint_frame.bitangent, path.dpdv);
+            if_(path.valid.load() & (error < best_error.load()), [&] {
+                const auto a = dot3(endpoint_frame.tangent.load(), path.dpdu.load()), b = dot3(endpoint_frame.tangent.load(), path.dpdv.load());
+                const auto c = dot3(endpoint_frame.bitangent.load(), path.dpdu.load()), d = dot3(endpoint_frame.bitangent.load(), path.dpdv.load());
                 const auto scale_j = maximum(maximum(absolute(a), absolute(b)), maximum(absolute(c), absolute(d)));
                 if_(!(scale_j > 0.f) | !isfinite(scale_j), [&] { break_(); });
                 const auto an = a / scale_j, bn = b / scale_j, cn = c / scale_j, dn = d / scale_j;
                 const auto determinant = an * dn - bn * cn;
                 if_((determinant == 0.f) | !isfinite(determinant), [&] { break_(); });
-                const auto x = dot3(endpoint_frame.tangent, residual) / scale_j,
-                           y = dot3(endpoint_frame.bitangent, residual) / scale_j;
+                const auto x = dot3(endpoint_frame.tangent.load(), residual) / scale_j,
+                           y = dot3(endpoint_frame.bitangent.load(), residual) / scale_j;
                 const auto du = (bn * y - dn * x) / determinant, dv = (cn * x - an * y) / determinant;
                 // Near critical angles J amplifies the rounding of a unit ray.
                 // Keep angular convergence and allow for amplified roundoff;
@@ -177,25 +184,25 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                 const auto tolerance = 1e-5f * sqrt(distance2) + 0x1p-21f * norm_j;
                 if_((error <= tolerance * tolerance) & (du * du + dv * dv <= angular_tolerance * angular_tolerance),
                     [&] {
-                        result.geometry = (1.f / (scale_j * absolute(determinant))) / scale_j;
-                        result.valid = (result.geometry > 0.f) & isfinite(result.geometry) & finite3(path.weight);
-                        result.reversed = determinant < 0.f;
-                        result.direction = direction;
-                        result.last_direction = path.last_direction;
-                        result.weight = path.weight;
-                        result.vertices = path.vertices;
+                        result.geometry.store((1.f / (scale_j * absolute(determinant))) / scale_j);
+                        result.valid.store((result.geometry.load() > 0.f) & isfinite(result.geometry.load()) & finite3(path.weight.load()));
+                        result.reversed.store(determinant < 0.f);
+                        result.direction.store(direction.load());
+                        result.last_direction.store(path.last_direction.load());
+                        result.weight.store(path.weight.load());
+                        result.vertices.store(path.vertices.load());
                         break_();
                     });
-                best_direction = direction;
-                best_error = error;
-                const Frame frame{direction};
-                step = scale(frame.tangent, du) + scale(frame.bitangent, dv);
-                direction = normalized(best_direction + step);
+                best_direction.store(direction.load());
+                best_error.store(error);
+                const Frame frame{direction.load()};
+                step.store(scale(frame.tangent.load(), du) + scale(frame.bitangent.load(), dv));
+                direction.store(normalized(best_direction.load() + step.load()));
                 continue_();
             });
             if_(iteration == 0u, [&] { break_(); });
-            step = scale(step, .5f);
-            direction = normalized(best_direction + step);
+            step.store(scale(step.load(), .5f));
+            direction.store(normalized(best_direction.load() + step.load()));
         });
     });
     return result;
@@ -210,12 +217,12 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
 
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
                         const Target &target, U max_vertices) {
-    return solve(scene, materials, receiver, target, max_vertices, normalized(target.position - receiver.position));
+    return solve(scene, materials, receiver, target, max_vertices, normalized(target.position - receiver.position.load()));
 }
 
 inline Bool same_root(const Connection &a, const Chain &chain, V3 direction, const Bool &reversed) {
-    const auto difference = a.direction - direction;
-    return a.valid & (a.reversed == reversed) & same_chain(a.chain, chain) &
+    const auto difference = a.direction.load() - direction;
+    return a.valid.load() & (a.reversed.load() == reversed) & same_chain(a.chain, chain) &
            (dot3(difference, difference) < root_tolerance * root_tolerance);
 }
 

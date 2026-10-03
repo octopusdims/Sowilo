@@ -1,3 +1,4 @@
+#include "reference/gpu_volumes.hpp"
 #include "volume/direct_sampling.hpp"
 #include "volume/functional_sampling.hpp"
 #include "volume/emission_tracking.hpp"
@@ -94,7 +95,7 @@ struct Fixture {
     }
     // Descriptor checks retain the compatibility API; physical Walker queries
     // and all trackers use upload() and the selected implementation above.
-    GpuVolumes upload_legacy(Device &device, bool modulated = false,
+    LegacyGpuVolumes upload_legacy(Device &device, bool modulated = false,
                              VolumeControlKind control = VolumeControlKind::Constant) const {
         auto m = medium;
         if (modulated) { m.kind = MediumKind::Grid; m.grid = density; }
@@ -164,7 +165,7 @@ void bounds_contract(Device &device) {
         {.kind = VolumeControlKind::TrilinearContinuous});
     const auto overlap = test_upload_volumes(device, std::array{fixture.medium}, std::array{fixture.region, fixture.region},
         nullptr, {.kind = VolumeControlKind::TrilinearContinuous});
-    const auto field_bytes = [](const GpuVolumes &v) { return v.runtime ? v.runtime->asset_bytes : v.field_bytes; };
+    const auto field_bytes = [](const GpuVolumes &v) { return v.runtime->asset_bytes; };
     check(field_bytes(no_density) > 0 && field_bytes(overlap) == field_bytes(no_density),
           "repeated extinction instances upload the same field twice");
     constexpr unsigned samples = 129, stride = 5, cases = 5;
@@ -183,10 +184,10 @@ void bounds_contract(Device &device) {
             const auto residual = value - control.at(t);
             const auto at = id * (stride * cases) + case_index++ * stride;
             out.write(at, value);
-            out.write(at + 1u, interval.heterogeneous_extinction_minimum);
-            out.write(at + 2u, interval.heterogeneous_extinction_bound);
-            out.write(at + 3u, residual - interval.residual_minimum);
-            out.write(at + 4u, interval.residual_maximum - residual);
+            out.write(at + 1u, interval.heterogeneous_extinction_minimum.load());
+            out.write(at + 2u, interval.heterogeneous_extinction_bound.load());
+            out.write(at + 3u, residual - interval.residual_minimum.load());
+            out.write(at + 4u, interval.residual_maximum.load() - residual);
         }
     };
     const auto pipeline = compile_with_progress(device, kernel, "bounds");
@@ -259,7 +260,7 @@ void shadows_contract(Device &device, unsigned count, unsigned selected_method =
                               BufferReadWrite<std::uint32_t> needed) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             needed.write(id, 0u);
             volume::UrmWorkspace workspace{samples, symmetric, needed, id, UInt{capacity}};
             const auto selected = method == TransmittanceKind::UnbiasedRayMarching ?
@@ -269,7 +270,7 @@ void shadows_contract(Device &device, unsigned count, unsigned selected_method =
                 out.write(id * 2u + k++, volume::transmittance(*volumes, Float3{float3{0, 3, 3}},
                     Float3{float3{1, 0, 0}}, Float{8.f}, sampling::pcg_hash(id + 16381u), invalid, UInt{0u},
                     selected, {.control = control, .roulette = false}));
-            error.write(id, invalid);
+            error.write(id, invalid.load());
         };
         const auto pipeline = compile_with_progress(device, kernel, label);
         const auto execute_begin = progress_begin(label, "execute");
@@ -301,31 +302,32 @@ void continuation_contract(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> error) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 49157u);
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0}, beta = float3{1, 1, 1};
         for (unsigned mode = 0; mode < 4; ++mode) {
-            volume::MediumSegmentResult sample;
-            if (mode == 0) sample = volume::sample_collision_segment(volumes, origin, direction, Float{8.f}, beta, seed, invalid, UInt{0u});
+            const auto sample = [&] {
+            if (mode == 0) return volume::sample_collision_segment(volumes, origin, direction, Float{8.f}, beta, seed, invalid, UInt{0u});
             else if (mode == 1)
-                sample = volume::sample_direct_segment(volumes, origin, direction, Float{8.f}, beta, seed, invalid,
+                return volume::sample_direct_segment(volumes, origin, direction, Float{8.f}, beta, seed, invalid,
                     UInt{0u}, Float3{float3{4, 5, 3}}, Bool{true}, Bool{true});
             else {
                 FunctionalSamplingSettings settings;
                 if (mode == 3) settings.guide = FunctionalGuideKind::Estimator;
-                sample = volume::sample_functional_segment(volumes, origin, direction, Float{8.f}, beta, seed, invalid,
+                return volume::sample_functional_segment(volumes, origin, direction, Float{8.f}, beta, seed, invalid,
                     UInt{0u}, TransmittanceKind::ResidualRatio, Bool{true}, volume::UnitFluence{}, beta, settings, {}).segment;
             }
-            Float3 escaped = float3{}, scattered = float3{}, direct = float3{};
-            if_else(sample.continuation.collision.scattered, [&] { scattered = sample.continuation.throughput; },
-                [&] { escaped = sample.continuation.throughput; });
-            if_(sample.direct_sample.valid, [&] { direct = sample.direct_sample.scattering_weight; });
+            }();
+            Var<runes::float3> escaped = float3{}, scattered = float3{}, direct = float3{};
+            if_else(sample.continuation.collision.scattered.load(), [&] { scattered.store(sample.continuation.throughput.load()); },
+                [&] { escaped.store(sample.continuation.throughput.load()); });
+            if_(sample.direct_sample.valid.load(), [&] { direct.store(sample.direct_sample.scattering_weight.load()); });
             const auto index = id * (stride * 4) + mode * stride;
-            out.write(index, escaped);
-            out.write(index + 1u, scattered);
-            out.write(index + 2u, sample.source_radiance);
-            out.write(index + 3u, direct);
+            out.write(index, escaped.load());
+            out.write(index + 1u, scattered.load());
+            out.write(index + 2u, sample.source_radiance.load());
+            out.write(index + 3u, direct.load());
         }
-        error.write(id, invalid);
+        error.write(id, invalid.load());
     };
     const auto pipeline = compile_with_progress(device, kernel, "continuation");
     const auto execute_begin = progress_begin("continuation", "execute");
@@ -369,20 +371,20 @@ void underflow_source_support(Device &device, unsigned count) {
         using namespace sowilo::gpu;
         const auto id=dispatch_id().x;
         const Float3 origin=float3{.5f,1,1},direction=float3{1,0,0};
-        UInt invalid=0u;
+        Var<std::uint32_t> invalid=0u;
         volume::Walker source_walker(volumes,origin,direction,Float{1.f},UInt{0u},true);
         volume::Walker shadow_walker(volumes,origin,direction,Float{1.f});
         const auto source_interval=source_walker.interval(Float{0.f},Float{1.f});
         const auto shadow_interval=shadow_walker.interval(Float{0.f},Float{1.f});
-        out.write(id*3u,make_float4(source_interval.extinction_majorant,source_interval.candidate_rate,
-                                   shadow_interval.candidate_rate,extract<0>(source_walker.coefficients(Float{.5f}).emission)));
-        Float3 beta=float3{1,1,1};
+        out.write(id*3u,make_float4(source_interval.extinction_majorant.load(),source_interval.candidate_rate.load(),
+                                   shadow_interval.candidate_rate.load(),extract<0>(source_walker.coefficients(Float{.5f}).emission.load())));
+        Var<runes::float3> beta=float3{1,1,1};
         const auto seed=sampling::pcg_hash(id+73547u);
         out.write(id*3u+1u,pack(volume::emission_integral(volumes,origin,direction,Float{1.f},beta,seed,invalid),Float{0.f}));
         const auto sample=volume::sample_collision_segment(volumes,origin,direction,Float{1.f},
             Float3{float3{1,1,1}},seed,invalid,UInt{0u});
-        out.write(id*3u+2u,pack(sample.source_radiance,Float{0.f}));
-        error.write(id,invalid);
+        out.write(id*3u+2u,pack(sample.source_radiance.load(),Float{0.f}));
+        error.write(id,invalid.load());
     };
     const auto pipeline=compile_with_progress(device,kernel,"underflow-source");
     const auto execute_begin=progress_begin("underflow-source","execute");
@@ -414,7 +416,7 @@ void replay_contract(Device &device, unsigned count) {
                           BufferWrite<std::uint32_t> error, Uniform<std::uint32_t> cap) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         need.write(id, 0u);
         volume::UrmWorkspace workspace{samples, means, need, id, cap.value()};
         volume::TrackingStatistics statistics;
@@ -425,7 +427,7 @@ void replay_contract(Device &device, unsigned count) {
                 Float3{float3{1, 0, 0}}, Float{8.f}, sampling::pcg_hash(id + 65497u), invalid, UInt{0u},
                 volume::TransmittanceMethod{workspace}, options));
         }
-        error.write(id, invalid);
+        error.write(id, invalid.load());
     };
     const auto pipeline = compile_with_progress(device, kernel, "replay");
     auto evaluate = [&](unsigned size) {

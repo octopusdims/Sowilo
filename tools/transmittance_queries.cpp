@@ -142,16 +142,23 @@ int main(int argc, char **argv) {
                 {.name = "absorption", .kind = MediumKind::Grid, .sigma_a = sigma, .grid = grid}};
             const std::vector<Volume> regions{{.name = "grid", .medium_index = 0}};
             const auto preparation = Clock::now();
-            const auto volumes = upload_volumes(device, media, regions, nullptr, control);
+            const auto volumes = upload_compact_volumes(device, media, regions, nullptr, control);
             const double preparation_ms = elapsed(preparation);
-            const auto controls = check_gpu(volumes.regions[0].residual_control.download());
+            const auto metadata = check_gpu(volumes.runtime->tables.meta.download());
+            const auto values = check_gpu(volumes.runtime->tables.values.download());
+            const auto cell_storage = metadata[metadata[0][0] + 1u];
+            // Account for the packed representation's actual topology/bounds and
+            // control rows; do not report legacy descriptor buffer sizes.
+            const auto majorant_bytes = std::uint64_t(cell_storage[1]) *
+                (sizeof(uint4) + 3u * sizeof(float4));
+            const auto control_bytes = std::uint64_t(cell_storage[1]) * 5u * sizeof(float4);
             unsigned leaf_channels = 0, capped_channels = 0;
             for (unsigned i = 0; !control_experiment && i < grid->hierarchy.majorants.size(); ++i)
                 if (!grid->hierarchy.majorants[i].children) {
                     for (unsigned c = 0; c < 3; ++c) {
                         ++leaf_channels;
                         const double average = double(grid->hierarchy.majorants[i].average) * to_runes(sigma)[c];
-                        if (controls[i][c] < average * (1. - 1e-6)) ++capped_channels;
+                        if (values[metadata[cell_storage[0] + i][1] + 3u][c] < average * (1. - 1e-6)) ++capped_channels;
                     }
                 }
             std::vector<Vec3> reference;
@@ -167,10 +174,11 @@ int main(int argc, char **argv) {
             Kernel1D reference_kernel = [=](BufferWrite<float3> out) {
                 using namespace sowilo::gpu;
                 const auto id = dispatch_id().x;
-                volume::RegionRay ray(volumes.regions[0], rays->read(id), Float3{to_runes(direction)}, Float{limit});
-                Float integral = 0.f;
-                for_(layers, [&](UInt z) { integral += ray.density((cast<float>(z) + 1.5f) * dz) * dz; });
-                out.write(id, volume::exponential(Float3{to_runes(sigma)}, integral));
+                volume::RuntimeRayRegionGeometry ray(volume::TableRegion{volumes.runtime->tables, UInt{0u}},
+                                                       rays->read(id), Float3{to_runes(direction)}, Float{limit});
+                Var<float> integral = 0.f;
+                for_(layers, [&](UInt z) { integral.store(integral.load() + (ray.density((cast<float>(z) + 1.5f) * dz) * dz)); });
+                out.write(id, volume::exponential(Float3{to_runes(sigma)}, integral.load()));
             };
             const auto reference_pipeline = check_gpu(device.compile(reference_kernel));
             CommandEncoder ref_commands;
@@ -187,26 +195,29 @@ int main(int argc, char **argv) {
             manifest[color] = {{"sigma", {sigma.x, sigma.y, sigma.z}},
                                {"cpu_gpu_reference_max_abs", reference_error},
                                {"preparation_ms", preparation_ms},
-                               {"majorant_bytes", volumes.majorant_bytes},
-                               {"control_bytes", volumes.residual_control_bytes},
+                               {"representation", "runtime_tables"},
+                               {"majorant_bytes", majorant_bytes},
+                               {"control_bytes", control_bytes},
+                               {"cell_bytes", volumes.runtime->cell_bytes},
+                               {"gpu_bytes", volumes.runtime->gpu_bytes},
                                {"leaf_control_channels", leaf_channels},
                                {"paper_control_below_average_channels", capped_channels}};
             if (control_experiment) {
                 Kernel1D control_kernel = [=](BufferWrite<float3> out) {
                     using namespace sowilo::gpu;
                     volume::Walker walker(volumes, rays->read(dispatch_id().x), Float3{to_runes(direction)},
-                                          Float{limit});
-                    Float t = 0.f;
-                    Float3 optical = float3{};
-                    while_([&] { return t < limit; },
+                                          Float{limit}, UInt{0u}, false, nullptr, true, volume::QueryRole::Extinction);
+                    Var<float> t = 0.f;
+                    Var<runes::float3> optical = float3{};
+                    while_([&] { return t.load() < limit; },
                            [&] {
-                               const auto segment = walker.interval(t, Float{limit});
+                               const auto segment = walker.interval(t.load(), Float{limit});
                                const auto polynomial =
                                    volume::control_polynomial(segment, volume::ResidualControl::Paper);
-                               optical += gpu::scale(polynomial.average(t, segment.end), segment.end - t);
-                               t = segment.end;
+                               optical.store(optical.load() + (gpu::scale(polynomial.average(t.load(), segment.end.load()), segment.end.load() - t.load())));
+                               t.store(segment.end.load());
                            });
-                    out.write(dispatch_id().x, volume::exponential(optical, Float{1.f}));
+                    out.write(dispatch_id().x, volume::exponential(optical.load(), Float{1.f}));
                 };
                 const auto pipeline = check_gpu(device.compile(control_kernel));
                 CommandEncoder commands;
@@ -225,19 +236,19 @@ int main(int argc, char **argv) {
                     const auto id = dispatch_id().x;
                     const auto parameters_value = parameters.value();
                     const auto spp = extract<0>(parameters_value), seed = extract<1>(parameters_value);
-                    UInt invalid = 0u;
+                    Var<std::uint32_t> invalid = 0u;
                     volume::TrackingStatistics queries;
                     volume::TransmittanceOptions options{
                         .control = method.control, .roulette = false, .statistics = &queries};
-                    Float3 sum = float3{};
+                    Var<runes::float3> sum = float3{};
                     for_(0u, spp, 1u, [&](UInt sample) {
                         const auto random =
                             sampling::pcg_hash(id ^ sampling::pcg_hash(sample ^ sampling::pcg_hash(seed)));
-                        sum += volume::transmittance(volumes, rays->read(id), Float3{to_runes(direction)}, Float{limit},
-                                                     random, invalid, UInt{0u}, method.estimator, options);
+                        sum.store(sum.load() + (volume::transmittance(volumes, rays->read(id), Float3{to_runes(direction)}, Float{limit},
+                                                     random, invalid, UInt{0u}, method.estimator, options)));
                     });
-                    out.write(id, sum);
-                    stats.write(id, make_uint3(queries.extinction_queries, queries.intervals, invalid));
+                    out.write(id, sum.load());
+                    stats.write(id, make_uint3(queries.extinction_queries.load(), queries.intervals.load(), invalid.load()));
                 };
                 const auto start = Clock::now();
                 const auto pipeline = check_gpu(device.compile(kernel));

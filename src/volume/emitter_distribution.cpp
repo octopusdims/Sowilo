@@ -1,10 +1,9 @@
 #include "volume/emitter_distribution.hpp"
 #include "volume/blackbody.hpp"
-#include "core/runes.hpp"
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace sowilo {
 namespace {
@@ -40,7 +39,7 @@ float temperature_max(const DensityGrid &grid, VolumeBounds query) {
 }
 } // namespace
 
-VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v, const Medium &medium) {
+VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &v, const Medium &medium) {
     VolumeEmissionProposal result;
     if (luminance(v.emission) == 0. && !v.thermal) return result;
     const auto extent = v.bounds.max - v.bounds.min;
@@ -109,52 +108,4 @@ VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v, const M
     return result;
 }
 
-void upload_volume_emitters(const runes::Device &device, std::span<const VolumeEmissionProposal> proposals,
-                            GpuVolumes &volumes) {
-    double total = 0.;
-    for (const auto &p : proposals)
-        if (!p.mass.empty()) total += p.mass[0];
-    if (!(total > 0.)) return;
-    if (!std::isfinite(total)) throw std::invalid_argument("volume emission proposal sum exceeds host numeric range");
-    double cumulative = 0.;
-    float previous = 0.f;
-    for (const auto &p : proposals) {
-        if (p.mass.empty() || p.mass[0] == 0.) continue;
-        const float begin = previous;
-        cumulative += p.mass[0];
-        const float end = std::min(float(cumulative / total), 1.f);
-        previous = end;
-        if (!(end > begin)) continue; // BSDF/phase sampling retains these sources.
-        std::vector<runes::float4> nodes(1);
-        auto visit = [&](auto &&self, unsigned index, unsigned output, float lo, float hi, double fraction) -> void {
-            const auto child = p.topology[index].children;
-            nodes[output] = {lo, hi, float((double(hi) - lo) / fraction), 0.f};
-            if (child && hi > lo) {
-                // Cold/empty subtrees need only one zero-density leaf. Do not
-                // upload the density topology below a zero-probability cell.
-                const auto first = static_cast<unsigned>(nodes.size());
-                nodes.resize(nodes.size() + 8);
-                nodes[output][3] = std::bit_cast<float>(first);
-                double sum = 0.;
-                float edge = lo;
-                for (unsigned c = 0; c < 8; ++c) {
-                    sum += p.mass[child + c];
-                    const float next =
-                        c == 7
-                            ? hi
-                            : (p.mass[index] > 0.
-                                   ? std::clamp(float(double(lo) + (double(hi) - lo) * sum / p.mass[index]), edge, hi)
-                                   : lo);
-                    self(self, child + c, first + c, edge, next, fraction / 8.);
-                    edge = next;
-                }
-            }
-        };
-        visit(visit, 0, 0, begin, end, 1.);
-        volumes.emitter_bytes += nodes.size() * sizeof(runes::float4);
-        volumes.emitters.push_back({p.unit_to_world, inverse_affine(p.unit_to_world),
-                                    check_gpu(device.create_buffer<runes::float4>(nodes)), begin, end,
-                                    float(std::cbrt(std::abs(determinant(p.unit_to_world))))});
-    }
-}
 } // namespace sowilo

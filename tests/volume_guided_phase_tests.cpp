@@ -1,4 +1,5 @@
 #include "volume/guided_phase.hpp"
+#include "volume/runtime_phase.hpp"
 #include "test_device.hpp"
 #include <array>
 #include <cmath>
@@ -69,11 +70,11 @@ void mixture_contract(Device &device,unsigned count){
     Kernel1D kernel=[=](BufferWrite<float4> out){
         using namespace gpu;using namespace gpu::volume;
         const auto id=dispatch_id().x;const Float3 position=float3{},incoming=float3{0,0,1};
-        const PhaseMixture physical(volumes,position,UInt{0u},true);
-        const GuidedPhaseMixture guided(volumes,position,guide);
-        UInt state=sampling::pcg_hash(id+13981u);
+        PhaseMixture physical(volumes,position,UInt{0u},true);
+        GuidedPhaseMixture guided(volumes,position,guide);
+        Var<std::uint32_t> state=sampling::pcg_hash(id+13981u);
         const auto component=random(state),u=random(state),v=random(state);
-        const UInt original_state=state;
+        const UInt original_state=state.load();
         const auto seed=guide_sample_seed(0x1234567812345678ull,UInt{0u},id,UInt{0u});
         const auto wi=guided.sample(incoming,component,u,v,seed);
         const auto evaluation=guided.evaluate(incoming,wi),original=physical.evaluate(incoming,wi);
@@ -84,13 +85,13 @@ void mixture_contract(Device &device,unsigned count){
         const auto integral=guided.evaluate(incoming,uniform);
         out.write(id*4u+1u,pack(scale(integral.value,4.f*pi),integral.pdf.value*(4.f*pi)));
         out.write(id*4u+2u,pack(evaluation.value,cast<float>(same_bits(evaluation.value,original.value))));
-        UInt independent=seed;
+        Var<std::uint32_t> independent=seed;
         const GuideDraws draws{random(independent),random(independent),random(independent),random(independent)};
         const auto reconstructed=guided.sample_with_draws(incoming,component,u,v,draws);
-        UInt expected_state=original_state;
+        Var<std::uint32_t> expected_state=original_state;
         random(expected_state);random(expected_state);
-        out.write(id*4u+3u,make_float4(cast<float>(same_bits(wi,reconstructed)),physical.proposal_first_moment(),
-                    cast<float>(state==expected_state),cast<float>(guided.guide_active())));
+        out.write(id*4u+3u,make_float4(cast<float>(same_bits(wi,reconstructed)),dot3(physical.proposal_first_moment(incoming).direction,incoming),
+                    cast<float>(state.load()==expected_state.load()),cast<float>(guided.guide_active())));
         if_(id==0u,[&]{
             const GuideDraws accepted{Float{0.f},Float{.9f},Float{.7f},Float{.35f}};
             const GuideDraws rejected{Float{0x1.fffffep-1f},Float{.9f},Float{.7f},Float{.35f}};
@@ -164,13 +165,13 @@ void identity_and_support(Device &device){
         return Kernel1D{[=](BufferWrite<float4> out){
             using namespace gpu;using namespace gpu::volume;
             const auto id=dispatch_id().x;const Float3 incoming=float3{0,0,1},position=float3{};
-            UInt state=sampling::pcg_hash(id+971u);const auto component=random(state),u=random(state),v=random(state);
+            Var<std::uint32_t> state=sampling::pcg_hash(id+971u);const auto component=random(state),u=random(state),v=random(state);
             if(wrapped){
-                const GuidedPhaseMixture phase(volumes,position,flat);
+                GuidedPhaseMixture phase(volumes,position,flat);
                 const auto wi=phase.sample(incoming,component,u,v);
                 out.write(id,pack(wi,phase.evaluate(incoming,wi).pdf.value));
             }else{
-                const PhaseMixture phase(volumes,position);
+                PhaseMixture phase(volumes,position);
                 const auto wi=phase.sample(incoming,component,u,v);
                 out.write(id,pack(wi,phase.evaluate(incoming,wi).pdf.value));
             }
@@ -194,18 +195,18 @@ void identity_and_support(Device &device){
     Kernel1D support=[=](BufferWrite<float4> out){
         using namespace gpu;using namespace gpu::volume;
         const Float3 incoming=float3{0,0,1},outside=float3{1.5f,0,0};
-        const PhaseMixture base(volumes,outside);const GuidedPhaseMixture wrapper(volumes,outside,active);
+        PhaseMixture base(volumes,outside);GuidedPhaseMixture wrapper(volumes,outside,active);
         const auto a=base.sample(incoming,Float{.2f},Float{.4f},Float{.6f});
         const auto b=wrapper.sample(incoming,Float{.2f},Float{.4f},Float{.6f},UInt{912u});
         out.write(0u,make_float4(cast<float>(same_bits(a,b)),cast<float>(!wrapper.guide_active()),
             base.evaluate(incoming,a).pdf.value,wrapper.evaluate(incoming,b).pdf.value));
         const RayPoint point{Float3{float3{-1.5f,0,0}},Float3{float3{1,0,0}},Float{1.5f},Float{4.f}};
-        const PhaseMixture ray(volumes,point);const GuidedPhaseMixture guided_ray(volumes,point,active);
+        PhaseMixture ray(volumes,point);GuidedPhaseMixture guided_ray(volumes,point,active);
         const auto rv=ray.evaluate(incoming,a),gv=guided_ray.evaluate(incoming,a);
         out.write(1u,make_float4(cast<float>(same_bits(rv.value,gv.value)),cast<float>(guided_ray.guide_active()),gv.pdf.value,0.f));
         const RayPoint failed_point{Float3{float3{std::numeric_limits<float>::infinity(),0,0}},
             Float3{float3{1,0,0}},Float{0.f},Float{1.f}};
-        const GuidedPhaseMixture failed(volumes,failed_point,active);
+        GuidedPhaseMixture failed(volumes,failed_point,active);
         const auto e=failed.evaluate(incoming,incoming);
         out.write(2u,pack(e.value,e.pdf.value));
         out.write(3u,pack(failed.sample(incoming,Float{.2f},Float{.4f},Float{.6f},UInt{13u}),
@@ -219,7 +220,120 @@ void identity_and_support(Device &device){
     for(unsigned row:{2u,3u})for(unsigned c=0;c<3;++c)
         check(std::isnan(support_values[row][c]),"guide masked failed physical RayPoint");
     check(support_values[2][3]==0.f&&support_values[3][3]==0.f,"failed physical RayPoint enabled guiding");
+    Medium absorber;absorber.kind=MediumKind::Homogeneous;absorber.sigma_a={.2f,.3f,.4f};
+    const std::array absorption_media{absorber};
+    const std::array absorption_regions{Volume{.bounds={{-2,-2,-2},{2,2,2}}}};
+    const std::array unsupported{
+        upload_compact_volumes(device,std::span<const Medium>{},std::span<const Volume>{}),
+        upload_compact_volumes(device,absorption_media,absorption_regions)};
+    for(const auto &non_scattering:unsupported) {
+        Kernel1D bypass=[=](BufferWrite<float4> out) {
+            using namespace gpu;using namespace gpu::volume;
+            const Float3 position=float3{},incoming=float3{0,0,1};
+            PhaseMixture physical(non_scattering,position,UInt{0u},true);
+            GuidedPhaseMixture guided(non_scattering,position,active);
+            const auto moment=physical.proposal_first_moment(incoming);
+            const auto a=physical.sample(incoming,Float{.2f},Float{.4f},Float{.6f});
+            const auto b=guided.sample(incoming,Float{.2f},Float{.4f},Float{.6f},UInt{912u});
+            const auto evaluated=guided.evaluate(incoming,b);
+            out.write(0u,make_float4(cast<float>(moment.valid),cast<float>(guided.guide_active()),
+                                   cast<float>(same_bits(a,b)),cast<float>(evaluated.pdf.measure)));
+            out.write(1u,pack(moment.direction,evaluated.pdf.value));
+            out.write(2u,pack(evaluated.value,maximum_component(physical.scattering_coefficient())));
+        };
+        check(!bypass.build_error(),"empty/pure-absorption guiding bypass kernel recording failed");
+        const auto values=run(bypass,1u);
+        check(values[0][0]==0.f&&values[0][1]==0.f&&values[0][2]==1.f&&values[0][3]==0.f,
+              "empty/pure-absorption event acquired a normalized moment or enabled affine guiding");
+        for(unsigned row:std::array{1u,2u})for(unsigned c=0;c<4;++c)
+            check(values[row][c]==0.f,"empty/pure-absorption phase invented moment, scattering or proposal support");
+    }
     std::cout<<"flat phase bit/IR identity, outside support and failed physical RayPoint passed\n";
+}
+// Rayleigh has a zero first moment but a different second moment from HG(0).
+// The reference below integrates the full RGB mixture and the unconditional K=1
+// proposal independently in FP64, including its sampled direction mean.
+void rayleigh_mixture_contract(Device &device,unsigned count,bool overflow){
+    const Fixture fixture;
+    std::vector<Medium> media(fixture.media.begin(),fixture.media.end());
+    auto rayleigh=std::make_shared<MediumPhase>();rayleigh->kind=PhaseKind::Rayleigh;
+    auto material=std::make_shared<MediumMaterial>();
+    material->extinction={.3f,.2f,.5f};material->phase=rayleigh;
+    Medium medium;medium.kind=MediumKind::Homogeneous;medium.material=material;media.push_back(medium);
+    std::vector<Volume> regions;
+    for(unsigned copy=0;copy<(overflow?22u:1u);++copy)
+        for(unsigned m=0;m<3u;++m)regions.push_back(Volume{.medium_index=m,.bounds={{-2,-2,-2},{2,2,2}}});
+    const auto volumes=upload_compact_volumes(device,media,regions);
+    const auto prepared=cache();const auto guide=upload_direction_guide(device,prepared);
+    const auto b=direction_guide_slope(prepared,{});
+    const double bound=1.+length(b),mean=(.6*(-.225)+.4*(-.2))/1.5;
+    const Vec3 incoming{.6f,0.f,.8f};
+    constexpr unsigned rows=5;
+    const auto output=device.create_buffer<float4>(count*rows);
+    Kernel1D kernel=[=](BufferWrite<float4> out){
+        using namespace gpu;using namespace gpu::volume;
+        const auto id=dispatch_id().x;const Float3 w=to_runes(incoming),position=float3{};
+        PhaseMixture physical(volumes,position,UInt{0u},true);
+        GuidedPhaseMixture guided(volumes,position,guide);
+        Var<std::uint32_t> state=sampling::pcg_hash(id+0x591fu);
+        const auto wi=guided.sample(w,random(state),random(state),random(state),
+                                     guide_sample_seed(0xa174aef36791ull,UInt{0u},id,UInt{0u}));
+        const auto evaluation=guided.evaluate(w,wi),reference=physical.evaluate(w,wi);
+        const auto cosine=2.f*random(state)-1.f,azimuth=2.f*pi*random(state);
+        const auto radial=sqrt(maximum(1.f-cosine*cosine,0.f));
+        const auto uniform=make_float3(radial*cos(azimuth),radial*sin(azimuth),cosine);
+        const auto integral=guided.evaluate(w,uniform);
+        const auto moment=physical.proposal_first_moment(w);
+        out.write(id*rows,pack(wi,evaluation.pdf.value));
+        out.write(id*rows+1u,pack(evaluation.value,cast<float>(same_bits(evaluation.value,reference.value))));
+        out.write(id*rows+2u,pack(uniform,integral.pdf.value*(4.f*pi)));
+        out.write(id*rows+3u,pack(scale(integral.value,4.f*pi),cast<float>(moment.valid&guided.guide_active())));
+        out.write(id*rows+4u,pack(moment.direction,cast<float>(physical.overflowed())));
+    };
+    check(!kernel.build_error(),"Rayleigh/HG/dual guiding recording failed");
+    const auto shader=require(device.compile(kernel,{.initial_threadgroup={64,1,1}}));CommandEncoder commands;
+    require(commands.dispatch(shader(output),count));require(require(device.submit(std::move(commands))).wait());
+    const auto values=require(output.download());
+    std::array<Moments,3> sample_mean,physical_normalization;Moments normalization;
+    auto densities=[&](const float4 &row){
+        const double cosine=double(incoming.x)*row[0]+double(incoming.y)*row[1]+double(incoming.z)*row[2];
+        const double dual=.25*hg(cosine,.6)+.75*hg(cosine,-.5),single=hg(cosine,-.2);
+        const double rayleigh=3.*(1.+cosine*cosine)/(16.*pi);
+        const double physical=(.6*dual+.4*single+.5*rayleigh)/1.5;
+        const double correction=1.+(b.x*(row[0]-incoming.x*mean)+b.y*(row[1]-incoming.y*mean)+
+                                      b.z*(row[2]-incoming.z*mean))/bound;
+        return std::array{physical*correction,(.2*dual+.4*single+.3*rayleigh)/.9,
+                          (.6*dual+.1*single+.2*rayleigh)/.9,rayleigh};
+    };
+    for(unsigned i=0;i<count;++i){
+        const auto &sample=values[i*rows],&physical=values[i*rows+1u],&uniform=values[i*rows+2u];
+        const auto &integral=values[i*rows+3u],&moment=values[i*rows+4u];
+        const auto sampled_reference=densities(sample),uniform_reference=densities(uniform);
+        near(sample[3],sampled_reference[0],4e-6,"mixed Rayleigh guided sample/PDF mismatch");
+        near(uniform[3],uniform_reference[0]*4.*pi,4e-6,"mixed Rayleigh guide normalization factor is wrong");
+        check(physical[3]==1.f&&integral[3]==1.f,"mixed Rayleigh guide changed physical RGB or lost a valid moment");
+        check(moment[3]==float(overflow),"mixed Rayleigh regression did not exercise the intended cache route");
+        for(unsigned c=0;c<3u;++c){
+            near(physical[c],sampled_reference[c+1u],3e-6,"mixed Rayleigh physical RGB weighting is wrong");
+            near(moment[c],std::array{incoming.x,incoming.y,incoming.z}[c]*mean,3e-6,
+                 "Rayleigh zero first moment or incoming-axis rotation was lost");
+            sample_mean[c].add(sample[c]);physical_normalization[c].add(integral[c]);
+        }
+        normalization.add(uniform[3]);
+    }
+    // E[cos^2] is (1+2g^2)/3 for HG and 2/5 for Rayleigh.
+    const double axial=(.6*(1.+2.*(.25*.36+.75*.25))/3.+.4*(1.+2.*.04)/3.+.5*.4)/1.5;
+    const double transverse=(1.-axial)*.5,projection=dot(incoming,b);
+    const std::array n{double(incoming.x),double(incoming.y),double(incoming.z)};
+    const std::array slope{double(b.x),double(b.y),double(b.z)};
+    for(unsigned c=0;c<3u;++c){
+        const double expected=n[c]*mean+(transverse*slope[c]+(axial-transverse)*n[c]*projection-
+                                         n[c]*mean*mean*projection)/bound;
+        sample_mean[c].expect(expected,count,"mixed Rayleigh guided sampling disagrees with its PDF moments");
+        physical_normalization[c].expect(1.,count,"mixed Rayleigh RGB phase is not normalized");
+    }
+    normalization.expect(1.,count,"mixed Rayleigh guide PDF is not normalized");
+    std::cout<<"Rayleigh/HG/dual guided RGB/PDF/moments passed overflow="<<overflow<<'\n';
 }
 void overflow_first_moment(Device &device){
     const Fixture fixture;std::vector<Volume> regions(66,fixture.regions[0]);regions.back().medium_index=1;
@@ -228,8 +342,8 @@ void overflow_first_moment(Device &device){
     const auto runtime=*volumes.runtime;const auto output=device.create_buffer<float4>(1);
     Kernel1D kernel=[=](BufferWrite<float4> out){
         using namespace gpu;using namespace gpu::volume;
-        const RuntimePhaseMixture phase(runtime.tables,runtime.aggregate,Float3{float3{}},UInt{0u},nullptr,true);
-        out.write(0u,make_float4(phase.proposal_first_moment(),cast<float>(phase.overflowed()),
+        RuntimePhaseMixture phase(runtime.tables,runtime.aggregate,Float3{float3{}},UInt{0u},nullptr,true);
+        out.write(0u,make_float4(extract<2>(phase.proposal_first_moment(Float3{float3{0,0,1}}).direction),cast<float>(phase.overflowed()),
                                cast<float>(phase.cached_regions()),cast<float>(!phase.geometry_failed())));
     };
     check(!kernel.build_error(),"overflow first moment recording failed");
@@ -245,5 +359,7 @@ void overflow_first_moment(Device &device){
 int main(int argc,char **argv){try{
     const std::string backend=argc>1?argv[1]:"vulkan";auto device=sowilo::test::device(backend);
     mixture_contract(device,backend=="interpreter"?4096u:65536u);
-    identity_and_support(device);overflow_first_moment(device);return 0;
+    identity_and_support(device);overflow_first_moment(device);
+    rayleigh_mixture_contract(device,backend=="interpreter"?2048u:32768u,false);
+    rayleigh_mixture_contract(device,backend=="interpreter"?256u:1024u,true);return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}}

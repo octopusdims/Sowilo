@@ -46,16 +46,16 @@ void exact_limits(Device &device) {
                              Float2{float2{}},
                              Float{0.f},
                              Float{0.f}};
-        surface.scattering_seed = id;
+        surface.scattering_seed.store(id);
         auto wi = Float3{float3{-.8f, 0, .6f}};
         auto e = gpu::coating::evaluate(m, surface, wi, gpu::TransportMode::Radiance, false, true);
         auto s = gpu::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, gpu::TransportMode::Radiance,
                                       false, true);
-        auto se = gpu::coating::evaluate(m, surface, s.wi, gpu::TransportMode::Radiance, false, true);
-        out.write(id * 4u, gpu::pack(e.f, e.pdf.value));
-        out.write(id * 4u + 1u, gpu::pack(s.wi, s.pdf.value));
-        out.write(id * 4u + 2u, gpu::pack(s.weight, s.eta));
-        out.write(id * 4u + 3u, gpu::pack(se.f, cast<float>(s.pdf.measure)));
+        auto se = gpu::coating::evaluate(m, surface, s.wi.load(), gpu::TransportMode::Radiance, false, true);
+        out.write(id * 4u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(id * 4u + 1u, gpu::pack(s.wi.load(), s.pdf.value.load()));
+        out.write(id * 4u + 2u, gpu::pack(s.weight.load(), s.eta.load()));
+        out.write(id * 4u + 3u, gpu::pack(se.f.load(), cast<float>(s.pdf.measure.load())));
     };
     std::vector<float4> inputs;
     for (float alpha : {0.f, 1e-6f, 1e-4f, .001f, .1f, .6f})
@@ -88,11 +88,11 @@ void smooth_limit_and_depth(Device &device) {
     constexpr unsigned per_eta = 4096, count = 4 * per_eta;
     Kernel1D kernel = [=](BufferRead<float4>, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
-        Float eta = 1.01f;
-        if_((id / per_eta) % 2u == 1u, [&] { eta = 1.5f; });
-        Float alpha = .001f;
-        if_(id >= 2u * per_eta, [&] { alpha = 0.f; });
-        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, alpha, eta, Float{.01f}};
+        Var<float> eta = 1.01f;
+        if_((id / per_eta) % 2u == 1u, [&] { eta.store(1.5f); });
+        Var<float> alpha = .001f;
+        if_(id >= 2u * per_eta, [&] { alpha.store(0.f); });
+        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, alpha.load(), eta.load(), Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
         auto short_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 2);
         auto long_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 10);
@@ -130,13 +130,13 @@ void reciprocity_and_energy(Device &device) {
         gpu::Surface surface{
             Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, wo, Float2{float2{}}, Float{0.f},
             Float{0.f}};
-        surface.scattering_seed = id + 0x31415926u;
-        UInt rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
+        surface.scattering_seed.store(id + 0x31415926u);
+        Var<std::uint32_t> rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
         auto component = gpu::random(rng), u = gpu::random(rng), v = gpu::random(rng);
         auto sample = gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, false, true);
         out.write(id * 3u, gpu::pack(forward, Float{0.f}));
         out.write(id * 3u + 1u, gpu::pack(reverse, Float{0.f}));
-        out.write(id * 3u + 2u, gpu::pack(sample.weight, sample.pdf.value));
+        out.write(id * 3u + 2u, gpu::pack(sample.weight.load(), sample.pdf.value.load()));
     };
     auto output = run(device, kernel, std::vector<float4>{{}}, count, 3);
     std::array<double, 3> forward{}, reverse{}, energy{};

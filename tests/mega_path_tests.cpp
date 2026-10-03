@@ -400,27 +400,27 @@ void self_intersection_regression(runes::Device &device) {
         const auto random = path_sampling::sample_bounce(sampler);
         const auto light = gpu::environment_sample(env, random[1], random[2], random[3]);
         const auto hit = scene.accel->trace_closest(ray);
-        Float4 ledger = float4{};
+        Var<runes::float4> ledger = float4{};
         if_(hit.hit, [&] {
             const auto surface = surface_interaction(scene, hit, -ray.direction, Float{0.f});
-            const auto cosine = dot3(surface.ng, light.wi);
+            const auto cosine = dot3(surface.ng.load(), light.wi);
             if_(cosine > 0.f, [&] {
-                const auto magnitude = maximum(absolute_max(surface.position), 1.f);
+                const auto magnitude = maximum(absolute_max(surface.position.load()), 1.f);
                 const auto distance = magnitude * (32.f * 0x1p-23f);
                 const auto legacy_error = make_float3(distance, distance, distance);
-                const auto old_origin = offset_ray_origin(surface.position, surface.ng, light.wi, legacy_error);
+                const auto old_origin = offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi, legacy_error);
                 const auto new_origin =
-                    offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
+                    offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi, surface.position_error.load());
                 const auto old_hit =
                     scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
                 const auto new_hit =
                     scene.accel->trace_closest(Ray{new_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
-                Float old_t = 0.f;
-                if_(old_hit.hit, [&] { old_t = old_hit.t; });
-                ledger = make_float4(4.f * cosine, cast<float>(old_hit.hit), old_t, cast<float>(new_hit.hit));
+                Var<float> old_t = 0.f;
+                if_(old_hit.hit, [&] { old_t.store(old_hit.t); });
+                ledger.store(make_float4(4.f * cosine, cast<float>(old_hit.hit), old_t.load(), cast<float>(new_hit.hit)));
             });
         });
-        out.write(i, ledger);
+        out.write(i, ledger.load());
     };
     const auto pipeline = check_gpu(device.compile(kernel));
     CommandEncoder commands;
@@ -473,20 +473,20 @@ void geometric_scale_regression(runes::Device &device) {
             const auto i = dispatch_id().x;
             const auto hit = scene.accel->trace_closest(
                 Ray{Float3{incoming}, Float3{to_runes(-n)}, Float{0.f}, Float{2.f * separation}});
-            Float4 result = float4{-2, 0, 0, 0};
+            Var<runes::float4> result = float4{-2, 0, 0, 0};
             if_(hit.hit, [&] {
                 const auto surface = surface_interaction(scene, hit, Float3{to_runes(n)}, Float{0.f});
-                Float side = 1.f, grazing = 0.f;
-                if_(i >= 2u, [&] { side = -1.f; });
-                if_(i % 2u != 0u, [&] { grazing = 1000.f; });
-                const auto outgoing = normalized(scale(surface.ng, side) + scale(Float3{to_runes(tangent)}, grazing));
-                const auto moved = offset_ray_origin(surface.position, surface.ng, outgoing, surface.position_error);
+                Var<float> side = 1.f, grazing = 0.f;
+                if_(i >= 2u, [&] { side.store(-1.f); });
+                if_(i % 2u != 0u, [&] { grazing.store(1000.f); });
+                const auto outgoing = normalized(scale(surface.ng.load(), side.load()) + scale(Float3{to_runes(tangent)}, grazing.load()));
+                const auto moved = offset_ray_origin(surface.position.load(), surface.ng.load(), outgoing, surface.position_error.load());
                 const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
-                const auto distance = dot3(moved - surface.position, scale(surface.ng, side));
-                result = make_float4(cast<float>(blocked), distance,
-                                     sqrt(dot3(moved - surface.position, moved - surface.position)), Float{separation});
+                const auto distance = dot3(moved - surface.position.load(), scale(surface.ng.load(), side.load()));
+                result.store(make_float4(cast<float>(blocked), distance,
+                                     sqrt(dot3(moved - surface.position.load(), moved - surface.position.load())), Float{separation}));
             });
-            out.write(i, result);
+            out.write(i, result.load());
         };
         const auto pipeline = check_gpu(device.compile(kernel));
         CommandEncoder commands;
@@ -754,26 +754,26 @@ void shadow_palette(runes::Device &device) {
     Kernel1D trace = [=](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
         gpu::Surface surface;
-        surface.position = float3{0, 0, 0};
-        surface.ng = float3{0, 0, 1};
-        surface.ns = float3{0, 0, 1};
-        Float3 origin = float3{0, 0, 1}, direction = float3{0, 0, -1};
-        if_(i == 0u, [&] { surface.ns = float3{0, 0, -1}; });
-        if_(i == 1u, [&] { direction = float3{0, 0, 1}; });
-        if_(i == 3u, [&] { origin = float3{0, 0, 1e-5f}; });
+        surface.position.store(float3{0, 0, 0});
+        surface.ng.store(float3{0, 0, 1});
+        surface.ns.store(float3{0, 0, 1});
+        Var<runes::float3> origin = float3{0, 0, 1}, direction = float3{0, 0, -1};
+        if_(i == 0u, [&] { surface.ns.store(float3{0, 0, -1}); });
+        if_(i == 1u, [&] { direction.store(float3{0, 0, 1}); });
+        if_(i == 3u, [&] { origin.store(float3{0, 0, 1e-5f}); });
         if_((i == 4u) | (i == 5u), [&] {
-            origin = float3{0, 0, -1};
-            direction = float3{0, 0, 1};
+            origin.store(float3{0, 0, -1});
+            direction.store(float3{0, 0, 1});
         });
-        if_(i == 5u, [&] { origin = float3{-.99f, 0, -1}; });
+        if_(i == 5u, [&] { origin.store(float3{-.99f, 0, -1}); });
         // Non-near probes originate a tiny offset from their source surface.
-        if_(i != 3u, [&] { surface.position = origin + Float3{float3{0, 0, 1e-6f}}; });
+        if_(i != 3u, [&] { surface.position.store(origin.load() + Float3{float3{0, 0, 1e-6f}}); });
         gpu::ShadowDiagnostic debug;
         debug.enabled = true;
         debug.boundaries = boundaries;
-        if_(i == 2u, [&] { debug.instance = 1u; });
-        gpu::record_shadow(scene, surface, Ray{origin, direction, Float{0.f}, Float{100.f}}, debug);
-        out.write(i, debug.color);
+        if_(i == 2u, [&] { debug.instance.store(1u); });
+        gpu::record_shadow(scene, surface, Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
+        out.write(i, debug.color.load());
     };
     const auto trace_pipeline = check_gpu(device.compile(trace));
     CommandEncoder traced;

@@ -5,24 +5,24 @@
 
 namespace sowilo::gpu::light_sampler_detail {
 inline UInt sample_power_light(const GpuPowerLightSampler &sampler, U raw) {
-    UInt node = sampler.root;
-    Float u = gpu::unit_float(raw);
-    while_([&] { return extract<3>(sampler.links->read(node)) == ~0u; },
+    Var<std::uint32_t> node = sampler.root;
+    Var<float> u = gpu::unit_float(raw);
+    while_([&] { return extract<3>(sampler.links->read(node.load())) == ~0u; },
            [&] {
-               const auto links = sampler.links->read(node);
-               const auto probability = sampler.left_probability->read(node);
+               const auto links = sampler.links->read(node.load());
+               const auto probability = sampler.left_probability->read(node.load());
                if_else(
-                   u < probability,
+                   u.load() < probability,
                    [&] {
-                       u = u / probability;
-                       node = extract<0>(links);
+                       u.store(u.load() / probability);
+                       node.store(extract<0>(links));
                    },
                    [&] {
-                       u = (u - probability) / (1.f - probability);
-                       node = extract<1>(links);
+                       u.store((u.load() - probability) / (1.f - probability));
+                       node.store(extract<1>(links));
                    });
-               u = clamp(u, 0.f, 0x1.fffffep-1f);
+               u.store(clamp(u.load(), 0.f, 0x1.fffffep-1f));
            });
-    return extract<3>(sampler.links->read(node));
+    return extract<3>(sampler.links->read(node.load()));
 }
 } // namespace sowilo::gpu::light_sampler_detail

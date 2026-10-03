@@ -135,19 +135,19 @@ void seed_multiplicity(Device &device, const HostScene &host) {
         const auto connection = gpu::manifold::sample(
             scene, resources.materials, resources.lights, resources.light_sampler, resources.manifold_seeds, surface,
             UInt{1u}, UInt{1234567u}, Float{.37f}, Float{.61f}, input.read(i));
-        Float3 value = float3{};
-        UInt invalid = 0u, mirror = ~0u;
-        if_(connection.path.valid, [&] {
+        Var<runes::float3> value = float3{};
+        Var<std::uint32_t> invalid = 0u, mirror = ~0u;
+        if_(connection.path.valid.load(), [&] {
             const auto incoming =
                 gpu::manifold::incident_radiance(scene, resources.materials, resources.volumes, surface, connection,
                                                  UInt{~0u}, UInt{891u}, invalid, {}, {});
-            value = gpu::scale(incoming * Float3{to_runes(albedo)},
-                               extract<2>(connection.path.direction) / float(std::numbers::pi));
-            mirror = extract<0>(connection.path.chain.vertices.read(0u));
+            value.store(gpu::scale(incoming * Float3{to_runes(albedo)},
+                               extract<2>(connection.path.direction.load()) / float(std::numbers::pi)));
+            mirror.store(extract<0>(connection.path.chain.vertices.read(0u)));
         });
-        output.write(i * 2u, gpu::pack(value, connection.root_pmf));
-        output.write(i * 2u + 1u, gpu::pack(connection.light.position, connection.light.pdf.value));
-        status.write(i, make_uint2(mirror, invalid));
+        output.write(i * 2u, gpu::pack(value.load(), connection.root_pmf.load()));
+        output.write(i * 2u + 1u, gpu::pack(connection.light.position.load(), connection.light.pdf.value.load()));
+        status.write(i, make_uint2(mirror.load(), invalid.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -185,10 +185,10 @@ void path_ownership(Device &device, const HostScene &host) {
     Kernel1D kernel = [=](BufferWrite<uint2> output) {
         const auto i = dispatch_id().x;
         auto surface = receiver();
-        Float side = -1.f;
-        if_(i == 1u, [&] { side = 1.f; });
-        const auto direction = gpu::normalized(make_float3(side, Float{0.f}, Float{1.f}));
-        const auto hit = gpu::trace_scene(scene, gpu::Ray{surface.position, direction, Float{0.f}, Float{10.f}});
+        Var<float> side = -1.f;
+        if_(i == 1u, [&] { side.store(1.f); });
+        const auto direction = gpu::normalized(make_float3(side.load(), Float{0.f}, Float{1.f}));
+        const auto hit = gpu::trace_scene(scene, gpu::Ray{surface.position.load(), direction, Float{0.f}, Float{10.f}});
         const auto vertex = gpu::manifold::interaction(scene, resources.materials, hit, direction);
         const auto scattered =
             gpu::sample_conductor(vertex.material, vertex.surface, Float{.5f}, Float{.5f}, Float{.5f});
@@ -196,15 +196,16 @@ void path_ownership(Device &device, const HostScene &host) {
         state.start(surface, direction, UInt{1u});
         state.scatter(scene, resources.materials, hit, vertex.surface, vertex.material, scattered, UInt{0u});
         auto emitter = receiver();
-        emitter.position = float3{0, 0, 2};
-        emitter.ng = emitter.ns = float3{0, 0, -1};
+        emitter.position.store(float3{0, 0, 2});
+        emitter.ng.store(float3{0, 0, -1});
+        emitter.ns.store(float3{0, 0, -1});
         const auto owns = state.owns(scene, resources.materials, resources.manifold_seeds, emitter);
         const auto event = static_cast<unsigned>(gpu::manifold::Event::Reflection);
         state.chain.vertices.write(0u, make_uint2(1u - i, UInt{event}));
         const auto wrong_instance = state.owns(scene, resources.materials, resources.manifold_seeds, emitter);
         state.chain.vertices.write(0u, make_uint2(i, UInt{static_cast<unsigned>(gpu::manifold::Event::Transmission)}));
         const auto wrong_event = state.owns(scene, resources.materials, resources.manifold_seeds, emitter);
-        output.write(i * 2u, make_uint2(cast<unsigned>(owns), state.chain.count));
+        output.write(i * 2u, make_uint2(cast<unsigned>(owns), state.chain.count.load()));
         output.write(i * 2u + 1u, make_uint2(cast<unsigned>(wrong_instance), cast<unsigned>(wrong_event)));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -244,24 +245,24 @@ void mixed_chain(Device &device) {
         const auto i = dispatch_id().x;
         const auto surface = receiver();
         gpu::manifold::LightConnection connection;
-        connection.light.position = float3{.8f, 0, 0};
-        connection.light.normal = float3{0, 0, 1};
-        connection.light.radiance = to_runes(emission);
-        connection.light.pdf = gpu::area_pdf(Float{1.f});
-        connection.path = gpu::manifold::solve(
+        connection.light.position.store(float3{.8f, 0, 0});
+        connection.light.normal.store(float3{0, 0, 1});
+        connection.light.radiance.store(to_runes(emission));
+        connection.light.pdf.store(gpu::area_pdf(Float{1.f}));
+        connection.path.store(gpu::manifold::solve(
             scene, resources.materials, surface,
-            gpu::manifold::Target{connection.light.position, connection.light.normal}, 4u + i, Float3{float3{0, 0, 1}});
-        UInt invalid = 0u;
-        Float3 incident = float3{};
-        if_(connection.path.valid, [&] {
-            incident = gpu::manifold::incident_radiance(scene, resources.materials, resources.volumes, surface,
-                                                        connection, UInt{0u}, UInt{731u}, invalid, {}, {});
+            gpu::manifold::Target{connection.light.position.load(), connection.light.normal.load()}, 4u + i, Float3{float3{0, 0, 1}}));
+        Var<std::uint32_t> invalid = 0u;
+        Var<runes::float3> incident = float3{};
+        if_(connection.path.valid.load(), [&] {
+            incident.store(gpu::manifold::incident_radiance(scene, resources.materials, resources.volumes, surface,
+                                                        connection, UInt{0u}, UInt{731u}, invalid, {}, {}));
         });
-        output.write(i * 4u, gpu::pack(connection.path.direction, connection.path.geometry));
-        output.write(i * 4u + 1u, gpu::pack(connection.path.last_direction, cast<float>(connection.path.vertices)));
-        output.write(i * 4u + 2u, gpu::pack(connection.path.weight, Float{0.f}));
-        output.write(i * 4u + 3u, gpu::pack(incident, Float{0.f}));
-        status.write(i, make_uint2(cast<unsigned>(connection.path.valid), invalid));
+        output.write(i * 4u, gpu::pack(connection.path.direction.load(), connection.path.geometry.load()));
+        output.write(i * 4u + 1u, gpu::pack(connection.path.last_direction.load(), cast<float>(connection.path.vertices.load())));
+        output.write(i * 4u + 2u, gpu::pack(connection.path.weight.load(), Float{0.f}));
+        output.write(i * 4u + 3u, gpu::pack(incident.load(), Float{0.f}));
+        status.write(i, make_uint2(cast<unsigned>(connection.path.valid.load()), invalid.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -417,10 +418,10 @@ void root_orientation(Device &device) {
     auto output = device.create_buffer<uint2>(1u);
     Kernel1D kernel = [=](BufferWrite<uint2> output) {
         gpu::manifold::Connection candidate;
-        candidate.valid = true;
-        candidate.direction = float3{0, 0, 1};
-        candidate.chain.valid = true;
-        candidate.chain.count = 1u;
+        candidate.valid.store(true);
+        candidate.direction.store(float3{0, 0, 1});
+        candidate.chain.valid.store(true);
+        candidate.chain.count.store(1u);
         candidate.chain.vertices.write(
             0u, make_uint2(UInt{7u}, UInt{static_cast<unsigned>(gpu::manifold::Event::Transmission)}));
         const auto nearby = gpu::normalized(Float3{float3{5e-5f, 0, 1}});
@@ -453,59 +454,59 @@ void curved_path_ownership(Device &device) {
     auto status = device.create_buffer<uint2>(count * 3u);
     Kernel1D kernel = [=](BufferRead<float3> input, BufferWrite<float4> output, BufferWrite<uint2> status) {
         const auto i = dispatch_id().x;
-        Float x = .01f;
-        if_(i >= 3u, [&] { x = .018f; });
+        Var<float> x = .01f;
+        if_(i >= 3u, [&] { x.store(.018f); });
         const auto floor = gpu::trace_scene(
-            scene, gpu::Ray{make_float3(x, Float{0.f}, Float{.15f}), Float3{float3{0, 0, -1}}, Float{0.f}, Float{.1f}});
+            scene, gpu::Ray{make_float3(x.load(), Float{0.f}, Float{.15f}), Float3{float3{0, 0, -1}}, Float{0.f}, Float{.1f}});
         const auto surface = gpu::surface_interaction(scene, floor, Float3{float3{0, 0, 1}}, Float{0.f});
         const gpu::manifold::Target target{Float3{float3{0, 0, 3}}, Float3{float3{0, 0, -1}}};
-        Float3 direction = float3{};
-        Bool solved = true;
+        Var<runes::float3> direction = float3{};
+        Var<bool> solved = true;
         if_else(
-            i < 3u, [&] { direction = input.read(i); },
+            i < 3u, [&] { direction.store(input.read(i)); },
             [&] {
                 const auto connection =
                     gpu::manifold::solve(scene, resources.materials, surface, target, UInt{2u},
                                          gpu::manifold::seed_direction(resources.manifold_seeds, scene,
-                                                                       surface.position, target.position, i - 3u));
-                direction = connection.direction;
-                solved = connection.valid;
+                                                                       surface.position.load(), target.position, i - 3u));
+                direction.store(connection.direction.load());
+                solved.store(connection.valid.load());
             });
-        UInt full = 0u, centre = 0u, interfaces = 0u;
-        Bool reached = false;
-        Float error = 0.f;
-        if_(solved, [&] {
-            direction = gpu::scale(direction, 1.f / sqrt(gpu::dot3(direction, direction)));
-            output.write(i, gpu::pack(direction, Float{0.f}));
+        Var<std::uint32_t> full = 0u, centre = 0u, interfaces = 0u;
+        Var<bool> reached = false;
+        Var<float> error = 0.f;
+        if_(solved.load(), [&] {
+            direction.store(gpu::scale(direction.load(), 1.f / sqrt(gpu::dot3(direction.load(), direction.load()))));
+            output.write(i, gpu::pack(direction.load(), Float{0.f}));
             gpu::manifold::PathState state;
-            state.start(surface, direction, UInt{2u});
-            Float3 origin = gpu::offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
+            state.start(surface, direction.load(), UInt{2u});
+            Var<runes::float3> origin = gpu::offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load());
             for_(0u, 3u, 1u, [&](UInt bounce) {
-                const auto hit = gpu::trace_scene(scene, gpu::Ray{origin, direction, Float{0.f}, Float{100.f}});
+                const auto hit = gpu::trace_scene(scene, gpu::Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}});
                 if_(!hit.hit, [&] { break_(); });
-                const auto vertex = gpu::manifold::interaction(scene, resources.materials, hit, direction);
+                const auto vertex = gpu::manifold::interaction(scene, resources.materials, hit, direction.load());
                 if_(hit.instance_index == 2u, [&] {
-                    reached = true;
-                    interfaces = state.chain.count;
-                    const auto delta = vertex.surface.position - target.position;
-                    error = sqrt(gpu::dot3(delta, delta));
-                    full = cast<unsigned>(
-                        state.owns(scene, resources.materials, resources.manifold_seeds, vertex.surface));
-                    centre = cast<unsigned>(state.owns(scene, resources.materials, centre_seeds, vertex.surface));
+                    reached.store(true);
+                    interfaces.store(state.chain.count.load());
+                    const auto delta = vertex.surface.position.load() - target.position;
+                    error.store(sqrt(gpu::dot3(delta, delta)));
+                    full.store(cast<unsigned>(
+                        state.owns(scene, resources.materials, resources.manifold_seeds, vertex.surface)));
+                    centre.store(cast<unsigned>(state.owns(scene, resources.materials, centre_seeds, vertex.surface)));
                     break_();
                 });
                 const auto scattered = gpu::sample_smooth_dielectric(vertex.material, vertex.surface, Float{1.f},
                                                                      gpu::TransportMode::Radiance);
                 if_(!gpu::valid_scatter_pdf(scattered), [&] { break_(); });
                 state.scatter(scene, resources.materials, hit, vertex.surface, vertex.material, scattered, 1u - bounce);
-                direction = gpu::scale(scattered.wi, 1.f / sqrt(gpu::dot3(scattered.wi, scattered.wi)));
-                origin = gpu::offset_ray_origin(vertex.surface.position, vertex.surface.ng, direction,
-                                                vertex.surface.position_error);
+                direction.store(gpu::scale(scattered.wi.load(), 1.f / sqrt(gpu::dot3(scattered.wi.load(), scattered.wi.load()))));
+                origin.store(gpu::offset_ray_origin(vertex.surface.position.load(), vertex.surface.ng.load(), direction.load(),
+                                                vertex.surface.position_error.load()));
             });
         });
-        status.write(i * 3u, make_uint2(cast<unsigned>(solved), cast<unsigned>(reached)));
-        status.write(i * 3u + 1u, make_uint2(full, centre));
-        status.write(i * 3u + 2u, make_uint2(interfaces, bitcast<unsigned>(error)));
+        status.write(i * 3u, make_uint2(cast<unsigned>(solved.load()), cast<unsigned>(reached.load())));
+        status.write(i * 3u + 1u, make_uint2(full.load(), centre.load()));
+        status.write(i * 3u + 2u, make_uint2(interfaces.load(), bitcast<unsigned>(error.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

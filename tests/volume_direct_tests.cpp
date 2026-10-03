@@ -159,66 +159,66 @@ std::array<Moments, 3> sample_means(Device &device, const Scenario &s, unsigned 
         const auto id = dispatch_id().x;
         const Float3 origin = to_runes(s.origin), direction = float3{0, 0, 1}, anchor = to_runes(s.anchor);
         const Float3 incident = packed(s.incident);
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const auto sample = volume::sample_direct_segment(volumes, origin, direction, Float{s.length}, incident,
                                                           sampling::pcg_hash(id + 0x91b3u), invalid, UInt{0u}, anchor,
                                                           Bool{true}, Bool{true}, nullptr, technique);
         const auto old = volume::sample_collision_segment(volumes, origin, direction, Float{s.length}, incident,
                                                           sampling::pcg_hash(id + 0xe733u), invalid, UInt{0u});
-        Float3 direct = float3{}, escaped = float3{}, scattered = float3{}, old_escaped = float3{},
+        Var<runes::float3> direct = float3{}, escaped = float3{}, scattered = float3{}, old_escaped = float3{},
                old_scattered = float3{};
-        if_(sample.direct_sample.valid, [&] {
-            const auto t = sample.direct_sample.distance;
+        if_(sample.direct_sample.valid.load(), [&] {
+            const auto t = sample.direct_sample.distance.load();
             const auto position = origin + scale(direction, t);
             const auto delta = anchor - position;
             const auto distance_squared = dot3(delta, delta), distance = sqrt(distance_squared);
             const auto wi = scale(delta, 1.f / distance);
-            const volume::PhaseMixture phase(volumes, volume::RayPoint{origin, direction, t, Float{s.length}});
+            volume::PhaseMixture phase(volumes, volume::RayPoint{origin, direction, t, Float{s.length}});
             const auto phase_value = phase.evaluate(direction, wi).value;
-            Float3 depth = float3{};
+            Var<runes::float3> depth = float3{};
             for (const auto &field : s.fields) {
                 const auto rho = float(field.constant) + .5f * float(field.slope) * (extract<2>(position) + s.anchor.z);
-                depth += scale(
+                depth.store(depth.load() + (scale(
                     Float3{packed({field.absorption[0] + field.scattering[0], field.absorption[1] + field.scattering[1],
                                    field.absorption[2] + field.scattering[2]})},
-                    rho * distance);
+                    rho * distance)));
             }
-            Float falloff = 1.f;
+            Var<float> falloff = 1.f;
             if (s.spot) {
                 const auto transition = clamp((extract<0>(wi) - .4f) / (.85f - .4f), 0.f, 1.f);
-                falloff = transition * transition * transition * transition;
+                falloff.store(transition * transition * transition * transition);
             }
-            direct = scale(sample.direct_sample.scattering_weight * phase_value * Float3{packed(s.intensity)} *
-                               volume::exponential(depth, Float{1.f}),
-                           falloff / distance_squared);
+            direct.store(scale(sample.direct_sample.scattering_weight.load() * phase_value * Float3{packed(s.intensity)} *
+                               volume::exponential(depth.load(), Float{1.f}),
+                           falloff.load() / distance_squared));
         });
         if_else(
-            sample.continuation.collision.scattered, [&] { scattered = sample.continuation.throughput; },
-            [&] { escaped = sample.continuation.throughput; });
+            sample.continuation.collision.scattered.load(), [&] { scattered.store(sample.continuation.throughput.load()); },
+            [&] { escaped.store(sample.continuation.throughput.load()); });
         if_else(
-            old.continuation.collision.scattered, [&] { old_scattered = old.continuation.throughput; },
-            [&] { old_escaped = old.continuation.throughput; });
-        out.write(id * fields, direct);
-        out.write(id * fields + 1u, escaped);
-        out.write(id * fields + 2u, scattered);
-        out.write(id * fields + 3u, sample.source_radiance);
-        out.write(id * fields + 4u, old_escaped);
-        out.write(id * fields + 5u, old_scattered);
-        out.write(id * fields + 6u, old.source_radiance);
-        UInt relation = 0u;
-        if_(sample.direct_sample.valid, [&] {
-            relation = 1u;
+            old.continuation.collision.scattered.load(), [&] { old_scattered.store(old.continuation.throughput.load()); },
+            [&] { old_escaped.store(old.continuation.throughput.load()); });
+        out.write(id * fields, direct.load());
+        out.write(id * fields + 1u, escaped.load());
+        out.write(id * fields + 2u, scattered.load());
+        out.write(id * fields + 3u, sample.source_radiance.load());
+        out.write(id * fields + 4u, old_escaped.load());
+        out.write(id * fields + 5u, old_scattered.load());
+        out.write(id * fields + 6u, old.source_radiance.load());
+        Var<std::uint32_t> relation = 0u;
+        if_(sample.direct_sample.valid.load(), [&] {
+            relation.store(1u);
             if_else(
-                sample.continuation.collision.scattered,
+                sample.continuation.collision.scattered.load(),
                 [&] {
                     if_else(
-                        sample.direct_sample.distance < sample.continuation.collision.distance, [&] { relation = 2u; },
-                        [&] { relation = 3u; });
+                        sample.direct_sample.distance.load() < sample.continuation.collision.distance.load(), [&] { relation.store(2u); },
+                        [&] { relation.store(3u); });
                 },
-                [&] { relation = 4u; });
+                [&] { relation.store(4u); });
         });
-        metadata.write(id, make_uint4(invalid, relation, cast<unsigned>(sample.direct_sample.valid),
-                                      cast<unsigned>(sample.continuation.collision.scattered)));
+        metadata.write(id, make_uint4(invalid.load(), relation.load(), cast<unsigned>(sample.direct_sample.valid.load()),
+                                      cast<unsigned>(sample.continuation.collision.scattered.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -278,7 +278,7 @@ void degenerate_and_disabled(Device &device, unsigned count) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
         const Float3 origin = to_runes(s.origin), direction = float3{0, 0, 1}, on_ray = float3{2, 2, 8};
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const auto seed = sampling::pcg_hash(id + 817u);
         const auto distance = volume::sample_direct_segment(
             volumes, origin, direction, Float{s.length}, Float3{packed(s.incident)}, seed, invalid, UInt{0u}, on_ray,
@@ -291,15 +291,15 @@ void degenerate_and_disabled(Device &device, unsigned count) {
                                           invalid, UInt{0u}, Float3{to_runes(s.anchor)}, Bool{true}, Bool{false});
         out.write(
             id, make_float4(
-                    volume::absolute_max_component(distance.direct_sample.scattering_weight -
-                                                   fallback.direct_sample.scattering_weight),
-                    volume::absolute_max_component(distance.continuation.throughput - fallback.continuation.throughput),
-                    volume::absolute_max_component(distance.continuation.throughput - disabled.continuation.throughput),
-                    volume::absolute_max_component(distance.source_radiance - disabled.source_radiance)));
-        flags.write(id, make_uint4(invalid, cast<unsigned>(disabled.direct_sample.valid),
-                                   cast<unsigned>(distance.direct_sample.valid != fallback.direct_sample.valid),
-                                   cast<unsigned>(distance.continuation.collision.scattered !=
-                                                  disabled.continuation.collision.scattered)));
+                    volume::absolute_max_component(distance.direct_sample.scattering_weight.load() -
+                                                   fallback.direct_sample.scattering_weight.load()),
+                    volume::absolute_max_component(distance.continuation.throughput.load() - fallback.continuation.throughput.load()),
+                    volume::absolute_max_component(distance.continuation.throughput.load() - disabled.continuation.throughput.load()),
+                    volume::absolute_max_component(distance.source_radiance.load() - disabled.source_radiance.load())));
+        flags.write(id, make_uint4(invalid.load(), cast<unsigned>(disabled.direct_sample.valid.load()),
+                                   cast<unsigned>(distance.direct_sample.valid.load() != fallback.direct_sample.valid.load()),
+                                   cast<unsigned>(distance.continuation.collision.scattered.load() !=
+                                                  disabled.continuation.collision.scattered.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -441,8 +441,7 @@ void native_area_energy(Device &device, unsigned count, bool split_by_interface 
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator integrator(device, geometry, resources, 8, 8, settings);
     (void)integrator.render_batch(std::max(128u, count / 64u));
     const auto actual = film_moments(integrator.film());
@@ -501,8 +500,7 @@ void native_multisource_energy(Device &device, unsigned count) {
             std::cout << label << " started" << std::endl;
             const auto resources = prepare_render_resources(device, host, settings);
             check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-            check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-                  "renderer resources retained legacy volume descriptors");
+            static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
             check(resources.lights.count == 4u,
                   "multi-area fixture must contain four independently selected triangles");
             if (kind == LightSamplerKind::Bvh) verify_spatial_pmf_shift(device, resources.light_sampler);
@@ -536,8 +534,7 @@ void native_transmittance_methods(Device &device, unsigned count, unsigned selec
     auto settings = direct_settings();
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     // Homogeneous control is intentional: this isolates compatibility of each
     // connection estimator with distance/phase MIS. Heterogeneous statistics
     // and URM scratch replay have separate tests, with independent references.
@@ -581,8 +578,7 @@ void native_independent_source(Device &device, unsigned count) {
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     check(resources.volumes.emissive && !resources.volumes.scattering, "independent source fixture classification");
     MegaPathIntegrator zero(device, geometry, resources, 8, 8, settings);
     (void)zero.render_batch(std::max(128u, count / 64u));
@@ -612,8 +608,7 @@ void native_replay_and_statistics(Device &device, VolumeDirectSamplingKind direc
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     auto stream = require(device.default_stream());
     auto complete = [&](MegaPathIntegrator &integrator, unsigned count) {
         const auto first = integrator.completed_spp();

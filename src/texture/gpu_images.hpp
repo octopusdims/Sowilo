@@ -158,25 +158,25 @@ inline GpuImages upload_images(const runes::Device &device, const std::vector<Im
 namespace sowilo::gpu {
 
 inline Float4 image_texel(const GpuImages &images, U offset, U encoding) {
-    Float4 result = runes::float4{};
-    if (!images.pixels.empty()) if_(encoding == 0u, [&] { result = images.pixels->read(offset); });
+    Var<runes::float4> result = runes::float4{};
+    if (!images.pixels.empty()) if_(encoding == 0u, [&] { result.store(images.pixels->read(offset)); });
     if (!images.packed.empty())
         if_(encoding != 0u, [&] {
-            UInt packed = 0u;
+            Var<std::uint32_t> packed = 0u;
             const auto bank = offset / images.bank_size, local = offset % images.bank_size;
             for (unsigned i = 0; i < images.packed.size(); ++i)
-                if_(bank == i, [&] { packed = images.packed[i]->read(local); });
+                if_(bank == i, [&] { packed.store(images.packed[i]->read(local)); });
             auto decode = [&](U byte) {
-                Float value = cast<float>(byte) / 255.f;
-                if_((encoding & 3u) == 2u, [&] { value = images.srgb->read(byte); });
-                return value;
+                Var<float> value = cast<float>(byte) / 255.f;
+                if_((encoding & 3u) == 2u, [&] { value.store(images.srgb->read(byte)); });
+                return value.load();
             };
-            Float alpha = 1.f;
-            if_((encoding & 4u) != 0u, [&] { alpha = cast<float>(packed >> 24u) / 255.f; });
-            result = make_float4(decode(packed & 255u), decode((packed >> 8u) & 255u), decode((packed >> 16u) & 255u),
-                                 alpha);
+            Var<float> alpha = 1.f;
+            if_((encoding & 4u) != 0u, [&] { alpha.store(cast<float>(packed.load() >> 24u) / 255.f); });
+            result.store(make_float4(decode(packed.load() & 255u), decode((packed.load() >> 8u) & 255u), decode((packed.load() >> 16u) & 255u),
+                                 alpha.load()));
         });
-    return result;
+    return result.load();
 }
 
 // Repeat addressing, bilinear reconstruction, trilinear across the mip chain.

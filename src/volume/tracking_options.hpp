@@ -7,12 +7,12 @@ namespace sowilo::gpu::volume {
 struct RayOpticalDepth;
 enum class ResidualControl { Paper, Minimum, Average };
 struct TrackingStatistics {
-    runes::UInt extinction_queries = 0u;
-    runes::UInt intervals = 0u;
-    runes::UInt emission_queries = 0u;
+    runes::Var<std::uint32_t> extinction_queries = 0u;
+    runes::Var<std::uint32_t> intervals = 0u;
+    runes::Var<std::uint32_t> emission_queries = 0u;
     // Distance candidates: collision continuation plus any forced-null MIS tail.
     // Independent connection-transmittance events are excluded.
-    runes::UInt direct_attempts = 0u, direct_tracking_events = 0u, direct_connections = 0u;
+    runes::Var<std::uint32_t> direct_attempts = 0u, direct_tracking_events = 0u, direct_connections = 0u;
 };
 struct UrmWorkspace {
     runes::BufferReadWrite<runes::float3> &samples;

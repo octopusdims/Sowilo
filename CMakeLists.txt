@@ -78,7 +78,7 @@ if(SOWILO_ENABLE_OPENVDB)
     target_link_libraries(sowilo_volume_fixture PRIVATE OpenVDB::openvdb)
 endif()
 add_library(sowilo_gpu_volumes STATIC src/volume/gpu_volumes.cpp src/volume/emitter_distribution.cpp
-    src/volume/field_sampling.cpp src/volume/aggregate.cpp src/volume/volume_arena.cpp src/volume/runtime_volumes.cpp)
+    src/volume/aggregate.cpp src/volume/volume_arena.cpp src/volume/runtime_volumes.cpp)
 target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime PRIVATE sowilo_volume_data)
 
 include(cmake/ImageDependencies.cmake)
@@ -152,21 +152,27 @@ target_link_libraries(sowilo_volume_sampling_moments PRIVATE sowilo_volume_data 
 
 if(SOWILO_BUILD_TESTS)
     enable_testing()
+    # The descriptor uploader and DSL oracle are test-only. Production consumers
+    # see only runtime tables and the CPU region/emission planners.
+    add_library(sowilo_volume_reference STATIC tests/reference/gpu_volumes.cpp
+        tests/reference/emitter_distribution.cpp tests/reference/field_sampling.cpp)
+    target_include_directories(sowilo_volume_reference PUBLIC tests)
+    target_link_libraries(sowilo_volume_reference PUBLIC sowilo_gpu_volumes PRIVATE sowilo_volume_data)
     # Each public volume header must compile without another header preceding it
     # or NanoVDB/OpenVDB include directories leaking in from a scene consumer.
     add_library(sowilo_volume_headers OBJECT)
     target_link_libraries(sowilo_volume_headers PRIVATE sowilo_core Runes::Runtime)
     foreach(header IN ITEMS volume/bounds volume/medium volume/density_grid volume/majorant_tree
-            volume/field_asset volume/field volume/field_sampling volume/phase_descriptor volume/gpu_phase
+            volume/field_asset volume/field volume/phase_descriptor volume/region_plan
             volume/aggregate volume/gpu_volume_tables volume/volume_arena volume/arena_nano_reader
-            volume/ray_query_types volume/interval volume/phase_function volume/emitter_query_types
+            volume/ray_query_types volume/interval volume/phase_function volume/phase_closure volume/prepared_scattering_event volume/emitter_query_types
             volume/runtime_field volume/runtime_material volume/runtime_medium_query volume/runtime_traversal
             volume/runtime_phase volume/runtime_emitter_sampling volume/runtime_volumes
             volume/direct_strategy volume/direction_guide volume/direction_guide_sampling
             volume/guide_domain volume/guided_phase volume/guided_fluence
             volume/vdb/loaders volume/vdb/grid_data volume/vdb/nano_layout volume/vdb/nano_reader
             volume/medium_ray_query volume/segment_result volume/direct_sampling
-            volume/region volume/gpu_volumes volume/blackbody volume/density_sampling volume/traversal
+            volume/region volume/gpu_volumes volume/blackbody volume/traversal
             volume/tracking_common volume/tracking_options volume/tracking_segment volume/residual_control volume/delta_tracking
             volume/optical_depth volume/ray_marching volume/power_series volume/unbiased_ray_marching
             volume/ratio_tracking volume/transmittance volume/residual_ratio_tracking volume/phase
@@ -212,6 +218,9 @@ if(SOWILO_BUILD_TESTS)
     add_executable(sowilo_volume_urm_fold_tests tests/volume_urm_fold_tests.cpp)
     target_link_libraries(sowilo_volume_urm_fold_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
         sowilo_device Runes::Interpreter)
+    add_executable(sowilo_volume_extinction_capability_tests tests/volume_extinction_capability_tests.cpp)
+    target_link_libraries(sowilo_volume_extinction_capability_tests PRIVATE sowilo_gpu_volumes sowilo_volume_data sowilo_nanovdb
+        sowilo_device Runes::Interpreter)
     add_executable(sowilo_volume_transport_tests tests/volume_transport_tests.cpp)
     target_link_libraries(sowilo_volume_transport_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
     add_test(NAME sowilo.volume_transport.interpreter COMMAND sowilo_volume_transport_tests interpreter)
@@ -236,13 +245,23 @@ if(SOWILO_BUILD_TESTS)
             sowilo_device Runes::Interpreter)
         add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
     endforeach()
-    # Compile the same physical regression suites against the compact runtime.
-    # The adapter retains explicit low-level legacy descriptor-contract checks.
+    foreach(suite IN ITEMS volume_field volume_material volume_phase volume_extinction volume_transport
+            volume_traversal volume_direct_numeric volume_light volume_runtime)
+        target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_volume_reference)
+    endforeach()
+    # Preserve buildable compact targets and executable names while compiling
+    # each runtime-only suite once. An ALIAS is not a command-line build target.
     foreach(suite IN ITEMS volume_extinction volume_transport volume_direct volume_function volume_light)
-        add_executable(sowilo_${suite}_compact_tests tests/${suite}_tests.cpp)
-        target_compile_definitions(sowilo_${suite}_compact_tests PRIVATE SOWILO_TEST_COMPACT_VOLUMES=1)
-        target_link_libraries(sowilo_${suite}_compact_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb
-            sowilo_device Runes::Interpreter)
+        set(test_target sowilo_${suite}_tests)
+        get_target_property(test_sources ${test_target} SOURCES)
+        get_target_property(test_libraries ${test_target} LINK_LIBRARIES)
+        add_library(sowilo_${suite}_test_objects OBJECT ${test_sources})
+        target_link_libraries(sowilo_${suite}_test_objects PRIVATE ${test_libraries})
+        set_property(TARGET ${test_target} PROPERTY SOURCES
+            "$<TARGET_OBJECTS:sowilo_${suite}_test_objects>")
+        add_executable(sowilo_${suite}_compact_tests
+            $<TARGET_OBJECTS:sowilo_${suite}_test_objects>)
+        target_link_libraries(sowilo_${suite}_compact_tests PRIVATE ${test_libraries})
     endforeach()
     add_executable(sowilo_volume_direct_strategy_tests tests/volume_direct_strategy_tests.cpp)
     target_link_libraries(sowilo_volume_direct_strategy_tests PRIVATE sowilo_volume_guiding sowilo_volume_data sowilo_nanovdb)
@@ -396,17 +415,23 @@ if(SOWILO_BUILD_TESTS)
                     set_tests_properties(sowilo.volume_urm_fold_${contract}.vulkan PROPERTIES
                         TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
                 endforeach()
+                foreach(contract IN ITEMS proof functional-rrt functional-urm urm urm-prepared)
+                    add_test(NAME sowilo.volume_extinction_capability_${contract}.vulkan
+                        COMMAND sowilo_volume_extinction_capability_tests vulkan ${contract})
+                    set_tests_properties(sowilo.volume_extinction_capability_${contract}.vulkan PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
+                endforeach()
             endif()
             foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_traversal volume_direct_numeric film_response camera sampling matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker environment area material texture_graph surface_mapping shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
                 add_test(NAME sowilo.${suite}.${sowilo_backend_name}
                     COMMAND sowilo_${suite}_tests ${sowilo_backend_name})
             endforeach()
             add_test(NAME sowilo.volume_transport.${sowilo_backend_name}
-                COMMAND sowilo_volume_transport_tests ${sowilo_backend_name} core)
+                COMMAND sowilo_volume_transport_tests ${sowilo_backend_name} transport)
             set_tests_properties(sowilo.volume_transport.${sowilo_backend_name} PROPERTIES
                 TIMEOUT "$<IF:$<CONFIG:Debug>,600,300>")
-            # These production renderer contracts use the same compact upload in
-            # both test executables. Keep their full checks in individual tests.
+            # These production renderer contracts retain their full checks in
+            # individual tests, alongside every transport contract below.
             foreach(contract IN ITEMS urm_batch_publication renders mesh_boundaries absorption_primary)
                 add_test(NAME sowilo.volume_transport_${contract}.${sowilo_backend_name}
                     COMMAND sowilo_volume_transport_tests ${sowilo_backend_name} ${contract})
@@ -512,7 +537,7 @@ if(SOWILO_BUILD_TESTS)
             endforeach()
             # Keep independent runtime contracts bounded and individually visible.
             # The parity contract keeps the original native test name.
-            foreach(contract IN ITEMS parity overflow constant scaling large-thin emitter phase geometry query-cache query-cache-overflow)
+            foreach(contract IN ITEMS parity overflow constant scaling large-thin emitter phase geometry cursor-ownership query-roles query-cache query-cache-overflow)
                 if(contract STREQUAL "phase")
                     foreach(phase_case RANGE 0 6)
                         set(phase_test_name sowilo.volume_runtime_phase_${phase_case}.${sowilo_backend_name})
@@ -545,8 +570,8 @@ if(SOWILO_BUILD_TESTS)
                 set_tests_properties(sowilo.${suite}_compact.${sowilo_backend_name} PROPERTIES
                     TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
             endforeach()
-            # Bound only the compact adapter's original transport core cases.
-            # Legacy core, four production contracts and compact light stay as-is.
+            # Every original transport core case remains individually registered
+            # under its historical compact name, with the same workload and timeout.
             foreach(contract IN ITEMS transport residual_tracking poisson_cmf_orders loose_majorant_series
                     paper_series_statistics cmf_guiding voxel_aligned_controls urm_physical_endpoints
                     marching_common_shift optical_depth_reuse physical_optical_depth_range urm_tail_and_polynomial
@@ -563,7 +588,7 @@ if(SOWILO_BUILD_TESTS)
                 set_tests_properties(${compact_transport_test_name} PROPERTIES
                     TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>")
             endforeach()
-            # Preserve every physical extinction contract for both adapters.
+            # Preserve every physical extinction contract and historical test name.
             # Keep the original test names for bounds; shadow methods retain
             # their original indices, controls, grid modes, seeds and samples.
             foreach(suite IN ITEMS volume_extinction volume_extinction_compact)
@@ -593,8 +618,8 @@ if(SOWILO_BUILD_TESTS)
                         phase_position_homogeneous phase_position_grid trilinear_integral trilinear_integral_tiny
                         homogeneous_source estimator_guided_sampling functional_parameters
                         homogeneous_estimator_extension long_homogeneous_source)
-                    # Each compact functional-parameter config retains all six variants
-                    # and their shared comparisons; the legacy complete contract remains.
+                    # Complete and per-configuration invocations use the same runtime implementation.
+                    # Each parameter configuration retains all six variants and their shared comparisons.
                     if(suite STREQUAL "volume_function_compact" AND contract STREQUAL "functional_parameters")
                         foreach(parameter_configuration RANGE 0 3)
                             set(parameter_test_name sowilo.volume_function_compact_functional_parameters_${parameter_configuration}.${sowilo_backend_name})
@@ -608,8 +633,8 @@ if(SOWILO_BUILD_TESTS)
                         endforeach()
                         continue()
                     endif()
-                    # Optional bounded compact-only homogeneous extension configs.
-                    # The legacy adapter keeps its complete twelve-config test.
+                    # Complete and per-configuration invocations use the same runtime implementation.
+                    # Each extension configuration retains the piece0 -> piece1 state and scratch contract.
                     if(suite STREQUAL "volume_function_compact" AND contract STREQUAL "homogeneous_estimator_extension")
                         foreach(extension_configuration RANGE 0 11)
                             set(extension_test_name sowilo.volume_function_compact_homogeneous_estimator_extension_${extension_configuration}.${sowilo_backend_name})
@@ -664,6 +689,14 @@ if(SOWILO_BUILD_TESTS)
                     endif()
                     add_test(NAME ${replay_test_name}
                         COMMAND sowilo_volume_guiding_replay_tests vulkan ${replay_case})
+                    set_tests_properties(${replay_test_name} PROPERTIES
+                        TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>"
+                        FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")
+                endforeach()
+                foreach(replay_case IN ITEMS collision-rrt functional-rrt mis-rrt functional-urm)
+                    set(replay_test_name sowilo.volume_rayleigh_replay_${replay_case}.vulkan)
+                    add_test(NAME ${replay_test_name}
+                        COMMAND sowilo_volume_guiding_replay_tests vulkan rayleigh-${replay_case})
                     set_tests_properties(${replay_test_name} PROPERTIES
                         TIMEOUT "$<IF:$<CONFIG:Debug>,1200,600>"
                         FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")

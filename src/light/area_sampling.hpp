@@ -7,20 +7,31 @@
 
 namespace sowilo::gpu {
 struct AreaSample {
-    Float3 position, normal, radiance;
-    Pdf pdf;
-    Bool double_sided;
-    Float3 position_error = runes::float3{};
-    Float3 traversal_error = runes::float3{};
-    Hit hit{Bool{false}, Float{0.f}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
+    Var<runes::float3> position, normal, radiance;
+    PdfState pdf;
+    Var<bool> double_sided;
+    Var<runes::float3> position_error = runes::float3{};
+    Var<runes::float3> traversal_error = runes::float3{};
+    HitState hit{Bool{false}, Float{0.f}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
+    void store(const AreaSample &other) {
+        position.store(other.position.load());
+        normal.store(other.normal.load());
+        radiance.store(other.radiance.load());
+        pdf.store(other.pdf.load());
+        double_sided.store(other.double_sided.load());
+        position_error.store(other.position_error.load());
+        traversal_error.store(other.traversal_error.load());
+        hit.store(other.hit.load());
+    }
+
 };
 inline UInt area_id(const GpuAreaLights &lights, const Hit &hit) {
-    UInt result = ~0u;
+    Var<std::uint32_t> result = ~0u;
     if (lights.count) {
         const auto first = lights.instance_offsets->read(hit.instance_index);
-        if_(first != ~0u, [&] { result = first + hit.primitive_index; });
+        if_(first != ~0u, [&] { result.store(first + hit.primitive_index); });
     }
-    return result;
+    return result.load();
 }
 inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene, U choice, F u, F v) {
     AreaSample result{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}}, area_pdf(Float{0.f}),
@@ -33,29 +44,29 @@ inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene
         const auto root = sqrt(u);
         const auto b1 = root * (1.f - v), b2 = root * v;
         const auto emission = lights.emission->read(choice);
-        result.position = triangle.point(b1, b2);
-        result.normal = geometric_normal(scene, instance, triangle, b1, b2);
-        result.position_error = triangle_position_error(scene, instance, triangle, result.position);
-        result.traversal_error = scene.traversal_error->read(instance);
-        result.radiance = xyz(emission);
-        result.pdf = area_pdf(lights.inverse_area->read(choice));
-        result.double_sided = extract<3>(emission) != 0.f;
-        result.hit = Hit{Bool{true}, Float{0.f}, instance, extract<1>(reference), make_float2(b1, b2)};
+        result.position.store(triangle.point(b1, b2));
+        result.normal.store(geometric_normal(scene, instance, triangle, b1, b2));
+        result.position_error.store(triangle_position_error(scene, instance, triangle, result.position.load()));
+        result.traversal_error.store(scene.traversal_error->read(instance));
+        result.radiance.store(xyz(emission));
+        result.pdf.store(area_pdf(lights.inverse_area->read(choice)));
+        result.double_sided.store(extract<3>(emission) != 0.f);
+        result.hit.store(Hit{Bool{true}, Float{0.f}, instance, extract<1>(reference), make_float2(b1, b2)});
     });
     return result;
 }
 inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, const Hit &hit, V3 toward) {
-    Float3 radiance = runes::float3{};
-    if (!lights.count) return radiance;
+    Var<runes::float3> radiance = runes::float3{};
+    if (!lights.count) return radiance.load();
     const auto id = area_id(lights, hit);
     if_(id != ~0u, [&] {
         const auto value = lights.emission->read(id);
         const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index);
         const auto ng = geometric_normal(scene, hit.instance_index, triangle, extract<0>(hit.barycentrics),
                                          extract<1>(hit.barycentrics));
-        if_((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f), [&] { radiance = xyz(value); });
+        if_((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f), [&] { radiance.store(xyz(value)); });
     });
-    return radiance;
+    return radiance.load();
 }
 
 // The unnormalized direction parameterizes the offset-to-offset segment.

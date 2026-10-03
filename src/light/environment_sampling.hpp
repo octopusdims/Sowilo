@@ -19,9 +19,9 @@ inline Float2 image_position(const GpuEnvironment &env, V3 world) {
         const auto uv = equal_area_uv(local);
         return make_float2(extract<0>(uv) * float(env.width), extract<1>(uv) * float(env.height));
     }
-    Float phi = atan2(extract<2>(local), extract<0>(local));
-    if_(phi < 0.f, [&] { phi = phi + 2.f * pi; });
-    return make_float2(phi * (float(env.width) / (2.f * pi)),
+    Var<float> phi = atan2(extract<2>(local), extract<0>(local));
+    if_(phi.load() < 0.f, [&] { phi.store(phi.load() + 2.f * pi); });
+    return make_float2(phi.load() * (float(env.width) / (2.f * pi)),
                        acos(clamp(extract<1>(local), -1.f, 1.f)) * (float(env.height) / pi));
 }
 inline Float4 lookup(const GpuEnvironment &env, V3 world) {
@@ -61,24 +61,24 @@ struct EnvironmentSample {
 inline EnvironmentSample environment_sample(const GpuEnvironment &env, F u_index, F u_alias_phi, F v_cos) {
     if (!env.enabled) return {Float3{runes::float3{}}, Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
     const auto position = u_index * static_cast<float>(env.alias_count);
-    UInt index = cast<std::uint32_t>(minimum(position, static_cast<float>(env.alias_count - 1)));
-    const auto threshold = env.alias_probability->read(index);
-    Float jitter = 0.f;
+    Var<std::uint32_t> index = cast<std::uint32_t>(minimum(position, static_cast<float>(env.alias_count - 1)));
+    const auto threshold = env.alias_probability->read(index.load());
+    Var<float> jitter = 0.f;
     if_else(
-        u_alias_phi < threshold, [&] { jitter = u_alias_phi / threshold; },
+        u_alias_phi < threshold, [&] { jitter.store(u_alias_phi / threshold); },
         [&] {
-            jitter = (u_alias_phi - threshold) / (1.f - threshold);
-            index = env.alias->read(index);
+            jitter.store((u_alias_phi - threshold) / (1.f - threshold));
+            index.store(env.alias->read(index.load()));
         });
-    const auto x = index % env.width, y = index / env.width;
+    const auto x = index.load() % env.width, y = index.load() / env.width;
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto local = equal_area_direction(
-            make_float2((cast<float>(x) + jitter) / float(env.width), (cast<float>(y) + v_cos) / float(env.height)));
+            make_float2((cast<float>(x) + jitter.load()) / float(env.width), (cast<float>(y) + v_cos) / float(env.height)));
         const auto world = normalized(environment_detail::rotate(env.rotation, local, false));
         const auto value = environment_detail::lookup(env, world);
         return {world, xyz(value), solid_angle_pdf(extract<3>(value))};
     }
-    const auto phi = (cast<float>(x) + jitter) * (2.f * pi / static_cast<float>(env.width));
+    const auto phi = (cast<float>(x) + jitter.load()) * (2.f * pi / static_cast<float>(env.width));
     const auto top = cos(cast<float>(y) * (pi / static_cast<float>(env.height)));
     const auto bottom = cos((cast<float>(y) + 1.f) * (pi / static_cast<float>(env.height)));
     const auto cosine = top + v_cos * (bottom - top);

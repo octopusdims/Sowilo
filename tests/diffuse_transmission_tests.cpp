@@ -17,7 +17,7 @@ void contracts(Device &device) {
         const auto i = dispatch_id().x;
         gpu::BsdfParameters m{UInt{5u},  gpu::xyz(in.read(i * 6u)), Float3{float3{}}, Float{0.f}, Float{1.f},
                               Float{0.f}};
-        m.transmittance = float3{.8f, .4f, .1f};
+        m.transmittance.store(float3{.8f, .4f, .1f});
         const gpu::Surface surface{Float3{float3{}},
                                    gpu::xyz(in.read(i * 6u + 1u)),
                                    gpu::xyz(in.read(i * 6u + 2u)),
@@ -30,13 +30,13 @@ void contracts(Device &device) {
         const auto e = gpu::evaluate_bsdf(~0u, m, surface, wi);
         const auto adjoint = gpu::evaluate_bsdf(~0u, m, surface, wi, gpu::TransportMode::Importance);
         const auto s = gpu::sample_bsdf(~0u, m, surface, extract<0>(p), extract<1>(p), extract<2>(p));
-        const auto se = gpu::evaluate_bsdf(~0u, m, surface, s.wi);
-        out.write(i * 6u, gpu::pack(e.f, e.pdf.value));
-        out.write(i * 6u + 1u, gpu::pack(adjoint.f, adjoint.pdf.value));
-        out.write(i * 6u + 2u, gpu::pack(s.wi, s.pdf.value));
-        out.write(i * 6u + 3u, gpu::pack(s.weight, s.eta));
-        out.write(i * 6u + 4u, gpu::pack(se.f, se.pdf.value));
-        out.write(i * 6u + 5u, make_float4(cast<float>(s.flags), cast<float>(s.pdf.measure), 0.f, 0.f));
+        const auto se = gpu::evaluate_bsdf(~0u, m, surface, s.wi.load());
+        out.write(i * 6u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 6u + 1u, gpu::pack(adjoint.f.load(), adjoint.pdf.value.load()));
+        out.write(i * 6u + 2u, gpu::pack(s.wi.load(), s.pdf.value.load()));
+        out.write(i * 6u + 3u, gpu::pack(s.weight.load(), s.eta.load()));
+        out.write(i * 6u + 4u, gpu::pack(se.f.load(), se.pdf.value.load()));
+        out.write(i * 6u + 5u, make_float4(cast<float>(s.flags.load()), cast<float>(s.pdf.measure.load()), 0.f, 0.f));
     };
     const auto output = run(device, kernel, data, unsigned(inputs.size()), 6);
     for (unsigned i = 0; i < inputs.size(); ++i) {
@@ -80,7 +80,7 @@ void furnace(Device &device) {
         const auto parameters = in.read(variant);
         gpu::BsdfParameters m{UInt{5u},  gpu::splat(extract<0>(parameters)), Float3{float3{}}, Float{0.f}, Float{1.f},
                               Float{0.f}};
-        m.transmittance = gpu::splat(extract<1>(parameters));
+        m.transmittance.store(gpu::splat(extract<1>(parameters)));
         const gpu::Surface surface{Float3{float3{}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
@@ -90,7 +90,7 @@ void furnace(Device &device) {
                                    Float{0.f}};
         const auto component = (cast<float>(i % count) + .5f) / float(count);
         const auto s = gpu::sample_bsdf(~0u, m, surface, component, Float{.37f}, Float{.29f});
-        out.write(i, gpu::pack(s.weight, s.pdf.value));
+        out.write(i, gpu::pack(s.weight.load(), s.pdf.value.load()));
     };
     const std::vector<float4> cases{{.2f, .6f, 0, 0}, {0, .8f, 0, 0}, {.7f, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 0, 0}};
     const auto output = run(device, kernel, cases, count * unsigned(cases.size()), 1);

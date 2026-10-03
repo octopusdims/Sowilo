@@ -10,17 +10,28 @@ namespace sowilo::sampling {
 // PCG RXS-M-XS (32-bit state/output), as evaluated by Jarzynski and Olano,
 // "Hash Functions for GPU Rendering", JCGT 9(3), 2020. Unsigned arithmetic wraps.
 template <typename U> [[nodiscard]] auto pcg_step(U &state) {
-    state = state * 747796405u + 2891336453u;
-    auto word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    if constexpr (requires { state.load(); }) {
+        const auto next = state.load() * 747796405u + 2891336453u;
+        state.store(next);
+        const auto word = ((next >> ((next >> 28u) + 4u)) ^ next) * 277803737u;
+        return (word >> 22u) ^ word;
+    } else {
+        state = state * 747796405u + 2891336453u;
+        const auto word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+        return (word >> 22u) ^ word;
+    }
+}
+
+template <typename U> [[nodiscard]] auto pcg_hash(U value) {
+    const auto next = value * 747796405u + 2891336453u;
+    const auto word = ((next >> ((next >> 28u) + 4u)) ^ next) * 277803737u;
     return (word >> 22u) ^ word;
 }
 
-template <typename U> [[nodiscard]] auto pcg_hash(U value) { return pcg_step(value); }
-
 // Ordered mixing keeps the three domains distinct, including pixel/sample 0.
 template <typename U> [[nodiscard]] auto sample_seed(U seed, U pixel, U sample) {
-    auto mixed = pcg_hash(seed ^ 0xa511e9b3u);
-    mixed = pcg_hash(mixed ^ pixel);
+    const auto first = pcg_hash(seed ^ 0xa511e9b3u);
+    const auto mixed = pcg_hash(first ^ pixel);
     return pcg_hash(mixed ^ sample);
 }
 

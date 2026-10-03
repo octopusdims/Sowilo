@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
             const auto sigma = colored ? Vec3{.5f, 2.f, 4.f} : Vec3{2.f, 2.f, 2.f};
             const std::array media{Medium{.kind = MediumKind::Grid, .sigma_s = sigma, .grid = grid}};
             const std::array regions{Volume{.medium_index = 0}};
-            const auto volumes = upload_volumes(device, media, regions);
+            const auto volumes = upload_compact_volumes(device, media, regions);
             for (const auto settings :
                  std::array<FunctionalSamplingSettings, 6>{{{1, 1}, {2, 1}, {4, 1}, {8, 1}, {2, 4}, {4, 4}}})
                 for (auto mode :
@@ -45,15 +45,15 @@ int main(int argc, char **argv) {
                     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint2> counters) {
                         using namespace sowilo::gpu;
                         const auto id = dispatch_id().x;
-                        UInt invalid = 0u;
-                        Float3 beta = float3{1, 1, 1};
+                        Var<std::uint32_t> invalid = 0u;
+                        Var<runes::float3> beta = float3{1, 1, 1};
                         volume::TrackingStatistics cost;
                         (void)volume::sample_functional(volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}},
                                                         Float{11.f}, beta, sampling::pcg_hash(id + 5297u), invalid,
                                                         UInt{0u}, mode, Bool{true}, volume::UnitFluence{},
                                                         Float3{float3{1, 1, 1}}, settings, {.statistics = &cost});
-                        out.write(id, beta);
-                        counters.write(id, make_uint2(cost.extinction_queries, invalid));
+                        out.write(id, beta.load());
+                        counters.write(id, make_uint2(cost.extinction_queries.load(), invalid.load()));
                     };
                     const auto pipeline = check_gpu(device.compile(kernel));
                     CommandEncoder commands;

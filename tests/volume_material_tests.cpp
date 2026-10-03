@@ -1,10 +1,13 @@
+#include "reference/gpu_volumes.hpp"
+#include "reference/density_sampling.hpp"
 #include "volume/field.hpp"
 #include "volume/density_grid.hpp"
 #include "volume/direct_sampling.hpp"
 #include "volume/functional_sampling.hpp"
 #include "volume/blackbody.hpp"
-#include "volume/emitter_distribution.hpp"
+#include "reference/emitter_distribution.hpp"
 #include "test_device.hpp"
+#include "volume_test_upload.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>
 #include <chrono>
@@ -78,15 +81,22 @@ struct Fixture {
     GpuVolumes upload(Device &device) const {
         const std::array media{medium};
         const std::array regions{region};
-        return upload_volumes(device, media, regions);
+        return test_upload_volumes(device, media, regions);
+    }
+    LegacyGpuVolumes upload_legacy(Device &device) const {
+        return upload_volumes(device, std::array{medium}, std::array{region});
     }
 };
 void sampling_contract(Device &device, unsigned count) {
     Fixture fixture;
     const auto volumes = fixture.upload(device);
     check(volumes.scattering && volumes.emissive, "spatial material support must be conservative");
-    check(volumes.regions.size() == 1, "attributes must not create scattering regions");
-    check(volumes.field_bytes == fixture.asset->nano.words.size() * sizeof(std::uint32_t),
+    const auto legacy = fixture.upload_legacy(device);
+    check(volumes.region_count() == 1, "attributes must not create scattering regions");
+    check(volumes.runtime->asset_bytes == (fixture.asset->nano.words.size() +
+          fixture.medium.temperature_grid->nano.words.size()) * sizeof(std::uint32_t),
+          "runtime material albedo/phase references must share their asset upload");
+    check(legacy.field_bytes == fixture.asset->nano.words.size() * sizeof(std::uint32_t),
           "albedo and phase sharing one asset must upload it once");
     const auto blackbody = blackbody_rgb(3000);
     const std::array<double, 3> extinction{.125, .1875, 0}, start{0, .2, 1}, slope{.125, .05, -.1};
@@ -113,17 +123,17 @@ void sampling_contract(Device &device, unsigned count) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x + offset.value();
             const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             const auto seed = sampling::pcg_hash(id + 9173u);
-            volume::MediumSegmentResult sample;
+            const auto sample = [&] {
             if (mode == 0)
-                sample = volume::sample_collision_segment(volumes, origin, direction, Float{8.f},
+                return volume::sample_collision_segment(volumes, origin, direction, Float{8.f},
                                                            Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u});
             else if (mode <= 3) {
                 const auto technique = mode == 1 ? volume::DirectDistanceTechnique::Mis :
                                        mode == 2 ? volume::DirectDistanceTechnique::Distance :
                                                    volume::DirectDistanceTechnique::Equiangular;
-                sample = volume::sample_direct_segment(volumes, origin, direction, Float{8.f},
+                return volume::sample_direct_segment(volumes, origin, direction, Float{8.f},
                                                         Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u},
                                                         Float3{float3{4, 5, 3}}, Bool{true}, Bool{true}, nullptr,
                                                         technique);
@@ -132,22 +142,23 @@ void sampling_contract(Device &device, unsigned count) {
                                     mode == 6 ? TransmittanceKind::Ratio : TransmittanceKind::Delta;
                 FunctionalSamplingSettings settings;
                 if (mode == 5) settings.guide = FunctionalGuideKind::Estimator;
-                sample = volume::sample_functional_segment(
+                return volume::sample_functional_segment(
                     volumes, origin, direction, Float{8.f}, Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u}, method,
                     Bool{true}, volume::UnitFluence{}, Float3{float3{1, 1, 1}}, settings, {}).segment;
             }
-            Float3 escaped = float3{}, scattered = float3{}, direct = float3{};
-            if_else(sample.continuation.collision.scattered,
-                    [&] { scattered = sample.continuation.throughput; },
-                    [&] { escaped = sample.continuation.throughput; });
-            if_(sample.direct_sample.valid, [&] { direct = sample.direct_sample.scattering_weight; });
-            out.write(id * fields, escaped);
-            out.write(id * fields + 1u, scattered);
-            out.write(id * fields + 2u, sample.source_radiance);
-            out.write(id * fields + 3u, direct);
+            }();
+            Var<runes::float3> escaped = float3{}, scattered = float3{}, direct = float3{};
+            if_else(sample.continuation.collision.scattered.load(),
+                    [&] { scattered.store(sample.continuation.throughput.load()); },
+                    [&] { escaped.store(sample.continuation.throughput.load()); });
+            if_(sample.direct_sample.valid.load(), [&] { direct.store(sample.direct_sample.scattering_weight.load()); });
+            out.write(id * fields, escaped.load());
+            out.write(id * fields + 1u, scattered.load());
+            out.write(id * fields + 2u, sample.source_radiance.load());
+            out.write(id * fields + 3u, direct.load());
             // Extinction-only queries remain analytic and invariant to albedo/g.
             out.write(id * fields + 4u, volume::transmittance(volumes, origin, direction, Float{8.f}, seed, invalid));
-            status.write(id, invalid);
+            status.write(id, invalid.load());
         };
         const auto pipeline = require(device.compile(kernel));
         const auto compile_ms = std::chrono::duration<double, std::milli>(
@@ -182,7 +193,7 @@ void sampling_contract(Device &device, unsigned count) {
                   "whole/split spatial-material replay must be byte exact");
         }
         std::cout << "material slab mode=" << mode << " samples=" << count << " compile_ms=" << compile_ms
-                  << " field_bytes=" << volumes.field_bytes << " passed\n";
+                  << " field_program_bytes=" << volumes.runtime->field_bytes << " passed\n";
     }
 }
 double hg(double cosine, double g) {
@@ -202,20 +213,20 @@ void phase_contract(Device &device, unsigned count) {
     auto other_region = fixture.region;
     other_region.medium_index = 1;
     const std::array regions{fixture.region, other_region};
-    const auto volumes = upload_volumes(device, media, regions);
+    const auto volumes = test_upload_volumes(device, media, regions);
     auto thin_region = fixture.region;
     thin_region.object_to_world(0, 0) = .0001f;
     thin_region.object_to_world(0, 3) = 1000000.f;
     const std::array thin_regions{thin_region};
     const std::array thin_media{fixture.medium};
-    const auto thin = upload_volumes(device, thin_media, thin_regions);
+    const auto thin = test_upload_volumes(device, thin_media, thin_regions);
     auto output = device.create_buffer<float3>(count * 5);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt state = sampling::pcg_hash(id + 7719u);
+        Var<std::uint32_t> state = sampling::pcg_hash(id + 7719u);
         const Float3 w = float3{1, 0, 0}, origin = float3{0, 3, 3};
-        const volume::PhaseMixture mixture(volumes, volume::RayPoint{origin, w, Float{2.f}, Float{8.f}});
+        volume::PhaseMixture mixture(volumes, volume::RayPoint{origin, w, Float{2.f}, Float{8.f}});
         const auto direction = mixture.sample(w, random(state), random(state), random(state));
         const auto sampled = mixture.evaluate(w, direction);
         out.write(id * 5u, make_float3(dot3(w, direction), sampled.pdf.value, extract<0>(sampled.value)));
@@ -224,7 +235,7 @@ void phase_contract(Device &device, unsigned count) {
         out.write(id * 5u + 1u, scale(evaluated.value, 4.f * pi));
         out.write(id * 5u + 2u, make_float3(evaluated.pdf.value * (4.f * pi), dot3(w, uniform), 0.f));
         out.write(id * 5u + 3u, mixture.scattering_coefficient());
-        const volume::PhaseMixture local(thin, volume::RayPoint{
+        volume::PhaseMixture local(thin, volume::RayPoint{
             Float3{float3{1000000.f, 3, 3}}, w, Float{.0002f}, Float{.0008f}});
         out.write(id * 5u + 4u, local.evaluate(w, w).value);
     };
@@ -264,11 +275,11 @@ void source_and_fast_paths(Device &device) {
     white_material->albedo = field_constant(Vec3{1, 1, 1});
     white_material->anisotropy = field_constant(0.f);
     fixture.medium.material = white_material;
-    const auto white = fixture.upload(device);
+    const auto white = fixture.upload_legacy(device);
     auto black_material = std::make_shared<MediumMaterial>(*white_material);
     black_material->albedo = field_constant(Vec3{});
     fixture.medium.material = black_material;
-    const auto black = fixture.upload(device);
+    const auto black = fixture.upload_legacy(device);
     auto almost_white_material = std::make_shared<MediumMaterial>(*black_material);
     const float almost_white = std::nextafter(1.f, 0.f);
     almost_white_material->extinction = {1.5f, 1.5f, 1.5f};
@@ -276,7 +287,7 @@ void source_and_fast_paths(Device &device) {
     fixture.medium.material = almost_white_material;
     fixture.medium.emission = {};
     fixture.medium.emission_scale = 1e5f;
-    const auto almost = fixture.upload(device);
+    const auto almost = fixture.upload_legacy(device);
     check(!black.scattering, "constant pure absorption has no scattering proposal");
     check(white.field_bytes == 0 && black.field_bytes == 0, "constant materials must allocate no attribute buffer");
     auto output = device.create_buffer<float3>(5);
@@ -287,8 +298,8 @@ void source_and_fast_paths(Device &device) {
         out.write(1u, volume::emission_at(black.regions[0], p, Float{1.f}));
         out.write(2u, volume::scattering_at(white.regions[0], p, Float{1.f}));
         const auto coefficients = volume::coefficients_at(almost.regions[0], p, Float{1.f}, true);
-        out.write(3u, coefficients.absorption);
-        out.write(4u, coefficients.emission);
+        out.write(3u, coefficients.absorption.load());
+        out.write(4u, coefficients.emission.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -317,9 +328,10 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
     const auto source = nano_fixture(false);
     fixture.medium.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(source, {}));
     const auto volumes = fixture.upload(device);
-    check(volumes.regions.size() == 2 && !volumes.regions[0].grid && volumes.regions[1].grid,
+    const auto legacy = fixture.upload_legacy(device);
+    check(volumes.region_count() == 2 && !legacy.regions[0].grid && legacy.regions[1].grid,
           "independent source grid must remain separate from material transport");
-    check(!volumes.regions[1].material && volume_extinction(volumes.regions[1]) == Vec3{},
+    check(!legacy.regions[1].material && volume_extinction(legacy.regions[1]) == Vec3{},
           "independent source grid must not inherit material extinction");
     constexpr unsigned capacity = 8, fields = 7;
     auto output = device.create_buffer<float3>(count * fields);
@@ -342,7 +354,7 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
                               BufferReadWrite<std::uint32_t> needed) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             needed.write(id, 0u);
             volume::UrmWorkspace workspace{samples, symmetric, needed, id, UInt{capacity}};
             const volume::TransmittanceMethod method = mode == 0
@@ -358,17 +370,17 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
                     volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{8.f},
                     Float3{float3{1, 1, 1}}, sampling::pcg_hash(id + 49157u), invalid, UInt{0u}, method,
                     Bool{true}, volume::UnitFluence{}, Float3{float3{1, 1, 1}}, settings, options).segment;
-                Float3 escaped = float3{}, scattered = float3{};
-                if_else(sample.continuation.collision.scattered,
-                        [&] { scattered = sample.continuation.throughput; },
-                        [&] { escaped = sample.continuation.throughput; });
-                out.write(id * fields + tracked * 3u, escaped);
-                out.write(id * fields + tracked * 3u + 1u, scattered);
-                out.write(id * fields + tracked * 3u + 2u, sample.source_radiance);
+                Var<runes::float3> escaped = float3{}, scattered = float3{};
+                if_else(sample.continuation.collision.scattered.load(),
+                        [&] { scattered.store(sample.continuation.throughput.load()); },
+                        [&] { escaped.store(sample.continuation.throughput.load()); });
+                out.write(id * fields + tracked * 3u, escaped.load());
+                out.write(id * fields + tracked * 3u + 1u, scattered.load());
+                out.write(id * fields + tracked * 3u + 2u, sample.source_radiance.load());
             }
-            out.write(id * fields + 6u, make_float3(cast<float>(statistics.extinction_queries),
-                cast<float>(statistics.emission_queries), cast<float>(statistics.intervals)));
-            status.write(id, invalid);
+            out.write(id * fields + 6u, make_float3(cast<float>(statistics.extinction_queries.load()),
+                cast<float>(statistics.emission_queries.load()), cast<float>(statistics.intervals.load())));
+            status.write(id, invalid.load());
         };
         const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
@@ -408,10 +420,11 @@ void scaled_material_support(Device &device) {
     material->extinction = {1e-30f, 0, 0}; material->albedo = field_constant(Vec3{1e-20f, 0, 0});
     medium.material = material;
     const std::array regions{Volume{.medium_index = 0}};
-    const auto scattering = upload_volumes(device, std::array{medium}, regions);
+    const auto scattering_legacy = upload_volumes(device, std::array{medium}, regions);
+    const auto scattering = test_upload_volumes(device, std::array{medium}, regions);
     check(material->extinction.x * material->albedo->upper.x == 0.f,
           "scattering support fixture does not underflow before density scaling");
-    check(scattering.scattering && volume_has_scattering(scattering.regions[0]),
+    check(scattering.scattering && volume_has_scattering(scattering_legacy.regions[0]),
           "positive material scattering factors lost their support during upload");
 
     auto thermal_material = std::make_shared<MediumMaterial>();
@@ -438,17 +451,17 @@ void scaled_material_support(Device &device) {
         volume::MediumTraversalCursor cursor(query);
         const auto interval = cursor.interval(Float{4.f}, Float{8.f});
         const auto support = query.scattering_support();
-        const volume::PhaseMixture phase(scattering, volume::RayPoint{origin, direction, Float{4.f}, Float{8.f}});
+        volume::PhaseMixture phase(scattering, volume::RayPoint{origin, direction, Float{4.f}, Float{8.f}});
         const auto evaluated = phase.evaluate(direction, direction);
-        out.write(0u, cursor.coefficients(Float{4.f}).scattering);
+        out.write(0u, cursor.coefficients(Float{4.f}).scattering.load());
         out.write(1u, phase.scattering_coefficient());
-        out.write(2u, make_float3(extract<0>(interval.scattering_average), cast<float>(support.valid),
-                                cast<float>(interval.scattering_varying)));
+        out.write(2u, make_float3(extract<0>(interval.scattering_average.load()), cast<float>(support.valid.load()),
+                                cast<float>(interval.scattering_varying.load())));
         out.write(3u, make_float3(extract<0>(evaluated.value), evaluated.pdf.value, 0.f));
         const auto &v = thermal.regions[0];
         const auto coefficient = volume::coefficients_at(v, point, volume::density_at(v, point), true);
-        out.write(4u, coefficient.absorption);
-        out.write(5u, coefficient.emission);
+        out.write(4u, coefficient.absorption.load());
+        out.write(5u, coefficient.emission.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

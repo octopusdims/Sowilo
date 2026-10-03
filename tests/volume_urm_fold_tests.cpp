@@ -140,65 +140,65 @@ void contract(Device &device, const std::string &selection) {
             const Float3 direction = float3{0, 0, 1};
             const auto limit = extract<3>(r);
             const auto seed = extract<0>(input);
-            UInt invalid = extract<1>(input);
+            Var<std::uint32_t> invalid = extract<1>(input);
             // Prepared depth comes from the real Walker, never a synthetic
             // guide mass. Its queries are outside both compared call counters.
             Walker preparation(volumes, origin, direction, limit);
             const auto ray = measure_optical_depth(preparation, limit, invalid);
-            const UInt prepared_invalid = invalid;
-            UInt witness_invalid = invalid;
+            const UInt prepared_invalid = invalid.load();
+            Var<std::uint32_t> witness_invalid = invalid.load();
             TrackingStatistics statistics, witness_statistics;
             UrmWorkspace workspace{samples, means, need, id, cap.value()};
-            Float3 value = float3{};
+            Var<runes::float3> value = float3{};
             // Host choice records only one of the two exact entry points.
             if (variant == 0u)
-                value = unbiased_ray_marching_unfolded_reference(volumes, origin, direction, limit, seed,
-                    invalid, UInt{0u}, biased, &workspace, &statistics, &ray);
+                value.store(unbiased_ray_marching_unfolded_reference(volumes, origin, direction, limit, seed,
+                    invalid, UInt{0u}, biased, &workspace, &statistics, &ray));
             else
-                value = unbiased_ray_marching(volumes, origin, direction, limit, seed,
-                    invalid, UInt{0u}, biased, &workspace, &statistics, &ray);
+                value.store(unbiased_ray_marching(volumes, origin, direction, limit, seed,
+                    invalid, UInt{0u}, biased, &workspace, &statistics, &ray));
             // A separately seeded tuple witness observes the actual ordered
             // tuple bits and query footprint without editing either entry.
             Walker witness_walker(volumes, origin, direction, limit, UInt{0u}, false, &witness_statistics, false);
-            UInt state = seed, order = 0u, taps = 0u;
-            Float3 endpoint = float3{}, simple_result = float3{1, 1, 1};
-            if_(ray.majorant > 0.f, [&] {
-                taps = urm_tuple_size(ray.residual_mass, biased);
-                if (!biased) order = urm_order(state);
-                const auto needed = order + 1u;
-                Bool fits = true;
-                if (!biased) fits = needed <= cap.value();
-                if_(fits, [&] {
-                    if_(taps >= 6u, [&] {
-                        endpoint = urm_endpoint_difference(witness_walker, limit, ray.mean_mass, witness_invalid);
+            Var<std::uint32_t> state = seed, order = 0u, taps = 0u;
+            Var<runes::float3> endpoint = float3{}, simple_result = float3{1, 1, 1};
+            if_(ray.majorant.load() > 0.f, [&] {
+                taps.store(urm_tuple_size(ray.residual_mass.load(), biased));
+                if (!biased) order.store(urm_order(state));
+                const auto needed = order.load() + 1u;
+                Var<bool> fits = true;
+                if (!biased) fits.store(needed <= cap.value());
+                if_(fits.load(), [&] {
+                    if_(taps.load() >= 6u, [&] {
+                        endpoint.store(urm_endpoint_difference(witness_walker, limit, ray.mean_mass.load(), witness_invalid));
                     });
                     for_(needed, [&](UInt i) {
-                        const auto tuple = urm_tuple(witness_walker, limit, ray.mean_mass, taps, state,
-                                                     witness_invalid, endpoint);
+                        const auto tuple = urm_tuple(witness_walker, limit, ray.mean_mass.load(), taps.load(), state,
+                                                     witness_invalid, endpoint.load());
                         witness_samples.write(base + i, tuple);
-                        if_(i == 0u, [&] { simple_result = urm_exp(tuple); });
+                        if_(i == 0u, [&] { simple_result.store(urm_exp(tuple)); });
                     });
                 });
             });
-            simple_result *= exponential(ray.homogeneous, Float{1.f});
+            simple_result.store(simple_result.load() * (exponential(ray.homogeneous.load(), Float{1.f})));
             auto raw = [&](V3 rgb) {
                 return make_uint4(bitcast<unsigned>(extract<0>(rgb)), bitcast<unsigned>(extract<1>(rgb)),
                                   bitcast<unsigned>(extract<2>(rgb)), 0u);
             };
-            out.write(id * rows, raw(value));
-            out.write(id * rows + 1u, raw(simple_result));
-            out.write(id * rows + 2u, raw(endpoint));
-            out.write(id * rows + 3u, make_uint4(order, taps, cast<unsigned>(ray.majorant > 0.f), state));
-            out.write(id * rows + 4u, make_uint4(invalid, witness_invalid, prepared_invalid, 0u));
-            out.write(id * rows + 5u, make_uint4(bitcast<unsigned>(ray.mean_mass),
-                bitcast<unsigned>(ray.residual_mass), bitcast<unsigned>(ray.heterogeneous_length), 0u));
-            out.write(id * rows + 6u, make_uint4(statistics.extinction_queries, statistics.intervals,
-                statistics.emission_queries, statistics.direct_attempts));
-            out.write(id * rows + 7u, make_uint4(statistics.direct_tracking_events, statistics.direct_connections, 0u, 0u));
-            out.write(id * rows + 8u, make_uint4(witness_statistics.extinction_queries, witness_statistics.intervals,
-                witness_statistics.emission_queries, witness_statistics.direct_attempts));
-            out.write(id * rows + 9u, make_uint4(witness_statistics.direct_tracking_events,
-                witness_statistics.direct_connections, 0u, 0u));
+            out.write(id * rows, raw(value.load()));
+            out.write(id * rows + 1u, raw(simple_result.load()));
+            out.write(id * rows + 2u, raw(endpoint.load()));
+            out.write(id * rows + 3u, make_uint4(order.load(), taps.load(), cast<unsigned>(ray.majorant.load() > 0.f), state.load()));
+            out.write(id * rows + 4u, make_uint4(invalid.load(), witness_invalid.load(), prepared_invalid, 0u));
+            out.write(id * rows + 5u, make_uint4(bitcast<unsigned>(ray.mean_mass.load()),
+                bitcast<unsigned>(ray.residual_mass.load()), bitcast<unsigned>(ray.heterogeneous_length.load()), 0u));
+            out.write(id * rows + 6u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
+                statistics.emission_queries.load(), statistics.direct_attempts.load()));
+            out.write(id * rows + 7u, make_uint4(statistics.direct_tracking_events.load(), statistics.direct_connections.load(), 0u, 0u));
+            out.write(id * rows + 8u, make_uint4(witness_statistics.extinction_queries.load(), witness_statistics.intervals.load(),
+                witness_statistics.emission_queries.load(), witness_statistics.direct_attempts.load()));
+            out.write(id * rows + 9u, make_uint4(witness_statistics.direct_tracking_events.load(),
+                witness_statistics.direct_connections.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "URM fold parity kernel recording failed");
         nodes[variant] = kernel.ir_function().nodes.size();

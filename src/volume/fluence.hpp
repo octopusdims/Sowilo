@@ -19,12 +19,12 @@ struct VolumeFluence {
     gpu::Float at(gpu::V3 position) const {
         using namespace gpu;
         const auto p = scale(position - Float3{to_runes(center)}, inverse_extent);
-        Float result = environment;
+        Var<float> result = environment;
         for (const auto &cluster : clusters) {
             const auto delta = p - Float3{to_runes(cluster.center)};
-            result += cluster.power / maximum(dot3(delta, delta), cluster.radius_squared);
+            result.store(result.load() + (cluster.power / maximum(dot3(delta, delta), cluster.radius_squared)));
         }
-        return result;
+        return result.load();
     }
 };
 inline VolumeFluence prepare_volume_fluence(const HostLightSet &lights) {

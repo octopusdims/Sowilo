@@ -7,7 +7,7 @@ namespace sowilo::gpu {
 // replay boundaries; resolving after each batch must not replace this state.
 // Requires the Runes default strict arithmetic (fast_math = false).
 struct FilmSum {
-    Float3 sum{runes::float3{}}, residual{runes::float3{}};
+    Var<runes::float3> sum{runes::float3{}}, residual{runes::float3{}};
 
     struct Pair {
         Float3 sum, residual;
@@ -20,12 +20,12 @@ struct FilmSum {
     // Full TwoSum handles signed reconstruction filters and cancellation too;
     // FastTwoSum's magnitude precondition is not assumed.
     [[nodiscard]] Bool add(V3 value) {
-        const auto leading = two_sum(sum, value);
-        const auto next = two_sum(leading.sum, residual + leading.residual);
+        const auto leading = two_sum(sum.load(), value);
+        const auto next = two_sum(leading.sum, residual.load() + leading.residual);
         const auto valid = finite3(next.sum) & finite3(next.residual);
         if_(valid, [&] {
-            sum = next.sum;
-            residual = next.residual;
+            sum.store(next.sum);
+            residual.store(next.residual);
         });
         return valid;
     }

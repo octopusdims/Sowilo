@@ -26,22 +26,23 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
         const auto index = dispatch_id().x;
         auto scene = scene_template;
         const float time = settings.shutter_open + (settings.shutter_close - settings.shutter_open) * .5f;
-        if (!scene.moving.empty()) scene.time = Float{time};
+        if (!scene.moving.empty()) scene.time = std::make_shared<const Float>(Float{time});
         auto sample = camera_ray(settings.kind, camera_buffer, index % width, index / width, UInt{width}, UInt{height},
                                  Float{.5f}, Float{.5f});
-        sample.ray.origin = sample.ray.origin + Float3{to_runes(settings.velocity * time)};
-        const auto hit = trace_scene(scene, sample.ray);
+        const Ray ray{sample.ray.origin + Float3{to_runes(settings.velocity * time)}, sample.ray.direction,
+                      sample.ray.t_min, sample.ray.t_max};
+        const auto hit = trace_scene(scene, ray);
         positions.write(index, pack(Float3{runes::float3{}}, hit.t));
         geometric_normals.write(index, runes::float3{});
         shading_normals.write(index, runes::float3{});
         texcoords.write(index, runes::float2{});
         identifiers.write(index, make_uint2(hit.instance_index, hit.primitive_index));
         if_(hit.hit, [&] {
-            const auto surface = surface_interaction(scene, hit, -sample.ray.direction, Float{0.f});
-            positions.write(index, pack(surface.position, hit.t));
-            geometric_normals.write(index, surface.ng);
-            shading_normals.write(index, surface.ns);
-            texcoords.write(index, surface.uv);
+            const auto surface = surface_interaction(scene, hit, -ray.direction, Float{0.f});
+            positions.write(index, pack(surface.position.load(), hit.t));
+            geometric_normals.write(index, surface.ng.load());
+            shading_normals.write(index, surface.ns.load());
+            texcoords.write(index, surface.uv.load());
         });
     };
     const auto shader = check_gpu(device.compile(kernel));

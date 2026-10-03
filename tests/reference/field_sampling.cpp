@@ -1,4 +1,4 @@
-#include "volume/field_sampling.hpp"
+#include "reference/field_sampling.hpp"
 
 namespace sowilo {
 namespace {

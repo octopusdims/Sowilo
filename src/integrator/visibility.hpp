@@ -9,7 +9,7 @@ namespace sowilo::gpu {
 inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit, F cone_width,
                              F cone_spread, const Ray &ray) {
     const auto roots = materials.alpha_roots->read(hit.instance_index);
-    Float coverage = 1.f;
+    Var<float> coverage = 1.f;
     if_(extract<1>(roots) != 0u, [&] {
         const auto data = triangle_hit_data(scene, hit);
         const auto ray_length = sqrt(dot3(ray.direction, ray.direction));
@@ -17,10 +17,10 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
         const auto width = (cone_width + hit.t * ray_length * cone_spread) / maximum(cosine, 1e-6f);
         const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
         const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
-        coverage = extract<0>(
-            texture_value(materials, extract<0>(roots), extract<1>(roots), data.uv, footprint_u, footprint_v));
+        coverage.store(extract<0>(
+            texture_value(materials, extract<0>(roots), extract<1>(roots), data.uv, footprint_u, footprint_v)));
     });
-    return coverage;
+    return coverage.load();
 }
 
 // Closest hit along the ray under the scene's cutout program, if any. The seed
@@ -29,25 +29,25 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
 inline Hit trace_accepted(const GpuScene &scene, const GpuMaterials &materials, Ray ray, F cone_width, F cone_spread,
                           UInt cutout_seed) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
-    auto hit = trace_scene(scene, ray);
+    HitState hit{trace_scene(scene, ray)};
     if (has_feature(materials.features, SceneFeature::Cutouts)) {
-        auto state = cutout_seed;
-        while_([&] { return hit.hit; },
+        Var<std::uint32_t> state = cutout_seed;
+        while_([&] { return hit.hit.load(); },
                [&] {
                    const auto raw = sampling::pcg_step(state);
                    const auto u = gpu::unit_float(raw);
-                   const auto coverage = cutout_coverage(scene, materials, hit, cone_width, cone_spread, ray);
+                   const auto coverage = cutout_coverage(scene, materials, hit.load(), cone_width, cone_spread, ray);
                    if_(u < coverage, [&] { break_(); });
                    // Keep progress at t=0 even when the ray unit flushes subnormals.
-                   const auto tmin = maximum(next_float_up(hit.t), 0x1p-126f);
+                   const auto tmin = maximum(next_float_up(hit.t.load()), 0x1p-126f);
                    if_(tmin > ray.t_max, [&] {
-                       hit.hit = false;
+                       hit.hit.store(false);
                        break_();
                    });
-                   hit = trace_scene(scene, Ray{ray.origin, ray.direction, tmin, ray.t_max});
+                   hit.store(trace_scene(scene, Ray{ray.origin, ray.direction, tmin, ray.t_max}));
                });
     }
-    return hit;
+    return hit.load();
 }
 
 // Shadow occlusion with the same cutout semantics: rejection lets the ray pass

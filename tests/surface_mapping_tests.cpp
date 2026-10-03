@@ -55,12 +55,12 @@ void mapping_values(Device &device) {
         const auto i = dispatch_id().x;
         gpu::Hit hit{Bool{true}, Float{1.f}, i / material_count, UInt{0u}, Float2{float2{.375f, .375f}}};
         auto surface = gpu::surface_interaction(scene, hit, Float3{float3{0, 0, 1}}, Float{0.f}, true);
-        const auto before = surface.ng;
+        const auto before = surface.ng.load();
         gpu::map_surface(materials, i % material_count, surface);
-        out.write(i * 4u, gpu::pack(surface.ns, gpu::dot3(before, surface.ng)));
-        out.write(i * 4u + 1u, gpu::pack(surface.dpdu, Float{0.f}));
-        out.write(i * 4u + 2u, gpu::pack(surface.dpdv, Float{0.f}));
-        out.write(i * 4u + 3u, gpu::pack(surface.raw_ns, Float{0.f}));
+        out.write(i * 4u, gpu::pack(surface.ns.load(), gpu::dot3(before, surface.ng.load())));
+        out.write(i * 4u + 1u, gpu::pack(surface.dpdu.load(), Float{0.f}));
+        out.write(i * 4u + 2u, gpu::pack(surface.dpdv.load(), Float{0.f}));
+        out.write(i * 4u + 3u, gpu::pack(surface.raw_ns.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

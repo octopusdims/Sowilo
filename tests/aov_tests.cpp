@@ -233,14 +233,14 @@ void offsets(const runes::Device &device, const GpuScene &scene, const HostScene
         const auto outgoing = xyz(in.read(i * 3u + 2u));
         const Ray ray{xyz(origin), xyz(direction), Float{0.f}, Float{10.f}};
         const auto hit = scene.accel->trace_closest(ray);
-        Float3 moved = float3{};
-        Float status = -1.f;
+        Var<runes::float3> moved = float3{};
+        Var<float> status = -1.f;
         if_(hit.hit, [&] {
             const auto s = surface_interaction(scene, hit, -ray.direction, Float{0.f});
-            moved = offset_ray_origin(s.position, s.ng, outgoing, s.position_error);
-            status = cast<float>(scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{.01f}}));
+            moved.store(offset_ray_origin(s.position.load(), s.ng.load(), outgoing, s.position_error.load()));
+            status.store(cast<float>(scene.accel->occluded(Ray{moved.load(), outgoing, Float{0.f}, Float{.01f}})));
         });
-        out.write(i, pack(moved, status));
+        out.write(i, pack(moved.load(), status.load()));
     };
     const auto shader = check_gpu(device.compile(kernel));
     CommandEncoder commands;

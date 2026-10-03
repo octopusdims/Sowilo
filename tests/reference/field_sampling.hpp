@@ -61,21 +61,21 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
             return Vec3{point.value, point.value, point.value};
         else return point.value;
     };
-    Float3 result{to_runes(value(points.front()))};
+    Var<runes::float3> result{to_runes(value(points.front()))};
     for (std::size_t i = 1; i < points.size(); ++i) {
         const auto &a = points[i - 1], &b = points[i];
         if_((input > a.position) & (input < b.position), [&] {
             // Halving avoids overflow for spans crossing almost all FP32 values.
             const double width = double(b.position) - a.position;
-            Float t = 0.f;
-            if (width <= std::numeric_limits<float>::max()) t = (input - a.position) / float(width);
-            else t = (input * .5f - a.position * .5f) / float(width * .5);
-            t = clamp(t, 0.f, 1.f);
-            result = scale(Float3{to_runes(value(a))}, 1.f - t) + scale(Float3{to_runes(value(b))}, t);
+            Var<float> t = 0.f;
+            if (width <= std::numeric_limits<float>::max()) t.store((input - a.position) / float(width));
+            else t.store((input * .5f - a.position * .5f) / float(width * .5));
+            t.store(clamp(t.load(), 0.f, 1.f));
+            result.store(scale(Float3{to_runes(value(a))}, 1.f - t.load()) + scale(Float3{to_runes(value(b))}, t.load()));
         });
-        if_(input >= b.position, [&] { result = to_runes(value(b)); });
+        if_(input >= b.position, [&] { result.store(to_runes(value(b))); });
     }
-    return result;
+    return result.load();
 }
 
 // Material-local coordinates by default, or the query frame selected by
@@ -89,40 +89,40 @@ inline Float3 field_value(const GpuField &field, V3 material_point) {
     values.reserve(field.expression->nodes.size());
     for (const auto &node : field.expression->nodes) {
         const auto &source = *node.source;
-        Float3 value{to_runes(source.lower)};
+        Var<runes::float3> value{to_runes(source.lower)};
         if (!source.constant()) {
             switch (source.op) {
-            case VolumeFieldOp::Constant: value = to_runes(source.value); break;
+            case VolumeFieldOp::Constant: value.store(to_runes(source.value)); break;
             case VolumeFieldOp::Grid: {
                 NanoAccessor reader(node.data, node.root_byte);
                 const auto index = field_transformed(node.material_to_index, material_point);
-                value = to_runes(Vec3{source.binding.asset->background, source.binding.asset->background,
-                                     source.binding.asset->background});
+                value.store(to_runes(Vec3{source.binding.asset->background, source.binding.asset->background,
+                                     source.binding.asset->background}));
                 // Attributes have global background, while NanoVDB coordinates
                 // are signed 32-bit. Never cast an out-of-domain/overflowed point.
                 const auto safe = finite3(index) & (extract<0>(index) >= -2147483648.f) &
                     (extract<1>(index) >= -2147483648.f) & (extract<2>(index) >= -2147483648.f) &
                     (extract<0>(index) < 2147483648.f) & (extract<1>(index) < 2147483648.f) &
                     (extract<2>(index) < 2147483648.f);
-                if_(safe, [&] { value = splat(reader.trilinear(index)); });
+                if_(safe, [&] { value.store(splat(reader.trilinear(index))); });
                 break;
             }
             case VolumeFieldOp::Remap:
-                value = splat(extract<0>(values[node.inputs[0]]) * source.scale + source.offset);
+                value.store(splat(extract<0>(values[node.inputs[0]]) * source.scale + source.offset));
                 break;
             case VolumeFieldOp::ScalarRamp:
-                value = field_ramp(extract<0>(values[node.inputs[0]]), source.scalar_points);
+                value.store(field_ramp(extract<0>(values[node.inputs[0]]), source.scalar_points));
                 break;
             case VolumeFieldOp::ColorRamp:
-                value = field_ramp(extract<0>(values[node.inputs[0]]), source.color_points);
+                value.store(field_ramp(extract<0>(values[node.inputs[0]]), source.color_points));
                 break;
             case VolumeFieldOp::Rgb:
-                value = make_float3(extract<0>(values[node.inputs[0]]), extract<0>(values[node.inputs[1]]),
-                                    extract<0>(values[node.inputs[2]]));
+                value.store(make_float3(extract<0>(values[node.inputs[0]]), extract<0>(values[node.inputs[1]]),
+                                    extract<0>(values[node.inputs[2]])));
                 break;
             }
         }
-        values.emplace_back(field_clamp(value, source.lower, source.upper));
+        values.emplace_back(field_clamp(value.load(), source.lower, source.upper));
     }
     return values.back();
 }

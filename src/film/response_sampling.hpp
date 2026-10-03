@@ -10,14 +10,14 @@ inline Float3 film_matrix(const std::array<float, 9> &m, V3 v) {
 }
 // Per-path sensor response, before accumulation. Defaults preserve raw RGB exactly.
 inline Float3 film_response(const FilmResponse &response, V3 radiance) {
-    Float3 value = radiance;
-    if (response.scale != 1.f) value = scale(value, response.scale);
+    Var<runes::float3> value = radiance;
+    if (response.scale != 1.f) value.store(scale(value.load(), response.scale));
     if (std::isfinite(response.max_component)) {
-        const auto xyz = film_matrix(xyz_from_rgb, value);
+        const auto xyz = film_matrix(xyz_from_rgb, value.load());
         const auto maximum = maximum_component(xyz);
-        if_(maximum > response.max_component, [&] { value = scale(value, response.max_component / maximum); });
+        if_(maximum > response.max_component, [&] { value.store(scale(value.load(), response.max_component / maximum)); });
     }
-    if (response.white_balance) value = film_matrix(*response.white_balance, value);
-    return value;
+    if (response.white_balance) value.store(film_matrix(*response.white_balance, value.load()));
+    return value.load();
 }
 } // namespace sowilo::gpu

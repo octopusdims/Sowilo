@@ -29,9 +29,14 @@ struct VolumeRecordingCapabilities {
     // A validated complete upload alone certifies at most 64 unique regions.
     // Phase keeps the same 64-region / 128-lobe logical thresholds.
     bool may_overflow_region_cache = true;
+    // False only when every heterogeneous region's complete control-cell table
+    // proves zero RGB extinction upper bounds. Sources and scattering fields
+    // may still vary; manual/unknown tables retain the original estimator graph.
+    bool may_have_positive_heterogeneous_extinction = true;
     bool nonconstant_fields = true;
     // Legacy regions use single HG; this summary covers every packed material.
     bool dual_hg = true;
+    bool rayleigh = true;
     std::array<bool, 5> nonconstant_material_fields{true, true, true, true, true};
     bool may_have_region(unsigned mask) const { return (region_flags & mask) != 0u; }
     bool may_have_field_opcode(unsigned opcode) const { return (field_opcode_mask & (1u << opcode)) != 0u; }
@@ -119,9 +124,9 @@ template <typename T> class RuntimePrivateArray {
         default: throw std::invalid_argument("invalid volume private storage bucket");
         }
     }
-    template <typename I> Var<T> read(I &&index,
+    template <typename I> Value<T> read(I &&index,
         const std::source_location &where = std::source_location::current()) const {
-        return std::visit([&](const auto &array) -> Var<T> {
+        return std::visit([&](const auto &array) -> Value<T> {
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
                 throw std::logic_error("volume private storage is not initialized");
             else return array.read(std::forward<I>(index), where);
@@ -139,9 +144,9 @@ template <typename T> class RuntimePrivateArray {
 inline Float3 table_transform(const GpuVolumeTables &tables, U row, V3 p, bool point = true) {
     const auto x = tables.values->read(row), y = tables.values->read(row + 1u), z = tables.values->read(row + 2u);
     auto dot = [&](V4 r) {
-        auto result = extract<0>(p)*extract<0>(r) + extract<1>(p)*extract<1>(r) + extract<2>(p)*extract<2>(r);
-        if (point) result = result + extract<3>(r);
-        return result;
+        Var<float> result = extract<0>(p)*extract<0>(r) + extract<1>(p)*extract<1>(r) + extract<2>(p)*extract<2>(r);
+        if (point) result.store(result.load() + extract<3>(r));
+        return result.load();
     };
     return make_float3(dot(x), dot(y), dot(z));
 }
@@ -150,15 +155,23 @@ inline Float3 table_transform(const GpuVolumeTables &tables, U row, V3 p, bool p
 struct TableRegion {
     const GpuVolumeTables &tables;
     UInt id, flags, medium_id, material_id, density_asset, cells, cell_count, value_base, temperature_asset;
-    explicit TableRegion(const GpuVolumeTables &t, U index)
-        : tables(t), id(index), flags(0u), medium_id(0u), material_id(0u), density_asset(0u),
-          cells(0u), cell_count(0u), value_base(0u), temperature_asset(0u) {
+  private:
+    struct Metadata { UInt4 identity, storage; };
+    static Metadata read_metadata(const GpuVolumeTables &tables, U index) {
         const auto header = tables.meta->read(0u);
-        const auto base = extract<0>(header) + id * volume_table::region_meta_stride;
-        const auto a = tables.meta->read(base), b = tables.meta->read(base + 1u);
-        flags = extract<0>(a); medium_id = extract<1>(a); material_id = extract<2>(a); density_asset = extract<3>(a);
-        cells = extract<0>(b); cell_count = extract<1>(b); value_base = extract<2>(b); temperature_asset = extract<3>(b);
+        const auto base = extract<0>(header) + index * volume_table::region_meta_stride;
+        return {tables.meta->read(base), tables.meta->read(base + 1u)};
     }
+    TableRegion(const GpuVolumeTables &tables, U index, const Metadata &meta)
+        : tables(tables), id(index), flags(extract<0>(meta.identity)), medium_id(extract<1>(meta.identity)),
+          material_id(extract<2>(meta.identity)), density_asset(extract<3>(meta.identity)),
+          cells(extract<0>(meta.storage)), cell_count(extract<1>(meta.storage)),
+          value_base(extract<2>(meta.storage)), temperature_asset(extract<3>(meta.storage)) {}
+  public:
+    // Every metadata value is read exactly once at construction. Copies retain
+    // those snapshots and record no metadata loads or writable device locals.
+    explicit TableRegion(const GpuVolumeTables &tables, U index)
+        : TableRegion(tables, index, read_metadata(tables, index)) {}
     Bool has(unsigned mask) const { return (flags & mask) != 0u; }
     Float4 value(unsigned row) const { return tables.values->read(value_base + row); }
     Float3 to_local(V3 p, bool point = true) const { return table_transform(tables, value_base, p, point); }
@@ -172,11 +185,11 @@ struct TableRegion {
         return tables.values->read(extract<1>(cell(index)) + row);
     }
     Float3 extinction_proxy() const {
-        Float3 result = xyz(value(10)) + xyz(value(11));
+        Var<runes::float3> result = xyz(value(10)) + xyz(value(11));
         if (tables.recording.may_have_region(volume_table::Material)) if_(has(volume_table::Material), [&] {
-            result = xyz(tables.values->read(extract<3>(material(1)) + 2u));
+            result.store(xyz(tables.values->read(extract<3>(material(1)) + 2u)));
         });
-        return result;
+        return result.load();
     }
     Float3 extinction_upper() const { return xyz(cell_value(UInt{0u}, 0)); }
     Float3 extinction_lower() const { return xyz(cell_value(UInt{0u}, 1)); }

@@ -105,12 +105,12 @@ void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) 
     Kernel1D accumulate = [prepared](BufferReadWrite<float> sums, Uniform<uint2> batch) {
         const auto p = dispatch_id().x;
         const auto b = batch.value();
-        Float total = sums.read(p);
+        Var<float> total = sums.read(p);
         for_(extract<1>(b), [&](UInt s) {
             auto rng = prepared.create(p, UInt{extract<0>(b) + s});
-            total += rng.next_1d();
+            total.store(total.load() + (rng.next_1d()));
         });
-        sums.write(p, total);
+        sums.write(p, total.load());
     };
     const auto accumulate_pipeline = require(device.compile(accumulate));
     auto add_batch = [&](std::uint32_t first, std::uint32_t count) {
@@ -173,8 +173,8 @@ void cutout_sequences(Device &device, sowilo::SamplerKind kind) {
             const auto draws = sowilo::path_sampling::sample_bounce(rng, true);
             const auto base = (sample * bounces + bounce) * 4u;
             out.write(base, draws.selection_raw);
-            out.write(base + 1u, draws.cutout_raw);
-            out.write(base + 2u, draws.shadow_cutout_raw);
+            out.write(base + 1u, draws.cutout_raw.load());
+            out.write(base + 2u, draws.shadow_cutout_raw.load());
             out.write(base + 3u, rng.next_raw());
         });
     };

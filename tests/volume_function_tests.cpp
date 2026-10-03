@@ -44,16 +44,16 @@ void tiny_proposal_test(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt state = sampling::pcg_hash(id + 71u), invalid = 0u;
+        Var<std::uint32_t> state = sampling::pcg_hash(id + 71u), invalid = 0u;
         volume::ControlPolynomial control;
-        control.c[0] = float3{4, 4, 4};
+        control.c[0].store(float3{4, 4, 4});
         const volume::TransmittancePiece piece{Float{0.f}, Float{1.f}, Float3{float3{4e-38f, 4e-38f, 4e-38f}},
-                                               Float3{float3{4, 4, 4}}, control};
+                                               Float3{float3{4, 4, 4}}, control.clone()};
         volume::DistanceReservoir reservoir;
         reservoir.observe_scattering(
             piece, Float3{float3{1, 1, 1}}, state, invalid, [](F) { return Float3{float3{1, 1, 1}}; },
             volume::UnitFluence{}, 1);
-        out.write(id, make_float3(cast<float>(invalid), reservoir.mass / 4e-38f, reservoir.distance));
+        out.write(id, make_float3(cast<float>(invalid.load()), reservoir.mass.load() / 4e-38f, reservoir.distance.load()));
     };
     const auto pipeline = compile_with_progress(device, kernel, "tiny_proposal");
     CommandEncoder commands;
@@ -110,19 +110,19 @@ void sampling_test(Device &device, unsigned count, bool grid, bool emission_only
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
-            Float3 beta = float3{1, 1, 1};
+            Var<std::uint32_t> invalid = 0u;
+            Var<runes::float3> beta = float3{1, 1, 1};
             const auto result = volume::sample_functional(
                 volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}}, Float{9.f}, beta,
                 sampling::pcg_hash(id + 5297u), invalid, UInt{0u}, mode, Bool{true}, [](F t) { return 1.f + .25f * t; },
                 Float3{float3{.01f, .5f, 1.f}}, settings);
-            Float3 escape = float3{}, scatter = float3{};
-            if_else(result.collision.scattered, [&] { scatter = beta; }, [&] { escape = beta; });
-            out.write(id * fields, escape);
-            out.write(id * fields + 1u, scatter);
-            out.write(id * fields + 2u, result.emission);
-            out.write(id * fields + 3u, make_float3(result.collision.distance, result.joint_distance_denominator,
-                                                    result.escape_probability));
+            Var<runes::float3> escape = float3{}, scatter = float3{};
+            if_else(result.collision.scattered.load(), [&] { scatter.store(beta.load()); }, [&] { escape.store(beta.load()); });
+            out.write(id * fields, escape.load());
+            out.write(id * fields + 1u, scatter.load());
+            out.write(id * fields + 2u, result.emission.load());
+            out.write(id * fields + 3u, make_float3(result.collision.distance.load(), result.joint_distance_denominator.load(),
+                                                    result.escape_probability.load()));
             // Independent functional evaluation must match endpoint tracking for
             // the same realization, including overlapping analytic attenuation.
             volume::Walker walker(volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}}, Float{9.f});
@@ -131,12 +131,12 @@ void sampling_test(Device &device, unsigned count, bool grid, bool emission_only
                 volume::evaluate_function(walker, Float{9.f}, seed, invalid, mode, Float{2.1f}, Float{9.f});
             const auto terminal = volume::transmittance(volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}},
                                                         Float{9.f}, seed, invalid, UInt{0u}, mode, {.roulette = false});
-            out.write(id * fields + 4u, values.second - terminal);
+            out.write(id * fields + 4u, values.second.load() - terminal);
             const auto prefix = volume::transmittance(volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}},
                                                       Float{2.1f}, seed, invalid, UInt{0u}, mode, {.roulette = false});
-            out.write(id * fields + 5u, values.first - prefix);
-            out.write(id * fields + 6u, result.guide_factor);
-            status.write(id, invalid);
+            out.write(id * fields + 5u, values.first.load() - prefix);
+            out.write(id * fields + 6u, result.guide_factor.load());
+            status.write(id, invalid.load());
         };
         const auto pipeline = compile_with_progress(device, kernel, "sampling mode=" + std::string{transmittance_name(mode)});
         CommandEncoder commands;
@@ -209,30 +209,30 @@ void phase_position_test(Device &device, unsigned count, bool functional) {
     Kernel1D kernel = [=](BufferWrite<uint2> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u, witness = 0u;
+        Var<std::uint32_t> invalid = 0u, witness = 0u;
         const Float3 origin = float3{2048.f - .002f, 3, 3}, direction = float3{1, 0, 0};
-        Float3 beta = float3{1, 1, 1};
+        Var<runes::float3> beta = float3{1, 1, 1};
         const auto collision = functional ? volume::sample_functional(volumes, origin, direction, Float{.02f}, beta,
                                                                       sampling::pcg_hash(id + 389u), invalid)
                                                 .collision
                                           : volume::sample(volumes, origin, direction, Float{.02f}, beta,
                                                            sampling::pcg_hash(id + 389u), invalid);
-        if_(collision.scattered, [&] {
-            volume::PhaseMixture phase(volumes, volume::RayPoint{origin, direction, collision.distance, Float{.02f}});
+        if_(collision.scattered.load(), [&] {
+            volume::PhaseMixture phase(volumes, volume::RayPoint{origin, direction, collision.distance.load(), Float{.02f}});
             const auto pdf = phase.evaluate(direction, direction).pdf;
-            if_((maximum_component(beta) > 0.f) & !has_measure(pdf, PdfMeasure::SolidAngle), [&] { invalid = 4u; });
+            if_((maximum_component(beta.load()) > 0.f) & !has_measure(pdf, PdfMeasure::SolidAngle), [&] { invalid.store(4u); });
             volume::Walker event(volumes, origin, direction, Float{.02f});
             if_(maximum_component(
-                    abs(phase.scattering_coefficient() - event.coefficients(collision.distance).scattering)) > 0.f,
-                [&] { invalid = 4u; });
+                    abs(phase.scattering_coefficient() - event.coefficients(collision.distance.load()).scattering.load())) > 0.f,
+                [&] { invalid.store(4u); });
         });
         const auto t = .02f * (cast<float>(id) + .5f) / float(count);
         volume::PhaseMixture probe(volumes, origin + scale(direction, t));
         volume::Walker ray(volumes, origin, direction, Float{.02f});
-        const auto local = ray.coefficients(t).scattering;
+        const auto local = ray.coefficients(t).scattering.load();
         if_((maximum_component(local) > 0.f) & (maximum_component(probe.scattering_coefficient()) == 0.f),
-            [&] { witness = 1u; });
-        out.write(id, make_uint2(invalid, witness));
+            [&] { witness.store(1u); });
+        out.write(id, make_uint2(invalid.load(), witness.load()));
     };
     const auto pipeline = compile_with_progress(device, kernel, "phase_position functional=" + std::to_string(functional));
     CommandEncoder commands;
@@ -291,12 +291,12 @@ void trilinear_integral_test(Device &device, bool tiny = false) {
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             out.write(id,
                       volume::transmittance(volumes, Float3{to_runes(world_origin)}, Float3{to_runes(world_direction)},
                                             Float{limit}, sampling::pcg_hash(id + 671u), invalid, UInt{0u},
                                             TransmittanceKind::ResidualRatio, {.roulette = false}));
-            status.write(id, invalid);
+            status.write(id, invalid.load());
         };
         const auto pipeline = compile_with_progress(device, kernel,
             "trilinear_integral tiny=" + std::to_string(tiny) + " control=" + std::to_string(unsigned(kind)));
@@ -328,23 +328,23 @@ void homogeneous_source_test(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
-        Float3 beta = float3{1, 1, 1};
+        Var<std::uint32_t> invalid = 0u;
+        Var<runes::float3> beta = float3{1, 1, 1};
         const auto result = volume::sample_functional(volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}},
                                                       Float{0x1.fffffep127f}, beta, sampling::pcg_hash(id + 313u),
                                                       invalid, UInt{0u}, TransmittanceKind::ResidualRatio, Bool{false});
         volume::ControlPolynomial control;
         for (bool varying : {false, true}) {
             control.varying = varying;
-            control.length = 0x1.fffffep127f;
+            control.length.store(0x1.fffffep127f);
             const volume::TransmittancePiece empty{Float{0.f}, Float{0x1.fffffep127f}, Float3{float3{2, 2, 2}},
-                                                   Float3{float3{}}, control};
-            UInt source_state = 13u;
+                                                   Float3{float3{}}, control.clone()};
+            Var<std::uint32_t> source_state = 13u;
             const auto value = empty.source_integral(Float3{float3{}}, source_state);
-            if_(!finite3(value) | (maximum_component(value) != 0.f), [&] { invalid = 2u; });
+            if_(!finite3(value) | (maximum_component(value) != 0.f), [&] { invalid.store(2u); });
         }
-        out.write(id, result.emission);
-        errors.write(id, invalid);
+        out.write(id, result.emission.load());
+        errors.write(id, invalid.load());
     };
     const auto pipeline = compile_with_progress(device, kernel, "homogeneous_source");
     CommandEncoder commands;
@@ -413,18 +413,18 @@ void estimator_guided_sampling_test(Device &device, unsigned count, unsigned sel
                 const auto method = estimator == TransmittanceKind::UnbiasedRayMarching
                                         ? volume::TransmittanceMethod{workspace}
                                         : volume::TransmittanceMethod{estimator};
-                UInt invalid = 0u;
-                Float3 beta = float3{1, 1, 1};
+                Var<std::uint32_t> invalid = 0u;
+                Var<runes::float3> beta = float3{1, 1, 1};
                 const auto result = volume::sample_functional(
                     volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}}, Float{9.f}, beta,
                     sampling::pcg_hash(id + 1531u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
                     Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{1, 2, guide});
-                Float3 escape = float3{}, scatter = float3{};
-                if_else(result.collision.scattered, [&] { scatter = beta; }, [&] { escape = beta; });
-                out.write(id * fields, escape);
-                out.write(id * fields + 1u, scatter);
-                out.write(id * fields + 2u, result.emission);
-                status.write(id, invalid);
+                Var<runes::float3> escape = float3{}, scatter = float3{};
+                if_else(result.collision.scattered.load(), [&] { scatter.store(beta.load()); }, [&] { escape.store(beta.load()); });
+                out.write(id * fields, escape.load());
+                out.write(id * fields + 1u, scatter.load());
+                out.write(id * fields + 2u, result.emission.load());
+                status.write(id, invalid.load());
             };
             const auto pipeline = compile_with_progress(device, kernel, compile_stage);
             for (;;) {
@@ -610,8 +610,8 @@ void functional_parameters_test(Device &device, unsigned selected_configuration 
                 Kernel1D kernel = [=, &fluence_calls](BufferWrite<float3> out) {
                     using namespace sowilo::gpu;
                     const auto id = dispatch_id().x;
-                    UInt invalid = 0u;
-                    Float3 beta = float3{1, 1, 1};
+                    Var<std::uint32_t> invalid = 0u;
+                    Var<runes::float3> beta = float3{1, 1, 1};
                     const auto sample = volume::sample_functional(
                         volumes, Float3{float3{-2, 3, 3}}, Float3{float3{1, 0, 0}}, Float{9.f}, beta,
                         sampling::pcg_hash(id + 1531u), invalid, UInt{0u}, method, Bool{true},
@@ -622,7 +622,7 @@ void functional_parameters_test(Device &device, unsigned selected_configuration 
                         Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{variant == 1 ? 4u : 1u, 2, guide},
                         {.control = variant == 3 ? volume::ResidualControl::Minimum : volume::ResidualControl::Paper});
                     out.write(id * variants + variant,
-                              make_float3(sample.collision.distance, extract<0>(beta), cast<float>(invalid)));
+                              make_float3(sample.collision.distance.load(), extract<0>(beta.load()), cast<float>(invalid.load())));
                 };
                 const auto pipeline = compile_with_progress(device, kernel,
                     "functional_parameters estimator=" + std::string{transmittance_name(method)} +
@@ -703,31 +703,31 @@ void homogeneous_estimator_extension_test(Device &device, unsigned selected_conf
                                           BufferReadWrite<std::uint32_t> required) {
                         using namespace sowilo::gpu;
                         const auto id = dispatch_id().x;
-                        UInt invalid = 0u;
-                        if (piece != 0u) invalid = status.read(id);
+                        Var<std::uint32_t> invalid = 0u;
+                        if (piece != 0u) invalid.store(status.read(id));
                         if (piece == 0u) required.write(id, 0u);
                         volume::UrmWorkspace workspace{tuples, symmetric, required, id, UInt{1u}};
                         const auto method = estimator == TransmittanceKind::UnbiasedRayMarching
                                                 ? volume::TransmittanceMethod{workspace}
                                                 : volume::TransmittanceMethod{estimator};
-                        Float3 beta = float3{-1, 2, -3};
-                        if (piece != 0u) beta = out.read(id * 3u);
+                        Var<runes::float3> beta = float3{-1, 2, -3};
+                        if (piece != 0u) beta.store(out.read(id * 3u));
                         if (piece == 0u) {
                             const auto result = volume::sample_functional(
                                 volumes, Float3{float3{0, 0, 0}}, Float3{float3{1, 0, 0}}, Float{1e10f}, beta,
                                 sampling::pcg_hash(id + 71u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
                                 Float3{float3{1, 1, 1}}, FunctionalSamplingSettings{1, 1, guide});
-                            out.write(id * 3u, beta);
-                            out.write(id * 3u + 1u, result.emission);
-                            if_(!result.collision.scattered, [&] { invalid = 1u; });
+                            out.write(id * 3u, beta.load());
+                            out.write(id * 3u + 1u, result.emission.load());
+                            if_(!result.collision.scattered.load(), [&] { invalid.store(1u); });
                         } else {
                             volume::sample_functional(volumes, Float3{float3{0, 0, 0}}, Float3{float3{1, 0, 0}}, Float{0.f},
                                                       beta, sampling::pcg_hash(id + 71u), invalid, UInt{0u}, method, Bool{true},
                                                       volume::UnitFluence{}, Float3{float3{1, 1, 1}},
                                                       FunctionalSamplingSettings{1, 1, guide});
-                            out.write(id * 3u + 2u, beta);
+                            out.write(id * 3u + 2u, beta.load());
                         }
-                        status.write(id, invalid);
+                        status.write(id, invalid.load());
                     };
                     const auto pipeline = compile_with_progress(device, kernel, stage);
                     CommandEncoder commands;
@@ -758,13 +758,13 @@ void long_homogeneous_source_test(Device &device) {
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
-            UInt invalid = 0u;
-            Float3 beta = float3{1, 1, 1};
+            Var<std::uint32_t> invalid = 0u;
+            Var<runes::float3> beta = float3{1, 1, 1};
             const auto result = volume::sample_functional(volumes, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
                                                           Float{distance}, beta, sampling::pcg_hash(id + 421u), invalid,
                                                           UInt{0u}, TransmittanceKind::ResidualRatio, Bool{false});
-            out.write(id, result.emission);
-            status.write(id, invalid);
+            out.write(id, result.emission.load());
+            status.write(id, invalid.load());
         };
         const auto pipeline = compile_with_progress(device, kernel,
             "long_homogeneous_source control=" + std::to_string(unsigned(kind)));

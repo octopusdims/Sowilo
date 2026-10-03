@@ -243,12 +243,12 @@ void device_values(Device &device) {
                       make_float2(extract<2>(record), extract<3>(record))};
         const auto surface = gpu::surface_interaction(scene, hit, gpu::xyz(direction), extract<3>(direction));
         const auto material = gpu::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
-        out.write(i * 5u, gpu::pack(surface.position, surface.footprint_u));
-        out.write(i * 5u + 1u, gpu::pack(surface.ng, surface.footprint_v));
+        out.write(i * 5u, gpu::pack(surface.position.load(), surface.footprint_u.load()));
+        out.write(i * 5u + 1u, gpu::pack(surface.ng.load(), surface.footprint_v.load()));
         out.write(i * 5u + 2u,
-                  make_float4(extract<0>(surface.uv), extract<1>(surface.uv), material.alpha, material.eta));
-        out.write(i * 5u + 3u, gpu::pack(material.color, cast<float>(material.kind)));
-        out.write(i * 5u + 4u, gpu::pack(material.absorption, material.thickness));
+                  make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()), material.alpha.load(), material.eta.load()));
+        out.write(i * 5u + 3u, gpu::pack(material.color.load(), cast<float>(material.kind.load())));
+        out.write(i * 5u + 4u, gpu::pack(material.absorption.load(), material.thickness.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -310,8 +310,8 @@ void image_values(Device &device) {
     Kernel1D kernel = [&](BufferRead<float2> in, BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
         gpu::Surface surface;
-        surface.uv = in.read(i);
-        out.write(i, gpu::material_parameters(table, UInt{0u}, surface).color);
+        surface.uv.store(in.read(i));
+        out.write(i, gpu::material_parameters(table, UInt{0u}, surface).color.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -413,8 +413,8 @@ void transmission_values(Device &device) {
                                    Float{0.f},
                                    Float{0.f}};
         const auto m = gpu::material_parameters(materials, i, surface);
-        out.write(i * 2u, gpu::pack(m.color, cast<float>(m.kind)));
-        out.write(i * 2u + 1u, gpu::pack(m.transmittance, Float{0.f}));
+        out.write(i * 2u, gpu::pack(m.color.load(), cast<float>(m.kind.load())));
+        out.write(i * 2u + 1u, gpu::pack(m.transmittance.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -467,9 +467,9 @@ void layered_values(Device &device) {
         const auto i = dispatch_id().x;
         const auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
         const auto m = gpu::material_parameters(materials, i, surface);
-        out.write(i * 3u, gpu::pack(m.color, m.alpha));
-        out.write(i * 3u + 1u, gpu::pack(m.absorption, m.substrate_alpha));
-        out.write(i * 3u + 2u, gpu::pack(m.layer_albedo, m.phase_g));
+        out.write(i * 3u, gpu::pack(m.color.load(), m.alpha.load()));
+        out.write(i * 3u + 1u, gpu::pack(m.absorption.load(), m.substrate_alpha.load()));
+        out.write(i * 3u + 2u, gpu::pack(m.layer_albedo.load(), m.phase_g.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -517,9 +517,9 @@ void extended_materials(Device &device) {
         const auto event = gpu::sample_thin_dielectric(thin, surface, u);
         const auto branch = gpu::resolve_material(materials, UInt{2u}, surface, u);
         const auto wm = gpu::normalized(gpu::make_float3(.4f, .2f, 1.f));
-        out.write(i, gpu::make_float4(gpu::ggx_D(wm, m.alpha, gpu::alpha_y(m)), event.pdf.value, extract<2>(event.wi),
+        out.write(i, gpu::make_float4(gpu::ggx_D(wm, m.alpha.load(), gpu::alpha_y(m)), event.pdf.value.load(), extract<2>(event.wi.load()),
                                       cast<float>(branch)));
-        if_(!gpu::valid_scatter_pdf(event) | (event.eta != 1.f) | (extract<0>(event.weight) != 1.f),
+        if_(!gpu::valid_scatter_pdf(event) | (event.eta.load() != 1.f) | (extract<0>(event.weight.load()) != 1.f),
             [&] { out.write(i, float4{-1, -1, 0, 0}); });
     };
     const auto pipeline = require(device.compile(kernel));

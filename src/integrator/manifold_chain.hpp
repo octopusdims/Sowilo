@@ -13,37 +13,42 @@ enum class Event : unsigned { Transmission, Reflection };
 struct Chain {
     // Instance identity permits the solver to move across triangle seams.
     runes::Array<runes::uint2, max_chain_vertices> vertices;
-    UInt count{0u};
-    Bool valid{false};
+    Var<std::uint32_t> count{0u};
+    Var<bool> valid{false};
+    void store(const Chain &other) {
+        count.store(other.count.load()); valid.store(other.valid.load());
+        for_(count.load(), [&](UInt i) { vertices.write(i, other.vertices.read(i)); });
+    }
+
 };
 
 inline Bool supported(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit,
                       const BsdfParameters &material) {
     const auto index = scene.instance_materials->read(hit.instance_index);
     const auto kind = materials.kinds->read(index);
-    const auto matched = (kind == static_cast<unsigned>(MaterialKind::Dielectric)) & (material.eta == 1.f);
-    Bool result = ((kind == static_cast<unsigned>(MaterialKind::Conductor)) |
+    const auto matched = (kind == static_cast<unsigned>(MaterialKind::Dielectric)) & (material.eta.load() == 1.f);
+    Var<bool> result = ((kind == static_cast<unsigned>(MaterialKind::Conductor)) |
                    (kind == static_cast<unsigned>(MaterialKind::Dielectric))) &
-                  ((material.alpha == 0.f) | matched);
+                  ((material.alpha.load() == 0.f) | matched);
     if (has_feature(materials.features, SceneFeature::SurfaceMapping)) {
         const auto roots = materials.mapping_roots->read(index);
-        result = result & (extract<1>(roots) == 0u) & (extract<3>(roots) == 0u);
+        result.store(result.load() & (extract<1>(roots) == 0u) & (extract<3>(roots) == 0u));
     }
     if (has_feature(materials.features, SceneFeature::Cutouts))
-        result = result & (extract<1>(materials.alpha_roots->read(hit.instance_index)) == 0u);
+        result.store(result.load() & (extract<1>(materials.alpha_roots->read(hit.instance_index)) == 0u));
     if (has_feature(materials.features, SceneFeature::TextureGraph))
-        result = result & ((extract<3>(materials.texture_roots->read(index)) == 0u) | matched);
+        result.store(result.load() & ((extract<3>(materials.texture_roots->read(index)) == 0u) | matched));
     if (has_feature(materials.features, SceneFeature::Anisotropic)) {
         const auto roots = materials.axis_roots->read(index);
-        result = result & (((extract<1>(roots) == 0u) & (extract<3>(roots) == 0u)) | matched);
+        result.store(result.load() & (((extract<1>(roots) == 0u) & (extract<3>(roots) == 0u)) | matched));
     }
-    return result;
+    return result.load();
 }
 
 inline Bool accepted_event(U event, const Scatter &sample) {
     return is_delta(sample) & (((event == static_cast<unsigned>(Event::Transmission)) & transmits(sample)) |
                                ((event == static_cast<unsigned>(Event::Reflection)) &
-                                ((sample.flags & static_cast<unsigned>(ScatterFlags::Reflection)) != 0u)));
+                                ((sample.flags.load() & static_cast<unsigned>(ScatterFlags::Reflection)) != 0u)));
 }
 
 struct Interaction {
@@ -56,34 +61,33 @@ struct Interaction {
                     Float{0.f}};
     BsdfParameters material{UInt{0u},  Float3{runes::float3{}}, Float3{runes::float3{}}, Float{0.f}, Float{1.f},
                             Float{0.f}};
-    Float eta{1.f};
-    UInt event{static_cast<unsigned>(Event::Transmission)};
-    Bool supported{false}, null_boundary{false};
+    Var<float> eta{1.f};
+    Var<std::uint32_t> event{static_cast<unsigned>(Event::Transmission)};
+    Var<bool> supported{false}, null_boundary{false};
 };
 
 inline Interaction interaction(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit, V3 direction) {
     Interaction result;
-    result.surface = surface_interaction(scene, hit, -direction, Float{0.f});
+    result.surface.store(surface_interaction(scene, hit, -direction, Float{0.f}));
     if (scene.has_medium_interfaces) {
         const auto boundary = scene.instance_media->read(hit.instance_index);
         if_((extract<3>(boundary) & 1u) != 0u, [&] {
-            result.surface.ng = boundary_normal(scene, hit);
-            if_(dot3(result.surface.ns, result.surface.ng) < 0.f, [&] { result.surface.ns = -result.surface.ns; });
+            result.surface.ng.store(boundary_normal(scene, hit));
+            if_(dot3(result.surface.ns.load(), result.surface.ng.load()) < 0.f, [&] { result.surface.ns.store(-result.surface.ns.load()); });
         });
-        result.null_boundary = (extract<3>(boundary) & 2u) != 0u;
+        result.null_boundary.store((extract<3>(boundary) & 2u) != 0u);
     }
-    if_(!result.null_boundary, [&] {
-        result.material =
-            material_parameters(materials, scene.instance_materials->read(hit.instance_index), result.surface);
+    if_(!result.null_boundary.load(), [&] {
+        result.material.store(material_parameters(materials, scene.instance_materials->read(hit.instance_index), result.surface));
         if (scene.has_medium_interfaces) {
             const auto boundary = scene.instance_media->read(hit.instance_index);
-            if_((extract<3>(boundary) & 1u) != 0u, [&] { result.material.eta = bitcast<float>(extract<2>(boundary)); });
+            if_((extract<3>(boundary) & 1u) != 0u, [&] { result.material.eta.store(bitcast<float>(extract<2>(boundary))); });
         }
-        result.supported = supported(scene, materials, hit, result.material);
-        result.eta = result.material.eta;
-        if_(dot3(result.surface.wo, result.surface.ng) < 0.f, [&] { result.eta = 1.f / result.eta; });
-        if_(result.material.kind == static_cast<unsigned>(MaterialKind::Conductor),
-            [&] { result.event = static_cast<unsigned>(Event::Reflection); });
+        result.supported.store(supported(scene, materials, hit, result.material));
+        result.eta.store(result.material.eta.load());
+        if_(dot3(result.surface.wo.load(), result.surface.ng.load()) < 0.f, [&] { result.eta.store(1.f / result.eta.load()); });
+        if_(result.material.kind.load() == static_cast<unsigned>(MaterialKind::Conductor),
+            [&] { result.event.store(static_cast<unsigned>(Event::Reflection)); });
     });
     return result;
 }
@@ -91,10 +95,10 @@ inline Interaction interaction(const GpuScene &scene, const GpuMaterials &materi
 inline Scatter sample_smooth(const Interaction &vertex) {
     auto result = null_scatter();
     if_else(
-        vertex.event == static_cast<unsigned>(Event::Reflection),
-        [&] { result = sample_smooth_conductor(vertex.material, vertex.surface); },
+        vertex.event.load() == static_cast<unsigned>(Event::Reflection),
+        [&] { result.store(sample_smooth_conductor(vertex.material, vertex.surface)); },
         [&] {
-            result = sample_smooth_dielectric(vertex.material, vertex.surface, Float{1.f}, TransportMode::Radiance);
+            result.store(sample_smooth_dielectric(vertex.material, vertex.surface, Float{1.f}, TransportMode::Radiance));
         });
     return result;
 }
@@ -105,52 +109,52 @@ inline Bool matches(const Chain &chain, U index, U instance, U event) {
 }
 
 inline Bool same_chain(const Chain &a, const Chain &b) {
-    Bool result = a.valid & b.valid & (a.count == b.count);
-    if_(result, [&] {
-        for_(0u, a.count, 1u, [&](UInt index) {
+    Var<bool> result = a.valid.load() & b.valid.load() & (a.count.load() == b.count.load());
+    if_(result.load(), [&] {
+        for_(0u, a.count.load(), 1u, [&](UInt index) {
             const auto vertex = a.vertices.read(index);
             if_(!matches(b, index, extract<0>(vertex), extract<1>(vertex)), [&] {
-                result = false;
+                result.store(false);
                 break_();
             });
         });
     });
-    return result;
+    return result.load();
 }
 
 // Capture the complete smooth chain without imposing an emitter plane. A
 // reflecting seed may first travel away from the eventual light endpoint.
 inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver, V3 seed,
                         U max_vertices, Chain &chain) {
-    chain.count = 0u;
-    chain.valid = false;
-    Float3 direction = normalized(seed);
-    Float3 origin = offset_ray_origin(receiver.position, receiver.ng, direction, receiver.position_error);
+    chain.count.store(0u);
+    chain.valid.store(false);
+    Var<runes::float3> direction = normalized(seed);
+    Var<runes::float3> origin = offset_ray_origin(receiver.position.load(), receiver.ng.load(), direction.load(), receiver.position_error.load());
     while_([] { return Bool{true}; },
            [&] {
-               const auto hit = trace_scene(scene, Ray{origin, direction, Float{0.f}, Float{ray_max}});
+               const auto hit = trace_scene(scene, Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}});
                if_(!hit.hit, [&] {
-                   chain.valid = chain.count > 0u;
+                   chain.valid.store(chain.count.load() > 0u);
                    break_();
                });
-               const auto vertex = interaction(scene, materials, hit, direction);
+               const auto vertex = interaction(scene, materials, hit, direction.load());
                const auto &surface = vertex.surface;
-               if_(vertex.null_boundary, [&] {
-                   origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
+               if_(vertex.null_boundary.load(), [&] {
+                   origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load()));
                    continue_();
                });
-               if_(!vertex.supported, [&] {
-                   chain.valid = chain.count > 0u;
+               if_(!vertex.supported.load(), [&] {
+                   chain.valid.store(chain.count.load() > 0u);
                    break_();
                });
-               if_((chain.count == max_chain_vertices) | (chain.count == max_vertices), [&] { break_(); });
+               if_((chain.count.load() == max_chain_vertices) | (chain.count.load() == max_vertices), [&] { break_(); });
 
                const auto scattered = sample_smooth(vertex);
-               if_(!accepted_event(vertex.event, scattered), [&] { break_(); });
-               chain.vertices.write(chain.count, make_uint2(hit.instance_index, vertex.event));
-               chain.count += 1u;
-               direction = normalized(scattered.wi);
-               origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);
+               if_(!accepted_event(vertex.event.load(), scattered), [&] { break_(); });
+               chain.vertices.write(chain.count.load(), make_uint2(hit.instance_index, vertex.event.load()));
+               chain.count.store(chain.count.load() + (1u));
+               direction.store(normalized(scattered.wi.load()));
+               origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load()));
            });
 }
 

@@ -24,8 +24,8 @@ enum class BounceDimension : std::uint32_t {
 struct BounceSamples {
     std::array<runes::Float, bounce_dimensions> values;
     runes::UInt selection_raw;
-    runes::UInt cutout_raw;
-    runes::UInt shadow_cutout_raw;
+    runes::Var<std::uint32_t> cutout_raw;
+    runes::Var<std::uint32_t> shadow_cutout_raw;
     [[nodiscard]] const runes::Float &operator[](std::size_t index) const { return values[index]; }
 };
 
@@ -39,8 +39,8 @@ struct BounceSamples {
                          runes::UInt{0u},
                          runes::UInt{0u}};
     if (cutouts) {
-        result.cutout_raw = sampler.next_raw();
-        result.shadow_cutout_raw = sampler.next_raw();
+        result.cutout_raw.store(sampler.next_raw());
+        result.shadow_cutout_raw.store(sampler.next_raw());
     }
     return result;
 }

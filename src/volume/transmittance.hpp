@@ -6,7 +6,7 @@
 #include "volume/unbiased_ray_marching.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, UInt &invalid,
+inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, Var<std::uint32_t> &invalid,
                             UInt medium = UInt{0u}, TransmittanceMethod method = {},
                             const TransmittanceOptions &options = {}) {
     const auto estimator = method.kind();
@@ -15,7 +15,7 @@ inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, 
         return ray_marching(volumes, origin, direction, limit, seed, invalid, medium, options.ray_marching_steps,
                             estimator == TransmittanceKind::RayMarchingJittered, options.statistics,
                             options.optical_depth)
-            .transmittance;
+            .transmittance.load();
     if (estimator == TransmittanceKind::PowerSeriesSingle)
         return single_term_series(volumes, origin, direction, limit, seed, invalid, medium, options.series_order,
                                   options.statistics, options.optical_depth);

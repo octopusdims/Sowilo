@@ -121,12 +121,12 @@ void run(Device &device) {
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         gpu::Surface surface;
-        surface.uv = float2{.25f, .5f};
-        surface.footprint_u = 0.f;
-        surface.footprint_v = 0.f;
-        if_(dispatch_id().x == 10u, [&] { surface.uv = float2{.5f, .5f}; });
+        surface.uv.store(float2{.25f, .5f});
+        surface.footprint_u.store(0.f);
+        surface.footprint_v.store(0.f);
+        if_(dispatch_id().x == 10u, [&] { surface.uv.store(float2{.5f, .5f}); });
         const auto m = gpu::material_parameters(table, dispatch_id().x, surface);
-        out.write(dispatch_id().x, gpu::pack(m.color, m.alpha));
+        out.write(dispatch_id().x, gpu::pack(m.color.load(), m.alpha.load()));
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

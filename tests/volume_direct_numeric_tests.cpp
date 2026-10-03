@@ -1,5 +1,7 @@
+#include "reference/gpu_volumes.hpp"
 #include "volume/direct_sampling.hpp"
 #include "test_device.hpp"
+#include "reference/volume_query.hpp"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -21,13 +23,13 @@ struct ProposalCase {
     float begin, end, projection, height, origin = 0, transform_scale = 1;
     bool valid = true, nearly_uniform = false;
 };
-GpuVolumes region(const ProposalCase &c) {
+LegacyGpuVolumes region(const ProposalCase &c) {
     GpuVolume v;
     v.bounds = {{c.begin * c.transform_scale, -2, -2}, {c.end * c.transform_scale, 2, 2}};
     v.world_to_local(0, 0) = c.transform_scale;
     v.world_to_local(0, 3) = -c.origin * c.transform_scale;
     v.sigma_s = {1, 1, 1};
-    GpuVolumes result;
+    LegacyGpuVolumes result;
     result.regions.push_back(v);
     result.scattering = true;
     return result;
@@ -51,15 +53,15 @@ void proposal_test(Device &device) {
         for (unsigned i = 0; i < cases.size(); ++i) {
             const auto &c = cases[i];
             const auto volumes = region(c);
-            const volume::MediumRayQuery query(volumes, Float3{float3{c.origin, 0, 0}}, Float3{float3{1, 0, 0}},
+            const volume::reference::MediumRayQuery query(volumes, Float3{float3{c.origin, 0, 0}}, Float3{float3{1, 0, 0}},
                                                Float{c.end});
             const volume::EquiangularProposal proposal(query, Float3{float3{c.origin + c.projection, c.height, 0}});
             const auto t = proposal.sample(u);
             const auto q = proposal.density(t);
             const auto index = id * unsigned(cases.size() * fields) + i * fields;
-            out.write(index, make_float3(t, q.log_value, q.value));
-            out.write(index + 1u, make_float3(cast<float>(proposal.valid), cast<float>(q.supported),
-                                              proposal.end - proposal.begin));
+            out.write(index, make_float3(t, q.log_value.load(), q.value.load()));
+            out.write(index + 1u, make_float3(cast<float>(proposal.valid.load()), cast<float>(q.supported.load()),
+                                              proposal.end.load() - proposal.begin.load()));
         }
     };
     const auto pipeline = require(device.compile(kernel));
@@ -112,9 +114,10 @@ void proposal_test(Device &device) {
 }
 
 void carrier_test(Device &device) {
+    const auto empty = upload_compact_volumes(device, {}, {});
     constexpr unsigned count = 10;
     auto output = device.create_buffer<float3>(count);
-    Kernel1D kernel = [](BufferWrite<float3> out) {
+    Kernel1D kernel = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
         volume::ScaledRgbCarrier signed_carrier(Float3{float3{-2, 3, -4}});
         out.write(0u, signed_carrier.weighted(Float3{float3{.5f, -2, 0}}, volume::natural_log(Float{2.f})));
@@ -127,24 +130,24 @@ void carrier_test(Device &device) {
         out.write(3u, attenuation.weighted(Float3{float3{1, 1, 1}}, Float{0.f}));
         signed_carrier.attenuate(Float3{float3{1e20f, 1e20f, 1e20f}}, Float{1e20f});
         out.write(4u, signed_carrier.weighted(Float3{float3{1, 1, 1}}, Float{0.f}));
-        out.write(5u, make_float3(cast<float>(signed_carrier.nonzero), cast<float>(finite3(signed_carrier.direction)),
-                                  volume::absolute_max_component(signed_carrier.direction)));
+        out.write(5u, make_float3(cast<float>(signed_carrier.nonzero.load()), cast<float>(finite3(signed_carrier.direction.load())),
+                                  volume::absolute_max_component(signed_carrier.direction.load())));
         volume::NullPathLikelihood likelihood;
         likelihood.null_event(Float{.25f});
         likelihood.null_event(Float{0.f});
         volume::DistanceDensity q;
-        q.value = 1.f;
-        q.log_value = 0.f;
-        q.supported = true;
+        q.value.store(1.f);
+        q.log_value.store(0.f);
+        q.supported.store(true);
         volume::DiscreteProbability alpha;
-        alpha.value = .5f;
+        alpha.value.store(.5f);
         out.write(6u, make_float3(volume::distance_mis_weight(likelihood, Float{1.f}, Float{1.f}, q, alpha),
                                   volume::distance_mis_weight(likelihood, Float{1.f}, Float{1.f}, q, alpha, false),
-                                  cast<float>(likelihood.supported)));
+                                  cast<float>(likelihood.supported.load())));
         wide.multiply(Float3{float3{0, 0, 0}});
         out.write(7u, wide.weighted(Float3{float3{1, 1, 1}}, Float{0.f}));
-        const GpuVolumes empty;
-        UInt nonunit = 0u, nonfinite_origin = 0u, nonfinite_incident = 0u;
+
+        Var<std::uint32_t> nonunit = 0u, nonfinite_origin = 0u, nonfinite_incident = 0u;
         const Float3 zero = float3{}, one = float3{1, 1, 1};
         volume::sample_direct_segment(empty, zero, Float3{float3{2, 0, 0}}, Float{1.f}, one, UInt{1u}, nonunit,
                                       UInt{0u}, zero, Bool{false}, Bool{false});
@@ -155,8 +158,8 @@ void carrier_test(Device &device) {
                                       Float3{float3{std::numeric_limits<float>::quiet_NaN(), 1, 1}}, UInt{1u},
                                       nonfinite_incident, UInt{0u}, zero, Bool{false}, Bool{false});
         out.write(8u,
-                  make_float3(cast<float>(nonunit), cast<float>(nonfinite_origin), cast<float>(nonfinite_incident)));
-        out.write(9u, make_float3(cast<float>(wide.nonzero), likelihood.log_null, Float{0.f}));
+                  make_float3(cast<float>(nonunit.load()), cast<float>(nonfinite_origin.load()), cast<float>(nonfinite_incident.load())));
+        out.write(9u, make_float3(cast<float>(wide.nonzero.load()), likelihood.log_null.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -176,26 +179,26 @@ void carrier_test(Device &device) {
 }
 
 void dilute_tracking_test(Device &device) {
-    auto volumes = region({0, 1e20f, 0, 1});
-    volumes.regions[0].sigma_s = {1e-20f, 1e-20f, 1e-20f};
-    volumes.regions[0].emission = {1e-20f, 1e-20f, 1e-20f};
-    volumes.regions[0].emissive = volumes.emissive = true;
+    const std::array media{Medium{.kind = MediumKind::Homogeneous,
+        .sigma_s = {1e-20f, 1e-20f, 1e-20f}, .emission = {1e-20f, 1e-20f, 1e-20f}}};
+    const std::array regions{Volume{.medium_index = 0, .bounds = {{0, -2, -2}, {1e20f, 2, 2}}}};
+    const auto volumes = upload_compact_volumes(device, media, regions);
     constexpr unsigned count = 256, fields = 4;
     auto output = device.create_buffer<float3>(count * fields);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         const auto segment = volume::sample_direct_segment(
             volumes, Float3{float3{}}, Float3{float3{1, 0, 0}}, Float{1e20f}, Float3{float3{-1e-20f, 1e-20f, 0}},
             sampling::pcg_hash(id + 917u), invalid, UInt{0u}, Float3{float3{}}, Bool{true}, Bool{true}, nullptr,
             volume::DirectDistanceTechnique::Distance);
-        out.write(id * fields, scale(segment.continuation.throughput, 1e20f));
-        out.write(id * fields + 1u, scale(segment.source_radiance, 1e20f));
-        out.write(id * fields + 2u, scale(segment.direct_sample.scattering_weight, 1e20f));
+        out.write(id * fields, scale(segment.continuation.throughput.load(), 1e20f));
+        out.write(id * fields + 1u, scale(segment.source_radiance.load(), 1e20f));
+        out.write(id * fields + 2u, scale(segment.direct_sample.scattering_weight.load(), 1e20f));
         out.write(id * fields + 3u,
-                  make_float3(cast<float>(invalid), cast<float>(segment.continuation.collision.scattered),
-                              cast<float>(segment.direct_sample.valid)));
+                  make_float3(cast<float>(invalid.load()), cast<float>(segment.continuation.collision.scattered.load()),
+                              cast<float>(segment.direct_sample.valid.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

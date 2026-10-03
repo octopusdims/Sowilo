@@ -31,21 +31,21 @@ inline SelectedLight sample_light_source(const GpuLightSampler &sampler, V3 posi
 }
 
 inline Float light_source_pmf(const GpuLightSampler &sampler, U id, V3 position) {
-    Float probability = 0.f;
-    if (!sampler.count) return probability;
+    Var<float> probability = 0.f;
+    if (!sampler.count) return probability.load();
     if_(id < sampler.count, [&] {
         std::visit(
             [&](const auto &distribution) {
                 using Distribution = std::decay_t<decltype(distribution)>;
                 if constexpr (std::is_same_v<Distribution, GpuUniformLightSampler>)
-                    probability = 1.f / sampler.count;
+                    probability.store(1.f / sampler.count);
                 else if constexpr (std::is_same_v<Distribution, GpuPowerLightSampler>)
-                    probability = distribution.pmf->read(id);
+                    probability.store(distribution.pmf->read(id));
                 else
-                    probability = light_sampler_detail::bvh_light_pmf(distribution, id, position);
+                    probability.store(light_sampler_detail::bvh_light_pmf(distribution, id, position));
             },
             sampler.distribution);
     });
-    return probability;
+    return probability.load();
 }
 } // namespace sowilo::gpu

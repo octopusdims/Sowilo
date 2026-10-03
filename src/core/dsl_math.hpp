@@ -9,14 +9,14 @@
 namespace sowilo::gpu {
 
 using namespace runes::dsl;
-using F = Expr<float>;
-using V2 = Expr<runes::float2>;
-using V3 = Expr<runes::float3>;
-using V4 = Expr<runes::float4>;
-using U = Expr<std::uint32_t>;
+using F = Value<float>;
+using V2 = Value<runes::float2>;
+using V3 = Value<runes::float3>;
+using V4 = Value<runes::float4>;
+using U = Value<std::uint32_t>;
 // GPU counterpart of sampling::unit_float; keep the same conversion order.
 inline Float unit_float(U raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
-inline Float random(UInt &state) { return unit_float(sampling::pcg_step(state)); }
+inline Float random(Var<std::uint32_t> &state) { return unit_float(sampling::pcg_step(state)); }
 inline constexpr float pi = 3.14159265358979323846f;
 
 inline Float minimum(F a, F b) { return runes::dsl::min(a, b); }
@@ -25,9 +25,9 @@ inline Float minimum(F a, float b) { return runes::dsl::min(a, b); }
 inline Float maximum(F a, float b) { return runes::dsl::max(a, b); }
 // Preserve the renderer's historical negative-zero result. Runes abs clears its sign.
 inline Float absolute(F a) {
-    Float result = a;
-    if_(a < 0.f, [&] { result = -a; });
-    return result;
+    Var<float> result = a;
+    if_(a < 0.f, [&] { result.store(-a); });
+    return result.load();
 }
 inline Float clamp(F a, float low, float high) { return runes::dsl::clamp(a, low, high); }
 inline Float3 splat(F a) { return runes::dsl::splat<3>(a); }
@@ -43,20 +43,20 @@ inline Float luminance(V3 a) { return dot3(a, Float3{runes::float3{.2126f, .7152
 inline Bool finite3(V3 a) { return isfinite(extract<0>(a)) & isfinite(extract<1>(a)) & isfinite(extract<2>(a)); }
 
 struct Frame {
-    Float3 tangent;
-    Float3 bitangent;
+    Var<runes::float3> tangent;
+    Var<runes::float3> bitangent;
     Float3 normal;
     explicit Frame(V3 n) : tangent{runes::float3{}}, bitangent{runes::float3{}}, normal{n} {
         if_else(
-            absolute(extract<2>(n)) < .9999f, [&] { tangent = normalized(cross3(Float3{runes::float3{0, 0, 1}}, n)); },
-            [&] { tangent = normalized(cross3(Float3{runes::float3{0, 1, 0}}, n)); });
-        bitangent = cross3(n, tangent);
+            absolute(extract<2>(n)) < .9999f, [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 0, 1}}, n))); },
+            [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 1, 0}}, n))); });
+        bitangent.store(cross3(n, tangent.load()));
     }
     [[nodiscard]] Float3 local(V3 a) const {
-        return make_float3(dot3(a, tangent), dot3(a, bitangent), dot3(a, normal));
+        return make_float3(dot3(a, tangent.load()), dot3(a, bitangent.load()), dot3(a, normal));
     }
     [[nodiscard]] Float3 world(V3 a) const {
-        return scale(tangent, extract<0>(a)) + scale(bitangent, extract<1>(a)) + scale(normal, extract<2>(a));
+        return scale(tangent.load(), extract<0>(a)) + scale(bitangent.load(), extract<1>(a)) + scale(normal, extract<2>(a));
     }
 };
 

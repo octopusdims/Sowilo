@@ -20,8 +20,8 @@ inline Float3 table_clamp(V3 value, V3 lower, V3 upper) {
 inline Float3 runtime_field_value(const GpuVolumeTables &tables, U field_id, V3 query_point) {
     const auto field = table_field(tables, field_id);
     const auto begin = extract<0>(field), count = extract<1>(field), bounds = extract<2>(field);
-    Float3 result = xyz(tables.values->read(bounds));
-    if (!tables.recording.nonconstant_fields) return result;
+    Var<runes::float3> result = xyz(tables.values->read(bounds));
+    if (!tables.recording.nonconstant_fields) return result.load();
     if_((extract<3>(field) & volume_table::Constant) == 0u, [&] {
         RuntimePrivateArray<runes::float3> values(runtime_region_storage_capacity(tables.recording.max_field_nodes));
         for_(count, [&](UInt i) {
@@ -30,22 +30,22 @@ inline Float3 runtime_field_value(const GpuVolumeTables &tables, U field_id, V3 
             const auto op = extract<0>(a), row = extract<0>(b);
             const auto lower = xyz(tables.values->read(row)), upper = xyz(tables.values->read(row + 1u));
             const auto params = tables.values->read(row + 2u);
-            Float3 value = xyz(params);
+            Var<runes::float3> value = xyz(params);
             if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::Grid)))
             if_(op == unsigned(VolumeFieldOp::Grid), [&] {
                 const auto asset = table_asset(tables, extract<1>(b));
                 const auto asset_value = tables.values->read(extract<3>(asset));
-                value = splat(extract<0>(asset_value));
+                value.store(splat(extract<0>(asset_value)));
                 const auto p = table_transform(tables, row + 3u, query_point);
                 const auto safe = runtime_nano_index_safe(p);
                 if_(safe, [&] {
                     ArenaNanoAccessor reader(tables.words, extract<0>(asset), extract<1>(asset));
-                    value = splat(reader.trilinear(p));
+                    value.store(splat(reader.trilinear(p)));
                 });
             });
             if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::Remap)))
             if_(op == unsigned(VolumeFieldOp::Remap), [&] {
-                value = splat(extract<0>(values.read(extract<1>(a))) * extract<0>(params) + extract<1>(params));
+                value.store(splat(extract<0>(values.read(extract<1>(a))) * extract<0>(params) + extract<1>(params)));
             });
             if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::ScalarRamp)) ||
                 tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::ColorRamp)))
@@ -53,7 +53,7 @@ inline Float3 runtime_field_value(const GpuVolumeTables &tables, U field_id, V3 
                 const auto input = extract<0>(values.read(extract<1>(a)));
                 const auto points = extract<2>(b), points_count = extract<3>(b);
                 const auto first = tables.values->read(points);
-                value = make_float3(extract<1>(first), extract<2>(first), extract<3>(first));
+                value.store(make_float3(extract<1>(first), extract<2>(first), extract<3>(first)));
                 for_(points_count - 1u, [&](UInt point) {
                     const auto left = tables.values->read(points + point), right = tables.values->read(points + point + 1u);
                     const auto lo = extract<0>(left), hi = extract<0>(right);
@@ -62,24 +62,24 @@ inline Float3 runtime_field_value(const GpuVolumeTables &tables, U field_id, V3 
                     if_((input > lo) & (input < hi), [&] {
                         // Half coordinates for crossing spans prevent hi-lo
                         // overflow, just as the legacy host-prepared evaluator.
-                        Float width = hi - lo, numerator = input - lo;
-                        if_(!isfinite(width), [&] { width = hi * .5f - lo * .5f; numerator = input * .5f - lo * .5f; });
-                        const auto t = clamp(numerator / width, 0.f, 1.f);
-                        value = scale(a_rgb, 1.f - t) + scale(b_rgb, t);
+                        Var<float> width = hi - lo, numerator = input - lo;
+                        if_(!isfinite(width.load()), [&] { width.store(hi * .5f - lo * .5f); numerator.store(input * .5f - lo * .5f); });
+                        const auto t = clamp(numerator.load() / width.load(), 0.f, 1.f);
+                        value.store(scale(a_rgb, 1.f - t) + scale(b_rgb, t));
                     });
-                    if_(input >= hi, [&] { value = b_rgb; });
+                    if_(input >= hi, [&] { value.store(b_rgb); });
                 });
             });
             if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::Rgb)))
             if_(op == unsigned(VolumeFieldOp::Rgb), [&] {
-                value = make_float3(extract<0>(values.read(extract<1>(a))), extract<0>(values.read(extract<2>(a))),
-                                    extract<0>(values.read(extract<3>(a))));
+                value.store(make_float3(extract<0>(values.read(extract<1>(a))), extract<0>(values.read(extract<2>(a))),
+                                    extract<0>(values.read(extract<3>(a)))));
             });
-            result = table_clamp(value, lower, upper);
-            values.write(i, result);
+            result.store(table_clamp(value.load(), lower, upper));
+            values.write(i, result.load());
         });
     });
-    return result;
+    return result.load();
 }
 inline Float runtime_field_scalar(const GpuVolumeTables &tables, U field_id, V3 point) {
     return Float{extract<0>(runtime_field_value(tables, field_id, point))};
@@ -115,36 +115,36 @@ struct RuntimeDensityCacheView {
     }
 };
 inline Float runtime_density(const TableRegion &region, V3 local,
-                             const RuntimeDensityCacheView *cache = nullptr, UInt *root_searches = nullptr) {
-    Float result = 1.f;
-    if (!region.tables.recording.may_have_region(volume_table::Grid)) return result;
+                             const RuntimeDensityCacheView *cache = nullptr, Var<std::uint32_t> *root_searches = nullptr) {
+    Var<float> result = 1.f;
+    if (!region.tables.recording.may_have_region(volume_table::Grid)) return result.load();
     if_(region.has(volume_table::Grid), [&] {
-        result=0.f;
+        result.store(0.f);
         if_(runtime_nano_index_safe(local), [&] {
             const auto asset = table_asset(region.tables, region.density_asset);
             ArenaNanoAccessor reader(region.tables.words, extract<0>(asset), extract<1>(asset), root_searches);
             if (cache) reader.restore(cache->read());
-            result = reader.trilinear(local) * extract<3>(region.value(3));
+            result.store(reader.trilinear(local) * extract<3>(region.value(3)));
             if (cache) cache->write(reader.state());
         });
     });
-    return result;
+    return result.load();
 }
 inline Float3 runtime_extinction(const TableRegion &region, V3 local, F density) {
-    Float3 result = xyz(region.value(10)) + xyz(region.value(11));
+    Var<runes::float3> result = xyz(region.value(10)) + xyz(region.value(11));
     if (region.tables.recording.may_have_region(volume_table::Material)) if_(region.has(volume_table::Material), [&] {
-        result = runtime_material_field_value(region.tables, extract<0>(region.material()), local,
-                                             volume_table::MaterialFieldRole::Extinction);
+        result.store(runtime_material_field_value(region.tables, extract<0>(region.material()), local,
+                                             volume_table::MaterialFieldRole::Extinction));
     });
-    return scale(result, density);
+    return scale(result.load(), density);
 }
 inline Float3 runtime_scattering(const TableRegion &region, V3 local, F density) {
-    Float3 result = scale(xyz(region.value(11)), density);
+    Var<runes::float3> result = scale(xyz(region.value(11)), density);
     if (region.tables.recording.may_have_region(volume_table::Material)) if_(region.has(volume_table::Material), [&] {
-        result = runtime_extinction(region, local, density) *
+        result.store(runtime_extinction(region, local, density) *
                  runtime_material_field_value(region.tables, extract<1>(region.material()), local,
-                                              volume_table::MaterialFieldRole::Albedo);
+                                              volume_table::MaterialFieldRole::Albedo));
     });
-    return result;
+    return result.load();
 }
 } // namespace sowilo::gpu::volume

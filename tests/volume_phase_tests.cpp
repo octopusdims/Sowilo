@@ -1,4 +1,6 @@
+#include "reference/gpu_volumes.hpp"
 #include "volume/phase.hpp"
+#include "reference/volume_phase.hpp"
 #include "volume/density_grid.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
@@ -66,17 +68,17 @@ void overlap_contract(Device &device, unsigned count) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
         const Float3 w = float3{0, 0, 1};
-        const volume::PhaseMixture phase(volumes, Float3{float3{0, 0, 0}});
-        UInt state = sampling::pcg_hash(id + 18397u);
+        const volume::reference::PhaseMixture phase(volumes, Float3{float3{0, 0, 0}});
+        Var<std::uint32_t> state = sampling::pcg_hash(id + 18397u);
         const auto component = random(state), u = random(state), v = random(state);
         const auto wi = phase.sample(w, component, u, v);
         const auto evaluated = phase.evaluate(w, wi);
         out.write(id * 3u, make_float4(dot3(w, wi), evaluated.pdf.value,
-                                       extract<0>(evaluated.value), extract<1>(evaluated.value)));
+                                       extract<0>(evaluated.value.load()), extract<1>(evaluated.value.load())));
         const auto cosine = 2.f * random(state) - 1.f;
         const auto uniform = make_float3(sqrt(maximum(1.f - cosine * cosine, 0.f)), 0.f, cosine);
         const auto integral = phase.evaluate(w, uniform);
-        out.write(id * 3u + 1u, pack(scale(integral.value, 4.f * pi), integral.pdf.value * (4.f * pi)));
+        out.write(id * 3u + 1u, pack(scale(integral.value.load(), 4.f * pi), integral.pdf.value * (4.f * pi)));
         out.write(id * 3u + 2u, pack(phase.scattering_coefficient(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -132,14 +134,14 @@ void spatial_phase_contract(Device &device) {
         const Float3 w = float3{0, 0, 1};
         for (unsigned i = 0; i < 3; ++i) {
             const float position = i == 0 ? 0.f : i == 1 ? 2.f : 8.f;
-            const volume::PhaseMixture phase(volumes,
+            const volume::reference::PhaseMixture phase(volumes,
                 volume::RayPoint{Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{position}, Float{9.f}});
             const auto evaluated = phase.evaluate(w, w);
             const auto direction = phase.sample(w, Float{.123f}, Float{.37f}, Float{.41f});
             if (i != 1) {
                 const auto expected = volume::sample_phase(w, Float{i == 0 ? -.8f : .9f}, Float{.37f}, Float{.41f});
                 out.write(i, pack(direction - expected, evaluated.pdf.value));
-            } else out.write(i, pack(evaluated.value, evaluated.pdf.value));
+            } else out.write(i, pack(evaluated.value.load(), evaluated.pdf.value));
         }
     };
     const auto pipeline = require(device.compile(kernel));
@@ -167,7 +169,7 @@ void dilute_phase_contract(Device &device) {
     descriptor->g1 = field_constant(g);
     descriptor->g2 = field_constant(-g);
     descriptor->weight = field_constant(weight);
-    std::array<GpuVolumes, 2> uploaded;
+    std::array<LegacyGpuVolumes, 2> uploaded;
     constexpr std::array<float, 2> coefficients{1e-30f, 1e30f};
     for (unsigned i = 0; i < uploaded.size(); ++i) {
         auto material = std::make_shared<MediumMaterial>();
@@ -185,10 +187,10 @@ void dilute_phase_contract(Device &device) {
         using namespace sowilo::gpu;
         const Float3 w = float3{0, 0, 1};
         for (unsigned i = 0; i < uploaded.size(); ++i) {
-            const volume::PhaseMixture mixture(uploaded[i], Float3{float3{0, 0, 0}});
+            const volume::reference::PhaseMixture mixture(uploaded[i], Float3{float3{0, 0, 0}});
             const auto forward = mixture.evaluate(w, w), backward = mixture.evaluate(w, -w);
-            out.write(i * stride, pack(forward.value, forward.pdf.value));
-            out.write(i * stride + 1u, pack(backward.value, backward.pdf.value));
+            out.write(i * stride, pack(forward.value.load(), forward.pdf.value));
+            out.write(i * stride + 1u, pack(backward.value.load(), backward.pdf.value));
             out.write(i * stride + 2u, pack(mixture.scattering_coefficient(), Float{0.f}));
             // Retain the component inverse CDF's zero endpoint and ordinary
             // second-lobe choice without drawing any additional random value.
@@ -235,6 +237,81 @@ void zero_support_validation(Device &device) {
     catch(const std::invalid_argument &){rejected=true;}
     check(rejected,"zero extinction silently skips invalid phase validation");
 }
+void rayleigh_contract(Device &device, unsigned regions_count) {
+    const bool mixed = regions_count != 1;
+    std::vector<Medium> media;
+    std::vector<Volume> regions;
+    for (unsigned i = 0; i < regions_count; ++i) {
+        auto descriptor = std::make_shared<MediumPhase>();
+        auto material = std::make_shared<MediumMaterial>();
+        material->albedo = field_constant(Vec3{1,1,1});
+        descriptor->kind = PhaseKind::Rayleigh;
+        material->extinction = {1,1,1};
+        if (mixed) {
+            if (i % 3 == 0) {
+                descriptor->kind = PhaseKind::Hg; descriptor->g1 = field_constant(.5f);
+                material->extinction = {1,0,0};
+            } else if (i % 3 == 1) {
+                descriptor->kind = PhaseKind::DualHg; descriptor->g1 = field_constant(.6f);
+                descriptor->g2 = field_constant(-.3f); descriptor->weight = field_constant(.4f);
+                material->extinction = {0,2,0};
+            } else material->extinction = {0,0,3};
+        }
+        material->phase = descriptor;
+        Medium medium; medium.kind = MediumKind::Homogeneous; medium.material = material;
+        media.push_back(medium); regions.push_back(Volume{.medium_index=i,.bounds={{-1,-1,-1},{1,1,1}}});
+    }
+    const auto volumes = upload_compact_volumes(device, media, regions);
+    constexpr unsigned count = 32768;
+    const auto output = device.create_buffer<float4>(count * 3u);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        using namespace sowilo::gpu;
+        const auto id = dispatch_id().x;
+        const Float3 w = float3{0,0,1};
+        volume::PhaseMixture event(volumes, Float3{float3{}}, UInt{0u}, true);
+        Var<std::uint32_t> state = sampling::pcg_hash(id + 74093u);
+        const auto choice = random(state), u = random(state), v = random(state);
+        const auto direction = event.sample(w, choice, u, v);
+        const auto evaluated = event.evaluate(w, direction);
+        const auto moment = event.proposal_first_moment(w);
+        out.write(id * 3u, make_float4(dot3(w,direction), evaluated.pdf.value,
+                                      extract<2>(moment.direction), cast<float>(event.overflowed())));
+        out.write(id * 3u + 1u, pack(evaluated.value, dot3(direction,direction)));
+        const auto c = 2.f * ((cast<float>(id) + .5f) / float(count)) - 1.f;
+        const auto uniform = make_float3(sqrt(maximum(1.f-c*c,0.f)), 0.f, c);
+        const auto integral = event.evaluate(w, uniform);
+        out.write(id * 3u + 2u, pack(scale(integral.value, 4.f*pi), integral.pdf.value * (4.f*pi)));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands; require(commands.dispatch(pipeline(output), count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    Moments first, second;
+    std::array<double,4> integral{};
+    const double expected_mean = mixed ? (.5 + 2*(.4*.6 + .6*-.3))/6 : 0.;
+    const double expected_second = mixed ? ((1+2*.5*.5)/3 +
+        2*(.4*(1+2*.6*.6)/3 + .6*(1+2*.3*.3)/3) + 3*.4)/6 : .4;
+    for (unsigned i=0;i<count;++i) {
+        const auto &sample=values[3*i], &physical=values[3*i+1];
+        const double c=sample[0], rayleigh=3*(1+c*c)/(16*std::numbers::pi);
+        const double red=mixed ? hg(c,.5) : rayleigh;
+        const double green=mixed ? .4*hg(c,.6)+.6*hg(c,-.3) : rayleigh;
+        const double pdf=mixed ? (red+2*green+3*rayleigh)/6 : rayleigh;
+        near(sample[1],pdf,8e-6,"typed phase sample/PDF mismatch");
+        near(sample[2],expected_mean,2e-6,"typed phase first moment mismatch");
+        near(sample[3],regions_count>64 ? 1. : 0.,0.,"typed phase overflow contract");
+        near(physical[0],red,8e-6,"typed red physical mixture mismatch");
+        near(physical[1],green,8e-6,"typed green physical mixture mismatch");
+        near(physical[2],rayleigh,8e-6,"typed blue physical mixture mismatch");
+        near(physical[3],1.,3e-6,"phase sample direction is not unit length");
+        first.add(c); second.add(c*c);
+        for (unsigned channel=0;channel<4;++channel) integral[channel]+=values[3*i+2][channel];
+    }
+    first.expect(expected_mean,count,"Rayleigh mixture mean cosine");
+    second.expect(expected_second,count,"Rayleigh mixture second moment");
+    for (double sum:integral) near(sum/count,1.,2e-5,"Rayleigh mixture normalization");
+    std::cout << "Rayleigh typed closure and complete mixture passed regions=" << regions_count << '\n';
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -245,6 +322,9 @@ int main(int argc, char **argv) {
         overlap_contract(device, backend == "interpreter" ? 4096u : 32768u);
         spatial_phase_contract(device);
         dilute_phase_contract(device);
+        rayleigh_contract(device,1);
+        rayleigh_contract(device,3);
+        rayleigh_contract(device,69);
         return 0;
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

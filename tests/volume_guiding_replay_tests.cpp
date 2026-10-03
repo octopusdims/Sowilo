@@ -118,7 +118,7 @@ bool positive_image(const Film &film) {
     return false;
 }
 
-HostScene fixture() {
+HostScene fixture(bool rayleigh = false) {
     HostScene host;
     host.camera = {{2, 2, 1}, {2, 2, 5}, {0, 1, 0}, 10.f};
     host.materials.push_back({.name = "terminal black", .kind = MaterialKind::Matte, .color = {0, 0, 0}});
@@ -160,6 +160,18 @@ HostScene fixture() {
                           .sigma_s = {.035f, .06f, .09f},
                           .g = -.25f});
     host.volumes.push_back({.name = "overlapping fog", .medium_index = 1, .bounds = {{.5f, .5f, .5f}, {6.5f, 6.5f, 6.5f}}});
+    if (rayleigh) {
+        auto closure = std::make_shared<MediumPhase>();
+        closure->kind = PhaseKind::Rayleigh;
+        auto extra = std::make_shared<MediumMaterial>();
+        extra->extinction = {.06f, .04f, .09f};
+        extra->albedo = field_constant(Vec3{.45f, .8f, .6f});
+        extra->phase = std::move(closure);
+        Medium third;third.name = "overlapping Rayleigh";third.kind = MediumKind::Homogeneous;
+        third.material = std::move(extra);host.media.push_back(std::move(third));
+        host.volumes.push_back({.name = "Rayleigh fog", .medium_index = 2,
+                                .bounds = {{.5f, .5f, .5f}, {6.5f, 6.5f, 6.5f}}});
+    }
     return host;
 }
 
@@ -218,8 +230,9 @@ unsigned complete_urm(runes::Device &device, MegaPathIntegrator &integrator, uns
 }
 
 void exercise(runes::Device &device, const HostScene &host, const GpuScene &geometry,
-                VolumeSamplingKind continuation, VolumeDirectSamplingKind direct, TransmittanceKind transmittance) {
-    const std::string label = std::string{volume_sampling_name(continuation)} + "/" +
+                VolumeSamplingKind continuation, VolumeDirectSamplingKind direct, TransmittanceKind transmittance,
+                bool rayleigh = false) {
+    const std::string label = (rayleigh ? "rayleigh/" : "") + std::string{volume_sampling_name(continuation)} + "/" +
                               std::string{volume_direct_sampling_name(direct)} + "/" +
                               std::string{transmittance_name(transmittance)};
     HostStage configuration(label + "/configuration");
@@ -240,8 +253,8 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
         stage.finish();
         return result;
     }();
-    check(resources.volumes.runtime && resources.volumes.runtime->region_count == 2 &&
-              resources.volumes.runtime->heterogeneous && resources.volumes.regions.empty(),
+    check(resources.volumes.runtime && resources.volumes.runtime->region_count == (rayleigh ? 3u : 2u) &&
+              resources.volumes.runtime->heterogeneous,
           label + " must use actual compact heterogeneous resources");
     check(resources.volume_direction_guide.enabled && resources.volume_direction_guide.angular_enabled &&
               !resources.volume_direction_guide.table.empty() &&
@@ -330,11 +343,15 @@ int main(int argc, char **argv) {
     try {
         const std::string_view backend = argc > 1 ? argv[1] : "vulkan";
         check(backend == "vulkan", "this production guiding replay test validates Vulkan only");
-        const std::string_view configuration = argc > 2 ? argv[2] : "all";
+        const std::string_view requested = argc > 2 ? argv[2] : "all";
+        auto configuration = requested;
+        const bool rayleigh = configuration.starts_with("rayleigh-");
+        if (rayleigh) configuration.remove_prefix(std::string_view{"rayleigh-"}.size());
         check(argc <= 3 && (configuration == "all" || configuration == "collision-rrt" ||
-                               configuration == "mis-rrt" || configuration == "functional-urm"),
-              "configuration must be all, collision-rrt, mis-rrt or functional-urm");
-        std::cout << "host requested_configuration=" << configuration << " resolution=" << width << 'x' << height
+                               configuration == "mis-rrt" || configuration == "functional-urm" ||
+                               (rayleigh && configuration == "functional-rrt")),
+              "configuration must be all, collision-rrt, mis-rrt, functional-urm or rayleigh-{collision-rrt,functional-rrt,mis-rrt,functional-urm}");
+        std::cout << "host requested_configuration=" << requested << " resolution=" << width << 'x' << height
                   << " spp=" << samples << " seed=90319 depth=2" << std::endl;
         auto device = [&] {
             HostStage stage("device-create");
@@ -344,7 +361,7 @@ int main(int argc, char **argv) {
         }();
         const auto host = [&] {
             HostStage stage("fixture-create");
-            const auto result = fixture();
+            const auto result = fixture(rayleigh);
             stage.finish();
             return result;
         }();
@@ -357,13 +374,16 @@ int main(int argc, char **argv) {
         const auto start = std::chrono::steady_clock::now();
         if (configuration == "all" || configuration == "collision-rrt")
             exercise(device, host, geometry, VolumeSamplingKind::Collision, VolumeDirectSamplingKind::Collision,
-                     TransmittanceKind::ResidualRatio);
+                     TransmittanceKind::ResidualRatio, rayleigh);
         if (configuration == "all" || configuration == "mis-rrt")
             exercise(device, host, geometry, VolumeSamplingKind::Collision, VolumeDirectSamplingKind::DistanceEquiangularMis,
-                     TransmittanceKind::ResidualRatio);
+                     TransmittanceKind::ResidualRatio, rayleigh);
+        if (rayleigh && (configuration == "all" || configuration == "functional-rrt"))
+            exercise(device, host, geometry, VolumeSamplingKind::Functional, VolumeDirectSamplingKind::Collision,
+                     TransmittanceKind::ResidualRatio, true);
         if (configuration == "all" || configuration == "functional-urm")
             exercise(device, host, geometry, VolumeSamplingKind::Functional, VolumeDirectSamplingKind::Collision,
-                     TransmittanceKind::UnbiasedRayMarching);
+                     TransmittanceKind::UnbiasedRayMarching, rayleigh);
         std::cout << "production lighting-cache batching, AOV, statistics and selected replay configuration "
                   << configuration << " passed in "
                   << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";

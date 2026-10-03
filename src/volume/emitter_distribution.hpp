@@ -1,6 +1,8 @@
 #pragma once
 #include "volume/density_grid.hpp"
-#include "volume/gpu_volumes.hpp"
+#include "volume/medium.hpp"
+#include "volume/region_plan.hpp"
+#include <vector>
 
 namespace sowilo {
 // The density majorant is an importance proxy, not a replacement for emission.
@@ -10,6 +12,5 @@ struct VolumeEmissionProposal {
     std::vector<MajorantNode> topology;
     std::vector<double> mass;
 };
-[[nodiscard]] VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &, const Medium &);
-void upload_volume_emitters(const runes::Device &, std::span<const VolumeEmissionProposal>, GpuVolumes &);
+[[nodiscard]] VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &, const Medium &);
 } // namespace sowilo

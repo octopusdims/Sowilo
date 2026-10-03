@@ -1,4 +1,4 @@
-#include "volume/field_sampling.hpp"
+#include "reference/field_sampling.hpp"
 #include "volume/density_grid.hpp"
 #include "volume/vdb/loaders.hpp"
 #include "test_device.hpp"

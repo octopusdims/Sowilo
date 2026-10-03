@@ -3,39 +3,38 @@
 
 namespace sowilo::gpu::volume {
 inline Float3 unbiased_ray_marching_unfolded_reference(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
-                                    UInt &invalid, UInt medium, bool biased, UrmWorkspace *workspace,
+                                    Var<std::uint32_t> &invalid, UInt medium, bool biased, UrmWorkspace *workspace,
                                     TrackingStatistics *statistics = nullptr,
                                     const RayOpticalDepth *prepared = nullptr) {
-    Walker walker(volumes, origin, direction, limit, medium, false, statistics, false);
-    const auto ray = prepared ? *prepared : measure_optical_depth(walker, limit, invalid);
-    Float3 estimate = runes::float3{1, 1, 1};
-    if_(ray.majorant > 0.f, [&] {
-        const auto control = ray.residual_mass;
+    Walker walker(volumes, origin, direction, limit, medium, false, statistics, false, QueryRole::Extinction);
+    const auto ray = prepared ? prepared->clone() : measure_optical_depth(walker, limit, invalid);
+    Var<runes::float3> estimate = runes::float3{1, 1, 1};
+    if_(ray.majorant.load() > 0.f, [&] {
+        const auto control = ray.residual_mass.load();
         const auto taps = urm_tuple_size(control, biased);
-        UInt state = seed;
-        UInt order = 0u;
-        if (!biased) order = urm_order(state);
-        const auto needed = order + 1u;
+        Var<std::uint32_t> state = seed;
+        Var<std::uint32_t> order = 0u;
+        if (!biased) order.store(urm_order(state));
+        const auto needed = order.load() + 1u;
         auto evaluate = [&] {
-            Float3 endpoint_difference = runes::float3{};
+            Var<runes::float3> endpoint_difference = runes::float3{};
             if_(taps >= 6u,
-                [&] { endpoint_difference = urm_endpoint_difference(walker, limit, ray.mean_mass, invalid); });
+                [&] { endpoint_difference.store(urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid)); });
             if (biased) {
-                estimate = urm_exp(urm_tuple(walker, limit, ray.mean_mass, taps, state, invalid, endpoint_difference));
+                estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load())));
             } else {
                 if_else(
-                    order == 0u,
+                    order.load() == 0u,
                     [&] {
-                        estimate =
-                            urm_exp(urm_tuple(walker, limit, ray.mean_mass, taps, state, invalid, endpoint_difference));
+                        estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load())));
                     },
                     [&] {
                         const auto base = workspace->pixel * workspace->capacity;
                         for_(needed, [&](UInt i) {
-                            workspace->samples.write(base + i, urm_tuple(walker, limit, ray.mean_mass, taps, state,
-                                                                         invalid, endpoint_difference));
+                            workspace->samples.write(base + i, urm_tuple(walker, limit, ray.mean_mass.load(), taps, state,
+                                                                         invalid, endpoint_difference.load()));
                         });
-                        estimate = urm_series(*workspace, order);
+                        estimate.store(urm_series(*workspace, order.load()));
                     });
             }
         };
@@ -50,7 +49,7 @@ inline Float3 unbiased_ray_marching_unfolded_reference(const GpuVolumes &volumes
                 },
                 evaluate);
     });
-    const auto result = estimate * exponential(ray.homogeneous, Float{1.f});
+    const auto result = estimate.load() * exponential(ray.homogeneous.load(), Float{1.f});
     check_tracking_weight(result, invalid);
     return result;
 }

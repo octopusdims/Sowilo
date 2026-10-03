@@ -9,7 +9,7 @@ namespace {
 auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::Float spp_residual,
              runes::Float exposure, runes::Bool reinhard) {
     using namespace runes;
-    Float result = 0.f;
+    Var<float> result = 0.f;
     const auto quotient = sum / spp;
     // Correct the quotient using both the accumulated residual and the exact
     // uint32 sample count's residual, without requiring native FP64 support.
@@ -19,17 +19,17 @@ auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::F
         // Log space avoids overflowing the exposure scale or the HDR product.
         // Values outside this range already quantize to black or white.
         const auto z = log2(average) + exposure;
-        Float mapped = 0.f;
+        Var<float> mapped = 0.f;
         if_else(
-            reinhard, [&] { mapped = 1.f / (1.f + exp2(-clamp(z, -32.f, 32.f))); },
-            [&] { mapped = exp2(clamp(z, -32.f, 0.f)); });
-        Float srgb = 0.f;
+            reinhard, [&] { mapped.store(1.f / (1.f + exp2(-clamp(z, -32.f, 32.f)))); },
+            [&] { mapped.store(exp2(clamp(z, -32.f, 0.f))); });
+        Var<float> srgb = 0.f;
         if_else(
-            mapped <= .0031308f, [&] { srgb = mapped * 12.92f; },
-            [&] { srgb = 1.055f * pow(mapped, 1.f / 2.4f) - .055f; });
-        result = floor(clamp(srgb, 0.f, 1.f) * 255.f + .5f) / 255.f;
+            mapped.load() <= .0031308f, [&] { srgb.store(mapped.load() * 12.92f); },
+            [&] { srgb.store(1.055f * pow(mapped.load(), 1.f / 2.4f) - .055f); });
+        result.store(floor(clamp(srgb.load(), 0.f, 1.f) * 255.f + .5f) / 255.f);
     });
-    return result;
+    return result.load();
 }
 } // namespace
 struct Display::Impl {

@@ -22,13 +22,13 @@ inline UInt multiply_high(U a, U b) {
 inline UInt select_uniform_light(std::uint32_t count, U first_raw) {
     if (!count) return UInt{~std::uint32_t{0}};
     const auto threshold = (0u - count) % count;
-    UInt word = first_raw, local_state = first_raw ^ 0x85ebca6bu;
-    UInt result = light_sampler_detail::multiply_high(word, UInt{count});
-    while_([&] { return word * count < threshold; },
+    Var<std::uint32_t> word = first_raw, local_state = first_raw ^ 0x85ebca6bu;
+    Var<std::uint32_t> result = light_sampler_detail::multiply_high(word.load(), UInt{count});
+    while_([&] { return word.load() * count < threshold; },
            [&] {
-               word = sampling::pcg_step(local_state);
-               result = light_sampler_detail::multiply_high(word, UInt{count});
+               word.store(sampling::pcg_step(local_state));
+               result.store(light_sampler_detail::multiply_high(word.load(), UInt{count}));
            });
-    return result;
+    return result.load();
 }
 } // namespace sowilo::gpu

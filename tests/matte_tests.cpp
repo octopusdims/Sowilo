@@ -34,13 +34,13 @@ void matte_values(Device &device) {
         const auto e = gpu::evaluate_matte(m, s, gpu::xyz(wi));
         const auto importance = gpu::evaluate_matte(m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
         const auto sample = gpu::sample_matte(m, s, extract<3>(wo), extract<3>(wi));
-        out.write(i * 5u, gpu::pack(e.f, e.pdf.value));
-        out.write(i * 5u + 1u, gpu::pack(sample.wi, sample.pdf.value));
-        out.write(i * 5u + 2u, gpu::pack(sample.weight, cast<float>(sample.pdf.measure)));
+        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
+        out.write(i * 5u + 2u, gpu::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
         out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
                                            gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
-                                           cast<float>(e.pdf.measure), importance.pdf.value));
-        out.write(i * 5u + 4u, gpu::pack(importance.f, cast<float>(sample.flags)));
+                                           cast<float>(e.pdf.measure.load()), importance.pdf.value.load()));
+        out.write(i * 5u + 4u, gpu::pack(importance.f.load(), cast<float>(sample.flags.load())));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     for (unsigned k = 0; k < inputs.size(); ++k) {
@@ -163,20 +163,20 @@ void scattering_contract(Device &device) {
         const gpu::Scatter area_sample{direction, coefficient, gpu::area_pdf(Float{.5f}),
                                        UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection)}, Float{1.f}};
         const auto light_pdf = gpu::solid_angle_pdf(Float{.5f});
-        out.write(i * 8u, gpu::pack(delta.weight, delta.pdf.value));
-        out.write(i * 8u + 1u, gpu::pack(continuous.weight, continuous.pdf.value));
+        out.write(i * 8u, gpu::pack(delta.weight.load(), delta.pdf.value.load()));
+        out.write(i * 8u + 1u, gpu::pack(continuous.weight.load(), continuous.pdf.value.load()));
         out.write(i * 8u + 2u,
-                  make_float4(cast<float>(delta.flags), cast<float>(delta.pdf.measure),
-                              cast<float>(gpu::valid_scatter_pdf(delta)), gpu::power_heuristic(delta.pdf, light_pdf)));
-        out.write(i * 8u + 3u, make_float4(cast<float>(continuous.flags), cast<float>(continuous.pdf.measure),
+                  make_float4(cast<float>(delta.flags.load()), cast<float>(delta.pdf.measure.load()),
+                              cast<float>(gpu::valid_scatter_pdf(delta)), gpu::power_heuristic(delta.pdf.load(), light_pdf)));
+        out.write(i * 8u + 3u, make_float4(cast<float>(continuous.flags.load()), cast<float>(continuous.pdf.measure.load()),
                                            cast<float>(gpu::valid_scatter_pdf(continuous)),
-                                           gpu::power_heuristic(light_pdf, delta.pdf)));
-        out.write(i * 8u + 4u, gpu::pack(null.weight, cast<float>(gpu::valid_scatter_pdf(null))));
-        out.write(i * 8u + 5u, gpu::pack(rejected.weight, cast<float>(rejected.pdf.measure)));
+                                           gpu::power_heuristic(light_pdf, delta.pdf.load())));
+        out.write(i * 8u + 4u, gpu::pack(null.weight.load(), cast<float>(gpu::valid_scatter_pdf(null))));
+        out.write(i * 8u + 5u, gpu::pack(rejected.weight.load(), cast<float>(rejected.pdf.measure.load())));
         out.write(i * 8u + 6u,
                   make_float4(cast<float>(gpu::valid_scatter_pdf(area_sample)), cast<float>(gpu::is_delta(continuous)),
                               cast<float>(gpu::transmits(transmission)), cast<float>(gpu::is_delta(transmission))));
-        out.write(i * 8u + 7u, make_float4(extract<0>(null.wi), cast<float>(null.flags),
+        out.write(i * 8u + 7u, make_float4(extract<0>(null.wi.load()), cast<float>(null.flags.load()),
                                            cast<float>(gpu::is_delta(null)), cast<float>(gpu::is_delta(delta))));
     };
     const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 8);
@@ -240,7 +240,7 @@ void scatter_eta(Device &device) {
         const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
         const auto invalid =
             gpu::discrete_scatter(direction, coefficient, Float{0.f}, gpu::ScatterFlags::Transmission, eta);
-        out.write(i, make_float4(reflection.eta, transmission.eta, continuous.eta, invalid.eta));
+        out.write(i, make_float4(reflection.eta.load(), transmission.eta.load(), continuous.eta.load(), invalid.eta.load()));
     };
     const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 1);
     for (unsigned i = 0; i < input.size(); ++i) {

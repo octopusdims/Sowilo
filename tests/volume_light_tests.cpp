@@ -1,11 +1,13 @@
+#include "reference/gpu_volumes.hpp"
 #include "integrator/volume_lighting.hpp"
 #include "integrator/mega_path.hpp"
 #include "renderer/resources.hpp"
-#include "volume/emitter_distribution.hpp"
+#include "reference/emitter_distribution.hpp"
 #include "volume/blackbody.hpp"
 #include "sampling/warp.hpp"
 #include "test_device.hpp"
 #include "volume_test_upload.hpp"
+#include "reference/volume_emitter.hpp"
 #include "volume/runtime_volumes.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>
@@ -72,12 +74,12 @@ void directional_pdf(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u, state = sampling::pcg_hash(id + 731u);
+        Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 731u);
         const Float3 outside = float3{.5f, .5f, -1.f};
         const auto light = volume::sample_emission_direction(volumes, outside, state, invalid);
-        out.write(id, pack(light.wi, light.pdf.value));
-        if_(!light.valid, [&] { invalid = 4u; });
-        errors.write(id, invalid);
+        out.write(id, pack(light.wi.load(), light.pdf.value.load()));
+        if_(!light.valid.load(), [&] { invalid.store(4u); });
+        errors.write(id, invalid.load());
     };
     submit(device, kernel, count, output, status);
     double cosine = 0.;
@@ -110,7 +112,7 @@ void directional_pdf(Device &device, unsigned count) {
     Kernel1D normalization = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u, state = sampling::pcg_hash(id + 31u);
+        Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 31u);
         const auto u = gpu::random(state), v = gpu::random(state);
         const auto w = volume::sample_phase(Float3{float3{0, 0, 1}}, Float{0.f}, u, v);
         const Float3 o = float3{.5f, .5f, .5f};
@@ -119,7 +121,7 @@ void directional_pdf(Device &device, unsigned count) {
         const auto outside =
             volume::emission_direction_pdf(overlap, Float3{float3{.5f, .5f, -1}}, Float3{float3{0, 0, 1}}, invalid);
         out.write(id, make_float4(a.value, b.value, outside.value, power_heuristic(a, b) + power_heuristic(b, a)));
-        errors.write(id, invalid);
+        errors.write(id, invalid.load());
     };
     submit(device, normalization, count, pdfs, status);
     double sum = 0.;
@@ -151,7 +153,7 @@ void octree_pdf(Device &device) {
     p.unit_to_world(2, 2) = .5f;
     p.unit_to_world(0, 1) = .4f;
     p.unit_to_world(2, 3) = 2;
-    GpuVolumes volumes;
+    LegacyGpuVolumes volumes;
     upload_volume_emitters(device, std::span{&p, 1}, volumes);
     std::vector<float3> origins, directions;
     for (float z : {-.5f, 0.f, .25f, .5f, .75f, 1.f, 1.5f})
@@ -172,9 +174,9 @@ void octree_pdf(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u;
-        out.write(id, volume::emission_direction_pdf(volumes, o->read(id), d->read(id), invalid).value);
-        errors.write(id, invalid);
+        Var<std::uint32_t> invalid = 0u;
+        out.write(id, volume::reference::emission_direction_pdf(volumes, o->read(id), d->read(id), invalid).value);
+        errors.write(id, invalid.load());
     };
     submit(device, kernel, unsigned(origins.size()), values, status);
     const auto actual = require(values.download());
@@ -210,13 +212,13 @@ void scale_invariance(Device &device) {
     auto status = device.create_buffer<std::uint32_t>(1);
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         for (unsigned i = 0; i < 3; ++i)
             out.write(i, volume::emission_direction_pdf(volumes[i],
                                                         Float3{float3{.5f * scales[i], .5f * scales[i], -scales[i]}},
                                                         Float3{float3{0, 0, 1}}, invalid)
                              .value);
-        errors.write(0u, invalid);
+        errors.write(0u, invalid.load());
     };
     submit(device, kernel, 1, output, status);
     for (auto p : require(output.download())) near(p, 7. / 3., 2e-5, "angular PDF is not invariant to scene scale");
@@ -254,11 +256,11 @@ void sheared_pdf(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         for (unsigned i = 0; i < count; ++i) {
-            UInt invalid = 0u;
+            Var<std::uint32_t> invalid = 0u;
             out.write(
                 i,
                 volume::emission_direction_pdf(volumes[i], Float3{origins[i]}, Float3{directions[i]}, invalid).value);
-            errors.write(i, invalid);
+            errors.write(i, invalid.load());
         }
     };
     submit(device, kernel, 1, output, status);
@@ -285,11 +287,11 @@ void anisotropic_pdf(Device &device) {
     auto status = device.create_buffer<std::uint32_t>(1);
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         out.write(
             0u, volume::emission_direction_pdf(volumes, Float3{float3{0, 0, -1e-10f}}, Float3{float3{0, 0, 1}}, invalid)
                     .value);
-        errors.write(0u, invalid);
+        errors.write(0u, invalid.load());
     };
     submit(device, kernel, 1, output, status);
     check(require(status.download())[0] == 0, "anisotropic emitter rejected by angular Jacobian");
@@ -327,31 +329,31 @@ void mis_energy(Device &device, unsigned count, float size, bool phase) {
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt state = sampling::pcg_hash(id + 917u), invalid = 0u;
+        Var<std::uint32_t> state = sampling::pcg_hash(id + 917u), invalid = 0u;
         const Float3 origin = float3{};
         const auto light = volume::sample_emission_direction(volumes, origin, state, invalid);
-        Float3 tr = float3{1, 1, 1};
+        Var<runes::float3> tr = float3{1, 1, 1};
         const auto emitted =
-            volume::emission_integral(volumes, origin, light.wi, Float{100.f}, tr, sampling::pcg_step(state), invalid);
+            volume::emission_integral(volumes, origin, light.wi.load(), Float{100.f}, tr, sampling::pcg_step(state), invalid);
         const auto scatter_pdf =
-            solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : maximum(extract<2>(light.wi), 0.f) / pi);
-        Float nee = 0.f, mis = 0.f;
-        if_(light.valid, [&] {
-            nee = extract<0>(emitted) * scatter_pdf.value / light.pdf.value;
-            mis = nee * power_heuristic(light.pdf, scatter_pdf);
+            solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : maximum(extract<2>(light.wi.load()), 0.f) / pi);
+        Var<float> nee = 0.f, mis = 0.f;
+        if_(light.valid.load(), [&] {
+            nee.store(extract<0>(emitted) * scatter_pdf.value / light.pdf.value.load());
+            mis.store(nee.load() * power_heuristic(light.pdf.load(), scatter_pdf));
         });
         const auto u = gpu::random(state), v = gpu::random(state);
         const auto w =
             phase ? volume::sample_phase(Float3{float3{0, 0, 1}}, Float{0.f}, u, v) : cosine_hemisphere(u, v);
         const auto p = solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : extract<2>(w) / pi);
-        Float3 beta = float3{1, 1, 1}, path_emission = float3{};
+        Var<runes::float3> beta = float3{1, 1, 1}, path_emission = float3{};
         (void)volume::sample(volumes, origin, w, Float{100.f}, beta, sampling::pcg_step(state), invalid, UInt{0u},
                              &path_emission);
         const auto q = volume::emission_direction_pdf(volumes, origin, w, invalid);
-        const auto path = extract<0>(path_emission);
-        mis += path * power_heuristic(p, q);
-        out.write(id, make_float4(nee, path, mis, mis * mis));
-        errors.write(id, invalid);
+        const auto path = extract<0>(path_emission.load());
+        mis.store(mis.load() + (path * power_heuristic(p, q)));
+        out.write(id, make_float4(nee.load(), path, mis.load(), mis.load() * mis.load()));
+        errors.write(id, invalid.load());
     };
     submit(device, kernel, count, output, status);
     std::array<double, 4> sum{};
@@ -383,8 +385,7 @@ void native_integration(Device &device) {
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator full(device, geometry, resources, 4, 4, settings),
         split(device, geometry, resources, 4, 4, settings);
     (void)full.render_batch(256);
@@ -411,8 +412,7 @@ void native_integration(Device &device) {
     host.environment = environment;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator mixed(device, geometry, resources, 4, 4, settings);
     (void)mixed.render_batch(512);
     mean = 0.;
@@ -434,8 +434,7 @@ void native_integration(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     check(test_volume_emitter_count(resources.volumes) == 1, "mesh homogeneous source lacks a finite proposal");
     MegaPathIntegrator boundary(device, geometry, resources, 4, 4, settings);
     (void)boundary.render_batch(512);
@@ -452,17 +451,16 @@ void native_integration(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     auto output = device.create_buffer<float3>(1);
     auto errors = device.create_buffer<std::uint32_t>(1);
     Kernel1D blocked = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
         using namespace sowilo::gpu;
-        UInt invalid = 0u;
+        Var<std::uint32_t> invalid = 0u;
         out.write(0u, volume_light_radiance(geometry, resources.materials, resources.volumes, Float3{float3{0, 0, 1}},
                                             Float3{float3{0, 0, 1}}, Float{0.f}, Float{0.f}, UInt{7u}, UInt{8u},
                                             UInt{0u}, invalid));
-        status.write(0u, invalid);
+        status.write(0u, invalid.load());
     };
     submit(device, blocked, 1, output, errors);
     near(require(output.download())[0][0], 0, 0, "straight volume NEE leaked through refractive glass");
@@ -470,8 +468,7 @@ void native_integration(Device &device) {
     settings.depth = 1;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
     near(delta.film().average(0).x, 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
@@ -511,8 +508,7 @@ void boundary_thermal_material_proposal(Device &device) {
                               .medium_interface = MediumInterface{0u, ~0u}});
     const auto resources = prepare_render_resources(device, host, RenderSettings{});
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive,
           "thermal-only homogeneous boundary material must retain its physical source");
     const auto metadata = require(resources.volumes.runtime->tables.meta.download());
@@ -545,8 +541,7 @@ void boundary_thermal_material_proposal(Device &device) {
     host.media[0].material = white;
     const auto conservative = prepare_render_resources(device, host, RenderSettings{});
     check(bool(conservative.volumes.runtime), "renderer resources must use compact volume tables");
-    check(conservative.volumes.regions.empty() && conservative.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     check(!conservative.volumes.emissive && test_volume_emitter_count(conservative.volumes) == 0 &&
               test_volume_region_count(conservative.volumes) == 1,
           "white albedo must suppress both thermal source and emitter proposal");
@@ -580,10 +575,10 @@ void grid_sources(Device &device, unsigned count) {
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::gpu;
         const auto id = dispatch_id().x;
-        UInt invalid = 0u, state = sampling::pcg_hash(id + 133u);
+        Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 133u);
         const Float3 w = float3{0, 0, 1};
         auto integral = [&](const GpuVolumes &v, V3 o, F length) {
-            Float3 beta = float3{1, 1, 1};
+            Var<runes::float3> beta = float3{1, 1, 1};
             return volume::emission_integral(v, o, w, length, beta, sampling::pcg_step(state), invalid);
         };
         const auto a = integral(ordinary, Float3{float3{1, 1, -2}}, Float{8.f});
@@ -591,9 +586,9 @@ void grid_sources(Device &device, unsigned count) {
         // Stay within the constant part of both trilinear fields.
         const auto c = integral(thermal, Float3{float3{1, 1, 0}}, Float{3.f});
         const auto light = volume::sample_emission_direction(independent, Float3{float3{11, 1, -2}}, state, invalid);
-        if_(!light.valid, [&] { invalid = 4u; });
-        out.write(id, make_float4(extract<0>(a), extract<0>(b), extract<0>(c), light.pdf.value));
-        errors.write(id, invalid);
+        if_(!light.valid.load(), [&] { invalid.store(4u); });
+        out.write(id, make_float4(extract<0>(a), extract<0>(b), extract<0>(c), light.pdf.value.load()));
+        errors.write(id, invalid.load());
     };
     submit(device, kernel, count, output, status);
     std::array<double, 3> sum{};
@@ -617,8 +612,7 @@ void scattering_integration(Device &device) {
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    check(resources.volumes.regions.empty() && resources.volumes.emitters.empty(),
-          "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator render(device, geometry, resources, 4, 4, settings);
     (void)render.render_batch(2048);
     const auto film = render.film();

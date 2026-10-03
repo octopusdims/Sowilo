@@ -20,56 +20,56 @@ inline Float bvh_importance(const GpuBvhLightSampler &sampler, U node, V3 positi
 inline Float bvh_left_probability(const GpuBvhLightSampler &sampler, U node, V3 position) {
     const auto links = sampler.links->read(node);
     const auto left = extract<0>(links), right = extract<1>(links);
-    Float a = extract<3>(sampler.lower_power->read(left)), b = extract<3>(sampler.lower_power->read(right));
+    Var<float> a = extract<3>(sampler.lower_power->read(left)), b = extract<3>(sampler.lower_power->read(right));
     const auto spatial = [&] {
-        a = bvh_importance(sampler, left, position);
-        b = bvh_importance(sampler, right, position);
+        a.store(bvh_importance(sampler, left, position));
+        b.store(bvh_importance(sampler, right, position));
     };
     if (sampler.environment)
         if_(node != sampler.root, spatial);
     else
         spatial();
-    Float probability = .5f;
-    if_(a + b > 0.f, [&] { probability = a / (a + b); });
+    Var<float> probability = .5f;
+    if_(a.load() + b.load() > 0.f, [&] { probability.store(a.load() / (a.load() + b.load())); });
     // Both branches remain representable at extreme power/distance ratios.
-    return clamp(probability, 0x1p-20f, 1.f - 0x1p-20f);
+    return clamp(probability.load(), 0x1p-20f, 1.f - 0x1p-20f);
 }
 inline std::pair<UInt, Float> sample_bvh_light(const GpuBvhLightSampler &sampler, V3 position, U raw) {
-    UInt node = sampler.root;
-    Float probability = 1.f, u = gpu::unit_float(raw);
-    while_([&] { return extract<3>(sampler.links->read(node)) == invalid_light_id; },
+    Var<std::uint32_t> node = sampler.root;
+    Var<float> probability = 1.f, u = gpu::unit_float(raw);
+    while_([&] { return extract<3>(sampler.links->read(node.load())) == invalid_light_id; },
            [&] {
-               const auto links = sampler.links->read(node);
-               const auto p = light_sampler_detail::bvh_left_probability(sampler, node, position);
+               const auto links = sampler.links->read(node.load());
+               const auto p = light_sampler_detail::bvh_left_probability(sampler, node.load(), position);
                if_else(
-                   u < p,
+                   u.load() < p,
                    [&] {
-                       probability = probability * p;
-                       u = u / p;
-                       node = extract<0>(links);
+                       probability.store(probability.load() * p);
+                       u.store(u.load() / p);
+                       node.store(extract<0>(links));
                    },
                    [&] {
-                       probability = probability * (1.f - p);
-                       u = (u - p) / (1.f - p);
-                       node = extract<1>(links);
+                       probability.store(probability.load() * (1.f - p));
+                       u.store((u.load() - p) / (1.f - p));
+                       node.store(extract<1>(links));
                    });
-               u = clamp(u, 0.f, 0x1.fffffep-1f);
+               u.store(clamp(u.load(), 0.f, 0x1.fffffep-1f));
            });
-    return {UInt{extract<3>(sampler.links->read(node))}, probability};
+    return {UInt{extract<3>(sampler.links->read(node.load()))}, probability.load()};
 }
 inline Float bvh_light_pmf(const GpuBvhLightSampler &sampler, U id, V3 position) {
-    Float probability = 1.f;
-    UInt node = sampler.leaves->read(id);
-    while_([&] { return node != sampler.root; },
+    Var<float> probability = 1.f;
+    Var<std::uint32_t> node = sampler.leaves->read(id);
+    while_([&] { return node.load() != sampler.root; },
            [&] {
-               const auto parent = extract<2>(sampler.links->read(node));
+               const auto parent = extract<2>(sampler.links->read(node.load()));
                const auto left = extract<0>(sampler.links->read(parent));
                const auto p = bvh_left_probability(sampler, parent, position);
                if_else(
-                   node == left, [&] { probability = probability * p; },
-                   [&] { probability = probability * (1.f - p); });
-               node = parent;
+                   node.load() == left, [&] { probability.store(probability.load() * p); },
+                   [&] { probability.store(probability.load() * (1.f - p)); });
+               node.store(parent);
            });
-    return probability;
+    return probability.load();
 }
 } // namespace sowilo::gpu::light_sampler_detail

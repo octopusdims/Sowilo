@@ -175,14 +175,14 @@ void visibility_edges(runes::Device &device) {
         check(sampling::pcg_hash(449710063u) == 0u, "zero-draw test seed");
         Kernel1D kernel = [scene, materials, end, origin_z](BufferWrite<uint2> out) {
             const auto i = dispatch_id().x;
-            UInt seed = i;
-            if_(i == 0u, [&] { seed = 449710063u; });
+            Var<std::uint32_t> seed = i;
+            if_(i == 0u, [&] { seed.store(449710063u); });
             const Ray ray{Float3{float3{0, 0, origin_z}}, Float3{float3{0, 0, -1}}, Float{0.f}, Float{end}};
-            const auto hit = trace_accepted(scene, materials, ray, Float{0.f}, Float{0.f}, seed);
-            UInt instance = ~0u;
-            if_(hit.hit, [&] { instance = hit.instance_index; });
-            const auto open = unoccluded(scene, materials, ray, Float{0.f}, Float{0.f}, seed);
-            out.write(i, make_uint2(instance, cast<std::uint32_t>(open)));
+            const auto hit = trace_accepted(scene, materials, ray, Float{0.f}, Float{0.f}, seed.load());
+            Var<std::uint32_t> instance = ~0u;
+            if_(hit.hit, [&] { instance.store(hit.instance_index); });
+            const auto open = unoccluded(scene, materials, ray, Float{0.f}, Float{0.f}, seed.load());
+            out.write(i, make_uint2(instance.load(), cast<std::uint32_t>(open)));
         };
         const auto pipeline = check_gpu(device.compile(kernel));
         CommandEncoder commands;
@@ -230,9 +230,9 @@ void shadow_footprints(runes::Device &device) {
     auto output = device.create_buffer<float>(2);
     Kernel1D kernel = [scene, materials](BufferWrite<float> out) {
         const auto i = dispatch_id().x;
-        Float length = 1.f;
-        if_(i == 1u, [&] { length = 10.f; });
-        const Ray ray{Float3{float3{-.125f, .125f, 2}}, make_float3(0.f, 0.f, -length), Float{0.f}, Float{10.f}};
+        Var<float> length = 1.f;
+        if_(i == 1u, [&] { length.store(10.f); });
+        const Ray ray{Float3{float3{-.125f, .125f, 2}}, make_float3(0.f, 0.f, -length.load()), Float{0.f}, Float{10.f}};
         const auto hit = scene.accel->trace_closest(ray);
         out.write(i, cutout_coverage(scene, materials, hit, Float{0.f}, Float{.25f}, ray));
     };
@@ -286,13 +286,13 @@ void cutout_emitters(runes::Device &device) {
         const auto id = dispatch_id().x;
         const auto sample = sample_area(resources.lights.area, scene, id, Float{.36f}, Float{.7f});
         const Float3 origin = float3{0, 0, 2};
-        const auto delta = sample.position - origin;
+        const auto delta = sample.position.load() - origin;
         const auto distance = sqrt(dot3(delta, delta));
         const Ray ray{origin, scale(delta, 1.f / distance), Float{0.f}, Float{10.f}};
         const auto hit = scene.accel->trace_closest(ray);
-        auto endpoint = sample.hit;
-        endpoint.t = distance;
-        const auto a = cutout_coverage(scene, resources.materials, endpoint, Float{0.f}, Float{.1f}, ray);
+        HitState endpoint{sample.hit.load()};
+        endpoint.t.store(distance);
+        const auto a = cutout_coverage(scene, resources.materials, endpoint.load(), Float{0.f}, Float{.1f}, ray);
         const auto b = cutout_coverage(scene, resources.materials, hit, Float{0.f}, Float{.1f}, ray);
         out.write(id, make_float3(a, b, cast<float>(hit.hit)));
     };

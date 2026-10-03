@@ -129,11 +129,11 @@ void recording_capabilities(Device &device,Fixture &fixture) {
                     return make_uint4(bitcast<unsigned>(extract<0>(v)),bitcast<unsigned>(extract<1>(v)),
                                       bitcast<unsigned>(extract<2>(v)),bitcast<unsigned>(w));
                 };
-                out.write(id*rows,bits(c.extinction,density));
-                out.write(id*rows+1u,bits(c.scattering,phase.g1));
-                out.write(id*rows+2u,bits(c.absorption,phase.g2));
-                out.write(id*rows+3u,bits(c.emission,phase.weight));
-                out.write(id*rows+4u,make_uint4(cast<unsigned>(phase.dual),0u,0u,0u));
+                out.write(id*rows,bits(c.extinction.load(),density));
+                out.write(id*rows+1u,bits(c.scattering.load(),phase.g1));
+                out.write(id*rows+2u,bits(c.absorption.load(),phase.g2));
+                out.write(id*rows+3u,bits(c.emission.load(),phase.weight));
+                out.write(id*rows+4u,make_uint4(cast<unsigned>((phase.kind == static_cast<unsigned>(PhaseKind::DualHg))),0u,0u,0u));
             };
             check(!kernel.build_error(),"capability parity kernel recording failed");
             nodes[variant]=kernel.ir_function().nodes.size();captures[variant]=kernel.captures().size();
@@ -281,21 +281,21 @@ void field_opcode_capabilities(Device &device,unsigned configuration) {
         Kernel1D kernel=[=](BufferWrite<uint4> out) {
             using namespace sowilo::gpu;using namespace sowilo::gpu::volume;
             const auto id=dispatch_id().x;
-            Float3 local=make_float3(.125f+cast<float>(id)*.25f,Float{.5f},Float{.5f});
-            if_(id==3u,[&]{local=float3{3e10f,3e10f,3e10f};});
+            Var<runes::float3> local=make_float3(.125f+cast<float>(id)*.25f,Float{.5f},Float{.5f});
+            if_(id==3u,[&]{local.store(float3{3e10f,3e10f,3e10f});});
             TableRegion region(tables,UInt{0u});
-            const auto density=runtime_density(region,local);
-            const auto c=runtime_coefficients(region,local,density);
-            const auto properties=runtime_phase(region,local);
+            const auto density=runtime_density(region,local.load());
+            const auto c=runtime_coefficients(region,local.load(),density);
+            const auto properties=runtime_phase(region,local.load());
             auto bits=[&](V3 value,F w) {
                 return make_uint4(bitcast<unsigned>(extract<0>(value)),bitcast<unsigned>(extract<1>(value)),
                                   bitcast<unsigned>(extract<2>(value)),bitcast<unsigned>(w));
             };
-            out.write(id*rows,bits(c.extinction,density));
-            out.write(id*rows+1u,bits(c.scattering,properties.g1));
-            out.write(id*rows+2u,bits(c.absorption,properties.g2));
-            out.write(id*rows+3u,bits(c.emission,properties.weight));
-            out.write(id*rows+4u,make_uint4(cast<unsigned>(properties.dual),0u,0u,0u));
+            out.write(id*rows,bits(c.extinction.load(),density));
+            out.write(id*rows+1u,bits(c.scattering.load(),properties.g1));
+            out.write(id*rows+2u,bits(c.absorption.load(),properties.g2));
+            out.write(id*rows+3u,bits(c.emission.load(),properties.weight));
+            out.write(id*rows+4u,make_uint4(cast<unsigned>((properties.kind == static_cast<unsigned>(PhaseKind::DualHg))),0u,0u,0u));
         };
         check(!kernel.build_error(),"field opcode capability kernel recording failed");
         nodes[variant]=kernel.ir_function().nodes.size();captures[variant]=kernel.captures().size();
@@ -403,21 +403,21 @@ void field_node_capabilities(Device &device,unsigned node_count) {
         Kernel1D kernel=[=](BufferWrite<uint4> out) {
             using namespace sowilo::gpu;using namespace sowilo::gpu::volume;
             const auto id=dispatch_id().x;
-            Float3 local=make_float3(.125f+cast<float>(id)*.25f,Float{.5f},Float{.5f});
-            if_(id==3u,[&]{local=float3{3e10f,3e10f,3e10f};});
+            Var<runes::float3> local=make_float3(.125f+cast<float>(id)*.25f,Float{.5f},Float{.5f});
+            if_(id==3u,[&]{local.store(float3{3e10f,3e10f,3e10f});});
             TableRegion region(tables,UInt{0u});
-            const auto density=runtime_density(region,local);
-            const auto coefficients=runtime_coefficients(region,local,density);
-            const auto phase=runtime_phase(region,local);
-            const auto orphan=runtime_field_value(tables,UInt{field_id},local);
+            const auto density=runtime_density(region,local.load());
+            const auto coefficients=runtime_coefficients(region,local.load(),density);
+            const auto phase=runtime_phase(region,local.load());
+            const auto orphan=runtime_field_value(tables,UInt{field_id},local.load());
             auto bits=[&](V3 value,F w) {
                 return make_uint4(bitcast<unsigned>(extract<0>(value)),bitcast<unsigned>(extract<1>(value)),
                                   bitcast<unsigned>(extract<2>(value)),bitcast<unsigned>(w));
             };
-            out.write(id*rows,bits(coefficients.extinction,density));
-            out.write(id*rows+1u,bits(coefficients.scattering,phase.g1));
-            out.write(id*rows+2u,bits(coefficients.absorption,phase.g2));
-            out.write(id*rows+3u,bits(coefficients.emission,phase.weight));
+            out.write(id*rows,bits(coefficients.extinction.load(),density));
+            out.write(id*rows+1u,bits(coefficients.scattering.load(),phase.g1));
+            out.write(id*rows+2u,bits(coefficients.absorption.load(),phase.g2));
+            out.write(id*rows+3u,bits(coefficients.emission.load(),phase.weight));
             out.write(id*rows+4u,bits(orphan,phase.g1));
         };
         check(!kernel.build_error(),"field capacity kernel recording failed");
@@ -488,8 +488,8 @@ void runtime_program(Device &device,Fixture &fixture) {
             const auto density=runtime_density(region,local);
             const auto c=runtime_coefficients(region,local,density,false);
             const auto phase=runtime_phase(region,local);
-            out.write(id*6u,pack(c.extinction,density));out.write(id*6u+1u,pack(c.scattering,phase.g1));
-            out.write(id*6u+2u,pack(c.absorption,phase.weight));
+            out.write(id*6u,pack(c.extinction.load(),density));out.write(id*6u+1u,pack(c.scattering.load(),phase.g1));
+            out.write(id*6u+2u,pack(c.absorption.load(),phase.weight));
             const auto attr=extract<1>(region.material());
             out.write(id*6u+3u,pack(runtime_field_value(tables,attr,Float3{float3{3e10f,3e10f,3e10f}}),Float{0.f}));
             out.write(id*6u+4u,region.cell_value(UInt{0u},0));out.write(id*6u+5u,region.cell_value(UInt{0u},1));
