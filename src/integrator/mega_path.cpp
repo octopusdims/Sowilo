@@ -58,6 +58,20 @@ Float roulette_survival(V3 throughput, F eta_scale) {
                  roulette_max_survival);
 }
 
+// The first decision follows the third scattering event.
+template <typename Bounce, typename Samples, typename Throughput, typename Scale>
+void apply_path_roulette(const Bounce &bounce, const Samples &random, Throughput &throughput, const Scale &eta_scale) {
+    if_(bounce.load() + 1u >= 3u, [&] {
+        const auto survival = roulette_survival(throughput.load(), eta_scale.load());
+        if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
+        throughput.store(scale(throughput.load(), 1.f / survival));
+    });
+}
+
+template <typename Material> auto purely_specular_material(const Material &material) {
+    return ((material.kind.load() == 2u) | (material.kind.load() == 3u)) & (material.alpha.load() == 0.f);
+}
+
 // Callbacks retain the different phase/BSDF support, origin and medium rules.
 // Sampling stays inside the caller's original host and DSL conditions.
 template <typename Connect>
@@ -447,11 +461,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                             volume_guide.store(volume_guide.load() * evaluation.value);
                             volume::check_tracking_weight(throughput.load(), invalid);
                             if_(invalid.load() != 0u, [&] { break_(); });
-                            if_(bounce.load() + 1u >= 3u, [&] {
-                                const auto survival = roulette_survival(throughput.load(), eta_scale.load());
-                                if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
-                                throughput.store(scale(throughput.load(), 1.f / survival));
-                            });
+                            apply_path_roulette(bounce, random, throughput, eta_scale);
                             previous_position.store(position);
                             finite_selection_reference.store(direct_mis ? Float3{segment_origin} : Float3{position});
                             previous_pdf.store(evaluation.pdf);
@@ -574,8 +584,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         });
                     }
                     if (volumes.has_emitters()) {
-                        const auto purely_specular = ((material.kind.load() == 2u) | (material.kind.load() == 3u)) &
-                                                     (material.alpha.load() == 0.f);
+                        const auto purely_specular = purely_specular_material(material);
                         if_(!purely_specular, [&] {
                             connect_volume_emitters(
                                 volumes, surface.position.load(), sampler, invalid,
@@ -608,8 +617,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         });
                     }
                     if (mnee) {
-                        const auto purely_specular = ((material.kind.load() == 2u) | (material.kind.load() == 3u)) &
-                                                     (material.alpha.load() == 0.f);
+                        const auto purely_specular = purely_specular_material(material);
                         if_(!purely_specular, [&] {
                             connect_manifold(
                                 scene, materials, lights, light_sampler, manifold_seeds, surface,
@@ -649,14 +657,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                     !finite3(throughput.load()) | !isfinite(eta_scale.load())),
                         [&] { break_(); });
                     if_(volume::absolute_max_component(throughput.load()) == 0.f, [&] { break_(); });
-                    // The first roulette decision follows the third scattering event.
                     // Radiance-mode refraction stores 1/eta^2 in the sample weight; undo
                     // that temporary scale so entering glass does not kill the path.
-                    if_(bounce.load() + 1u >= 3u, [&] {
-                        const auto survival = roulette_survival(throughput.load(), eta_scale.load());
-                        if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
-                        throughput.store(scale(throughput.load(), 1.f / survival));
-                    });
+                    apply_path_roulette(bounce, random, throughput, eta_scale);
                     previous_position.store(surface.position.load());
                     finite_selection_reference.store(surface.position.load());
                     previous_pdf.store(scattered.pdf.load());
