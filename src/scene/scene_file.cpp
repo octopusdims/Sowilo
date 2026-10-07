@@ -42,6 +42,11 @@ std::string location(const std::filesystem::path &path) {
     const auto utf8 = path.generic_u8string();
     return {utf8.begin(), utf8.end()};
 }
+bool nano_vdb_grid(const std::filesystem::path &path, const std::string &where) {
+    const bool nano = path.extension() == ".nvdb";
+    if (!nano && path.extension() != ".vdb") fail(where, "grid input must be a .vdb or .nvdb file");
+    return nano;
+}
 // Build the DOM from the public SAX interface. The callback DOM parser scans
 // the parent for discarded values after every object, making instance arrays
 // quadratic even when the callback never discards anything.
@@ -297,13 +302,11 @@ struct SceneSections {
 
     std::shared_ptr<const DensityGrid> density_asset(const std::filesystem::path &path, const std::string &name,
                                                      const std::string &where) {
-        if (path.extension() != ".vdb" && path.extension() != ".nvdb")
-            fail(where, "grid input must be a .vdb or .nvdb file");
+        const bool nano = nano_vdb_grid(path, where);
         auto &asset = density_grids[{path, name}];
         guarded<std::exception>(
             [&] {
-                if (!asset)
-                    asset = path.extension() == ".nvdb" ? load_nvdb_density(path, name) : load_vdb_density(path, name);
+                if (!asset) asset = nano ? load_nvdb_density(path, name) : load_vdb_density(path, name);
             },
             where);
         field_assets[{path, name}] = std::static_pointer_cast<const FieldAsset>(asset);
@@ -360,8 +363,7 @@ struct SceneSections {
                 {"id", "type", "filename", "grid", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"},
                 where);
             const auto path = asset_path(source, required(definition, "filename", where), where + "/filename");
-            const bool nano = path.extension() == ".nvdb";
-            if (!nano && path.extension() != ".vdb") fail(where, "grid input must be a .vdb or .nvdb file");
+            const bool nano = nano_vdb_grid(path, where);
             const auto name = definition.contains("grid") ? word(definition, "grid", where) : "density";
             auto &asset = field_assets[{path, name}];
             guarded<std::exception>(
@@ -568,8 +570,7 @@ struct SceneSections {
                 if (!finite_extinction(value)) fail(where, "extinction exceeds FP32 range");
                 if (type == "grid" || medium.contains("emission_grid") || medium.contains("temperature_grid")) {
                     const auto path = asset_path(source, required(medium, "filename", where), where + "/filename");
-                    const bool nano = path.extension() == ".nvdb";
-                    if (!nano && path.extension() != ".vdb") fail(where, "grid input must be a .vdb or .nvdb file");
+                    (void)nano_vdb_grid(path, where);
                     if (type == "grid") {
                         value.density_scale = scalar(medium, "density_scale", 1.f, where);
                         if (value.density_scale < 0.f) fail(where, "density_scale must be nonnegative");

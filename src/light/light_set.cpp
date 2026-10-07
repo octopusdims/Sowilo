@@ -7,10 +7,6 @@
 #include <numbers>
 
 namespace sowilo {
-namespace {
-Vec3 lower(Vec3 a, Vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
-Vec3 upper(Vec3 a, Vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
-} // namespace
 HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistribution &environment) {
     HostLightSet result;
     const auto inf = std::numeric_limits<float>::infinity();
@@ -31,8 +27,8 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
                 const auto offset = instance.velocity * time;
                 if (!finite(world.lower + offset) || !finite(world.upper + offset))
                     throw std::invalid_argument("light motion bounds must be finite");
-                result.scene_lower = lower(result.scene_lower, world.lower + offset);
-                result.scene_upper = upper(result.scene_upper, world.upper + offset);
+                result.scene_lower = min(result.scene_lower, world.lower + offset);
+                result.scene_upper = max(result.scene_upper, world.upper + offset);
             }
             has_bounds = true;
         }
@@ -57,8 +53,7 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             const auto p = transform_point(m, a), q = transform_point(m, b), r = transform_point(m, c);
             const auto offset0 = instance.velocity * scene.camera.shutter_open,
                        offset1 = instance.velocity * scene.camera.shutter_close;
-            const auto lo = lower(p, lower(q, r)) + lower(offset0, offset1),
-                       hi = upper(p, upper(q, r)) + upper(offset0, offset1);
+            const auto lo = min(p, min(q, r)) + min(offset0, offset1), hi = max(p, max(q, r)) + max(offset0, offset1);
             const auto light_id = static_cast<std::uint32_t>(result.lights.size());
             const auto area_index = static_cast<std::uint32_t>(result.area_triangles.size());
             result.area_triangles.push_back({instance_id, primitive});
@@ -77,8 +72,8 @@ HostLightSet make_light_set(const HostScene &scene, const EnvironmentDistributio
             for (unsigned c = 0; c < 8; ++c) {
                 const auto p = transform_point(matrix, volume_corner(box, c));
                 if (!finite(p)) throw std::invalid_argument("volume light bounds exceed finite world coordinates");
-                result.scene_lower = lower(result.scene_lower, p);
-                result.scene_upper = upper(result.scene_upper, p);
+                result.scene_lower = min(result.scene_lower, p);
+                result.scene_upper = max(result.scene_upper, p);
             }
             has_bounds = true;
         };

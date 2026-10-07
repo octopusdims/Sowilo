@@ -6,8 +6,6 @@
 namespace sowilo {
 namespace {
 constexpr float minimum_branch_probability = 0x1p-20f;
-Vec3 lower(Vec3 a, Vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
-Vec3 upper(Vec3 a, Vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
 std::vector<double> normalized_power(const HostLightSet &lights) {
     double total = 0.;
     for (const auto &light : lights.lights) {
@@ -108,8 +106,8 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &
         Vec3 lower_bound{inf, inf, inf}, upper_bound{-inf, -inf, -inf};
         double sum = 0.;
         for (auto j = begin; j < end; ++j) {
-            lower_bound = lower(lower_bound, items[j].lower);
-            upper_bound = upper(upper_bound, items[j].upper);
+            lower_bound = min(lower_bound, items[j].lower);
+            upper_bound = max(upper_bound, items[j].upper);
             sum += items[j].power;
         }
         lower_power[index] = {lower_bound.x, lower_bound.y, lower_bound.z, static_cast<float>(sum)};
