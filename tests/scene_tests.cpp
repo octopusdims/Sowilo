@@ -1,7 +1,7 @@
 #include "scene/scene.hpp"
 #include "core/math.hpp"
 #include "geometry/obj_loader.hpp"
-#include "light/environment_image_loader.hpp"
+#include "texture/pfm_loader.hpp"
 #include "texture/image_loader.hpp"
 #include "volume/density_grid.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>

@@ -1,21 +1,15 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "texture/image_rgb.hpp"
 
 #include <array>
-#include <cstdint>
 #include <filesystem>
-#include <vector>
 
 namespace sowilo {
 
 enum class EnvironmentProjection { LatLong, EqualArea };
 
-struct ImageRgb {
-    std::uint32_t width{}, height{};
-    // Top-to-bottom scanlines, RGB linear radiance. PFM's bottom-to-top rows are flipped on load.
-    std::vector<Vec3> pixels;
-};
 struct Environment {
     std::filesystem::path source_path;
     ImageRgb image;

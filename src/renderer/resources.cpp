@@ -2,7 +2,7 @@
 #include "camera/perspective.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/bounds.hpp"
-#include "volume/direct_strategy.hpp"
+#include "renderer/volume_direct_strategy.hpp"
 #include "volume/guide_domain.hpp"
 #include <set>
 
@@ -103,7 +103,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     if (settings.mnee) result.manifold_seeds = prepare_manifold_seeds(device, host);
     result.sampler = prepare_sampler(device, settings.sampler, settings.seed);
     if ((settings.aovs & aov_bit(Aov::Shadow)) && !host.instances.empty())
-        result.boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host)));
+        result.boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     return result;
 }
 

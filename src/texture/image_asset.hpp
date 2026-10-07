@@ -1,5 +1,5 @@
 #pragma once
-#include "light/environment.hpp"
+#include "texture/image_rgb.hpp"
 #include "texture/encoding.hpp"
 #include <algorithm>
 #include <array>

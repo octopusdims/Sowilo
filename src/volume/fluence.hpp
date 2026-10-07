@@ -3,6 +3,7 @@
 #include "core/dsl_math.hpp"
 #include "light/light_set.hpp"
 #include <array>
+#include <vector>
 
 namespace sowilo {
 // Coarse unoccluded fluence used only to propose distances. Area lights are

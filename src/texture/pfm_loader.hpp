@@ -1,7 +1,9 @@
 #pragma once
 
-#include "light/environment.hpp"
+#include "texture/image_rgb.hpp"
 #include "core/error.hpp"
+
+#include <filesystem>
 
 namespace sowilo {
 

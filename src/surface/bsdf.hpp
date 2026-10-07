@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene/scene_feature.hpp"
+#include "surface/scene_feature.hpp"
 #include "surface/matte.hpp"
 #include "surface/plastic.hpp"
 #include "surface/conductor.hpp"

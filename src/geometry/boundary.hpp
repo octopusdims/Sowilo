@@ -1,12 +1,17 @@
 #pragma once
-#include "scene/scene.hpp"
+#include "geometry/mesh.hpp"
+#include <array>
+#include <cstdint>
 #include <map>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace sowilo {
 // Weld equal positions for topology only: UV/normal seams are not open edges.
-inline std::vector<std::uint32_t> boundary_masks(const HostScene &scene) {
+inline std::vector<std::uint32_t> boundary_masks(std::span<const Mesh> meshes) {
     std::vector<std::uint32_t> result;
-    for (const auto &mesh : scene.meshes) {
+    for (const auto &mesh : meshes) {
         using Point = std::array<float, 3>;
         using Edge = std::pair<Point, Point>;
         auto edge = [&](unsigned a, unsigned b) {

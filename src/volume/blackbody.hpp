@@ -1,6 +1,6 @@
 #pragma once
 #include "core/math.hpp"
-#include "film/spectrum.hpp"
+#include "core/spectrum.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>

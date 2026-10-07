@@ -1,4 +1,4 @@
-#include "light/environment_image_loader.hpp"
+#include "texture/pfm_loader.hpp"
 
 #include <bit>
 #include <fstream>

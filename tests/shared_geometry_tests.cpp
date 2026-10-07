@@ -42,7 +42,7 @@ void many_instances(const Device &device) {
     check(geometry.transforms.size() == host.instances.size() * 3 &&
               geometry.traversal_error.size() == host.instances.size(),
           "transforms and traversal bounds scale only with instance count");
-    const auto boundaries = boundary_masks(host);
+    const auto boundaries = boundary_masks(host.meshes);
     check(boundaries.size() == 65537 && boundaries.back() == 7, "boundary masks share mesh indexing");
     const auto set = make_light_set(host, {});
     check(set.lights.size() == 1 && set.area_triangles.size() == 1 && set.triangle_lights.size() == 1 &&

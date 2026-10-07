@@ -1,7 +1,7 @@
 #pragma once
 #include "core/runes.hpp"
 #include "scene/scene.hpp"
-#include "scene/scene_feature.hpp"
+#include "surface/scene_feature.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/checker_sampling.hpp"
 #include "texture/gpu_images.hpp"

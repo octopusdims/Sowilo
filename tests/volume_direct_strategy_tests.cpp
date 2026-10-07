@@ -1,4 +1,4 @@
-#include "volume/direct_strategy.hpp"
+#include "renderer/volume_direct_strategy.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>

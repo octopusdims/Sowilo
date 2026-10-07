@@ -1,5 +1,5 @@
 #include "texture/image_loader.hpp"
-#include "light/environment_image_loader.hpp"
+#include "texture/pfm_loader.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG

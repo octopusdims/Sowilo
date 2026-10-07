@@ -1,4 +1,5 @@
 #include "scene/scene.hpp"
+#include "geometry/obj_loader.hpp"
 #include "geometry/ply_loader.hpp"
 #include "geometry/bounds.hpp"
 #include "texture/image_loader.hpp"

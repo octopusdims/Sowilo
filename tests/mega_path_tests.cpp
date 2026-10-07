@@ -689,7 +689,7 @@ void sampled_aovs(runes::Device &device) {
         vertex.has_normal = true;
     }
     const auto scene = upload_scene(device, host);
-    const auto masks = boundary_masks(host);
+    const auto masks = boundary_masks(host.meshes);
     check(masks.size() == 2 && masks[0] != 7 && masks[1] != 7, "quad diagonal is not a boundary");
     for (auto sampler : {SamplerKind::Independent, SamplerKind::Sobol}) {
         RenderSettings settings{19, 2, sampler, LightSamplerKind::Bvh, 15};
@@ -746,7 +746,7 @@ void shadow_palette(runes::Device &device) {
     auto host = environment_plane();
     host.meshes[0] = make_quad_mesh({-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0});
     const auto scene = upload_scene(device, host);
-    const auto boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host)));
+    const auto boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     Kernel1D trace = [=](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
         gpu::Surface surface;

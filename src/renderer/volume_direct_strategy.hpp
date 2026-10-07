@@ -1,7 +1,7 @@
 #pragma once
 #include "core/render_settings.hpp"
 #include "light/light_set.hpp"
-#include "volume/region.hpp"
+#include "scene/scene.hpp"
 #include <limits>
 #include <span>
 #include <stdexcept>

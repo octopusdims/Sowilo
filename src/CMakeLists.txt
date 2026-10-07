@@ -24,7 +24,7 @@ add_library(sowilo_scene STATIC
     geometry/mesh.cpp
     geometry/obj_loader.cpp
     geometry/ply_loader.cpp
-    light/environment_image_loader.cpp
+    texture/pfm_loader.cpp
     texture/image_loader.cpp)
 target_link_libraries(sowilo_scene PUBLIC sowilo_core PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 target_link_libraries(sowilo_scene PUBLIC sowilo_volume_data PRIVATE sowilo_volume_io sowilo_exr sowilo_stb)

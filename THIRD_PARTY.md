@@ -8,7 +8,7 @@ upstream copyright records are retained in the submodule.
 
 The license text is [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
-`src/film/spectrum.hpp` uses the [CIE 1931 2-degree colour-matching functions](https://doi.org/10.25039/CIE.DS.xvudnb9b),
+`src/core/spectrum.hpp` uses the [CIE 1931 2-degree colour-matching functions](https://doi.org/10.25039/CIE.DS.xvudnb9b),
 published by the International Commission on Illumination (CIE), 2019, under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 Sowilo selects the 360–830 nm samples at 5 nm intervals directly from the

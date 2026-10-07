@@ -1,6 +1,6 @@
 #pragma once
 
-#include "light/environment.hpp"
+#include "texture/image_rgb.hpp"
 #include "texture/image.hpp"
 #include "core/error.hpp"
 #include "core/startup_metrics.hpp"
