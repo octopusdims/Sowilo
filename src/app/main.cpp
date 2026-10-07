@@ -275,22 +275,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             }
         };
         stage("prepare_renderer", [&] {
-            const RenderSettings settings{.seed = o.seed,
-                                          .depth = o.depth,
-                                          .sampler = o.sampler,
-                                          .light_sampler = o.light_sampler,
-                                          .aovs = o.aovs,
-
-                                          .transmittance = o.transmittance,
-                                          .volume_sampling = o.volume_sampling,
-                                          .volume_statistics = o.volume_statistics,
-                                          .functional = o.functional,
-                                          .volume_control = o.volume_control,
-                                          .ray_marching_steps = o.ray_marching_steps,
-                                          .series_order = o.series_order,
-                                          .mnee = o.mnee,
-                                          .volume_direct_sampling = o.volume_direct_sampling,
-                                          .volume_direction_guide = o.volume_direction_guide};
+            const RenderSettings &settings = o;
             {
                 PreparationPhase phase{observe, "upload_scene_and_build"};
                 gpu_scene = upload_scene(*device, host, &startup);
