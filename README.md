@@ -238,8 +238,14 @@ reproducible where that commit is available locally.
 
 Retain source and license notices for imported assets.
 
-The source is grouped by rendering functionality: `core`, `camera`, `geometry`, `sampler`,
-`surface`, `texture`, `light`, `scene`, `integrator`, `film` and `app`, with a
-`Renderer` facade. `HostScene` owns validated CPU data; `GpuScene` and the
-integrator create and use resources exclusively through Runes. Algorithmic
-helpers remain independent of the mega-kernel's path state and scheduling.
+The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
+`sampling`, `sampler`, `surface`, `texture`, `light`, `scene`, `volume`,
+`renderer`, `integrator`, `film` and `app`. `HostScene` owns validated CPU data.
+`prepare_render_resources` uploads the camera, materials, volumes, lights and
+sampler, and `MegaPathIntegrator` records the mega-kernel. GPU resources are
+created and used through Runes. Algorithmic helpers remain independent of the
+mega-kernel's path state and scheduling.
+
+The root `CMakeLists.txt` keeps project options and dependency discovery.
+`src/`, `tools/` and `tests/` define their own targets. Executables and tests
+still build into the build root, beside the deployed runtime libraries.
