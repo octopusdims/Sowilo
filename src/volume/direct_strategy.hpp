@@ -20,9 +20,8 @@ struct VolumeDirectStrategyDecision {
 // has passed independent validation. Light count and an extinction bound alone
 // did not predict benefit. Explicit MIS remains available; a future policy must
 // earn automatic use with independent equal-time measurements.
-inline VolumeDirectStrategyDecision choose_volume_direct_sampling(
-    VolumeDirectSamplingKind requested, const HostScene &, const HostLightSet &,
-    std::span<const Volume>) {
+inline VolumeDirectStrategyDecision choose_volume_direct_sampling(VolumeDirectSamplingKind requested, const HostScene &,
+                                                                  const HostLightSet &, std::span<const Volume>) {
     switch (requested) {
     case VolumeDirectSamplingKind::Collision:
         return {requested, "explicit-collision"};

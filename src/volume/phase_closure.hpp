@@ -32,16 +32,16 @@ inline Float3 sample_rayleigh(V3 incoming, F u, F v) {
 inline Float evaluate_phase(const PhaseClosure &closure, V3 incoming, V3 outgoing, bool may_rayleigh) {
     if (!may_rayleigh) return phase(incoming, outgoing, closure.g);
     Var<float> result = 0.f;
-    if_else(closure.kind == unsigned(PhaseKind::Rayleigh),
-        [&] { result.store(rayleigh_phase(incoming, outgoing)); },
+    if_else(
+        closure.kind == unsigned(PhaseKind::Rayleigh), [&] { result.store(rayleigh_phase(incoming, outgoing)); },
         [&] { result.store(phase(incoming, outgoing, closure.g)); });
     return result.load();
 }
 inline Float3 sample_phase(const PhaseClosure &closure, V3 incoming, F u, F v, bool may_rayleigh) {
     if (!may_rayleigh) return sample_phase(incoming, closure.g, u, v);
     Var<runes::float3> result = runes::float3{};
-    if_else(closure.kind == unsigned(PhaseKind::Rayleigh),
-        [&] { result.store(sample_rayleigh(incoming, u, v)); },
+    if_else(
+        closure.kind == unsigned(PhaseKind::Rayleigh), [&] { result.store(sample_rayleigh(incoming, u, v)); },
         [&] { result.store(sample_phase(incoming, closure.g, u, v)); });
     return result.load();
 }

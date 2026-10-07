@@ -22,7 +22,8 @@ inline RayMarchingResult ray_marching(const GpuVolumes &volumes, V3 origin, V3 d
         OpticalDepthCursor cursor;
         for_(steps, [&](UInt i) {
             const auto u = (cast<float>(i) + offset.load()) / float(steps);
-            estimate.store(estimate.load() + (cursor.sample(walker, limit, ray.heterogeneous_length.load(), u, OpticalDepthMeasure::Length, invalid)));
+            estimate.store(estimate.load() + (cursor.sample(walker, limit, ray.heterogeneous_length.load(), u,
+                                                            OpticalDepthMeasure::Length, invalid)));
         });
         result.optical_depth.store(result.optical_depth.load() + (scale(estimate.load(), 1.f / float(steps))));
     });

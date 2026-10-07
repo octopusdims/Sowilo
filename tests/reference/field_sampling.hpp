@@ -31,6 +31,7 @@ class FieldUploadCache {
     std::map<const FieldAsset *, runes::Buffer<std::uint32_t>> assets;
     std::map<const VolumeField *, std::shared_ptr<const PreparedVolumeField>> fields;
     friend GpuField upload_field(const VolumeFieldRef &, FieldUploadCache &);
+
   public:
     std::uint64_t bytes{};
     explicit FieldUploadCache(const runes::Device &device) : device(device) {}
@@ -59,7 +60,8 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
     auto value = [](const Point &point) {
         if constexpr (std::is_same_v<Point, ScalarRampPoint>)
             return Vec3{point.value, point.value, point.value};
-        else return point.value;
+        else
+            return point.value;
     };
     Var<runes::float3> result{to_runes(value(points.front()))};
     for (std::size_t i = 1; i < points.size(); ++i) {
@@ -68,10 +70,13 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
             // Halving avoids overflow for spans crossing almost all FP32 values.
             const double width = double(b.position) - a.position;
             Var<float> t = 0.f;
-            if (width <= std::numeric_limits<float>::max()) t.store((input - a.position) / float(width));
-            else t.store((input * .5f - a.position * .5f) / float(width * .5));
+            if (width <= std::numeric_limits<float>::max())
+                t.store((input - a.position) / float(width));
+            else
+                t.store((input * .5f - a.position * .5f) / float(width * .5));
             t.store(clamp(t.load(), 0.f, 1.f));
-            result.store(scale(Float3{to_runes(value(a))}, 1.f - t.load()) + scale(Float3{to_runes(value(b))}, t.load()));
+            result.store(scale(Float3{to_runes(value(a))}, 1.f - t.load()) +
+                         scale(Float3{to_runes(value(b))}, t.load()));
         });
         if_(input >= b.position, [&] { result.store(to_runes(value(b))); });
     }
@@ -92,18 +97,20 @@ inline Float3 field_value(const GpuField &field, V3 material_point) {
         Var<runes::float3> value{to_runes(source.lower)};
         if (!source.constant()) {
             switch (source.op) {
-            case VolumeFieldOp::Constant: value.store(to_runes(source.value)); break;
+            case VolumeFieldOp::Constant:
+                value.store(to_runes(source.value));
+                break;
             case VolumeFieldOp::Grid: {
                 NanoAccessor reader(node.data, node.root_byte);
                 const auto index = field_transformed(node.material_to_index, material_point);
                 value.store(to_runes(Vec3{source.binding.asset->background, source.binding.asset->background,
-                                     source.binding.asset->background}));
+                                          source.binding.asset->background}));
                 // Attributes have global background, while NanoVDB coordinates
                 // are signed 32-bit. Never cast an out-of-domain/overflowed point.
                 const auto safe = finite3(index) & (extract<0>(index) >= -2147483648.f) &
-                    (extract<1>(index) >= -2147483648.f) & (extract<2>(index) >= -2147483648.f) &
-                    (extract<0>(index) < 2147483648.f) & (extract<1>(index) < 2147483648.f) &
-                    (extract<2>(index) < 2147483648.f);
+                                  (extract<1>(index) >= -2147483648.f) & (extract<2>(index) >= -2147483648.f) &
+                                  (extract<0>(index) < 2147483648.f) & (extract<1>(index) < 2147483648.f) &
+                                  (extract<2>(index) < 2147483648.f);
                 if_(safe, [&] { value.store(splat(reader.trilinear(index))); });
                 break;
             }
@@ -118,7 +125,7 @@ inline Float3 field_value(const GpuField &field, V3 material_point) {
                 break;
             case VolumeFieldOp::Rgb:
                 value.store(make_float3(extract<0>(values[node.inputs[0]]), extract<0>(values[node.inputs[1]]),
-                                    extract<0>(values[node.inputs[2]])));
+                                        extract<0>(values[node.inputs[2]])));
                 break;
             }
         }

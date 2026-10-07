@@ -333,8 +333,8 @@ void mis_energy(Device &device, unsigned count, float size, bool phase) {
         const Float3 origin = float3{};
         const auto light = volume::sample_emission_direction(volumes, origin, state, invalid);
         Var<runes::float3> tr = float3{1, 1, 1};
-        const auto emitted =
-            volume::emission_integral(volumes, origin, light.wi.load(), Float{100.f}, tr, sampling::pcg_step(state), invalid);
+        const auto emitted = volume::emission_integral(volumes, origin, light.wi.load(), Float{100.f}, tr,
+                                                       sampling::pcg_step(state), invalid);
         const auto scatter_pdf =
             solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : maximum(extract<2>(light.wi.load()), 0.f) / pi);
         Var<float> nee = 0.f, mis = 0.f;
@@ -384,7 +384,8 @@ void native_integration(Device &device) {
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator full(device, geometry, resources, 4, 4, settings),
         split(device, geometry, resources, 4, 4, settings);
     (void)full.render_batch(256);
@@ -411,7 +412,8 @@ void native_integration(Device &device) {
     host.environment = environment;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator mixed(device, geometry, resources, 4, 4, settings);
     (void)mixed.render_batch(512);
     mean = 0.;
@@ -433,7 +435,8 @@ void native_integration(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     check(test_volume_emitter_count(resources.volumes) == 1, "mesh homogeneous source lacks a finite proposal");
     MegaPathIntegrator boundary(device, geometry, resources, 4, 4, settings);
     (void)boundary.render_batch(512);
@@ -450,7 +453,8 @@ void native_integration(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     auto output = device.create_buffer<float3>(1);
     auto errors = device.create_buffer<std::uint32_t>(1);
     Kernel1D blocked = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
@@ -467,7 +471,8 @@ void native_integration(Device &device) {
     settings.depth = 1;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
     near(delta.film().average(0).x, 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
@@ -494,7 +499,9 @@ void boundary_thermal_material_proposal(Device &device) {
     medium.emission_scale = 1e-5f;
     Mat4 placement;
     placement(0, 0) = placement(1, 1) = placement(2, 2) = 2.f;
-    placement(0, 3) = 10.f; placement(1, 3) = -2.f; placement(2, 3) = 1.f;
+    placement(0, 3) = 10.f;
+    placement(1, 3) = -2.f;
+    placement(2, 3) = 1.f;
     medium.object_to_world = placement;
     host.media.push_back(std::move(medium));
     host.materials.push_back({.name = "interface", .kind = MaterialKind::Interface});
@@ -507,7 +514,8 @@ void boundary_thermal_material_proposal(Device &device) {
                               .medium_interface = MediumInterface{0u, ~0u}});
     const auto resources = prepare_render_resources(device, host, RenderSettings{});
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive,
           "thermal-only homogeneous boundary material must retain its physical source");
     const auto metadata = require(resources.volumes.runtime->tables.meta.download());
@@ -522,7 +530,8 @@ void boundary_thermal_material_proposal(Device &device) {
           "thermal boundary proposal is absent from runtime emitter metadata");
     const auto emitter_value_base = metadata[metadata[2][0]][2];
     const auto values = require(resources.volumes.runtime->tables.values.download());
-    check(std::uint64_t(emitter_value_base) + 3 <= values.size(), "thermal boundary proposal has an invalid matrix span");
+    check(std::uint64_t(emitter_value_base) + 3 <= values.size(),
+          "thermal boundary proposal has an invalid matrix span");
     Mat4 unit_to_world;
     for (unsigned row = 0; row < 3; ++row)
         for (unsigned column = 0; column < 4; ++column)
@@ -531,8 +540,7 @@ void boundary_thermal_material_proposal(Device &device) {
         const Vec3 unit{c & 4 ? 1.f : 0.f, c & 2 ? 1.f : 0.f, c & 1 ? 1.f : 0.f};
         const auto expected = transform_point(placement, unit * 3.f);
         const auto actual = transform_point(unit_to_world, unit);
-        near(length(actual - expected), 0, 1e-6,
-             "boundary thermal proposal must cover transformed mesh support");
+        near(length(actual - expected), 0, 1e-6, "boundary thermal proposal must cover transformed mesh support");
     }
 
     auto white = std::make_shared<MediumMaterial>(*material);
@@ -540,13 +548,15 @@ void boundary_thermal_material_proposal(Device &device) {
     host.media[0].material = white;
     const auto conservative = prepare_render_resources(device, host, RenderSettings{});
     check(bool(conservative.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     check(!conservative.volumes.emissive && test_volume_emitter_count(conservative.volumes) == 0 &&
               test_volume_region_count(conservative.volumes) == 1,
           "white albedo must suppress both thermal source and emitter proposal");
     const auto conservative_metadata = require(conservative.volumes.runtime->tables.meta.download());
     check(conservative_metadata.size() >= volume_table::header_rows &&
-              conservative_metadata[0][0] < conservative_metadata.size(), "white-albedo runtime region is missing");
+              conservative_metadata[0][0] < conservative_metadata.size(),
+          "white-albedo runtime region is missing");
     check((conservative_metadata[conservative_metadata[0][0]][0] & volume_table::Thermal) == 0,
           "white albedo retained a thermal runtime source");
 }
@@ -610,7 +620,8 @@ void scattering_integration(Device &device) {
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator render(device, geometry, resources, 4, 4, settings);
     (void)render.render_batch(2048);
     const auto film = render.film();

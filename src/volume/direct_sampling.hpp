@@ -21,7 +21,9 @@ struct NullPathLikelihood {
     Var<float> log_null = 0.f;
     Var<bool> supported = true;
     void null_event(F probability) {
-        if_else(probability > 0.f, [&] { log_null.store(log_null.load() + (natural_log(probability))); }, [&] { supported.store(false); });
+        if_else(
+            probability > 0.f, [&] { log_null.store(log_null.load() + (natural_log(probability))); },
+            [&] { supported.store(false); });
     }
 };
 enum class DirectDistanceTechnique { Mis, Distance, Equiangular };
@@ -30,8 +32,7 @@ struct EquiangularProposal {
     Var<bool> valid = false;
     Var<float> begin = 0.f, end = 0.f, projection = 0.f, height = 0.f;
     Var<float> angle_begin = 0.f, angle_extent = 0.f;
-    template <class Query>
-    EquiangularProposal(const Query &query, V3 anchor) {
+    template <class Query> EquiangularProposal(const Query &query, V3 anchor) {
         const auto support = query.scattering_support();
         begin.store(support.begin.load());
         end.store(support.end.load());
@@ -39,13 +40,15 @@ struct EquiangularProposal {
         projection.store(dot3(delta, query.direction()));
         const auto perpendicular = delta - scale(query.direction(), projection.load());
         const auto h2 = dot3(perpendicular, perpendicular);
-        if_(support.valid.load() & isfinite(begin.load()) & isfinite(end.load()) & (end.load() > begin.load()) & isfinite(projection.load()) & (h2 > 0.f) &
-                isfinite(h2),
+        if_(support.valid.load() & isfinite(begin.load()) & isfinite(end.load()) & (end.load() > begin.load()) &
+                isfinite(projection.load()) & (h2 > 0.f) & isfinite(h2),
             [&] {
                 height.store(sqrt(h2));
                 angle_begin.store(atan2(begin.load() - projection.load(), height.load()));
-                const auto norm = maximum(height.load(), maximum(absolute(begin.load() - projection.load()), absolute(end.load() - projection.load())));
-                const auto h = height.load() / norm, a = (begin.load() - projection.load()) / norm, b = (end.load() - projection.load()) / norm;
+                const auto norm = maximum(height.load(), maximum(absolute(begin.load() - projection.load()),
+                                                                 absolute(end.load() - projection.load())));
+                const auto h = height.load() / norm, a = (begin.load() - projection.load()) / norm,
+                           b = (end.load() - projection.load()) / norm;
                 angle_extent.store(atan2(h * ((end.load() - begin.load()) / norm), h * h + a * b));
                 valid.store((angle_extent.load() > 0.f) & isfinite(angle_extent.load()) & isfinite(angle_begin.load()));
             });
@@ -56,7 +59,8 @@ struct EquiangularProposal {
             const auto delta = t - projection.load();
             const auto norm = maximum(absolute(delta), height.load());
             const auto a = delta / norm, b = height.load() / norm;
-            result.log_value.store(natural_log(height.load()) - natural_log(angle_extent.load()) - 2.f * natural_log(norm) - natural_log(a * a + b * b));
+            result.log_value.store(natural_log(height.load()) - natural_log(angle_extent.load()) -
+                                   2.f * natural_log(norm) - natural_log(a * a + b * b));
             result.value.store(exp(result.log_value.load()));
             result.supported.store(isfinite(result.log_value.load()));
         });
@@ -87,10 +91,13 @@ struct EquiangularProposal {
                         const auto r1 = (m1 / m) * sqrt(x1 * x1 + h1 * h1);
                         auto sinc = [](F x) {
                             Var<float> result = 1.f;
-                            if_else(absolute(x) < .01f, [&] {
-                                const auto squared = x * x;
-                                result.store(1.f - squared * (1.f / 6.f - squared / 120.f));
-                            }, [&] { result.store(sin(x) / x); });
+                            if_else(
+                                absolute(x) < .01f,
+                                [&] {
+                                    const auto squared = x * x;
+                                    result.store(1.f - squared * (1.f / 6.f - squared / 120.f));
+                                },
+                                [&] { result.store(sin(x) / x); });
                             return result.load();
                         };
                         const auto a = (1.f - u) * sinc((1.f - u) * angle_extent.load()) * r1;
@@ -125,7 +132,8 @@ struct ScaledRgbCarrier {
             if_else(
                 norm > 0.f,
                 [&] {
-                    direction.store(make_float3(extract<0>(value) / norm, extract<1>(value) / norm, extract<2>(value) / norm));
+                    direction.store(
+                        make_float3(extract<0>(value) / norm, extract<1>(value) / norm, extract<2>(value) / norm));
                     log_scale.store(log_scale.load() + (natural_log(norm)));
                 },
                 [&] {
@@ -167,7 +175,8 @@ struct ScaledRgbCarrier {
             std::array<Var<float>, 3> a{Float{-ray_max}, Float{-ray_max}, Float{-ray_max}};
             for (unsigned i = 0; i < 3; ++i) {
                 const auto v = component(direction.load(), i);
-                if_(absolute(v) > 0.f, [&] { a[i].store(natural_log(absolute(v)) - component(extinction, i) * length); });
+                if_(absolute(v) > 0.f,
+                    [&] { a[i].store(natural_log(absolute(v)) - component(extinction, i) * length); });
             }
             const auto m = maximum(a[0].load(), maximum(a[1].load(), a[2].load()));
             std::array<Var<float>, 3> v{Float{0.f}, Float{0.f}, Float{0.f}};
@@ -191,7 +200,8 @@ struct ScaledRgbCarrier {
                 if_((absolute(a) > 0.f) & (absolute(b) > 0.f), [&] {
                     // Multiplying before taking logs can underflow even when
                     // the final, rescaled contribution is representable.
-                    result[i].store(exp(log_scale.load() + natural_log(absolute(a)) + natural_log(absolute(b)) + logarithmic_factor));
+                    result[i].store(exp(log_scale.load() + natural_log(absolute(a)) + natural_log(absolute(b)) +
+                                        logarithmic_factor));
                     if_((a < 0.f) != (b < 0.f), [&] { result[i].store(-result[i].load()); });
                 });
             }
@@ -267,8 +277,8 @@ class NullEventStream {
 };
 
 inline MediumSegmentResult sample_direct_segment(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
-                                                 V3 incident, UInt seed, Var<std::uint32_t> &invalid, UInt medium, V3 anchor,
-                                                 Bool finite_endpoint, Bool allow_direct,
+                                                 V3 incident, UInt seed, Var<std::uint32_t> &invalid, UInt medium,
+                                                 V3 anchor, Bool finite_endpoint, Bool allow_direct,
                                                  TrackingStatistics *statistics = nullptr,
                                                  DirectDistanceTechnique technique = DirectDistanceTechnique::Mis) {
     MediumSegmentResult result;
@@ -297,7 +307,9 @@ inline MediumSegmentResult sample_direct_segment(const GpuVolumes &volumes, V3 o
             equi_selected.store(true);
         }
     });
-    if (statistics) if_(allow_direct & finite_endpoint, [&] { statistics->direct_attempts.store(statistics->direct_attempts.load() + (1u)); });
+    if (statistics)
+        if_(allow_direct & finite_endpoint,
+            [&] { statistics->direct_attempts.store(statistics->direct_attempts.load() + (1u)); });
     const auto te = equi.sample(open_random(direct_state));
     Var<bool> continuation_active = absolute_max_component(beta.load()) > 0.f;
     Var<bool> direct_pending = allow_direct & finite_endpoint & equi_selected.load();
@@ -312,89 +324,112 @@ inline MediumSegmentResult sample_direct_segment(const GpuVolumes &volumes, V3 o
             if (technique == DirectDistanceTechnique::Mis)
                 weight.store(distance_mis_weight(
                     likelihood, interval.candidate_rate.load(),
-                    null_scatter_probability(carrier.direction.load(), c, interval.candidate_rate.load(), invalid), q, alpha, false));
+                    null_scatter_probability(carrier.direction.load(), c, interval.candidate_rate.load(), invalid), q,
+                    alpha, false));
             if_(weight.load() > 0.f, [&] {
                 result.direct_sample.valid.store(true);
                 result.direct_sample.distance.store(te);
-                result.direct_sample.scattering_weight.store(carrier.weighted(c.scattering.load(), natural_log(weight.load()) - q.log_value.load() - natural_log(1.f - alpha.value.load())));
+                result.direct_sample.scattering_weight.store(
+                    carrier.weighted(c.scattering.load(), natural_log(weight.load()) - q.log_value.load() -
+                                                              natural_log(1.f - alpha.value.load())));
             });
         });
         direct_pending.store(false);
     };
     while_(
-        [&] { return (stream.position.load() < limit) & (invalid.load() == 0u) & (continuation_active.load() | direct_pending.load()); },
+        [&] {
+            return (stream.position.load() < limit) & (invalid.load() == 0u) &
+                   (continuation_active.load() | direct_pending.load());
+        },
         [&] {
             const auto interval = stream.interval(limit);
             check_interval(stream.position.load(), interval.end.load(), invalid);
             check_tracking_rate(interval.candidate_rate.load(), invalid);
             if_(invalid.load() != 0u, [&] { break_(); });
-            if_(!interval.heterogeneous.load() & (maximum_component(interval.homogeneous_scattering.load()) == 0.f), [&] {
-                if_(direct_pending.load() & (te < interval.end.load()), [&] { direct_pending.store(false); });
-                const auto length = interval.end.load() - stream.position.load();
-                if_(continuation_active.load(), [&] {
-                    if (volumes.emissive)
-                        result.source_radiance.store(result.source_radiance.load() + (beta.load() * interval.homogeneous_emission.load() *
-                                                  attenuation_integral(interval.homogeneous_extinction.load(), length)));
-                    beta.store(beta.load() * (exponential(interval.homogeneous_extinction.load(), length)));
-                    continuation_active.store(absolute_max_component(beta.load()) > 0.f);
+            if_(!interval.heterogeneous.load() & (maximum_component(interval.homogeneous_scattering.load()) == 0.f),
+                [&] {
+                    if_(direct_pending.load() & (te < interval.end.load()), [&] { direct_pending.store(false); });
+                    const auto length = interval.end.load() - stream.position.load();
+                    if_(continuation_active.load(), [&] {
+                        if (volumes.emissive)
+                            result.source_radiance.store(
+                                result.source_radiance.load() +
+                                (beta.load() * interval.homogeneous_emission.load() *
+                                 attenuation_integral(interval.homogeneous_extinction.load(), length)));
+                        beta.store(beta.load() * (exponential(interval.homogeneous_extinction.load(), length)));
+                        continuation_active.store(absolute_max_component(beta.load()) > 0.f);
+                    });
+                    carrier.attenuate(interval.homogeneous_extinction.load(), length);
+                    stream.position.store(interval.end.load());
+                    continue_();
                 });
-                carrier.attenuate(interval.homogeneous_extinction.load(), length);
-                stream.position.store(interval.end.load());
-                continue_();
-            });
             if_(interval.candidate_rate.load() == 0.f, [&] {
                 if_(direct_pending.load() & (te < interval.end.load()), [&] { direct_pending.store(false); });
                 if (volumes.emissive)
                     if_(continuation_active.load(), [&] {
-                        result.source_radiance.store(result.source_radiance.load() + (scale(beta.load() * interval.homogeneous_emission.load(), interval.end.load() - stream.position.load())));
+                        result.source_radiance.store(result.source_radiance.load() +
+                                                     (scale(beta.load() * interval.homogeneous_emission.load(),
+                                                            interval.end.load() - stream.position.load())));
                     });
                 stream.position.store(interval.end.load());
                 continue_();
             });
             while_(
                 [&] {
-                    return (stream.position.load() < interval.end.load()) & (invalid.load() == 0u) & (continuation_active.load() | direct_pending.load());
+                    return (stream.position.load() < interval.end.load()) & (invalid.load() == 0u) &
+                           (continuation_active.load() | direct_pending.load());
                 },
                 [&] {
                     const auto candidate = stream.next(interval.candidate_rate.load());
-                    if_(direct_pending.load() & (te < interval.end.load()) & (te <= candidate), [&] { equi_snapshot(interval); });
+                    if_(direct_pending.load() & (te < interval.end.load()) & (te <= candidate),
+                        [&] { equi_snapshot(interval); });
                     if_(candidate >= interval.end.load(), [&] {
                         stream.position.store(interval.end.load());
                         break_();
                     });
                     if_(!continuation_active.load() & !direct_pending.load(), [&] { break_(); });
                     stream.position.store(candidate);
-                    if (statistics) statistics->direct_tracking_events.store(statistics->direct_tracking_events.load() + (1u));
+                    if (statistics)
+                        statistics->direct_tracking_events.store(statistics->direct_tracking_events.load() + (1u));
                     const auto c = stream.coefficients(candidate);
                     check_majorant(c, interval.extinction_majorant.load(), invalid);
                     if_(invalid.load() != 0u, [&] { break_(); });
                     const auto null = splat(interval.candidate_rate.load()) - c.extinction.load();
-                    const auto ps = null_scatter_probability(carrier.direction.load(), c, interval.candidate_rate.load(), invalid);
+                    const auto ps =
+                        null_scatter_probability(carrier.direction.load(), c, interval.candidate_rate.load(), invalid);
                     const auto pn = 1.f - ps;
                     if_(invalid.load() != 0u, [&] { break_(); });
                     if_(continuation_active.load(), [&] {
                         if (volumes.emissive)
-                            result.source_radiance.store(result.source_radiance.load() + (beta.load() * coefficient_ratio(c.emission.load(), interval.candidate_rate.load())));
+                            result.source_radiance.store(
+                                result.source_radiance.load() +
+                                (beta.load() * coefficient_ratio(c.emission.load(), interval.candidate_rate.load())));
                         if_else(
                             random(event_state) < ps,
                             [&] {
-                                beta.store(beta.load() * (coefficient_ratio(coefficient_ratio(c.scattering.load(), interval.candidate_rate.load()), ps)));
+                                beta.store(
+                                    beta.load() *
+                                    (coefficient_ratio(
+                                        coefficient_ratio(c.scattering.load(), interval.candidate_rate.load()), ps)));
                                 result.continuation.collision.scattered.store(true);
                                 result.continuation.collision.distance.store(candidate);
                                 continuation_active.store(false);
                                 if_(allow_direct & finite_endpoint & !equi_selected.load(), [&] {
-                                    const auto weight = distance_mis_weight(likelihood, interval.candidate_rate.load(), ps,
-                                                                            equi.density(candidate), alpha);
+                                    const auto weight = distance_mis_weight(likelihood, interval.candidate_rate.load(),
+                                                                            ps, equi.density(candidate), alpha);
                                     result.direct_sample.valid.store(weight > 0.f);
                                     result.direct_sample.distance.store(candidate);
-                                    result.direct_sample.scattering_weight.store(scale(beta.load(), weight / alpha.value.load()));
+                                    result.direct_sample.scattering_weight.store(
+                                        scale(beta.load(), weight / alpha.value.load()));
                                 });
                             },
                             [&] {
                                 if_else(
                                     pn > 0.f,
                                     [&] {
-                                        beta.store(beta.load() * (coefficient_ratio(coefficient_ratio(null, interval.candidate_rate.load()), pn)));
+                                        beta.store(beta.load() *
+                                                   (coefficient_ratio(
+                                                       coefficient_ratio(null, interval.candidate_rate.load()), pn)));
                                     },
                                     [&] { beta.store(runes::float3{}); });
                                 continuation_active.store(absolute_max_component(beta.load()) > 0.f);

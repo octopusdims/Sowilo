@@ -47,7 +47,7 @@ struct GpuDirectionGuide {
 };
 
 [[nodiscard]] HostDirectionGuide make_direction_guide(const HostLightSet &, const EnvironmentDistribution &,
-                                                       const VolumeBounds &, const DirectionGuideConfig & = {});
+                                                      const VolumeBounds &, const DirectionGuideConfig & = {});
 [[nodiscard]] GpuDirectionGuide upload_direction_guide(const runes::Device &, const HostDirectionGuide &);
 // Inspection density of the affine illumination proxy alone. Production uses
 // phase times this proxy with the K1 acceptance/fallback density, not this PDF.

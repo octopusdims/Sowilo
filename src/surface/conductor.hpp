@@ -38,7 +38,7 @@ inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &s
         const auto wi = normalized(scale(n.load(), 2.f * cos_i) - surface.wo.load());
         if_(reflection_hemisphere(surface, wi), [&] {
             result.store(discrete_scatter(wi, conductor_fresnel(cos_i, m.color.load(), m.absorption.load()), Float{1.f},
-                                      ScatterFlags::Reflection));
+                                          ScatterFlags::Reflection));
         });
     });
     return result;
@@ -59,7 +59,7 @@ inline Scatter sample_conductor(const BsdfParameters &m, const Surface &surface,
                     const auto wi = normalized(frame.world(wi_l));
                     if_(reflection_hemisphere(surface, wi), [&] {
                         result.store(continuous_scatter(evaluate_conductor(m, surface, wi, mode), surface, wi,
-                                                    ScatterFlags::Reflection));
+                                                        ScatterFlags::Reflection));
                     });
                 });
             });

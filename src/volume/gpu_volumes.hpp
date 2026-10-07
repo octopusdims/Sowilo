@@ -21,6 +21,6 @@ struct GpuVolumes {
 };
 // Runtime tables and aggregates capture a fixed resource count.
 [[nodiscard]] GpuVolumes upload_compact_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
-                                              StartupMetrics * = nullptr, VolumeControlSettings = {});
+                                                StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

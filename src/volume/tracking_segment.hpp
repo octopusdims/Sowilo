@@ -24,10 +24,11 @@ inline ControlPolynomial control_polynomial(const Interval &segment, ResidualCon
 }
 inline Float residual_rate(const Interval &segment, const ControlPolynomial &control) {
     if (control.varying)
-        return next_float_up(
-            maximum(maximum_component(-segment.residual_minimum.load()), maximum_component(segment.residual_maximum.load())));
-    return next_float_up(maximum(maximum_component(control.c[0].load() - segment.heterogeneous_extinction_minimum.load()),
-                                 maximum_component(segment.heterogeneous_extinction_bound.load() - control.c[0].load())));
+        return next_float_up(maximum(maximum_component(-segment.residual_minimum.load()),
+                                     maximum_component(segment.residual_maximum.load())));
+    return next_float_up(
+        maximum(maximum_component(control.c[0].load() - segment.heterogeneous_extinction_minimum.load()),
+                maximum_component(segment.heterogeneous_extinction_bound.load() - control.c[0].load())));
 }
 
 // Shared setup for terminal estimates and streamed realizations. This rate
@@ -43,14 +44,17 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
         throw std::invalid_argument("tracking rate scale must be finite and at least one");
     TrackingSegment result;
     if (estimator == TransmittanceKind::ResidualRatio) result.control.store(control_polynomial(segment, kind));
-    if (estimator == TransmittanceKind::ResidualDelta) result.control.c[0].store(segment.heterogeneous_extinction_minimum.load());
+    if (estimator == TransmittanceKind::ResidualDelta)
+        result.control.c[0].store(segment.heterogeneous_extinction_minimum.load());
     result.candidate_rate.store(maximum_component(segment.heterogeneous_extinction_bound.load()));
     if (estimator == TransmittanceKind::ResidualDelta)
-        result.candidate_rate.store(maximum_component(segment.heterogeneous_extinction_bound.load() - result.control.c[0].load()));
+        result.candidate_rate.store(
+            maximum_component(segment.heterogeneous_extinction_bound.load() - result.control.c[0].load()));
     if (estimator == TransmittanceKind::ResidualRatio)
         if_(result.candidate_rate.load() > 0.f, [&] {
             result.candidate_rate.store(residual_rate(segment, result.control));
-            if (rate_scale != 1.f) result.candidate_rate.store(next_float_up(rate_scale * result.candidate_rate.load()));
+            if (rate_scale != 1.f)
+                result.candidate_rate.store(next_float_up(rate_scale * result.candidate_rate.load()));
         });
     check_tracking_rate(result.candidate_rate.load(), invalid);
     return result;
@@ -58,10 +62,11 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
 inline Float3 checked_residual(Walker &walker, const Interval &segment, const ControlPolynomial &control, F position,
                                Var<std::uint32_t> &invalid) {
     const auto extinction = walker.heterogeneous_extinction(position);
-    check_extinction(extinction, segment.heterogeneous_extinction_minimum.load(), segment.heterogeneous_extinction_bound.load(),
-                     invalid);
+    check_extinction(extinction, segment.heterogeneous_extinction_minimum.load(),
+                     segment.heterogeneous_extinction_bound.load(), invalid);
     const auto residual = extinction - control.at(position);
-    if (control.varying) check_residual(residual, segment.residual_minimum.load(), segment.residual_maximum.load(), invalid);
+    if (control.varying)
+        check_residual(residual, segment.residual_minimum.load(), segment.residual_maximum.load(), invalid);
     return residual;
 }
 } // namespace sowilo::gpu::volume

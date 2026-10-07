@@ -201,8 +201,8 @@ void residual_tracking(Device &device, unsigned count) {
     // Keep invalid sticky across dispatches, exactly as in the original one-kernel
     // call order; group zero initializes it before any status-buffer read.
     for (unsigned group = 0; group < 6u; ++group) {
-        std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u
-                  << " recording" << std::endl;
+        std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u << " recording"
+                  << std::endl;
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferReadWrite<std::uint32_t> errors) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 719u);
@@ -210,27 +210,30 @@ void residual_tracking(Device &device, unsigned count) {
             if (group != 0u) invalid.store(errors.read(id));
             const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
             if (group == 0u) {
-                out.write(id * fields,
-                          volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid));
+                out.write(id * fields, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
+                                                             seed, invalid));
                 out.write(id * fields + 1u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid));
-                out.write(id * fields + 2u, volume::transmittance(ramp, Float3{float3{7, 3, 3}}, Float3{float3{-1, 0, 0}},
-                                                                  Float{7.f}, seed, invalid));
+                out.write(id * fields + 2u, volume::transmittance(ramp, Float3{float3{7, 3, 3}},
+                                                                  Float3{float3{-1, 0, 0}}, Float{7.f}, seed, invalid));
                 out.write(id * fields + 3u, volume::transmittance(mixed, origin, direction, Float{7.f}, seed, invalid));
             }
             if (group == 1u) {
-                out.write(id * fields + 4u, volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 4u,
+                          volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid));
                 out.write(id * fields + 5u,
                           volume::transmittance(boundary, origin, direction, Float{7.f}, seed, invalid, UInt{1u}));
-                out.write(id * fields + 6u, volume::transmittance(overlap, origin, direction, Float{7.f}, seed, invalid));
-                out.write(id * fields + 7u,
-                          volume::transmittance(dilute, Float3{float3{1e37f, 3, 3}}, direction, Float{1e37f}, seed, invalid));
+                out.write(id * fields + 6u,
+                          volume::transmittance(overlap, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 7u, volume::transmittance(dilute, Float3{float3{1e37f, 3, 3}}, direction,
+                                                                  Float{1e37f}, seed, invalid));
             }
             if (group == 2u) {
-                out.write(id * fields + 8u, volume::transmittance(segmented, origin, direction, Float{7.f}, seed, invalid));
-                out.write(id * fields + 9u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                  TransmittanceKind::Ratio));
-                out.write(id * fields + 10u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::Delta));
+                out.write(id * fields + 8u,
+                          volume::transmittance(segmented, origin, direction, Float{7.f}, seed, invalid));
+                out.write(id * fields + 9u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                  UInt{0u}, TransmittanceKind::Ratio));
+                out.write(id * fields + 10u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::Delta));
                 // The paper heuristic can make >1 outcomes too rare in this fixture.
                 // An explicit average control isolates preservation of signed residuals.
                 out.write(id * fields + 11u,
@@ -239,37 +242,40 @@ void residual_tracking(Device &device, unsigned count) {
                                                 {.control = volume::ResidualControl::Average, .roulette = false}));
             }
             if (group == 3u) {
-                out.write(id * fields + 12u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::ResidualDelta));
-                out.write(id * fields + 13u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
-                                                                   seed, invalid, UInt{0u}, TransmittanceKind::ResidualDelta));
-                out.write(id * fields + 14u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::RayMarchingMidpoint));
-                out.write(id * fields + 15u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::RayMarchingJittered));
+                out.write(id * fields + 12u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::ResidualDelta));
+                out.write(id * fields + 13u,
+                          volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
+                                                UInt{0u}, TransmittanceKind::ResidualDelta));
+                out.write(id * fields + 14u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::RayMarchingMidpoint));
+                out.write(id * fields + 15u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::RayMarchingJittered));
             }
             if (group == 4u) {
-                out.write(id * fields + 16u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::PowerSeriesSingle));
-                out.write(id * fields + 17u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::PowerSeriesSingle,
-                                                                   {.series_order = SeriesOrderDistribution::Geometric}));
-                out.write(id * fields + 18u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::PowerSeriesTruncated));
-                out.write(id * fields + 19u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::PowerSeriesRecursive));
+                out.write(id * fields + 16u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::PowerSeriesSingle));
+                out.write(id * fields + 17u,
+                          volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
+                                                TransmittanceKind::PowerSeriesSingle,
+                                                {.series_order = SeriesOrderDistribution::Geometric}));
+                out.write(id * fields + 18u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::PowerSeriesTruncated));
+                out.write(id * fields + 19u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::PowerSeriesRecursive));
             }
             if (group == 5u) {
-                out.write(id * fields + 20u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid, UInt{0u},
-                                                                   TransmittanceKind::PowerSeriesCmf));
+                out.write(id * fields + 20u, volume::transmittance(ramp, origin, direction, Float{7.f}, seed, invalid,
+                                                                   UInt{0u}, TransmittanceKind::PowerSeriesCmf));
                 out.write(id * fields + 21u,
                           volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
                                                 UInt{0u}, TransmittanceKind::PowerSeriesTruncated));
                 out.write(id * fields + 22u,
                           volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
                                                 UInt{0u}, TransmittanceKind::PowerSeriesRecursive));
-                out.write(id * fields + 23u, volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f},
-                                                                   seed, invalid, UInt{0u}, TransmittanceKind::PowerSeriesCmf));
+                out.write(id * fields + 23u,
+                          volume::transmittance(constant, Float3{float3{2, 3, 3}}, direction, Float{3.f}, seed, invalid,
+                                                UInt{0u}, TransmittanceKind::PowerSeriesCmf));
             }
             errors.write(id, invalid.load());
         };
@@ -433,8 +439,10 @@ void paper_control(Device &device, unsigned count) {
     // state. Only the four recording boundaries move to this host loop.
     for (unsigned method = 0; method < fields; ++method) {
         const auto stage = "paper_control method=" + std::to_string(method) +
-            (method == 0 ? " rrt/paper" : method == 1 ? " rrt/minimum" :
-             method == 2 ? " rrt/average" : " ratio");
+                           (method == 0   ? " rrt/paper"
+                            : method == 1 ? " rrt/minimum"
+                            : method == 2 ? " rrt/average"
+                                          : " ratio");
         std::cout << stage << " recording samples=" << count << std::endl;
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> stats) {
             using namespace sowilo::gpu;
@@ -449,15 +457,16 @@ void paper_control(Device &device, unsigned count) {
                                                      .statistics = &queries};
                 const auto estimator = method == 3 ? TransmittanceKind::Ratio : TransmittanceKind::ResidualRatio;
                 const Float3 origin = float3{2, 3, 3}, direction = float3{1, 0, 0};
-                const auto value = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u},
-                                                         estimator, options);
+                const auto value = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid,
+                                                         UInt{0u}, estimator, options);
                 options.statistics = nullptr;
-                const auto plain = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u},
-                                                         estimator, options);
+                const auto plain = volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid,
+                                                         UInt{0u}, estimator, options);
                 out.write(id * fields + method, value);
-                stats.write(id * fields + method,
-                            dsl::make_uint3(queries.extinction_queries.load(), queries.intervals.load(),
-                                            invalid.load() + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
+                stats.write(
+                    id * fields + method,
+                    dsl::make_uint3(queries.extinction_queries.load(), queries.intervals.load(),
+                                    invalid.load() + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
             }
         };
         if (kernel.build_error()) {
@@ -467,29 +476,33 @@ void paper_control(Device &device, unsigned count) {
         std::cout << stage << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
         const auto compile_started = std::chrono::steady_clock::now();
         const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
-        std::cout << stage << " compiled host_wall_ms="
-                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_started).count()
-                  << std::endl;
+        std::cout
+            << stage << " compiled host_wall_ms="
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_started).count()
+            << std::endl;
         CommandEncoder commands;
         std::cout << stage << " dispatch recording started" << std::endl;
         const auto dispatch_started = std::chrono::steady_clock::now();
         require(commands.dispatch(pipeline(output, counters), count));
-        std::cout << stage << " dispatch recording ended host_wall_ms="
-                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dispatch_started).count()
-                  << std::endl;
+        std::cout
+            << stage << " dispatch recording ended host_wall_ms="
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dispatch_started).count()
+            << std::endl;
         {
             std::cout << stage << " submit started" << std::endl;
             const auto submit_started = std::chrono::steady_clock::now();
             const auto submission = require(device.submit(std::move(commands)));
-            std::cout << stage << " submit ended host_wall_ms="
-                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit_started).count()
-                      << std::endl;
+            std::cout
+                << stage << " submit ended host_wall_ms="
+                << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit_started).count()
+                << std::endl;
             std::cout << stage << " wait started" << std::endl;
             const auto wait_started = std::chrono::steady_clock::now();
             require(submission.wait());
-            std::cout << stage << " wait ended host_wall_ms="
-                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_started).count()
-                      << std::endl;
+            std::cout
+                << stage << " wait ended host_wall_ms="
+                << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_started).count()
+                << std::endl;
         }
     }
     const auto values = require(output.download());
@@ -623,8 +636,8 @@ void majorant_violation(Device &device) {
     // the upper/lower bounds valid. Both checks exercise production tables.
     auto bad_residual = test_upload_volumes(device, residual_host.media, residual_host.volumes, nullptr,
                                             {VolumeControlKind::TrilinearContinuous, 1});
-    auto packed = pack_volume_tables(residual_host.media, residual_host.volumes,
-                                      {VolumeControlKind::TrilinearContinuous, 1});
+    auto packed =
+        pack_volume_tables(residual_host.media, residual_host.volumes, {VolumeControlKind::TrilinearContinuous, 1});
     const auto cells = packed.meta[packed.meta[0][0] + 1u];
     for (unsigned cell = 0; cell < cells[1]; ++cell) {
         const auto base = packed.meta[cells[0] + cell][1];
@@ -641,8 +654,8 @@ void majorant_violation(Device &device) {
     // Host selection records each original row in exactly one three-case group.
     // Each case keeps its independent status reset; no state crosses groups.
     for (unsigned group = 0; group < 3u; ++group) {
-        std::cout << "majorant group=" << group << " rows=" << group * 3u << ".." << group * 3u + 2u
-                  << " recording" << std::endl;
+        std::cout << "majorant group=" << group << " rows=" << group * 3u << ".." << group * 3u + 2u << " recording"
+                  << std::endl;
         Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x;
@@ -675,8 +688,8 @@ void majorant_violation(Device &device) {
                 if (index / 3u == group) {
                     invalid.store(0u);
                     volume::Walker walker(volumes, Float3{float3{2, 2, 1}}, Float3{float3{0, 0, 1}}, Float{5.f});
-                    (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid, mode, Float{2.f},
-                                                    Float{5.f});
+                    (void)volume::evaluate_function(walker, Float{5.f}, sampling::pcg_hash(id), invalid, mode,
+                                                    Float{2.f}, Float{5.f});
                     out.write(id * cases + index, invalid.load());
                 }
                 ++index;
@@ -694,8 +707,8 @@ void majorant_violation(Device &device) {
             }
         };
         if (kernel.build_error()) {
-            std::cout << "majorant group=" << group << " recording failed: "
-                      << kernel.build_error()->describe() << std::endl;
+            std::cout << "majorant group=" << group << " recording failed: " << kernel.build_error()->describe()
+                      << std::endl;
             throw std::runtime_error(kernel.build_error()->describe());
         }
         std::cout << "majorant group=" << group << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
@@ -737,7 +750,8 @@ void majorant_violation(Device &device) {
     const auto resources = prepare_render_resources(device, host, settings);
     std::cout << "majorant production resources-complete" << std::endl;
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     std::cout << "majorant production constructor-start" << std::endl;
     MegaPathIntegrator invalid_render(device, geometry, resources, 1, 1, settings);
     std::cout << "majorant production constructor-complete" << std::endl;
@@ -780,8 +794,8 @@ void tracking_contracts(Device &device) {
             const auto interval = walker.interval(Float{0.f}, Float{2.f});
             const auto tracking = volume::tracking_segment(interval, TransmittanceKind::ResidualRatio,
                                                            volume::ResidualControl::Paper, invalid);
-            out.write(index,
-                      make_float3(interval.extinction_majorant.load(), interval.candidate_rate.load(), tracking.candidate_rate.load()));
+            out.write(index, make_float3(interval.extinction_majorant.load(), interval.candidate_rate.load(),
+                                         tracking.candidate_rate.load()));
             status.write(index++, invalid.load());
         }
         Var<std::uint32_t> invalid = 0u;
@@ -888,7 +902,8 @@ void traversal_intervals(Device &device) {
         while_([&] { return (t.load() < 4.f) & (step.load() < max_steps); },
                [&] {
                    const auto interval = walker.interval(t.load(), Float{4.f});
-                   out.write(id * max_steps + step.load(), make_float3(t.load(), interval.end.load(), interval.extinction_majorant.load()));
+                   out.write(id * max_steps + step.load(),
+                             make_float3(t.load(), interval.end.load(), interval.extinction_majorant.load()));
                    t.store(interval.end.load());
                    step.store(step.load() + (1u));
                });
@@ -1050,7 +1065,8 @@ void renders(Device &device, bool native) {
     check(!geometry.accel.valid(), "pure volume scene built an acceleration structure");
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator full(device, geometry, resources, 2, 2, settings);
     (void)full.render_batch(4);
     auto film = full.film();
@@ -1066,14 +1082,16 @@ void renders(Device &device, bool native) {
     host.camera.target = {0, 0, 2};
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator inside(device, geometry, resources, 1, 1, settings);
     (void)inside.render_batch(1);
     near(mean(inside.film()).x, std::exp(-.2f), 1e-5f, "camera inside volume");
     host.volumes[0].object_to_world(2, 2) = 2.f;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator scaled(device, geometry, resources, 1, 1, settings);
     (void)scaled.render_batch(1);
     near(mean(scaled.film()).x, std::exp(-.6f), 1e-5f, "nonuniform volume scale uses world metres");
@@ -1087,7 +1105,8 @@ void renders(Device &device, bool native) {
     settings.depth = 16;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator furnace(device, geometry, resources, 4, 4, settings);
     const auto timing = furnace.render_batch(native ? 512 : 32);
     const auto m = mean(furnace.film());
@@ -1106,7 +1125,8 @@ void renders(Device &device, bool native) {
         settings.depth = 0;
         resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                      "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator mixed(device, geometry, resources, 2, 2, settings);
         (void)mixed.render_batch(2);
         near(mean(mixed.film()).x, std::exp(-.2f), 1e-5f, "surface clips volume distance");
@@ -1125,7 +1145,8 @@ void renders(Device &device, bool native) {
         resources = prepare_render_resources(device, host, settings);
         check(resources.volumes.empty() && !resources.volumes.runtime,
               "clear renderer allocated volume transport resources");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                      "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator clear(device, geometry, resources, 4, 4, settings);
         (void)clear.render_batch(256);
         const auto reference = mean(clear.film());
@@ -1133,7 +1154,8 @@ void renders(Device &device, bool native) {
         host.volumes.push_back({.name = "slab", .medium_index = 0, .bounds = {{-20, -20, 1}, {20, 20, 2}}});
         resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                      "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator filtered(device, geometry, resources, 4, 4, settings);
         (void)filtered.render_batch(256);
         const auto actual = mean(filtered.film());
@@ -1167,7 +1189,8 @@ void urm_batch_publication(Device &device, bool native) {
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator whole(device, geometry, resources, 4, 4, settings);
     auto stream = require(device.default_stream());
     auto complete = [&](MegaPathIntegrator &integrator, unsigned count) {
@@ -1220,13 +1243,12 @@ void absorption_primary(Device &device) {
     const auto geometry = upload_scene(device, host);
     for (const auto estimator :
          {TransmittanceKind::Delta, TransmittanceKind::Ratio, TransmittanceKind::ResidualRatio}) {
-        RenderSettings settings{.seed = 7541,
-                                .depth = 0,
-                                .transmittance = estimator,
-                                .volume_sampling = VolumeSamplingKind::Functional};
+        RenderSettings settings{
+            .seed = 7541, .depth = 0, .transmittance = estimator, .volume_sampling = VolumeSamplingKind::Functional};
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                      "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 32, 32, settings);
         (void)integrator.render_batch(1);
         const auto film = integrator.film();
@@ -1265,7 +1287,8 @@ void mesh_boundaries(Device &device) {
     auto render = [&] {
         auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                      "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
@@ -1295,7 +1318,8 @@ void mesh_boundaries(Device &device) {
     expected(render(), 2, 2, "mirrored boundary and misleading shading normals");
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     auto out = device.create_buffer<float3>(3);
     auto errors = device.create_buffer<std::uint32_t>(3);
     Kernel1D shadows = [=](BufferWrite<float3> output, BufferWrite<std::uint32_t> error) {
@@ -1310,8 +1334,9 @@ void mesh_boundaries(Device &device) {
             medium.store(2u);
         });
         Var<std::uint32_t> invalid = 0u;
-        const Ray ray{make_float3(Float{0.f}, Float{0.f}, start.load()), make_float3(Float{0.f}, Float{0.f}, magnitude.load()),
-                      Float{0.f}, (6.f - start.load()) / magnitude.load()};
+        const Ray ray{make_float3(Float{0.f}, Float{0.f}, start.load()),
+                      make_float3(Float{0.f}, Float{0.f}, magnitude.load()), Float{0.f},
+                      (6.f - start.load()) / magnitude.load()};
         output.write(id, connection_transmittance(geometry, resources.materials, resources.volumes, ray, Float{0.f},
                                                   Float{0.f}, UInt{17u}, UInt{41u}, medium.load(), invalid));
         error.write(id, invalid.load());
@@ -1343,7 +1368,8 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator glass(device, geometry, resources, 4, 4, settings);
     (void)glass.render_batch(4096);
     const auto result = mean(glass.film());
@@ -1395,7 +1421,8 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                  "renderer resources retained legacy volume descriptors");
     MegaPathIntegrator clipped(device, geometry, resources, 4, 4, settings);
     (void)clipped.render_batch(4096);
     near(mean(clipped.film()).x, std::exp(-1.f), .006f, "mesh clips density support at the boundary");
@@ -1425,7 +1452,8 @@ void volume_emission(Device &device, unsigned count) {
     auto render = [&] {
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>, "renderer resources retained legacy volume descriptors");
+        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+                      "renderer resources retained legacy volume descriptors");
         MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
@@ -1683,9 +1711,10 @@ void paper_series_statistics(Device &device, unsigned count) {
         std::array<Var<unsigned>, 3> counts{0u, 0u, 0u};
         for (unsigned m = 0; m < 3; ++m) {
             volume::TrackingStatistics statistics;
-            values[m].store(extract<0>(volume::transmittance(volumes, Float3{float3{2, 2, 2}}, Float3{float3{0, 0, 1}},
-                                                         Float{1.f}, sampling::pcg_hash(id + 713u + 7919u * m), invalid,
-                                                         UInt{0u}, methods[m], {.statistics = &statistics})));
+            values[m].store(
+                extract<0>(volume::transmittance(volumes, Float3{float3{2, 2, 2}}, Float3{float3{0, 0, 1}}, Float{1.f},
+                                                 sampling::pcg_hash(id + 713u + 7919u * m), invalid, UInt{0u},
+                                                 methods[m], {.statistics = &statistics})));
             counts[m].store(statistics.extinction_queries.load());
         }
         out.write(id, make_float3(values[0].load(), values[1].load(), values[2].load()));
@@ -1744,12 +1773,13 @@ void voxel_aligned_controls(Device &device) {
             for (unsigned i = 0; i < 4; ++i) {
                 const float z = i % 2 ? 2.f : -.5f;
                 volume::reference::RegionRay ray(volumes.regions[0], Float3{float3{2, 2, z}},
-                                      Float3{float3{0, 0, i < 2 ? 1.f : -1.f}}, Float{32.f});
+                                                 Float3{float3{0, 0, i < 2 ? 1.f : -1.f}}, Float{32.f});
                 volume::Interval interval;
                 interval.end.store(32.f);
                 ray.interval(Float{0.f}, interval, false);
                 out.write(i, make_float3(extract<0>(interval.heterogeneous_extinction_average.load()),
-                                         extract<0>(interval.heterogeneous_extinction_bound.load()), ray.density(Float{0.f})));
+                                         extract<0>(interval.heterogeneous_extinction_bound.load()),
+                                         ray.density(Float{0.f})));
             }
         };
         const auto pipeline = require(device.compile(kernel));
@@ -1785,7 +1815,8 @@ void urm_physical_endpoints(Device &device) {
             const auto ray = volume::measure_optical_depth(walker, limit, invalid);
             const auto difference = volume::urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid);
             const auto expected = i < 2 ? (i == 0 ? 1.f : -1.f) * (1e9f - .5f) : 0.f;
-            out.write(i, make_float3(extract<0>(difference) / ray.mean_mass.load(), Float{expected}, extract<0>(difference)));
+            out.write(
+                i, make_float3(extract<0>(difference) / ray.mean_mass.load(), Float{expected}, extract<0>(difference)));
             errors.write(i, invalid.load());
         }
     };
@@ -1828,11 +1859,12 @@ void cmf_guiding(Device &device, unsigned count) {
                 const auto ray = volume::measure_optical_depth(walker, Float{3.f}, invalid);
                 const auto u = (cast<float>(id % 4u) + .5f) / 4.f;
                 out.write(id * fields,
-                          volume::optical_depth_sample(walker, Float{3.f}, mean_guide ? ray.mean_mass.load() : ray.majorant.load(), u,
-                                                       mean_guide ? volume::OpticalDepthMeasure::Mean
-                                                                  : volume::OpticalDepthMeasure::Majorant,
-                                                       invalid, volume::OpticalDepthIntegrand::MajorantResidual));
-                out.write(id * fields + 1u, make_float3(ray.majorant.load(), ray.mean_mass.load(), extract<2>(ray.homogeneous.load())));
+                          volume::optical_depth_sample(
+                              walker, Float{3.f}, mean_guide ? ray.mean_mass.load() : ray.majorant.load(), u,
+                              mean_guide ? volume::OpticalDepthMeasure::Mean : volume::OpticalDepthMeasure::Majorant,
+                              invalid, volume::OpticalDepthIntegrand::MajorantResidual));
+                out.write(id * fields + 1u,
+                          make_float3(ray.majorant.load(), ray.mean_mass.load(), extract<2>(ray.homogeneous.load())));
                 const auto seed = sampling::pcg_hash(id + 947u);
                 const auto full =
                     volume::transmittance(volumes, origin, direction, Float{3.f}, seed, invalid, UInt{0u}, estimator);
@@ -1922,7 +1954,8 @@ void marching_common_shift(Device &device, unsigned count) {
         const auto offset = volume::open_random(state);
         const auto result = volume::ray_marching(volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{7.f},
                                                  seed, invalid, UInt{0u}, 4, true);
-        out.write(id, make_float3(extract<0>(result.optical_depth.load()), extract<0>(result.transmittance.load()), offset));
+        out.write(
+            id, make_float3(extract<0>(result.optical_depth.load()), extract<0>(result.transmittance.load()), offset));
         status.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
@@ -1979,7 +2012,9 @@ void optical_depth_reuse(Device &device) {
             volume::Walker slow(volumes, origin.load(), direction.load(), limit, UInt{0u}, false, &slow_cost, false);
             volume::Walker fast(volumes, origin.load(), direction.load(), limit, UInt{0u}, false, &fast_cost, false);
             volume::OpticalDepthCursor cursor;
-            const auto total = mode == 0 ? ray.heterogeneous_length.load() : mode == 1 ? ray.majorant.load() : ray.mean_mass.load();
+            const auto total = mode == 0   ? ray.heterogeneous_length.load()
+                               : mode == 1 ? ray.majorant.load()
+                                           : ray.mean_mass.load();
             const auto measure = mode == 0   ? volume::OpticalDepthMeasure::Length
                                  : mode == 1 ? volume::OpticalDepthMeasure::Majorant
                                              : volume::OpticalDepthMeasure::Mean;
@@ -1990,12 +2025,14 @@ void optical_depth_reuse(Device &device) {
                     minimum((cast<float>(i) + cast<float>(id) / 8.f) / float(taps - 1), next_float_down(Float{1.f}));
                 const auto expected = volume::optical_depth_sample(slow, limit, total, u, measure, invalid);
                 const auto actual = cursor.sample(fast, limit, total, u, measure, invalid);
-                error.store(maximum(error.load(), maximum_component(volume::absolute_components(actual - expected)) /
-                                           (1.f + maximum_component(volume::absolute_components(expected)))));
+                error.store(
+                    maximum(error.load(), maximum_component(volume::absolute_components(actual - expected)) /
+                                              (1.f + maximum_component(volume::absolute_components(expected)))));
             });
             out.write(id * 4u + mode, make_float3(error.load(), cast<float>(slow_cost.extinction_queries.load()),
                                                   cast<float>(fast_cost.extinction_queries.load())));
-            queries.write(id * 3u + mode, make_uint3(slow_cost.intervals.load(), fast_cost.intervals.load(), invalid.load()));
+            queries.write(id * 3u + mode,
+                          make_uint3(slow_cost.intervals.load(), fast_cost.intervals.load(), invalid.load()));
         }
         volume::Walker walk(volumes, origin.load(), direction.load(), limit, UInt{0u}, true, nullptr, false);
         volume::RayOpticalDepth prefix;
@@ -2012,16 +2049,19 @@ void optical_depth_reuse(Device &device) {
                        if_(endpoint == 1u, [&] { position.store(segment.end.load()); });
                        auto prepared = prefix.clone();
                        volume::accumulate_optical_depth(prepared, segment, position.load() - t.load());
-                       volume::Walker fresh(volumes, origin.load(), direction.load(), position.load(), UInt{0u}, false, nullptr, false);
+                       volume::Walker fresh(volumes, origin.load(), direction.load(), position.load(), UInt{0u}, false,
+                                            nullptr, false);
                        const auto expected = volume::measure_optical_depth(fresh, position.load(), invalid);
-                       auto compare = [&](F a, F b) { error.store(maximum(error.load(), absolute(a - b) / (1.f + absolute(b)))); };
+                       auto compare = [&](F a, F b) {
+                           error.store(maximum(error.load(), absolute(a - b) / (1.f + absolute(b))));
+                       };
                        compare(prepared.majorant.load(), expected.majorant.load());
                        compare(prepared.mean_mass.load(), expected.mean_mass.load());
                        compare(prepared.residual_mass.load(), expected.residual_mass.load());
                        compare(prepared.heterogeneous_length.load(), expected.heterogeneous_length.load());
-                       compare(
-                           maximum_component(volume::absolute_components(prepared.homogeneous.load() - expected.homogeneous.load())),
-                           Float{0.f});
+                       compare(maximum_component(volume::absolute_components(prepared.homogeneous.load() -
+                                                                             expected.homogeneous.load())),
+                               Float{0.f});
                    });
                    volume::accumulate_optical_depth(prefix, segment, segment.end.load() - t.load());
                    t.store(segment.end.load());
@@ -2091,8 +2131,8 @@ void physical_optical_depth_range(Device &device) {
             errors.write(id, invalid.load());
         };
         if (kernel.build_error()) {
-            std::cout << "physical depth_index=" << d << " recording failed: "
-                      << kernel.build_error()->describe() << std::endl;
+            std::cout << "physical depth_index=" << d << " recording failed: " << kernel.build_error()->describe()
+                      << std::endl;
             throw std::runtime_error(kernel.build_error()->describe());
         }
         std::cout << "physical depth_index=" << d << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
@@ -2290,7 +2330,8 @@ void signed_collision_and_emission(Device &device) {
         const auto seed = sampling::pcg_hash(id + 1861u);
         const auto a = volume::sample(volumes, origin, direction, Float{2.f}, positive, seed, invalid);
         const auto b = volume::sample(volumes, origin, direction, Float{2.f}, negative, seed, invalid);
-        if_((a.scattered.load() != b.scattered.load()) | (a.distance.load() != b.distance.load()), [&] { invalid.store(1u); });
+        if_((a.scattered.load() != b.scattered.load()) | (a.distance.load() != b.distance.load()),
+            [&] { invalid.store(1u); });
         out.write(id * fields, positive.load());
         out.write(id * fields + 1u, negative.load());
         positive.store(float3{1, 2, 3});
@@ -2329,10 +2370,9 @@ int main(int argc, char **argv) {
         auto run = [&](const char *name, auto test) {
             if (argc > 2) {
                 const std::string_view selection{argv[2]};
-                const bool production = std::string_view{name} == "urm_batch_publication" ||
-                                        std::string_view{name} == "renders" ||
-                                        std::string_view{name} == "mesh_boundaries" ||
-                                        std::string_view{name} == "absorption_primary";
+                const bool production =
+                    std::string_view{name} == "urm_batch_publication" || std::string_view{name} == "renders" ||
+                    std::string_view{name} == "mesh_boundaries" || std::string_view{name} == "absorption_primary";
                 if (selection == "core" ? production : selection != name) return;
             }
             std::cout << name << " started" << std::endl;

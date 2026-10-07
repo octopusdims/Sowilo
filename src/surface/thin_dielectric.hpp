@@ -22,8 +22,9 @@ inline Scatter sample_thin_dielectric(const BsdfParameters &m, const Surface &su
                 [&] { result.store(discrete_scatter(wi, splat(r), r, ScatterFlags::Reflection)); });
         },
         [&] {
-            if_(transmission_hemisphere(surface, -surface.wo.load()),
-                [&] { result.store(discrete_scatter(-surface.wo.load(), splat(1.f - r), 1.f - r, ScatterFlags::Transmission)); });
+            if_(transmission_hemisphere(surface, -surface.wo.load()), [&] {
+                result.store(discrete_scatter(-surface.wo.load(), splat(1.f - r), 1.f - r, ScatterFlags::Transmission));
+            });
         });
     return result;
 }

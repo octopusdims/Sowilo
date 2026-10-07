@@ -34,8 +34,9 @@ struct TransmittancePiece {
 };
 
 template <class Visitor>
-Float3 transmittance_function(Walker &walker, F limit, UInt seed, Var<std::uint32_t> &invalid, TransmittanceKind estimator,
-                              ResidualControl control_kind, Visitor &&visit, float rate_scale = 1.f) {
+Float3 transmittance_function(Walker &walker, F limit, UInt seed, Var<std::uint32_t> &invalid,
+                              TransmittanceKind estimator, ResidualControl control_kind, Visitor &&visit,
+                              float rate_scale = 1.f) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -56,7 +57,9 @@ Float3 transmittance_function(Walker &walker, F limit, UInt seed, Var<std::uint3
                               [&] { candidate.store(next_candidate(t.load(), rate, state)); });
                           const auto end = minimum(candidate.load(), segment.end.load());
                           const auto average = analytic.average(t.load(), end);
-                          visit(TransmittancePiece{Float{t.load()}, Float{end}, tr.load(), Float3{average}, analytic.clone()}, segment);
+                          visit(TransmittancePiece{Float{t.load()}, Float{end}, tr.load(), Float3{average},
+                                                   analytic.clone()},
+                                segment);
                           tr.store(tr.load() * exponential(average, end - t.load()));
                           t.store(end);
                           if_(candidate.load() >= segment.end.load(), [&] { break_(); });
@@ -74,8 +77,8 @@ struct FunctionValues {
     Var<runes::float3> first = runes::float3{1, 1, 1}, second = runes::float3{1, 1, 1};
     Var<runes::float3> homogeneous_emission = runes::float3{};
 };
-inline FunctionValues evaluate_function(Walker &walker, F limit, UInt seed, Var<std::uint32_t> &invalid, TransmittanceKind estimator,
-                                        F first, F second) {
+inline FunctionValues evaluate_function(Walker &walker, F limit, UInt seed, Var<std::uint32_t> &invalid,
+                                        TransmittanceKind estimator, F first, F second) {
     FunctionValues result;
     Var<std::uint32_t> source_state = sampling::pcg_hash(seed ^ 0x517cc1b7u);
     transmittance_function(
@@ -83,7 +86,9 @@ inline FunctionValues evaluate_function(Walker &walker, F limit, UInt seed, Var<
         [&](const TransmittancePiece &piece, const Interval &interval) {
             if_((first >= piece.begin) & (first <= piece.end), [&] { result.first.store(piece.at(first)); });
             if_((second >= piece.begin) & (second <= piece.end), [&] { result.second.store(piece.at(second)); });
-            result.homogeneous_emission.store(result.homogeneous_emission.load() + (piece.source_integral(interval.homogeneous_emission.load(), source_state)));
+            result.homogeneous_emission.store(
+                result.homogeneous_emission.load() +
+                (piece.source_integral(interval.homogeneous_emission.load(), source_state)));
         });
     return result;
 }

@@ -30,7 +30,10 @@ void same_rgb(const float3 &a, const float3 &b, const std::string &label) {
         check(bits(a[c]) == bits(b[c]), label + " RGB bit mismatch");
     }
 }
-struct Order { unsigned value{}; std::uint32_t state{}; };
+struct Order {
+    unsigned value{};
+    std::uint32_t state{};
+};
 Order host_order(std::uint32_t seed) {
     // Independent integer implementation of the documented rational roulette.
     auto state = seed;
@@ -65,8 +68,7 @@ struct Fixture {
         // a shared stratified offset from accidentally becoming a constant.
         for (int x = 0; x <= 8; ++x)
             for (int y = 0; y <= 8; ++y)
-                for (int z = 0; z <= 8; ++z)
-                    a.setValue({x, y, z}, .125f + .03125f * z * z);
+                for (int z = 0; z <= 8; ++z) a.setValue({x, y, z}, .125f + .03125f * z * z);
         const auto grid = nanovdb::tools::createNanoGrid(rho, nanovdb::tools::StatsMode::Disable);
         density = std::make_shared<DensityGrid>(prepare_density_grid(grid, {}));
     }
@@ -98,10 +100,10 @@ void contract(Device &device, const std::string &selection) {
     for (unsigned i = 0; i < count; ++i) {
         // Interior clipped endpoints, a support-crossing boundary, vacuum,
         // and a pre-existing sticky failure all use the same single call.
-        ray_data[i] = i < 32 ? float4{3.f, 3.f, 1.25f, 2.125f}
-                    : i < 48 ? float4{3.f, 3.f, -1.25f, 4.375f}
-                    : i < 56 ? float4{20.f, 3.f, 1.25f, 2.125f}
-                             : float4{3.f, 3.f, 2.25f, 2.375f};
+        ray_data[i] = i < 32   ? float4{3.f, 3.f, 1.25f, 2.125f}
+                      : i < 48 ? float4{3.f, 3.f, -1.25f, 4.375f}
+                      : i < 56 ? float4{20.f, 3.f, 1.25f, 2.125f}
+                               : float4{3.f, 3.f, 2.25f, 2.375f};
         Order found;
         std::uint32_t seed;
         for (;;) {
@@ -152,11 +154,11 @@ void contract(Device &device, const std::string &selection) {
             Var<runes::float3> value = float3{};
             // Host choice records only one of the two exact entry points.
             if (variant == 0u)
-                value.store(unbiased_ray_marching_unfolded_reference(volumes, origin, direction, limit, seed,
-                    invalid, UInt{0u}, biased, &workspace, &statistics, &ray));
+                value.store(unbiased_ray_marching_unfolded_reference(volumes, origin, direction, limit, seed, invalid,
+                                                                     UInt{0u}, biased, &workspace, &statistics, &ray));
             else
-                value.store(unbiased_ray_marching(volumes, origin, direction, limit, seed,
-                    invalid, UInt{0u}, biased, &workspace, &statistics, &ray));
+                value.store(unbiased_ray_marching(volumes, origin, direction, limit, seed, invalid, UInt{0u}, biased,
+                                                  &workspace, &statistics, &ray));
             // A separately seeded tuple witness observes the actual ordered
             // tuple bits and query footprint without editing either entry.
             Walker witness_walker(volumes, origin, direction, limit, UInt{0u}, false, &witness_statistics, false);
@@ -170,7 +172,8 @@ void contract(Device &device, const std::string &selection) {
                 if (!biased) fits.store(needed <= cap.value());
                 if_(fits.load(), [&] {
                     if_(taps.load() >= 6u, [&] {
-                        endpoint.store(urm_endpoint_difference(witness_walker, limit, ray.mean_mass.load(), witness_invalid));
+                        endpoint.store(
+                            urm_endpoint_difference(witness_walker, limit, ray.mean_mass.load(), witness_invalid));
                     });
                     for_(needed, [&](UInt i) {
                         const auto tuple = urm_tuple(witness_walker, limit, ray.mean_mass.load(), taps.load(), state,
@@ -188,32 +191,38 @@ void contract(Device &device, const std::string &selection) {
             out.write(id * rows, raw(value.load()));
             out.write(id * rows + 1u, raw(simple_result.load()));
             out.write(id * rows + 2u, raw(endpoint.load()));
-            out.write(id * rows + 3u, make_uint4(order.load(), taps.load(), cast<unsigned>(ray.majorant.load() > 0.f), state.load()));
+            out.write(id * rows + 3u,
+                      make_uint4(order.load(), taps.load(), cast<unsigned>(ray.majorant.load() > 0.f), state.load()));
             out.write(id * rows + 4u, make_uint4(invalid.load(), witness_invalid.load(), prepared_invalid, 0u));
-            out.write(id * rows + 5u, make_uint4(bitcast<unsigned>(ray.mean_mass.load()),
-                bitcast<unsigned>(ray.residual_mass.load()), bitcast<unsigned>(ray.heterogeneous_length.load()), 0u));
-            out.write(id * rows + 6u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                statistics.emission_queries.load(), statistics.direct_attempts.load()));
-            out.write(id * rows + 7u, make_uint4(statistics.direct_tracking_events.load(), statistics.direct_connections.load(), 0u, 0u));
-            out.write(id * rows + 8u, make_uint4(witness_statistics.extinction_queries.load(), witness_statistics.intervals.load(),
-                witness_statistics.emission_queries.load(), witness_statistics.direct_attempts.load()));
+            out.write(id * rows + 5u,
+                      make_uint4(bitcast<unsigned>(ray.mean_mass.load()), bitcast<unsigned>(ray.residual_mass.load()),
+                                 bitcast<unsigned>(ray.heterogeneous_length.load()), 0u));
+            out.write(id * rows + 6u,
+                      make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
+                                 statistics.emission_queries.load(), statistics.direct_attempts.load()));
+            out.write(id * rows + 7u, make_uint4(statistics.direct_tracking_events.load(),
+                                                 statistics.direct_connections.load(), 0u, 0u));
+            out.write(id * rows + 8u,
+                      make_uint4(witness_statistics.extinction_queries.load(), witness_statistics.intervals.load(),
+                                 witness_statistics.emission_queries.load(),
+                                 witness_statistics.direct_attempts.load()));
             out.write(id * rows + 9u, make_uint4(witness_statistics.direct_tracking_events.load(),
-                witness_statistics.direct_connections.load(), 0u, 0u));
+                                                 witness_statistics.direct_connections.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "URM fold parity kernel recording failed");
         nodes[variant] = kernel.ir_function().nodes.size();
         std::cout << "URM fold " << selection << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << kernel.captures().size()
-                  << " private_allocations=" << kernel.ir_function().private_allocations.size()
-                  << " compile start" << std::endl;
+                  << " private_allocations=" << kernel.ir_function().private_allocations.size() << " compile start"
+                  << std::endl;
         const auto begin = std::chrono::steady_clock::now();
         const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
         std::cout << "URM fold " << selection << " variant=" << variant << " compile end hostcompile_ms="
                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count()
                   << std::endl;
         for (const auto size : capacities) {
-            const auto label = "URM fold " + selection + " variant=" + std::to_string(variant) +
-                               " capacity=" + std::to_string(size);
+            const auto label =
+                "URM fold " + selection + " variant=" + std::to_string(variant) + " capacity=" + std::to_string(size);
             const std::size_t slots = std::size_t(count) * size;
             std::vector<float3> initial(slots + 2u, sentinel);
             std::vector<std::uint32_t> previous(count);
@@ -233,12 +242,15 @@ void contract(Device &device, const std::string &selection) {
             require(submission.wait());
             std::cout << label << " readback start" << std::endl;
             results[variant].push_back({size, require(output.download()), require(required.download()),
-                require(samples.download()), require(means.download()), require(witness.download())});
+                                        require(samples.download()), require(means.download()),
+                                        require(witness.download())});
             std::cout << label << " readback end" << std::endl;
         }
     }
-    if (!biased) check(nodes[1] < nodes[0], "URM tuple fold did not reduce recorded IR");
-    else check(nodes[1] == nodes[0], "unchanged biased URM recorded different IR");
+    if (!biased)
+        check(nodes[1] < nodes[0], "URM tuple fold did not reduce recorded IR");
+    else
+        check(nodes[1] == nodes[0], "unchanged biased URM recorded different IR");
     bool saw_positive_residual = false, saw_negative_residual = false, saw_nonzero_endpoint = false;
     unsigned observed_growth = 0;
     for (unsigned attempt = 0; attempt < capacities.size(); ++attempt) {
@@ -275,10 +287,11 @@ void contract(Device &device, const std::string &selection) {
             check(a.required[i] == request, "URM workspace request does not preserve maximum");
             if (attempt == 0u) observed_growth = std::max(observed_growth, request);
             for (unsigned c = 0; c < 4; ++c) {
-                check(a.values[at + 6u][c] == a.values[at + 8u][c] &&
-                      a.values[at + 7u][c] == a.values[at + 9u][c], "target/witness six query statistics differ");
-                if (!tuple_count) check(a.values[at + 6u][c] == 0u && a.values[at + 7u][c] == 0u,
-                                       "overflow/vacuum executed tuple or endpoint queries");
+                check(a.values[at + 6u][c] == a.values[at + 8u][c] && a.values[at + 7u][c] == a.values[at + 9u][c],
+                      "target/witness six query statistics differ");
+                if (!tuple_count)
+                    check(a.values[at + 6u][c] == 0u && a.values[at + 7u][c] == 0u,
+                          "overflow/vacuum executed tuple or endpoint queries");
             }
             if (active && fits) {
                 check(a.values[at + 6u][0] >= tuple_count * meta[1], "scalar query count misses tuple taps");

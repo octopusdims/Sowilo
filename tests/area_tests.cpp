@@ -339,8 +339,8 @@ void shadow_segments(Device &device) {
         const auto endpoint = make_float3(x, Float{0.f}, Float{2.f});
         const auto shadow = gpu::area_shadow_ray(
             point, Float3{float3{0, 0, 1}}, endpoint, Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}},
-            gpu::triangle_position_error(scene, first_triangle.load(), gpu::world_triangle(scene, first_triangle.load(), UInt{0u}),
-                                         point),
+            gpu::triangle_position_error(scene, first_triangle.load(),
+                                         gpu::world_triangle(scene, first_triangle.load(), UInt{0u}), point),
             gpu::triangle_position_error(scene, first_triangle.load() + 1u,
                                          gpu::world_triangle(scene, first_triangle.load() + 1u, UInt{0u}), endpoint),
             scene.traversal_error->read(first_triangle.load() + 1u));
@@ -557,9 +557,9 @@ void reordered_light_dispatch(Device &device) {
             gpu::sample_light(lights, sampler, scene, reference, raw, Float{.2f}, Float{.25f}, Float{.5f}, invalid);
         out.write(id * 3u, gpu::pack(light.radiance.load(), light.pdf.value.load()));
         out.write(id * 3u + 1u, gpu::pack(light.wi.load(), cast<float>(light.valid.load())));
-        out.write(id * 3u + 2u,
-                  make_float4(cast<float>(invalid.load()), gpu::environment_light_pdf(lights, sampler, point, light.wi.load()).value,
-                              cast<float>(light.pdf.measure.load()), Float{0.f}));
+        out.write(id * 3u + 2u, make_float4(cast<float>(invalid.load()),
+                                            gpu::environment_light_pdf(lights, sampler, point, light.wi.load()).value,
+                                            cast<float>(light.pdf.measure.load()), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -615,7 +615,8 @@ void analytic_lights(Device &device) {
             const auto sample = gpu::sample_light(lights, sampler, GpuScene{}, reference, UInt{0u}, Float{.5f},
                                                   Float{.5f}, Float{.5f}, invalid);
             out.write(i, gpu::pack(sample.radiance.load(), sample.pdf.value.load()));
-            if_(!sample.valid.load() | !gpu::has_measure(sample.pdf.load(), gpu::PdfMeasure::Discrete) | (invalid.load() != 0u),
+            if_(!sample.valid.load() | !gpu::has_measure(sample.pdf.load(), gpu::PdfMeasure::Discrete) |
+                    (invalid.load() != 0u),
                 [&] { out.write(i, float4{-1, -1, -1, -1}); });
         };
         const auto pipeline = require(device.compile(kernel));
@@ -776,12 +777,14 @@ void frozen_source_reference(Device &device) {
         emitter.ng.store(endpoint.normal.load());
         const auto frozen =
             gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, origin, invalid);
-        const auto local = gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, invalid);
-        out.write(id * 2u, make_float4(evaluated.pdf.value.load(), frozen.value, local.value, cast<float>(invalid.load())));
-        out.write(id * 2u + 1u,
-                  make_float4(endpoint.source_pmf.load(), gpu::light_source_pmf(sampler, endpoint.source_id.load(), origin),
-                              gpu::light_source_pmf(sampler, endpoint.source_id.load(), receiver),
-                              cast<float>(evaluated.valid.load())));
+        const auto local =
+            gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, invalid);
+        out.write(id * 2u,
+                  make_float4(evaluated.pdf.value.load(), frozen.value, local.value, cast<float>(invalid.load())));
+        out.write(id * 2u + 1u, make_float4(endpoint.source_pmf.load(),
+                                            gpu::light_source_pmf(sampler, endpoint.source_id.load(), origin),
+                                            gpu::light_source_pmf(sampler, endpoint.source_id.load(), receiver),
+                                            cast<float>(evaluated.valid.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

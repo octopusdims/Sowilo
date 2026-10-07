@@ -23,7 +23,6 @@ struct AreaSample {
         traversal_error.store(other.traversal_error.load());
         hit.store(other.hit.load());
     }
-
 };
 inline UInt area_id(const GpuAreaLights &lights, const Hit &hit) {
     Var<std::uint32_t> result = ~0u;

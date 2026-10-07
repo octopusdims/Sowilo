@@ -49,7 +49,8 @@ struct Frame {
     Float3 normal;
     explicit Frame(V3 n) : tangent{runes::float3{}}, bitangent{runes::float3{}}, normal{n} {
         if_else(
-            absolute(extract<2>(n)) < .9999f, [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 0, 1}}, n))); },
+            absolute(extract<2>(n)) < .9999f,
+            [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 0, 1}}, n))); },
             [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 1, 0}}, n))); });
         bitangent.store(cross3(n, tangent.load()));
     }
@@ -57,7 +58,8 @@ struct Frame {
         return make_float3(dot3(a, tangent.load()), dot3(a, bitangent.load()), dot3(a, normal));
     }
     [[nodiscard]] Float3 world(V3 a) const {
-        return scale(tangent.load(), extract<0>(a)) + scale(bitangent.load(), extract<1>(a)) + scale(normal, extract<2>(a));
+        return scale(tangent.load(), extract<0>(a)) + scale(bitangent.load(), extract<1>(a)) +
+               scale(normal, extract<2>(a));
     }
 };
 

@@ -16,7 +16,8 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
                if_(invalid.load() != 0u, [&] { break_(); });
                const auto bound = segment.heterogeneous_extinction_bound.load();
                if_(maximum_component(bound) == 0.f, [&] {
-                   tr.store(tr.load() * exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
+                   tr.store(tr.load() *
+                            exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
                    t.store(segment.end.load());
                    continue_();
                });
@@ -28,26 +29,33 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
                // Extinction is in [lower,bound], so this rate bounds the absolute residual
                // in every RGB channel. Homogeneous extinction never inflates the rate.
                const auto rate = parameters.candidate_rate.load();
-               while_([&] { return (t.load() < segment.end.load()) & (invalid.load() == 0u) & (maximum_component(tr.load()) > 0.f); },
-                      [&] {
-                          Var<float> candidate = segment.end.load();
-                          if_(rate > 0.f, [&] { candidate.store(next_candidate(t.load(), rate, state)); });
-                          // Interleave analytic attenuation and residual weights; multiplying
-                          // exp(-control * full_length) first can underflow before compensation.
-                          const auto end = minimum(candidate.load(), segment.end.load());
-                          tr.store(tr.load() * exponential(segment.homogeneous_extinction.load() + control.average(t.load(), end), end - t.load()));
-                          if_(candidate.load() >= segment.end.load(), [&] {
-                              t.store(segment.end.load());
-                              break_();
-                          });
-                          t.store(candidate.load());
-                          const auto residual = checked_residual(walker, segment, control, t.load(), invalid);
-                          if_(invalid.load() != 0u, [&] { break_(); });
-                          tr.store(tr.load() * transmittance_event_weight(residual, rate, state, TransmittanceKind::ResidualRatio));
-                          // Negative residuals produce factors above one. Never clamp them.
-                          check_tracking_weight(tr.load(), invalid);
-                          if (options.roulette) transmittance_roulette(tr, state);
-                      });
+               while_(
+                   [&] {
+                       return (t.load() < segment.end.load()) & (invalid.load() == 0u) &
+                              (maximum_component(tr.load()) > 0.f);
+                   },
+                   [&] {
+                       Var<float> candidate = segment.end.load();
+                       if_(rate > 0.f, [&] { candidate.store(next_candidate(t.load(), rate, state)); });
+                       // Interleave analytic attenuation and residual weights; multiplying
+                       // exp(-control * full_length) first can underflow before compensation.
+                       const auto end = minimum(candidate.load(), segment.end.load());
+                       tr.store(tr.load() *
+                                exponential(segment.homogeneous_extinction.load() + control.average(t.load(), end),
+                                            end - t.load()));
+                       if_(candidate.load() >= segment.end.load(), [&] {
+                           t.store(segment.end.load());
+                           break_();
+                       });
+                       t.store(candidate.load());
+                       const auto residual = checked_residual(walker, segment, control, t.load(), invalid);
+                       if_(invalid.load() != 0u, [&] { break_(); });
+                       tr.store(tr.load() *
+                                transmittance_event_weight(residual, rate, state, TransmittanceKind::ResidualRatio));
+                       // Negative residuals produce factors above one. Never clamp them.
+                       check_tracking_weight(tr.load(), invalid);
+                       if (options.roulette) transmittance_roulette(tr, state);
+                   });
            });
     check_tracking_weight(tr.load(), invalid);
     return tr.load();

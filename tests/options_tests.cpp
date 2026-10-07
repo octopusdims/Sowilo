@@ -237,17 +237,17 @@ int main() {
                 check(host_rejected, "C++ caller accepted a biased MIS or auto configuration");
             }
         }
-        for (const auto direct_kind : {sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis,
-                                       sowilo::VolumeDirectSamplingKind::Auto}) {
+        for (const auto direct_kind :
+             {sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis, sowilo::VolumeDirectSamplingKind::Auto}) {
             bool functional_rejected = false;
             try {
                 sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
                     .volume_sampling = sowilo::VolumeSamplingKind::Functional, .volume_direct_sampling = direct_kind});
             } catch (const std::invalid_argument &error) {
                 const auto message = std::string_view(error.what());
-                functional_rejected = message.find("--volume-sampling collision") != std::string_view::npos &&
-                                      message.find(sowilo::volume_direct_sampling_name(direct_kind)) !=
-                                          std::string_view::npos;
+                functional_rejected =
+                    message.find("--volume-sampling collision") != std::string_view::npos &&
+                    message.find(sowilo::volume_direct_sampling_name(direct_kind)) != std::string_view::npos;
             }
             check(functional_rejected, "C++ caller accepted functional continuation with MIS or auto");
         }
@@ -279,8 +279,8 @@ int main() {
                      "--volume-direct-sampling", "collision"})
                       .volume_sampling == sowilo::VolumeSamplingKind::Functional,
               "final collision restores legal functional continuation after auto");
-        check(parse({"a.json", "--volume-direct-sampling", "auto", "--transmittance", "urm-biased",
-                     "--transmittance", "urm"})
+        check(parse({"a.json", "--volume-direct-sampling", "auto", "--transmittance", "urm-biased", "--transmittance",
+                     "urm"})
                       .transmittance == sowilo::TransmittanceKind::UnbiasedRayMarching,
               "auto validates the final transmittance after repeated options");
         check(parse({"a.json", "--volume-statistics"}).volume_statistics, "volume query statistics option");

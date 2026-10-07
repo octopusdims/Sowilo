@@ -202,9 +202,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                         parse_choice(take(), volume_direct_sampling_choices,
                                      "--volume-direct-sampling must be collision, distance-equiangular-mis or auto");
                 else if (arg == "--volume-direction-guide")
-                    o.volume_direction_guide =
-                        parse_choice(take(), volume_direction_guide_choices,
-                                     "--volume-direction-guide must be phase or lighting-cache");
+                    o.volume_direction_guide = parse_choice(take(), volume_direction_guide_choices,
+                                                            "--volume-direction-guide must be phase or lighting-cache");
                 else if (arg == "--volume-statistics")
                     o.volume_statistics = true;
                 else if (arg == "--volume-guide-rate")

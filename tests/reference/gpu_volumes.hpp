@@ -83,21 +83,21 @@ inline Vec3 volume_absorption_bound(const GpuVolume &v) { return v.material ? v.
 // a representable physical scattering/absorption coefficient.
 inline bool volume_has_scattering(const GpuVolume &v) {
     if (!v.material) return std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) > 0.f;
-    return (v.sigma_t.x > 0.f && v.albedo.upper.x > 0.f) ||
-           (v.sigma_t.y > 0.f && v.albedo.upper.y > 0.f) ||
+    return (v.sigma_t.x > 0.f && v.albedo.upper.x > 0.f) || (v.sigma_t.y > 0.f && v.albedo.upper.y > 0.f) ||
            (v.sigma_t.z > 0.f && v.albedo.upper.z > 0.f);
 }
 inline bool volume_has_absorption(const GpuVolume &v) {
     if (!v.material) return std::max({v.sigma_a.x, v.sigma_a.y, v.sigma_a.z}) > 0.f;
-    return (v.sigma_t.x > 0.f && v.albedo.lower.x < 1.f) ||
-           (v.sigma_t.y > 0.f && v.albedo.lower.y < 1.f) ||
+    return (v.sigma_t.x > 0.f && v.albedo.lower.x < 1.f) || (v.sigma_t.y > 0.f && v.albedo.lower.y < 1.f) ||
            (v.sigma_t.z > 0.f && v.albedo.lower.z < 1.f);
 }
 inline bool volume_extinction_constant(const GpuVolume &v) { return !v.grid && !v.extinction_varying; }
-inline bool volume_scattering_constant(const GpuVolume &v) { return volume_extinction_constant(v) && !v.scattering_varying; }
+inline bool volume_scattering_constant(const GpuVolume &v) {
+    return volume_extinction_constant(v) && !v.scattering_varying;
+}
 inline bool volume_emission_constant(const GpuVolume &v) { return !v.grid && !v.emission_varying; }
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] LegacyGpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
-                                        StartupMetrics * = nullptr, VolumeControlSettings = {});
+                                              StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

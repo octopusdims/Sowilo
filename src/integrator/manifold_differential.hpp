@@ -44,7 +44,9 @@ struct SmoothNormalDifferential {
         });
     }
 
-    Float3 evaluate(V3 dp) const { return scale(dn_du.load(), dot3(grad_u.load(), dp)) + scale(dn_dv.load(), dot3(grad_v.load(), dp)); }
+    Float3 evaluate(V3 dp) const {
+        return scale(dn_du.load(), dot3(grad_u.load(), dp)) + scale(dn_dv.load(), dot3(grad_v.load(), dp));
+    }
 };
 
 inline Float3 reflect_derivative(V3 direction, V3 dd, V3 normal, V3 dn) {

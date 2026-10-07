@@ -19,7 +19,8 @@ inline UInt medium_on_side(const GpuScene &scene, const Hit &hit, V3 n, V3 direc
     if (scene.has_medium_interfaces) {
         const auto b = scene.instance_media->read(hit.instance_index);
         if_((extract<3>(b) & 1u) != 0u, [&] {
-            if_else(dot3(n, direction) > 0.f, [&] { result.store(extract<1>(b)); }, [&] { result.store(extract<0>(b)); });
+            if_else(
+                dot3(n, direction) > 0.f, [&] { result.store(extract<1>(b)); }, [&] { result.store(extract<0>(b)); });
         });
     }
     return result.load();
@@ -38,8 +39,9 @@ inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface
 // Consumers retain their own stopping rule and response to an opaque boundary.
 template <class Continue, class Segment, class Blocked>
 void visit_straight_medium_segments(const GpuScene &scene, const GpuMaterials &materials, V3 origin, V3 direction,
-                                    F limit, F trace_t_min, F cone_width, F cone_spread, Var<std::uint32_t> cutout_seed, Var<std::uint32_t> medium,
-                                    Var<std::uint32_t> &invalid, Continue &&keep_going, Segment &&segment, Blocked &&blocked) {
+                                    F limit, F trace_t_min, F cone_width, F cone_spread, Var<std::uint32_t> cutout_seed,
+                                    Var<std::uint32_t> medium, Var<std::uint32_t> &invalid, Continue &&keep_going,
+                                    Segment &&segment, Blocked &&blocked) {
     Var<float> start = 0.f, tmin = trace_t_min;
     while_([&] { return keep_going(tmin.load()) & (invalid.load() == 0u); },
            [&] {
@@ -73,7 +75,8 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
                                        const volume::TransmittanceOptions &options = {}) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     if (!scene.has_medium_interfaces && volumes.empty()) {
-        if_(!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed), [&] { tr.store(runes::float3{}); });
+        if_(!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed),
+            [&] { tr.store(runes::float3{}); });
         return tr.load();
     }
     const auto length = sqrt(dot3(shadow.direction, shadow.direction));
@@ -85,20 +88,21 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
             unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed),
             [&] {
                 if (!volumes.empty())
-                    tr.store(volume::transmittance(volumes, shadow.origin, direction, limit.load(), volume_seed.load(), invalid, medium,
-                                               method, options));
+                    tr.store(volume::transmittance(volumes, shadow.origin, direction, limit.load(), volume_seed.load(),
+                                                   invalid, medium, method, options));
             },
             [&] { tr.store(runes::float3{}); });
         return tr.load();
     }
     visit_straight_medium_segments(
-        scene, materials, shadow.origin, direction, limit.load(), shadow.t_min * length, cone_width, cone_spread, cutout_seed,
-        medium, invalid, [&](F tmin) { return (tmin < limit.load()) & (volume::absolute_max_component(tr.load()) > 0.f); },
+        scene, materials, shadow.origin, direction, limit.load(), shadow.t_min * length, cone_width, cone_spread,
+        cutout_seed, medium, invalid,
+        [&](F tmin) { return (tmin < limit.load()) & (volume::absolute_max_component(tr.load()) > 0.f); },
         [&](F start, F end, UInt current_medium) {
             if (!volumes.empty())
                 tr.store(tr.load() * volume::transmittance(volumes, shadow.origin + scale(direction, start), direction,
-                                                end - start, sampling::pcg_step(volume_seed), invalid, current_medium,
-                                                method, options));
+                                                           end - start, sampling::pcg_step(volume_seed), invalid,
+                                                           current_medium, method, options));
         },
         [&] { tr.store(runes::float3{}); });
     return tr.load();

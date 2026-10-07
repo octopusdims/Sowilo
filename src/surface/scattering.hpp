@@ -42,7 +42,6 @@ struct Surface {
         dndu.store(other.dndu.load());
         dndv.store(other.dndv.load());
     }
-
 };
 
 struct BsdfParameters {
@@ -73,17 +72,15 @@ struct BsdfParameters {
         phase_g.store(other.phase_g.load());
         alpha_v.store(other.alpha_v.load());
     }
-
 };
 
 struct Evaluation {
     Var<runes::float3> f; // Raw BSDF value, without cosine or sampling-probability division.
-    PdfState pdf;  // Solid-angle density of the full proposal mixture.
+    PdfState pdf;         // Solid-angle density of the full proposal mixture.
     void store(const Evaluation &other) {
         f.store(other.f.load());
         pdf.store(other.pdf.load());
     }
-
 };
 
 enum class ScatterFlags : std::uint32_t {
@@ -101,7 +98,7 @@ struct Scatter {
     // Complete throughput multiplier, including the sampling probability and
     // any transport-mode correction. Never apply another cosine or PDF division.
     Var<runes::float3> weight;
-    PdfState pdf;    // The measure alone distinguishes continuous and delta samples.
+    PdfState pdf;             // The measure alone distinguishes continuous and delta samples.
     Var<std::uint32_t> flags; // Reflection/transmission classification, independent of measure.
     // Relative IOR of the transmitted medium over the incident medium. Reflection
     // and opaque events keep 1 so Russian roulette can undo radiance-mode eta^2.
@@ -113,7 +110,6 @@ struct Scatter {
         flags.store(other.flags.load());
         eta.store(other.eta.load());
     }
-
 };
 
 inline Bool is_delta(const Scatter &s) { return has_measure(s.pdf.load(), PdfMeasure::Discrete); }
@@ -135,7 +131,8 @@ inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &s
     auto result = null_scatter();
     if_(has_measure(evaluation.pdf.load(), PdfMeasure::SolidAngle), [&] {
         result.wi.store(wi);
-        result.weight.store(scale(evaluation.f.load(), absolute(dot3(surface.ns.load(), wi)) / evaluation.pdf.value.load()));
+        result.weight.store(
+            scale(evaluation.f.load(), absolute(dot3(surface.ns.load(), wi)) / evaluation.pdf.value.load()));
         result.pdf.store(evaluation.pdf.load());
         result.flags.store(static_cast<std::uint32_t>(flags));
     });

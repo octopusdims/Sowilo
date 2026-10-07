@@ -13,7 +13,9 @@ struct VolumeRegionPlan {
     Vec3 sigma_a{}, sigma_s{};
     Vec3 sigma_t{};
     Mat4 local_to_material;
-    struct FieldRange { Vec3 lower{}, upper{}; } albedo;
+    struct FieldRange {
+        Vec3 lower{}, upper{};
+    } albedo;
     Vec3 extinction_lower{}, extinction_average{};
     bool extinction_varying{};
     bool material{}, scattering_varying{}, emission_varying{};
@@ -35,8 +37,7 @@ inline Vec3 volume_extinction(const VolumeRegionPlan &v) { return v.material ? v
 // even though multiplication by density first yields physical scattering.
 inline bool volume_has_scattering(const VolumeRegionPlan &v) {
     if (!v.material) return std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) > 0.f;
-    return (v.sigma_t.x > 0.f && v.albedo.upper.x > 0.f) ||
-           (v.sigma_t.y > 0.f && v.albedo.upper.y > 0.f) ||
+    return (v.sigma_t.x > 0.f && v.albedo.upper.x > 0.f) || (v.sigma_t.y > 0.f && v.albedo.upper.y > 0.f) ||
            (v.sigma_t.z > 0.f && v.albedo.upper.z > 0.f);
 }
 } // namespace sowilo

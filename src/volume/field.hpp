@@ -11,8 +11,13 @@ struct FieldBinding {
     std::shared_ptr<const FieldAsset> asset;
     Mat4 field_to_material{};
 };
-struct ScalarRampPoint { float position{}, value{}; };
-struct ColorRampPoint { float position{}; Vec3 value{}; };
+struct ScalarRampPoint {
+    float position{}, value{};
+};
+struct ColorRampPoint {
+    float position{};
+    Vec3 value{};
+};
 struct VolumeField;
 using VolumeFieldRef = std::shared_ptr<const VolumeField>;
 

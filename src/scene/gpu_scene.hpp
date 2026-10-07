@@ -63,7 +63,8 @@ inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
         if (scene.time) time.store(*scene.time);
         Var<float> limit = ray.t_max;
         if_(result.hit.load(), [&] { limit.store(result.t.load()); });
-        const auto offset = scale(Float3{runes::float3{moving.velocity.x, moving.velocity.y, moving.velocity.z}}, time.load());
+        const auto offset =
+            scale(Float3{runes::float3{moving.velocity.x, moving.velocity.y, moving.velocity.z}}, time.load());
         const auto hit = moving.accel->trace_closest(Ray{ray.origin - offset, ray.direction, ray.t_min, limit.load()});
         if_(hit.hit, [&] {
             result.store(hit);

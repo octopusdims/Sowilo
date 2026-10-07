@@ -19,7 +19,7 @@ struct HostVolumeTables {
 // Packs and validates host data without allocating any GPU resources. Tables
 // own all their storage and no longer depend on host field/medium lifetimes.
 [[nodiscard]] HostVolumeTables pack_volume_tables(std::span<const Medium>, std::span<const Volume>,
-                                                 VolumeControlSettings = {});
+                                                  VolumeControlSettings = {});
 void validate_volume_tables(const HostVolumeTables &);
 [[nodiscard]] GpuVolumeTables upload_volume_tables(const runes::Device &, const HostVolumeTables &);
 } // namespace sowilo

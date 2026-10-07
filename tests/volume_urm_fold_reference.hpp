@@ -2,10 +2,11 @@
 #include "volume/unbiased_ray_marching.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float3 unbiased_ray_marching_unfolded_reference(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
-                                    Var<std::uint32_t> &invalid, UInt medium, bool biased, UrmWorkspace *workspace,
-                                    TrackingStatistics *statistics = nullptr,
-                                    const RayOpticalDepth *prepared = nullptr) {
+inline Float3 unbiased_ray_marching_unfolded_reference(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
+                                                       UInt seed, Var<std::uint32_t> &invalid, UInt medium, bool biased,
+                                                       UrmWorkspace *workspace,
+                                                       TrackingStatistics *statistics = nullptr,
+                                                       const RayOpticalDepth *prepared = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, false, statistics, false, QueryRole::Extinction);
     const auto ray = prepared ? prepared->clone() : measure_optical_depth(walker, limit, invalid);
     Var<runes::float3> estimate = runes::float3{1, 1, 1};
@@ -18,21 +19,24 @@ inline Float3 unbiased_ray_marching_unfolded_reference(const GpuVolumes &volumes
         const auto needed = order.load() + 1u;
         auto evaluate = [&] {
             Var<runes::float3> endpoint_difference = runes::float3{};
-            if_(taps >= 6u,
-                [&] { endpoint_difference.store(urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid)); });
+            if_(taps >= 6u, [&] {
+                endpoint_difference.store(urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid));
+            });
             if (biased) {
-                estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load())));
+                estimate.store(urm_exp(
+                    urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load())));
             } else {
                 if_else(
                     order.load() == 0u,
                     [&] {
-                        estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load())));
+                        estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid,
+                                                         endpoint_difference.load())));
                     },
                     [&] {
                         const auto base = workspace->pixel * workspace->capacity;
                         for_(needed, [&](UInt i) {
-                            workspace->samples.write(base + i, urm_tuple(walker, limit, ray.mean_mass.load(), taps, state,
-                                                                         invalid, endpoint_difference.load()));
+                            workspace->samples.write(base + i, urm_tuple(walker, limit, ray.mean_mass.load(), taps,
+                                                                         state, invalid, endpoint_difference.load()));
                         });
                         estimate.store(urm_series(*workspace, order.load()));
                     });

@@ -96,7 +96,8 @@ VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &v, 
                     const auto a = v.material ? v.albedo.lower : Vec3{};
                     source += (.2126 * double(st.x) * (1. - double(a.x)) * rgb.x +
                                .7152 * double(st.y) * (1. - double(a.y)) * rgb.y +
-                               .0722 * double(st.z) * (1. - double(a.z)) * rgb.z) * v.emission_scale;
+                               .0722 * double(st.z) * (1. - double(a.z)) * rgb.z) *
+                              v.emission_scale;
                 }
             }
             mass = source * node.maximum * (v.grid ? v.density_scale : 1.f) * volume * fraction;

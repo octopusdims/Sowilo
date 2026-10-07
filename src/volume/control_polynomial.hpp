@@ -10,7 +10,8 @@ struct ControlPolynomial {
     std::array<Var<runes::float3>, 4> c{runes::float3{}, runes::float3{}, runes::float3{}, runes::float3{}};
     bool varying{};
     void store(const ControlPolynomial &other) {
-        begin.store(other.begin.load()); length.store(other.length.load());
+        begin.store(other.begin.load());
+        length.store(other.length.load());
         for (unsigned i = 0; i < 4; ++i) c[i].store(other.c[i].load());
         varying = other.varying;
     }

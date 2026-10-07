@@ -27,7 +27,8 @@ inline void validate_phase_descriptor(const MediumPhase &phase) {
         throw std::invalid_argument("unknown volume phase kind");
     asymmetry(phase.g1);
     if (phase.kind == PhaseKind::DualHg) {
-        asymmetry(phase.g2); scalar(phase.weight);
+        asymmetry(phase.g2);
+        scalar(phase.weight);
         if (phase.weight->lower.x < 0.f || phase.weight->upper.x > 1.f)
             throw std::invalid_argument("dual HG weight must lie inside [0,1]");
     }

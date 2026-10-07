@@ -92,7 +92,8 @@ void smooth_limit_and_depth(Device &device) {
         if_((id / per_eta) % 2u == 1u, [&] { eta.store(1.5f); });
         Var<float> alpha = .001f;
         if_(id >= 2u * per_eta, [&] { alpha.store(0.f); });
-        const gpu::BsdfParameters m{UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, alpha.load(), eta.load(), Float{.01f}};
+        const gpu::BsdfParameters m{
+            UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, alpha.load(), eta.load(), Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
         auto short_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 2);
         auto long_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 10);

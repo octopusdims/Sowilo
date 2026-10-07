@@ -56,9 +56,12 @@ inline Pdf emission_direction_pdf(const LegacyGpuVolumes &volumes, V3 reference,
                                        const auto mid = scale(lo.load() + hi.load(), .5f);
                                        Var<std::uint32_t> child = 0u;
                                        auto high = [&](F p, F m, F w) { return (p > m) | ((p == m) & (w >= 0.f)); };
-                                       if_(high(extract<0>(p), extract<0>(mid), extract<0>(d)), [&] { child.store(child.load() + (4u)); });
-                                       if_(high(extract<1>(p), extract<1>(mid), extract<1>(d)), [&] { child.store(child.load() + (2u)); });
-                                       if_(high(extract<2>(p), extract<2>(mid), extract<2>(d)), [&] { child.store(child.load() + (1u)); });
+                                       if_(high(extract<0>(p), extract<0>(mid), extract<0>(d)),
+                                           [&] { child.store(child.load() + (4u)); });
+                                       if_(high(extract<1>(p), extract<1>(mid), extract<1>(d)),
+                                           [&] { child.store(child.load() + (2u)); });
+                                       if_(high(extract<2>(p), extract<2>(mid), extract<2>(d)),
+                                           [&] { child.store(child.load() + (1u)); });
                                        emitter_child_bounds(child.load(), lo, hi);
                                        index.store(bitcast<unsigned>(extract<3>(node.load())) + child.load());
                                        node.store(emitter.nodes->read(index.load()));
@@ -72,7 +75,10 @@ inline Pdf emission_direction_pdf(const LegacyGpuVolumes &volumes, V3 reference,
                             end_axis(extract<1>(origin), extract<1>(d), extract<1>(lo.load()), extract<1>(hi.load()));
                             end_axis(extract<2>(origin), extract<2>(d), extract<2>(lo.load()), extract<2>(hi.load()));
                             if_(end.load() > t.load(), [&] {
-                                pdf.store(pdf.load() + (extract<2>(node.load()) * ((end.load() - t.load()) / jacobian) * (t.load() * t.load() + t.load() * end.load() + end.load() * end.load()) / 3.f));
+                                pdf.store(pdf.load() +
+                                          (extract<2>(node.load()) * ((end.load() - t.load()) / jacobian) *
+                                           (t.load() * t.load() + t.load() * end.load() + end.load() * end.load()) /
+                                           3.f));
                             });
                             // Recompute the leaf on the forward side even if FP32
                             // cancellation places the point just behind a split plane.
@@ -86,8 +92,8 @@ inline Pdf emission_direction_pdf(const LegacyGpuVolumes &volumes, V3 reference,
     return solid_angle_pdf(pdf.load());
 }
 
-inline EmissionDirectionSample sample_emission_direction(const LegacyGpuVolumes &volumes, V3 reference, Var<std::uint32_t> &state,
-                                                         Var<std::uint32_t> &invalid) {
+inline EmissionDirectionSample sample_emission_direction(const LegacyGpuVolumes &volumes, V3 reference,
+                                                         Var<std::uint32_t> &state, Var<std::uint32_t> &invalid) {
     EmissionDirectionSample result;
     const auto choice = random(state), x = random(state), y = random(state), z = random(state);
     for (const auto &emitter : volumes.emitters) {
@@ -98,8 +104,12 @@ inline EmissionDirectionSample sample_emission_direction(const LegacyGpuVolumes 
                    [&] {
                        const auto first = bitcast<unsigned>(extract<3>(node.load()));
                        Var<std::uint32_t> child = 0u;
-                       while_([&] { return (child.load() < 7u) & (choice >= extract<1>(emitter.nodes->read(first + child.load()))); },
-                              [&] { child.store(child.load() + (1u)); });
+                       while_(
+                           [&] {
+                               return (child.load() < 7u) &
+                                      (choice >= extract<1>(emitter.nodes->read(first + child.load())));
+                           },
+                           [&] { child.store(child.load() + (1u)); });
                        emitter_child_bounds(child.load(), lo, hi);
                        node.store(emitter.nodes->read(first + child.load()));
                    });
@@ -119,4 +129,4 @@ inline EmissionDirectionSample sample_emission_direction(const LegacyGpuVolumes 
     });
     return result;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::gpu::volume::reference

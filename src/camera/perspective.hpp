@@ -89,7 +89,7 @@ inline CameraSample camera_ray(CameraKind kind, BufferRead<runes::float4> camera
     if (kind == CameraKind::Panorama) {
         const auto longitude = 2.f * pi * (u - .5f), latitude = pi * (.5f - v);
         direction.store(normalized(scale(xyz(forward), cos(latitude) * cos(longitude)) +
-                               scale(xyz(right), cos(latitude) * sin(longitude)) + scale(xyz(up), sin(latitude))));
+                                   scale(xyz(right), cos(latitude) * sin(longitude)) + scale(xyz(up), sin(latitude))));
         spread.store(maximum(2.f * pi / cast<float>(width), pi / cast<float>(height)));
     } else {
         const auto half = extract<3>(p), aspect = cast<float>(width) / cast<float>(height);

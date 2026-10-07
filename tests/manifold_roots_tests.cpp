@@ -142,7 +142,7 @@ void seed_multiplicity(Device &device, const HostScene &host) {
                 gpu::manifold::incident_radiance(scene, resources.materials, resources.volumes, surface, connection,
                                                  UInt{~0u}, UInt{891u}, invalid, {}, {});
             value.store(gpu::scale(incoming * Float3{to_runes(albedo)},
-                               extract<2>(connection.path.direction.load()) / float(std::numbers::pi)));
+                                   extract<2>(connection.path.direction.load()) / float(std::numbers::pi)));
             mirror.store(extract<0>(connection.path.chain.vertices.read(0u)));
         });
         output.write(i * 2u, gpu::pack(value.load(), connection.root_pmf.load()));
@@ -251,15 +251,17 @@ void mixed_chain(Device &device) {
         connection.light.pdf.store(gpu::area_pdf(Float{1.f}));
         connection.path.store(gpu::manifold::solve(
             scene, resources.materials, surface,
-            gpu::manifold::Target{connection.light.position.load(), connection.light.normal.load()}, 4u + i, Float3{float3{0, 0, 1}}));
+            gpu::manifold::Target{connection.light.position.load(), connection.light.normal.load()}, 4u + i,
+            Float3{float3{0, 0, 1}}));
         Var<std::uint32_t> invalid = 0u;
         Var<runes::float3> incident = float3{};
         if_(connection.path.valid.load(), [&] {
             incident.store(gpu::manifold::incident_radiance(scene, resources.materials, resources.volumes, surface,
-                                                        connection, UInt{0u}, UInt{731u}, invalid, {}, {}));
+                                                            connection, UInt{0u}, UInt{731u}, invalid, {}, {}));
         });
         output.write(i * 4u, gpu::pack(connection.path.direction.load(), connection.path.geometry.load()));
-        output.write(i * 4u + 1u, gpu::pack(connection.path.last_direction.load(), cast<float>(connection.path.vertices.load())));
+        output.write(i * 4u + 1u,
+                     gpu::pack(connection.path.last_direction.load(), cast<float>(connection.path.vertices.load())));
         output.write(i * 4u + 2u, gpu::pack(connection.path.weight.load(), Float{0.f}));
         output.write(i * 4u + 3u, gpu::pack(incident.load(), Float{0.f}));
         status.write(i, make_uint2(cast<unsigned>(connection.path.valid.load()), invalid.load()));
@@ -456,8 +458,8 @@ void curved_path_ownership(Device &device) {
         const auto i = dispatch_id().x;
         Var<float> x = .01f;
         if_(i >= 3u, [&] { x.store(.018f); });
-        const auto floor = gpu::trace_scene(
-            scene, gpu::Ray{make_float3(x.load(), Float{0.f}, Float{.15f}), Float3{float3{0, 0, -1}}, Float{0.f}, Float{.1f}});
+        const auto floor = gpu::trace_scene(scene, gpu::Ray{make_float3(x.load(), Float{0.f}, Float{.15f}),
+                                                            Float3{float3{0, 0, -1}}, Float{0.f}, Float{.1f}});
         const auto surface = gpu::surface_interaction(scene, floor, Float3{float3{0, 0, 1}}, Float{0.f});
         const gpu::manifold::Target target{Float3{float3{0, 0, 3}}, Float3{float3{0, 0, -1}}};
         Var<runes::float3> direction = float3{};
@@ -465,10 +467,10 @@ void curved_path_ownership(Device &device) {
         if_else(
             i < 3u, [&] { direction.store(input.read(i)); },
             [&] {
-                const auto connection =
-                    gpu::manifold::solve(scene, resources.materials, surface, target, UInt{2u},
-                                         gpu::manifold::seed_direction(resources.manifold_seeds, scene,
-                                                                       surface.position.load(), target.position, i - 3u));
+                const auto connection = gpu::manifold::solve(
+                    scene, resources.materials, surface, target, UInt{2u},
+                    gpu::manifold::seed_direction(resources.manifold_seeds, scene, surface.position.load(),
+                                                  target.position, i - 3u));
                 direction.store(connection.direction.load());
                 solved.store(connection.valid.load());
             });
@@ -480,9 +482,11 @@ void curved_path_ownership(Device &device) {
             output.write(i, gpu::pack(direction.load(), Float{0.f}));
             gpu::manifold::PathState state;
             state.start(surface, direction.load(), UInt{2u});
-            Var<runes::float3> origin = gpu::offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load());
+            Var<runes::float3> origin = gpu::offset_ray_origin(surface.position.load(), surface.ng.load(),
+                                                               direction.load(), surface.position_error.load());
             for_(0u, 3u, 1u, [&](UInt bounce) {
-                const auto hit = gpu::trace_scene(scene, gpu::Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}});
+                const auto hit =
+                    gpu::trace_scene(scene, gpu::Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}});
                 if_(!hit.hit, [&] { break_(); });
                 const auto vertex = gpu::manifold::interaction(scene, resources.materials, hit, direction.load());
                 if_(hit.instance_index == 2u, [&] {
@@ -499,9 +503,10 @@ void curved_path_ownership(Device &device) {
                                                                      gpu::TransportMode::Radiance);
                 if_(!gpu::valid_scatter_pdf(scattered), [&] { break_(); });
                 state.scatter(scene, resources.materials, hit, vertex.surface, vertex.material, scattered, 1u - bounce);
-                direction.store(gpu::scale(scattered.wi.load(), 1.f / sqrt(gpu::dot3(scattered.wi.load(), scattered.wi.load()))));
-                origin.store(gpu::offset_ray_origin(vertex.surface.position.load(), vertex.surface.ng.load(), direction.load(),
-                                                vertex.surface.position_error.load()));
+                direction.store(
+                    gpu::scale(scattered.wi.load(), 1.f / sqrt(gpu::dot3(scattered.wi.load(), scattered.wi.load()))));
+                origin.store(gpu::offset_ray_origin(vertex.surface.position.load(), vertex.surface.ng.load(),
+                                                    direction.load(), vertex.surface.position_error.load()));
             });
         });
         status.write(i * 3u, make_uint2(cast<unsigned>(solved.load()), cast<unsigned>(reached.load())));

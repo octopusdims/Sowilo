@@ -149,8 +149,7 @@ int main(int argc, char **argv) {
             const auto cell_storage = metadata[metadata[0][0] + 1u];
             // Account for the packed representation's actual topology/bounds and
             // control rows; do not report legacy descriptor buffer sizes.
-            const auto majorant_bytes = std::uint64_t(cell_storage[1]) *
-                (sizeof(uint4) + 3u * sizeof(float4));
+            const auto majorant_bytes = std::uint64_t(cell_storage[1]) * (sizeof(uint4) + 3u * sizeof(float4));
             const auto control_bytes = std::uint64_t(cell_storage[1]) * 5u * sizeof(float4);
             unsigned leaf_channels = 0, capped_channels = 0;
             for (unsigned i = 0; !control_experiment && i < grid->hierarchy.majorants.size(); ++i)
@@ -175,9 +174,11 @@ int main(int argc, char **argv) {
                 using namespace sowilo::gpu;
                 const auto id = dispatch_id().x;
                 volume::RuntimeRayRegionGeometry ray(volume::TableRegion{volumes.runtime->tables, UInt{0u}},
-                                                       rays->read(id), Float3{to_runes(direction)}, Float{limit});
+                                                     rays->read(id), Float3{to_runes(direction)}, Float{limit});
                 Var<float> integral = 0.f;
-                for_(layers, [&](UInt z) { integral.store(integral.load() + (ray.density((cast<float>(z) + 1.5f) * dz) * dz)); });
+                for_(layers, [&](UInt z) {
+                    integral.store(integral.load() + (ray.density((cast<float>(z) + 1.5f) * dz) * dz));
+                });
                 out.write(id, volume::exponential(Float3{to_runes(sigma)}, integral.load()));
             };
             const auto reference_pipeline = check_gpu(device.compile(reference_kernel));
@@ -192,16 +193,12 @@ int main(int argc, char **argv) {
                         std::max(reference_error, std::abs(double(gpu_reference[i][c]) - to_runes(reference[i])[c]));
             if (!(reference_error < 1e-4))
                 throw std::runtime_error("CPU/GPU reference mismatch: " + std::to_string(reference_error));
-            manifest[color] = {{"sigma", {sigma.x, sigma.y, sigma.z}},
-                               {"cpu_gpu_reference_max_abs", reference_error},
-                               {"preparation_ms", preparation_ms},
-                               {"representation", "runtime_tables"},
-                               {"majorant_bytes", majorant_bytes},
-                               {"control_bytes", control_bytes},
-                               {"cell_bytes", volumes.runtime->cell_bytes},
-                               {"gpu_bytes", volumes.runtime->gpu_bytes},
-                               {"leaf_control_channels", leaf_channels},
-                               {"paper_control_below_average_channels", capped_channels}};
+            manifest[color] = {
+                {"sigma", {sigma.x, sigma.y, sigma.z}},      {"cpu_gpu_reference_max_abs", reference_error},
+                {"preparation_ms", preparation_ms},          {"representation", "runtime_tables"},
+                {"majorant_bytes", majorant_bytes},          {"control_bytes", control_bytes},
+                {"cell_bytes", volumes.runtime->cell_bytes}, {"gpu_bytes", volumes.runtime->gpu_bytes},
+                {"leaf_control_channels", leaf_channels},    {"paper_control_below_average_channels", capped_channels}};
             if (control_experiment) {
                 Kernel1D control_kernel = [=](BufferWrite<float3> out) {
                     using namespace sowilo::gpu;
@@ -209,14 +206,15 @@ int main(int argc, char **argv) {
                                           Float{limit}, UInt{0u}, false, nullptr, true, volume::QueryRole::Extinction);
                     Var<float> t = 0.f;
                     Var<runes::float3> optical = float3{};
-                    while_([&] { return t.load() < limit; },
-                           [&] {
-                               const auto segment = walker.interval(t.load(), Float{limit});
-                               const auto polynomial =
-                                   volume::control_polynomial(segment, volume::ResidualControl::Paper);
-                               optical.store(optical.load() + (gpu::scale(polynomial.average(t.load(), segment.end.load()), segment.end.load() - t.load())));
-                               t.store(segment.end.load());
-                           });
+                    while_(
+                        [&] { return t.load() < limit; },
+                        [&] {
+                            const auto segment = walker.interval(t.load(), Float{limit});
+                            const auto polynomial = volume::control_polynomial(segment, volume::ResidualControl::Paper);
+                            optical.store(optical.load() + (gpu::scale(polynomial.average(t.load(), segment.end.load()),
+                                                                       segment.end.load() - t.load())));
+                            t.store(segment.end.load());
+                        });
                     out.write(dispatch_id().x, volume::exponential(optical.load(), Float{1.f}));
                 };
                 const auto pipeline = check_gpu(device.compile(control_kernel));
@@ -244,11 +242,13 @@ int main(int argc, char **argv) {
                     for_(0u, spp, 1u, [&](UInt sample) {
                         const auto random =
                             sampling::pcg_hash(id ^ sampling::pcg_hash(sample ^ sampling::pcg_hash(seed)));
-                        sum.store(sum.load() + (volume::transmittance(volumes, rays->read(id), Float3{to_runes(direction)}, Float{limit},
-                                                     random, invalid, UInt{0u}, method.estimator, options)));
+                        sum.store(sum.load() + (volume::transmittance(volumes, rays->read(id),
+                                                                      Float3{to_runes(direction)}, Float{limit}, random,
+                                                                      invalid, UInt{0u}, method.estimator, options)));
                     });
                     out.write(id, sum.load());
-                    stats.write(id, make_uint3(queries.extinction_queries.load(), queries.intervals.load(), invalid.load()));
+                    stats.write(
+                        id, make_uint3(queries.extinction_queries.load(), queries.intervals.load(), invalid.load()));
                 };
                 const auto start = Clock::now();
                 const auto pipeline = check_gpu(device.compile(kernel));

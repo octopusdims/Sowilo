@@ -26,7 +26,8 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
                 const auto om = dot3(wo, wm.load()), im = dot3(incoming, wm.load());
                 if_((om > 0.f) & (im * ci > 0.f), [&] {
                     const auto d = ggx_D(wm.load(), m.alpha.load(), alpha_y(m));
-                    const auto lo = ggx_lambda(wo, m.alpha.load(), alpha_y(m)), li = ggx_lambda(incoming, m.alpha.load(), alpha_y(m));
+                    const auto lo = ggx_lambda(wo, m.alpha.load(), alpha_y(m)),
+                               li = ggx_lambda(incoming, m.alpha.load(), alpha_y(m));
                     const auto g = 1.f / (1.f + lo + li);
                     const auto normal_pdf = d * om / ((1.f + lo) * co);
                     const auto r = dielectric_fresnel(om, eta.load());
@@ -70,7 +71,8 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
         eta.load() == 1.f,
         [&] {
             if_(transmission_hemisphere(surface, -surface.wo.load()), [&] {
-                result.store(discrete_scatter(-surface.wo.load(), splat(Float{1.f}), Float{1.f}, ScatterFlags::Transmission));
+                result.store(
+                    discrete_scatter(-surface.wo.load(), splat(Float{1.f}), Float{1.f}, ScatterFlags::Transmission));
             });
         },
         [&] {
@@ -81,21 +83,23 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
                         [&] {
                             auto wi = normalized(scale(n.load(), 2.f * cos_i) - surface.wo.load());
                             if_(reflection_hemisphere(surface, wi), [&] {
-                                result.store(discrete_scatter(wi, splat(reflectance), reflectance, ScatterFlags::Reflection));
+                                result.store(
+                                    discrete_scatter(wi, splat(reflectance), reflectance, ScatterFlags::Reflection));
                             });
                         },
                         [&] {
                             auto sin2_t = maximum(1.f - cos_i * cos_i, 0.f) / (eta.load() * eta.load());
                             if_(sin2_t < 1.f, [&] {
                                 auto cos_t = sqrt(maximum(1.f - sin2_t, 0.f));
-                                auto wi = normalized(scale(surface.wo.load(), -1.f / eta.load()) + scale(n.load(), cos_i / eta.load() - cos_t));
+                                auto wi = normalized(scale(surface.wo.load(), -1.f / eta.load()) +
+                                                     scale(n.load(), cos_i / eta.load() - cos_t));
                                 if_(transmission_hemisphere(surface, wi), [&] {
                                     auto transmittance = 1.f - reflectance;
                                     Var<runes::float3> coefficient = splat(transmittance);
                                     if (mode == TransportMode::Radiance)
                                         coefficient.store(scale(coefficient.load(), 1.f / (eta.load() * eta.load())));
                                     result.store(discrete_scatter(wi, coefficient.load(), transmittance,
-                                                              ScatterFlags::Transmission, eta.load()));
+                                                                  ScatterFlags::Transmission, eta.load()));
                                 });
                             });
                         });
@@ -107,7 +111,8 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
 inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface, F component, F u, F v,
                                  TransportMode mode = TransportMode::Radiance) {
     auto result = null_scatter();
-    if_else((m.alpha.load() == 0.f) | (m.eta.load() == 1.f), [&] { result.store(sample_smooth_dielectric(m, surface, component, mode)); },
+    if_else((m.alpha.load() == 0.f) | (m.eta.load() == 1.f),
+            [&] { result.store(sample_smooth_dielectric(m, surface, component, mode)); },
             [&] {
                 const auto frame = microfacet_frame(surface, m);
                 const auto wo = frame.local(surface.wo.load());
@@ -122,20 +127,22 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
                                 const auto incoming = scale(wm, 2.f * cosine) - wo;
                                 if_(extract<2>(incoming) > 1e-8f, [&] {
                                     const auto wi = normalized(frame.world(incoming));
-                                    result.store(continuous_scatter(evaluate_dielectric(m, surface, wi, mode), surface, wi,
-                                                                ScatterFlags::Reflection));
+                                    result.store(continuous_scatter(evaluate_dielectric(m, surface, wi, mode), surface,
+                                                                    wi, ScatterFlags::Reflection));
                                 });
                             },
                             [&] {
                                 const auto sin2_t = maximum(1.f - cosine * cosine, 0.f) / (eta.load() * eta.load());
                                 if_(sin2_t < 1.f, [&] {
-                                    const auto incoming = scale(wo, -1.f / eta.load()) +
-                                                          scale(wm, cosine / eta.load() - sqrt(maximum(1.f - sin2_t, 0.f)));
+                                    const auto incoming =
+                                        scale(wo, -1.f / eta.load()) +
+                                        scale(wm, cosine / eta.load() - sqrt(maximum(1.f - sin2_t, 0.f)));
                                     if_(extract<2>(incoming) < -1e-8f, [&] {
                                         const auto wi = normalized(frame.world(incoming));
-                                        result.store(continuous_scatter(evaluate_dielectric(m, surface, wi, mode), surface,
-                                                                    wi, ScatterFlags::Transmission));
-                                        if_(has_measure(result.pdf.load(), PdfMeasure::SolidAngle), [&] { result.eta.store(eta.load()); });
+                                        result.store(continuous_scatter(evaluate_dielectric(m, surface, wi, mode),
+                                                                        surface, wi, ScatterFlags::Transmission));
+                                        if_(has_measure(result.pdf.load(), PdfMeasure::SolidAngle),
+                                            [&] { result.eta.store(eta.load()); });
                                     });
                                 });
                             });

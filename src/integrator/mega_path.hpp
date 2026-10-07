@@ -18,8 +18,7 @@ class MegaPathIntegrator {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     [[nodiscard]] Impl &active() const;
-    [[nodiscard]] Film download_film(const runes::Buffer<runes::float3> &,
-                                     const runes::Buffer<runes::float3> &) const;
+    [[nodiscard]] Film download_film(const runes::Buffer<runes::float3> &, const runes::Buffer<runes::float3> &) const;
 
   public:
     MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &, std::uint32_t width,

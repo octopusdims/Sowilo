@@ -83,8 +83,9 @@ inline Float3 seed_direction(const ManifoldSeeds &seeds, const GpuScene &scene, 
     Var<runes::float3> direction = runes::float3{};
     const auto magnitude = absolute_max(delta.load());
     if_(magnitude > 0.f, [&] {
-        direction.store(normalized(
-            make_float3(extract<0>(delta.load()) / magnitude, extract<1>(delta.load()) / magnitude, extract<2>(delta.load()) / magnitude)));
+        direction.store(
+            normalized(make_float3(extract<0>(delta.load()) / magnitude, extract<1>(delta.load()) / magnitude,
+                                   extract<2>(delta.load()) / magnitude)));
     });
     return direction.load();
 }

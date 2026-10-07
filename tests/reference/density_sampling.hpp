@@ -29,8 +29,7 @@ inline Float density_at(const GpuVolume &region, V3 local, NanoAccessor *cached 
     return reader.trilinear(local) * region.density_scale;
 }
 inline Float3 extinction_at(const GpuVolume &region, F density) {
-    if (region.extinction_varying)
-        throw std::invalid_argument("spatial extinction requires a local point query");
+    if (region.extinction_varying) throw std::invalid_argument("spatial extinction requires a local point query");
     return scale(Float3{to_runes(volume_extinction(region))}, density);
 }
 inline Float3 extinction_at(const GpuVolume &region, V3 local, F density) {
@@ -38,8 +37,7 @@ inline Float3 extinction_at(const GpuVolume &region, V3 local, F density) {
     return scale(field_value(region.extinction_field, local), density);
 }
 inline Float3 albedo_at(const GpuVolume &region, V3 local) {
-    return region.albedo.constant ? Float3{to_runes(region.albedo.constant_value)}
-                                  : field_value(region.albedo, local);
+    return region.albedo.constant ? Float3{to_runes(region.albedo.constant_value)} : field_value(region.albedo, local);
 }
 inline Float3 scattering_at(const GpuVolume &region, V3 local, F density) {
     if (!region.material) return scale(Float3{to_runes(region.sigma_s)}, density);
@@ -118,7 +116,8 @@ inline Float3 emission_from_absorption(const GpuVolume &region, V3 local, F dens
             if (region.material)
                 result.store(result.load() + scale(absorption * rgb, region.emission_scale));
             else
-                result.store(result.load() + scale(Float3{to_runes(region.sigma_a)} * rgb, density * region.emission_scale));
+                result.store(result.load() +
+                             scale(Float3{to_runes(region.sigma_a)} * rgb, density * region.emission_scale));
         });
     }
     return result.load();

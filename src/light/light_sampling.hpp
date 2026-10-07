@@ -78,7 +78,6 @@ struct FiniteLightEndpoint {
         traversal_error.store(other.traversal_error.load());
         hit.store(other.hit.load());
     }
-
 };
 
 inline FiniteLightEndpoint sample_finite_light_endpoint(const GpuLightSet &lights, const GpuLightSampler &sampler,
@@ -142,12 +141,14 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                         result.radiance.store(endpoint.radiance.load());
                         result.endpoint.store(endpoint.hit.load());
                         result.endpoint.t.store(distance);
-                        result.pdf.store(selected_light_pdf(checked_light_area_pdf(endpoint.conditional_area_pdf.load(), distance_squared,
-                                                                      absolute(cosine), invalid),
+                        result.pdf.store(
+                            selected_light_pdf(checked_light_area_pdf(endpoint.conditional_area_pdf.load(),
+                                                                      distance_squared, absolute(cosine), invalid),
                                                endpoint.source_pmf.load()));
-                        result.shadow.store(area_shadow_ray(receiver.position.load(), receiver.ng.load(), endpoint.position.load(),
-                                                        endpoint.normal.load(), result.wi.load(), receiver.position_error.load(),
-                                                        endpoint.position_error.load(), endpoint.traversal_error.load()));
+                        result.shadow.store(
+                            area_shadow_ray(receiver.position.load(), receiver.ng.load(), endpoint.position.load(),
+                                            endpoint.normal.load(), result.wi.load(), receiver.position_error.load(),
+                                            endpoint.position_error.load(), endpoint.traversal_error.load()));
                     });
                 },
                 [&] {
@@ -161,28 +162,30 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                                 if_(cosine >= endpoint.spot_outer_cos.load(), [&] { falloff.store(1.f); });
                             },
                             [&] {
-                                const auto t = clamp((cosine - endpoint.spot_outer_cos.load()) /
-                                                         (endpoint.spot_inner_cos.load() - endpoint.spot_outer_cos.load()),
-                                                     0.f, 1.f);
+                                const auto t =
+                                    clamp((cosine - endpoint.spot_outer_cos.load()) /
+                                              (endpoint.spot_inner_cos.load() - endpoint.spot_outer_cos.load()),
+                                          0.f, 1.f);
                                 falloff.store(t * t * t * t);
                             });
                     });
                     result.valid.store(falloff.load() > 0.f);
                     result.pdf.store(discrete_pdf(endpoint.source_pmf.load()));
                     result.radiance.store(scale(endpoint.radiance.load(), falloff.load() / distance_squared));
-                    const auto origin =
-                        offset_ray_origin(receiver.position.load(), receiver.ng.load(), result.wi.load(), receiver.position_error.load());
+                    const auto origin = offset_ray_origin(receiver.position.load(), receiver.ng.load(),
+                                                          result.wi.load(), receiver.position_error.load());
                     const auto connection = endpoint.position.load() - origin;
                     const auto shadow_distance = sqrt(dot3(connection, connection));
                     result.shadow.store(Ray{origin, scale(connection, 1.f / shadow_distance), Float{0.f},
-                                        next_float_down(shadow_distance)});
+                                            next_float_down(shadow_distance)});
                 });
         });
     });
     return result;
 }
 
-inline DirectLightSample evaluate_finite_endpoint(V3 receiver, const FiniteLightEndpoint &endpoint, Var<std::uint32_t> &invalid) {
+inline DirectLightSample evaluate_finite_endpoint(V3 receiver, const FiniteLightEndpoint &endpoint,
+                                                  Var<std::uint32_t> &invalid) {
     const Surface reference{Float3{receiver},
                             Float3{runes::float3{}},
                             Float3{runes::float3{}},
@@ -194,7 +197,8 @@ inline DirectLightSample evaluate_finite_endpoint(V3 receiver, const FiniteLight
 }
 
 inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightSampler &sampler, const GpuScene &scene,
-                                      const Surface &reference, U selection, F index, F u, F v, Var<std::uint32_t> &invalid) {
+                                      const Surface &reference, U selection, F index, F u, F v,
+                                      Var<std::uint32_t> &invalid) {
     DirectLightSample result;
     if (!lights.count) return result;
     const auto selected = sample_light_source(sampler, reference.position.load(), selection);
@@ -215,9 +219,11 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
                 result.endpoint.store(light.hit.load());
                 result.endpoint.t.store(sqrt(distance_squared));
                 result.pdf.store(selected_light_pdf(
-                    checked_light_area_pdf(light.pdf.load(), distance_squared, absolute(cosine), invalid), selected.pmf));
-                result.shadow.store(area_shadow_ray(reference.position.load(), reference.ng.load(), light.position.load(), light.normal.load(), wi,
-                                                reference.position_error.load(), light.position_error.load(), light.traversal_error.load()));
+                    checked_light_area_pdf(light.pdf.load(), distance_squared, absolute(cosine), invalid),
+                    selected.pmf));
+                result.shadow.store(area_shadow_ray(
+                    reference.position.load(), reference.ng.load(), light.position.load(), light.normal.load(), wi,
+                    reference.position_error.load(), light.position_error.load(), light.traversal_error.load()));
             });
         });
     };
@@ -227,8 +233,9 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
         result.wi.store(light.wi);
         result.radiance.store(light.radiance);
         result.pdf.store(selected_light_pdf(light.pdf, selected.pmf));
-        result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(), light.wi, reference.position_error.load()),
-                            light.wi, Float{0.f}, Float{ray_max}});
+        result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(), light.wi,
+                                                  reference.position_error.load()),
+                                light.wi, Float{0.f}, Float{ray_max}});
     };
     if (lights.area.count) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Area), area);
     if (lights.environment.enabled)
@@ -246,8 +253,9 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
                     result.valid.store(true);
                     result.wi.store(-xyz(d));
                     result.radiance.store(xyz(intensity));
-                    result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(), result.wi.load(), reference.position_error.load()),
-                            result.wi.load(), Float{0.f}, Float{ray_max}});
+                    result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(),
+                                                              result.wi.load(), reference.position_error.load()),
+                                            result.wi.load(), Float{0.f}, Float{ray_max}});
                 },
                 [&] {
                     result.finite.store(true);
@@ -273,11 +281,12 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
                         });
                         result.valid.store(falloff.load() > 0.f);
                         result.radiance.store(scale(xyz(intensity), falloff.load() / distance2));
-                        const auto origin =
-                            offset_ray_origin(reference.position.load(), reference.ng.load(), result.wi.load(), reference.position_error.load());
+                        const auto origin = offset_ray_origin(reference.position.load(), reference.ng.load(),
+                                                              result.wi.load(), reference.position_error.load());
                         const auto connection = xyz(p) - origin;
                         const auto distance = sqrt(dot3(connection, connection));
-                        result.shadow.store(Ray{origin, scale(connection, 1.f / distance), Float{0.f}, next_float_down(distance)});
+                        result.shadow.store(
+                            Ray{origin, scale(connection, 1.f / distance), Float{0.f}, next_float_down(distance)});
                     });
                 });
         });

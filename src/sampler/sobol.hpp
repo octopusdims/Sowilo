@@ -102,7 +102,10 @@ class SobolSampler {
                         [&] { word.store(word.load() ^ directions_->read(dimension_.load() * 32u + bit)); });
                 });
             },
-            [&] { word.store(sampling::sobol_hash(pixel_.load(), sample_.load(), dimension_.load(), UInt{seed_.load() ^ high_})); });
+            [&] {
+                word.store(
+                    sampling::sobol_hash(pixel_.load(), sample_.load(), dimension_.load(), UInt{seed_.load() ^ high_}));
+            });
         dimension_.store(dimension_.load() + 1u);
         return word.load();
     }

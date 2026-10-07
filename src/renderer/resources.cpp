@@ -50,8 +50,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
                 const auto st = material_extinction_upper(*medium.material), a = medium.material->albedo->lower;
                 // Determine support before multiplying coefficients. A tiny
                 // per-unit absorption can remain nonzero after density scaling.
-                absorbing = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) ||
-                            (st.z > 0.f && a.z < 1.f);
+                absorbing = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) || (st.z > 0.f && a.z < 1.f);
             }
         }
         const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && absorbing;
@@ -80,20 +79,21 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     const auto environment =
         host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     const auto lights = make_light_set(host, environment);
-    const auto decision=choose_volume_direct_sampling(settings.volume_direct_sampling,host,lights,regions);
-    result.volume_direct_sampling=decision.effective;
-    result.volume_direct_sampling_reason=decision.reason;
-    result.volume_optical_depth_bound=decision.optical_depth_bound;
-    if(settings.volume_direction_guide==VolumeDirectionGuideKind::LightingCache) {
-        StartupTimer cache{metrics,"volume_direction_guide_prepare"};
-        if(const auto domain=volume_guide_domain(host.media,regions))
-            result.volume_direction_guide=upload_direction_guide(device,make_direction_guide(lights,environment,*domain));
-        if(metrics) {
-            metrics->count("volume_direction_guide_enabled",result.volume_direction_guide.enabled?1u:0u);
-            metrics->count("volume_direction_guide_bytes",result.volume_direction_guide.upload_bytes);
-            if(result.volume_direction_guide.enabled) {
-                metrics->count("volume_resource_count",1u);
-                metrics->count("volume_gpu_bytes",result.volume_direction_guide.upload_bytes);
+    const auto decision = choose_volume_direct_sampling(settings.volume_direct_sampling, host, lights, regions);
+    result.volume_direct_sampling = decision.effective;
+    result.volume_direct_sampling_reason = decision.reason;
+    result.volume_optical_depth_bound = decision.optical_depth_bound;
+    if (settings.volume_direction_guide == VolumeDirectionGuideKind::LightingCache) {
+        StartupTimer cache{metrics, "volume_direction_guide_prepare"};
+        if (const auto domain = volume_guide_domain(host.media, regions))
+            result.volume_direction_guide =
+                upload_direction_guide(device, make_direction_guide(lights, environment, *domain));
+        if (metrics) {
+            metrics->count("volume_direction_guide_enabled", result.volume_direction_guide.enabled ? 1u : 0u);
+            metrics->count("volume_direction_guide_bytes", result.volume_direction_guide.upload_bytes);
+            if (result.volume_direction_guide.enabled) {
+                metrics->count("volume_resource_count", 1u);
+                metrics->count("volume_gpu_bytes", result.volume_direction_guide.upload_bytes);
             }
         }
     }

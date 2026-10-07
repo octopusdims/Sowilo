@@ -45,7 +45,8 @@ inline BoundarySample boundary(V3 wo, F alpha, F eta, F u, F v, bool reflection,
             auto sin2_t = maximum(1.f - cosine * cosine, 0.f) / (relative_eta.load() * relative_eta.load());
             if_(sin2_t < 1.f, [&] {
                 auto ct = sqrt(maximum(1.f - sin2_t, 0.f));
-                incoming.store(normalized(scale(outgoing, -1.f / relative_eta.load()) + scale(wm.load(), cosine / relative_eta.load() - ct)));
+                incoming.store(normalized(scale(outgoing, -1.f / relative_eta.load()) +
+                                          scale(wm.load(), cosine / relative_eta.load() - ct)));
                 valid.store((extract<2>(incoming.load()) < -1e-7f) & (fresnel < 1.f));
             });
         }
@@ -60,7 +61,8 @@ inline BoundarySample boundary(V3 wo, F alpha, F eta, F u, F v, bool reflection,
                 result.weight.store(fresnel * masking.load());
             else {
                 result.weight.store((1.f - fresnel) * masking.load());
-                if (mode == TransportMode::Radiance) result.weight.store(result.weight.load() / (relative_eta.load() * relative_eta.load()));
+                if (mode == TransportMode::Radiance)
+                    result.weight.store(result.weight.load() / (relative_eta.load() * relative_eta.load()));
             }
             result.valid.store(true);
         });
@@ -76,7 +78,7 @@ inline Float reflection_value(V3 wo, V3 wi, F alpha, F eta) {
         const auto wm = normalized(wo + wi);
         const auto g = 1.f / (1.f + ggx_lambda(wo, alpha) + ggx_lambda(wi, alpha));
         result.store(ggx_D(wm, alpha) * g * dielectric_fresnel(absolute(dot3(wo, wm)), eta) /
-                 maximum(4.f * extract<2>(wo) * extract<2>(wi), 1e-20f));
+                     maximum(4.f * extract<2>(wo) * extract<2>(wi), 1e-20f));
     });
     return result.load();
 }
@@ -147,7 +149,7 @@ inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed, TransportMode
                 // Index matching makes the top interface the identity, independently
                 // of its nominal roughness. This limit is exact and has no walk noise.
                 result.store(scale(bottom_value(m, wo, wi, conductor),
-                               attenuation(m.thickness.load(), wo) * attenuation(m.thickness.load(), wi)));
+                                   attenuation(m.thickness.load(), wo) * attenuation(m.thickness.load(), wi)));
             },
             [&] {
                 result.store(splat(reflection_value(wo, wi, m.alpha.load(), m.eta.load())));
@@ -181,8 +183,10 @@ inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed, TransportMode
                                         z.store(clamp(z.load() + wz * free_path, 0.f, m.thickness.load()));
                                         beta.store(beta.load() * m.layer_albedo.load());
                                         result.store(result.load() +
-                                                 scale(beta.load(), phase(w.load(), -exit.wi.load(), m.phase_g.load()) * exit.weight.load() / exit_cosine *
-                                                                 exp(-(m.thickness.load() - z.load()) / exit_cosine)));
+                                                     scale(beta.load(),
+                                                           phase(w.load(), -exit.wi.load(), m.phase_g.load()) *
+                                                               exit.weight.load() / exit_cosine *
+                                                               exp(-(m.thickness.load() - z.load()) / exit_cosine)));
                                         const auto u = random(state), v = random(state);
                                         w.store(sample_phase(w.load(), m.phase_g.load(), u, v));
                                     });
@@ -196,13 +200,16 @@ inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed, TransportMode
                             if_else(
                                 going_up,
                                 [&] {
-                                    const auto reflected = boundary(-w.load(), m.alpha.load(), m.eta.load(), u, v, true, mode);
+                                    const auto reflected =
+                                        boundary(-w.load(), m.alpha.load(), m.eta.load(), u, v, true, mode);
                                     beta.store(scale(beta.load(), reflected.weight.load()));
                                     w.store(reflected.wi.load());
                                 },
                                 [&] {
-                                    result.store(result.load() + scale(beta.load() * bottom_value(m, -w.load(), -exit.wi.load(), conductor),
-                                                            attenuation(m.thickness.load(), exit.wi.load()) * exit.weight.load()));
+                                    result.store(
+                                        result.load() +
+                                        scale(beta.load() * bottom_value(m, -w.load(), -exit.wi.load(), conductor),
+                                              attenuation(m.thickness.load(), exit.wi.load()) * exit.weight.load()));
                                     const auto reflected = sample_bottom(m, -w.load(), u, v, conductor);
                                     beta.store(beta.load() * reflected.weight.load());
                                     w.store(reflected.wi.load());
@@ -222,7 +229,7 @@ inline Evaluation evaluate(const BsdfParameters &m, const Surface &surface, V3 w
     Var<float> pdf = 0.f;
     if_((extract<2>(outgoing) > 1e-7f) & (extract<2>(incoming) > 1e-7f) & reflection_hemisphere(surface, wi), [&] {
         f.store(scale(value(m, outgoing, incoming, surface.scattering_seed.load(), mode, 10, conductor, volumes),
-                  shading_correction(surface, wi, mode)));
+                      shading_correction(surface, wi, mode)));
         pdf.store(proposal_pdf(outgoing, incoming, m.alpha.load(), m.eta.load()));
     });
     return {f.load(), solid_angle_pdf(pdf.load())};
@@ -253,7 +260,7 @@ inline Scatter sample(const BsdfParameters &m, const Surface &surface, F compone
                     const auto wi = normalized(frame.world(local.load()));
                     if_(reflection_hemisphere(surface, wi), [&] {
                         result.store(continuous_scatter(evaluate(m, surface, wi, mode, conductor, volumes), surface, wi,
-                                                    ScatterFlags::Reflection));
+                                                        ScatterFlags::Reflection));
                     });
                 });
             });

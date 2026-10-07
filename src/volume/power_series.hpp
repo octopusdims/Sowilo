@@ -31,8 +31,8 @@ inline UInt poisson_order(F lambda, Var<std::uint32_t> &state) {
            });
     return order.load();
 }
-inline Float3 single_term_series(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, Var<std::uint32_t> &invalid,
-                                 UInt medium, SeriesOrderDistribution distribution,
+inline Float3 single_term_series(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
+                                 Var<std::uint32_t> &invalid, UInt medium, SeriesOrderDistribution distribution,
                                  TrackingStatistics *statistics = nullptr, const RayOpticalDepth *prepared = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, false, statistics, false, QueryRole::Extinction);
     const auto ray = prepared ? prepared->clone() : measure_optical_depth(walker, limit, invalid);
@@ -52,14 +52,16 @@ inline Float3 single_term_series(const GpuVolumes &volumes, V3 origin, V3 direct
         for_(order.load(), [&](UInt i) {
             const auto sample = optical_depth_sample(walker, limit, ray.majorant.load(), open_random(state),
                                                      OpticalDepthMeasure::Majorant, invalid);
-            const auto ratio =
-                make_float3(1.f - extract<0>(sample) / ray.majorant.load(), 1.f - extract<1>(sample) / ray.majorant.load(),
-                            1.f - extract<2>(sample) / ray.majorant.load());
+            const auto ratio = make_float3(1.f - extract<0>(sample) / ray.majorant.load(),
+                                           1.f - extract<1>(sample) / ray.majorant.load(),
+                                           1.f - extract<2>(sample) / ray.majorant.load());
             if (distribution == SeriesOrderDistribution::Poisson)
                 factors.store(factors.load() * ratio);
             else {
                 log_factors.store(log_factors.load() + (series_log_components(ratio)));
-                log_coefficient.store(log_coefficient.load() + (log2(ray.majorant.load() / ((cast<float>(i) + 1.f) * q)) * std::numbers::ln2_v<float>));
+                log_coefficient.store(
+                    log_coefficient.load() +
+                    (log2(ray.majorant.load() / ((cast<float>(i) + 1.f) * q)) * std::numbers::ln2_v<float>));
             }
         });
     });
@@ -139,9 +141,9 @@ inline UInt poisson_cmf_99(F lambda) {
     return k.load();
 }
 
-inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed, Var<std::uint32_t> &invalid,
-                               UInt medium, TransmittanceKind scheme, TrackingStatistics *statistics = nullptr,
-                               const RayOpticalDepth *prepared = nullptr) {
+inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
+                               Var<std::uint32_t> &invalid, UInt medium, TransmittanceKind scheme,
+                               TrackingStatistics *statistics = nullptr, const RayOpticalDepth *prepared = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, false, statistics, false, QueryRole::Extinction);
     const auto ray = prepared ? prepared->clone() : measure_optical_depth(walker, limit, invalid);
     Var<runes::float3> log_sum = runes::float3{}, log_term = runes::float3{};
@@ -153,10 +155,12 @@ inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 directio
             // Subtract the local majorant before dividing by p, not the global
             // pivot after it: those are equivalent only for the majorant PDF.
             if (scheme == TransmittanceKind::PowerSeriesCmf)
-                return optical_depth_sample(walker, limit, ray.mean_mass.load(), open_random(state), OpticalDepthMeasure::Mean,
-                                            invalid, OpticalDepthIntegrand::MajorantResidual);
-            return splat(ray.majorant.load()) - optical_depth_sample(walker, limit, ray.majorant.load(), open_random(state),
-                                                              OpticalDepthMeasure::Majorant, invalid);
+                return optical_depth_sample(walker, limit, ray.mean_mass.load(), open_random(state),
+                                            OpticalDepthMeasure::Mean, invalid,
+                                            OpticalDepthIntegrand::MajorantResidual);
+            return splat(ray.majorant.load()) - optical_depth_sample(walker, limit, ray.majorant.load(),
+                                                                     open_random(state), OpticalDepthMeasure::Majorant,
+                                                                     invalid);
         };
         if (scheme == TransmittanceKind::PowerSeriesTruncated) {
             // Georgiev et al. 2019, Eq. 28: Poisson prefix length and Q_k.
@@ -164,7 +168,9 @@ inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 directio
             // the IID samples preserves the distribution of the prefix sum.
             order.store(poisson_order(ray.majorant.load(), state));
             Var<float> log_pmf = -ray.majorant.load();
-            for_(order.load(), [&](UInt i) { log_pmf.store(log_pmf.load() + (series_log(ray.majorant.load() / cast<float>(i + 1u)))); });
+            for_(order.load(), [&](UInt i) {
+                log_pmf.store(log_pmf.load() + (series_log(ray.majorant.load() / cast<float>(i + 1u))));
+            });
             Var<float> log_survival = poisson_log_survival(ray.majorant.load(), order.load(), log_pmf.load());
             log_sum.store(splat(-log_survival.load()));
             while_([&] { return (order.load() > 0u) & (invalid.load() == 0u); },
@@ -173,8 +179,9 @@ inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 directio
                        log_pmf.store(log_pmf.load() + (log_k - series_log(ray.majorant.load())));
                        log_survival.store(series_log_add(log_survival.load(), log_pmf.load()));
                        if_(order.load() == 1u, [&] { log_survival.store(0.f); });
-                       log_sum.store(series_log_add_components(
-                           splat(-log_survival.load()), series_log_components(sample_residual()) - splat(log_k) + log_sum.load()));
+                       log_sum.store(series_log_add_components(splat(-log_survival.load()),
+                                                               series_log_components(sample_residual()) - splat(log_k) +
+                                                                   log_sum.load()));
                        order.store(order.load() - (1u));
                    });
         }
@@ -187,8 +194,8 @@ inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 directio
                    [&] {
                        log_sum.store(series_log_add_components(log_sum.load(), log_term.load()));
                        order.store(order.load() + (1u));
-                       const auto next =
-                           log_term.load() + series_log_components(sample_residual()) - splat(series_log(cast<float>(order.load())));
+                       const auto next = log_term.load() + series_log_components(sample_residual()) -
+                                         splat(series_log(cast<float>(order.load())));
                        const auto log_probability = minimum(maximum_component(next), 0.f);
                        if_else(
                            series_log(open_random(state)) < log_probability,
@@ -204,13 +211,15 @@ inline Float3 truncated_series(const GpuVolumes &volumes, V3 origin, V3 directio
             while_([&] { return running.load() & (invalid.load() == 0u); },
                    [&] {
                        Var<float> continuation = 1.f;
-                       if_(order.load() >= guaranteed, [&] { continuation.store(ray.majorant.load() / cast<float>(order.load() + 1u)); });
+                       if_(order.load() >= guaranteed,
+                           [&] { continuation.store(ray.majorant.load() / cast<float>(order.load() + 1u)); });
                        if_else(
                            open_random(state) < continuation.load(),
                            [&] {
                                order.store(order.load() + (1u));
-                               log_term.store(log_term.load() + (series_log_components(sample_residual()) -
-                                           splat(series_log(cast<float>(order.load()) * continuation.load()))));
+                               log_term.store(log_term.load() +
+                                              (series_log_components(sample_residual()) -
+                                               splat(series_log(cast<float>(order.load()) * continuation.load()))));
                                log_sum.store(series_log_add_components(log_sum.load(), log_term.load()));
                            },
                            [&] { running.store(false); });

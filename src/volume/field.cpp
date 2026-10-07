@@ -25,14 +25,18 @@ template <class Point> void validate_points(const std::vector<Point> &points) {
         finite_value(points[i].position);
         if (i && !(points[i].position > points[i - 1].position))
             throw std::invalid_argument("volume field ramp positions must increase strictly");
-        if constexpr (std::is_same_v<Point, ScalarRampPoint>) finite_value(points[i].value);
-        else if (!finite(points[i].value)) throw std::invalid_argument("volume field color ramp must be finite");
+        if constexpr (std::is_same_v<Point, ScalarRampPoint>)
+            finite_value(points[i].value);
+        else if (!finite(points[i].value))
+            throw std::invalid_argument("volume field color ramp must be finite");
     }
 }
 template <class Point> Vec3 ramp_value(const std::vector<Point> &points, float x) {
     auto value = [](const Point &point) {
-        if constexpr (std::is_same_v<Point, ScalarRampPoint>) return replicate(point.value);
-        else return point.value;
+        if constexpr (std::is_same_v<Point, ScalarRampPoint>)
+            return replicate(point.value);
+        else
+            return point.value;
     };
     if (x <= points.front().position) return value(points.front());
     if (x >= points.back().position) return value(points.back());
@@ -62,10 +66,13 @@ void remap_bounds(VolumeField &result) {
     // intermediate products instead of assuming fused contraction saves them.
     const float product_a = float(double(result.inputs[0]->lower.x) * result.scale);
     const float product_b = float(double(result.inputs[0]->upper.x) * result.scale);
-    finite_value(product_a); finite_value(product_b);
+    finite_value(product_a);
+    finite_value(product_b);
     const float a = product_a + result.offset, b = product_b + result.offset;
-    finite_value(a); finite_value(b);
-    result.lower = replicate(std::min(a, b)); result.upper = replicate(std::max(a, b));
+    finite_value(a);
+    finite_value(b);
+    result.lower = replicate(std::min(a, b));
+    result.upper = replicate(std::max(a, b));
 }
 } // namespace
 
@@ -86,8 +93,8 @@ unsigned validate_volume_field(const VolumeFieldRef &field) {
             node->lower.y > node->upper.y || node->lower.z > node->upper.z)
             throw std::invalid_argument("volume field range must be finite and ordered");
         if (node->type == VolumeFieldType::Scalar &&
-            (node->lower.x != node->lower.y || node->lower.x != node->lower.z ||
-             node->upper.x != node->upper.y || node->upper.x != node->upper.z))
+            (node->lower.x != node->lower.y || node->lower.x != node->lower.z || node->upper.x != node->upper.y ||
+             node->upper.x != node->upper.z))
             throw std::invalid_argument("scalar volume field range must be scalar");
         VolumeField expected;
         expected.inputs = node->inputs;
@@ -112,32 +119,44 @@ unsigned validate_volume_field(const VolumeFieldRef &field) {
             expected.upper = replicate(node->binding.asset->range_max);
             break;
         case VolumeFieldOp::Remap:
-            scalar(node->inputs[0]); finite_value(node->scale); finite_value(node->offset);
+            scalar(node->inputs[0]);
+            finite_value(node->scale);
+            finite_value(node->offset);
             if (node->type != VolumeFieldType::Scalar) throw std::invalid_argument("remap result must be scalar");
             self(self, node->inputs[0]);
-            expected.scale = node->scale; expected.offset = node->offset;
-            remap_bounds(expected); input_count = 1;
+            expected.scale = node->scale;
+            expected.offset = node->offset;
+            remap_bounds(expected);
+            input_count = 1;
             break;
         case VolumeFieldOp::ScalarRamp:
-            scalar(node->inputs[0]); validate_points(node->scalar_points);
+            scalar(node->inputs[0]);
+            validate_points(node->scalar_points);
             if (node->type != VolumeFieldType::Scalar) throw std::invalid_argument("scalar ramp result must be scalar");
             self(self, node->inputs[0]);
-            ramp_bounds(expected, node->scalar_points); input_count = 1;
+            ramp_bounds(expected, node->scalar_points);
+            input_count = 1;
             break;
         case VolumeFieldOp::ColorRamp:
-            scalar(node->inputs[0]); validate_points(node->color_points);
+            scalar(node->inputs[0]);
+            validate_points(node->color_points);
             if (node->type != VolumeFieldType::Color) throw std::invalid_argument("color ramp result must be RGB");
             self(self, node->inputs[0]);
-            ramp_bounds(expected, node->color_points); input_count = 1;
+            ramp_bounds(expected, node->color_points);
+            input_count = 1;
             break;
         case VolumeFieldOp::Rgb:
             if (node->type != VolumeFieldType::Color) throw std::invalid_argument("RGB compose result must be RGB");
-            for (const auto &input : node->inputs) { scalar(input); self(self, input); }
+            for (const auto &input : node->inputs) {
+                scalar(input);
+                self(self, input);
+            }
             expected.lower = {node->inputs[0]->lower.x, node->inputs[1]->lower.x, node->inputs[2]->lower.x};
             expected.upper = {node->inputs[0]->upper.x, node->inputs[1]->upper.x, node->inputs[2]->upper.x};
             input_count = 3;
             break;
-        default: throw std::invalid_argument("unknown volume field operation");
+        default:
+            throw std::invalid_argument("unknown volume field operation");
         }
         for (unsigned i = input_count; i < node->inputs.size(); ++i)
             if (node->inputs[i]) throw std::invalid_argument("volume field operation has extra inputs");
@@ -172,32 +191,45 @@ VolumeFieldRef field_grid(FieldBinding binding) {
     return finish(std::move(result));
 }
 VolumeFieldRef field_remap(VolumeFieldRef input, float scale, float offset) {
-    scalar(input); finite_value(scale); finite_value(offset);
+    scalar(input);
+    finite_value(scale);
+    finite_value(offset);
     VolumeField result;
     result.op = VolumeFieldOp::Remap;
     result.inputs[0] = std::move(input);
-    result.scale = scale; result.offset = offset;
+    result.scale = scale;
+    result.offset = offset;
     remap_bounds(result);
     return finish(std::move(result));
 }
 VolumeFieldRef field_scalar_ramp(VolumeFieldRef input, std::vector<ScalarRampPoint> points) {
-    scalar(input); validate_points(points);
+    scalar(input);
+    validate_points(points);
     VolumeField result;
-    result.op = VolumeFieldOp::ScalarRamp; result.inputs[0] = std::move(input);
-    ramp_bounds(result, points); result.scalar_points = std::move(points);
+    result.op = VolumeFieldOp::ScalarRamp;
+    result.inputs[0] = std::move(input);
+    ramp_bounds(result, points);
+    result.scalar_points = std::move(points);
     return finish(std::move(result));
 }
 VolumeFieldRef field_color_ramp(VolumeFieldRef input, std::vector<ColorRampPoint> points) {
-    scalar(input); validate_points(points);
+    scalar(input);
+    validate_points(points);
     VolumeField result;
-    result.op = VolumeFieldOp::ColorRamp; result.type = VolumeFieldType::Color; result.inputs[0] = std::move(input);
-    ramp_bounds(result, points); result.color_points = std::move(points);
+    result.op = VolumeFieldOp::ColorRamp;
+    result.type = VolumeFieldType::Color;
+    result.inputs[0] = std::move(input);
+    ramp_bounds(result, points);
+    result.color_points = std::move(points);
     return finish(std::move(result));
 }
 VolumeFieldRef field_rgb(VolumeFieldRef r, VolumeFieldRef g, VolumeFieldRef b) {
-    scalar(r); scalar(g); scalar(b);
+    scalar(r);
+    scalar(g);
+    scalar(b);
     VolumeField result;
-    result.op = VolumeFieldOp::Rgb; result.type = VolumeFieldType::Color;
+    result.op = VolumeFieldOp::Rgb;
+    result.type = VolumeFieldType::Color;
     result.lower = {r->lower.x, g->lower.x, b->lower.x};
     result.upper = {r->upper.x, g->upper.x, b->upper.x};
     result.inputs = {std::move(r), std::move(g), std::move(b)};

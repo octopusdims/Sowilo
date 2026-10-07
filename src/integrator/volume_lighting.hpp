@@ -27,9 +27,10 @@ inline Float3 volume_light_radiance(const GpuScene &scene, const GpuMaterials &m
                 emitted.store(emitted.load() + (integral.segment.source_radiance.load()));
                 beta.store(integral.segment.continuation.throughput.load());
             } else
-                emitted.store(emitted.load() + volume::emission_integral(volumes, origin + scale(direction, start), direction,
-                                                              end - start, beta, sampling::pcg_step(volume_seed),
-                                                              invalid, current_medium, options.statistics));
+                emitted.store(emitted.load() + volume::emission_integral(volumes, origin + scale(direction, start),
+                                                                         direction, end - start, beta,
+                                                                         sampling::pcg_step(volume_seed), invalid,
+                                                                         current_medium, options.statistics));
         },
         [] {});
     return emitted.load();

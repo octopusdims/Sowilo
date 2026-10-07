@@ -31,19 +31,22 @@ class HostStage {
     std::string name_;
     std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
     bool finished_{};
+
   public:
     explicit HostStage(std::string name) : name_(std::move(name)) {
         std::cout << "host stage=" << name_ << " started" << std::endl;
     }
     void finish() {
-        const auto milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count();
+        const auto milliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count();
         std::cout << "host stage=" << name_ << " wall_ms=" << milliseconds << " completed" << std::endl;
         finished_ = true;
     }
     ~HostStage() {
         if (!finished_) {
             try {
-                const auto milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count();
+                const auto milliseconds =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count();
                 std::cout << "host stage=" << name_ << " wall_ms=" << milliseconds << " interrupted" << std::endl;
             } catch (...) {
             }
@@ -61,8 +64,8 @@ PreparationObserver preparation_progress(std::string label) {
     };
 }
 MegaPathIntegrator construct_integrator(runes::Device &device, const GpuScene &geometry,
-                                       const RenderResources &resources, const RenderSettings &settings,
-                                       const std::string &label) {
+                                        const RenderResources &resources, const RenderSettings &settings,
+                                        const std::string &label) {
     HostStage stage(label + "/construct-integrator");
     const auto observer = preparation_progress(label);
     MegaPathIntegrator result(device, geometry, resources, width, height, settings, observer);
@@ -80,8 +83,8 @@ void batch_progress(const BatchStatistics &batch, const std::string &label) {
         std::cout << "unavailable";
     std::cout << std::endl;
 }
-BatchStatistics render_batch(runes::Device &, MegaPathIntegrator &integrator, unsigned count,
-                            const std::string &label, runes::ThreadgroupSize group = {8, 8, 1}) {
+BatchStatistics render_batch(runes::Device &, MegaPathIntegrator &integrator, unsigned count, const std::string &label,
+                             runes::ThreadgroupSize group = {8, 8, 1}) {
     HostStage stage(label + "/render-batch");
     const auto result = integrator.render_batch(count, group);
     batch_progress(result, label);
@@ -94,8 +97,8 @@ bool same_bits(Vec3 a, Vec3 b) {
            std::bit_cast<std::uint32_t>(a.z) == std::bit_cast<std::uint32_t>(b.z);
 }
 void same_film(const Film &a, const Film &b, const std::string &message) {
-    check(a.width() == b.width() && a.height() == b.height() &&
-              a.samples_per_pixel() == b.samples_per_pixel() && a.sums().size() == b.sums().size(),
+    check(a.width() == b.width() && a.height() == b.height() && a.samples_per_pixel() == b.samples_per_pixel() &&
+              a.sums().size() == b.sums().size(),
           message + " metadata");
     for (std::size_t i = 0; i != a.sums().size(); ++i) {
         check(finite(a.sums()[i]) && finite(b.sums()[i]) && same_bits(a.sums()[i], b.sums()[i]),
@@ -159,7 +162,8 @@ HostScene fixture(bool rayleigh = false) {
                           .sigma_a = {.025f, .02f, .01f},
                           .sigma_s = {.035f, .06f, .09f},
                           .g = -.25f});
-    host.volumes.push_back({.name = "overlapping fog", .medium_index = 1, .bounds = {{.5f, .5f, .5f}, {6.5f, 6.5f, 6.5f}}});
+    host.volumes.push_back(
+        {.name = "overlapping fog", .medium_index = 1, .bounds = {{.5f, .5f, .5f}, {6.5f, 6.5f, 6.5f}}});
     if (rayleigh) {
         auto closure = std::make_shared<MediumPhase>();
         closure->kind = PhaseKind::Rayleigh;
@@ -167,10 +171,13 @@ HostScene fixture(bool rayleigh = false) {
         extra->extinction = {.06f, .04f, .09f};
         extra->albedo = field_constant(Vec3{.45f, .8f, .6f});
         extra->phase = std::move(closure);
-        Medium third;third.name = "overlapping Rayleigh";third.kind = MediumKind::Homogeneous;
-        third.material = std::move(extra);host.media.push_back(std::move(third));
-        host.volumes.push_back({.name = "Rayleigh fog", .medium_index = 2,
-                                .bounds = {{.5f, .5f, .5f}, {6.5f, 6.5f, 6.5f}}});
+        Medium third;
+        third.name = "overlapping Rayleigh";
+        third.kind = MediumKind::Homogeneous;
+        third.material = std::move(extra);
+        host.media.push_back(std::move(third));
+        host.volumes.push_back(
+            {.name = "Rayleigh fog", .medium_index = 2, .bounds = {{.5f, .5f, .5f}, {6.5f, 6.5f, 6.5f}}});
     }
     return host;
 }
@@ -179,8 +186,7 @@ HostScene fixture(bool rayleigh = false) {
 // state machine observable without a test-only capacity or estimator hook.
 // Candidate -> commit needs two stages; three or more proves scratch growth
 // caused at least one discarded and replayed candidate attempt.
-unsigned complete_urm(runes::Device &device, MegaPathIntegrator &integrator, unsigned count,
-                       const std::string &label) {
+unsigned complete_urm(runes::Device &device, MegaPathIntegrator &integrator, unsigned count, const std::string &label) {
     HostStage replay(label + "/complete-urm");
     const auto first = integrator.completed_spp();
     const auto previous = [&] {
@@ -223,15 +229,14 @@ unsigned complete_urm(runes::Device &device, MegaPathIntegrator &integrator, uns
             return stages;
         }
         check(integrator.completed_spp() == first, label + " published incomplete samples");
-        std::cout << "host replay=" << stage_label << " result=pending completed_spp="
-                  << integrator.completed_spp() << std::endl;
+        std::cout << "host replay=" << stage_label << " result=pending completed_spp=" << integrator.completed_spp()
+                  << std::endl;
     }
     throw std::runtime_error(label + " did not finish within twelve replay/publication stages");
 }
 
-void exercise(runes::Device &device, const HostScene &host, const GpuScene &geometry,
-                VolumeSamplingKind continuation, VolumeDirectSamplingKind direct, TransmittanceKind transmittance,
-                bool rayleigh = false) {
+void exercise(runes::Device &device, const HostScene &host, const GpuScene &geometry, VolumeSamplingKind continuation,
+              VolumeDirectSamplingKind direct, TransmittanceKind transmittance, bool rayleigh = false) {
     const std::string label = (rayleigh ? "rayleigh/" : "") + std::string{volume_sampling_name(continuation)} + "/" +
                               std::string{volume_direct_sampling_name(direct)} + "/" +
                               std::string{transmittance_name(transmittance)};
@@ -248,7 +253,8 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
     settings.functional.quadrature_samples = 2;
     const auto resources = [&] {
         HostStage stage(label + "/prepare-render-resources");
-        const auto result = prepare_render_resources(device, host, settings, preparation_progress(label + "/resources"));
+        const auto result =
+            prepare_render_resources(device, host, settings, preparation_progress(label + "/resources"));
         stage.finish();
         return result;
     }();
@@ -256,8 +262,7 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
               resources.volumes.runtime->heterogeneous,
           label + " must use actual compact heterogeneous resources");
     check(resources.volume_direction_guide.enabled && resources.volume_direction_guide.angular_enabled &&
-              !resources.volume_direction_guide.table.empty() &&
-              resources.volume_direction_guide.upload_bytes > 0,
+              !resources.volume_direction_guide.table.empty() && resources.volume_direction_guide.upload_bytes > 0,
           label + " did not enable the production lighting cache");
     check(resources.volume_direct_sampling == direct, label + " changed the explicit direct strategy");
 
@@ -285,7 +290,8 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
     same_film(whole.film(), split.film(), label + " whole/split beauty");
     same_film(whole.film(), whole.gpu_film().download(), label + " GPU Film download");
     for (const auto aov : aovs)
-        same_film(whole.aov(aov), split.aov(aov), label + " whole/split AOV " + std::string{aov_names[static_cast<unsigned>(aov)]});
+        same_film(whole.aov(aov), split.aov(aov),
+                  label + " whole/split AOV " + std::string{aov_names[static_cast<unsigned>(aov)]});
     check(positive_image(whole.film()), label + " must produce volume lighting");
     check(positive_image(whole.aov(Aov::Ng)), label + " must reach the visible terminal geometry for AOVs");
     const auto statistics = whole.volume_statistics();
@@ -317,22 +323,24 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
         // active, including candidate scratch replay and Film compensation.
         auto uninstrumented_settings = settings;
         uninstrumented_settings.volume_statistics = false;
-        auto uninstrumented = construct_integrator(device, geometry, resources, uninstrumented_settings, label + "/uninstrumented-aovs");
+        auto uninstrumented =
+            construct_integrator(device, geometry, resources, uninstrumented_settings, label + "/uninstrumented-aovs");
         (void)render_batch(device, uninstrumented, samples, label + "/uninstrumented-aovs");
         HostStage aov_readback(label + "/compare-uninstrumented-aovs-status");
         same_film(whole.film(), uninstrumented.film(), label + " statistics switch changed URM beauty");
         for (const auto aov : aovs)
             same_film(whole.aov(aov), uninstrumented.aov(aov),
-                      label + " statistics switch changed URM AOV " + std::string{aov_names[static_cast<unsigned>(aov)]});
+                      label + " statistics switch changed URM AOV " +
+                          std::string{aov_names[static_cast<unsigned>(aov)]});
         check(same_statistics(uninstrumented.volume_statistics(), VolumeStatistics{}) &&
                   uninstrumented.numerical_failure_pixels() == 0,
               label + " disabled URM statistics or numerical status");
         aov_readback.finish();
     }
     std::cout << label << " lighting-cache passed: " << width << 'x' << height << ", " << samples
-              << " spp, whole URM stages=" << stages << ", cache bytes="
-              << resources.volume_direction_guide.upload_bytes << ", coefficient queries="
-              << statistics.coefficient_queries << ", intervals=" << statistics.intervals
+              << " spp, whole URM stages=" << stages
+              << ", cache bytes=" << resources.volume_direction_guide.upload_bytes
+              << ", coefficient queries=" << statistics.coefficient_queries << ", intervals=" << statistics.intervals
               << ", direct connections=" << statistics.direct_connections << std::endl;
     configuration.finish();
 }
@@ -346,10 +354,10 @@ int main(int argc, char **argv) {
         auto configuration = requested;
         const bool rayleigh = configuration.starts_with("rayleigh-");
         if (rayleigh) configuration.remove_prefix(std::string_view{"rayleigh-"}.size());
-        check(argc <= 3 && (configuration == "all" || configuration == "collision-rrt" ||
-                               configuration == "mis-rrt" || configuration == "functional-urm" ||
-                               (rayleigh && configuration == "functional-rrt")),
-              "configuration must be all, collision-rrt, mis-rrt, functional-urm or rayleigh-{collision-rrt,functional-rrt,mis-rrt,functional-urm}");
+        check(
+            argc <= 3 && (configuration == "all" || configuration == "collision-rrt" || configuration == "mis-rrt" ||
+                          configuration == "functional-urm" || (rayleigh && configuration == "functional-rrt")),
+            "configuration must be all, collision-rrt, mis-rrt, functional-urm or rayleigh-{collision-rrt,functional-rrt,mis-rrt,functional-urm}");
         std::cout << "host requested_configuration=" << requested << " resolution=" << width << 'x' << height
                   << " spp=" << samples << " seed=90319 depth=2" << std::endl;
         auto device = [&] {
@@ -375,8 +383,8 @@ int main(int argc, char **argv) {
             exercise(device, host, geometry, VolumeSamplingKind::Collision, VolumeDirectSamplingKind::Collision,
                      TransmittanceKind::ResidualRatio, rayleigh);
         if (configuration == "all" || configuration == "mis-rrt")
-            exercise(device, host, geometry, VolumeSamplingKind::Collision, VolumeDirectSamplingKind::DistanceEquiangularMis,
-                     TransmittanceKind::ResidualRatio, rayleigh);
+            exercise(device, host, geometry, VolumeSamplingKind::Collision,
+                     VolumeDirectSamplingKind::DistanceEquiangularMis, TransmittanceKind::ResidualRatio, rayleigh);
         if (rayleigh && (configuration == "all" || configuration == "functional-rrt"))
             exercise(device, host, geometry, VolumeSamplingKind::Functional, VolumeDirectSamplingKind::Collision,
                      TransmittanceKind::ResidualRatio, true);

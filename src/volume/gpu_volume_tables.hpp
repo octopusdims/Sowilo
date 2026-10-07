@@ -59,9 +59,17 @@ inline constexpr unsigned material_meta_stride = 2, material_value_stride = 3;
 inline constexpr unsigned field_node_meta_stride = 2, field_node_value_stride = 6;
 inline constexpr unsigned cell_value_stride = 8, emitter_value_stride = 7;
 enum RegionFlag : std::uint32_t {
-    Grid = 1u, Material = 2u, Unbounded = 4u, Emissive = 8u, Thermal = 16u,
-    ExtinctionVarying = 32u, ScatteringVarying = 64u, EmissionVarying = 128u,
-    TemperatureVarying = 256u, TrilinearControl = 512u, ScatteringSupport = 1024u,
+    Grid = 1u,
+    Material = 2u,
+    Unbounded = 4u,
+    Emissive = 8u,
+    Thermal = 16u,
+    ExtinctionVarying = 32u,
+    ScatteringVarying = 64u,
+    EmissionVarying = 128u,
+    TemperatureVarying = 256u,
+    TrilinearControl = 512u,
+    ScatteringSupport = 1024u,
 };
 enum FieldFlag : std::uint32_t { Scalar = 1u, Constant = 2u };
 // Meta header 0: regions base/count, materials base/count.
@@ -91,7 +99,7 @@ enum FieldFlag : std::uint32_t { Scalar = 1u, Constant = 2u };
 // Emitter meta: node value base/count, emitter value base, region ID.
 // Emitter values: unit_to_world[3], world_to_unit[3], CDFlo/hi/volume scale.
 // Emitter node: CDFlo/hi/unit PDF/bitcast(local child index).
-}
+} // namespace volume_table
 } // namespace sowilo
 
 namespace sowilo::gpu::volume {
@@ -106,45 +114,69 @@ inline unsigned runtime_region_storage_capacity(std::uint32_t region_count) {
 // prevents a default alternative from recording an extra private allocation.
 // std::visit dispatches while recording, never in the generated GPU program.
 template <typename T> class RuntimePrivateArray {
-    using Storage = std::variant<std::monostate,
-        Array<T, 1>, Array<T, 2>, Array<T, 4>, Array<T, 8>,
-        Array<T, 16>, Array<T, 32>, Array<T, 64>, Array<T, 128>>;
+    using Storage = std::variant<std::monostate, Array<T, 1>, Array<T, 2>, Array<T, 4>, Array<T, 8>, Array<T, 16>,
+                                 Array<T, 32>, Array<T, 64>, Array<T, 128>>;
     Storage storage_;
+
   public:
     explicit RuntimePrivateArray(unsigned capacity = 64u) {
         switch (capacity) {
-        case 1u: storage_.template emplace<Array<T, 1>>(); break;
-        case 2u: storage_.template emplace<Array<T, 2>>(); break;
-        case 4u: storage_.template emplace<Array<T, 4>>(); break;
-        case 8u: storage_.template emplace<Array<T, 8>>(); break;
-        case 16u: storage_.template emplace<Array<T, 16>>(); break;
-        case 32u: storage_.template emplace<Array<T, 32>>(); break;
-        case 64u: storage_.template emplace<Array<T, 64>>(); break;
-        case 128u: storage_.template emplace<Array<T, 128>>(); break;
-        default: throw std::invalid_argument("invalid volume private storage bucket");
+        case 1u:
+            storage_.template emplace<Array<T, 1>>();
+            break;
+        case 2u:
+            storage_.template emplace<Array<T, 2>>();
+            break;
+        case 4u:
+            storage_.template emplace<Array<T, 4>>();
+            break;
+        case 8u:
+            storage_.template emplace<Array<T, 8>>();
+            break;
+        case 16u:
+            storage_.template emplace<Array<T, 16>>();
+            break;
+        case 32u:
+            storage_.template emplace<Array<T, 32>>();
+            break;
+        case 64u:
+            storage_.template emplace<Array<T, 64>>();
+            break;
+        case 128u:
+            storage_.template emplace<Array<T, 128>>();
+            break;
+        default:
+            throw std::invalid_argument("invalid volume private storage bucket");
         }
     }
-    template <typename I> Value<T> read(I &&index,
-        const std::source_location &where = std::source_location::current()) const {
-        return std::visit([&](const auto &array) -> Value<T> {
-            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
-                throw std::logic_error("volume private storage is not initialized");
-            else return array.read(std::forward<I>(index), where);
-        }, storage_);
+    template <typename I>
+    Value<T> read(I &&index, const std::source_location &where = std::source_location::current()) const {
+        return std::visit(
+            [&](const auto &array) -> Value<T> {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
+                    throw std::logic_error("volume private storage is not initialized");
+                else
+                    return array.read(std::forward<I>(index), where);
+            },
+            storage_);
     }
-    template <typename I, typename V> void write(I &&index, V &&value,
-        const std::source_location &where = std::source_location::current()) const {
-        std::visit([&](const auto &array) {
-            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
-                throw std::logic_error("volume private storage is not initialized");
-            else array.write(std::forward<I>(index), std::forward<V>(value), where);
-        }, storage_);
+    template <typename I, typename V>
+    void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
+        std::visit(
+            [&](const auto &array) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(array)>, std::monostate>)
+                    throw std::logic_error("volume private storage is not initialized");
+                else
+                    array.write(std::forward<I>(index), std::forward<V>(value), where);
+            },
+            storage_);
     }
 };
 inline Float3 table_transform(const GpuVolumeTables &tables, U row, V3 p, bool point = true) {
     const auto x = tables.values->read(row), y = tables.values->read(row + 1u), z = tables.values->read(row + 2u);
     auto dot = [&](V4 r) {
-        Var<float> result = extract<0>(p)*extract<0>(r) + extract<1>(p)*extract<1>(r) + extract<2>(p)*extract<2>(r);
+        Var<float> result =
+            extract<0>(p) * extract<0>(r) + extract<1>(p) * extract<1>(r) + extract<2>(p) * extract<2>(r);
         if (point) result.store(result.load() + extract<3>(r));
         return result.load();
     };
@@ -155,8 +187,11 @@ inline Float3 table_transform(const GpuVolumeTables &tables, U row, V3 p, bool p
 struct TableRegion {
     const GpuVolumeTables &tables;
     UInt id, flags, medium_id, material_id, density_asset, cells, cell_count, value_base, temperature_asset;
+
   private:
-    struct Metadata { UInt4 identity, storage; };
+    struct Metadata {
+        UInt4 identity, storage;
+    };
     static Metadata read_metadata(const GpuVolumeTables &tables, U index) {
         const auto header = tables.meta->read(0u);
         const auto base = extract<0>(header) + index * volume_table::region_meta_stride;
@@ -165,8 +200,9 @@ struct TableRegion {
     TableRegion(const GpuVolumeTables &tables, U index, const Metadata &meta)
         : tables(tables), id(index), flags(extract<0>(meta.identity)), medium_id(extract<1>(meta.identity)),
           material_id(extract<2>(meta.identity)), density_asset(extract<3>(meta.identity)),
-          cells(extract<0>(meta.storage)), cell_count(extract<1>(meta.storage)),
-          value_base(extract<2>(meta.storage)), temperature_asset(extract<3>(meta.storage)) {}
+          cells(extract<0>(meta.storage)), cell_count(extract<1>(meta.storage)), value_base(extract<2>(meta.storage)),
+          temperature_asset(extract<3>(meta.storage)) {}
+
   public:
     // Every metadata value is read exactly once at construction. Copies retain
     // those snapshots and record no metadata loads or writable device locals.
@@ -181,21 +217,17 @@ struct TableRegion {
         return tables.meta->read(extract<2>(header) + material_id * volume_table::material_meta_stride + row);
     }
     UInt4 cell(U index) const { return tables.meta->read(cells + index); }
-    Float4 cell_value(U index, unsigned row) const {
-        return tables.values->read(extract<1>(cell(index)) + row);
-    }
+    Float4 cell_value(U index, unsigned row) const { return tables.values->read(extract<1>(cell(index)) + row); }
     Float3 extinction_proxy() const {
         Var<runes::float3> result = xyz(value(10)) + xyz(value(11));
-        if (tables.recording.may_have_region(volume_table::Material)) if_(has(volume_table::Material), [&] {
-            result.store(xyz(tables.values->read(extract<3>(material(1)) + 2u)));
-        });
+        if (tables.recording.may_have_region(volume_table::Material))
+            if_(has(volume_table::Material),
+                [&] { result.store(xyz(tables.values->read(extract<3>(material(1)) + 2u))); });
         return result.load();
     }
     Float3 extinction_upper() const { return xyz(cell_value(UInt{0u}, 0)); }
     Float3 extinction_lower() const { return xyz(cell_value(UInt{0u}, 1)); }
-    Bool extinction_constant() const {
-        return !has(volume_table::Grid | volume_table::ExtinctionVarying);
-    }
+    Bool extinction_constant() const { return !has(volume_table::Grid | volume_table::ExtinctionVarying); }
     Bool scattering_constant() const {
         return !has(volume_table::Grid | volume_table::ExtinctionVarying | volume_table::ScatteringVarying);
     }

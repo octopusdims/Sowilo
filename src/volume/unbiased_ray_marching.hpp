@@ -106,12 +106,13 @@ inline Float3 urm_endpoint_difference(Walker &walker, F limit, F guide_mass, Var
                });
                t.store(segment.end.load());
            });
-    if_((last_rate.load() > 0.f) & (last.load() == limit),
-        [&] { end.store(scale(walker.heterogeneous_extinction(next_float_down(limit)), guide_mass / last_rate.load())); });
+    if_((last_rate.load() > 0.f) & (last.load() == limit), [&] {
+        end.store(scale(walker.heterogeneous_extinction(next_float_down(limit)), guide_mass / last_rate.load()));
+    });
     return end.load() - first.load();
 }
-inline Float3 urm_tuple(Walker &walker, F limit, F guide_mass, UInt taps, Var<std::uint32_t> &state, Var<std::uint32_t> &invalid,
-                        V3 endpoint_difference) {
+inline Float3 urm_tuple(Walker &walker, F limit, F guide_mass, UInt taps, Var<std::uint32_t> &state,
+                        Var<std::uint32_t> &invalid, V3 endpoint_difference) {
     const auto offset = open_random(state);
     Var<runes::float3> estimate = runes::float3{};
     OpticalDepthCursor cursor;
@@ -120,7 +121,8 @@ inline Float3 urm_tuple(Walker &walker, F limit, F guide_mass, UInt taps, Var<st
         const auto sample = cursor.sample(walker, limit, guide_mass, u, OpticalDepthMeasure::Mean, invalid);
         estimate.store(estimate.load() - (scale(sample, 1.f / cast<float>(taps))));
     });
-    if_(taps >= 6u, [&] { estimate.store(estimate.load() - (scale(endpoint_difference, (.5f - offset) / cast<float>(taps)))); });
+    if_(taps >= 6u,
+        [&] { estimate.store(estimate.load() - (scale(endpoint_difference, (.5f - offset) / cast<float>(taps)))); });
     return estimate.load();
 }
 inline Float3 unbiased_ray_marching(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
@@ -143,16 +145,20 @@ inline Float3 unbiased_ray_marching(const GpuVolumes &volumes, V3 origin, V3 dir
             const auto needed = order.load() + 1u;
             auto evaluate = [&] {
                 Var<runes::float3> endpoint_difference = runes::float3{};
-                if_(taps >= 6u,
-                    [&] { endpoint_difference.store(urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid)); });
+                if_(taps >= 6u, [&] {
+                    endpoint_difference.store(urm_endpoint_difference(walker, limit, ray.mean_mass.load(), invalid));
+                });
                 if (biased) {
-                    estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load())));
+                    estimate.store(urm_exp(urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid,
+                                                     endpoint_difference.load())));
                 } else {
                     const auto base = workspace->pixel * workspace->capacity;
                     for_(needed, [&](UInt i) {
-                        const auto tuple = urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid, endpoint_difference.load());
-                        if_else(order.load() == 0u, [&] { estimate.store(urm_exp(tuple)); },
-                                [&] { workspace->samples.write(base + i, tuple); });
+                        const auto tuple = urm_tuple(walker, limit, ray.mean_mass.load(), taps, state, invalid,
+                                                     endpoint_difference.load());
+                        if_else(
+                            order.load() == 0u, [&] { estimate.store(urm_exp(tuple)); },
+                            [&] { workspace->samples.write(base + i, tuple); });
                     });
                     if_(order.load() != 0u, [&] { estimate.store(urm_series(*workspace, order.load())); });
                 }

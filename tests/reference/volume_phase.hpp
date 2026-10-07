@@ -57,7 +57,8 @@ class PhaseMixture {
     // Use a RayPoint for sampled events so distance weights and phase support
     // share exactly the same coordinate arithmetic and half-open ray interval.
     PhaseMixture(const LegacyGpuVolumes &volumes, const RayPoint &point, const UInt &medium = UInt{0u},
-                 bool prepare_proposal_moment = false) : prepare_proposal_moment_(prepare_proposal_moment) {
+                 bool prepare_proposal_moment = false)
+        : prepare_proposal_moment_(prepare_proposal_moment) {
         for (const auto &v : volumes.regions) {
             if (!volume_has_scattering(v)) continue;
             RayDensityQuery query(v, point.origin, point.direction, point.limit, medium);
@@ -66,7 +67,8 @@ class PhaseMixture {
         prepare_proposal();
     }
     PhaseMixture(const LegacyGpuVolumes &volumes, V3 position, const UInt &medium = UInt{0u},
-                 bool prepare_proposal_moment = false) : prepare_proposal_moment_(prepare_proposal_moment) {
+                 bool prepare_proposal_moment = false)
+        : prepare_proposal_moment_(prepare_proposal_moment) {
         for (const auto &v : volumes.regions) {
             if (!volume_has_scattering(v)) continue;
             const auto p = transformed(v.world_to_local, position, true);
@@ -87,8 +89,9 @@ class PhaseMixture {
     // lobe masses used by sample/evaluate, including RGB overlap and dual HG.
     // Callers opt in at construction; the old phase path records no accumulation.
     Float proposal_first_moment() const {
-        Var<float> result=0.f;
-        if (prepare_proposal_moment_) if_(proposal_total.load()>0.f,[&]{result.store(proposal_moment.load()/proposal_total.load());});
+        Var<float> result = 0.f;
+        if (prepare_proposal_moment_)
+            if_(proposal_total.load() > 0.f, [&] { result.store(proposal_moment.load() / proposal_total.load()); });
         return result.load();
     }
     Evaluation evaluate(V3 w, V3 wi) const {
@@ -120,4 +123,4 @@ class PhaseMixture {
         return sample_phase(w, g.load(), u, v);
     }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::gpu::volume::reference

@@ -34,7 +34,9 @@ inline Scatter sample_diffuse_transmission(const BsdfParameters &m, const Surfac
     if_(maximum_component(m.color.load()) + maximum_component(m.transmittance.load()) > 0.f, [&] {
         const auto reflection = component < diffuse_reflection_probability(m);
         Var<runes::float3> local = cosine_hemisphere(u, v);
-        if_(!reflection, [&] { local.store(make_float3(extract<0>(local.load()), extract<1>(local.load()), -extract<2>(local.load()))); });
+        if_(!reflection, [&] {
+            local.store(make_float3(extract<0>(local.load()), extract<1>(local.load()), -extract<2>(local.load())));
+        });
         const auto wi = normalized(shading_frame(surface).world(local.load()));
         const auto evaluation = evaluate_diffuse_transmission(m, surface, wi, mode);
         result.store(continuous_scatter(evaluation, surface, wi, ScatterFlags::Reflection));

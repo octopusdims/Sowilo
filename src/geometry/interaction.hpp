@@ -51,7 +51,8 @@ inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, boo
             absolute(determinant) > 1e-9f,
             [&] {
                 result.dpdu.store(scale(scale(e1, dv2) - scale(e2, dv1), 1.f / determinant));
-                result.barycentric_derivatives.store(make_float4(dv2 / determinant, -dv1 / determinant, -du2 / determinant, du1 / determinant));
+                result.barycentric_derivatives.store(
+                    make_float4(dv2 / determinant, -dv1 / determinant, -du2 / determinant, du1 / determinant));
             },
             [&] {
                 const Frame frame{ng};
@@ -90,8 +91,10 @@ inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo,
             result.dpdv.store(frame.bitangent.load());
         });
         const auto d = data.barycentric_derivatives.load();
-        result.dndu.store(scale(normals.n1 - normals.n0, extract<0>(d)) + scale(normals.n2 - normals.n0, extract<1>(d)));
-        result.dndv.store(scale(normals.n1 - normals.n0, extract<2>(d)) + scale(normals.n2 - normals.n0, extract<3>(d)));
+        result.dndu.store(scale(normals.n1 - normals.n0, extract<0>(d)) +
+                          scale(normals.n2 - normals.n0, extract<1>(d)));
+        result.dndv.store(scale(normals.n1 - normals.n0, extract<2>(d)) +
+                          scale(normals.n2 - normals.n0, extract<3>(d)));
         if_(dot3(normals.raw_ns, ns) < 0.f, [&] {
             result.dndu.store(-result.dndu.load());
             result.dndv.store(-result.dndv.load());

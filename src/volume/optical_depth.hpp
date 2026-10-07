@@ -10,7 +10,8 @@ struct RayOpticalDepth {
     Var<float> mean_mass = 0.f;
     Var<float> residual_mass = 0.f;
     RayOpticalDepth clone() const {
-        return {homogeneous.load(), heterogeneous_length.load(), majorant.load(), mean_mass.load(), residual_mass.load()};
+        return {homogeneous.load(), heterogeneous_length.load(), majorant.load(), mean_mass.load(),
+                residual_mass.load()};
     }
 };
 inline Float optical_depth_mean_rate(const Interval &segment) {
@@ -28,8 +29,10 @@ inline void accumulate_optical_depth(RayOpticalDepth &ray, const Interval &segme
         ray.heterogeneous_length.store(ray.heterogeneous_length.load() + (length));
         ray.majorant.store(ray.majorant.load() + (rate * length));
         ray.mean_mass.store(ray.mean_mass.load() + (optical_depth_mean_rate(segment) * length));
-        ray.residual_mass.store(ray.residual_mass.load() + (maximum_component(segment.heterogeneous_extinction_bound.load() - segment.heterogeneous_extinction_minimum.load()) *
-            length));
+        ray.residual_mass.store(ray.residual_mass.load() +
+                                (maximum_component(segment.heterogeneous_extinction_bound.load() -
+                                                   segment.heterogeneous_extinction_minimum.load()) *
+                                 length));
     });
 }
 
@@ -51,7 +54,8 @@ enum class OpticalDepthIntegrand { Extinction, MajorantResidual };
 enum class OpticalDepthMeasure { Length, Majorant, Mean };
 inline Float optical_depth_density(const Interval &segment, OpticalDepthMeasure measure) {
     if (measure == OpticalDepthMeasure::Mean) return optical_depth_mean_rate(segment);
-    if (measure == OpticalDepthMeasure::Majorant) return maximum_component(segment.heterogeneous_extinction_bound.load());
+    if (measure == OpticalDepthMeasure::Majorant)
+        return maximum_component(segment.heterogeneous_extinction_bound.load());
     return Float{1.f};
 }
 
@@ -74,12 +78,14 @@ struct OpticalDepthCursor {
                        lower.store(segment.heterogeneous_extinction_minimum.load());
                        upper.store(segment.heterogeneous_extinction_bound.load());
                        density.store(0.f);
-                       if_(maximum_component(upper.load()) > 0.f, [&] { density.store(optical_depth_density(segment, measure)); });
+                       if_(maximum_component(upper.load()) > 0.f,
+                           [&] { density.store(optical_depth_density(segment, measure)); });
                        mass_end.store(mass_begin.load() + (end.load() - begin.load()) * density.load());
                    });
                    if_(invalid.load() != 0u, [&] { break_(); });
                    if_((density.load() > 0.f) & (target < mass_end.load()), [&] {
-                       const auto position = minimum(next_float_down(end.load()), begin.load() + (target - mass_begin.load()) / density.load());
+                       const auto position = minimum(next_float_down(end.load()),
+                                                     begin.load() + (target - mass_begin.load()) / density.load());
                        const auto extinction = walker.heterogeneous_extinction(position);
                        check_extinction(extinction, lower.load(), upper.load(), invalid);
                        const auto value = integrand == OpticalDepthIntegrand::MajorantResidual
@@ -94,7 +100,8 @@ struct OpticalDepthCursor {
         return estimate.load();
     }
 };
-inline Float3 optical_depth_sample(Walker &walker, F limit, F total, F u, OpticalDepthMeasure measure, Var<std::uint32_t> &invalid,
+inline Float3 optical_depth_sample(Walker &walker, F limit, F total, F u, OpticalDepthMeasure measure,
+                                   Var<std::uint32_t> &invalid,
                                    OpticalDepthIntegrand integrand = OpticalDepthIntegrand::Extinction) {
     OpticalDepthCursor cursor;
     return cursor.sample(walker, limit, total, u, measure, invalid, integrand);

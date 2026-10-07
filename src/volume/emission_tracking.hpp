@@ -6,8 +6,9 @@ namespace sowilo::gpu::volume {
 // Unbiased source integral on a fixed direction, with extinction (including
 // scattering) in the transmittance. No phase direction is sampled on this ray.
 // beta is retained across null mesh interfaces by the integrator.
-inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta, UInt seed,
-                                Var<std::uint32_t> &invalid, UInt medium = UInt{0u}, TrackingStatistics *statistics = nullptr) {
+inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
+                                UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
+                                TrackingStatistics *statistics = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, true, statistics, false);
     Var<runes::float3> emitted = runes::float3{};
     Var<std::uint32_t> state = seed;
@@ -20,13 +21,16 @@ inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 directi
                if_(invalid.load() != 0u, [&] { break_(); });
                if_(!segment.heterogeneous.load(), [&] {
                    emitted.store(emitted.load() + beta.load() * segment.homogeneous_emission.load() *
-                                           attenuation_integral(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
-                   beta.store(beta.load() * exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
+                                                      attenuation_integral(segment.homogeneous_extinction.load(),
+                                                                           segment.end.load() - t.load()));
+                   beta.store(beta.load() *
+                              exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
                    t.store(segment.end.load());
                    continue_();
                });
                if_(segment.candidate_rate.load() == 0.f, [&] {
-                   emitted.store(emitted.load() + scale(beta.load() * segment.homogeneous_emission.load(), segment.end.load() - t.load()));
+                   emitted.store(emitted.load() + scale(beta.load() * segment.homogeneous_emission.load(),
+                                                        segment.end.load() - t.load()));
                    t.store(segment.end.load());
                    continue_();
                });
@@ -41,8 +45,10 @@ inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 directi
                           const auto c = walker.coefficients(t.load());
                           check_majorant(c, segment.extinction_majorant.load(), invalid);
                           if_(invalid.load() != 0u, [&] { break_(); });
-                          emitted.store(emitted.load() + scale(beta.load() * c.emission.load(), 1.f / segment.candidate_rate.load()));
-                          beta.store(beta.load() * (splat(Float{1.f}) - scale(c.extinction.load(), 1.f / segment.candidate_rate.load())));
+                          emitted.store(emitted.load() +
+                                        scale(beta.load() * c.emission.load(), 1.f / segment.candidate_rate.load()));
+                          beta.store(beta.load() * (splat(Float{1.f}) -
+                                                    scale(c.extinction.load(), 1.f / segment.candidate_rate.load())));
                       });
            });
     // Validated extinction and checked majorants keep transmittance in [0,1].

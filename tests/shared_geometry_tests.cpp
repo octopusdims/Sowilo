@@ -68,8 +68,8 @@ void many_instances(const Device &device) {
         out.write(i * 4u + 1u, pack(surface.ng.load(), surface.footprint_v.load()));
         out.write(i * 4u + 2u, pack(surface_radiance(lights, geometry, hit, surface.wo.load()),
                                     cast<float>(area_id(lights.area, hit) == ~0u)));
-        out.write(i * 4u + 3u, make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()), extract<0>(surface.dpdu.load()),
-                                           extract<1>(surface.dpdv.load())));
+        out.write(i * 4u + 3u, make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()),
+                                           extract<0>(surface.dpdu.load()), extract<1>(surface.dpdv.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -167,7 +167,8 @@ void source_orientation(const Device &device) {
         const auto light = sample_area(lights.area, geometry, i, Float{.5625f}, Float{2.f / 3.f});
         out.write(i * 5u, pack(surface.ng.load(), extract<0>(surface.uv.load())));
         out.write(i * 5u + 1u, pack(surface.ns.load(), extract<1>(surface.uv.load())));
-        out.write(i * 5u + 2u, pack(light.normal.load(), extract<0>(area_emission(lights.area, geometry, hit, surface.wo.load()))));
+        out.write(i * 5u + 2u,
+                  pack(light.normal.load(), extract<0>(area_emission(lights.area, geometry, hit, surface.wo.load()))));
         out.write(i * 5u + 3u, pack(data.grad_u, surface.footprint_u.load()));
         out.write(i * 5u + 4u, pack(data.grad_v, surface.footprint_v.load()));
     };

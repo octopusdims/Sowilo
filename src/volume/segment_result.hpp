@@ -8,7 +8,9 @@ struct MediumContinuation {
     Collision collision;
     Var<runes::float3> throughput = runes::float3{};
     void store(const MediumContinuation &other) {
-        event.store(other.event.load()); collision.store(other.collision); throughput.store(other.throughput.load());
+        event.store(other.event.load());
+        collision.store(other.collision);
+        throughput.store(other.throughput.load());
     }
 };
 struct DirectDistanceSample {

@@ -16,28 +16,32 @@ inline Float3 tracking_transmittance(const GpuVolumes &volumes, V3 origin, V3 di
                check_interval(t.load(), segment.end.load(), invalid);
                if_(invalid.load() != 0u, [&] { break_(); });
                const auto parameters = tracking_segment(segment, estimator, options.control, invalid);
-               tr.store(tr.load() * exponential(segment.homogeneous_extinction.load() + parameters.control.c[0].load(), segment.end.load() - t.load()));
+               tr.store(tr.load() * exponential(segment.homogeneous_extinction.load() + parameters.control.c[0].load(),
+                                                segment.end.load() - t.load()));
                const auto rate = parameters.candidate_rate.load();
                if_(invalid.load() != 0u, [&] { break_(); });
                if_(rate == 0.f, [&] {
                    t.store(segment.end.load());
                    continue_();
                });
-               while_([&] { return (t.load() < segment.end.load()) & (invalid.load() == 0u) & (maximum_component(tr.load()) > 0.f); },
-                      [&] {
-                          const auto candidate = next_candidate(t.load(), rate, state);
-                          if_(candidate >= segment.end.load(), [&] {
-                              t.store(segment.end.load());
-                              break_();
-                          });
-                          t.store(candidate);
-                          const auto residual = checked_residual(walker, segment, parameters.control, t.load(), invalid);
-                          if_(invalid.load() != 0u, [&] { break_(); });
-                          tr.store(tr.load() * transmittance_event_weight(residual, rate, state, estimator));
-                          check_tracking_weight(tr.load(), invalid);
-                          if (estimator == TransmittanceKind::Ratio && options.roulette)
-                              transmittance_roulette(tr, state);
-                      });
+               while_(
+                   [&] {
+                       return (t.load() < segment.end.load()) & (invalid.load() == 0u) &
+                              (maximum_component(tr.load()) > 0.f);
+                   },
+                   [&] {
+                       const auto candidate = next_candidate(t.load(), rate, state);
+                       if_(candidate >= segment.end.load(), [&] {
+                           t.store(segment.end.load());
+                           break_();
+                       });
+                       t.store(candidate);
+                       const auto residual = checked_residual(walker, segment, parameters.control, t.load(), invalid);
+                       if_(invalid.load() != 0u, [&] { break_(); });
+                       tr.store(tr.load() * transmittance_event_weight(residual, rate, state, estimator));
+                       check_tracking_weight(tr.load(), invalid);
+                       if (estimator == TransmittanceKind::Ratio && options.roulette) transmittance_roulette(tr, state);
+                   });
            });
     check_tracking_weight(tr.load(), invalid);
     return tr.load();

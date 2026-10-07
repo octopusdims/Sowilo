@@ -47,14 +47,14 @@ inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primiti
     const auto a = scene.positions->read(extract<0>(indices)), b = scene.positions->read(extract<1>(indices)),
                c = scene.positions->read(extract<2>(indices));
     const auto base_transform = affine(scene.transforms, instance);
-    Var<runes::float4> x=base_transform.x,y=base_transform.y,z=base_transform.z;
+    Var<runes::float4> x = base_transform.x, y = base_transform.y, z = base_transform.z;
     if (!scene.velocities.empty() && scene.time) {
         const auto offset = scale(scene.velocities->read(instance), *scene.time);
         x.store(pack(xyz(x.load()), extract<3>(x.load()) + extract<0>(offset)));
         y.store(pack(xyz(y.load()), extract<3>(y.load()) + extract<1>(offset)));
         z.store(pack(xyz(z.load()), extract<3>(z.load()) + extract<2>(offset)));
     }
-    const Affine transform{x.load(),y.load(),z.load()};
+    const Affine transform{x.load(), y.load(), z.load()};
     return {indices, a, b, c, transform, transform.vector(b - a), transform.vector(c - a)};
 }
 // Conservative reconstruction, affine-transform and native traversal bounds.

@@ -17,19 +17,21 @@ class ArenaNanoAccessor {
         const unsigned masks[]{7, 127, 4095};
         nodes[level].store(node);
         keys[level].store(make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
-                                 extract<2>(coord) & ~masks[level]));
+                                     extract<2>(coord) & ~masks[level]));
     }
     Bool cached(unsigned level, const UInt3 &coord) const {
         const unsigned masks[]{7, 127, 4095};
         const auto key = make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
                                     extract<2>(coord) & ~masks[level]);
         return (nodes[level].load() != 0u) & (extract<0>(key) == extract<0>(keys[level].load())) &
-               (extract<1>(key) == extract<1>(keys[level].load())) & (extract<2>(key) == extract<2>(keys[level].load()));
+               (extract<1>(key) == extract<1>(keys[level].load())) &
+               (extract<2>(key) == extract<2>(keys[level].load()));
     }
 
   public:
     using State = std::array<UInt4, 3>;
-    ArenaNanoAccessor(runes::Buffer<std::uint32_t> buffer, U base_byte, U root_byte, Var<std::uint32_t> *searches = nullptr)
+    ArenaNanoAccessor(runes::Buffer<std::uint32_t> buffer, U base_byte, U root_byte,
+                      Var<std::uint32_t> *searches = nullptr)
         : words(buffer), base(base_byte), root(root_byte), root_searches(searches) {}
     void restore(const State &state) {
         for (unsigned i = 0; i < 3; ++i) {
@@ -39,7 +41,8 @@ class ArenaNanoAccessor {
     }
     State state() const {
         auto level = [&](unsigned i) {
-            return make_uint4(nodes[i].load(), extract<0>(keys[i].load()), extract<1>(keys[i].load()), extract<2>(keys[i].load()));
+            return make_uint4(nodes[i].load(), extract<0>(keys[i].load()), extract<1>(keys[i].load()),
+                              extract<2>(keys[i].load()));
         };
         return {level(0), level(1), level(2)};
     }
@@ -131,7 +134,8 @@ class ArenaNanoAccessor {
         Var<float> result = 0.f;
         for_(8u, [&](UInt corner) {
             const auto x = (corner >> 2u) & 1u, y = (corner >> 1u) & 1u, z = corner & 1u;
-            Var<float> wx = 1.f - extract<0>(fraction), wy = 1.f - extract<1>(fraction), wz = 1.f - extract<2>(fraction);
+            Var<float> wx = 1.f - extract<0>(fraction), wy = 1.f - extract<1>(fraction),
+                       wz = 1.f - extract<2>(fraction);
             if_(x != 0u, [&] { wx.store(extract<0>(fraction)); });
             if_(y != 0u, [&] { wy.store(extract<1>(fraction)); });
             if_(z != 0u, [&] { wz.store(extract<2>(fraction)); });

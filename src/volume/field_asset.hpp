@@ -5,7 +5,7 @@
 namespace nanovdb {
 class HostBuffer;
 template <class BufferT> class GridHandle;
-}
+} // namespace nanovdb
 namespace sowilo {
 
 // Immutable, device-ready scalar data. Attribute fields need neither finite

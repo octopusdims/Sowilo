@@ -42,8 +42,7 @@ class MediumRayQuery {
         result.begin.store(limit_);
         for (const auto &ray : rays_) {
             const auto &v = *ray->region;
-            if (!volume_has_scattering(v) || (v.grid && v.density_scale == 0.f))
-                continue;
+            if (!volume_has_scattering(v) || (v.grid && v.density_scale == 0.f)) continue;
             if_(ray->intersects.load(), [&] {
                 result.valid.store(true);
                 result.begin.store(minimum(result.begin.load(), ray->enter.load()));

@@ -9,9 +9,9 @@ class PhaseMixture : public PreparedScatteringEvent {
   public:
     PhaseMixture(const GpuVolumes &volumes, const RayPoint &point, U medium = UInt{0u}, bool moment = false)
         : PreparedScatteringEvent(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
-                                   point, medium, nullptr, moment) {}
+                                  point, medium, nullptr, moment) {}
     PhaseMixture(const GpuVolumes &volumes, V3 position, U medium = UInt{0u}, bool moment = false)
         : PreparedScatteringEvent(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
-                                   position, medium, nullptr, moment) {}
+                                  position, medium, nullptr, moment) {}
 };
-}
+} // namespace sowilo::gpu::volume

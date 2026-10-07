@@ -15,7 +15,8 @@ inline GpuPhase upload_phase(const MediumMaterial &material, FieldUploadCache &c
     const auto &phase = material.phase ? *material.phase : legacy;
     validate_phase_descriptor(phase);
     if (phase.kind == PhaseKind::Rayleigh)
-        throw std::invalid_argument("descriptor reference upload supports HG and dual HG; use runtime tables for Rayleigh");
+        throw std::invalid_argument(
+            "descriptor reference upload supports HG and dual HG; use runtime tables for Rayleigh");
     GpuPhase result;
     result.kind = phase.kind;
     result.g1 = bind_field(upload_field(phase.g1, cache), query_to_material);

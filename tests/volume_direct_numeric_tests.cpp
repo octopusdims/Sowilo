@@ -53,8 +53,8 @@ void proposal_test(Device &device) {
         for (unsigned i = 0; i < cases.size(); ++i) {
             const auto &c = cases[i];
             const auto volumes = region(c);
-            const volume::reference::MediumRayQuery query(volumes, Float3{float3{c.origin, 0, 0}}, Float3{float3{1, 0, 0}},
-                                               Float{c.end});
+            const volume::reference::MediumRayQuery query(volumes, Float3{float3{c.origin, 0, 0}},
+                                                          Float3{float3{1, 0, 0}}, Float{c.end});
             const volume::EquiangularProposal proposal(query, Float3{float3{c.origin + c.projection, c.height, 0}});
             const auto t = proposal.sample(u);
             const auto q = proposal.density(t);
@@ -130,7 +130,8 @@ void carrier_test(Device &device) {
         out.write(3u, attenuation.weighted(Float3{float3{1, 1, 1}}, Float{0.f}));
         signed_carrier.attenuate(Float3{float3{1e20f, 1e20f, 1e20f}}, Float{1e20f});
         out.write(4u, signed_carrier.weighted(Float3{float3{1, 1, 1}}, Float{0.f}));
-        out.write(5u, make_float3(cast<float>(signed_carrier.nonzero.load()), cast<float>(finite3(signed_carrier.direction.load())),
+        out.write(5u, make_float3(cast<float>(signed_carrier.nonzero.load()),
+                                  cast<float>(finite3(signed_carrier.direction.load())),
                                   volume::absolute_max_component(signed_carrier.direction.load())));
         volume::NullPathLikelihood likelihood;
         likelihood.null_event(Float{.25f});
@@ -157,8 +158,8 @@ void carrier_test(Device &device) {
         volume::sample_direct_segment(empty, zero, Float3{float3{1, 0, 0}}, Float{1.f},
                                       Float3{float3{std::numeric_limits<float>::quiet_NaN(), 1, 1}}, UInt{1u},
                                       nonfinite_incident, UInt{0u}, zero, Bool{false}, Bool{false});
-        out.write(8u,
-                  make_float3(cast<float>(nonunit.load()), cast<float>(nonfinite_origin.load()), cast<float>(nonfinite_incident.load())));
+        out.write(8u, make_float3(cast<float>(nonunit.load()), cast<float>(nonfinite_origin.load()),
+                                  cast<float>(nonfinite_incident.load())));
         out.write(9u, make_float3(cast<float>(wide.nonzero.load()), likelihood.log_null.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -180,8 +181,8 @@ void carrier_test(Device &device) {
 }
 
 void dilute_tracking_test(Device &device) {
-    const std::array media{Medium{.kind = MediumKind::Homogeneous,
-        .sigma_s = {1e-20f, 1e-20f, 1e-20f}, .emission = {1e-20f, 1e-20f, 1e-20f}}};
+    const std::array media{Medium{
+        .kind = MediumKind::Homogeneous, .sigma_s = {1e-20f, 1e-20f, 1e-20f}, .emission = {1e-20f, 1e-20f, 1e-20f}}};
     const std::array regions{Volume{.medium_index = 0, .bounds = {{0, -2, -2}, {1e20f, 2, 2}}}};
     const auto volumes = upload_compact_volumes(device, media, regions);
     constexpr unsigned count = 256, fields = 4;

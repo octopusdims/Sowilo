@@ -38,8 +38,10 @@ template <bool Density> auto load_vdb(const std::filesystem::path &path, const s
     (void)name;
     throw std::runtime_error(".vdb import requires SOWILO_ENABLE_OPENVDB=ON");
     // Keep the template return type available for builds without OpenVDB.
-    if constexpr (Density) return std::shared_ptr<DensityGrid>{};
-    else return std::shared_ptr<FieldAsset>{};
+    if constexpr (Density)
+        return std::shared_ptr<DensityGrid>{};
+    else
+        return std::shared_ptr<FieldAsset>{};
 #endif
 }
 } // namespace

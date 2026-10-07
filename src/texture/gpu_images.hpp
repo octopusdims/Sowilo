@@ -173,8 +173,8 @@ inline Float4 image_texel(const GpuImages &images, U offset, U encoding) {
             };
             Var<float> alpha = 1.f;
             if_((encoding & 4u) != 0u, [&] { alpha.store(cast<float>(packed.load() >> 24u) / 255.f); });
-            result.store(make_float4(decode(packed.load() & 255u), decode((packed.load() >> 8u) & 255u), decode((packed.load() >> 16u) & 255u),
-                                 alpha.load()));
+            result.store(make_float4(decode(packed.load() & 255u), decode((packed.load() >> 8u) & 255u),
+                                     decode((packed.load() >> 16u) & 255u), alpha.load()));
         });
     return result.load();
 }

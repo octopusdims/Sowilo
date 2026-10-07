@@ -66,7 +66,8 @@ inline Float3 texture_value(const GpuMaterials &materials, U offset, U count, V2
                     if_(channel == 1u, [&] { scalar.store(extract<1>(sample)); });
                     if_(channel == 2u, [&] { scalar.store(extract<2>(sample)); });
                     if_(channel == 3u, [&] {
-                        scalar.store(.2126f * extract<0>(sample) + .7152f * extract<1>(sample) + .0722f * extract<2>(sample));
+                        scalar.store(.2126f * extract<0>(sample) + .7152f * extract<1>(sample) +
+                                     .0722f * extract<2>(sample));
                     });
                     if_(channel == 4u, [&] { scalar.store(extract<3>(sample)); });
                     if_(channel == 5u,
@@ -96,7 +97,7 @@ inline UInt resolve_material(const GpuMaterials &materials, U root, const Surfac
         if (has_feature(materials.features, SceneFeature::TextureGraph))
             if_(extract<3>(node) != 0u, [&] {
                 amount.store(extract<0>(texture_value(materials, extract<2>(node), extract<3>(node), surface.uv.load(),
-                                                  surface.footprint_u.load(), surface.footprint_v.load())));
+                                                      surface.footprint_u.load(), surface.footprint_v.load())));
             });
         if_else(
             draw.load() < amount.load(),
@@ -117,13 +118,15 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
     if (has_feature(materials.features, SceneFeature::Checkers)) {
         const auto checker_index = materials.checker_indices->read(index);
         if_(checker_index != ~0u, [&] {
-            color.store(checker_color(materials, checker_index, surface.uv.load(), surface.footprint_u.load(), surface.footprint_v.load()));
+            color.store(checker_color(materials, checker_index, surface.uv.load(), surface.footprint_u.load(),
+                                      surface.footprint_v.load()));
         });
     }
     if (has_feature(materials.features, SceneFeature::Images)) {
         const auto image_index = materials.image_indices->read(index);
         if_(image_index != ~0u, [&] {
-            color.store(image_color(materials.images, image_index, surface.uv.load(), surface.footprint_u.load(), surface.footprint_v.load()));
+            color.store(image_color(materials.images, image_index, surface.uv.load(), surface.footprint_u.load(),
+                                    surface.footprint_v.load()));
         });
     }
     const auto absorption = materials.absorption_thickness->read(index);
@@ -132,12 +135,13 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
     if (has_feature(materials.features, SceneFeature::TextureGraph)) {
         const auto roots = materials.texture_roots->read(index);
         if_(extract<1>(roots) != 0u, [&] {
-            color.store(texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv.load(), surface.footprint_u.load(),
-                                  surface.footprint_v.load()));
+            color.store(texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv.load(),
+                                      surface.footprint_u.load(), surface.footprint_v.load()));
         });
         if_(extract<3>(roots) != 0u, [&] {
-            const auto source_roughness = extract<0>(texture_value(
-                materials, extract<2>(roots), extract<3>(roots), surface.uv.load(), surface.footprint_u.load(), surface.footprint_v.load()));
+            const auto source_roughness =
+                extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), surface.uv.load(),
+                                         surface.footprint_u.load(), surface.footprint_v.load()));
             const auto roughness = maximum(source_roughness, .001f);
             alpha.store(roughness);
             if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha.store(roughness * roughness); });
@@ -146,8 +150,8 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
                 [&] { alpha.store(0.f); });
         });
     }
-    BsdfParameters result{materials.kinds->read(index), color.load(), xyz(absorption), alpha.load(), extract<1>(parameters),
-                          extract<3>(absorption)};
+    BsdfParameters result{materials.kinds->read(index), color.load(),          xyz(absorption), alpha.load(),
+                          extract<1>(parameters),       extract<3>(absorption)};
     if (has_feature(materials.features, SceneFeature::Anisotropic)) {
         const auto axes = materials.axis_roughness->read(index);
         const auto roots = materials.axis_roots->read(index);
@@ -155,8 +159,8 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             Var<float> a = alpha.load(), r = constant;
             if (has_feature(materials.features, SceneFeature::TextureGraph))
                 if_(count > 0u, [&] {
-                    r.store(extract<0>(
-                        texture_value(materials, offset, count, surface.uv.load(), surface.footprint_u.load(), surface.footprint_v.load())));
+                    r.store(extract<0>(texture_value(materials, offset, count, surface.uv.load(),
+                                                     surface.footprint_u.load(), surface.footprint_v.load())));
                 });
             if_(r.load() >= 0.f, [&] {
                 a.store(maximum(r.load(), .001f));
@@ -185,7 +189,8 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
                         const auto value = clamp(r, 0.f, .9999f);
                         return 2.f * sqrt(value / (1.f - value));
                     };
-                    result.absorption.store(make_float3(k(extract<0>(color.load())), k(extract<1>(color.load())), k(extract<2>(color.load()))));
+                    result.absorption.store(make_float3(k(extract<0>(color.load())), k(extract<1>(color.load())),
+                                                        k(extract<2>(color.load()))));
                     result.color.store(splat(Float{1.f}));
                 });
                 result.color.store(scale(result.color.load(), 1.f / result.eta.load()));
@@ -199,8 +204,9 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             if (has_feature(materials.features, SceneFeature::TextureGraph)) {
                 const auto roots = materials.transmission_roots->read(index);
                 if_(extract<1>(roots) != 0u, [&] {
-                    transmittance.store(texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv.load(),
-                                                  surface.footprint_u.load(), surface.footprint_v.load()));
+                    transmittance.store(texture_value(materials, extract<0>(roots), extract<1>(roots),
+                                                      surface.uv.load(), surface.footprint_u.load(),
+                                                      surface.footprint_v.load()));
                 });
             }
             const auto factor = extract<3>(transmission);

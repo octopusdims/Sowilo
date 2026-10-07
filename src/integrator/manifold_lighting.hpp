@@ -25,10 +25,12 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
         result.light.pdf.store(area_pdf(result.light.pdf.value.load() * selected.pmf));
         const Target target{result.light.position.load(), result.light.normal.load()};
         const auto selected_seed = select_uniform_light(seeds.count + 1u, seed_selection);
-        result.path.store(solve(scene, materials, receiver, target, max_vertices,
-                            seed_direction(seeds, scene, receiver.position.load(), target.position, selected_seed)));
-        result.path.valid.store(result.path.valid.load() & (result.light.double_sided.load() |
-                                                 (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
+        result.path.store(
+            solve(scene, materials, receiver, target, max_vertices,
+                  seed_direction(seeds, scene, receiver.position.load(), target.position, selected_seed)));
+        result.path.valid.store(result.path.valid.load() &
+                                (result.light.double_sided.load() |
+                                 (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
         if_(result.path.valid.load(), [&] {
             // A root reached by k of N equally likely deterministic seeds has
             // probability k/N. Failed seeds keep their probability mass.
@@ -40,7 +42,8 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                         const auto candidate =
                             solve(scene, materials, receiver, target, max_vertices,
                                   seed_direction(seeds, scene, receiver.position.load(), target.position, index));
-                        if_(same_root(candidate, result.path.chain, result.path.direction.load(), result.path.reversed.load()),
+                        if_(same_root(candidate, result.path.chain, result.path.direction.load(),
+                                      result.path.reversed.load()),
                             [&] { multiplicity.store(multiplicity.load() + (1u)); });
                     });
             });
@@ -52,8 +55,8 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
 
 inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                                 const Surface &receiver, const LightConnection &connection, Var<std::uint32_t> medium,
-                                Var<std::uint32_t> volume_seed, Var<std::uint32_t> &invalid, volume::TransmittanceMethod method,
-                                const volume::TransmittanceOptions &options) {
+                                Var<std::uint32_t> volume_seed, Var<std::uint32_t> &invalid,
+                                volume::TransmittanceMethod method, const volume::TransmittanceOptions &options) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     Var<runes::float3> normal = receiver.ng.load(), error = receiver.position_error.load();
     const auto &light = connection.light;
@@ -62,7 +65,7 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
         walk(scene, materials, receiver, target, connection.path.direction.load(), connection.path.chain,
              [&](V3 from, V3 to, V3 direction, const Hit &hit, bool boundary) {
                  Var<runes::float3> end_normal = light.normal.load(), end_error = light.position_error.load(),
-                        traversal_error = light.traversal_error.load();
+                                    traversal_error = light.traversal_error.load();
                  if (boundary) {
                      const auto surface = surface_interaction(scene, hit, -direction, Float{0.f});
                      end_normal.store(surface.ng.load());
@@ -73,14 +76,16 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
                          if_((flags & 1u) != 0u, [&] { end_normal.store(boundary_normal(scene, hit)); });
                      }
                  }
-                 const auto shadow =
-                     area_shadow_ray(from, normal.load(), to, end_normal.load(), direction, error.load(), end_error.load(), traversal_error.load());
-                 tr.store(tr.load() * connection_transmittance(scene, materials, volumes, shadow, Float{0.f}, Float{0.f}, UInt{0u},
-                                                    sampling::pcg_step(volume_seed), medium.load(), invalid, method, options));
+                 const auto shadow = area_shadow_ray(from, normal.load(), to, end_normal.load(), direction,
+                                                     error.load(), end_error.load(), traversal_error.load());
+                 tr.store(tr.load() * connection_transmittance(scene, materials, volumes, shadow, Float{0.f},
+                                                               Float{0.f}, UInt{0u}, sampling::pcg_step(volume_seed),
+                                                               medium.load(), invalid, method, options));
                  if (boundary && scene.has_medium_interfaces) {
                      const auto material = scene.instance_materials->read(hit.instance_index);
-                     if_(materials.kinds->read(material) != static_cast<unsigned>(MaterialKind::Conductor),
-                         [&] { medium.store(medium_on_side(scene, hit, end_normal.load(), direction, medium.load())); });
+                     if_(materials.kinds->read(material) != static_cast<unsigned>(MaterialKind::Conductor), [&] {
+                         medium.store(medium_on_side(scene, hit, end_normal.load(), direction, medium.load()));
+                     });
                  }
                  normal.store(end_normal.load());
                  error.store(end_error.load());
@@ -117,7 +122,8 @@ struct PathState {
     void scatter(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit, const Surface &surface,
                  const BsdfParameters &material, const Scatter &sample, U remaining) {
         if_else(
-            has_measure(sample.pdf.load(), PdfMeasure::SolidAngle), [&] { start(surface, normalized(sample.wi.load()), remaining); },
+            has_measure(sample.pdf.load(), PdfMeasure::SolidAngle),
+            [&] { start(surface, normalized(sample.wi.load()), remaining); },
             [&] {
                 Var<std::uint32_t> event = static_cast<unsigned>(Event::Transmission);
                 if_(material.kind.load() == static_cast<unsigned>(MaterialKind::Conductor),
@@ -141,8 +147,10 @@ struct PathState {
                 walk(scene, materials, receiver, target, direction.load(), chain, [](V3, V3, V3, const Hit &, bool) {});
             if_(traced.valid.load(), [&] {
                 const Frame frame{target.normal};
-                const auto a = dot3(frame.tangent.load(), traced.dpdu.load()), b = dot3(frame.tangent.load(), traced.dpdv.load());
-                const auto c = dot3(frame.bitangent.load(), traced.dpdu.load()), d = dot3(frame.bitangent.load(), traced.dpdv.load());
+                const auto a = dot3(frame.tangent.load(), traced.dpdu.load()),
+                           b = dot3(frame.tangent.load(), traced.dpdv.load());
+                const auto c = dot3(frame.bitangent.load(), traced.dpdu.load()),
+                           d = dot3(frame.bitangent.load(), traced.dpdv.load());
                 const auto scale_j = maximum(maximum(absolute(a), absolute(b)), maximum(absolute(c), absolute(d)));
                 if_((scale_j > 0.f) & isfinite(scale_j), [&] {
                     const auto determinant = (a / scale_j) * (d / scale_j) - (b / scale_j) * (c / scale_j);
@@ -150,9 +158,9 @@ struct PathState {
                         // Opposite sides of a fold have opposite Jacobian orientation.
                         const Bool reversed = determinant < 0.f;
                         for_(0u, seeds.count + 1u, 1u, [&](UInt index) {
-                            const auto path =
-                                solve(scene, materials, receiver, target, budget.load(),
-                                      seed_direction(seeds, scene, receiver.position.load(), emitter.position.load(), index));
+                            const auto path = solve(
+                                scene, materials, receiver, target, budget.load(),
+                                seed_direction(seeds, scene, receiver.position.load(), emitter.position.load(), index));
                             if_(same_root(path, chain, direction.load(), reversed), [&] {
                                 result.store(true);
                                 break_();

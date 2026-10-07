@@ -288,21 +288,21 @@ struct SceneSections {
     }
 
     VolumeFieldRef volume_field(const Json &value, const std::string &where) {
-        if (value.is_string())
-            return volume_field_definition(reference(volume_field_names, text(value, where), where));
+        if (value.is_string()) return volume_field_definition(reference(volume_field_names, text(value, where), where));
         if (value.is_number()) return field_constant(number(value, where));
         if (value.is_array()) return field_constant(vec3(value, where));
         fail(where, "expected volume field reference, scalar or RGB constant");
     }
 
     std::shared_ptr<const DensityGrid> density_asset(const std::filesystem::path &path, const std::string &name,
-                                                    const std::string &where) {
+                                                     const std::string &where) {
         if (path.extension() != ".vdb" && path.extension() != ".nvdb")
             fail(where, "grid input must be a .vdb or .nvdb file");
         auto &asset = density_grids[{path, name}];
         guarded<std::exception>(
             [&] {
-                if (!asset) asset = path.extension() == ".nvdb" ? load_nvdb_density(path, name) : load_vdb_density(path, name);
+                if (!asset)
+                    asset = path.extension() == ".nvdb" ? load_nvdb_density(path, name) : load_vdb_density(path, name);
             },
             where);
         field_assets[{path, name}] = std::static_pointer_cast<const FieldAsset>(asset);
@@ -343,8 +343,7 @@ struct SceneSections {
         const auto where = root + "/volume_fields/" + word(definition, "id", root + "/volume_fields");
         if (volume_field_states[index] == 2) return scene.volume_fields[index];
         if (volume_field_states[index] == 1) fail(where, "cycle in volume field references");
-        if (volume_field_depth >= volume_field_node_limit)
-            fail(where, "volume field graph exceeds 64 nodes");
+        if (volume_field_depth >= volume_field_node_limit) fail(where, "volume field graph exceeds 64 nodes");
         ++volume_field_depth;
         volume_field_states[index] = 1;
         const auto type = word(definition, "type", where);
@@ -355,9 +354,10 @@ struct SceneSections {
             if (value.is_string()) fail(where + "/value", "constant requires a scalar or RGB value");
             result = volume_field(value, where + "/value");
         } else if (type == "grid") {
-            fields(definition,
-                   {"id", "type", "filename", "grid", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"},
-                   where);
+            fields(
+                definition,
+                {"id", "type", "filename", "grid", "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"},
+                where);
             const auto path = asset_path(source, required(definition, "filename", where), where + "/filename");
             const bool nano = path.extension() == ".nvdb";
             if (!nano && path.extension() != ".vdb") fail(where, "grid input must be a .vdb or .nvdb file");
@@ -375,7 +375,10 @@ struct SceneSections {
             fields(definition, {"id", "type", "input", "scale", "offset"}, where);
             const auto input = volume_field(required(definition, "input", where), where + "/input");
             guarded<std::exception>(
-                [&] { result = field_remap(input, scalar(definition, "scale", 1.f, where), scalar(definition, "offset", 0.f, where)); },
+                [&] {
+                    result = field_remap(input, scalar(definition, "scale", 1.f, where),
+                                         scalar(definition, "offset", 0.f, where));
+                },
                 where);
         } else if (type == "scalar_ramp" || type == "color_ramp") {
             fields(definition, {"id", "type", "input", "points"}, where);
@@ -430,17 +433,18 @@ struct SceneSections {
             auto material = std::make_shared<MediumMaterial>();
             material->name = word(definition, "id", where);
             const auto extinction = volume_field(required(definition, "extinction", where), where + "/extinction");
-            if (extinction->type != VolumeFieldType::Color)
-                fail(where + "/extinction", "requires an RGB volume field");
+            if (extinction->type != VolumeFieldType::Color) fail(where + "/extinction", "requires an RGB volume field");
             if (extinction->lower.x < 0.f || extinction->lower.y < 0.f || extinction->lower.z < 0.f)
                 fail(where + "/extinction", "extinction must stay nonnegative");
             material->extinction = extinction->constant() ? extinction->constant_value() : extinction->upper;
             if (!extinction->constant()) material->extinction_field = extinction;
-            if (definition.contains("albedo")) material->albedo = volume_field(definition.at("albedo"), where + "/albedo");
-            if (material->albedo->type != VolumeFieldType::Color) fail(where + "/albedo", "requires an RGB volume field");
+            if (definition.contains("albedo"))
+                material->albedo = volume_field(definition.at("albedo"), where + "/albedo");
+            if (material->albedo->type != VolumeFieldType::Color)
+                fail(where + "/albedo", "requires an RGB volume field");
             const auto a = material->albedo;
-            if (a->lower.x < 0.f || a->lower.y < 0.f || a->lower.z < 0.f ||
-                a->upper.x > 1.f || a->upper.y > 1.f || a->upper.z > 1.f)
+            if (a->lower.x < 0.f || a->lower.y < 0.f || a->lower.z < 0.f || a->upper.x > 1.f || a->upper.y > 1.f ||
+                a->upper.z > 1.f)
                 fail(where + "/albedo", "volume albedo must stay in [0,1]");
             if (definition.contains("anisotropy"))
                 material->anisotropy = volume_field(definition.at("anisotropy"), where + "/anisotropy");
@@ -450,8 +454,7 @@ struct SceneSections {
                 !valid_phase_asymmetry(material->anisotropy->upper.x))
                 fail(where + "/anisotropy", "must stay strictly between -1 and 1");
             if (definition.contains("phase")) {
-                if (definition.contains("anisotropy"))
-                    fail(where + "/phase", "cannot combine phase with anisotropy");
+                if (definition.contains("anisotropy")) fail(where + "/phase", "cannot combine phase with anisotropy");
                 const auto &value = definition.at("phase");
                 const auto phase_where = where + "/phase";
                 const auto type = word(value, "type", phase_where);
@@ -468,7 +471,8 @@ struct SceneSections {
                 } else if (type == "rayleigh") {
                     fields(value, {"type"}, phase_where);
                     phase->kind = PhaseKind::Rayleigh;
-                } else fail(phase_where + "/type", "must be hg, dual_hg or rayleigh");
+                } else
+                    fail(phase_where + "/type", "must be hg, dual_hg or rayleigh");
                 guarded([&] { validate_phase_descriptor(*phase); }, phase_where);
                 material->phase = std::move(phase);
             }
@@ -495,9 +499,27 @@ struct SceneSections {
                     fields(medium, {"id", "type", "sigma_a", "sigma_s", "g", "ior", "emission"}, where);
                 else if (type == "homogeneous")
                     fields(medium,
-                           {"id", "type", "material", "sigma_a", "sigma_s", "g", "ior", "emission", "filename", "emission_grid",
-                            "temperature_grid", "temperature_scale", "temperature_offset", "emission_scale",
-                            "matrix", "translate", "scale", "rotate_x", "rotate_y", "rotate_z"}, where);
+                           {"id",
+                            "type",
+                            "material",
+                            "sigma_a",
+                            "sigma_s",
+                            "g",
+                            "ior",
+                            "emission",
+                            "filename",
+                            "emission_grid",
+                            "temperature_grid",
+                            "temperature_scale",
+                            "temperature_offset",
+                            "emission_scale",
+                            "matrix",
+                            "translate",
+                            "scale",
+                            "rotate_x",
+                            "rotate_y",
+                            "rotate_z"},
+                           where);
                 else
                     fields(medium,
                            {"id",
@@ -526,12 +548,14 @@ struct SceneSections {
                 value.kind = type == "grid" ? MediumKind::Grid : MediumKind::Homogeneous;
                 if (material_defined) {
                     for (const auto key : {"sigma_a", "sigma_s", "g"})
-                        if (medium.contains(key)) fail(where + "/" + key, "cannot combine material and legacy coefficients");
-                    value.material = scene.volume_materials[reference(volume_material_names, word(medium, "material", where),
-                                                                      where + "/material")];
+                        if (medium.contains(key))
+                            fail(where + "/" + key, "cannot combine material and legacy coefficients");
+                    value.material = scene.volume_materials[reference(
+                        volume_material_names, word(medium, "material", where), where + "/material")];
                     // Storage placeholders only: transport consumes the material.
                     value.sigma_a = value.material->extinction;
-                    if (value.material->anisotropy->constant()) value.g = value.material->anisotropy->constant_value().x;
+                    if (value.material->anisotropy->constant())
+                        value.g = value.material->anisotropy->constant_value().x;
                 } else {
                     value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
                     value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
@@ -572,8 +596,9 @@ struct SceneSections {
                     }
                 } else if (medium.contains("filename"))
                     fail(where + "/filename", "homogeneous medium filename requires emission_grid or temperature_grid");
-                if (!medium.contains("temperature_grid") && (medium.contains("temperature_scale") ||
-                    medium.contains("temperature_offset") || medium.contains("emission_scale")))
+                if (!medium.contains("temperature_grid") &&
+                    (medium.contains("temperature_scale") || medium.contains("temperature_offset") ||
+                     medium.contains("emission_scale")))
                     fail(where, "temperature controls require temperature_grid");
                 if (type == "grid" || material_defined)
                     value.object_to_world = unit_scaled_transform(medium, scene.source_meters_per_unit, where).forward;
@@ -1176,8 +1201,8 @@ HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics)
     std::string{}.swap(json_text);
     fields(document,
            {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta", "camera", "film",
-            "textures", "surfaces", "volume_fields", "volume_materials", "media", "volumes", "geometry", "instances", "area_emitters", "lights",
-            "environment"},
+            "textures", "surfaces", "volume_fields", "volume_materials", "media", "volumes", "geometry", "instances",
+            "area_emitters", "lights", "environment"},
            root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
     const auto &integrator = required(document, "integrator", root);

@@ -68,8 +68,8 @@ void support_test(Device &device) {
         using namespace sowilo::gpu;
         for (unsigned i = 0; i < cases.size(); ++i) {
             const auto &c = cases[i];
-            const volume::reference::MediumRayQuery query(volumes, Float3{c.origin}, Float3{c.direction}, Float{c.limit},
-                                               UInt{c.medium});
+            const volume::reference::MediumRayQuery query(volumes, Float3{c.origin}, Float3{c.direction},
+                                                          Float{c.limit}, UInt{c.medium});
             const auto support = query.scattering_support();
             out.write(i, make_float3(support.begin.load(), support.end.load(), cast<float>(support.valid.load())));
         }
@@ -105,18 +105,21 @@ void homogeneous_test(Device &device) {
         const auto old_interval = legacy.interval(t, Float{8.f});
         const auto values = cursor.coefficients(t);
         const auto old_values = legacy.coefficients(t);
-        out.write(id * fields, make_float3(interval.end.load(), interval.extinction_majorant.load(), interval.candidate_rate.load()));
+        out.write(id * fields, make_float3(interval.end.load(), interval.extinction_majorant.load(),
+                                           interval.candidate_rate.load()));
         out.write(id * fields + 1u, values.extinction.load());
         out.write(id * fields + 2u, values.scattering.load());
         out.write(id * fields + 3u, values.emission.load());
-        out.write(id * fields + 4u, values.extinction.load() - old_values.extinction.load() + values.scattering.load() -
-                                        old_values.scattering.load() + values.emission.load() - old_values.emission.load() +
-                                        make_float3(interval.end.load() - old_interval.end.load(),
-                                                    interval.extinction_majorant.load() - old_interval.extinction_majorant.load(),
-                                                    interval.candidate_rate.load() - old_interval.candidate_rate.load()));
+        out.write(id * fields + 4u,
+                  values.extinction.load() - old_values.extinction.load() + values.scattering.load() -
+                      old_values.scattering.load() + values.emission.load() - old_values.emission.load() +
+                      make_float3(interval.end.load() - old_interval.end.load(),
+                                  interval.extinction_majorant.load() - old_interval.extinction_majorant.load(),
+                                  interval.candidate_rate.load() - old_interval.candidate_rate.load()));
         out.write(id * fields + 5u, cursor.heterogeneous_extinction(t) + cursor.grid_emission(t));
-        out.write(id * fields + 6u, make_float3(cast<float>(stats.intervals.load()), cast<float>(stats.extinction_queries.load()),
-                                                cast<float>(stats.emission_queries.load())));
+        out.write(id * fields + 6u,
+                  make_float3(cast<float>(stats.intervals.load()), cast<float>(stats.extinction_queries.load()),
+                              cast<float>(stats.emission_queries.load())));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -207,32 +210,37 @@ void independent_cursor_test(Device &device) {
         out.write(id * fields, values.extinction.load());
         out.write(id * fields + 1u, values.emission.load());
         out.write(id * fields + 2u, values.extinction.load() - reference.load());
-        out.write(id * fields + 3u, after.extinction.load() - values.extinction.load() + after.emission.load() - values.emission.load());
+        out.write(id * fields + 3u,
+                  after.extinction.load() - values.extinction.load() + after.emission.load() - values.emission.load());
         out.write(id * fields + 4u,
-                  make_float3(revisited.end.load() - initial.end.load(), revisited.candidate_rate.load() - initial.candidate_rate.load(),
+                  make_float3(revisited.end.load() - initial.end.load(),
+                              revisited.candidate_rate.load() - initial.candidate_rate.load(),
                               revisited.extinction_majorant.load() - initial.extinction_majorant.load()));
         out.write(id * fields + 5u, initial.polynomial.at(t) - revisited.polynomial.at(t) + initial.polynomial.at(t) -
                                         canonical.polynomial.at(t));
-        out.write(id * fields + 6u,
-                  values.extinction.load() - canonical_values.extinction.load() + values.emission.load() - canonical_values.emission.load());
+        out.write(id * fields + 6u, values.extinction.load() - canonical_values.extinction.load() +
+                                        values.emission.load() - canonical_values.emission.load());
         // Make the independent cursor's operations observably live on native
         // backends, rather than allowing optimization to discard its caches.
-        out.write(id * fields + 7u, make_float3(unrelated_interval.end.load() - other, extract<0>(unrelated.extinction.load()),
-                                                initial.candidate_rate.load() - initial.extinction_majorant.load()));
+        out.write(id * fields + 7u,
+                  make_float3(unrelated_interval.end.load() - other, extract<0>(unrelated.extinction.load()),
+                              initial.candidate_rate.load() - initial.extinction_majorant.load()));
         out.write(id * fields + 8u, forward.extinction.load());
         out.write(id * fields + 9u, backward.extinction.load());
-        out.write(id * fields + 10u,
-                  reset_values.extinction.load() - values.extinction.load() + reset_values.emission.load() - values.emission.load());
+        out.write(id * fields + 10u, reset_values.extinction.load() - values.extinction.load() +
+                                         reset_values.emission.load() - values.emission.load());
         out.write(id * fields + 11u,
-                  make_float3(reset_interval.end.load() - initial.end.load(), reset_interval.candidate_rate.load() - initial.candidate_rate.load(),
+                  make_float3(reset_interval.end.load() - initial.end.load(),
+                              reset_interval.candidate_rate.load() - initial.candidate_rate.load(),
                               reset_interval.extinction_majorant.load() - initial.extinction_majorant.load()));
         out.write(id * fields + 12u, reset_interval.polynomial.at(t) - initial.polynomial.at(t));
-        out.write(id * fields + 13u,
-                  preserved.extinction.load() - unrelated.extinction.load() + preserved.emission.load() - unrelated.emission.load());
-        out.write(id * fields + 14u, make_float3(cast<float>(stats.intervals.load()), cast<float>(stats.extinction_queries.load()),
-                                                 minimum(forward_interval.end.load() - 14.25f, backward_interval.end.load() - .25f)));
-        out.write(id * fields + 15u,
-                  reset_legacy.extinction.load() - values.extinction.load() + reset_legacy.emission.load() - values.emission.load());
+        out.write(id * fields + 13u, preserved.extinction.load() - unrelated.extinction.load() +
+                                         preserved.emission.load() - unrelated.emission.load());
+        out.write(id * fields + 14u,
+                  make_float3(cast<float>(stats.intervals.load()), cast<float>(stats.extinction_queries.load()),
+                              minimum(forward_interval.end.load() - 14.25f, backward_interval.end.load() - .25f)));
+        out.write(id * fields + 15u, reset_legacy.extinction.load() - values.extinction.load() +
+                                         reset_legacy.emission.load() - values.emission.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

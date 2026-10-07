@@ -6,14 +6,17 @@
 #include "core/numerical_diagnostics.hpp"
 
 namespace sowilo::gpu::volume {
-inline Float open_random(Var<std::uint32_t> &state) { return (cast<float>(sampling::pcg_step(state) >> 9u) + .5f) * 0x1p-23f; }
+inline Float open_random(Var<std::uint32_t> &state) {
+    return (cast<float>(sampling::pcg_step(state) >> 9u) + .5f) * 0x1p-23f;
+}
 inline void transmittance_roulette(Var<runes::float3> &tr, Var<std::uint32_t> &state) {
     // Preserve fractional estimates for ordinary rays while avoiding work on
     // nearly opaque connections. Fixed 1/4 survival keeps the conditional mean
     // unchanged without turning ratio tracking back into a binary estimator.
     const auto weight = maximum_component(tr.load());
-    if_((weight > 0.f) & (weight < .05f),
-        [&] { if_else(random(state) < .75f, [&] { tr.store(runes::float3{}); }, [&] { tr.store(scale(tr.load(), 4.f)); }); });
+    if_((weight > 0.f) & (weight < .05f), [&] {
+        if_else(random(state) < .75f, [&] { tr.store(runes::float3{}); }, [&] { tr.store(scale(tr.load(), 4.f)); });
+    });
 }
 inline Float next_candidate(F t, F rate, Var<std::uint32_t> &state) {
     const auto step = -log2(maximum(1.f - random(state), 0x1p-24f)) * std::numbers::ln2_v<float> / rate;
@@ -75,11 +78,11 @@ inline Float3 transmittance_event_weight(V3 residual, F rate, Var<std::uint32_t>
     // Requires a checked positive rate. Direct division stays finite for dilute
     // media; negative residuals legitimately produce weights greater than one.
     Var<runes::float3> weight = make_float3(1.f - extract<0>(residual) / rate, 1.f - extract<1>(residual) / rate,
-                                1.f - extract<2>(residual) / rate);
+                                            1.f - extract<2>(residual) / rate);
     if (estimator == TransmittanceKind::Delta || estimator == TransmittanceKind::ResidualDelta) {
         const auto u = random(state);
         weight.store(make_float3(cast<float>(u < extract<0>(weight.load())), cast<float>(u < extract<1>(weight.load())),
-                             cast<float>(u < extract<2>(weight.load()))));
+                                 cast<float>(u < extract<2>(weight.load()))));
     }
     return weight.load();
 }

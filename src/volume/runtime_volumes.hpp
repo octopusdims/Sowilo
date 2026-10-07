@@ -18,6 +18,6 @@ struct RuntimeVolumes {
     std::uint64_t table_bytes{}, gpu_bytes{};
 };
 [[nodiscard]] RuntimeVolumes upload_runtime_volumes(const runes::Device &, std::span<const Medium>,
-                                                   std::span<const Volume>, VolumeControlSettings = {},
-                                                   StartupMetrics * = nullptr);
+                                                    std::span<const Volume>, VolumeControlSettings = {},
+                                                    StartupMetrics * = nullptr);
 } // namespace sowilo

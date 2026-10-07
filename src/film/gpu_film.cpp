@@ -7,8 +7,7 @@ GpuFilmView::GpuFilmView(runes::Buffer<runes::float3> sums, std::shared_ptr<Vali
                          std::uint32_t height, std::uint32_t spp, runes::Buffer<std::uint32_t> status,
                          runes::Buffer<runes::float3> residuals)
     : sums_{std::move(sums)}, residuals_{std::move(residuals)}, numerical_status_{std::move(status)},
-      validity_{std::move(validity)}, width_{width},
-      height_{height}, spp_{spp} {}
+      validity_{std::move(validity)}, width_{width}, height_{height}, spp_{spp} {}
 void GpuFilmView::require_valid() const {
     if (!valid()) throw std::logic_error("GPU film view is empty or invalidated by a later batch");
 }
@@ -19,7 +18,11 @@ GpuFilmView GpuFilmView::upload(const runes::Device &device, const Film &film) {
     std::vector<runes::float3> residuals(sums.size());
     for (std::size_t i = 0; i < residuals.size(); ++i) residuals[i] = to_runes(film.residual(i));
     return {check_gpu(device.create_buffer<runes::float3>(std::span<const runes::float3>{sums})),
-            std::make_shared<Validity>(), film.width(), film.height(), film.samples_per_pixel(), {},
+            std::make_shared<Validity>(),
+            film.width(),
+            film.height(),
+            film.samples_per_pixel(),
+            {},
             check_gpu(device.create_buffer<runes::float3>(std::span<const runes::float3>{residuals}))};
 }
 void GpuFilmView::validate_numerics() const {

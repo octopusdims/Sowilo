@@ -79,11 +79,12 @@ inline FilterSample sample_filter(const GpuFilter &filter, F u) {
             t > 1.f,
             [&] {
                 value.store(((-s.b - 6 * s.c) * t * t * t + (6 * s.b + 30 * s.c) * t * t + (-12 * s.b - 48 * s.c) * t +
-                         8 * s.b + 24 * s.c) /
-                        6.f);
+                             8 * s.b + 24 * s.c) /
+                            6.f);
             },
             [&] {
-                value.store(((12 - 9 * s.b - 6 * s.c) * t * t * t + (-18 + 12 * s.b + 6 * s.c) * t * t + 6 - 2 * s.b) / 6.f);
+                value.store(((12 - 9 * s.b - 6 * s.c) * t * t * t + (-18 + 12 * s.b + 6 * s.c) * t * t + 6 - 2 * s.b) /
+                            6.f);
             });
     }
     const auto density = mass * (GpuFilter::bins / (2.f * s.radius));

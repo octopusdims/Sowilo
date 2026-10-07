@@ -28,34 +28,39 @@ class PreparedScatteringEvent {
     Var<runes::float3> total_ = runes::float3{};
     Var<float> scale_ = 0.f, proposal_total_ = 0.f, axial_moment_ = 0.f;
 
-    template<class Visitor> Bool visit_physical(Visitor &&visitor) {
+    template <class Visitor> Bool visit_physical(Visitor &&visitor) {
         if (statistics_) statistics_->extinction_queries.store(statistics_->extinction_queries.load() + 1u);
         state_.for_each_active(point_.distance, [&](const RuntimeRayRegionGeometry &geometry) {
             if_(geometry.region.has(volume_table::ScatteringSupport), [&] {
                 const auto local = geometry.origin + scale(geometry.direction, point_.distance);
-                const auto coefficient = runtime_scattering(geometry.region, local, runtime_density(geometry.region, local));
-                if_(maximum_component(coefficient) > 0.f, [&] {
-                    visitor(coefficient, runtime_phase(geometry.region, local));
-                });
+                const auto coefficient =
+                    runtime_scattering(geometry.region, local, runtime_density(geometry.region, local));
+                if_(maximum_component(coefficient) > 0.f,
+                    [&] { visitor(coefficient, runtime_phase(geometry.region, local)); });
             });
         });
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, state_.geometry_failed());
         return geometry_failed_.load();
     }
-    template<class Visitor> void lobes(const RuntimePhase &p, Visitor &&visitor) const {
+    template <class Visitor> void lobes(const RuntimePhase &p, Visitor &&visitor) const {
         auto single = [&] { visitor(PhaseClosure{p.kind, p.g1}, Float{1.f}); };
-        if (dual_hg_) if_else(p.kind == unsigned(PhaseKind::DualHg), [&] {
-            visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
-            visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
-        }, single);
-        else single();
+        if (dual_hg_)
+            if_else(
+                p.kind == unsigned(PhaseKind::DualHg),
+                [&] {
+                    visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
+                    visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
+                },
+                single);
+        else
+            single();
     }
     Float proposal_mass(V3 coefficient, F weight) const {
         Var<float> result = 0.f;
         if_(scale_.load() > 0.f, [&] { result.store((maximum_component(coefficient) / scale_.load()) * weight); });
         return result.load();
     }
-    template<class Visitor> Bool visit_prepared(Visitor &&visitor) {
+    template <class Visitor> Bool visit_prepared(Visitor &&visitor) {
         Var<bool> failed = geometry_failed_.load();
         auto cached = [&] {
             for_(lobe_count_.load(), [&](UInt i) {
@@ -63,16 +68,22 @@ class PreparedScatteringEvent {
                 visitor(scattering_.read(i), PhaseClosure{kind, g_.read(i)}, lobe_weight_.read(i), mass_.read(i));
             });
         };
-        if (!may_overflow_) { cached(); return failed.load(); }
-        if_else(overflow_.load(), [&] {
-            const auto traversal_failed = visit_physical([&](V3 coefficient, const RuntimePhase &p) {
-                const auto normalized = safe_divide(coefficient, total_.load());
-                lobes(p, [&](const PhaseClosure &closure, F weight) {
-                    visitor(normalized, closure, weight, proposal_mass(coefficient, weight));
+        if (!may_overflow_) {
+            cached();
+            return failed.load();
+        }
+        if_else(
+            overflow_.load(),
+            [&] {
+                const auto traversal_failed = visit_physical([&](V3 coefficient, const RuntimePhase &p) {
+                    const auto normalized = safe_divide(coefficient, total_.load());
+                    lobes(p, [&](const PhaseClosure &closure, F weight) {
+                        visitor(normalized, closure, weight, proposal_mass(coefficient, weight));
+                    });
                 });
-            });
-            failed.store(failed.load() | traversal_failed);
-        }, cached);
+                failed.store(failed.load() | traversal_failed);
+            },
+            cached);
         return failed.load();
     }
     void add_proposal(const PhaseClosure &closure, F mass) {
@@ -113,25 +124,33 @@ class PreparedScatteringEvent {
                 add_proposal(PhaseClosure{kind, g_.read(i)}, mass);
             });
         };
-        if (may_overflow_) if_else(overflow_.load(), [&] {
-            const auto failed = visit_prepared([&](V3, const PhaseClosure &closure, F, F mass) { add_proposal(closure, mass); });
-            SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, failed);
-        }, cached);
-        else cached();
+        if (may_overflow_)
+            if_else(
+                overflow_.load(),
+                [&] {
+                    const auto failed = visit_prepared(
+                        [&](V3, const PhaseClosure &closure, F, F mass) { add_proposal(closure, mass); });
+                    SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, failed);
+                },
+                cached);
+        else
+            cached();
     }
-    PreparedScatteringEvent(const GpuVolumeTables &tables, RuntimeMediumRayQuery query, RayPoint point,
-                            U medium, TrackingStatistics *statistics, bool moment)
-        : query_(std::move(query)), state_(query_, QueryRole::Transport, false),
-          point_(point), medium_(medium), statistics_(statistics),
-          dual_hg_(tables.recording.dual_hg), rayleigh_(tables.recording.rayleigh),
+    PreparedScatteringEvent(const GpuVolumeTables &tables, RuntimeMediumRayQuery query, RayPoint point, U medium,
+                            TrackingStatistics *statistics, bool moment)
+        : query_(std::move(query)), state_(query_, QueryRole::Transport, false), point_(point), medium_(medium),
+          statistics_(statistics), dual_hg_(tables.recording.dual_hg), rayleigh_(tables.recording.rayleigh),
           may_overflow_(tables.recording.may_overflow_region_cache), prepare_moment_(moment),
           scattering_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           g_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           lobe_weight_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
           mass_(2u * runtime_region_storage_capacity(tables.recording.region_count)) {
-        if (rayleigh_) kind_ = std::make_unique<RuntimePrivateArray<std::uint32_t>>(2u * runtime_region_storage_capacity(tables.recording.region_count));
+        if (rayleigh_)
+            kind_ = std::make_unique<RuntimePrivateArray<std::uint32_t>>(
+                2u * runtime_region_storage_capacity(tables.recording.region_count));
         prepare();
     }
+
   public:
     // The owned state borrows this object's query. Moving or copying an event
     // would either invalidate that relationship or share mutable device state.
@@ -141,15 +160,20 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent &operator=(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, const RayPoint &point,
                             U medium = UInt{0u}, TrackingStatistics *statistics = nullptr, bool moment = false)
-        : PreparedScatteringEvent(tables, RuntimeMediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
-                                   point, medium, statistics, moment) {}
+        : PreparedScatteringEvent(
+              tables, RuntimeMediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
+              point, medium, statistics, moment) {}
     PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
                             U medium = UInt{0u}, TrackingStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(tables, RuntimeMediumRayQuery{tables, aggregate, position, medium},
-                                   RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium, statistics, moment) {}
+                                  RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium,
+                                  statistics, moment) {}
     const RayPoint &point() const { return point_; }
     UInt medium() const { return medium_; }
-    struct Evaluation { Float3 value; Pdf pdf; };
+    struct Evaluation {
+        Float3 value;
+        Pdf pdf;
+    };
     Bool geometry_failed() const { return geometry_failed_.load(); }
     Bool overflowed() const { return overflow_.load(); }
     UInt cached_regions() const {
@@ -164,9 +188,10 @@ class PreparedScatteringEvent {
     }
     PhaseFirstMoment proposal_first_moment(V3 incoming) const {
         Var<float> mean = 0.f;
-        if (prepare_moment_) if_(proposal_total_.load() > 0.f, [&] { mean.store(axial_moment_.load() / proposal_total_.load()); });
-        return {scale(incoming, mean.load()), Bool{prepare_moment_} & (proposal_total_.load() > 0.f) &
-                                            moment_valid_.load() & !geometry_failed()};
+        if (prepare_moment_)
+            if_(proposal_total_.load() > 0.f, [&] { mean.store(axial_moment_.load() / proposal_total_.load()); });
+        return {scale(incoming, mean.load()),
+                Bool{prepare_moment_} & (proposal_total_.load() > 0.f) & moment_valid_.load() & !geometry_failed()};
     }
     Evaluation evaluate(V3 incoming, V3 outgoing) {
         Var<runes::float3> value = runes::float3{};
@@ -177,7 +202,10 @@ class PreparedScatteringEvent {
             density.store(density.load() + mass * angular);
         });
         if_(proposal_total_.load() > 0.f, [&] { pdf.store(density.load() / proposal_total_.load()); });
-        if_(failed, [&] { value.store(runtime_geometry_nan3()); pdf.store(runtime_geometry_nan()); });
+        if_(failed, [&] {
+            value.store(runtime_geometry_nan3());
+            pdf.store(runtime_geometry_nan());
+        });
         return {value.load(), solid_angle_pdf(pdf.load())};
     }
     Float3 sample(V3 incoming, F component, F u, F v) {
@@ -186,7 +214,8 @@ class PreparedScatteringEvent {
         Var<bool> chosen = false;
         const auto failed = visit_prepared([&](V3, const PhaseClosure &closure, F, F mass) {
             if_(!chosen.load() & (mass > 0.f), [&] {
-                g.store(closure.g); kind.store(closure.kind);
+                g.store(closure.g);
+                kind.store(closure.kind);
                 if_(selection.load() < mass, [&] { chosen.store(true); });
                 selection.store(selection.load() - mass);
             });

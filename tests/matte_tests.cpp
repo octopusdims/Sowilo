@@ -165,12 +165,13 @@ void scattering_contract(Device &device) {
         const auto light_pdf = gpu::solid_angle_pdf(Float{.5f});
         out.write(i * 8u, gpu::pack(delta.weight.load(), delta.pdf.value.load()));
         out.write(i * 8u + 1u, gpu::pack(continuous.weight.load(), continuous.pdf.value.load()));
-        out.write(i * 8u + 2u,
-                  make_float4(cast<float>(delta.flags.load()), cast<float>(delta.pdf.measure.load()),
-                              cast<float>(gpu::valid_scatter_pdf(delta)), gpu::power_heuristic(delta.pdf.load(), light_pdf)));
-        out.write(i * 8u + 3u, make_float4(cast<float>(continuous.flags.load()), cast<float>(continuous.pdf.measure.load()),
-                                           cast<float>(gpu::valid_scatter_pdf(continuous)),
-                                           gpu::power_heuristic(light_pdf, delta.pdf.load())));
+        out.write(i * 8u + 2u, make_float4(cast<float>(delta.flags.load()), cast<float>(delta.pdf.measure.load()),
+                                           cast<float>(gpu::valid_scatter_pdf(delta)),
+                                           gpu::power_heuristic(delta.pdf.load(), light_pdf)));
+        out.write(i * 8u + 3u,
+                  make_float4(cast<float>(continuous.flags.load()), cast<float>(continuous.pdf.measure.load()),
+                              cast<float>(gpu::valid_scatter_pdf(continuous)),
+                              gpu::power_heuristic(light_pdf, delta.pdf.load())));
         out.write(i * 8u + 4u, gpu::pack(null.weight.load(), cast<float>(gpu::valid_scatter_pdf(null))));
         out.write(i * 8u + 5u, gpu::pack(rejected.weight.load(), cast<float>(rejected.pdf.measure.load())));
         out.write(i * 8u + 6u,
@@ -240,7 +241,8 @@ void scatter_eta(Device &device) {
         const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
         const auto invalid =
             gpu::discrete_scatter(direction, coefficient, Float{0.f}, gpu::ScatterFlags::Transmission, eta);
-        out.write(i, make_float4(reflection.eta.load(), transmission.eta.load(), continuous.eta.load(), invalid.eta.load()));
+        out.write(
+            i, make_float4(reflection.eta.load(), transmission.eta.load(), continuous.eta.load(), invalid.eta.load()));
     };
     const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 1);
     for (unsigned i = 0; i < input.size(); ++i) {

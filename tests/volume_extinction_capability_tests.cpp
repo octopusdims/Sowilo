@@ -111,7 +111,7 @@ void proof(Device &device) {
     auto positive_source = source;
     positive_source.sigma_a = {0, 0, .125f};
     check(capability(pack_volume_tables(std::array{source, positive_source},
-              std::array{Volume{.medium_index = 0}, Volume{.medium_index = 1}})),
+                                        std::array{Volume{.medium_index = 0}, Volume{.medium_index = 1}})),
           "certificate inspected only the first region");
     auto unknown = zero;
     unknown.meta[region][0] |= 0x80000000u;
@@ -119,8 +119,7 @@ void proof(Device &device) {
     Medium constant;
     constant.kind = MediumKind::Homogeneous;
     constant.sigma_a = {.25f, .5f, .75f};
-    check(!capability(pack_volume_tables(std::array{constant},
-              std::array{Volume{.bounds = {{0, 0, 0}, {2, 4, 4}}}})),
+    check(!capability(pack_volume_tables(std::array{constant}, std::array{Volume{.bounds = {{0, 0, 0}, {2, 4, 4}}}})),
           "positive homogeneous extinction must not imply heterogeneous extinction");
     std::cout << "heterogeneous extinction certificate host proof passed" << std::endl;
 }
@@ -138,10 +137,8 @@ GpuVolumes fixture(Device &device) {
     boundary.kind = MediumKind::Homogeneous;
     boundary.sigma_a = {.5f, .25f, .125f};
     const std::array media{homogeneous, source, boundary};
-    const std::array regions{
-        Volume{.medium_index = 0, .bounds = {{0, 0, 0}, {2, 4, 4}}},
-        Volume{.medium_index = 1},
-        Volume{.medium_index = 2, .bounds = {{0, 0, 0}, {2, 4, 4}}, .boundary_medium = true}};
+    const std::array regions{Volume{.medium_index = 0, .bounds = {{0, 0, 0}, {2, 4, 4}}}, Volume{.medium_index = 1},
+                             Volume{.medium_index = 2, .bounds = {{0, 0, 0}, {2, 4, 4}}, .boundary_medium = true}};
     const auto result = upload_compact_volumes(device, media, regions);
     check(result.runtime && result.runtime->heterogeneous && result.emissive && result.scattering,
           "native certificate fixture must retain source-grid, emission and homogeneous scattering work");
@@ -156,9 +153,14 @@ void parity(Device &device, const std::string &selection) {
     const bool prepared = selection == "urm-prepared";
     const unsigned capacity = prepared ? 0u : 2u;
     const auto uploaded = fixture(device);
-    const std::array<float4, count> rays{{
-        {1, 1, 1, 2}, {-1, 1, 1, 3}, {3, 1, 1, .5f}, {20, 1, 1, 1},
-        {1, 1, 1, 0}, {1, 1, 1, 2}, {std::numeric_limits<float>::infinity(), 1, 1, 1}, {1, 1, 1, 2}}};
+    const std::array<float4, count> rays{{{1, 1, 1, 2},
+                                          {-1, 1, 1, 3},
+                                          {3, 1, 1, .5f},
+                                          {20, 1, 1, 1},
+                                          {1, 1, 1, 0},
+                                          {1, 1, 1, 2},
+                                          {std::numeric_limits<float>::infinity(), 1, 1, 1},
+                                          {1, 1, 1, 2}}};
     std::array<uint4, count> inputs;
     std::array<std::uint32_t, count> previous;
     for (unsigned i = 0; i < count; ++i) {
@@ -205,16 +207,19 @@ void parity(Device &device, const std::string &selection) {
             Var<std::uint32_t> scattered = 0u;
             if (functional) {
                 const TransmittanceMethod method = selection == "functional-urm"
-                    ? TransmittanceMethod{workspace} : TransmittanceMethod{TransmittanceKind::ResidualRatio};
+                                                       ? TransmittanceMethod{workspace}
+                                                       : TransmittanceMethod{TransmittanceKind::ResidualRatio};
                 Var<runes::float3> beta = float3{1, 1, 1};
-                const auto result = sample_functional(volumes, origin, direction, limit, beta, seed, invalid,
-                    medium, method, Bool{true}, UnitFluence{}, Float3{float3{1, 1, 1}},
-                    FunctionalSamplingSettings{1, 2, FunctionalGuideKind::Estimator}, {.statistics = &statistics});
+                const auto result = sample_functional(volumes, origin, direction, limit, beta, seed, invalid, medium,
+                                                      method, Bool{true}, UnitFluence{}, Float3{float3{1, 1, 1}},
+                                                      FunctionalSamplingSettings{1, 2, FunctionalGuideKind::Estimator},
+                                                      {.statistics = &statistics});
                 out.write(id * rows, raw(beta.load()));
                 out.write(id * rows + 1u, raw(result.emission.load()));
                 out.write(id * rows + 2u, raw(result.guide_factor.load()));
-                out.write(id * rows + 3u, raw(make_float3(result.collision.distance.load(),
-                    result.joint_distance_denominator.load(), result.escape_probability.load())));
+                out.write(id * rows + 3u,
+                          raw(make_float3(result.collision.distance.load(), result.joint_distance_denominator.load(),
+                                          result.escape_probability.load())));
                 scattered.store(cast<unsigned>(result.collision.scattered.load()));
             } else {
                 RayOpticalDepth opaque;
@@ -228,7 +233,7 @@ void parity(Device &device, const std::string &selection) {
                     opaque.residual_mass.store(1.f);
                 }
                 const auto value = unbiased_ray_marching(volumes, origin, direction, limit, seed, invalid, medium,
-                    false, &workspace, &statistics, prepared ? &opaque : nullptr);
+                                                         false, &workspace, &statistics, prepared ? &opaque : nullptr);
                 out.write(id * rows, raw(value));
                 out.write(id * rows + 1u, raw(Float3{float3{}}));
                 out.write(id * rows + 2u, raw(Float3{float3{}}));
@@ -236,10 +241,11 @@ void parity(Device &device, const std::string &selection) {
             }
             const auto next = sampling::pcg_step(caller_state);
             out.write(id * rows + 4u, make_uint4(invalid.load(), caller_state.load(), next, scattered.load()));
-            out.write(id * rows + 5u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                statistics.emission_queries.load(), statistics.direct_attempts.load()));
+            out.write(id * rows + 5u,
+                      make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
+                                 statistics.emission_queries.load(), statistics.direct_attempts.load()));
             out.write(id * rows + 6u, make_uint4(statistics.direct_tracking_events.load(),
-                statistics.direct_connections.load(), 0u, 0u));
+                                                 statistics.direct_connections.load(), 0u, 0u));
             out.write(id * rows + 7u, make_uint4(needed.read(id), 0u, 0u, 0u));
         };
         check(!kernel.build_error(), "capability parity kernel failed to record");
@@ -257,7 +263,8 @@ void parity(Device &device, const std::string &selection) {
         for (const auto &buffer : {require(samples.download()), require(means.download())})
             for (const auto &v : buffer)
                 for (unsigned c = 0; c < 3; ++c)
-                    check(bits(v[c]) == bits(sentinel[c]), "zero-extinction/overflow path changed scratch or outer guards");
+                    check(bits(v[c]) == bits(sentinel[c]),
+                          "zero-extinction/overflow path changed scratch or outer guards");
     }
     check(prepared ? nodes[0] == nodes[1] : nodes[1] < nodes[0],
           prepared ? "opaque prepared path was specialized from table-only knowledge"
@@ -280,7 +287,8 @@ void parity(Device &device, const std::string &selection) {
     check((results[1][5u * rows + 4u][0] & 1u) != 0u, "pre-existing failure was cleared");
     // Invalid geometry is compared bit-for-bit with the original path above;
     // do not invent a new failure convention for opaque prepared input.
-    if (prepared) check(saw_request, "opaque positive-majorant fixture did not request real URM capacity");
+    if (prepared)
+        check(saw_request, "opaque positive-majorant fixture did not request real URM capacity");
     else {
         check(results[1][5u][1] > 0u, "valid ray did not perform actual interval traversal");
         for (const unsigned i : {0u, 1u, 2u, 3u, 4u, 7u})
@@ -307,10 +315,13 @@ int main(int argc, char **argv) {
         const std::string selection = argc > 2 ? argv[2] : "proof";
         check(argc <= 3 && backend == "vulkan", "capability checks require vulkan and one exact selector");
         check(selection == "proof" || selection == "functional-rrt" || selection == "functional-urm" ||
-                  selection == "urm" || selection == "urm-prepared", "unknown capability selector");
+                  selection == "urm" || selection == "urm-prepared",
+              "unknown capability selector");
         auto device = sowilo::test::device(backend);
-        if (selection == "proof") proof(device);
-        else parity(device, selection);
+        if (selection == "proof")
+            proof(device);
+        else
+            parity(device, selection);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;

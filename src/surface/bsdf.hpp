@@ -29,18 +29,20 @@ inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &ma
             if (has_feature(features, SceneFeature::Conductor))
                 if_(material.kind.load() == 2u, [&] { result.store(evaluate_conductor(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::Dielectric))
-                if_(material.kind.load() == 3u, [&] { result.store(evaluate_dielectric(material, surface, wi, mode)); });
+                if_(material.kind.load() == 3u,
+                    [&] { result.store(evaluate_dielectric(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::CoatedDiffuse))
                 if_(material.kind.load() == 4u, [&] {
                     result.store(coating::evaluate(material, surface, wi, mode, false,
-                                               has_feature(features, SceneFeature::LayerScattering)));
+                                                   has_feature(features, SceneFeature::LayerScattering)));
                 });
             if (has_feature(features, SceneFeature::DiffuseTransmission))
-                if_(material.kind.load() == 5u, [&] { result.store(evaluate_diffuse_transmission(material, surface, wi, mode)); });
+                if_(material.kind.load() == 5u,
+                    [&] { result.store(evaluate_diffuse_transmission(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::CoatedConductor))
                 if_(material.kind.load() == 6u, [&] {
                     result.store(coating::evaluate(material, surface, wi, mode, true,
-                                               has_feature(features, SceneFeature::LayerScattering)));
+                                                   has_feature(features, SceneFeature::LayerScattering)));
                 });
         });
     return result;
@@ -54,17 +56,21 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
         material.kind.load() == 0u, [&] { result.store(sample_matte(material, surface, u, v, mode)); },
         [&] {
             if (has_feature(features, SceneFeature::Plastic))
-                if_(material.kind.load() == 1u, [&] { result.store(sample_plastic(material, surface, component, u, v, mode)); });
+                if_(material.kind.load() == 1u,
+                    [&] { result.store(sample_plastic(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::Conductor))
-                if_(material.kind.load() == 2u, [&] { result.store(sample_conductor(material, surface, component, u, v, mode)); });
+                if_(material.kind.load() == 2u,
+                    [&] { result.store(sample_conductor(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::Dielectric))
-                if_(material.kind.load() == 3u, [&] { result.store(sample_dielectric(material, surface, component, u, v, mode)); });
+                if_(material.kind.load() == 3u,
+                    [&] { result.store(sample_dielectric(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::ThinDielectric))
-                if_(material.kind.load() == 8u, [&] { result.store(sample_thin_dielectric(material, surface, component)); });
+                if_(material.kind.load() == 8u,
+                    [&] { result.store(sample_thin_dielectric(material, surface, component)); });
             if (has_feature(features, SceneFeature::CoatedDiffuse))
                 if_(material.kind.load() == 4u, [&] {
                     result.store(coating::sample(material, surface, component, u, v, mode, false,
-                                             has_feature(features, SceneFeature::LayerScattering)));
+                                                 has_feature(features, SceneFeature::LayerScattering)));
                 });
             if (has_feature(features, SceneFeature::DiffuseTransmission))
                 if_(material.kind.load() == 5u,
@@ -72,7 +78,7 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
             if (has_feature(features, SceneFeature::CoatedConductor))
                 if_(material.kind.load() == 6u, [&] {
                     result.store(coating::sample(material, surface, component, u, v, mode, true,
-                                             has_feature(features, SceneFeature::LayerScattering)));
+                                                 has_feature(features, SceneFeature::LayerScattering)));
                 });
         });
     return result;

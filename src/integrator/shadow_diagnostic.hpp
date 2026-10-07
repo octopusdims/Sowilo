@@ -41,10 +41,11 @@ inline void record_shadow(const GpuScene &scene, const Surface &surface, const R
             const auto mask = debug.boundaries->read(triangle_index(scene, hit));
             const auto u = extract<0>(hit.barycentrics), v = extract<1>(hit.barycentrics);
             boundary.store((((mask & 1u) != 0u) & (v <= .02f)) | (((mask & 2u) != 0u) & (1.f - u - v <= .02f)) |
-                       (((mask & 4u) != 0u) & (u <= .02f)));
+                           (((mask & 4u) != 0u) & (u <= .02f)));
         });
-        debug.color.store(shadow_diagnostic_color((dot3(surface.ns.load(), ray.direction) > 0.f) & (dot3(surface.ng.load(), ray.direction) <= 0.f),
-                                    hit.hit, same.load(), near.load(), backface.load(), boundary.load()));
+        debug.color.store(shadow_diagnostic_color((dot3(surface.ns.load(), ray.direction) > 0.f) &
+                                                      (dot3(surface.ng.load(), ray.direction) <= 0.f),
+                                                  hit.hit, same.load(), near.load(), backface.load(), boundary.load()));
     });
 }
 } // namespace sowilo::gpu

@@ -30,17 +30,16 @@ void validate_medium(const Medium &medium) {
         if (m.phase) validate_phase_descriptor(*m.phase);
         if (m.extinction_field) {
             validate_volume_field(m.extinction_field);
-            if (m.extinction_field->type != VolumeFieldType::Color ||
-                !nonnegative(m.extinction_field->lower) || !nonnegative(m.extinction_field->upper))
+            if (m.extinction_field->type != VolumeFieldType::Color || !nonnegative(m.extinction_field->lower) ||
+                !nonnegative(m.extinction_field->upper))
                 throw std::invalid_argument("volume extinction requires a finite nonnegative RGB field");
         }
-        if (!nonnegative(material_extinction_lower(m)) || !nonnegative(material_extinction_upper(m)) ||
-            !m.albedo || !m.anisotropy ||
-            m.albedo->type != VolumeFieldType::Color || m.anisotropy->type != VolumeFieldType::Scalar ||
-            !finite(m.albedo->lower) || !finite(m.albedo->upper) ||
-            m.albedo->lower.x < 0.f || m.albedo->lower.y < 0.f || m.albedo->lower.z < 0.f ||
-            m.albedo->upper.x > 1.f || m.albedo->upper.y > 1.f || m.albedo->upper.z > 1.f ||
-            !valid_phase_asymmetry(m.anisotropy->lower.x) || !valid_phase_asymmetry(m.anisotropy->upper.x))
+        if (!nonnegative(material_extinction_lower(m)) || !nonnegative(material_extinction_upper(m)) || !m.albedo ||
+            !m.anisotropy || m.albedo->type != VolumeFieldType::Color ||
+            m.anisotropy->type != VolumeFieldType::Scalar || !finite(m.albedo->lower) || !finite(m.albedo->upper) ||
+            m.albedo->lower.x < 0.f || m.albedo->lower.y < 0.f || m.albedo->lower.z < 0.f || m.albedo->upper.x > 1.f ||
+            m.albedo->upper.y > 1.f || m.albedo->upper.z > 1.f || !valid_phase_asymmetry(m.anisotropy->lower.x) ||
+            !valid_phase_asymmetry(m.anisotropy->upper.x))
             throw std::invalid_argument(
                 "volume material requires nonnegative extinction, RGB albedo in [0,1] and -1 < g < 1");
     }
@@ -83,8 +82,12 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
         }
         trilinear = check_gpu(device.create_buffer<runes::float4>(values));
     }
-    return {std::move(density), std::move(majorants), std::move(trilinear), tree,
-            rebuild ? control_hierarchy.bounds : grid.hierarchy.bounds, control_hierarchy.controls};
+    return {std::move(density),
+            std::move(majorants),
+            std::move(trilinear),
+            tree,
+            rebuild ? control_hierarchy.bounds : grid.hierarchy.bounds,
+            control_hierarchy.controls};
 }
 float upper_bound(double value) {
     if (value == 0.) return 0.f;
@@ -98,14 +101,13 @@ float lower_bound(double value) {
     return std::max(0.f, std::nextafter(float(value * (1. - 32. * std::numeric_limits<float>::epsilon())), 0.f));
 }
 Vec3 midpoint(Vec3 lo, Vec3 hi) {
-    return {float((double(lo.x) + hi.x) * .5), float((double(lo.y) + hi.y) * .5),
-            float((double(lo.z) + hi.z) * .5)};
+    return {float((double(lo.x) + hi.x) * .5), float((double(lo.y) + hi.y) * .5), float((double(lo.z) + hi.z) * .5)};
 }
 struct ComposedBuffers {
     runes::Buffer<runes::float3> bounds, control, residual;
 };
-ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density,
-                                      const GpuVolume &v, double diagonal, LegacyGpuVolumes &result) {
+ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density, const GpuVolume &v,
+                                       double diagonal, LegacyGpuVolumes &result) {
     std::vector<runes::float3> bounds(density.nodes.size() * 3), control(density.nodes.size());
     std::vector<runes::float3> residual(density.control_nodes.empty() ? 0 : density.nodes.size() * 2);
     const float lo[]{v.extinction_lower.x, v.extinction_lower.y, v.extinction_lower.z};
@@ -116,7 +118,8 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
         for (unsigned channel = 0; channel < 3; ++channel) {
             const auto lower = lower_bound(double(node.minimum) * v.density_scale * lo[channel]);
             const auto upper = upper_bound(double(node.maximum) * v.density_scale * hi[channel]);
-            const auto average = std::clamp(float(double(node.average) * v.density_scale * proxy[channel]), lower, upper);
+            const auto average =
+                std::clamp(float(double(node.average) * v.density_scale * proxy[channel]), lower, upper);
             bounds[index * 3][channel] = upper;
             bounds[index * 3 + 1][channel] = lower;
             bounds[index * 3 + 2][channel] = average;
@@ -130,7 +133,7 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
                 // density interpolant. Bound their product versus all control
                 // corners, with headroom for FP32 polynomial reconstruction.
                 const double error = 64. * std::numeric_limits<float>::epsilon() *
-                    std::max({double(upper), std::abs(control_lower), std::abs(control_upper)});
+                                     std::max({double(upper), std::abs(control_lower), std::abs(control_upper)});
                 residual[index * 2][channel] = std::nextafter(float(lower - control_upper - error), -INFINITY);
                 residual[index * 2 + 1][channel] = std::nextafter(float(upper - control_lower + error), INFINITY);
             }
@@ -140,7 +143,8 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
     };
     build(build, 0, diagonal);
     ComposedBuffers buffers{check_gpu(device.create_buffer<runes::float3>(bounds)),
-                            check_gpu(device.create_buffer<runes::float3>(control)), {}};
+                            check_gpu(device.create_buffer<runes::float3>(control)),
+                            {}};
     result.majorant_bytes += bounds.size() * sizeof(runes::float3);
     result.residual_control_bytes += control.size() * sizeof(runes::float3);
     if (!residual.empty()) {
@@ -151,8 +155,9 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
 }
 } // namespace
 
-LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> media, std::span<const Volume> regions,
-                          StartupMetrics *metrics, VolumeControlSettings settings) {
+LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> media,
+                                std::span<const Volume> regions, StartupMetrics *metrics,
+                                VolumeControlSettings settings) {
     StartupTimer timer{metrics, "volume_upload"};
     LegacyGpuVolumes result;
     result.trilinear = settings.kind != VolumeControlKind::Constant;
@@ -181,13 +186,12 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
         if (medium.kind == MediumKind::Vacuum) return;
         validate_medium(medium);
         const auto extinction = maximum_extinction(medium);
-        const auto absorption = medium.material
-                                    ? material_extinction_upper(*medium.material) * (Vec3{1, 1, 1} - medium.material->albedo->lower)
-                                    : medium.sigma_a;
+        const auto absorption = medium.material ? material_extinction_upper(*medium.material) *
+                                                      (Vec3{1, 1, 1} - medium.material->albedo->lower)
+                                                : medium.sigma_a;
         const auto st = medium.material ? material_extinction_upper(*medium.material) : medium.sigma_a;
         const auto a = medium.material ? medium.material->albedo->lower : Vec3{};
-        const bool has_absorption = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) ||
-                                    (st.z > 0.f && a.z < 1.f);
+        const bool has_absorption = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) || (st.z > 0.f && a.z < 1.f);
         const bool thermal = medium.temperature_grid && medium.emission_scale > 0.f && has_absorption;
         const bool emissive = std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f || thermal;
         if (extinction == 0.f && !emissive) return;
@@ -241,7 +245,8 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
             v.anisotropy = bind_field(upload_field(medium.material->anisotropy, fields), v.local_to_material);
             v.phase = upload_phase(*medium.material, fields, v.local_to_material);
             if (medium.material->extinction_field)
-                v.extinction_field = bind_field(upload_field(medium.material->extinction_field, fields), v.local_to_material);
+                v.extinction_field =
+                    bind_field(upload_field(medium.material->extinction_field, fields), v.local_to_material);
         }
         if (thermal) {
             const auto &temperature = *medium.temperature_grid;
@@ -282,8 +287,7 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
                 double length_squared = 0.;
                 for (unsigned row = 0; row < 3; ++row) {
                     double component = 0.;
-                    const double extent[]{double(bounds.max.x) - bounds.min.x,
-                                          double(bounds.max.y) - bounds.min.y,
+                    const double extent[]{double(bounds.max.x) - bounds.min.x, double(bounds.max.y) - bounds.min.y,
                                           double(bounds.max.z) - bounds.min.z};
                     for (unsigned axis = 0; axis < 3; ++axis)
                         component += local_to_world(row, axis) * extent[axis] * ((corner & (1u << axis)) ? 1. : -1.);

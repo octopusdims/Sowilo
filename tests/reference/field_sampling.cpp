@@ -16,10 +16,22 @@ DoubleMatrix inverse_double(const Mat4 &matrix) {
     const double d = matrix(1, 0), e = matrix(1, 1), f = matrix(1, 2);
     const double g = matrix(2, 0), h = matrix(2, 1), i = matrix(2, 2);
     const double determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    DoubleMatrix result{(e * i - f * h) / determinant, (c * h - b * i) / determinant, (b * f - c * e) / determinant, 0,
-                        (f * g - d * i) / determinant, (a * i - c * g) / determinant, (c * d - a * f) / determinant, 0,
-                        (d * h - e * g) / determinant, (b * g - a * h) / determinant, (a * e - b * d) / determinant, 0,
-                        0, 0, 0, 1};
+    DoubleMatrix result{(e * i - f * h) / determinant,
+                        (c * h - b * i) / determinant,
+                        (b * f - c * e) / determinant,
+                        0,
+                        (f * g - d * i) / determinant,
+                        (a * i - c * g) / determinant,
+                        (c * d - a * f) / determinant,
+                        0,
+                        (d * h - e * g) / determinant,
+                        (b * g - a * h) / determinant,
+                        (a * e - b * d) / determinant,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1};
     for (unsigned row = 0; row < 3; ++row)
         for (unsigned column = 0; column < 3; ++column)
             result[row * 4 + 3] -= result[row * 4 + column] * matrix(column, 3);
@@ -36,9 +48,9 @@ DoubleMatrix multiply_double(const DoubleMatrix &a, const DoubleMatrix &b) {
 Mat4 field_transform(const FieldBinding &binding, const Mat4 &query_to_material) {
     // Do not reuse a device-ready inverse*placement: that intermediate FP32
     // translation can lose tiny field offsets before the query frame cancels it.
-    const auto matrix = multiply_double(multiply_double(inverse_double(binding.asset->index_to_object),
-                                                       inverse_double(binding.field_to_material)),
-                                        double_matrix(query_to_material));
+    const auto matrix = multiply_double(
+        multiply_double(inverse_double(binding.asset->index_to_object), inverse_double(binding.field_to_material)),
+        double_matrix(query_to_material));
     Mat4 result;
     for (unsigned i = 0; i < matrix.size(); ++i) result.values[i] = float(matrix[i]);
     (void)inverse_affine(result);
@@ -61,8 +73,11 @@ void FieldUploadCache::register_asset(const FieldAsset &asset, runes::Buffer<std
 GpuField upload_field(const VolumeFieldRef &field, FieldUploadCache &cache) {
     validate_volume_field(field);
     GpuField result;
-    result.type = field->type; result.lower = field->lower; result.upper = field->upper;
-    result.constant = field->constant(); result.constant_value = field->constant_value();
+    result.type = field->type;
+    result.lower = field->lower;
+    result.upper = field->upper;
+    result.constant = field->constant();
+    result.constant_value = field->constant_value();
     if (result.constant) return result;
     if (const auto it = cache.fields.find(field.get()); it != cache.fields.end()) {
         result.expression = it->second;
@@ -81,11 +96,13 @@ GpuField upload_field(const VolumeFieldRef &field, FieldUploadCache &cache) {
                 if (source->op == VolumeFieldOp::Grid) {
                     const auto &asset = *source->binding.asset;
                     node.material_to_index = field_transform(source->binding, {});
-                    node.data = cache.asset_buffer(asset); node.root_byte = asset.nano.root_byte;
+                    node.data = cache.asset_buffer(asset);
+                    node.root_byte = asset.nano.root_byte;
                 }
             }
             const auto index = unsigned(prepared->nodes.size());
-            prepared->nodes.push_back(std::move(node)); indices.emplace(source.get(), index);
+            prepared->nodes.push_back(std::move(node));
+            indices.emplace(source.get(), index);
             return index;
         };
         add(add, field);

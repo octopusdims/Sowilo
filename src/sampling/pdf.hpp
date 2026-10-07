@@ -21,7 +21,10 @@ struct PdfState {
     PdfState() = default;
     PdfState(const Pdf &pdf) : value(pdf.value), measure(pdf.measure) {}
     Pdf load() const { return {value.load(), measure.load()}; }
-    void store(const Pdf &pdf) { value.store(pdf.value); measure.store(pdf.measure); }
+    void store(const Pdf &pdf) {
+        value.store(pdf.value);
+        measure.store(pdf.measure);
+    }
     void store(const PdfState &pdf) { store(pdf.load()); }
 };
 

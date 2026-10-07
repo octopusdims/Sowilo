@@ -403,16 +403,18 @@ void self_intersection_regression(runes::Device &device) {
                 const auto magnitude = maximum(absolute_max(surface.position.load()), 1.f);
                 const auto distance = magnitude * (32.f * 0x1p-23f);
                 const auto legacy_error = make_float3(distance, distance, distance);
-                const auto old_origin = offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi, legacy_error);
-                const auto new_origin =
-                    offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi, surface.position_error.load());
+                const auto old_origin =
+                    offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi, legacy_error);
+                const auto new_origin = offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi,
+                                                          surface.position_error.load());
                 const auto old_hit =
                     scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
                 const auto new_hit =
                     scene.accel->trace_closest(Ray{new_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
                 Var<float> old_t = 0.f;
                 if_(old_hit.hit, [&] { old_t.store(old_hit.t); });
-                ledger.store(make_float4(4.f * cosine, cast<float>(old_hit.hit), old_t.load(), cast<float>(new_hit.hit)));
+                ledger.store(
+                    make_float4(4.f * cosine, cast<float>(old_hit.hit), old_t.load(), cast<float>(new_hit.hit)));
             });
         });
         out.write(i, ledger.load());
@@ -474,12 +476,15 @@ void geometric_scale_regression(runes::Device &device) {
                 Var<float> side = 1.f, grazing = 0.f;
                 if_(i >= 2u, [&] { side.store(-1.f); });
                 if_(i % 2u != 0u, [&] { grazing.store(1000.f); });
-                const auto outgoing = normalized(scale(surface.ng.load(), side.load()) + scale(Float3{to_runes(tangent)}, grazing.load()));
-                const auto moved = offset_ray_origin(surface.position.load(), surface.ng.load(), outgoing, surface.position_error.load());
+                const auto outgoing = normalized(scale(surface.ng.load(), side.load()) +
+                                                 scale(Float3{to_runes(tangent)}, grazing.load()));
+                const auto moved = offset_ray_origin(surface.position.load(), surface.ng.load(), outgoing,
+                                                     surface.position_error.load());
                 const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
                 const auto distance = dot3(moved - surface.position.load(), scale(surface.ng.load(), side.load()));
                 result.store(make_float4(cast<float>(blocked), distance,
-                                     sqrt(dot3(moved - surface.position.load(), moved - surface.position.load())), Float{separation}));
+                                         sqrt(dot3(moved - surface.position.load(), moved - surface.position.load())),
+                                         Float{separation}));
             });
             out.write(i, result.load());
         };

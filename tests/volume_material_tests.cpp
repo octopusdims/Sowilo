@@ -30,12 +30,13 @@ void near(double actual, double expected, double tolerance, const std::string &w
     check(std::isfinite(actual) && std::abs(actual - expected) <= tolerance,
           why + ": " + std::to_string(actual) + " expected " + std::to_string(expected));
 }
-float component(Vec3 value, unsigned index) {
-    return std::array{value.x, value.y, value.z}[index];
-}
+float component(Vec3 value, unsigned index) { return std::array{value.x, value.y, value.z}[index]; }
 struct Moments {
     double sum{}, square{};
-    void add(double value) { sum += value; square += value * value; }
+    void add(double value) {
+        sum += value;
+        square += value * value;
+    }
     void expect(double expected, unsigned count, const std::string &why) const {
         const auto mean = sum / count;
         const auto variance = std::max(0., square / count - mean * mean);
@@ -95,8 +96,9 @@ void sampling_contract(Device &device, unsigned count) {
     check(volumes.scattering && volumes.emissive, "spatial material support must be conservative");
     const auto legacy = fixture.upload_legacy(device);
     check(volumes.region_count() == 1, "attributes must not create scattering regions");
-    check(volumes.runtime->asset_bytes == (fixture.asset->nano.words.size() +
-          fixture.medium.temperature_grid->nano.words.size()) * sizeof(std::uint32_t),
+    check(volumes.runtime->asset_bytes ==
+              (fixture.asset->nano.words.size() + fixture.medium.temperature_grid->nano.words.size()) *
+                  sizeof(std::uint32_t),
           "runtime material albedo/phase references must share their asset upload");
     check(legacy.field_bytes == fixture.asset->nano.words.size() * sizeof(std::uint32_t),
           "albedo and phase sharing one asset must upload it once");
@@ -105,13 +107,12 @@ void sampling_contract(Device &device, unsigned count) {
     std::array<std::array<double, 3>, 4> expected{};
     for (unsigned c = 0; c < 3; ++c) {
         expected[0][c] = std::exp(-extinction[c] * 8);
-        expected[1][c] = integral([&](double x) {
-            return std::exp(-extinction[c] * x) * extinction[c] * (start[c] + slope[c] * x);
-        });
+        expected[1][c] = integral(
+            [&](double x) { return std::exp(-extinction[c] * x) * extinction[c] * (start[c] + slope[c] * x); });
         expected[2][c] = integral([&](double x) {
-            return std::exp(-extinction[c] * x) *
-                   (component(fixture.medium.emission, c) + extinction[c] * (1 - start[c] - slope[c] * x) *
-                                                    component(blackbody, c) * fixture.medium.emission_scale);
+            return std::exp(-extinction[c] * x) * (component(fixture.medium.emission, c) +
+                                                   extinction[c] * (1 - start[c] - slope[c] * x) *
+                                                       component(blackbody, c) * fixture.medium.emission_scale);
         });
         expected[3][c] = expected[1][c];
     }
@@ -121,39 +122,43 @@ void sampling_contract(Device &device, unsigned count) {
     auto batch_offset = device.create_uniform(0u);
     for (unsigned mode = 0; mode < 8; ++mode) {
         const auto start_time = std::chrono::steady_clock::now();
-        Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status, Uniform<std::uint32_t> offset) {
+        Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status,
+                              Uniform<std::uint32_t> offset) {
             using namespace sowilo::gpu;
             const auto id = dispatch_id().x + offset.value();
             const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
             Var<std::uint32_t> invalid = 0u;
             const auto seed = sampling::pcg_hash(id + 9173u);
             const auto sample = [&] {
-            if (mode == 0)
-                return volume::sample_collision_segment(volumes, origin, direction, Float{8.f},
-                                                           Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u});
-            else if (mode <= 3) {
-                const auto technique = mode == 1 ? volume::DirectDistanceTechnique::Mis :
-                                       mode == 2 ? volume::DirectDistanceTechnique::Distance :
-                                                   volume::DirectDistanceTechnique::Equiangular;
-                return volume::sample_direct_segment(volumes, origin, direction, Float{8.f},
-                                                        Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u},
-                                                        Float3{float3{4, 5, 3}}, Bool{true}, Bool{true}, nullptr,
-                                                        technique);
-            } else {
-                const auto method = mode <= 5 ? TransmittanceKind::ResidualRatio :
-                                    mode == 6 ? TransmittanceKind::Ratio : TransmittanceKind::Delta;
-                FunctionalSamplingSettings settings;
-                if (mode == 5) settings.guide = FunctionalGuideKind::Estimator;
-                return volume::sample_functional_segment(
-                    volumes, origin, direction, Float{8.f}, Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u}, method,
-                    Bool{true}, volume::UnitFluence{}, Float3{float3{1, 1, 1}}, settings, {}).segment;
-            }
+                if (mode == 0)
+                    return volume::sample_collision_segment(volumes, origin, direction, Float{8.f},
+                                                            Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u});
+                else if (mode <= 3) {
+                    const auto technique = mode == 1   ? volume::DirectDistanceTechnique::Mis
+                                           : mode == 2 ? volume::DirectDistanceTechnique::Distance
+                                                       : volume::DirectDistanceTechnique::Equiangular;
+                    return volume::sample_direct_segment(
+                        volumes, origin, direction, Float{8.f}, Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u},
+                        Float3{float3{4, 5, 3}}, Bool{true}, Bool{true}, nullptr, technique);
+                } else {
+                    const auto method = mode <= 5   ? TransmittanceKind::ResidualRatio
+                                        : mode == 6 ? TransmittanceKind::Ratio
+                                                    : TransmittanceKind::Delta;
+                    FunctionalSamplingSettings settings;
+                    if (mode == 5) settings.guide = FunctionalGuideKind::Estimator;
+                    return volume::sample_functional_segment(
+                               volumes, origin, direction, Float{8.f}, Float3{float3{1, 1, 1}}, seed, invalid, UInt{0u},
+                               method, Bool{true}, volume::UnitFluence{}, Float3{float3{1, 1, 1}}, settings, {})
+                        .segment;
+                }
             }();
             Var<runes::float3> escaped = float3{}, scattered = float3{}, direct = float3{};
-            if_else(sample.continuation.collision.scattered.load(),
-                    [&] { scattered.store(sample.continuation.throughput.load()); },
-                    [&] { escaped.store(sample.continuation.throughput.load()); });
-            if_(sample.direct_sample.valid.load(), [&] { direct.store(sample.direct_sample.scattering_weight.load()); });
+            if_else(
+                sample.continuation.collision.scattered.load(),
+                [&] { scattered.store(sample.continuation.throughput.load()); },
+                [&] { escaped.store(sample.continuation.throughput.load()); });
+            if_(sample.direct_sample.valid.load(),
+                [&] { direct.store(sample.direct_sample.scattering_weight.load()); });
             out.write(id * fields, escaped.load());
             out.write(id * fields + 1u, scattered.load());
             out.write(id * fields + 2u, sample.source_radiance.load());
@@ -163,8 +168,8 @@ void sampling_contract(Device &device, unsigned count) {
             status.write(id, invalid.load());
         };
         const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
-        const auto compile_ms = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start_time).count();
+        const auto compile_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_time).count();
         CommandEncoder commands;
         require(commands.update(batch_offset, 0u));
         require(commands.dispatch(pipeline(output, errors, batch_offset), count, workgroup_size));
@@ -182,7 +187,7 @@ void sampling_contract(Device &device, unsigned count) {
         for (unsigned f = 0; f < (mode >= 1 && mode <= 3 ? 4u : 3u); ++f)
             for (unsigned c = 0; c < 3; ++c)
                 moments[f][c].expect(expected[f][c], count,
-                                    "FP64 slab mode=" + std::to_string(mode) + " field=" + std::to_string(f));
+                                     "FP64 slab mode=" + std::to_string(mode) + " field=" + std::to_string(f));
         if (mode == 0 || mode == 1 || mode == 4) {
             CommandEncoder split;
             require(split.update(batch_offset, 0u));
@@ -206,9 +211,10 @@ void phase_contract(Device &device, unsigned count) {
     Fixture fixture;
     fixture.medium.temperature_grid.reset();
     fixture.medium.emission = {};
-    auto other_material = std::make_shared<MediumMaterial>(MediumMaterial{
-        .name = "other", .extinction = {.08f, .04f, .02f}, .albedo = field_constant(Vec3{.5f, 1, .3f}),
-        .anisotropy = field_constant(.4f)});
+    auto other_material = std::make_shared<MediumMaterial>(MediumMaterial{.name = "other",
+                                                                          .extinction = {.08f, .04f, .02f},
+                                                                          .albedo = field_constant(Vec3{.5f, 1, .3f}),
+                                                                          .anisotropy = field_constant(.4f)});
     Medium other{.name = "overlap", .kind = MediumKind::Homogeneous};
     other.material = other_material;
     const std::array media{fixture.medium, other};
@@ -237,8 +243,8 @@ void phase_contract(Device &device, unsigned count) {
         out.write(id * 5u + 1u, scale(evaluated.value, 4.f * pi));
         out.write(id * 5u + 2u, make_float3(evaluated.pdf.value * (4.f * pi), dot3(w, uniform), 0.f));
         out.write(id * 5u + 3u, mixture.scattering_coefficient());
-        volume::PhaseMixture local(thin, volume::RayPoint{
-            Float3{float3{1000000.f, 3, 3}}, w, Float{.0002f}, Float{.0008f}});
+        volume::PhaseMixture local(thin,
+                                   volume::RayPoint{Float3{float3{1000000.f, 3, 3}}, w, Float{.0002f}, Float{.0008f}});
         out.write(id * 5u + 4u, local.evaluate(w, w).value);
     };
     const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
@@ -256,8 +262,8 @@ void phase_contract(Device &device, unsigned count) {
         cosine.add(sample[0]);
         near(sample[1], p * hg(sample[0], -.3) + (1 - p) * hg(sample[0], .4), 3e-6,
              "sampled direction must evaluate full scalar mixture PDF");
-        near(sample[2], (first[0] * hg(sample[0], -.3) + second[0] * hg(sample[0], .4)) /
-                            (first[0] + second[0]), 3e-6, "full RGB mixture phase");
+        near(sample[2], (first[0] * hg(sample[0], -.3) + second[0] * hg(sample[0], .4)) / (first[0] + second[0]), 3e-6,
+             "full RGB mixture phase");
         density.add(values[i * 5 + 2][0]);
         for (unsigned c = 0; c < 3; ++c) {
             normalization[c].add(values[i * 5 + 1][c]);
@@ -310,10 +316,14 @@ void source_and_fast_paths(Device &device) {
     const auto values = require(output.download());
     const auto bb = blackbody_rgb(3000);
     for (unsigned c = 0; c < 3; ++c) {
-        near(values[0][c], component(white.regions[0].emission, c), 1e-7, "white albedo removes thermal but keeps independent emission");
-        near(values[1][c], component(black.regions[0].emission, c) + component(fixture.material->extinction, c) * component(bb, c) * 1e-5f,
+        near(values[0][c], component(white.regions[0].emission, c), 1e-7,
+             "white albedo removes thermal but keeps independent emission");
+        near(values[1][c],
+             component(black.regions[0].emission, c) +
+                 component(fixture.material->extinction, c) * component(bb, c) * 1e-5f,
              3e-5 * std::max(1., double(values[1][c])), "thermal emission uses local absorption");
-        near(values[2][c], component(fixture.material->extinction, c), 1e-7, "conservative scattering includes zero channels");
+        near(values[2][c], component(fixture.material->extinction, c), 1e-7,
+             "conservative scattering includes zero channels");
         const double absorption = 1.5 * (1. - almost_white);
         near(values[3][c], absorption, 2e-14, "near-white material absorption avoids subtractive cancellation");
         near(values[4][c], absorption * component(bb, c) * 1e5, 3e-5 * std::max(1., double(values[4][c])),
@@ -338,17 +348,16 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
     constexpr unsigned capacity = 8, fields = 7;
     auto output = device.create_buffer<float3>(count * fields);
     auto errors = device.create_buffer<std::uint32_t>(count), required = device.create_buffer<std::uint32_t>(count);
-    auto tuples = device.create_buffer<float3>(count * capacity), means = device.create_buffer<float3>(count * capacity);
+    auto tuples = device.create_buffer<float3>(count * capacity),
+         means = device.create_buffer<float3>(count * capacity);
     const std::array<double, 3> extinction{.125, .1875, 0}, start{0, .2, 1}, slope{.125, .05, -.1};
     std::array<std::array<double, 3>, 3> expected{};
     for (unsigned c = 0; c < 3; ++c) {
         expected[0][c] = std::exp(-extinction[c] * 8);
-        expected[1][c] = integral([&](double x) {
-            return std::exp(-extinction[c] * x) * extinction[c] * (start[c] + slope[c] * x);
-        });
-        expected[2][c] = integral([&](double x) {
-            return std::exp(-extinction[c] * x) * component(fixture.medium.emission, c);
-        });
+        expected[1][c] = integral(
+            [&](double x) { return std::exp(-extinction[c] * x) * extinction[c] * (start[c] + slope[c] * x); });
+        expected[2][c] =
+            integral([&](double x) { return std::exp(-extinction[c] * x) * component(fixture.medium.emission, c); });
     }
     for (unsigned mode = 0; mode < 3; ++mode) {
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status,
@@ -359,29 +368,33 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
             Var<std::uint32_t> invalid = 0u;
             needed.write(id, 0u);
             volume::UrmWorkspace workspace{samples, symmetric, needed, id, UInt{capacity}};
-            const volume::TransmittanceMethod method = mode == 0
-                ? volume::TransmittanceMethod{TransmittanceKind::ResidualRatio}
-                : volume::TransmittanceMethod{workspace};
+            const volume::TransmittanceMethod method =
+                mode == 0 ? volume::TransmittanceMethod{TransmittanceKind::ResidualRatio}
+                          : volume::TransmittanceMethod{workspace};
             FunctionalSamplingSettings settings;
             if (mode != 1) settings.guide = FunctionalGuideKind::Estimator;
             volume::TrackingStatistics statistics;
             for (unsigned tracked = 0; tracked < 2; ++tracked) {
                 volume::TransmittanceOptions options;
                 if (tracked) options.statistics = &statistics;
-                const auto sample = volume::sample_functional_segment(
-                    volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{8.f},
-                    Float3{float3{1, 1, 1}}, sampling::pcg_hash(id + 49157u), invalid, UInt{0u}, method,
-                    Bool{true}, volume::UnitFluence{}, Float3{float3{1, 1, 1}}, settings, options).segment;
+                const auto sample =
+                    volume::sample_functional_segment(
+                        volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{8.f}, Float3{float3{1, 1, 1}},
+                        sampling::pcg_hash(id + 49157u), invalid, UInt{0u}, method, Bool{true}, volume::UnitFluence{},
+                        Float3{float3{1, 1, 1}}, settings, options)
+                        .segment;
                 Var<runes::float3> escaped = float3{}, scattered = float3{};
-                if_else(sample.continuation.collision.scattered.load(),
-                        [&] { scattered.store(sample.continuation.throughput.load()); },
-                        [&] { escaped.store(sample.continuation.throughput.load()); });
+                if_else(
+                    sample.continuation.collision.scattered.load(),
+                    [&] { scattered.store(sample.continuation.throughput.load()); },
+                    [&] { escaped.store(sample.continuation.throughput.load()); });
                 out.write(id * fields + tracked * 3u, escaped.load());
                 out.write(id * fields + tracked * 3u + 1u, scattered.load());
                 out.write(id * fields + tracked * 3u + 2u, sample.source_radiance.load());
             }
             out.write(id * fields + 6u, make_float3(cast<float>(statistics.extinction_queries.load()),
-                cast<float>(statistics.emission_queries.load()), cast<float>(statistics.intervals.load())));
+                                                    cast<float>(statistics.emission_queries.load()),
+                                                    cast<float>(statistics.intervals.load())));
             status.write(id, invalid.load());
         };
         const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {workgroup_size, 1, 1}}));
@@ -389,12 +402,14 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
         require(commands.dispatch(pipeline(output, errors, tuples, means, required), count, workgroup_size));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
-        for (const auto error : require(errors.download())) check(error == 0, "source-only estimator numerical failure");
-        for (const auto n : require(required.download())) check(n == 0, "analytic URM requested unnecessary scratch replay");
+        for (const auto error : require(errors.download()))
+            check(error == 0, "source-only estimator numerical failure");
+        for (const auto n : require(required.download()))
+            check(n == 0, "analytic URM requested unnecessary scratch replay");
         std::array<std::array<Moments, 3>, 3> moments{};
         for (unsigned i = 0; i < count; ++i) {
-            check(std::memcmp(values.data() + i * fields, values.data() + i * fields + 3,
-                              3 * sizeof(float3)) == 0, "statistics toggle changed spatial estimator sample");
+            check(std::memcmp(values.data() + i * fields, values.data() + i * fields + 3, 3 * sizeof(float3)) == 0,
+                  "statistics toggle changed spatial estimator sample");
             check(values[i * fields + 6][2] > 0, "statistics toggle failed to record intervals");
             for (unsigned f = 0; f < 3; ++f)
                 for (unsigned c = 0; c < 3; ++c) moments[f][c].add(values[i * fields + f][c]);
@@ -402,7 +417,8 @@ void independent_source_estimator_contract(Device &device, unsigned count) {
         for (unsigned f = 0; f < 3; ++f)
             for (unsigned c = 0; c < 3; ++c)
                 moments[f][c].expect(expected[f][c], count,
-                    "independent source estimator mode=" + std::to_string(mode) + " field=" + std::to_string(f));
+                                     "independent source estimator mode=" + std::to_string(mode) +
+                                         " field=" + std::to_string(f));
         std::cout << "material independent source/estimator/URM mode=" << mode << " statistics invariant passed\n";
     }
 }
@@ -417,9 +433,11 @@ void scaled_material_support(Device &device) {
     const auto dense_handle = nanovdb::tools::createNanoGrid(dense_source, nanovdb::tools::StatsMode::Disable);
     const auto density = std::make_shared<DensityGrid>(prepare_density_grid(dense_handle, {}));
     Medium medium;
-    medium.kind = MediumKind::Grid; medium.grid = density;
+    medium.kind = MediumKind::Grid;
+    medium.grid = density;
     auto material = std::make_shared<MediumMaterial>();
-    material->extinction = {1e-30f, 0, 0}; material->albedo = field_constant(Vec3{1e-20f, 0, 0});
+    material->extinction = {1e-30f, 0, 0};
+    material->albedo = field_constant(Vec3{1e-20f, 0, 0});
     medium.material = material;
     const std::array regions{Volume{.medium_index = 0}};
     const auto scattering_legacy = upload_volumes(device, std::array{medium}, regions);
@@ -458,7 +476,7 @@ void scaled_material_support(Device &device) {
         out.write(0u, cursor.coefficients(Float{4.f}).scattering.load());
         out.write(1u, phase.scattering_coefficient());
         out.write(2u, make_float3(extract<0>(interval.scattering_average.load()), cast<float>(support.valid.load()),
-                                cast<float>(interval.scattering_varying.load())));
+                                  cast<float>(interval.scattering_varying.load())));
         out.write(3u, make_float3(extract<0>(evaluated.value), evaluated.pdf.value, 0.f));
         const auto &v = thermal.regions[0];
         const auto coefficient = volume::coefficients_at(v, point, volume::density_at(v, point), true);
@@ -479,8 +497,8 @@ void scaled_material_support(Device &device) {
           "distance proposal drops representable scaled scattering support");
     near(values[3][0], 1. / (4 * std::numbers::pi), 2e-6, "scaled scattering phase value");
     near(values[3][1], 1. / (4 * std::numbers::pi), 2e-6, "scaled scattering phase PDF");
-    const double expected_absorption = double(thermal_material->extinction.x) * density->range_max *
-                                      (1. - double(thermal_material->albedo->lower.x));
+    const double expected_absorption =
+        double(thermal_material->extinction.x) * density->range_max * (1. - double(thermal_material->albedo->lower.x));
     near(values[4][0], expected_absorption, expected_absorption * 3e-6,
          "density-scaled material absorption coefficient");
     const double expected_emission = expected_absorption * blackbody_rgb(3000).x;

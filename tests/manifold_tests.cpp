@@ -577,8 +577,10 @@ void volume_guiding_receiver(Device &device) {
     host.instances.erase(host.instances.begin() + 1);
     constexpr Vec3 extinction{.2f, .3f, .4f};
     constexpr float asymmetry = .6f;
-    host.media.push_back({.name = "RGB boundary and finite fog", .kind = MediumKind::Homogeneous,
-                          .sigma_s = extinction, .g = asymmetry});
+    host.media.push_back({.name = "RGB boundary and finite fog",
+                          .kind = MediumKind::Homogeneous,
+                          .sigma_s = extinction,
+                          .g = asymmetry});
     host.media.push_back({.name = "glass", .kind = MediumKind::Vacuum, .ior = 1.5f});
     host.instances[0].medium_interface = MediumInterface{1u, 0u};
     host.camera.medium_index = 0u;
@@ -586,10 +588,10 @@ void volume_guiding_receiver(Device &device) {
     // provide a cache domain whose union box contains the receiver. Their
     // x intervals lie outside every referenced slab path [-.2, 1.8], so
     // they never add extinction or scattering to this conditional connection.
-    host.volumes.push_back({.name = "off-path left finite fog", .medium_index = 0u,
-                            .bounds = {{-3, -3, -.5f}, {-2, 3, 3.5f}}});
-    host.volumes.push_back({.name = "off-path right finite fog", .medium_index = 0u,
-                            .bounds = {{2, -3, -.5f}, {3, 3, 3.5f}}});
+    host.volumes.push_back(
+        {.name = "off-path left finite fog", .medium_index = 0u, .bounds = {{-3, -3, -.5f}, {-2, 3, 3.5f}}});
+    host.volumes.push_back(
+        {.name = "off-path right finite fog", .medium_index = 0u, .bounds = {{2, -3, -.5f}, {3, 3, 3.5f}}});
     // Snell's tangential direction has the target x sign in all three
     // positive-length parallel layers. Each x coordinate is therefore between
     // receiver.x=0 and target.x; the whole source rectangle fits in this gap.
@@ -626,8 +628,7 @@ void volume_guiding_receiver(Device &device) {
                                static_cast<unsigned>(inverse[3])};
     actual_cache.cell_count = static_cast<unsigned>(actual_cache.table[3][1]);
     check(actual_cache.resolution == std::array<unsigned, 3>{8, 8, 8} && actual_cache.cell_count == 512u &&
-              actual_cache.table.size() == direction_guide_header_rows +
-                  std::size_t(actual_cache.cell_count) &&
+              actual_cache.table.size() == direction_guide_header_rows + std::size_t(actual_cache.cell_count) &&
               resources.volume_direction_guide.upload_bytes == actual_cache.bytes() &&
               direction_guide_valid_at(actual_cache, {}),
           "actual cache dimensions, upload size or receiver support are incorrect");
@@ -657,11 +658,10 @@ void volume_guiding_receiver(Device &device) {
             // All three straight segments interpolate their checked endpoints;
             // the exterior two alone carry the active boundary fog.
             const double distance = 2. / path.cosine;
-            const double hg =
-                (1. - g * g) / (4. * std::numbers::pi * std::pow(1. + g * g - 2. * g * path.cosine, 1.5));
+            const double hg = (1. - g * g) / (4. * std::numbers::pi * std::pow(1. + g * g - 2. * g * path.cosine, 1.5));
             for (unsigned channel = 0; channel < 3; ++channel)
-                reference[channel] += path.geometry * path.transmission * hg *
-                                      std::exp(-coefficient[channel] * distance);
+                reference[channel] +=
+                    path.geometry * path.transmission * hg * std::exp(-coefficient[channel] * distance);
         }
     const double area_per_sample = 4. / (resolution * resolution);
     const Vec3 expected{static_cast<float>(reference[0] * area_per_sample * source_radiance[0]),
@@ -675,9 +675,8 @@ void volume_guiding_receiver(Device &device) {
         const auto i = dispatch_id().x;
         Var<std::uint32_t> state = sampling::pcg_hash(i + 379u), invalid = 0u;
         gpu::Surface receiver{Float3{float3{}}, Float3{float3{}}, Float3{float3{}}, Float3{float3{0, 0, 1}},
-                              Float2{float2{}}, Float{0.f}, Float{0.f}};
-        const gpu::volume::RayPoint point{Float3{float3{0, 0, -.5f}}, Float3{float3{0, 0, 1}},
-                                          Float{.5f}, Float{3.5f}};
+                              Float2{float2{}}, Float{0.f},       Float{0.f}};
+        const gpu::volume::RayPoint point{Float3{float3{0, 0, -.5f}}, Float3{float3{0, 0, 1}}, Float{.5f}, Float{3.5f}};
         gpu::volume::GuidedPhaseMixture phase(resources.volumes, point, resources.volume_direction_guide, UInt{1u});
         const auto selection = sampling::pcg_step(state);
         const auto u = gpu::random(state), v = gpu::random(state);
@@ -703,7 +702,8 @@ void volume_guiding_receiver(Device &device) {
         out.write(i * 3u, gpu::pack(radiance.load(), density.load()));
         out.write(i * 3u + 1u, gpu::pack(connection.path.direction.load(), Float{0.f}));
         out.write(i * 3u + 2u, gpu::pack(value.load(), cast<float>(phase.guide_active())));
-        errors.write(i, make_uint4(invalid.load(), cast<unsigned>(connection.path.valid.load()), measure.load(), connection.path.vertices.load()));
+        errors.write(i, make_uint4(invalid.load(), cast<unsigned>(connection.path.valid.load()), measure.load(),
+                                   connection.path.vertices.load()));
     };
     check(!kernel.build_error(), "cached volume MNEE kernel recording failed");
     std::cout << "cached volume MNEE compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
@@ -753,9 +753,9 @@ void volume_guiding_receiver(Device &device) {
     check(connected > 0u && changed_pdf > 0u,
           "cached MNEE fixture did not observe a real root with a nontrivial lighting proposal");
 
-    radiance_near({static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count),
-                   static_cast<float>(sum[2] / count)}, expected,
-                  "actual cached volume MNEE agrees with independent FP64 physical quadrature", .025);
+    radiance_near(
+        {static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count), static_cast<float>(sum[2] / count)},
+        expected, "actual cached volume MNEE agrees with independent FP64 physical quadrature", .025);
     std::cout << "cached volume MNEE independent RGB reference passed: roots=" << connected
               << " changed_PDF=" << changed_pdf << " cache_bytes=" << actual_cache.bytes() << std::endl;
 }

@@ -18,10 +18,16 @@ using namespace sowilo;
 using namespace sowilo::gpu;
 using sowilo::test::require;
 namespace {
-void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
+void check(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
 template <class F> void rejects(F &&call, const char *message) {
     bool rejected = false;
-    try { call(); } catch (const std::exception &) { rejected = true; }
+    try {
+        call();
+    } catch (const std::exception &) {
+        rejected = true;
+    }
     check(rejected, message);
 }
 std::vector<float3> evaluate(Device &device, const GpuField &field, const std::vector<float3> &positions) {
@@ -55,18 +61,22 @@ void host_contracts() {
     check(validate_volume_field(chain) == volume_field_node_limit, "field node limit count is incorrect");
     rejects([&] { field_remap(chain, 1.f, 0.f); }, "unbounded field graph accepted");
     auto cycle = std::make_shared<VolumeField>();
-    cycle->op = VolumeFieldOp::Remap; cycle->inputs[0] = cycle;
+    cycle->op = VolumeFieldOp::Remap;
+    cycle->inputs[0] = cycle;
     rejects([&] { validate_volume_field(cycle); }, "cyclic field accepted");
     cycle->inputs[0].reset();
     auto forged = std::make_shared<VolumeField>();
     forged->value = {1, 1, 1};
     rejects([&] { validate_volume_field(forged); }, "forged constant range accepted");
-    forged->value = {}; forged->type = static_cast<VolumeFieldType>(999);
+    forged->value = {};
+    forged->type = static_cast<VolumeFieldType>(999);
     rejects([&] { validate_volume_field(forged); }, "unknown field type accepted");
-    forged->type = VolumeFieldType::Scalar; forged->op = static_cast<VolumeFieldOp>(999);
+    forged->type = VolumeFieldType::Scalar;
+    forged->op = static_cast<VolumeFieldOp>(999);
     rejects([&] { validate_volume_field(forged); }, "unknown field operation accepted");
     auto remapped = std::make_shared<VolumeField>(*field_remap(field_constant(1.f), .5f, .2f));
-    remapped->upper = {0, 0, 0}; remapped->lower = {0, 0, 0};
+    remapped->upper = {0, 0, 0};
+    remapped->lower = {0, 0, 0};
     rejects([&] { validate_volume_field(remapped); }, "forged derived range accepted");
 
     nanovdb::tools::build::FloatGrid background(-.25f, "attribute");
@@ -86,15 +96,22 @@ void attributes_and_expressions(Device &device) {
     source.tree().root().addTile<2>({-256, -256, -256}, -.8f, false);
     source.tree().root().addTile<3>({4096, 0, 0}, 2.f, true);
     auto writer = source.getAccessor();
-    writer.setValue({0, 0, 0}, 1.f); writer.setValue({1, 0, 0}, .5f);
-    writer.setValue({0, 1, 0}, -.5f); writer.setValue({0, 0, 1}, .7f);
-    auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable,
-                                               nanovdb::CheckMode::Full);
-    Mat4 index_to_object; index_to_object(0, 0) = 2.f; index_to_object(1, 1) = .5f;
-    index_to_object(0, 3) = 4.f; index_to_object(2, 3) = -3.f;
+    writer.setValue({0, 0, 0}, 1.f);
+    writer.setValue({1, 0, 0}, .5f);
+    writer.setValue({0, 1, 0}, -.5f);
+    writer.setValue({0, 0, 1}, .7f);
+    auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable, nanovdb::CheckMode::Full);
+    Mat4 index_to_object;
+    index_to_object(0, 0) = 2.f;
+    index_to_object(1, 1) = .5f;
+    index_to_object(0, 3) = 4.f;
+    index_to_object(2, 3) = -3.f;
     const auto asset = std::make_shared<const FieldAsset>(prepare_field_asset(handle, index_to_object));
     check(asset->range_min == -.8f && asset->range_max == 2.f, "attribute bounds omit background/inactive tile");
-    Mat4 placement; placement(0, 3) = -2.f; placement(1, 3) = 3.f; placement(2, 2) = 2.f;
+    Mat4 placement;
+    placement(0, 3) = -2.f;
+    placement(1, 3) = 3.f;
+    placement(2, 2) = 2.f;
     const auto grid = field_grid({asset, placement});
     auto forged_grid = std::make_shared<VolumeField>(*grid);
     forged_grid->lower = forged_grid->upper = Vec3{};
@@ -113,8 +130,8 @@ void attributes_and_expressions(Device &device) {
     const auto prepared_scalar = upload_field(scalar_ramp, uploads);
     check(uploads.bytes == asset->nano.words.size() * 4, "field graph duplicates asset uploads");
     check(upload_field(grid, uploads).expression == prepared.expression, "same field graph prepared twice");
-    const std::vector<float3> index_points{{0, 0, 0}, {.25f, .25f, .25f}, {1.25f, .5f, .5f},
-                                          {-200, -200, -200}, {4200, .25f, .25f}, {1000, 1000, 1000}};
+    const std::vector<float3> index_points{{0, 0, 0},          {.25f, .25f, .25f}, {1.25f, .5f, .5f},
+                                           {-200, -200, -200}, {4200, .25f, .25f}, {1000, 1000, 1000}};
     std::vector<float3> points;
     for (const auto p : index_points)
         points.push_back(to_runes(transform_point(placement * index_to_object, from_runes(p))));
@@ -124,8 +141,10 @@ void attributes_and_expressions(Device &device) {
     const auto colors = evaluate(device, prepared_color, points);
     const auto rgbs = evaluate(device, prepared_rgb, points);
     const auto scalars = evaluate(device, prepared_scalar, points);
-    const auto outside = evaluate(device, prepared, {{3e10f, 3e10f, 3e10f},
-        {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()}});
+    const auto outside = evaluate(
+        device, prepared,
+        {{3e10f, 3e10f, 3e10f},
+         {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()}});
     check(outside[0][0] == asset->background && outside[1][0] == asset->background,
           "out-of-address-domain field query does not preserve background");
     for (unsigned i = 0; i < points.size(); ++i) {
@@ -135,7 +154,8 @@ void attributes_and_expressions(Device &device) {
         check(results[i][0] == results[i][1] && results[i][0] == results[i][2], "scalar GPU result not replicated");
         const float t = .5f * expected + .5f;
         check(std::abs(rgbs[i][0] - t) < 2e-6f && std::abs(rgbs[i][1] - (-.25f * expected + .4f)) < 2e-6f &&
-              std::abs(rgbs[i][2] - expected) < 2e-6f, "RGB compose or affine remap failed");
+                  std::abs(rgbs[i][2] - expected) < 2e-6f,
+              "RGB compose or affine remap failed");
         const float x = std::clamp(t, 0.f, 1.f);
         const Vec3 a = x < .5f ? Vec3{0, .2f, 1} : Vec3{.2f, 1, .2f};
         const Vec3 b = x < .5f ? Vec3{.2f, 1, .2f} : Vec3{1, .1f, 0};
@@ -151,7 +171,8 @@ void attributes_and_expressions(Device &device) {
           "constant subgraph still uploads the grid");
 
     Mat4 large_transform;
-    large_transform(0, 0) = 1.f / 1024; large_transform(0, 3) = 1000000;
+    large_transform(0, 0) = 1.f / 1024;
+    large_transform(0, 3) = 1000000;
     const auto offset_asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, large_transform));
     FieldUploadCache offset_uploads(device);
     const auto offset_field = upload_field(field_grid({offset_asset, placement}), offset_uploads);
@@ -176,9 +197,16 @@ void attributes_and_expressions(Device &device) {
     check(tiny_bound.expression->nodes.back().material_to_index(0, 3) == -.25f,
           "full field transform chain was rounded before cancellation");
 
-    const auto path = std::filesystem::temp_directory_path() /
+    const auto path =
+        std::filesystem::temp_directory_path() /
         ("sowilo-field-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nvdb");
-    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code e; std::filesystem::remove(path, e); } } cleanup{path};
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code e;
+            std::filesystem::remove(path, e);
+        }
+    } cleanup{path};
     nanovdb::io::writeGrid(path.string(), handle);
     const auto imported = load_nvdb_field(path, "attribute");
     check(imported->background == -.2f && imported->range_min == -.8f && imported->range_max == 2.f,
@@ -195,7 +223,8 @@ void attributes_and_expressions(Device &device) {
     vdb->transform().postScale(openvdb::Vec3d(2, .5, 1));
     vdb->transform().postTranslate(openvdb::Vec3d(4, 0, -3));
     openvdb::io::File file(vdb_path.string());
-    file.write(openvdb::GridPtrVec{vdb}); file.close();
+    file.write(openvdb::GridPtrVec{vdb});
+    file.close();
     const auto vdb_import = load_vdb_field(vdb_path, "attribute");
     check(vdb_import->background == -.2f && vdb_import->range_min == -.8f && vdb_import->range_max == 1.f,
           "OpenVDB attribute import loses signed range");
@@ -216,5 +245,8 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         attributes_and_expressions(device);
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

@@ -14,7 +14,8 @@ inline Float odd_fraction(F center, F width) {
         width > 1e-7f,
         [&] {
             auto half_width = width * .5f;
-            value.store(clamp((square_wave_integral(center + half_width) - square_wave_integral(center - half_width)) / width,
+            value.store(
+                clamp((square_wave_integral(center + half_width) - square_wave_integral(center - half_width)) / width,
                       0.f, 1.f));
         },
         [&] {

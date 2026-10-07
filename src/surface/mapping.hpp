@@ -15,12 +15,12 @@ inline void map_surface(const GpuMaterials &materials, U index, Surface &surface
         const auto tangent = normalized(surface.dpdu.load());
         const auto bitangent = normalized(cross3(surface.ns.load(), tangent));
         normal.store(scale(tangent, extract<0>(local)) + scale(bitangent, extract<1>(local)) +
-                 scale(surface.ns.load(), extract<2>(local)));
+                     scale(surface.ns.load(), extract<2>(local)));
     });
     if_(extract<3>(roots) != 0u, [&] {
         auto height = [&](V2 uv) {
-            return extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), uv, surface.footprint_u.load(),
-                                            surface.footprint_v.load()));
+            return extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), uv,
+                                            surface.footprint_u.load(), surface.footprint_v.load()));
         };
         // Ray-cone footprints supply finite-difference steps when differentials
         // are unavailable. Keep every evaluation at the same texture LOD.

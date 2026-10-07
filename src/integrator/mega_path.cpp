@@ -38,8 +38,10 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
     Var<float> result = 1.f;
     Var<float> alpha = material.alpha.load();
     if (has_feature(features, SceneFeature::Anisotropic)) alpha.store(maximum(alpha.load(), alpha_y(material)));
-    if (has_feature(features, SceneFeature::Plastic)) if_(material.kind.load() == 1u, [&] { result.store(2.f * sqrt(alpha.load())); });
-    if (has_feature(features, SceneFeature::Conductor)) if_(material.kind.load() == 2u, [&] { result.store(2.f * sqrt(alpha.load())); });
+    if (has_feature(features, SceneFeature::Plastic))
+        if_(material.kind.load() == 1u, [&] { result.store(2.f * sqrt(alpha.load())); });
+    if (has_feature(features, SceneFeature::Conductor))
+        if_(material.kind.load() == 2u, [&] { result.store(2.f * sqrt(alpha.load())); });
     return result.load();
 }
 
@@ -59,7 +61,8 @@ Float roulette_survival(V3 throughput, F eta_scale) {
 // Callbacks retain the different phase/BSDF support, origin and medium rules.
 // Sampling stays inside the caller's original host and DSL conditions.
 template <typename Connect>
-void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sampler, Var<std::uint32_t> &invalid, Connect connect) {
+void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sampler, Var<std::uint32_t> &invalid,
+                             Connect connect) {
     Var<std::uint32_t> source_state = sampler.next_raw();
     const auto light = volume::sample_emission_direction(volumes, position, source_state, invalid);
     if_(light.valid.load(), [&] { connect(light, source_state); });
@@ -77,29 +80,30 @@ void connect_manifold(const GpuScene &scene, const GpuMaterials &materials, cons
 
 void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, const Surface &surface, V3 throughput,
                          const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
-                         F cone_width, F cone_spread, UInt cutout_seed, Var<runes::float3> &radiance, Var<std::uint32_t> &invalid,
-                         ShadowDiagnostic &debug, const GpuVolumes &volumes, UInt volume_seed, UInt medium,
-                         volume::TransmittanceMethod method, const volume::TransmittanceOptions &options) {
+                         F cone_width, F cone_spread, UInt cutout_seed, Var<runes::float3> &radiance,
+                         Var<std::uint32_t> &invalid, ShadowDiagnostic &debug, const GpuVolumes &volumes,
+                         UInt volume_seed, UInt medium, volume::TransmittanceMethod method,
+                         const volume::TransmittanceOptions &options) {
     const auto failed = SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                                     !finite3(shadow.origin) | !finite3(shadow.direction) |
                                                         !(dot3(shadow.direction, shadow.direction) > 0.f));
-    if_(!failed,
-        [&] {
-            const auto supported =
-                has_measure(light_pdf, PdfMeasure::SolidAngle) | has_measure(light_pdf, PdfMeasure::Discrete);
-            if_(supported & (maximum_component(emitted) > 0.f), [&] { record_shadow(scene, surface, shadow, debug); });
-            if_(supported & (maximum_component(bsdf.f.load()) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
-                const auto tr = connection_transmittance(scene, materials, volumes, shadow, cone_width, cone_spread,
-                                                         cutout_seed, volume_seed, medium, invalid, method, options);
-                if_(volume::absolute_max_component(tr) > 0.f, [&] {
-                    const auto weight = power_heuristic(light_pdf, bsdf.pdf.load());
-                    const auto cosine = absolute(dot3(surface.ns.load(), wi));
-                    Float3 connection = throughput * tr;
-                    const auto contribution = scale(connection * bsdf.f.load() * emitted, cosine * weight / light_pdf.value);
-                    radiance.store(radiance.load() + contribution);
-                });
+    if_(!failed, [&] {
+        const auto supported =
+            has_measure(light_pdf, PdfMeasure::SolidAngle) | has_measure(light_pdf, PdfMeasure::Discrete);
+        if_(supported & (maximum_component(emitted) > 0.f), [&] { record_shadow(scene, surface, shadow, debug); });
+        if_(supported & (maximum_component(bsdf.f.load()) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
+            const auto tr = connection_transmittance(scene, materials, volumes, shadow, cone_width, cone_spread,
+                                                     cutout_seed, volume_seed, medium, invalid, method, options);
+            if_(volume::absolute_max_component(tr) > 0.f, [&] {
+                const auto weight = power_heuristic(light_pdf, bsdf.pdf.load());
+                const auto cosine = absolute(dot3(surface.ns.load(), wi));
+                Float3 connection = throughput * tr;
+                const auto contribution =
+                    scale(connection * bsdf.f.load() * emitted, cosine * weight / light_pdf.value);
+                radiance.store(radiance.load() + contribution);
             });
         });
+    });
 }
 
 struct PathContext {
@@ -132,14 +136,16 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto &response = context.resources.film;
     const auto &prepared_sampler = context.resources.sampler;
     const auto &direction_guide = context.resources.volume_direction_guide;
-    const volume::GuidedFluence fluence(context.resources.volume_fluence,direction_guide,
-        context.settings.volume_direction_guide==VolumeDirectionGuideKind::LightingCache);
+    const volume::GuidedFluence fluence(context.resources.volume_fluence, direction_guide,
+                                        context.settings.volume_direction_guide ==
+                                            VolumeDirectionGuideKind::LightingCache);
     const auto &max_depth = context.settings.depth;
     const auto &mask = context.settings.aovs;
     const auto &estimator = context.settings.transmittance;
     const auto &volume_sampling = context.settings.volume_sampling;
-    const auto effective_direct=context.settings.volume_direct_sampling==VolumeDirectSamplingKind::Auto?
-        context.resources.volume_direct_sampling:context.settings.volume_direct_sampling;
+    const auto effective_direct = context.settings.volume_direct_sampling == VolumeDirectSamplingKind::Auto
+                                      ? context.resources.volume_direct_sampling
+                                      : context.settings.volume_direct_sampling;
     const bool direct_mis = effective_direct == VolumeDirectSamplingKind::DistanceEquiangularMis;
     const auto &functional = context.settings.functional;
     const auto &ray_steps = context.settings.ray_marching_steps;
@@ -195,7 +201,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         auto scene = scene_template;
         Var<float> time = camera_settings.shutter_open;
         if (camera_settings.shutter_close > camera_settings.shutter_open)
-            time.store(time.load() + sampler.next_1d() * (camera_settings.shutter_close - camera_settings.shutter_open));
+            time.store(time.load() +
+                       sampler.next_1d() * (camera_settings.shutter_close - camera_settings.shutter_open));
         if (!scene.moving.empty()) scene.time = std::make_shared<const Float>(time.load());
         const auto jitter = sampler.next_2d();
         const auto filter_x = sample_filter(filter, extract<0>(jitter)),
@@ -232,8 +239,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
             [&] {
                 const auto random =
                     path_sampling::sample_bounce(sampler, has_feature(materials.features, SceneFeature::Cutouts));
-                const auto hit = trace_accepted(scene, materials, Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}},
-                                                cone_width.load(), cone_spread.load(), random.cutout_raw.load());
+                const auto hit =
+                    trace_accepted(scene, materials, Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}},
+                                   cone_width.load(), cone_spread.load(), random.cutout_raw.load());
                 Var<std::uint32_t> volume_shadow_seed = 0u;
                 if (!volumes.empty()) {
                     const auto volume_seed = sampler.next_raw();
@@ -249,12 +257,15 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                             lights, light_sampler, scene, origin.load(), random.selection_raw,
                             random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)]));
                     if (!volumes.scattering && !volumes.emissive)
-                        throughput.store(throughput.load() * volume::transmittance(volumes, origin.load(), direction.load(), distance.load(),
-                                                                        volume_seed, invalid, medium.load(), method, options));
+                        throughput.store(throughput.load() * volume::transmittance(volumes, origin.load(),
+                                                                                   direction.load(), distance.load(),
+                                                                                   volume_seed, invalid, medium.load(),
+                                                                                   method, options));
                     else if (direct_mis) {
                         const auto segment = volume::sample_direct_segment(
-                            volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed, invalid, medium.load(),
-                            endpoint.position.load(), endpoint.valid.load(), Bool{bounce.load() < max_depth}, stats);
+                            volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed,
+                            invalid, medium.load(), endpoint.position.load(), endpoint.valid.load(),
+                            Bool{bounce.load() < max_depth}, stats);
                         throughput.store(segment.continuation.throughput.load());
                         collision.store(segment.continuation.collision);
                         segment_emission.store(segment.source_radiance.load());
@@ -266,41 +277,48 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                             const auto direct_spread = minimum(cone_spread.load() + 1.f, 2.f);
                             const auto light = evaluate_finite_endpoint(position, endpoint, invalid);
                             if_(light.valid.load() & (has_measure(light.pdf.load(), PdfMeasure::SolidAngle) |
-                                               has_measure(light.pdf.load(), PdfMeasure::Discrete)),
+                                                      has_measure(light.pdf.load(), PdfMeasure::Discrete)),
                                 [&] {
                                     volume::GuidedPhaseMixture phase(
-                                        volumes, volume::RayPoint{origin.load(), direction.load(), t, distance.load()},direction_guide,medium.load());
+                                        volumes, volume::RayPoint{origin.load(), direction.load(), t, distance.load()},
+                                        direction_guide, medium.load());
                                     if (stats) stats->extinction_queries.store(stats->extinction_queries.load() + (1u));
                                     const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
                                     Var<runes::float3> emitted = light.radiance.load();
                                     if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
                                         if_(light.endpoint.hit.load(), [&] {
-                                            emitted.store(scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
-                                                                                     direct_width, direct_spread,
-                                                                                     Ray{position, light.wi.load(), Float{0.f},
-                                                                                         Float{ray_max}})));
+                                            emitted.store(scale(emitted.load(),
+                                                                cutout_coverage(scene, materials, light.endpoint.load(),
+                                                                                direct_width, direct_spread,
+                                                                                Ray{position, light.wi.load(),
+                                                                                    Float{0.f}, Float{ray_max}})));
                                         });
                                     if (stats) stats->direct_connections.store(stats->direct_connections.load() + (1u));
                                     const auto tr = connection_transmittance(
                                         scene, materials, volumes, light.shadow.load(), direct_width, direct_spread,
                                         sampling::pcg_hash(random.shadow_cutout_raw.load() ^ 0x510e527fu),
-                                        sampling::pcg_hash(volume_shadow_seed.load() ^ 0x9b05688cu), medium.load(), invalid, method,
-                                        options);
-                                    radiance.store(radiance.load() + (scale(segment.direct_sample.scattering_weight.load() * evaluation.value * emitted.load() * tr,
-                                              power_heuristic(light.pdf.load(), evaluation.pdf) / light.pdf.value.load())));
+                                        sampling::pcg_hash(volume_shadow_seed.load() ^ 0x9b05688cu), medium.load(),
+                                        invalid, method, options);
+                                    radiance.store(radiance.load() +
+                                                   (scale(segment.direct_sample.scattering_weight.load() *
+                                                              evaluation.value * emitted.load() * tr,
+                                                          power_heuristic(light.pdf.load(), evaluation.pdf) /
+                                                              light.pdf.value.load())));
                                 });
                         });
                     } else if (volume_sampling == VolumeSamplingKind::Functional) {
                         if (functional.guide == FunctionalGuideKind::Rrt) {
                             const auto norm = maximum_component(volume_guide.load());
                             if_(norm > 0.f, [&] {
-                                volume_guide.store(make_float3(extract<0>(volume_guide.load()) / norm, extract<1>(volume_guide.load()) / norm,
-                                                extract<2>(volume_guide.load()) / norm));
+                                volume_guide.store(make_float3(extract<0>(volume_guide.load()) / norm,
+                                                               extract<1>(volume_guide.load()) / norm,
+                                                               extract<2>(volume_guide.load()) / norm));
                             });
                         }
                         const auto sample = volume::sample_functional_segment(
-                            volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed, invalid, medium.load(), method,
-                            Bool{bounce.load() < max_depth}, [&](F t) { return fluence.at(origin.load() + scale(direction.load(), t)); },
+                            volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed,
+                            invalid, medium.load(), method, Bool{bounce.load() < max_depth},
+                            [&](F t) { return fluence.at(origin.load() + scale(direction.load(), t)); },
                             volume_guide.load(), functional, options);
                         volume_guide.store(volume_guide.load() * sample.guide_factor);
                         collision.store(sample.segment.continuation.collision);
@@ -309,123 +327,155 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         if (!volumes.has_emitters()) radiance.store(radiance.load() + (segment_emission.load()));
                     } else {
                         const auto segment = volume::sample_collision_segment(
-                            volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed, invalid, medium.load(), stats);
+                            volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed,
+                            invalid, medium.load(), stats);
                         throughput.store(segment.continuation.throughput.load());
                         collision.store(segment.continuation.collision);
                         segment_emission.store(segment.source_radiance.load());
                         if (!volumes.has_emitters()) radiance.store(radiance.load() + (segment_emission.load()));
                     }
-                    if (volumes.has_emitters()) radiance.store(radiance.load() + scale(segment_emission.load(), emission_mis_weight.load()));
-                    if_((invalid.load() != 0u) | (volume::absolute_max_component(throughput.load()) == 0.f), [&] { break_(); });
+                    if (volumes.has_emitters())
+                        radiance.store(radiance.load() + scale(segment_emission.load(), emission_mis_weight.load()));
+                    if_((invalid.load() != 0u) | (volume::absolute_max_component(throughput.load()) == 0.f),
+                        [&] { break_(); });
                     // The upload summary is conservative physical support. A
                     // purely absorbing scene cannot reach this continuation.
-                    if (volumes.scattering) if_(collision.scattered.load(), [&] {
-                        if_(bounce.load() == max_depth, [&] { break_(); });
-                        const auto position = origin.load() + scale(direction.load(), collision.distance.load());
-                        cone_width.store(cone_width.load() + (collision.distance.load() * cone_spread.load()));
-                        cone_spread.store(minimum(cone_spread.load() + 1.f, 2.f));
-                        volume::GuidedPhaseMixture phase(
-                            volumes, volume::RayPoint{origin.load(), direction.load(), collision.distance.load(), distance.load()},direction_guide,medium.load());
-                        const Surface receiver{Float3{position},   Float3{runes::float3{}}, Float3{runes::float3{}},
-                                               Float3{-direction.load()}, Float2{runes::float2{}}, Float{0.f},
-                                               Float{0.f}};
-                        if (stats) stats->extinction_queries.store(stats->extinction_queries.load() + (1u));
-                        if (lights.count) {
-                            const auto light = sample_volume_light(
-                                lights, light_sampler, scene, position, random.selection_raw,
-                                random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
-                                random[dimension(Dimension::light_v)], invalid);
-                            if_(light.valid.load() & (!Bool{direct_mis} | !light.finite.load()) &
-                                    (has_measure(light.pdf.load(), PdfMeasure::SolidAngle) |
-                                     has_measure(light.pdf.load(), PdfMeasure::Discrete)),
-                                [&] {
-                                    const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
-                                    Var<runes::float3> emitted = light.radiance.load();
-                                    if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
-                                        if_(light.endpoint.hit.load(), [&] {
-                                            const Ray connection{position, light.wi.load(), Float{0.f}, Float{ray_max}};
-                                            emitted.store(scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
-                                                                               cone_width.load(), cone_spread.load(), connection)));
+                    if (volumes.scattering)
+                        if_(collision.scattered.load(), [&] {
+                            if_(bounce.load() == max_depth, [&] { break_(); });
+                            const auto position = origin.load() + scale(direction.load(), collision.distance.load());
+                            cone_width.store(cone_width.load() + (collision.distance.load() * cone_spread.load()));
+                            cone_spread.store(minimum(cone_spread.load() + 1.f, 2.f));
+                            volume::GuidedPhaseMixture phase(volumes,
+                                                             volume::RayPoint{origin.load(), direction.load(),
+                                                                              collision.distance.load(),
+                                                                              distance.load()},
+                                                             direction_guide, medium.load());
+                            const Surface receiver{Float3{position},
+                                                   Float3{runes::float3{}},
+                                                   Float3{runes::float3{}},
+                                                   Float3{-direction.load()},
+                                                   Float2{runes::float2{}},
+                                                   Float{0.f},
+                                                   Float{0.f}};
+                            if (stats) stats->extinction_queries.store(stats->extinction_queries.load() + (1u));
+                            if (lights.count) {
+                                const auto light = sample_volume_light(
+                                    lights, light_sampler, scene, position, random.selection_raw,
+                                    random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
+                                    random[dimension(Dimension::light_v)], invalid);
+                                if_(light.valid.load() & (!Bool{direct_mis} | !light.finite.load()) &
+                                        (has_measure(light.pdf.load(), PdfMeasure::SolidAngle) |
+                                         has_measure(light.pdf.load(), PdfMeasure::Discrete)),
+                                    [&] {
+                                        const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
+                                        Var<runes::float3> emitted = light.radiance.load();
+                                        if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
+                                            if_(light.endpoint.hit.load(), [&] {
+                                                const Ray connection{position, light.wi.load(), Float{0.f},
+                                                                     Float{ray_max}};
+                                                emitted.store(
+                                                    scale(emitted.load(),
+                                                          cutout_coverage(scene, materials, light.endpoint.load(),
+                                                                          cone_width.load(), cone_spread.load(),
+                                                                          connection)));
+                                            });
+                                        if (stats)
+                                            if_(light.finite.load(), [&] {
+                                                stats->direct_connections.store(stats->direct_connections.load() +
+                                                                                (1u));
+                                            });
+                                        const auto tr = connection_transmittance(
+                                            scene, materials, volumes, light.shadow.load(), cone_width.load(),
+                                            cone_spread.load(), random.shadow_cutout_raw.load(),
+                                            volume_shadow_seed.load(), medium.load(), invalid, method, options);
+                                        if_(volume::absolute_max_component(tr) > 0.f, [&] {
+                                            radiance.store(
+                                                radiance.load() +
+                                                scale(throughput.load() * evaluation.value * emitted.load() * tr,
+                                                      power_heuristic(light.pdf.load(), evaluation.pdf) /
+                                                          light.pdf.value.load()));
                                         });
-                                    if (stats) if_(light.finite.load(), [&] { stats->direct_connections.store(stats->direct_connections.load() + (1u)); });
-                                    const auto tr = connection_transmittance(
-                                        scene, materials, volumes, light.shadow.load(), cone_width.load(), cone_spread.load(),
-                                        random.shadow_cutout_raw.load(), volume_shadow_seed.load(), medium.load(), invalid, method, options);
-                                    if_(volume::absolute_max_component(tr) > 0.f, [&] {
-                                        radiance.store(radiance.load() +
-                                                   scale(throughput.load() * evaluation.value * emitted.load() * tr,
-                                                         power_heuristic(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
                                     });
-                                });
-                        }
-                        if (volumes.has_emitters()) {
-                            connect_volume_emitters(
-                                volumes, position, sampler, invalid, [&](const auto &light, Var<std::uint32_t> &source_state) {
-                                    const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
-                                    const auto cutout_seed = sampling::pcg_step(source_state);
-                                    const auto source_seed = sampling::pcg_step(source_state);
-                                    const auto emitted =
-                                        volume_light_radiance(scene, materials, volumes, position, light.wi.load(), cone_width.load(),
-                                                              cone_spread.load(), cutout_seed, source_seed, medium.load(), invalid,
-                                                              method, volume_sampling, functional, options);
-                                    radiance.store(radiance.load() + scale(throughput.load() * evaluation.value * emitted,
-                                                         power_heuristic(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
-                                });
-                        }
-                        if (mnee) {
-                            connect_manifold(scene, materials, lights, light_sampler, manifold_seeds, receiver,
-                                             max_depth - bounce.load() - 1u, random, sampler, [&](const auto &connection) {
-                                                 const auto evaluation =
-                                                     phase.evaluate(direction.load(), connection.path.direction.load());
-                                                 const auto incident = manifold::incident_radiance(
-                                                     scene, materials, volumes, receiver, connection, medium.load(),
-                                                     volume_shadow_seed.load(), invalid, method, options);
-                                                 radiance.store(radiance.load() + (throughput.load() * evaluation.value * incident));
-                                             });
-                        }
-                        const auto wi = [&] {
-                            if (direction_guide.angular_enabled)
+                            }
+                            if (volumes.has_emitters()) {
+                                connect_volume_emitters(
+                                    volumes, position, sampler, invalid,
+                                    [&](const auto &light, Var<std::uint32_t> &source_state) {
+                                        const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
+                                        const auto cutout_seed = sampling::pcg_step(source_state);
+                                        const auto source_seed = sampling::pcg_step(source_state);
+                                        const auto emitted = volume_light_radiance(
+                                            scene, materials, volumes, position, light.wi.load(), cone_width.load(),
+                                            cone_spread.load(), cutout_seed, source_seed, medium.load(), invalid,
+                                            method, volume_sampling, functional, options);
+                                        radiance.store(radiance.load() +
+                                                       scale(throughput.load() * evaluation.value * emitted,
+                                                             power_heuristic(light.pdf.load(), evaluation.pdf) /
+                                                                 light.pdf.value.load()));
+                                    });
+                            }
+                            if (mnee) {
+                                connect_manifold(
+                                    scene, materials, lights, light_sampler, manifold_seeds, receiver,
+                                    max_depth - bounce.load() - 1u, random, sampler, [&](const auto &connection) {
+                                        const auto evaluation =
+                                            phase.evaluate(direction.load(), connection.path.direction.load());
+                                        const auto incident = manifold::incident_radiance(
+                                            scene, materials, volumes, receiver, connection, medium.load(),
+                                            volume_shadow_seed.load(), invalid, method, options);
+                                        radiance.store(radiance.load() +
+                                                       (throughput.load() * evaluation.value * incident));
+                                    });
+                            }
+                            const auto wi = [&] {
+                                if (direction_guide.angular_enabled)
+                                    return phase.sample(
+                                        direction.load(), random[dimension(Dimension::bsdf_component)],
+                                        random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)],
+                                        volume::guide_sample_seed(context.settings.seed, pixel, first_sample + offset,
+                                                                  bounce.load()));
                                 return phase.sample(direction.load(), random[dimension(Dimension::bsdf_component)],
-                                                    random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)],
-                                                    volume::guide_sample_seed(context.settings.seed,pixel,first_sample+offset,bounce.load()));
-                            return phase.sample(direction.load(), random[dimension(Dimension::bsdf_component)],
-                                                random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)]);
-                        }();
-                        const auto evaluation = phase.evaluate(direction.load(), wi);
-                        if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumePhaseSupport,
-                                                        !has_measure(evaluation.pdf, PdfMeasure::SolidAngle)),
-                            [&] { break_(); });
-                        throughput.store(scale(throughput.load() * evaluation.value, 1.f / evaluation.pdf.value));
-                        volume_guide.store(volume_guide.load() * evaluation.value);
-                        volume::check_tracking_weight(throughput.load(), invalid);
-                        if_(invalid.load() != 0u, [&] { break_(); });
-                        if_(bounce.load() + 1u >= 3u, [&] {
-                            const auto survival = roulette_survival(throughput.load(), eta_scale.load());
-                            if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
-                            throughput.store(scale(throughput.load(), 1.f / survival));
+                                                    random[dimension(Dimension::bsdf_u)],
+                                                    random[dimension(Dimension::bsdf_v)]);
+                            }();
+                            const auto evaluation = phase.evaluate(direction.load(), wi);
+                            if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumePhaseSupport,
+                                                            !has_measure(evaluation.pdf, PdfMeasure::SolidAngle)),
+                                [&] { break_(); });
+                            throughput.store(scale(throughput.load() * evaluation.value, 1.f / evaluation.pdf.value));
+                            volume_guide.store(volume_guide.load() * evaluation.value);
+                            volume::check_tracking_weight(throughput.load(), invalid);
+                            if_(invalid.load() != 0u, [&] { break_(); });
+                            if_(bounce.load() + 1u >= 3u, [&] {
+                                const auto survival = roulette_survival(throughput.load(), eta_scale.load());
+                                if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
+                                throughput.store(scale(throughput.load(), 1.f / survival));
+                            });
+                            previous_position.store(position);
+                            finite_selection_reference.store(direct_mis ? Float3{segment_origin} : Float3{position});
+                            previous_pdf.store(evaluation.pdf);
+                            if (mnee) manifold_path.start(receiver, wi, max_depth - bounce.load() - 1u);
+                            if (volumes.has_emitters())
+                                emission_mis_weight.store(power_heuristic(
+                                    evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid)));
+                            origin.store(position);
+                            direction.store(wi);
+                            bounce.store(bounce.load() + (1u));
+                            continue_();
                         });
-                        previous_position.store(position);
-                        finite_selection_reference.store(direct_mis ? Float3{segment_origin} : Float3{position});
-                        previous_pdf.store(evaluation.pdf);
-                        if (mnee) manifold_path.start(receiver, wi, max_depth - bounce.load() - 1u);
-                        if (volumes.has_emitters())
-                            emission_mis_weight.store(power_heuristic(
-                                evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid)));
-                        origin.store(position);
-                        direction.store(wi);
-                        bounce.store(bounce.load() + (1u));
-                        continue_();
-                    });
                 }
                 if_(!hit.hit, [&] {
                     if (lights.count) {
                         Var<float> weight = 1.f;
                         if_(has_measure(previous_pdf.load(), PdfMeasure::SolidAngle), [&] {
-                            const auto competing =
-                                environment_light_pdf(lights, light_sampler, previous_position.load(), direction.load());
+                            const auto competing = environment_light_pdf(lights, light_sampler,
+                                                                         previous_position.load(), direction.load());
                             weight.store(power_heuristic(previous_pdf.load(), competing));
                         });
-                        radiance.store(radiance.load() + scale(throughput.load() * environment_radiance(lights, direction.load()), weight.load()));
+                        radiance.store(
+                            radiance.load() +
+                            scale(throughput.load() * environment_radiance(lights, direction.load()), weight.load()));
                     }
                     break_();
                 });
@@ -438,17 +488,21 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         const auto b = scene.instance_media->read(hit.instance_index);
                         if_((extract<3>(b) & 1u) != 0u, [&] {
                             surface.ng.store(boundary_normal(scene, hit));
-                            if_(dot3(surface.ns.load(), surface.ng.load()) < 0.f, [&] { surface.ns.store(-surface.ns.load()); });
+                            if_(dot3(surface.ns.load(), surface.ng.load()) < 0.f,
+                                [&] { surface.ns.store(-surface.ns.load()); });
                         });
                         if_((extract<3>(b) & 2u) != 0u, [&] {
-                            medium.store(medium_on_side(scene, hit, surface.ng.load(), direction.load(), medium.load()));
-                            origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load()));
+                            medium.store(
+                                medium_on_side(scene, hit, surface.ng.load(), direction.load(), medium.load()));
+                            origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(),
+                                                           surface.position_error.load()));
                             continue_();
                         });
                     }
                     Var<std::uint32_t> material_index = scene.instance_materials->read(hit.instance_index);
                     if (materials.mix_depth)
-                        material_index.store(resolve_material(materials, material_index.load(), surface, sampler.next_1d()));
+                        material_index.store(
+                            resolve_material(materials, material_index.load(), surface, sampler.next_1d()));
                     map_surface(materials, material_index.load(), surface);
                     if (materials.features & coating_features) surface.scattering_seed.store(sampler.next_raw());
                     if (mask)
@@ -475,11 +529,12 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                     if (lights.count) {
                         const auto emitted = surface_radiance(lights, scene, hit, -direction.load());
                         Var<float> weight = 1.f;
-                        if_(has_measure(previous_pdf.load(), PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f),
+                        if_(has_measure(previous_pdf.load(), PdfMeasure::SolidAngle) &
+                                (maximum_component(emitted) > 0.f),
                             [&] {
-                                const auto competing =
-                                    surface_light_pdf(lights, light_sampler, scene, hit, surface, previous_position.load(),
-                                                      finite_selection_reference.load(), invalid);
+                                const auto competing = surface_light_pdf(lights, light_sampler, scene, hit, surface,
+                                                                         previous_position.load(),
+                                                                         finite_selection_reference.load(), invalid);
                                 // A failed PDF is not an absent MIS competitor.
                                 if_(invalid.load() != 0u, [&] { break_(); });
                                 weight.store(power_heuristic(previous_pdf.load(), competing));
@@ -499,69 +554,78 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                         random[dimension(Dimension::light_v)], invalid);
                         if_(light.valid.load(), [&] {
                             const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi.load());
-                            const auto shadow_spread = broadened_spread(materials.features, material, cone_spread.load());
+                            const auto shadow_spread =
+                                broadened_spread(materials.features, material, cone_spread.load());
                             Var<runes::float3> emitted = light.radiance.load();
                             if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
                                 if_(light.endpoint.hit.load(), [&] {
-                                    const Ray connection{surface.position.load(), light.wi.load(), Float{0.f}, Float{ray_max}};
-                                    emitted.store(scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
-                                                                             cone_width.load(), shadow_spread, connection)));
+                                    const Ray connection{surface.position.load(), light.wi.load(), Float{0.f},
+                                                         Float{ray_max}};
+                                    emitted.store(scale(emitted.load(),
+                                                        cutout_coverage(scene, materials, light.endpoint.load(),
+                                                                        cone_width.load(), shadow_spread, connection)));
                                 });
-                            direct_contribution(
-                                scene, materials, surface, throughput.load(), bsdf, light.wi.load(), emitted.load(), light.pdf.load(), light.shadow.load(),
-                                cone_width.load(), shadow_spread, random.shadow_cutout_raw.load(), radiance, invalid, debug, volumes,
-                                volume_shadow_seed.load(), outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()), method,
-                                options);
+                            direct_contribution(scene, materials, surface, throughput.load(), bsdf, light.wi.load(),
+                                                emitted.load(), light.pdf.load(), light.shadow.load(),
+                                                cone_width.load(), shadow_spread, random.shadow_cutout_raw.load(),
+                                                radiance, invalid, debug, volumes, volume_shadow_seed.load(),
+                                                outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()),
+                                                method, options);
                         });
                     }
                     if (volumes.has_emitters()) {
-                        const auto purely_specular =
-                            ((material.kind.load() == 2u) | (material.kind.load() == 3u)) & (material.alpha.load() == 0.f);
+                        const auto purely_specular = ((material.kind.load() == 2u) | (material.kind.load() == 3u)) &
+                                                     (material.alpha.load() == 0.f);
                         if_(!purely_specular, [&] {
                             connect_volume_emitters(
                                 volumes, surface.position.load(), sampler, invalid,
                                 [&](const auto &light, Var<std::uint32_t> &source_state) {
-                                    const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi.load());
+                                    const auto bsdf =
+                                        evaluate_bsdf(materials.features, material, surface, light.wi.load());
                                     if_(has_measure(bsdf.pdf.load(), PdfMeasure::SolidAngle) &
                                             (maximum_component(bsdf.f.load()) > 0.f),
                                         [&] {
-                                            const auto shadow_origin = offset_ray_origin(
-                                                surface.position.load(), surface.ng.load(), light.wi.load(), surface.position_error.load());
+                                            const auto shadow_origin =
+                                                offset_ray_origin(surface.position.load(), surface.ng.load(),
+                                                                  light.wi.load(), surface.position_error.load());
                                             const auto shadow_spread =
                                                 broadened_spread(materials.features, material, cone_spread.load());
                                             const auto cutout_seed = sampling::pcg_step(source_state);
                                             const auto source_seed = sampling::pcg_step(source_state);
                                             const auto emitted = volume_light_radiance(
-                                                scene, materials, volumes, shadow_origin, light.wi.load(), cone_width.load(),
-                                                shadow_spread, cutout_seed, source_seed,
-                                                outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()), invalid, method,
-                                                volume_sampling, functional, options);
-                                            radiance.store(radiance.load() + scale(throughput.load() * bsdf.f.load() * emitted,
-                                                                        absolute(dot3(surface.ns.load(), light.wi.load())) *
-                                                                            power_heuristic(light.pdf.load(), bsdf.pdf.load()) /
-                                                                            light.pdf.value.load()));
+                                                scene, materials, volumes, shadow_origin, light.wi.load(),
+                                                cone_width.load(), shadow_spread, cutout_seed, source_seed,
+                                                outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()),
+                                                invalid, method, volume_sampling, functional, options);
+                                            radiance.store(
+                                                radiance.load() +
+                                                scale(throughput.load() * bsdf.f.load() * emitted,
+                                                      absolute(dot3(surface.ns.load(), light.wi.load())) *
+                                                          power_heuristic(light.pdf.load(), bsdf.pdf.load()) /
+                                                          light.pdf.value.load()));
                                         });
                                 });
                         });
                     }
                     if (mnee) {
-                        const auto purely_specular =
-                            ((material.kind.load() == 2u) | (material.kind.load() == 3u)) & (material.alpha.load() == 0.f);
+                        const auto purely_specular = ((material.kind.load() == 2u) | (material.kind.load() == 3u)) &
+                                                     (material.alpha.load() == 0.f);
                         if_(!purely_specular, [&] {
-                            connect_manifold(scene, materials, lights, light_sampler, manifold_seeds, surface,
-                                             max_depth - bounce.load() - 1u, random, sampler, [&](const auto &connection) {
-                                                 const auto wi = connection.path.direction.load();
-                                                 const auto evaluation =
-                                                     evaluate_bsdf(materials.features, material, surface, wi);
-                                                 if_(maximum_component(evaluation.f.load()) > 0.f, [&] {
-                                                     const auto incident = manifold::incident_radiance(
-                                                         scene, materials, volumes, surface, connection,
-                                                         outgoing_medium(scene, hit, surface, wi, medium.load()),
-                                                         volume_shadow_seed.load(), invalid, method, options);
-                                                     radiance.store(radiance.load() + (scale(throughput.load() * evaluation.f.load() * incident,
-                                                                       absolute(dot3(surface.ns.load(), wi)))));
-                                                 });
-                                             });
+                            connect_manifold(
+                                scene, materials, lights, light_sampler, manifold_seeds, surface,
+                                max_depth - bounce.load() - 1u, random, sampler, [&](const auto &connection) {
+                                    const auto wi = connection.path.direction.load();
+                                    const auto evaluation = evaluate_bsdf(materials.features, material, surface, wi);
+                                    if_(maximum_component(evaluation.f.load()) > 0.f, [&] {
+                                        const auto incident = manifold::incident_radiance(
+                                            scene, materials, volumes, surface, connection,
+                                            outgoing_medium(scene, hit, surface, wi, medium.load()),
+                                            volume_shadow_seed.load(), invalid, method, options);
+                                        radiance.store(radiance.load() +
+                                                       (scale(throughput.load() * evaluation.f.load() * incident,
+                                                              absolute(dot3(surface.ns.load(), wi)))));
+                                    });
+                                });
                         });
                     }
                     if_(invalid.load() != 0u, [&] { break_(); });
@@ -600,14 +664,17 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                     if (volumes.has_emitters()) {
                         emission_mis_weight.store(1.f);
                         if_(has_measure(scattered.pdf.load(), PdfMeasure::SolidAngle), [&] {
-                            emission_mis_weight.store(power_heuristic(scattered.pdf.load(), volume::emission_direction_pdf(volumes, surface.position.load(),
-                                                                                              direction.load(), invalid)));
+                            emission_mis_weight.store(power_heuristic(
+                                scattered.pdf.load(), volume::emission_direction_pdf(volumes, surface.position.load(),
+                                                                                     direction.load(), invalid)));
                         });
                     }
                     if (scene.has_medium_interfaces)
-                        if_(transmits(scattered),
-                            [&] { medium.store(outgoing_medium(scene, hit, surface, direction.load(), medium.load())); });
-                    origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load()));
+                        if_(transmits(scattered), [&] {
+                            medium.store(outgoing_medium(scene, hit, surface, direction.load(), medium.load()));
+                        });
+                    origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(),
+                                                   surface.position_error.load()));
                     scatter_ray_cone(cone_width, cone_spread, surface, scattered,
                                      scattering_broadening(materials.features, material));
                     if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
@@ -629,10 +696,12 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     sums.write(pixel, sum.sum.load());
     context.residuals->write(pixel, sum.residual.load());
     if constexpr (numerical_checks) invalid_pixels->write(pixel, numerical_status.load());
-    if (stats) counts->write(pixel, make_uint3(stats->extinction_queries.load(), stats->emission_queries.load(), stats->intervals.load()));
+    if (stats)
+        counts->write(pixel, make_uint3(stats->extinction_queries.load(), stats->emission_queries.load(),
+                                        stats->intervals.load()));
     if (!direct_counts.empty())
-        direct_counts->write(
-            pixel, make_uint3(stats->direct_attempts.load(), stats->direct_tracking_events.load(), stats->direct_connections.load()));
+        direct_counts->write(pixel, make_uint3(stats->direct_attempts.load(), stats->direct_tracking_events.load(),
+                                               stats->direct_connections.load()));
     for (unsigned i = 0; i < 4; ++i)
         if (mask & (1u << i)) {
             aovs[i]->write(pixel, diagnostic_sums[i].sum.load());
@@ -717,8 +786,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     : impl_{std::make_unique<Impl>()} {
     validate_volume_direct_sampling(settings);
     validate_volume_direction_guide(settings.volume_direction_guide);
-    if(settings.volume_direct_sampling==VolumeDirectSamplingKind::Auto&&
-       resources.volume_direct_sampling==VolumeDirectSamplingKind::Auto)
+    if (settings.volume_direct_sampling == VolumeDirectSamplingKind::Auto &&
+        resources.volume_direct_sampling == VolumeDirectSamplingKind::Auto)
         throw std::invalid_argument("volume direct auto strategy must be resolved during resource preparation");
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
@@ -801,8 +870,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_gpu(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1},
-                                                        .diagnostics = &impl_->compilation}));
+    impl_->pipeline = check_gpu(device.compile(
+        kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation}));
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
     compile.finish();
@@ -917,8 +986,12 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
-const runes::ir::PreparationDiagnostics &MegaPathIntegrator::recording_diagnostics() const { return active().recording; }
-const runes::ir::CompilationDiagnostics &MegaPathIntegrator::compilation_diagnostics() const { return active().compilation; }
+const runes::ir::PreparationDiagnostics &MegaPathIntegrator::recording_diagnostics() const {
+    return active().recording;
+}
+const runes::ir::CompilationDiagnostics &MegaPathIntegrator::compilation_diagnostics() const {
+    return active().compilation;
+}
 void MegaPathIntegrator::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
     if (!numerical_checks || impl_->validated == impl_->completed) return;

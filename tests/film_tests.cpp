@@ -55,8 +55,8 @@ int main() {
         Film film{2, 2, {{8, 0, 0}, {0, 4, 0}, {0, 0, 2}, {-2, .004f, 80000}}, 2};
         check(film.average(0).x == 4.f && film.sums()[0].x == 8.f, "average must divide sums exactly once");
         const Film large_count{1, 1, {{33554432.f, 16777216.f, 1.f}}, 16777217u};
-        check(large_count.average(0).x == static_cast<float>(33554432. / 16777217.) &&
-                  large_count.average(0).x < 2.f && large_count.average(0).y < 1.f,
+        check(large_count.average(0).x == static_cast<float>(33554432. / 16777217.) && large_count.average(0).x < 2.f &&
+                  large_count.average(0).y < 1.f,
               "Film divides by exact integer counts above FP32 integer precision");
         const Film compensated{1, 1, {{16777216.f, -16777216.f, 1.f}}, 16777217u, {{1, -1, 0}}};
         check(compensated.average(0).x == 1.f && compensated.average(0).y == -1.f,

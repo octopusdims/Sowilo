@@ -101,12 +101,14 @@ void reciprocity_and_energy(Device &device) {
             [&] {
                 forward.store(gpu::coating::value(m, wo, wi, i, gpu::TransportMode::Radiance, 10, true));
                 reverse.store(gpu::coating::value(m, wi, wo, i + 0x7654u, gpu::TransportMode::Radiance, 10, true));
-                sample.store(gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, true, true));
+                sample.store(
+                    gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, true, true));
             },
             [&] {
                 forward.store(gpu::coating::value(m, wo, wi, i, gpu::TransportMode::Radiance));
                 reverse.store(gpu::coating::value(m, wi, wo, i + 0x7654u, gpu::TransportMode::Radiance));
-                sample.store(gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, false, true));
+                sample.store(
+                    gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, false, true));
             });
         out.write(i * 3u, gpu::pack(forward.load(), Float{0.f}));
         out.write(i * 3u + 1u, gpu::pack(reverse.load(), Float{0.f}));

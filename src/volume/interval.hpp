@@ -7,7 +7,8 @@ struct Interval {
     // Physical extinction and source/collision proposal rates are distinct.
     Var<float> extinction_majorant = 0.f, candidate_rate = 0.f;
     Var<runes::float3> heterogeneous_extinction_bound = runes::float3{};
-    Var<runes::float3> heterogeneous_extinction_minimum = runes::float3{}, heterogeneous_extinction_average = runes::float3{};
+    Var<runes::float3> heterogeneous_extinction_minimum = runes::float3{},
+                       heterogeneous_extinction_average = runes::float3{};
     Var<runes::float3> heterogeneous_extinction_control = runes::float3{};
     ControlPolynomial polynomial;
     Var<runes::float3> residual_minimum = runes::float3{}, residual_maximum = runes::float3{};

@@ -14,8 +14,8 @@ std::uint32_t row_index(std::size_t size) {
     return static_cast<std::uint32_t>(size);
 }
 float outward(float value, bool upper) {
-    const auto result = std::nextafter(value, upper ? std::numeric_limits<float>::infinity()
-                                                  : -std::numeric_limits<float>::infinity());
+    const auto result =
+        std::nextafter(value, upper ? std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity());
     // At FLT_MAX, a finite conservative endpoint is preferable to infinity.
     return std::isfinite(result) ? result : value;
 }
@@ -37,7 +37,8 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
     for (const auto &region : regions) {
         if (region.id >= regions.size() || !ids.insert(region.id).second)
             throw std::invalid_argument("volume aggregate region IDs must index the complete region table uniquely");
-        if (region.medium_id > medium_count) throw std::invalid_argument("volume aggregate medium identity out of range");
+        if (region.medium_id > medium_count)
+            throw std::invalid_argument("volume aggregate medium identity out of range");
         if (!std::isfinite(region.k) || !std::isfinite(region.bias) || region.k < 0.f || region.bias < 0.f)
             throw std::invalid_argument("volume aggregate ray error coefficients must be finite and nonnegative");
         if (region.unbounded) {
@@ -45,7 +46,8 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
             unbounded[region.medium_id].push_back(&region);
         } else {
             const auto &b = region.world_bounds;
-            if (!sowilo::finite(b.min) || !sowilo::finite(b.max) || b.min.x > b.max.x || b.min.y > b.max.y || b.min.z > b.max.z)
+            if (!sowilo::finite(b.min) || !sowilo::finite(b.max) || b.min.x > b.max.x || b.min.y > b.max.y ||
+                b.min.z > b.max.z)
                 throw std::invalid_argument("volume aggregate bounds must be finite and ordered");
             finite[region.medium_id].push_back(&region);
         }
@@ -61,11 +63,14 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
         float k = 0.f, bias = 0.f;
         for (const auto *region : input) {
             bounds = joined(bounds, region->world_bounds);
-            k = std::max(k, region->k); bias = std::max(bias, region->bias);
+            k = std::max(k, region->k);
+            bias = std::max(bias, region->bias);
         }
         const auto bounds_row = row_index(result.bounds.size());
-        result.bounds.push_back({outward(bounds.min.x, false), outward(bounds.min.y, false), outward(bounds.min.z, false), k});
-        result.bounds.push_back({outward(bounds.max.x, true), outward(bounds.max.y, true), outward(bounds.max.z, true), bias});
+        result.bounds.push_back(
+            {outward(bounds.min.x, false), outward(bounds.min.y, false), outward(bounds.min.z, false), k});
+        result.bounds.push_back(
+            {outward(bounds.max.x, true), outward(bounds.max.y, true), outward(bounds.max.z, true), bias});
         if (input.size() == 1) {
             result.meta[index] = {input.front()->id, index + 1u, bounds_row, 0};
             return index;
@@ -76,9 +81,13 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
             double lo = center(input.front()->world_bounds, a), hi = lo;
             for (const auto *region : input) {
                 const auto c = center(region->world_bounds, a);
-                lo = std::min(lo, c); hi = std::max(hi, c);
+                lo = std::min(lo, c);
+                hi = std::max(hi, c);
             }
-            if (hi - lo > greatest) { greatest = hi - lo; axis = a; }
+            if (hi - lo > greatest) {
+                greatest = hi - lo;
+                axis = a;
+            }
         }
         std::stable_sort(input.begin(), input.end(), [&](const auto *a, const auto *b) {
             const auto ca = center(a->world_bounds, axis), cb = center(b->world_bounds, axis);
@@ -110,24 +119,23 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
     const auto header = host.meta.front();
     const auto roots_end = std::uint64_t(header[0]) + header[1];
     const auto nodes_end = std::uint64_t(header[2]) + header[3];
-    if (header[0] != 1u || !header[1] || roots_end > host.meta.size() ||
-        header[2] != roots_end || nodes_end > host.meta.size() || header[3] != host.node_count)
+    if (header[0] != 1u || !header[1] || roots_end > host.meta.size() || header[2] != roots_end ||
+        nodes_end > host.meta.size() || header[3] != host.node_count)
         throw std::invalid_argument("invalid volume aggregate header");
     std::uint64_t next_node = header[2], next_unbounded = nodes_end;
     std::set<std::uint32_t> region_ids, bounds_rows;
     for (std::uint32_t group = 0; group < header[1]; ++group) {
         const auto root = host.meta[header[0] + group];
-        if (root[0] != next_node || root[0] > root[1] || root[1] > nodes_end ||
-            root[2] != next_unbounded || root[2] > root[3] || root[3] > host.meta.size())
+        if (root[0] != next_node || root[0] > root[1] || root[1] > nodes_end || root[2] != next_unbounded ||
+            root[2] > root[3] || root[3] > host.meta.size())
             throw std::invalid_argument("invalid volume aggregate root span");
-        next_node = root[1]; next_unbounded = root[3];
+        next_node = root[1];
+        next_unbounded = root[3];
         for (auto node = root[0]; node < root[1]; ++node) {
             const auto entry = host.meta[node];
-            if (entry[1] <= node || entry[1] > root[1] ||
-                std::uint64_t(entry[2]) + 1u >= host.bounds.size() ||
+            if (entry[1] <= node || entry[1] > root[1] || std::uint64_t(entry[2]) + 1u >= host.bounds.size() ||
                 (entry[0] != invalid && entry[0] >= host.region_count) ||
-                (entry[0] == invalid && entry[1] <= node + 1u) ||
-                (entry[0] != invalid && entry[1] != node + 1u))
+                (entry[0] == invalid && entry[1] <= node + 1u) || (entry[0] != invalid && entry[1] != node + 1u))
                 throw std::invalid_argument("invalid volume aggregate node");
             if ((entry[2] & 1u) || !bounds_rows.insert(entry[2]).second ||
                 (entry[0] != invalid && !region_ids.insert(entry[0]).second))
@@ -140,14 +148,12 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
                     throw std::invalid_argument("invalid volume aggregate bounds");
         }
         for (auto row = root[2]; row < root[3]; ++row)
-            if (!group || host.meta[row][0] >= host.region_count ||
-                !region_ids.insert(host.meta[row][0]).second)
+            if (!group || host.meta[row][0] >= host.region_count || !region_ids.insert(host.meta[row][0]).second)
                 throw std::invalid_argument("invalid volume aggregate unbounded region");
         // Validate the exact two-child preorder structure used by near-first
         // traversal, rather than trusting an arbitrary uploaded escape index.
         auto subtree = [&](auto &self, std::uint32_t node, unsigned depth) -> std::uint32_t {
-            if (node >= root[1] || depth > 64u)
-                throw std::invalid_argument("invalid volume aggregate tree depth");
+            if (node >= root[1] || depth > 64u) throw std::invalid_argument("invalid volume aggregate tree depth");
             const auto entry = host.meta[node];
             auto end = node + 1u;
             if (entry[0] == invalid) {
@@ -170,8 +176,8 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
         if (root[0] != root[1] && subtree(subtree, root[0], 1u) != root[1])
             throw std::invalid_argument("invalid volume aggregate root subtree");
     }
-    if (next_node != nodes_end || next_unbounded != host.meta.size() ||
-        region_ids.size() != host.region_count || host.bounds.size() != std::uint64_t(host.node_count) * 2u)
+    if (next_node != nodes_end || next_unbounded != host.meta.size() || region_ids.size() != host.region_count ||
+        host.bounds.size() != std::uint64_t(host.node_count) * 2u)
         throw std::invalid_argument("incomplete volume aggregate tables");
     GpuVolumeAggregate result;
     result.meta = check_gpu(device.create_buffer<runes::uint4>(host.meta), "upload volume aggregate metadata");
@@ -179,7 +185,7 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
     // empty. Keep a valid fixed resource set for all-unbounded scenes too.
     const std::array<runes::float4, 2> empty_bounds{};
     const auto bounds = host.bounds.empty() ? std::span<const runes::float4>(empty_bounds)
-                                           : std::span<const runes::float4>(host.bounds);
+                                            : std::span<const runes::float4>(host.bounds);
     result.bounds = check_gpu(device.create_buffer<runes::float4>(bounds), "upload volume aggregate bounds");
     result.bytes = host.meta.size() * sizeof(runes::uint4) + bounds.size_bytes();
     return result;

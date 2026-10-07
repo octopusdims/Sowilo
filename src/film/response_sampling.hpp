@@ -15,7 +15,8 @@ inline Float3 film_response(const FilmResponse &response, V3 radiance) {
     if (std::isfinite(response.max_component)) {
         const auto xyz = film_matrix(xyz_from_rgb, value.load());
         const auto maximum = maximum_component(xyz);
-        if_(maximum > response.max_component, [&] { value.store(scale(value.load(), response.max_component / maximum)); });
+        if_(maximum > response.max_component,
+            [&] { value.store(scale(value.load(), response.max_component / maximum)); });
     }
     if (response.white_balance) value.store(film_matrix(*response.white_balance, value.load()));
     return value.load();

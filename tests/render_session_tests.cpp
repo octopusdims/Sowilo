@@ -230,8 +230,8 @@ void final_present_retry_tests() {
     };
     const auto recovered = transient.run(target, true, transient_callbacks);
     same_sampling(transient);
-    check(recovered.submitted_spp == target && recovered.completed_spp == target &&
-              recovered.displayed_spp == target && !recovered.cancelled,
+    check(recovered.submitted_spp == target && recovered.completed_spp == target && recovered.displayed_spp == target &&
+              !recovered.cancelled,
           "transient drawable failure did not publish the completed final Film");
     check(transient_idles == 2 && transient_final_attempts == 3 && transient.images == reference.images &&
               transient.image_times.front() == reference.image_times.front() &&
@@ -243,9 +243,7 @@ void final_present_retry_tests() {
         Fake legacy;
         unsigned legacy_idles{};
         auto callbacks = legacy.callbacks();
-        callbacks.present = [&, present = callbacks.present] {
-            return present() && legacy.completed != target;
-        };
+        callbacks.present = [&, present = callbacks.present] { return present() && legacy.completed != target; };
         if (hooks == 1) callbacks.presentation_visible = [&] { return legacy.visible; };
         if (hooks == 2) callbacks.idle = [&](auto) { ++legacy_idles; };
         const auto unchanged = legacy.run(target, true, callbacks);
@@ -307,8 +305,8 @@ void final_present_retry_tests() {
     same_sampling(frozen);
     check(frozen_result.completed_spp == target && frozen_result.displayed_spp == 1 && !frozen_result.cancelled &&
               frozen_idles == RenderSession::final_present_max_attempts &&
-              frozen_final_attempts == RenderSession::final_present_max_attempts + 1 &&
-              frozen.ms() == reference.ms() && frozen.images == std::vector<unsigned>{1},
+              frozen_final_attempts == RenderSession::final_present_max_attempts + 1 && frozen.ms() == reference.ms() &&
+              frozen.images == std::vector<unsigned>{1},
           "nonadvancing presentation clock escaped the retry-attempt bound");
 
     // Stop requests delivered during idle must be observed before another presentation attempt.

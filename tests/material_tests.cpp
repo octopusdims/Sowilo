@@ -245,8 +245,8 @@ void device_values(Device &device) {
         const auto material = gpu::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
         out.write(i * 5u, gpu::pack(surface.position.load(), surface.footprint_u.load()));
         out.write(i * 5u + 1u, gpu::pack(surface.ng.load(), surface.footprint_v.load()));
-        out.write(i * 5u + 2u,
-                  make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()), material.alpha.load(), material.eta.load()));
+        out.write(i * 5u + 2u, make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()),
+                                           material.alpha.load(), material.eta.load()));
         out.write(i * 5u + 3u, gpu::pack(material.color.load(), cast<float>(material.kind.load())));
         out.write(i * 5u + 4u, gpu::pack(material.absorption.load(), material.thickness.load()));
     };
@@ -517,8 +517,8 @@ void extended_materials(Device &device) {
         const auto event = gpu::sample_thin_dielectric(thin, surface, u);
         const auto branch = gpu::resolve_material(materials, UInt{2u}, surface, u);
         const auto wm = gpu::normalized(gpu::make_float3(.4f, .2f, 1.f));
-        out.write(i, gpu::make_float4(gpu::ggx_D(wm, m.alpha.load(), gpu::alpha_y(m)), event.pdf.value.load(), extract<2>(event.wi.load()),
-                                      cast<float>(branch)));
+        out.write(i, gpu::make_float4(gpu::ggx_D(wm, m.alpha.load(), gpu::alpha_y(m)), event.pdf.value.load(),
+                                      extract<2>(event.wi.load()), cast<float>(branch)));
         if_(!gpu::valid_scatter_pdf(event) | (event.eta.load() != 1.f) | (extract<0>(event.weight.load()) != 1.f),
             [&] { out.write(i, float4{-1, -1, 0, 0}); });
     };

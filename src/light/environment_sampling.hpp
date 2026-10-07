@@ -72,8 +72,8 @@ inline EnvironmentSample environment_sample(const GpuEnvironment &env, F u_index
         });
     const auto x = index.load() % env.width, y = index.load() / env.width;
     if (env.projection == EnvironmentProjection::EqualArea) {
-        const auto local = equal_area_direction(
-            make_float2((cast<float>(x) + jitter.load()) / float(env.width), (cast<float>(y) + v_cos) / float(env.height)));
+        const auto local = equal_area_direction(make_float2((cast<float>(x) + jitter.load()) / float(env.width),
+                                                            (cast<float>(y) + v_cos) / float(env.height)));
         const auto world = normalized(environment_detail::rotate(env.rotation, local, false));
         const auto value = environment_detail::lookup(env, world);
         return {world, xyz(value), solid_angle_pdf(extract<3>(value))};
