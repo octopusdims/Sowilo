@@ -49,7 +49,7 @@ Json kernel_diagnostics(const sowilo::MegaPathIntegrator &renderer) {
                            {"statements", source.statements}, {"private_array_declarations", source.private_allocations},
                            {"file", source.call_site.file}, {"line", source.call_site.line}});
     const auto &optimized = prepared.optimizations;
-    return {{"version", prepared.version}, {"optimization_enabled", prepared.optimization_enabled},
+    return {{"optimization_enabled", prepared.optimization_enabled},
             {"recorded", metrics(record.recorded)}, {"expanded", metrics(record.expanded)},
             {"optimized", metrics(prepared.optimized)}, {"expansion_sources", sources},
             {"constants_folded", optimized.constants_folded}, {"copy_candidates", optimized.copy_candidates},

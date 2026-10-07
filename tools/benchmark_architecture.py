@@ -48,8 +48,6 @@ def validate_kernel_preparation(record, binary):
     if diagnostic is None and binary == "baseline":
         return None
     require(isinstance(diagnostic, dict), binary + ": kernel_preparation is required")
-    require(type(diagnostic.get("version")) is int and diagnostic["version"] == 1,
-            binary + ": unsupported kernel_preparation version")
     require(diagnostic.get("optimization_enabled") is True,
             binary + ": expected the default enabled IR optimizer")
     for stage in ("recorded", "expanded", "optimized"):
