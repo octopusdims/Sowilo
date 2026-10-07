@@ -31,22 +31,26 @@ else()
     message(FATAL_ERROR "Windows runtime deployment requires dumpbin or objdump")
 endif()
 
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/runtime-$<CONFIG>.cmake" CONTENT
+file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/generated/runtime-$<CONFIG>.cmake" CONTENT
 "set(sowilo_runtime_directories [==[${sowilo_runtime_directories}]==])
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM windows+pe)
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL ${sowilo_runtime_tool})
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND [==[${sowilo_runtime_command}]==])
 ")
 
-get_property(sowilo_runtime_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-foreach(target IN LISTS sowilo_runtime_targets)
-    get_target_property(target_type ${target} TYPE)
-    if(target_type STREQUAL "EXECUTABLE")
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND "${CMAKE_COMMAND}"
-                "-Dsowilo_runtime_config=${CMAKE_CURRENT_BINARY_DIR}/generated/runtime-$<CONFIG>.cmake"
-                "-Dsowilo_runtime_executable=$<TARGET_FILE:${target}>"
-                -P "${CMAKE_CURRENT_LIST_DIR}/CopyRuntimeDependencies.cmake"
-            VERBATIM)
-    endif()
-endforeach()
+# add_custom_command(TARGET) only accepts targets of the calling directory, so
+# every directory that defines executables calls this after its last one.
+function(sowilo_deploy_runtime_dependencies)
+    get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(target_type ${target} TYPE)
+        if(target_type STREQUAL "EXECUTABLE")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}"
+                    "-Dsowilo_runtime_config=${PROJECT_BINARY_DIR}/generated/runtime-$<CONFIG>.cmake"
+                    "-Dsowilo_runtime_executable=$<TARGET_FILE:${target}>"
+                    -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CopyRuntimeDependencies.cmake"
+                VERBATIM)
+        endif()
+    endforeach()
+endfunction()
