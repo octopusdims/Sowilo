@@ -2,6 +2,7 @@
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -56,6 +57,19 @@ int main() {
             check(sowilo::render_usage(all).find("--tone") != std::string::npos,
                   "view option must appear in common help");
         }
+        const auto detailed = sowilo::render_usage(true);
+        auto separated = [&](std::string_view label, std::string_view description) {
+            const auto pos = detailed.find(label);
+            check(pos != std::string::npos, "help option is listed");
+            const auto after = pos + label.size();
+            check(after + 1 < detailed.size() && detailed[after] == ' ' && detailed[after + 1] == ' ' &&
+                      detailed.find(description, after) != std::string::npos,
+                  "long help labels stay separated from their descriptions");
+        };
+        separated("--volume-direct-sampling NAME", "collision");
+        separated("--volume-direction-guide NAME", "phase");
+        separated("--volume-control-resolution N", "Super-grid");
+        separated("--volume-control-grid bounds|voxel8", "Bounds-fitted");
         for (const auto flag : {"--batch-spp", "--batch-spp=8"}) {
             bool migration = false;
             try {

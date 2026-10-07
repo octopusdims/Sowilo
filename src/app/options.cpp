@@ -1,4 +1,5 @@
 #include "app/options.hpp"
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -350,10 +351,16 @@ std::string render_usage(bool all) {
            "Usage: sowilo [options] scene.json\n\n"
            "  sowilo scenes/cornell_box/scene.json --spp 256 --film exr\n\n"
            "Options (defaults in parentheses):\n";
-    const auto print = [&](const Option &o) {
+    const auto label_of = [](const Option &o) {
         auto label = std::string(o.name);
         if (!o.values.empty()) label += " " + std::string(o.values);
-        out << "  " << std::left << std::setw(23) << label << o.description << '\n';
+        return label;
+    };
+    std::size_t width = 2;
+    for (const auto &o : options) width = std::max(width, label_of(o).size());
+    const auto column = static_cast<int>(width + 2);
+    const auto print = [&](const Option &o) {
+        out << "  " << std::left << std::setw(column) << label_of(o) << o.description << '\n';
     };
     for (const auto &o : options)
         if (!o.advanced) print(o);
@@ -361,7 +368,7 @@ std::string render_usage(bool all) {
         out << "\nSampling, output and diagnostics:\n";
         for (const auto &o : options)
             if (o.advanced) print(o);
-        out << "  " << std::left << std::setw(23) << "--"
+        out << "  " << std::left << std::setw(column) << "--"
             << "End option parsing\n"
                "\nOutput:\n"
                "  Writes NAME.FORMAT and NAME.json inside --path DIR (default: out/NAME).\n"
