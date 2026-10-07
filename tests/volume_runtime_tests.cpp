@@ -1314,7 +1314,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
     bad.meta[bad.meta[0][2] + 1u][1] = unsigned(PhaseKind::Rayleigh) + 1u;
     bool rejected = false;
     try {
-        upload_volume_tables(device, bad);
+        (void)upload_volume_tables(device, bad);
     } catch (const std::invalid_argument &) {
         rejected = true;
     }
@@ -1523,7 +1523,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
     bad.regions.pop_back();
     bool rejected = false;
     try {
-        upload_volume_tables(device, bad);
+        (void)upload_volume_tables(device, bad);
     } catch (const std::invalid_argument &) {
         rejected = true;
     }
@@ -1532,7 +1532,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
     bad.regions[0].id = region_count;
     rejected = false;
     try {
-        upload_volume_tables(device, bad);
+        (void)upload_volume_tables(device, bad);
     } catch (const std::invalid_argument &) {
         rejected = true;
     }

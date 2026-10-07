@@ -125,37 +125,37 @@ void host_contracts() {
     const std::array regions{AggregateRegion{{{0, 0, 0}, {1, 1, 1}}, 0u, false, 0u}};
     inspect_structure(make_volume_aggregate(regions, 0u), regions, 0u);
     inspect_structure(make_volume_aggregate({}, 3u), {}, 3u);
-    rejects([&] { make_volume_aggregate(regions, invalid); }, "overflowing medium count accepted");
-    rejects([&] { make_volume_aggregate(regions, invalid - 1u); }, "overflowing root table accepted");
+    rejects([&] { (void)make_volume_aggregate(regions, invalid); }, "overflowing medium count accepted");
+    rejects([&] { (void)make_volume_aggregate(regions, invalid - 1u); }, "overflowing root table accepted");
     auto bad = regions;
     bad[0].id = 1u;
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "region ID outside table accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "region ID outside table accepted");
     bad = regions;
     bad[0].medium_id = 1u;
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "medium identity outside root table accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "medium identity outside root table accepted");
     bad = regions;
     bad[0].unbounded = true;
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "unbounded additive support accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "unbounded additive support accepted");
     bad = regions;
     bad[0].world_bounds.min.x = 2.f;
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "unordered finite bounds accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "unordered finite bounds accepted");
     bad = regions;
     bad[0].world_bounds.max.z = std::numeric_limits<float>::infinity();
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "infinite finite-support endpoint accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "infinite finite-support endpoint accepted");
     bad = regions;
     bad[0].world_bounds.min.y = std::numeric_limits<float>::quiet_NaN();
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "NaN finite-support endpoint accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "NaN finite-support endpoint accepted");
     bad = regions;
     bad[0].k = -.01f;
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "negative ray error scale accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "negative ray error scale accepted");
     bad = regions;
     bad[0].bias = std::numeric_limits<float>::infinity();
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "infinite ray error bias accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "infinite ray error bias accepted");
     bad = regions;
     bad[0].k = std::numeric_limits<float>::quiet_NaN();
-    rejects([&] { make_volume_aggregate(bad, 0u); }, "NaN ray error scale accepted");
+    rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "NaN ray error scale accepted");
     const std::array duplicate{regions[0], regions[0]};
-    rejects([&] { make_volume_aggregate(duplicate, 0u); }, "duplicate region ID accepted");
+    rejects([&] { (void)make_volume_aggregate(duplicate, 0u); }, "duplicate region ID accepted");
 }
 
 struct Query {
@@ -294,55 +294,56 @@ void forged_upload(Device &device) {
     const unsigned root_row = good.meta[0][0], branch = good.meta[root_row][0], leaf = branch + 1u;
     auto bad = good;
     bad.meta[0][0] = 0u;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "forged root table base admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "forged root table base admitted by upload");
     bad = good;
     bad.meta[0][1] = 0u;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "missing root table admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "missing root table admitted by upload");
     bad = good;
     bad.meta[0][3] = invalid;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "overflowing node span admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "overflowing node span admitted by upload");
     bad = good;
     bad.meta[root_row][0] = good.meta[0][2] - 1u;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "root span inside root table admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "root span inside root table admitted by upload");
     bad = good;
     bad.meta[root_row][1] = static_cast<unsigned>(good.meta.size()) + 1u;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "root span outside node table admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "root span outside node table admitted by upload");
     bad = good;
     ++bad.meta[root_row][0];
-    rejects([&] { upload_volume_aggregate(device, bad); }, "root omission of a preorder branch admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); },
+            "root omission of a preorder branch admitted by upload");
     bad = good;
     bad.meta[leaf][1] = leaf;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "nonadvancing escape admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "nonadvancing escape admitted by upload");
     bad = good;
     bad.meta[branch][1] = good.meta[root_row][1] + 1u;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "escape outside root admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "escape outside root admitted by upload");
     bad = good;
     --bad.meta[branch][1];
-    rejects([&] { upload_volume_aggregate(device, bad); }, "branch with missing second child admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "branch with missing second child admitted by upload");
     bad = good;
     bad.meta[leaf][0] = good.region_count;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "dangling leaf region admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "dangling leaf region admitted by upload");
     bad = good;
     bad.meta[leaf][2] = invalid;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "overflowing bounds pair admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "overflowing bounds pair admitted by upload");
     bad = good;
     bad.bounds[good.meta[leaf][2]][0] = std::numeric_limits<float>::quiet_NaN();
-    rejects([&] { upload_volume_aggregate(device, bad); }, "NaN bounds admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "NaN bounds admitted by upload");
     bad = good;
     bad.bounds[good.meta[leaf][2] + 1u][1] = -2.f;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "unordered bounds admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "unordered bounds admitted by upload");
     bad = good;
     bad.bounds[good.meta[leaf][2]][3] = -1.f;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "negative ray error scale admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "negative ray error scale admitted by upload");
     bad = good;
     bad.bounds[good.meta[leaf][2] + 1u][3] = std::numeric_limits<float>::quiet_NaN();
-    rejects([&] { upload_volume_aggregate(device, bad); }, "NaN ray error bias admitted by upload");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "NaN ray error bias admitted by upload");
     bad = good;
     bad.bounds[good.meta[leaf][2]][3] = .01f;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "parent omitted child ray error scale");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "parent omitted child ray error scale");
     bad = good;
     bad.bounds[good.meta[leaf][2] + 1u][3] = .01f;
-    rejects([&] { upload_volume_aggregate(device, bad); }, "parent omitted child ray error bias");
+    rejects([&] { (void)upload_volume_aggregate(device, bad); }, "parent omitted child ray error bias");
     // A valid binary encoding with depth 65 cannot be produced by the balanced
     // factory, but must be rejected before a forged upload reaches the fixed
     // 64-entry nearest-query stack. Do not trust the reported depth alone.
@@ -371,9 +372,10 @@ void forged_upload(Device &device) {
     const auto end = static_cast<unsigned>(deep.meta.size());
     deep.meta[0] = {1u, 1u, 2u, deep.node_count};
     deep.meta[1] = {2u, end, end, end};
-    rejects([&] { upload_volume_aggregate(device, deep); }, "unsafe depth-65 nearest stack upload admitted");
+    rejects([&] { (void)upload_volume_aggregate(device, deep); }, "unsafe depth-65 nearest stack upload admitted");
     deep.maximum_depth = 1u;
-    rejects([&] { upload_volume_aggregate(device, deep); }, "forged shallow depth bypassed stack bound validation");
+    rejects([&] { (void)upload_volume_aggregate(device, deep); },
+            "forged shallow depth bypassed stack bound validation");
 }
 
 Measurements compare_closest(Device &device, std::span<const AggregateRegion> regions, unsigned medium_count,

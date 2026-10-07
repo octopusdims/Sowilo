@@ -111,7 +111,7 @@ void packing_and_validation(Fixture &fixture) {
     rejects([&] { validate_volume_tables(bad); }, "arena validator admitted dangling material ID");
     Medium overflow = fixture.medium;
     overflow.density_scale = std::numeric_limits<float>::max();
-    rejects([&] { pack_volume_tables(std::span<const Medium>{&overflow, 1}, regions); },
+    rejects([&] { (void)pack_volume_tables(std::span<const Medium>{&overflow, 1}, regions); },
             "arena admitted overflowing density intermediate");
 }
 void thermal_support(Fixture &fixture) {
@@ -339,7 +339,7 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
         const auto field = bad.meta[bad.meta[1][2] + i];
         if (field[1]) {
             bad.meta[field[0]][0] = unsigned(VolumeFieldOp::Rgb) + 1u;
-            rejects([&] { upload_volume_tables(device, bad); },
+            rejects([&] { (void)upload_volume_tables(device, bad); },
                     "upload admitted an unknown opcode before summary derivation");
             break;
         }
@@ -477,19 +477,19 @@ void field_node_capabilities(Device &device, unsigned node_count) {
           "capacity fixture lost shared independent attribute support");
     auto bad = host;
     bad.meta[fields_base + field_id][1] = volume_field_node_limit + 1u;
-    rejects([&] { upload_volume_tables(device, bad); }, "capacity summary admitted a65-node program");
+    rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary admitted a65-node program");
     bad = host;
     bad.meta[field[0] + volume_table::field_node_meta_stride][1] = 1u;
-    rejects([&] { upload_volume_tables(device, bad); }, "capacity summary admitted an unordered input");
+    rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary admitted an unordered input");
     bad = host;
     bad.values[field[2]][0] = bad.values[field[2] + 1u][0] + 1.f;
-    rejects([&] { upload_volume_tables(device, bad); }, "capacity summary skipped an unused field range");
+    rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary skipped an unused field range");
     bad = host;
     bad.values[field[2]][0] = std::numeric_limits<float>::infinity();
-    rejects([&] { upload_volume_tables(device, bad); }, "capacity summary admitted a nonfinite unused field");
+    rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary admitted a nonfinite unused field");
     bad = host;
     bad.meta[field[0]][0] = unsigned(VolumeFieldOp::Rgb) + 1u;
-    rejects([&] { upload_volume_tables(device, bad); }, "capacity summary skipped an unused opcode");
+    rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary skipped an unused opcode");
     if (node_count == volume_field_node_limit)
         rejects([&] { field_remap(long_field, .9f, .01f); }, "field graph limit no longer rejects65 nodes");
     constexpr unsigned points = 4, rows = 5;

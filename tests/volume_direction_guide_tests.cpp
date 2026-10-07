@@ -106,22 +106,22 @@ void host_contract() {
     check(make_direction_guide({}, {}, domain, disabled).table.empty(), "disabled guide allocated data");
     auto bad = one_cell();
     bad.resolution[0] = 0;
-    rejects([&] { make_direction_guide({}, {}, domain, bad); }, "zero resolution accepted");
+    rejects([&] { (void)make_direction_guide({}, {}, domain, bad); }, "zero resolution accepted");
     bad = one_cell();
     bad.max_bytes = 32;
-    rejects([&] { make_direction_guide({}, {}, domain, bad); }, "memory bound ignored");
+    rejects([&] { (void)make_direction_guide({}, {}, domain, bad); }, "memory bound ignored");
     bad = one_cell();
     bad.minimum_fluence = 0.f;
-    rejects([&] { make_direction_guide({}, {}, domain, bad); }, "zero fluence floor accepted");
+    rejects([&] { (void)make_direction_guide({}, {}, domain, bad); }, "zero fluence floor accepted");
     bad = one_cell();
     bad.environment_subsamples = 0;
-    rejects([&] { make_direction_guide({}, {}, domain, bad); }, "zero environment strata accepted");
+    rejects([&] { (void)make_direction_guide({}, {}, domain, bad); }, "zero environment strata accepted");
     auto negative = all;
     negative.lights[0].power = -1.;
-    rejects([&] { make_direction_guide(negative, {}, domain); }, "negative light accepted");
+    rejects([&] { (void)make_direction_guide(negative, {}, domain); }, "negative light accepted");
     auto nonfinite = environment();
     nonfinite.radiance_pdf[0][0] = std::numeric_limits<float>::quiet_NaN();
-    rejects([&] { make_direction_guide({}, nonfinite, domain); }, "nonfinite environment accepted");
+    rejects([&] { (void)make_direction_guide({}, nonfinite, domain); }, "nonfinite environment accepted");
     Medium m;
     m.sigma_s = {.1f, .2f, .3f};
     Volume r{.bounds = {{-1, -2, -3}, {1, 2, 3}}};
@@ -177,10 +177,10 @@ void native_lookup(Device &device) {
               "positive functional support/phase-only fallback changed");
         auto malformed = host;
         malformed.table[4][0] = 1.1f;
-        rejects([&] { upload_direction_guide(device, malformed); }, "nonpositive affine model admitted");
+        rejects([&] { (void)upload_direction_guide(device, malformed); }, "nonpositive affine model admitted");
         malformed = host;
         malformed.angular_enabled = false;
-        rejects([&] { upload_direction_guide(device, malformed); }, "inconsistent angular bypass admitted");
+        rejects([&] { (void)upload_direction_guide(device, malformed); }, "inconsistent angular bypass admitted");
     }
     std::cout << "native affine lookup, compact fixed IR and fluence fallback passed\n";
 }
