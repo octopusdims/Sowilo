@@ -215,7 +215,7 @@ def render(args, saved_provenance, inputs, case, mode, spp, seed, label):
                "--light-sampler", "power", "--volume-sampling", "collision",
                "--volume-direct-sampling", mode, "--transmittance", "rrt",
                "--film", "exr", "--path", str(folder), "--out", "image",
-               "--log", str(folder / "render.log"), "--time", "--validate-numerics", "--volume-statistics"]
+               "--log", str(folder / "render.log"), "--time", "--volume-statistics"]
     path = folder / "record.json"
     if path.exists():
         saved = json.loads(path.read_text(encoding="utf-8"))

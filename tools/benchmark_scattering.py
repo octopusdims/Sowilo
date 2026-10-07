@@ -24,8 +24,7 @@ def render(root,case,mode,spp,seed,label,sampling='functional',validation=False,
     if small: width,height=32,24
     command=[str(base.EXE),str(root/(case+'.json')),'--backend',base.BACKEND,'--size',str(width),str(height),
         '--depth',str(depth),'--spp',str(spp),'--seed',str(seed),'--sampler','independent','--film','exr',
-        '--path',str(dest),'--out','image','--log',str(dest/'render.log'),'--time','--validate-numerics',
-        '--transmittance',mode,'--volume-sampling',sampling,'--volume-statistics']
+        '--path',str(dest),'--out','image','--log',str(dest/'render.log'),'--time','--transmittance',mode,'--volume-sampling',sampling,'--volume-statistics']
     env=base.run_environment(base.BACKEND, validation)
     print(label, 'spp='+str(spp),flush=True)
     with (dest/'console.log').open('w') as log:

@@ -156,7 +156,7 @@ try:
         render_begin = time.monotonic()
         execute([binary, scene, "--backend", backend, "--volume-sampling", "functional", "--size", "24", "24", "--spp", "8", "--depth", "5",
                  "--seed", "128", "--film", "exr", "--path", directory, "--out", name,
-                 "--validate-numerics", "--time", *extra], phase=phase, process_seconds=options.process_seconds)
+                 "--time", *extra], phase=phase, process_seconds=options.process_seconds)
         process_wall_ms = (time.monotonic() - render_begin) * 1000.0
         record = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
         assert record["spp"] == record["submitted_spp"] == record["requested_spp"] == 8

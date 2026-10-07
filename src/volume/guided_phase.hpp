@@ -30,8 +30,8 @@ class GuidedPhaseMixture {
         auto &e=*event_;
         const auto coefficient=physical_.scattering_coefficient();
         const auto moment=physical_.proposal_first_moment(Float3{runes::float3{0,0,1}});
-        e.active.store(e.cell.valid.load()&!e.cell.failed.load()&finite3(coefficient)&(maximum_component(coefficient)>0.f)&
-                 (dot3(e.cell.slope.load(),e.cell.slope.load())>0.f)&moment.valid);
+        e.active.store(e.cell.valid.load() & !e.cell.failed.load() & (maximum_component(coefficient) > 0.f) &
+                       (dot3(e.cell.slope.load(), e.cell.slope.load()) > 0.f) & moment.valid);
         if_(e.active.load(),[&] {
             e.inverse_bound.store(1.f/(1.f+sqrt(dot3(e.cell.slope.load(),e.cell.slope.load()))));
         });
@@ -63,8 +63,12 @@ public:
         const auto &e=*event_;
         // A failed physical query retains its value/None PDF. A bad uploaded
         // affine row is reported as a numerical failure, never a positive guide.
-        if_(e.cell.valid.load()&e.cell.failed.load(),[&]{value.store(failed_sample());pdf.store(solid_angle_pdf(Float{0.f}));});
-        if_(e.active.load()&moment.valid&finite3(value.load())&has_measure(pdf.load(),PdfMeasure::SolidAngle),[&] {
+        if constexpr (numerical_checks)
+            if_(e.cell.valid.load() & e.cell.failed.load(), [&] {
+                value.store(failed_sample());
+                pdf.store(solid_angle_pdf(Float{0.f}));
+            });
+        if_(e.active.load() & moment.valid & has_measure(pdf.load(), PdfMeasure::SolidAngle), [&] {
             // K=1: propose p, accept with L/M, else independently draw p.
             // a=Z/M, Z=1+b.dot(E_p[omega]), M=1+|b|.
             // The complete unconditional density is p[(1-a)+L/M].
@@ -79,13 +83,16 @@ public:
         Var<runes::float3> result=physical_.sample(incoming,component,u,v);
         const auto &e=*event_;
         const auto moment=physical_.proposal_first_moment(incoming);
-        if_(e.cell.valid.load()&e.cell.failed.load(),[&]{result.store(failed_sample());});
-        if_(e.active.load()&moment.valid,[&] {
-            const auto valid=isfinite(draws.accept)&(draws.accept>=0.f)&(draws.accept<1.f)&
-                isfinite(draws.component)&(draws.component>=0.f)&(draws.component<1.f)&
-                isfinite(draws.u)&(draws.u>=0.f)&(draws.u<1.f)&
-                isfinite(draws.v)&(draws.v>=0.f)&(draws.v<1.f)&finite3(incoming)&finite3(result.load())&
-                finite3(physical_.scattering_coefficient())&finite3(moment.direction);
+        if constexpr (numerical_checks)
+            if_(e.cell.valid.load() & e.cell.failed.load(), [&] { result.store(failed_sample()); });
+        if_(e.active.load() & moment.valid, [&] {
+            const auto valid =
+                numerical_checks ? isfinite(draws.accept) & (draws.accept >= 0.f) & (draws.accept < 1.f) &
+                                       isfinite(draws.component) & (draws.component >= 0.f) & (draws.component < 1.f) &
+                                       isfinite(draws.u) & (draws.u >= 0.f) & (draws.u < 1.f) & isfinite(draws.v) &
+                                       (draws.v >= 0.f) & (draws.v < 1.f) & finite3(incoming) & finite3(result.load()) &
+                                       finite3(physical_.scattering_coefficient()) & finite3(moment.direction)
+                                 : Bool{true};
             if_else(valid,[&] {
                 const auto acceptance=(1.f+dot3(e.cell.slope.load(),result.load()))*e.inverse_bound.load();
                 if_(draws.accept>=acceptance,[&] {

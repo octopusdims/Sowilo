@@ -1,5 +1,5 @@
 #pragma once
-#include "core/numerical_status.hpp"
+#include "core/numerical_diagnostics.hpp"
 
 #include "light/light_set.hpp"
 #include "light/source_sampling.hpp"
@@ -24,7 +24,7 @@ inline Pdf checked_light_area_pdf(const Pdf &area, F distance_squared, F cosine,
             isfinite(cosine),
         [&] {
             density.store(area.value * distance_squared / cosine);
-            if_(!isfinite(density.load()), [&] { invalid.store(failure_bit(NumericalFailure::PathArithmetic)); });
+            SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(density.load()));
         });
     return solid_angle_pdf(density.load());
 }
@@ -129,7 +129,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
     if_(endpoint.valid.load(), [&] {
         const auto delta = endpoint.position.load() - receiver.position.load();
         const auto distance_squared = dot3(delta, delta);
-        if_(!isfinite(distance_squared), [&] { invalid.store(failure_bit(NumericalFailure::PathArithmetic)); });
+        SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
         if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
             const auto distance = sqrt(distance_squared);
             result.wi.store(scale(delta, 1.f / distance));
@@ -204,7 +204,7 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
         const auto light = sample_area(lights.area, scene, extract<1>(source), u, v);
         const auto delta = light.position.load() - reference.position.load();
         const auto distance_squared = dot3(delta, delta);
-        if_(!isfinite(distance_squared), [&] { invalid.store(failure_bit(NumericalFailure::PathArithmetic)); });
+        SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
         if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
             const auto wi = scale(delta, 1.f / sqrt(distance_squared));
             const auto cosine = dot3(light.normal.load(), -wi);
@@ -253,7 +253,7 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
                     result.finite.store(true);
                     const auto delta = xyz(p) - reference.position.load();
                     const auto distance2 = dot3(delta, delta);
-                    if_(!isfinite(distance2), [&] { invalid.store(failure_bit(NumericalFailure::PathArithmetic)); });
+                    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance2));
                     if_((distance2 > 0.f) & isfinite(distance2), [&] {
                         result.wi.store(scale(delta, 1.f / sqrt(distance2)));
                         Var<float> falloff = 1.f;
@@ -319,7 +319,7 @@ inline Pdf surface_light_pdf(const GpuLightSet &lights, const GpuLightSampler &s
     const auto triangle = area_id(lights.area, hit);
     const auto delta = surface.position.load() - reference;
     const auto distance_squared = dot3(delta, delta);
-    if_(!isfinite(distance_squared), [&] { invalid.store(failure_bit(NumericalFailure::PathArithmetic)); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
     if_((triangle != ~0u) & (distance_squared > 0.f) & isfinite(distance_squared), [&] {
         const auto toward_reference = scale(-delta, 1.f / sqrt(distance_squared));
         const auto conditional =

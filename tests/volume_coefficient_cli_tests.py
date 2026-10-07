@@ -243,8 +243,7 @@ def verify(options, directory):
                 before = time.monotonic()
                 execute((binary, scene, "--backend", options.backend, "--size", SIZE, SIZE, "--spp", SPP,
                          "--depth", DEPTH, "--seed", SEED, "--film", "exr", "--path", directory,
-                         "--out", name, "--log", directory / f"{name}.renderer.log", "--time", "--validate-numerics",
-                         *arguments), deadline, directory, name, maximum_seconds=options.render_timeout_seconds)
+                         "--out", name, "--log", directory / f"{name}.renderer.log", "--time", *arguments), deadline, directory, name, maximum_seconds=options.render_timeout_seconds)
                 wall_ms = (time.monotonic() - before) * 1000
                 record_path = directory / f"{name}.json"
                 record = json.loads(record_path.read_text(encoding="utf-8"))

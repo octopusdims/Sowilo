@@ -41,10 +41,11 @@ class MegaPathIntegrator {
     [[nodiscard]] double compile_ms() const noexcept;
     [[nodiscard]] const runes::ir::PreparationDiagnostics &recording_diagnostics() const;
     [[nodiscard]] const runes::ir::CompilationDiagnostics &compilation_diagnostics() const;
-    // Read status and reject failures when validate_numerics is enabled.
+    // In checks-enabled builds, read status and reject numerical failures.
     // Host exports also enforce that setting; preview never reads status.
     void validate() const;
     // Explicit readback of pixels with at least one numerical failure.
+    // Returns zero without a readback when numerical checks are compiled out.
     [[nodiscard]] std::uint32_t numerical_failure_pixels() const;
     [[nodiscard]] VolumeStatistics volume_statistics() const;
     [[nodiscard]] Film film() const;

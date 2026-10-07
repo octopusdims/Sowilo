@@ -22,7 +22,7 @@ struct FilmSum {
     [[nodiscard]] Bool add(V3 value) {
         const auto leading = two_sum(sum.load(), value);
         const auto next = two_sum(leading.sum, residual.load() + leading.residual);
-        const auto valid = finite3(next.sum) & finite3(next.residual);
+        const auto valid = numerical_checks ? finite3(next.sum) & finite3(next.residual) : Bool{true};
         if_(valid, [&] {
             sum.store(next.sum);
             residual.store(next.residual);

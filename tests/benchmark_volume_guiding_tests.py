@@ -130,7 +130,6 @@ class GuidingBenchmarkTests(unittest.TestCase):
             self.assertEqual(value("--transmittance"), "rrt")
             self.assertEqual(value("--film"), "exr")
             self.assertEqual(value("--sampler"), "independent")
-            self.assertIn("--validate-numerics", command)
             self.assertIn("--volume-statistics", command)
             self.assertNotIn("--preview", command)
             self.assertNotIn("--exposure", command)

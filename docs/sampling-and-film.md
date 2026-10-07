@@ -83,7 +83,7 @@ reduces drift at high sample counts, and handles signed reconstruction filters
 without a magnitude-order assumption. Runes compilation uses strict arithmetic
 (`fast_math=false`); native FP64 support is not required. This is compensated
 FP32 arithmetic, not an exact accumulator, and it retains FP32's leading
-exponent range. Non-finite samples or overflow leave both prior components
+exponent range. With numerical checks enabled, non-finite samples or overflow leave both prior components
 intact and record a numerical failure.
 
 A pixel's samples are added in increasing global sample order. Both components
@@ -150,10 +150,9 @@ share one encoder and the sampling stream; presentation waits for their completi
 A missing drawable discards the unsubmitted display commands. Resizing changes the
 window extent only. The display texture is overwritten on the next conversion;
 consumers must finish using it first. Normal preview conversion downloads zero
-image bytes and uploads only the 16-byte SPP/exposure/tone uniform. Numerical failures
+image bytes and uploads only the 16-byte SPP/exposure/tone uniform. In checks-enabled builds, numerical failures
 are recorded per pixel and read at explicit checkpoints or before saving, outside
-sampling batches. Normal output reports a warning and affected-pixel count;
-`--validate-numerics` rejects output when that count is nonzero.
+sampling batches. A failed checkpoint rejects output with the pixel and reason.
 
 `tests/display_tests.cpp` checks exponent sweeps, subnormals, sRGB/quantization
 boundaries, extreme exposures, compensated sums, and SPP counts through

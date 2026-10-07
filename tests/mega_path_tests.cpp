@@ -99,8 +99,7 @@ void analytic_paths(runes::Device &device) {
         host.camera.fov_degrees = .01f;
         host.lights.push_back({.kind = kind, .position = {0, 0, 2}, .direction = {0, 0, -1}, .intensity = {4, 8, 2}});
         const auto scene = upload_scene(device, host);
-        auto integrator =
-            make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 1, .validate_numerics = true});
+        auto integrator = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 1});
         (void)integrator.render_batch(8);
         const float scale = (kind == AnalyticLightKind::Directional ? 1.f : .25f) / std::acos(-1.f);
         near(average(integrator.film()), Vec3{.4f, .6f, .8f} * Vec3{4, 8, 2} * scale, 1e-5f,
@@ -119,18 +118,16 @@ void motion_paths(runes::Device &device) {
     host.instances[0].emitter_index = 0u;
     host.emitters.push_back({"moving", {4, 2, 1}, false});
     const auto scene = upload_scene(device, host);
-    auto whole =
-        make_integrator(device, host, scene, 1, 1, RenderSettings{.seed = 731, .depth = 0, .validate_numerics = true});
+    auto whole = make_integrator(device, host, scene, 1, 1, RenderSettings{.seed = 731, .depth = 0});
     (void)whole.render_batch(16384);
     near(average(whole.film()), {1, .5f, .25f}, .025f, "continuous shutter exposure of translating emitter");
-    auto split =
-        make_integrator(device, host, scene, 1, 1, RenderSettings{.seed = 731, .depth = 0, .validate_numerics = true});
+    auto split = make_integrator(device, host, scene, 1, 1, RenderSettings{.seed = 731, .depth = 0});
     (void)split.render_batch(7000);
     (void)split.render_batch(9384);
     same(whole.film(), split.film());
     host.camera.shutter_open = .5f;
     host.camera.shutter_close = .5f;
-    auto frozen = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 0, .validate_numerics = true});
+    auto frozen = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 0});
     (void)frozen.render_batch(8);
     near(average(frozen.film()), {4, 2, 1}, 1e-6f, "zero shutter interval freezes moving geometry");
     host.camera.shutter_open = 0;
@@ -138,8 +135,7 @@ void motion_paths(runes::Device &device) {
     host.camera.velocity = {-2, 0, 0};
     host.instances[0].velocity = {};
     const auto static_scene = upload_scene(device, host);
-    auto camera = make_integrator(device, host, static_scene, 1, 1,
-                                  RenderSettings{.seed = 731, .depth = 0, .validate_numerics = true});
+    auto camera = make_integrator(device, host, static_scene, 1, 1, RenderSettings{.seed = 731, .depth = 0});
     (void)camera.render_batch(16384);
     same(whole.film(), camera.film());
 }
@@ -155,7 +151,7 @@ void mixed_paths(runes::Device &device) {
     host.materials.push_back(mix);
     host.instances[0].material_index = 2;
     const auto scene = upload_scene(device, host);
-    auto integrator = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 1, .validate_numerics = true});
+    auto integrator = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = 1});
     (void)integrator.render_batch(8192);
     near(average(integrator.film()), Vec3{.75f, 0, .25f} / std::acos(-1.f), .01f,
          "mixed materials shade with their coefficients");
@@ -177,8 +173,7 @@ void batch_and_group(runes::Device &device) {
     check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
     const auto complete = whole.film();
     same(complete, whole.gpu_film().download());
-    auto checked =
-        make_integrator(device, host, gpu, 24, 24, RenderSettings{.seed = 541, .depth = 6, .validate_numerics = true});
+    auto checked = make_integrator(device, host, gpu, 24, 24, RenderSettings{.seed = 541, .depth = 6});
     (void)checked.render_batch(7);
     same(complete, checked.film());
     const auto mean = average(complete);
@@ -504,6 +499,7 @@ void geometric_scale_regression(runes::Device &device) {
     std::cout << "tiny/large/nonuniform mirrored-shear geometry: forward/reverse and grazing offsets passed\n";
 }
 void finite_failure(runes::Device &device) {
+    if constexpr (!numerical_checks) return;
     auto host = environment_plane();
     host.materials[0].color = {1, 1, 1};
     const float extreme = std::numeric_limits<float>::max();
@@ -514,15 +510,12 @@ void finite_failure(runes::Device &device) {
     auto normal = make_integrator(device, host, gpu, 8, 8, 11, 1);
     (void)normal.render_batch(2);
     (void)normal.render_batch(2);
-    check(normal.film().samples_per_pixel() == 4, "bad sample prevented normal rendering from continuing");
     check(normal.numerical_failure_pixels() > 0u, "normal rendering lost numerical failures");
     auto normal_split = make_integrator(device, host, gpu, 8, 8, 11, 1);
     for (unsigned i = 0; i < 4; ++i) (void)normal_split.render_batch(1);
-    same(normal.film(), normal_split.film());
     check(normal.numerical_failure_pixels() == normal_split.numerical_failure_pixels(),
           "batch size changed numerical failure reporting");
-    auto integrator =
-        make_integrator(device, host, gpu, 8, 8, RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
+    auto integrator = make_integrator(device, host, gpu, 8, 8, RenderSettings{.seed = 11, .depth = 1});
     (void)integrator.render_batch(2);
     (void)integrator.render_batch(2);
     const auto preview = integrator.gpu_film();
@@ -539,6 +532,7 @@ void finite_failure(runes::Device &device) {
     rejects([&] { (void)integrator.render_batch(1); }, "failed integrator resumed a partial sum");
 }
 void area_pdf_overflow_failure(runes::Device &device) {
+    if constexpr (!numerical_checks) return;
     auto host = environment_plane();
     host.environment.reset();
     constexpr float radius = 1e-7f, distance = 1e14f;
@@ -554,8 +548,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
               double(inverse_area) * distance_squared > std::numeric_limits<float>::max(),
           "overflow fixture requires finite area/distance but an unrepresentable directional density");
     const auto scene = upload_scene(device, host);
-    auto integrator =
-        make_integrator(device, host, scene, 8, 8, RenderSettings{.seed = 11, .depth = 1, .validate_numerics = true});
+    auto integrator = make_integrator(device, host, scene, 8, 8, RenderSettings{.seed = 11, .depth = 1});
     bool rejected = false;
     (void)integrator.render_batch(1);
     try {
@@ -580,13 +573,13 @@ void area_pdf_overflow_failure(runes::Device &device) {
     auto normal = make_integrator(device, host, emitting_scene, 8, 8,
                                   RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
     (void)normal.render_batch(4);
-    same(terminal.film(), normal.film());
+    rejects([&] { (void)normal.gpu_film().download(); }, "failed light PDF was exported");
     check(terminal.numerical_failure_pixels() == 0u, "finite terminal emission reported a failure");
     check(normal.numerical_failure_pixels() > 0u, "light PDF failure was not recorded");
     auto split = make_integrator(device, host, emitting_scene, 8, 8,
                                  RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
     for (unsigned i = 0; i < 4; ++i) (void)split.render_batch(1);
-    same(normal.film(), split.film());
+    check(normal.numerical_failure_pixels() == split.numerical_failure_pixels(), "batch size changed failure status");
 
     // Inject the same PDF overflow into a large, reachable emitter so BSDF
     // hits exercise the MIS failure without relying on hitting a tiny light.
@@ -604,8 +597,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
     resources.lights.area.inverse_area = check_gpu(device.create_buffer<float>(densities));
     MegaPathIntegrator failed_pdf{device, reachable_scene, resources, 8, 8, settings};
     (void)failed_pdf.render_batch(4);
-    for (const auto value : failed_pdf.film().sums())
-        near(value, {8, 12, 16}, 0, "failed light PDF changed emission accumulated before MIS");
+    rejects([&] { (void)failed_pdf.film(); }, "failed MIS light PDF was exported");
     std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";
 }
 void light_strategy_means(runes::Device &device) {
@@ -662,9 +654,8 @@ void film_precision_paths(runes::Device &device) {
     host.textures.push_back({.name = "constant-normal", .value = {.8f, .5f, .9f}});
     host.materials[0].normal_texture = ColorTextureRef{0};
     const auto scene = upload_scene(device, host);
-    const RenderSettings settings{.seed = 37, .depth = 0,
-                                  .aovs = aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw),
-                                  .validate_numerics = true};
+    const RenderSettings settings{
+        .seed = 37, .depth = 0, .aovs = aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw)};
     auto whole = make_integrator(device, host, scene, 1, 1, settings);
     auto split = make_integrator(device, host, scene, 1, 1, settings);
     constexpr unsigned count = 8191;

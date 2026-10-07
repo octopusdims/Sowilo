@@ -29,71 +29,85 @@ inline Pdf runtime_emission_direction_pdf(const GpuVolumeTables &tables, const G
                                           V3 reference, V3 wi, Var<std::uint32_t> &invalid) {
     Var<float> pdf = 0.f;
     const auto emitters = extract<1>(tables.meta->read(2u));
-    if_((emitters > 0u) & (!finite3(reference) | !finite3(wi) | !(emission_max_abs(wi) > 0.f)), [&] {
-        tracking_failure(invalid, NumericalFailure::VolumeProposal);
-    });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                (emitters > 0u) & (!finite3(reference) | !finite3(wi) | !(emission_max_abs(wi) > 0.f)));
     if_(invalid.load() == 0u, [&] {
     visit_aggregate_ray(emitter_aggregate, reference, wi, Float{ray_max}, UInt{0u}, [&](UInt id, F, F) {
         const TableEmitter emitter(tables, id);
         const auto origin = emitter.to_unit(reference), local_direction = emitter.to_unit(wi, false);
         const auto rate = emission_max_abs(local_direction);
-        if_else((rate > 0.f) & isfinite(rate) & finite3(origin), [&] {
-            const auto direction = scale(local_direction, 1.f / rate);
-            Var<float> enter = 0.f, exit = ray_max;
-            Var<bool> intersects = true;
-            auto axis = [&](F p, F d) {
-                if_else(d == 0.f, [&] { if_((p < 0.f) | (p > 1.f), [&] { intersects.store(false); }); }, [&] {
-                    const auto a = -p / d, b = (1.f - p) / d;
-                    enter.store(maximum(enter.load(), minimum(a, b)));
-                    exit.store(minimum(exit.load(), maximum(a, b)));
+        if_else(
+            numerical_checks ? (rate > 0.f) & isfinite(rate) & finite3(origin) : Bool{true},
+            [&] {
+                const auto direction = scale(local_direction, 1.f / rate);
+                Var<float> enter = 0.f, exit = ray_max;
+                Var<bool> intersects = true;
+                auto axis = [&](F p, F d) {
+                    if_else(
+                        d == 0.f, [&] { if_((p < 0.f) | (p > 1.f), [&] { intersects.store(false); }); },
+                        [&] {
+                            const auto a = -p / d, b = (1.f - p) / d;
+                            enter.store(maximum(enter.load(), minimum(a, b)));
+                            exit.store(minimum(exit.load(), maximum(a, b)));
+                        });
+                };
+                axis(extract<0>(origin), extract<0>(direction));
+                axis(extract<1>(origin), extract<1>(direction));
+                axis(extract<2>(origin), extract<2>(direction));
+                if_(intersects.load() & (exit.load() > enter.load()), [&] {
+                    // Combine scales before cubing, preserving tiny/large emitter
+                    // angular Jacobians without forming an FP32 world volume.
+                    const auto scaled_rate = rate * extract<2>(emitter.properties());
+                    const auto jacobian = scaled_rate * scaled_rate * scaled_rate;
+                    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                                !(jacobian > 0.f) | !isfinite(jacobian));
+                    Var<float> t = enter.load();
+                    while_([&] { return (t.load() < exit.load()) & (invalid.load() == 0u); },
+                           [&] {
+                               const auto point = origin + scale(direction, t.load());
+                               Var<std::uint32_t> index = 0u;
+                               Var<runes::float3> lower = runes::float3{}, upper = runes::float3{1, 1, 1};
+                               Var<runes::float4> node = emitter.node(index.load());
+                               while_([&] { return bitcast<unsigned>(extract<3>(node.load())) != 0u; },
+                                      [&] {
+                                          const auto middle = scale(lower.load() + upper.load(), .5f);
+                                          Var<std::uint32_t> child = 0u;
+                                          auto high = [&](F p, F m, F d) { return (p > m) | ((p == m) & (d >= 0.f)); };
+                                          if_(high(extract<0>(point), extract<0>(middle), extract<0>(direction)),
+                                              [&] { child.store(child.load() + (4u)); });
+                                          if_(high(extract<1>(point), extract<1>(middle), extract<1>(direction)),
+                                              [&] { child.store(child.load() + (2u)); });
+                                          if_(high(extract<2>(point), extract<2>(middle), extract<2>(direction)),
+                                              [&] { child.store(child.load() + (1u)); });
+                                          emitter_child_bounds(child.load(), lower, upper);
+                                          index.store(bitcast<unsigned>(extract<3>(node.load())) + child.load());
+                                          node.store(emitter.node(index.load()));
+                                      });
+                               Var<float> end = exit.load();
+                               auto end_axis = [&](F p, F d, F lo, F hi) {
+                                   if_(d > 0.f, [&] { end.store(minimum(end.load(), (hi - p) / d)); });
+                                   if_(d < 0.f, [&] { end.store(minimum(end.load(), (lo - p) / d)); });
+                               };
+                               end_axis(extract<0>(origin), extract<0>(direction), extract<0>(lower.load()),
+                                        extract<0>(upper.load()));
+                               end_axis(extract<1>(origin), extract<1>(direction), extract<1>(lower.load()),
+                                        extract<1>(upper.load()));
+                               end_axis(extract<2>(origin), extract<2>(direction), extract<2>(lower.load()),
+                                        extract<2>(upper.load()));
+                               if_(end.load() > t.load(), [&] {
+                                   pdf.store(pdf.load() +
+                                             (extract<2>(node.load()) * ((end.load() - t.load()) / jacobian) *
+                                              (t.load() * t.load() + t.load() * end.load() + end.load() * end.load()) /
+                                              3.f));
+                               });
+                               t.store(maximum(end.load(), maximum(next_float_up(t.load()), 0x1p-126f)));
+                           });
                 });
-            };
-            axis(extract<0>(origin), extract<0>(direction));
-            axis(extract<1>(origin), extract<1>(direction));
-            axis(extract<2>(origin), extract<2>(direction));
-            if_(intersects.load() & (exit.load() > enter.load()), [&] {
-                // Combine scales before cubing, preserving tiny/large emitter
-                // angular Jacobians without forming an FP32 world volume.
-                const auto scaled_rate = rate * extract<2>(emitter.properties());
-                const auto jacobian = scaled_rate * scaled_rate * scaled_rate;
-                if_(!(jacobian > 0.f) | !isfinite(jacobian), [&] {
-                    tracking_failure(invalid, NumericalFailure::VolumeProposal);
-                });
-                Var<float> t = enter.load();
-                while_([&] { return (t.load() < exit.load()) & (invalid.load() == 0u); }, [&] {
-                    const auto point = origin + scale(direction, t.load());
-                    Var<std::uint32_t> index = 0u;
-                    Var<runes::float3> lower = runes::float3{}, upper = runes::float3{1, 1, 1};
-                    Var<runes::float4> node = emitter.node(index.load());
-                    while_([&] { return bitcast<unsigned>(extract<3>(node.load())) != 0u; }, [&] {
-                        const auto middle = scale(lower.load() + upper.load(), .5f);
-                        Var<std::uint32_t> child = 0u;
-                        auto high = [&](F p, F m, F d) { return (p > m) | ((p == m) & (d >= 0.f)); };
-                        if_(high(extract<0>(point), extract<0>(middle), extract<0>(direction)), [&] { child.store(child.load() + (4u)); });
-                        if_(high(extract<1>(point), extract<1>(middle), extract<1>(direction)), [&] { child.store(child.load() + (2u)); });
-                        if_(high(extract<2>(point), extract<2>(middle), extract<2>(direction)), [&] { child.store(child.load() + (1u)); });
-                        emitter_child_bounds(child.load(), lower, upper);
-                        index.store(bitcast<unsigned>(extract<3>(node.load())) + child.load());
-                        node.store(emitter.node(index.load()));
-                    });
-                    Var<float> end = exit.load();
-                    auto end_axis = [&](F p, F d, F lo, F hi) {
-                        if_(d > 0.f, [&] { end.store(minimum(end.load(), (hi - p) / d)); });
-                        if_(d < 0.f, [&] { end.store(minimum(end.load(), (lo - p) / d)); });
-                    };
-                    end_axis(extract<0>(origin), extract<0>(direction), extract<0>(lower.load()), extract<0>(upper.load()));
-                    end_axis(extract<1>(origin), extract<1>(direction), extract<1>(lower.load()), extract<1>(upper.load()));
-                    end_axis(extract<2>(origin), extract<2>(direction), extract<2>(lower.load()), extract<2>(upper.load()));
-                    if_(end.load() > t.load(), [&] {
-                        pdf.store(pdf.load() + (extract<2>(node.load()) * ((end.load() - t.load()) / jacobian) * (t.load() * t.load() + t.load() * end.load() + end.load() * end.load()) / 3.f));
-                    });
-                    t.store(maximum(end.load(), maximum(next_float_up(t.load()), 0x1p-126f)));
-                });
-            });
-        }, [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+            },
+            [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
     });
     });
-    if_(!isfinite(pdf.load()), [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal, !isfinite(pdf.load()));
     return solid_angle_pdf(pdf.load());
 }
 
@@ -127,7 +141,7 @@ inline EmissionDirectionSample runtime_sample_emission_direction(const GpuVolume
             const auto point = lo.load() + (hi.load() - lo.load()) * make_float3(x, y, z);
             const auto delta = emitter.to_world(point) - reference;
             const auto magnitude = emission_max_abs(delta);
-            if_(!finite3(delta), [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+            SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal, !finite3(delta));
             if_(magnitude > 0.f, [&] {
                 result.wi.store(normalized(scale(delta, 1.f / magnitude)));
                 result.valid.store(true);

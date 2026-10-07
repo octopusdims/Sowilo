@@ -94,8 +94,7 @@ def verify(options, directory):
         name = "rayleigh-" + mode + ("-preview" if preview else "-counted" if counted else "-plain")
         arguments = [options.binary, scene_path, "--backend", "vulkan", "--size", SIZE, SIZE,
             "--spp", SPP, "--depth", DEPTH, "--seed", SEED, "--film", "exr", "--path", directory,
-            "--out", name, "--log", directory / f"{name}.renderer.log", "--time", "--validate-numerics",
-            "--volume-sampling", sampling, "--volume-direct-sampling", direct,
+            "--out", name, "--log", directory / f"{name}.renderer.log", "--time", "--volume-sampling", sampling, "--volume-direct-sampling", direct,
             "--transmittance", transmittance, "--volume-direction-guide", "lighting-cache"]
         if counted:
             arguments.extend(("--volume-statistics", "--aov", ",".join(AOVS)))

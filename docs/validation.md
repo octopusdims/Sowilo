@@ -16,6 +16,16 @@ are described in [volumes.md](volumes.md).
 
 ## Repeating checks
 
+Numerical diagnostics default to Debug, following Runes' `NDEBUG` convention.
+Use `-DSOWILO_ENABLE_NUMERICAL_CHECKS=ON` when validating diagnostics in an
+optimized build. Also run the normal transport/film regressions with the option
+`OFF`: they must retain the same valid-input results without diagnostic shader
+branches, status-buffer allocations or host readbacks. Invalid-input diagnostic
+assertions run only when checks are compiled in. The CLI records
+`numerics.enabled`; a zero count with checks disabled is not validation evidence.
+Checks-enabled builds always reject numerical failures at checkpoints and exports.
+The former runtime validation flag has been removed.
+
 For the investigated intermittent native-test stall and its mitigation, see
 [Vulkan submission retirement](vulkan-retirement.md).
 
@@ -281,22 +291,18 @@ checkpoint reports numeric failure.
 CLI checks cover JSON v2, removed-option diagnostics and cancellation output
 against an equivalent uninterrupted render, without assuming a fixed group size.
 
-Numerical failures are recorded per pixel on the GPU without a readback during
-sampling. Before saving, the application reports affected pixels in one console/log
-warning and records their count as `numerics.failed_pixels` in the result JSON.
-`RenderSettings::validate_numerics` or `--validate-numerics` additionally makes
-checkpoints and exports reject output with a failing pixel location. Normal
+With numerical checks enabled, failures are recorded per pixel on the GPU without a readback during
+sampling. Checkpoints and exports reject output with a failing pixel location. Normal
 rendering stops a failed path while preserving earlier contributions.
 A failed light PDF terminates the path before its MIS weight can
 affect emission; discrete BSDF events have no competing light PDF. A single
 Film boundary check rejects non-finite contributions and accumulation overflow.
 Diagnostics latch failures without changing sample execution. Every attempted
 sample counts toward SPP, preserving normalization and sample indices across
-batch boundaries. Regression tests preserve emission before a later failure,
-inject an overflowing PDF into a reachable emitter to exercise failed MIS, and
-compare normal and diagnostic output for finite workloads. CLI tests verify a
-single warning and successful output across repeated numerical failures, and
-verify that strict mode rejects the same scene before writing images.
+batch boundaries. Regression tests inject an overflowing PDF into a reachable
+emitter to exercise failed MIS and verify that failure status survives batch
+boundaries. Compare diagnostics-enabled and disabled output for finite workloads. CLI tests
+verify that checks-enabled builds reject numerical failures before writing images.
 
 ## Remaining limits
 
@@ -358,8 +364,8 @@ Report scene loading, scene upload/build, AS factory CPU time, kernel compile
 CPU time, first completed submission latency, submission CPU/GPU time and image output
 separately. AS factory time is already included in scene upload/build. GPU
 timestamps cover the whole batch submission, including uniform transfers,
-rather than an isolated path kernel. Normal rendering records numerical status during sampling and reads it once
-before output to report failed pixels. `--validate-numerics` additionally
+rather than an isolated path kernel. Checks-enabled rendering records numerical status during sampling and reads it once
+before output to reject failed pixels. Numerical validation
 rejects a failed checkpoint or export. Sampling does not read status after
 each batch; account for the readback outside GPU sampling time.
 Do not add nested

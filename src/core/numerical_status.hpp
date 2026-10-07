@@ -1,4 +1,5 @@
 #pragma once
+#include "core/numerical_checks.hpp"
 #include <cstdint>
 #include <string>
 

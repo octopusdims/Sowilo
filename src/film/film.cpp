@@ -1,3 +1,4 @@
+#include "core/numerical_checks.hpp"
 #include "film/film.hpp"
 
 #include <tinyexr.h>
@@ -28,10 +29,12 @@ Film::Film(std::uint32_t width, std::uint32_t height, std::vector<Vec3> sums, st
         throw std::invalid_argument("film sum count does not match dimensions");
     if (!residuals_.empty() && residuals_.size() != sums_.size())
         throw std::invalid_argument("film residual count does not match dimensions");
-    for (const Vec3 value : sums_)
-        if (!finite(value)) throw std::invalid_argument("film sums must be finite");
-    for (const Vec3 value : residuals_)
-        if (!finite(value)) throw std::invalid_argument("film residuals must be finite");
+    if constexpr (numerical_checks)
+        for (const Vec3 value : sums_)
+            if (!finite(value)) throw std::invalid_argument("film sums must be finite");
+    if constexpr (numerical_checks)
+        for (const Vec3 value : residuals_)
+            if (!finite(value)) throw std::invalid_argument("film residuals must be finite");
 }
 
 Vec3 Film::residual(std::size_t index) const {

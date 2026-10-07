@@ -584,6 +584,7 @@ void phase_mixture(Device &device, unsigned count) {
     near(float(mean_cosine / count), (.7f - 2 * .4f) / 3, .035f, "sampled anisotropic mixture");
 }
 void majorant_violation(Device &device) {
+    if constexpr (!numerical_checks) return;
     std::cout << "majorant fixture-start" << std::endl;
     auto host = slab();
     auto density = constant_grid();
@@ -829,8 +830,9 @@ void tracking_contracts(Device &device) {
                               volume_failure_flag | failure_bit(NumericalFailure::VolumeProposal),
                               volume_failure_flag | failure_bit(NumericalFailure::VolumeProposal)};
     for (unsigned i = 0; i < expected.size(); ++i)
-        check(codes[i] == expected[i], "tracking diagnostic classification " + std::to_string(i));
-    const auto message = numerical_failure_description(codes[3]);
+        check(codes[i] == (numerical_checks ? expected[i] : 0u),
+              "tracking diagnostic classification " + std::to_string(i));
+    const auto message = numerical_failure_description(expected[3]);
     check(message.find("interval") != std::string::npos && message.find("weight") != std::string::npos,
           "host diagnostics lost combined failure reasons");
     const auto legacy =
@@ -1043,8 +1045,7 @@ void renders(Device &device, bool native) {
     Environment env;
     env.image = {1, 1, {{1, 1, 1}}};
     host.environment = env;
-    RenderSettings settings{
-        .seed = 42, .depth = 0, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
+    RenderSettings settings{.seed = 42, .depth = 0, .volume_sampling = VolumeSamplingKind::Functional};
     auto geometry = upload_scene(device, host);
     check(!geometry.accel.valid(), "pure volume scene built an acceleration structure");
     auto resources = prepare_render_resources(device, host, settings);
@@ -1160,7 +1161,6 @@ void urm_batch_publication(Device &device, bool native) {
     RenderSettings settings{.seed = 7541,
                             .depth = 0,
                             .aovs = 15u,
-                            .validate_numerics = true,
                             .transmittance = TransmittanceKind::UnbiasedRayMarching,
                             .volume_sampling = VolumeSamplingKind::Functional,
                             .volume_statistics = true};
@@ -1222,7 +1222,6 @@ void absorption_primary(Device &device) {
          {TransmittanceKind::Delta, TransmittanceKind::Ratio, TransmittanceKind::ResidualRatio}) {
         RenderSettings settings{.seed = 7541,
                                 .depth = 0,
-                                .validate_numerics = true,
                                 .transmittance = estimator,
                                 .volume_sampling = VolumeSamplingKind::Functional};
         const auto resources = prepare_render_resources(device, host, settings);
@@ -1261,8 +1260,7 @@ void mesh_boundaries(Device &device) {
         {.name = "outer", .mesh_index = 0, .reverse_orientation = true, .medium_interface = MediumInterface{0u, ~0u}});
     host.instances.push_back(
         {.name = "inner", .mesh_index = 1, .reverse_orientation = true, .medium_interface = MediumInterface{1u, 0u}});
-    RenderSettings settings{
-        .seed = 53, .depth = 0, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
+    RenderSettings settings{.seed = 53, .depth = 0, .volume_sampling = VolumeSamplingKind::Functional};
     auto geometry = upload_scene(device, host);
     auto render = [&] {
         auto resources = prepare_render_resources(device, host, settings);
@@ -1423,8 +1421,7 @@ void volume_emission(Device &device, unsigned count) {
     host.media[0].sigma_s = {};
     host.media[0].emission = {.4f, .2f, .1f};
     const auto geometry = upload_scene(device, host);
-    RenderSettings settings{
-        .seed = 7, .depth = 0, .validate_numerics = true, .volume_sampling = VolumeSamplingKind::Functional};
+    RenderSettings settings{.seed = 7, .depth = 0, .volume_sampling = VolumeSamplingKind::Functional};
     auto render = [&] {
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");

@@ -74,7 +74,7 @@ def main():
             command=[str(base.EXE),str(root/(case+'.json')),'--backend',base.BACKEND,'--size',str(width),str(height),
                 '--depth',str(depth),'--spp',str(spp),'--seed',str(seed),'--sampler','independent',
                 '--film','exr','--path',str(folder),'--out','image','--log',str(folder/'render.log'),
-                '--time','--validate-numerics','--volume-statistics','--volume-sampling','functional',
+                '--time','--volume-statistics','--volume-sampling','functional',
                 '--transmittance',variant['mode'],*variant['args']]
             with (folder/'console.log').open('w') as log:
                 subprocess.run(command,env=base.run_environment(args.backend,args.validate),stdout=log,stderr=subprocess.STDOUT,check=True)

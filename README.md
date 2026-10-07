@@ -57,6 +57,15 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
 ./build-metal/sowilo --device-info --backend metal
 ```
 
+Numerical diagnostics follow Runes' `NDEBUG` convention: enabled in Debug,
+disabled in Release/RelWithDebInfo/MinSizeRel. Override either default with
+`-DSOWILO_ENABLE_NUMERICAL_CHECKS=ON` or `OFF`. Disabled builds omit diagnostic
+shader checks, pixel-status buffers and readbacks, and per-pixel host scans.
+Scene/file validation and arithmetic needed by the sampling algorithms remain.
+Checks-enabled builds reject numerical failures at checkpoints and exports.
+Render JSON records `numerics.enabled`. The former `--validate-numerics` runtime
+flag has been removed; use the compile option above.
+
 With `SOWILO_BUILD_TESTS=ON`, install NumPy for the Python 3 interpreter selected
 by CMake; the EXR color and comparison checks run through CTest.
 
@@ -201,8 +210,8 @@ fields are removed. `timing.preview_updates` records successful presentation
 completion times relative to sampling and process start.
 Kernel compilation, AS factory calls and first completed submission have
 separate CPU timings; GPU sampling times include uniform transfers. The separate
-`check_numerics` stage reads numerical status once before output, including on
-cancellation. Strict mode uses `validate_result` instead.
+`validate_result` stage in checks-enabled builds reads numerical status before
+output, including on cancellation.
 
 `scene_film.filter` records the reconstruction kernel and parameters; `camera`
 records projection, shutter interval and camera velocity. See
@@ -210,12 +219,11 @@ records projection, shutter interval and camera velocity. See
 for analytic lights, anisotropic/mixed materials and motion settings.
 
 Rotation/deformation motion blur, animated media, curves, denoising, wavefront scheduling and neural rendering remain
-unsupported. Numerical path failures stop continuation while preserving earlier
+unsupported. With numerical checks enabled, path failures stop continuation while preserving earlier
 contributions. Non-finite Film
 additions are discarded; every attempted sample still counts toward SPP. Numerical
-failures produce a console/log warning and a `numerics.failed_pixels` count in the
-result JSON. Enable `--validate-numerics` to reject output on these failures.
-Volume renders always reject numerical failures, including violated majorants.
+failures reject output with a failing pixel and reason, including violated
+volume majorants.
 
 ## Development
 

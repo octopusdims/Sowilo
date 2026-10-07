@@ -238,22 +238,34 @@ void query_cache_geometry(Device &device) {
         require(require(device.submit(std::move(commands))).wait());results[variant]=require(output.download());
     }
     for(unsigned medium=0;medium<2;++medium)for(unsigned i=0;i<times.size();++i) {
-        const auto row=(medium*times.size()+i)*2u;const bool failed=medium&&i>=5u;
-        for(unsigned component=0;component<4;++component)
-            check(results[0][row][component]==results[1][row][component],"source-only cached/cold numerical status or coefficient raw bits differ");
-        check(results[0][row+1u][0]==results[1][row+1u][0],"source-only certificate changed tracker next-entry raw bits");
-        check(results[1][row][3]==unsigned(failed),"source-only local overflow was elided or failed before its actual point");
-        for(unsigned component=0;component<3;++component) {
-            const auto value=std::bit_cast<float>(results[1][row][component]);
-            check(failed?std::isnan(value):value==.2f,"source-only cache changed physical scattering or failure classification");
-        }
+            const auto row = (medium * times.size() + i) * 2u;
+            const bool failed = numerical_checks && medium && i >= 5u;
+            for (unsigned component = 0; component < 4; ++component)
+                check(results[0][row][component] == results[1][row][component],
+                      "source-only cached/cold numerical status or coefficient raw bits differ");
+            check(results[0][row + 1u][0] == results[1][row + 1u][0],
+                  "source-only certificate changed tracker next-entry raw bits");
+            check(results[1][row][3] == unsigned(failed),
+                  "source-only local overflow was elided or failed before its actual point");
+            for (unsigned component = 0; component < 3; ++component) {
+                const auto value = std::bit_cast<float>(results[1][row][component]);
+                check(failed ? std::isnan(value) : value == .2f,
+                      "source-only cache changed physical scattering or failure classification");
+            }
         const auto next=std::bit_cast<float>(results[1][row+1u][0]);
-        check(medium&&i==6u?std::isnan(next):next==4.f,"geometric entry leaked into tracker next-entry or reset cleared sticky failure");
+        check(numerical_checks && medium && i == 6u ? std::isnan(next) : next == 4.f,
+              "geometric entry leaked into tracker next-entry or reset cleared sticky failure");
     }
     auto bounds=[&](unsigned medium,unsigned i){return results[1][(medium*times.size()+i)*2u+1u][1];};
     check(bounds(0u,1u)==0u&&bounds(0u,5u)==0u,"ordinary certified interval did not reuse its active cache");
-    for(unsigned i:std::array{2u,3u,4u,6u})check(bounds(0u,i)>0u,"source-only entry/exit or reverse query skipped its geometry refresh");
-    for(unsigned i=1;i<5;++i)check(bounds(1u,i)>0u,"active excluded geometry incorrectly reused a multi-point window");
+    for (unsigned i : std::array{2u, 6u})
+        check(bounds(0u, i) > 0u, "source-only entry or reverse query skipped its geometry refresh");
+    for (unsigned i : std::array{3u, 4u})
+        check((bounds(0u, i) > 0u) == numerical_checks,
+              "excluded source geometry refresh must follow numerical diagnostics");
+    if constexpr (numerical_checks)
+        for (unsigned i = 1; i < 5; ++i)
+            check(bounds(1u, i) > 0u, "active excluded geometry incorrectly reused a multi-point window");
     std::cout<<"source-only entry certificates, finite-to-overflow checks and sticky numerical status passed"<<std::endl;
 }
 void prepared_event_ownership(Device &device,unsigned count) {
@@ -312,10 +324,12 @@ void prepared_event_ownership(Device &device,unsigned count) {
     }
     for(unsigned c=0;c<3;++c)check(std::bit_cast<float>(rows[4][c])>0.f,"event lost complete physical scattering");
     check(std::bit_cast<float>(rows[4][3])==float(std::min(count,64u)),"event cache did not retain its physical-region capacity");
-    check(rows[5][0]==unsigned(count>64u)&&rows[5][1]==0u&&rows[5][2]==1u&&rows[5][3]==0u,
+    check(rows[5][0] == unsigned(count > 64u) && rows[5][1] == 0u && rows[5][2] == unsigned(numerical_checks) &&
+              rows[5][3] == 0u,
           "prepared event overflow or failure leaked between independent owners");
-    check(rows[7][0]==1u&&rows[7][1]==0u&&rows[7][2]==0u&&rows[7][3]==1u,
-          "repeated phase evaluate/sample cleared an event's numerical failure");
+    if constexpr (numerical_checks)
+        check(rows[7][0] == 1u && rows[7][1] == 0u && rows[7][2] == 0u && rows[7][3] == 1u,
+              "repeated phase evaluate/sample cleared an event's numerical failure");
     check(rows[8][0]==(count>64u?6u:1u)&&rows[8][1]==0u&&rows[8][2]==0u&&rows[8][3]==0u,
           "prepared event cache reuse changed physical-query statistics");
 }
@@ -354,11 +368,13 @@ void cursor_ownership(Device &device) {
     for(unsigned c=0;c<3;++c) {
         const auto expected=std::array{.2f,.3f,.4f}[c];
         for(unsigned row:std::array{0u,1u,3u})near(rows[row][c],expected,0.f,"independent cursor changed coefficients");
-        check(std::isnan(rows[2][c]),"reset cleared a cursor's sticky failure");
+        if constexpr (numerical_checks) check(std::isnan(rows[2][c]), "reset cleared a cursor's sticky failure");
     }
     check(rows[0][3]==0.f&&rows[1][3]==0.f,"reset of another cursor invalidated the active-set certificate");
-    check(rows[2][3]==1.f&&rows[3][3]==0.f&&rows[4][0]==0.f,"cursor numerical failure leaked into another owner");
-    check(rows[4][1]==0.f&&rows[4][2]==1.f,"cursor reset or failure changed another cursor's active set");
+    check(rows[2][3] == float(numerical_checks) && rows[3][3] == 0.f && rows[4][0] == 0.f,
+          "cursor numerical failure leaked into another owner");
+    check(rows[4][1] == float(!numerical_checks) && rows[4][2] == 1.f,
+          "cursor reset or failure changed another cursor's active set");
     prepared_event_ownership(device,3u);
     prepared_event_ownership(device,69u);
 }
@@ -637,8 +653,9 @@ void capability_bit_parity(Device &device,const RuntimeScene &scene,const char *
         const auto base=sample*rows;const auto &actual=values[1];
         check(actual[base+24u][0]==3u&&actual[base+24u][1]==1u&&actual[base+24u][2]==1u&&actual[base+24u][3]==0u&&
               actual[base+25u][0]==0u&&actual[base+25u][1]==0u,"runtime capability query statistics changed");
-        if(sample<3u)check(actual[base+16u][3]==0u&&actual[base+26u][0]==0u&&actual[base+26u][1]==0u,
-                          "valid runtime capability query reported geometry failure");
+        if (sample < 3u || !numerical_checks)
+            check(actual[base + 16u][3] == 0u && actual[base + 26u][0] == 0u && actual[base + 26u][1] == 0u,
+                  "valid or unchecked runtime query reported geometry failure");
         else {
             check(actual[base+16u][3]==1u&&actual[base+26u][0]==1u&&actual[base+26u][1]==interval_failure,
                   "capability pruning hid a geometry/interval failure");
@@ -809,10 +826,12 @@ void emitter_parity(Device &device){
     check(!invalid_kernel.build_error(),"invalid emitter query kernel recording failed");
     const auto invalid_pipeline=require(device.compile(invalid_kernel,{.initial_threadgroup={64,1,1}}));CommandEncoder invalid_commands;
     require(invalid_commands.dispatch(invalid_pipeline(failures),6u));require(require(device.submit(std::move(invalid_commands))).wait());
-    const auto proposal_failure=volume_failure_flag|failure_bit(NumericalFailure::VolumeProposal);
-    for(const auto &value:require(failures.download()))
-        check(value[0]==proposal_failure&&value[1]==proposal_failure&&value[2]==1u&&value[3]==1u,
-              "emitter aggregate hid an invalid reference or direction as an empty marginal PDF");
+    const auto proposal_failure =
+        numerical_checks ? volume_failure_flag | failure_bit(NumericalFailure::VolumeProposal) : 0u;
+    for (const auto &value : require(failures.download()))
+        check(value[0] == proposal_failure && value[1] == proposal_failure &&
+                  (!numerical_checks || (value[2] == 1u && value[3] == 1u)),
+              "emitter reference/direction diagnostics must follow the compile option");
 }
 double reference_hg(double cosine,double g){
     const double denominator=g>=0.?(1.-g)*(1.-g)+2.*g*(1.-cosine):
@@ -1021,15 +1040,21 @@ void phase_kind_capabilities(Device &device,unsigned configuration) {
         check(statistics[0]==(configuration==1u?4u:1u)&&statistics[1]==0u&&statistics[2]==0u&&statistics[3]==0u&&
               results[1][base+5u][0]==0u&&results[1][base+5u][1]==0u,"phase summary changed logical query statistics");
     }
-    const auto invalid_base=2u*rows;
-    check(results[1][invalid_base+3u][0]==0u&&results[1][invalid_base+3u][1]==0u&&
-          results[1][invalid_base+3u][2]==1u&&results[1][invalid_base+3u][3]==unsigned(sowilo::gpu::PdfMeasure::None),
-          "phase summary hid sticky geometry failure or changed invalid PDF measure");
-    check(results[1][invalid_base][3]==0u,"failed phase PDF must retain the generic zero-density contract");
-    for(unsigned row=0;row<3u;++row)for(unsigned channel=0;channel<3;++channel)
-        check(std::isnan(std::bit_cast<float>(results[1][invalid_base+row][channel])),
-              "phase summary returned a finite contribution/direction from failed geometry");
-    std::cout<<"phase kind full cached/overflow/activation/error bit parity passed config="<<configuration<<std::endl;
+    const auto invalid_base = 2u * rows;
+    check(results[1][invalid_base + 3u][2] == unsigned(numerical_checks),
+          "phase geometry diagnostics must follow the compile option");
+    if constexpr (numerical_checks) {
+        check(results[1][invalid_base + 3u][0] == 0u && results[1][invalid_base + 3u][1] == 0u &&
+                  results[1][invalid_base + 3u][3] == unsigned(sowilo::gpu::PdfMeasure::None),
+              "phase summary changed invalid PDF measure");
+        check(results[1][invalid_base][3] == 0u, "failed phase PDF must retain the generic zero-density contract");
+        for (unsigned row = 0; row < 3u; ++row)
+            for (unsigned channel = 0; channel < 3; ++channel)
+                check(std::isnan(std::bit_cast<float>(results[1][invalid_base + row][channel])),
+                      "phase summary returned a finite contribution/direction from failed geometry");
+    }
+    std::cout << "phase kind full cached/overflow/activation/error bit parity passed config=" << configuration
+              << std::endl;
 }
 
 // Same uploaded buffers, isolated query and phase kernels. Storage mode
@@ -1293,22 +1318,28 @@ void region_storage_capabilities(Device &device,unsigned region_count,bool overf
               phase[base+5u][3]==0u&&phase[base+6u][0]==0u&&phase[base+6u][1]==0u,
               "storage bucket changed complete overflow/revisit statistics");
     }
-    const auto invalid_base=2u*query_rows;
-    for(unsigned family=0;family<2u;++family) {
-        const auto &values=results[family][1];
-        check(values[invalid_base+4u][2u+unsigned(family==0u)]==1u,"storage bucket elided sticky geometry failure");
-        for(unsigned row=0;row<4u;++row)for(unsigned channel=0;channel<3u;++channel)
-            check(std::isnan(std::bit_cast<float>(values[invalid_base+row][channel])),"failed geometry returned finite physical/sample RGB");
+    if constexpr (numerical_checks) {
+        const auto invalid_base = 2u * query_rows;
+        for (unsigned family = 0; family < 2u; ++family) {
+            const auto &values = results[family][1];
+            check(values[invalid_base + 4u][2u + unsigned(family == 0u)] == 1u,
+                  "storage bucket elided sticky geometry failure");
+            for (unsigned row = 0; row < 4u; ++row)
+                for (unsigned channel = 0; channel < 3u; ++channel)
+                    check(std::isnan(std::bit_cast<float>(values[invalid_base + row][channel])),
+                          "failed geometry returned finite physical/sample RGB");
+        }
+        check(results[1][1][invalid_base][3] == 0u && results[1][1][invalid_base + 1u][3] == 0u &&
+                  results[1][1][invalid_base + 4u][3] == unsigned(sowilo::gpu::PdfMeasure::None) &&
+                  results[1][1][invalid_base + 6u][2] == unsigned(sowilo::gpu::PdfMeasure::None),
+              "failed geometry retained a valid sampled/evaluated PDF");
     }
-    check(results[1][1][invalid_base][3]==0u&&results[1][1][invalid_base+1u][3]==0u&&
-          results[1][1][invalid_base+4u][3]==unsigned(sowilo::gpu::PdfMeasure::None)&&
-          results[1][1][invalid_base+6u][2]==unsigned(sowilo::gpu::PdfMeasure::None),
-          "failed geometry retained a valid sampled/evaluated PDF");
     std::cout<<(overflow_capability?"overflow conservative/derived recording, complete mixture and raw bit parity passed R=":
                  "region storage generic64/derived private allocation, complete mixture and raw bit parity passed R=")<<region_count<<std::endl;
 }
 
 void geometry_failures(Device &device){
+    if constexpr (!numerical_checks) return;
     Medium medium;medium.kind=MediumKind::Homogeneous;medium.sigma_a={.1f,.2f,.3f};medium.sigma_s={.2f,.1f,0.f};
     medium.emission={.1f,.2f,.3f};const std::array media{medium};
     Volume tiny;tiny.bounds={{0,0,0},{1,1,1}};

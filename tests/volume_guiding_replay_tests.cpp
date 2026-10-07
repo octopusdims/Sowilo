@@ -239,7 +239,6 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
     RenderSettings settings{.seed = 90319,
                             .depth = 2,
                             .aovs = aov_mask,
-                            .validate_numerics = true,
                             .transmittance = transmittance,
                             .volume_sampling = continuation,
                             .volume_statistics = true};

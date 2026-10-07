@@ -94,12 +94,12 @@ quadrature/resampling event and a separate discrete `escape_probability`.
 The joint denominator is not a marginal distance PDF and cannot be used in
 distance MIS; directional MIS still uses the existing typed `Pdf` contract.
 
-Numerical status accumulates reason bits across events and samples. Film export
+With `SOWILO_ENABLE_NUMERICAL_CHECKS` enabled (Debug by default), numerical status accumulates reason bits across events and samples. Film export
 reports the pixel and distinguishes interval progress, non-finite extinction,
 extinction/residual bound violations, non-finite tracking weights or sources,
 invalid proposals and missing phase support. Later arithmetic failures preserve
-earlier causes. Volume validation remains mandatory even without the general
-numerical-validation option; failed bounds never trigger contribution clamping.
+earlier causes. Checks-enabled builds reject failures at export; failed bounds
+never trigger contribution clamping.
 
 ## Dependencies
 
@@ -483,7 +483,7 @@ density itself is never expanded into a dense source grid. Two streaming passes
 compute support and populate the coarse cells without retaining per-voxel
 records, and the OpenVDB tree is released before majorant construction. Bounds
 include FP32 rounding headroom. A measured density exceeding its extinction majorant fails
-the render through numerical status, even without `--validate-numerics`.
+the render through numerical status in checks-enabled builds.
 
 Functional distance sampling uses the realized transmittance function, point
 scattering coefficients and an approximate fluence field. Shadow connections use an independent residual

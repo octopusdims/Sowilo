@@ -186,8 +186,9 @@ void accumulation_tests(runes::Device &device) {
     const auto bad_sums = require(bad_result.download());
     const auto bad_status = require(bad_flags.download());
     for (unsigned i = 0; i < 2; ++i)
-        check(bad_status[i] == 1u &&
-                  bad_sums[2 * i][0] == std::numeric_limits<float>::max() && bad_sums[2 * i + 1][1] == 1.f,
+        check(numerical_checks ? bad_status[i] == 1u && bad_sums[2 * i][0] == std::numeric_limits<float>::max() &&
+                                     bad_sums[2 * i + 1][1] == 1.f
+                               : bad_status[i] == 0u && !std::isfinite(bad_sums[2 * i][0]),
               "invalid Film addition changed committed sum state");
     std::cout << "Film 131071-sample compensated FP32 maximum FP64 relative error=" << maximum_relative << '\n';
 }

@@ -23,7 +23,7 @@ struct RenderOptions {
     std::uint32_t aovs{};
     FilmFormat film{FilmFormat::Ppm};
     ToneSettings tone;
-    bool preview{}, show_timing{}, size_set{}, validate_numerics{};
+    bool preview{}, show_timing{}, size_set{};
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
     VolumeSamplingKind volume_sampling{VolumeSamplingKind::Collision};
     bool volume_statistics{};

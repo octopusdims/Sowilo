@@ -208,8 +208,9 @@ struct ScaledRgbCarrier {
 };
 inline Float null_scatter_probability(V3 carrier, const Coefficients &c, F rate, Var<std::uint32_t> &invalid) {
     Var<float> result = 0.f;
-    if_(!finite3(carrier) | !finite3(c.scattering.load()) | !finite3(c.extinction.load()) | !isfinite(rate) | !(rate > 0.f),
-        [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                !finite3(carrier) | !finite3(c.scattering.load()) | !finite3(c.extinction.load()) |
+                                    !isfinite(rate) | !(rate > 0.f));
     if_(invalid.load() == 0u, [&] {
         // The common rate cancels. Divide before multiplying the carrier so
         // dilute media do not flush both weighted coefficients to zero.
@@ -219,9 +220,9 @@ inline Float null_scatter_probability(V3 carrier, const Coefficients &c, F rate,
         if_(norm > 0.f, [&] { result.store((s / norm) / (s / norm + n / norm)); });
     });
     const auto null_probability = 1.f - result.load();
-    if_(!isfinite(result.load()) | !isfinite(null_probability) | (result.load() < 0.f) | (result.load() > 1.f) | (null_probability < 0.f) |
-            (null_probability > 1.f),
-        [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                !isfinite(result.load()) | !isfinite(null_probability) | (result.load() < 0.f) |
+                                    (result.load() > 1.f) | (null_probability < 0.f) | (null_probability > 1.f));
     return result.load();
 }
 inline Float distance_mis_weight(const NullPathLikelihood &likelihood, F rate, F ps, const DistanceDensity &equi,
@@ -273,10 +274,10 @@ inline MediumSegmentResult sample_direct_segment(const GpuVolumes &volumes, V3 o
     MediumSegmentResult result;
     // Rates and equiangular densities use world-distance units, as in path
     // traversal. Straight shadow consumers normalize their direction separately.
-    if_(!finite3(direction) | (absolute(dot3(direction, direction) - 1.f) > .0002f),
-        [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
-    if_(!finite3(origin) | !isfinite(limit) | (limit < 0.f),
-        [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                !finite3(direction) | (absolute(dot3(direction, direction) - 1.f) > .0002f));
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                !finite3(origin) | !isfinite(limit) | (limit < 0.f));
     check_tracking_weight(incident, invalid);
     Var<runes::float3> beta = incident;
     MediumRayQuery query(volumes, origin, direction, limit, medium, volumes.emissive);

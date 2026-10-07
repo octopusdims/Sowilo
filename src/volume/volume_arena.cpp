@@ -498,7 +498,7 @@ class Packer {
         out.meta[0]={rb,index(region_rows.size()/region_meta_stride),mb,index(material_rows.size()/material_meta_stride)};
         out.meta[1]={ab,index(asset_rows.size()),fb,index(field_rows.size())};out.meta[2]={eb,index(emitter_rows.size()),bb,0};
         if(out.words.empty()) out.words.push_back(0);if(out.values.empty()) out.values.push_back({});
-        validate_volume_tables(out);return std::move(out);
+        return std::move(out);
     }
 };
 } // namespace

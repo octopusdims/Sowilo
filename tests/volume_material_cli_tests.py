@@ -195,7 +195,7 @@ def verify(directory):
         scene.write_text(json.dumps(current, indent=2), encoding="utf-8")
         execute((binary, scene, "--backend", options.backend, "--size", "24", "24", "--spp", str(spp),
                  "--depth", "3", "--seed", "128", "--film", "exr", "--path", directory,
-                 "--out", name, "--log", directory / f"{name}.log", "--validate-numerics", *arguments),
+                 "--out", name, "--log", directory / f"{name}.log", *arguments),
                 stage=name, timeout_seconds=options.render_timeout_seconds)
         record = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
         assert record["spp"] == record["submitted_spp"] == record["requested_spp"] == spp

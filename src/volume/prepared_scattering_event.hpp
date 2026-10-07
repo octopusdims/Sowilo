@@ -23,7 +23,8 @@ class PreparedScatteringEvent {
     RuntimePrivateArray<float> g_, lobe_weight_, mass_;
     std::unique_ptr<RuntimePrivateArray<std::uint32_t>> kind_;
     Var<std::uint32_t> region_count_ = 0u, lobe_count_ = 0u;
-    Var<bool> overflow_ = false, geometry_failed_ = false, moment_valid_ = true;
+    Var<bool> overflow_ = false, moment_valid_ = true;
+    Var<bool> geometry_failed_ = false;
     Var<runes::float3> total_ = runes::float3{};
     Var<float> scale_ = 0.f, proposal_total_ = 0.f, axial_moment_ = 0.f;
 
@@ -38,7 +39,7 @@ class PreparedScatteringEvent {
                 });
             });
         });
-        geometry_failed_.store(geometry_failed_.load() | state_.geometry_failed());
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, state_.geometry_failed());
         return geometry_failed_.load();
     }
     template<class Visitor> void lobes(const RuntimePhase &p, Visitor &&visitor) const {
@@ -101,7 +102,7 @@ class PreparedScatteringEvent {
             });
             region_count_.store(region_count_.load() + 1u);
         });
-        geometry_failed_.store(failed);
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, failed);
         auto cached = [&] {
             for_(lobe_count_.load(), [&](UInt i) {
                 const auto coefficient = scattering_.read(i);
@@ -114,7 +115,7 @@ class PreparedScatteringEvent {
         };
         if (may_overflow_) if_else(overflow_.load(), [&] {
             const auto failed = visit_prepared([&](V3, const PhaseClosure &closure, F, F mass) { add_proposal(closure, mass); });
-            geometry_failed_.store(geometry_failed_.load() | failed);
+            SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, failed);
         }, cached);
         else cached();
     }

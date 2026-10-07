@@ -432,7 +432,7 @@ HostScene lit_slab(float eta) {
 
 Vec3 render_mean(Device &device, const HostScene &host, bool mnee, unsigned spp) {
     const auto scene = upload_scene(device, host);
-    const RenderSettings settings{.seed = 6719, .depth = 3, .validate_numerics = true, .mnee = mnee};
+    const RenderSettings settings{.seed = 6719, .depth = 3, .mnee = mnee};
     const auto resources = prepare_render_resources(device, host, settings);
     MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings);
     (void)integrator.render_batch(spp);

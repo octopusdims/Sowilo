@@ -536,8 +536,7 @@ void curved_path_ownership(Device &device) {
 
 Vec3 render_mean(Device &device, const HostScene &host, bool mnee, SamplerKind sampler, unsigned spp) {
     const auto scene = upload_scene(device, host);
-    const RenderSettings settings{
-        .seed = 92717, .depth = 2, .sampler = sampler, .validate_numerics = true, .mnee = mnee};
+    const RenderSettings settings{.seed = 92717, .depth = 2, .sampler = sampler, .mnee = mnee};
     const auto resources = prepare_render_resources(device, host, settings);
     MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings);
     (void)integrator.render_batch(spp);

@@ -1,3 +1,4 @@
+#include "core/numerical_checks.hpp"
 #include "app/device.hpp"
 #include "app/options.hpp"
 #include "app/preview.hpp"
@@ -216,7 +217,6 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                                        {"preview_hz", RenderSession::preview_hz},
                                        {"progress_ms", RenderSession::progress_interval.count()}};
         configuration["aov"] = Json::array();
-        configuration["validate_numerics"] = o.validate_numerics;
         Json output_manifest{{"beauty", utf8(plan.beauty)}, {"record", utf8(plan.record)}};
         for (const auto &aov : plan.aovs) {
             const auto name = aov_names[static_cast<unsigned>(aov.kind)];
@@ -259,7 +259,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
                                           .sampler = o.sampler,
                                           .light_sampler = o.light_sampler,
                                           .aovs = o.aovs,
-                                          .validate_numerics = o.validate_numerics,
+
                                           .transmittance = o.transmittance,
                                           .volume_sampling = o.volume_sampling,
                                           .volume_statistics = o.volume_statistics,
@@ -282,7 +282,8 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             if(o.volume_direct_sampling==VolumeDirectSamplingKind::Auto) {
                 if(std::isfinite(resources.volume_optical_depth_bound))
                     configuration["volume_direct_sampling_optical_depth_bound"] = resources.volume_optical_depth_bound;
-                else configuration["volume_direct_sampling_optical_depth_bound"] = nullptr;
+                else
+                    configuration["volume_direct_sampling_optical_depth_bound"] = nullptr;
             }
             configuration["volume_direction_guide_enabled"] = resources.volume_direction_guide.enabled;
             configuration["volume_direction_guide_angular_enabled"] = resources.volume_direction_guide.angular_enabled;
@@ -348,19 +349,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             timing_summary();
             return 130;
         }
-        std::uint32_t failed_pixels = 0;
-        if (o.validate_numerics)
-            stage("validate_result", [&] { renderer->validate(); });
-        else
-            stage("check_numerics", [&] {
-                failed_pixels = renderer->numerical_failure_pixels();
-                if (failed_pixels) {
-                    const auto message = "numerical failures affected " + std::to_string(failed_pixels) +
-                                         " pixels; output contains truncated or discarded paths";
-                    log.record("WARN", "numerics", message);
-                    std::cerr << "Sowilo warning: " << message << '\n';
-                }
-            });
+        if constexpr (numerical_checks) stage("validate_result", [&] { renderer->validate(); });
         const auto film = renderer->film();
         stage("write_images", [&] {
             output_target = utf8(plan.beauty);
@@ -389,7 +378,7 @@ int render(const runes::Context &context, sowilo::RenderOptions o, const sowilo:
             output_target.clear();
         });
         Json metadata = configuration;
-        metadata["numerics"] = {{"failed_pixels", failed_pixels}};
+        metadata["numerics"] = {{"enabled", numerical_checks}, {"failed_pixels", 0}};
         if (o.volume_statistics) {
             const auto counts = renderer->volume_statistics();
             metadata["volume_statistics"] = {{"coefficient_queries", counts.coefficient_queries},

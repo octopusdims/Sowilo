@@ -368,7 +368,6 @@ HostScene native_area_scene(bool heterogeneous = false) {
 RenderSettings direct_settings() {
     return {.seed = 90319,
             .depth = 1,
-            .validate_numerics = true,
             .volume_sampling = VolumeSamplingKind::Collision,
             .volume_direct_sampling = VolumeDirectSamplingKind::DistanceEquiangularMis};
 }

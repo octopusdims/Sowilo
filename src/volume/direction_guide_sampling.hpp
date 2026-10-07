@@ -19,10 +19,9 @@ public:
         DirectionGuideCell result;
         if(!guide_.enabled)return result;
         const auto low=guide_.table->read(0u),high=guide_.table->read(1u),inverse=guide_.table->read(2u);
-        result.valid.store(finite3(position)&
-            (extract<0>(position)>=extract<0>(low))&(extract<0>(position)<=extract<0>(high))&
-            (extract<1>(position)>=extract<1>(low))&(extract<1>(position)<=extract<1>(high))&
-            (extract<2>(position)>=extract<2>(low))&(extract<2>(position)<=extract<2>(high)));
+        result.valid.store((extract<0>(position) >= extract<0>(low)) & (extract<0>(position) <= extract<0>(high)) &
+                           (extract<1>(position) >= extract<1>(low)) & (extract<1>(position) <= extract<1>(high)) &
+                           (extract<2>(position) >= extract<2>(low)) & (extract<2>(position) <= extract<2>(high)));
         if_(result.valid.load(),[&]{
             const auto nx=cast<unsigned>(extract<3>(low)),ny=cast<unsigned>(extract<3>(high));
             const auto nz=cast<unsigned>(extract<3>(inverse));
@@ -33,8 +32,11 @@ public:
             const auto x=index(extract<0>(relative),nx),y=index(extract<1>(relative),ny),z=index(extract<2>(relative),nz);
             const auto row=guide_.table->read(direction_guide_header_rows+(z*ny+y)*nx+x);
             result.slope.store(xyz(row));result.fluence.store(extract<3>(row));
-            result.failed.store(!finite3(result.slope.load())|!isfinite(result.fluence.load())|(result.fluence.load()<=0.f)|
-                (result.fluence.load()>1.f)|(dot3(result.slope.load(),result.slope.load())>direction_guide_max_slope*direction_guide_max_slope));
+            if constexpr (numerical_checks)
+                result.failed.store(!finite3(result.slope.load()) | !isfinite(result.fluence.load()) |
+                                    (result.fluence.load() <= 0.f) | (result.fluence.load() > 1.f) |
+                                    (dot3(result.slope.load(), result.slope.load()) >
+                                     direction_guide_max_slope * direction_guide_max_slope));
         });
         return result;
     }

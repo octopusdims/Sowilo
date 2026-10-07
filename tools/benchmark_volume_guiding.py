@@ -317,7 +317,7 @@ def render_command(args, inputs, case, variant, spp, seed, folder):
             "--light-sampler", "power", "--volume-sampling", "collision",
             "--volume-direct-sampling", direct, "--volume-direction-guide", direction,
             "--transmittance", "rrt", "--film", "exr", "--path", str(folder), "--out", "image",
-            "--log", str(folder / "render.log"), "--time", "--validate-numerics", "--volume-statistics"]
+            "--log", str(folder / "render.log"), "--time", "--volume-statistics"]
 
 
 def validate_metadata(metadata, log, args, variant, spp, seed, case=None):

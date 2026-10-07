@@ -149,10 +149,13 @@ void mixture_contract(Device &device,unsigned count){
     check(forced[0]==1.f&&forced[1]==1.f&&forced[2]==1.f&&forced[3]==1.f,"forced accept/independent fallback contract failed");
     near(values[count*4][3],expected_pdf(values[count*4]),4e-6,"accepted direction has conditional instead of full PDF");
     near(values[count*4+1][3],expected_pdf(values[count*4+1]),4e-6,"fallback direction has conditional instead of full PDF");
-    for(unsigned row:{count*4+3,count*4+4})for(unsigned c=0;c<3;++c)
-        check(std::isnan(values[row][c]),"K1 masked nonfinite physical angular input");
-    check(values[count*4+3][3]==0.f&&values[count*4+4][3]==float(gpu::PdfMeasure::None),
-          "failed physical angular input acquired a positive PDF");
+    if constexpr (numerical_checks) {
+        for (unsigned row : {count * 4 + 3, count * 4 + 4})
+            for (unsigned c = 0; c < 3; ++c)
+                check(std::isnan(values[row][c]), "K1 masked nonfinite physical angular input");
+        check(values[count * 4 + 3][3] == 0.f && values[count * 4 + 4][3] == float(gpu::PdfMeasure::None),
+              "failed physical angular input acquired a positive PDF");
+    }
     check(values[count*4+5][0]==1.f,"guide RNG ignored high render-seed bits");
     std::cout<<"K1 exact normalization/full RGB dual-HG PDF, first/second moments, acceptance/fallback and RNG isolation passed\n";
 }
@@ -217,9 +220,12 @@ void identity_and_support(Device &device){
           "outside-cache guiding changed physical phase");
     check(support_values[1][0]==1.f&&support_values[1][1]==1.f&&support_values[1][2]>0.f,
           "RayPoint guiding changed physical RGB/support");
-    for(unsigned row:{2u,3u})for(unsigned c=0;c<3;++c)
-        check(std::isnan(support_values[row][c]),"guide masked failed physical RayPoint");
-    check(support_values[2][3]==0.f&&support_values[3][3]==0.f,"failed physical RayPoint enabled guiding");
+    if constexpr (numerical_checks)
+        for (unsigned row : {2u, 3u})
+            for (unsigned c = 0; c < 3; ++c)
+                check(std::isnan(support_values[row][c]), "guide masked failed physical RayPoint");
+    if constexpr (numerical_checks)
+        check(support_values[2][3] == 0.f && support_values[3][3] == 0.f, "failed physical RayPoint enabled guiding");
     Medium absorber;absorber.kind=MediumKind::Homogeneous;absorber.sigma_a={.2f,.3f,.4f};
     const std::array absorption_media{absorber};
     const std::array absorption_regions{Volume{.bounds={{-2,-2,-2},{2,2,2}}}};

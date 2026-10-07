@@ -10,7 +10,7 @@
 namespace sowilo::gpu::volume {
 inline Float component_sum(V3 value) { return extract<0>(value) + extract<1>(value) + extract<2>(value); }
 inline void check_proposal_mass(F mass, Var<std::uint32_t> &invalid) {
-    if_(!isfinite(mass) | (mass < 0.f), [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal, !isfinite(mass) | (mass < 0.f));
 }
 inline Float truncated_exponential(F extinction, F length, F u) {
     const auto x = extinction * length;
@@ -58,8 +58,8 @@ struct DistanceReservoir {
                 const auto actual_offset = distance.load() - piece.begin;
                 transmittance.store(piece.at(distance.load()));
                 point_weight.store(component_sum(guided * exponential(piece.extinction, actual_offset)));
-                if_(!(point_weight.load() > 0.f) | !isfinite(point_weight.load()),
-                    [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+                SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                            !(point_weight.load() > 0.f) | !isfinite(point_weight.load()));
             });
         });
     }
@@ -354,8 +354,9 @@ FunctionalSample sample_functional(const GpuVolumes &volumes, V3 origin, V3 dire
                                    FunctionalSamplingSettings settings = {}, const TransmittanceOptions &options = {}) {
     if (!settings.guide_rate || !settings.quadrature_samples)
         throw std::invalid_argument("functional guide rate and quadrature count must be positive");
-    if_(!finite3(importance) | (maximum_component(-importance) > 0.f) | !(maximum_component(importance) > 0.f),
-        [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                !finite3(importance) | (maximum_component(-importance) > 0.f) |
+                                    !(maximum_component(importance) > 0.f));
     const bool has_grid = require_runtime_volumes(volumes).heterogeneous;
     auto estimator = method.kind();
     const bool tracking = estimator == TransmittanceKind::Delta || estimator == TransmittanceKind::Ratio ||
@@ -396,9 +397,9 @@ FunctionalSample sample_functional(const GpuVolumes &volumes, V3 origin, V3 dire
     FunctionalSample result;
     const auto escape = component_sum(importance * terminal);
     const auto total = collision.mass.load() + escape;
-    if_(!isfinite(total) | !isfinite(escape) | !isfinite(source.mass.load()) | (escape < 0.f) | (collision.mass.load() < 0.f) |
-            (source.mass.load() < 0.f),
-        [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                !isfinite(total) | !isfinite(escape) | !isfinite(source.mass.load()) | (escape < 0.f) |
+                                    (collision.mass.load() < 0.f) | (source.mass.load() < 0.f));
     Var<float> selected_distance = limit;
     Var<runes::float3> selected_tr = terminal, source_tr = source.transmittance.load();
     if_((total > 0.f) & (invalid.load() == 0u), [&] {
@@ -432,8 +433,9 @@ FunctionalSample sample_functional(const GpuVolumes &volumes, V3 origin, V3 dire
     if_else(
         result.collision.scattered.load(),
         [&] {
-            if_(!(result.joint_distance_denominator.load() > 0.f) | !isfinite(result.joint_distance_denominator.load()),
-                [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+            SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
+                                        !(result.joint_distance_denominator.load() > 0.f) |
+                                            !isfinite(result.joint_distance_denominator.load()));
             beta.store(scale(original * selected_tr.load() * collision.scattering.load(), 1.f / result.joint_distance_denominator.load()));
             result.guide_factor.store(guide_tr * collision.scattering.load());
         },

@@ -63,8 +63,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     result = invoke(["--path", "timed", "--time"], quiet=True)
     assert "Stage timings" in result.stdout and "ETA" not in result.stderr
     normal = json.loads((root / "timed/timed.json").read_text())
-    assert "validate_result" not in normal["timing"]["stages_cpu_ms"]
-    assert "check_numerics" in normal["timing"]["stages_cpu_ms"]
+    assert ("validate_result" in normal["timing"]["stages_cpu_ms"]) == normal["numerics"]["enabled"]
     assert normal["numerics"]["failed_pixels"] == 0 and "Sowilo warning:" not in result.stderr
     invoke(["--path", "direct-mode", "--volume-direct-sampling", "distance-equiangular-mis"], quiet=True)
     direct_mode = json.loads((root / "direct-mode/direct-mode.json").read_text(encoding="utf-8"))
@@ -77,10 +76,6 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     for extra, reason in direct_conflicts:
         rejected = invoke(["--volume-direct-sampling", "distance-equiangular-mis", *extra], 2)
         assert reason in rejected.stderr
-    invoke(["--path", "diagnosed", "--validate-numerics"], quiet=True)
-    diagnosed = json.loads((root / "diagnosed/diagnosed.json").read_text())
-    assert "validate_result" in diagnosed["timing"]["stages_cpu_ms"]
-    assert (root / "timed/timed.ppm").read_bytes() == (root / "diagnosed/diagnosed.ppm").read_bytes()
     # A constant visible emitter isolates display changes from transport noise.
     # View settings affect both LDR formats, but preserve linear beauty and AOVs.
     display_scene = json.loads(scene.read_text(encoding="utf-8"))
@@ -111,8 +106,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
             standard, reinhard = (image.split(b"\n", 3)[3] for image in images)
             assert all(a >= b for a, b in zip(standard, reinhard))
             assert any(a > b for a, b in zip(standard, reinhard)), "Standard should avoid Reinhard darkening"
-    # Finite inputs whose sensor response overflows: warn and save by default,
-    # count each affected pixel once, and reject output only in strict mode.
+    # Checks-enabled builds reject overflowing sensor response before export.
     overflow_scene = json.loads(scene.read_text(encoding="utf-8"))
     overflow_scene["film"] = {"iso": 1e20}
     overflow_scene["area_emitters"][0].update(radiance=[1e30] * 3, double_sided=True)
@@ -121,17 +115,16 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     overflow_path = root / "overflow.json"
     overflow_path.write_text(json.dumps(overflow_scene), encoding="utf-8")
     overflow_args = [overflow_path, "--backend", backend, "--size", "2", "2", "--spp", "3", "--depth", "0"]
-    warning = invoke([*overflow_args, "--path", root / "warned", "--log", root / "warned.log"], render=False, quiet=True)
-    assert warning.stderr.count("Sowilo warning:") == 1
-    assert "numerical failures affected 4 pixels" in warning.stderr
-    assert "[WARN] [numerics]" in (root / "warned.log").read_text(encoding="utf-8")
-    warned = json.loads((root / "warned/warned.json").read_text())
-    assert warned["numerics"]["failed_pixels"] == 4 and warned["spp"] == 3
-    assert (root / "warned/warned.ppm").is_file()
-    strict = invoke([*overflow_args, "--validate-numerics", "--path", root / "strict", "--log", root / "strict.log"],
-                    code=1, render=False, quiet=True)
-    assert "non-finite path arithmetic at pixel" in strict.stderr
-    assert not (root / "strict/strict.ppm").exists()
+    checks_enabled = normal["numerics"]["enabled"]
+    result = invoke([*overflow_args, "--path", root / "overflow", "--log", root / "overflow.log"],
+                    code=1 if checks_enabled else 0, render=False, quiet=True)
+    if checks_enabled:
+        assert "non-finite path arithmetic at pixel" in result.stderr
+        assert not (root / "overflow/overflow.ppm").exists()
+    else:
+        record = json.loads((root / "overflow/overflow.json").read_text())
+        assert not record["numerics"]["enabled"]
+        assert (root / "overflow/overflow.ppm").is_file()
     # A native film supplies the raster default; --size remains an explicit override.
     film_scene = json.loads(scene.read_text(encoding="utf-8"))
     film_scene["film"] = {"resolution": [3, 5], "iso": 150, "white_balance": 9000, "max_component": 20,

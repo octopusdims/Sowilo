@@ -1,3 +1,4 @@
+#include "core/numerical_checks.hpp"
 #include "film/film.hpp"
 #include <tinyexr.h>
 #include <stb_image.h>
@@ -40,12 +41,16 @@ int main() {
         rejects([] { Film{0, 1, {}, 1}; });
         rejects([] { Film{1, 1, {{0, 0, 0}}, 0}; });
         rejects([] { Film{2, 1, {{0, 0, 0}}, 1}; });
-        rejects([] { Film{1, 1, {{std::numeric_limits<float>::quiet_NaN(), 0, 0}}, 1}; });
-        rejects([] { Film{1, 1, {{0, std::numeric_limits<float>::infinity(), 0}}, 1}; });
+        if constexpr (sowilo::numerical_checks)
+            rejects([] { Film{1, 1, {{std::numeric_limits<float>::quiet_NaN(), 0, 0}}, 1}; });
+        if constexpr (sowilo::numerical_checks)
+            rejects([] { Film{1, 1, {{0, std::numeric_limits<float>::infinity(), 0}}, 1}; });
         rejects([] { Film{1, 1, {{0, 0, 0}}, 1, {{0, 0, 0}, {0, 0, 0}}}; });
-        rejects([] { Film{1, 1, {{0, 0, 0}}, 1, {{0, 0, std::numeric_limits<float>::infinity()}}}; });
+        if constexpr (sowilo::numerical_checks)
+            rejects([] { Film{1, 1, {{0, 0, 0}}, 1, {{0, 0, std::numeric_limits<float>::infinity()}}}; });
         rejects([] { (void)display_rgb({1, 1, 1}, {std::numeric_limits<float>::infinity()}); });
-        rejects([] { (void)display_rgb({0, 0, std::numeric_limits<float>::quiet_NaN()}); });
+        if constexpr (sowilo::numerical_checks)
+            rejects([] { (void)display_rgb({0, 0, std::numeric_limits<float>::quiet_NaN()}); });
         rejects([] { (void)display_rgb({}, {0.f, static_cast<ToneMapping>(99)}); });
         Film film{2, 2, {{8, 0, 0}, {0, 4, 0}, {0, 0, 2}, {-2, .004f, 80000}}, 2};
         check(film.average(0).x == 4.f && film.sums()[0].x == 8.f, "average must divide sums exactly once");

@@ -273,7 +273,7 @@ def main():
                     label = f"{case}-{pair}-{name}"
                     command = [str(binaries[name]), spec["scene"], "--backend", "vulkan", "--size", "32", "32",
                                "--spp", "256", "--depth", "4", "--seed", str(seed), "--film", "exr",
-                               "--path", str(output), "--out", label, "--validate-numerics", *spec["arguments"]]
+                               "--path", str(output), "--out", label, *spec["arguments"]]
                     write(output / (label + ".request.json"), {"command": command, "timeout_seconds": 300})
                     started = time.perf_counter()
                     try:

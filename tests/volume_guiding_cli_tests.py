@@ -205,7 +205,7 @@ def verify(options, directory):
         name = "guiding-" + label
         arguments = [options.binary, scene_paths[case], "--backend", options.backend, "--size", SIZE, SIZE,
                      "--spp", SPP, "--depth", DEPTH, "--seed", SEED, "--film", "exr", "--path", directory,
-                     "--out", name, "--log", directory / f"{name}.renderer.log", "--time", "--validate-numerics"]
+                     "--out", name, "--log", directory / f"{name}.renderer.log", "--time"]
         if not default_options:
             arguments.extend(("--volume-direct-sampling", direct, "--volume-direction-guide", guide,
                               "--volume-sampling", sampling, "--transmittance", transmittance))

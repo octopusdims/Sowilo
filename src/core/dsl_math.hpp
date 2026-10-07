@@ -1,5 +1,6 @@
 #pragma once
 #include "core/constants.hpp"
+#include "core/numerical_checks.hpp"
 
 #include "sampling/pcg.hpp"
 #include <runes/dsl.hpp>

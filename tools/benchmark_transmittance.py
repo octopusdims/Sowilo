@@ -127,7 +127,6 @@ def render(folder, scene, mode, spp, seed, label, validation=False):
          '--film','exr','--path',str(dest),'--out','image','--log',str(dest/'render.log'),'--time']
     if mode!='old-rrt': cmd+=['--transmittance',mode]
     record=dest/'record.json'
-    if validation: cmd+=['--validate-numerics']
     if record.exists():
         saved=json.loads(record.read_text())
         if (saved['command']!=cmd or saved['binary_sha256']!=sha(exe) or

@@ -41,8 +41,8 @@ constexpr std::array options{
     Option{"--series-order", "NAME", "Single-term order: poisson (default) or geometric", 1, true},
     Option{"--volume-sampling", "NAME", "collision (default) or functional distance sampling", 1, true},
     Option{"--volume-direct-sampling", "NAME",
-           "collision (default), distance-equiangular-mis or auto (currently collision; MIS/auto require unbiased T)", 1,
-           true},
+           "collision (default), distance-equiangular-mis or auto (currently collision; MIS/auto require unbiased T)",
+           1, true},
     Option{"--volume-direction-guide", "NAME", "phase (default) or lighting-cache direction proposal", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--volume-guide-rate", "N", "Functional guide Poisson rate multiplier (1)", 1, true},
@@ -56,7 +56,6 @@ constexpr std::array options{
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
     Option{"--log", "FILE", "Log file (PROJECT/render.log)", 1, true},
     Option{"--validate", "", "Validate scene without rendering", 0, true},
-    Option{"--validate-numerics", "", "Reject numerical failures before saving", 0, true},
     Option{"--device-info", "", "Query selected backend without rendering", 0, true},
     Option{"--version", "", "Show build versions", 0, true},
     Option{"--help", "", "Show common options", 0},
@@ -266,8 +265,6 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     o.preview = true;
                 else if (arg == "--time")
                     o.show_timing = true;
-                else if (arg == "--validate-numerics")
-                    o.validate_numerics = true;
                 else if (arg == "--film") {
                     const auto value = take();
                     if (value == "ppm")

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/numerical_diagnostics.hpp"
 #include "volume/runtime_material.hpp"
 #include "volume/aggregate.hpp"
 #include "volume/ray_query_types.hpp"
@@ -14,12 +15,12 @@ struct RuntimeRayRegionGeometry {
     Float3 origin,direction;
     Var<float> enter=0.f,exit;
     Var<bool> intersects=true;
-    Var<bool> geometry_failed=false;
+    Var<bool> geometry_failed = false;
     bool point_query{};
     const RuntimeDensityCacheView *density_cache{};
     RuntimeRayRegionGeometry(const TableRegion &r,V3 o,V3 d,F limit,U medium=UInt{0u},bool point=false)
         :region(r),origin(r.to_local(o)),direction(r.to_local(d,false)),exit(limit),point_query(point) {
-        geometry_failed.store(!finite3(origin)|!finite3(direction)|!isfinite(limit));
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, !finite3(origin) | !finite3(direction) | !isfinite(limit));
         intersects.store(((region.medium_id==0u)|(region.medium_id==medium))&!geometry_failed.load());
         if_( !geometry_failed.load()&!region.has(volume_table::Unbounded),[&] {
             const auto lo=xyz(region.value(3)),hi=xyz(region.value(4));
@@ -33,7 +34,7 @@ struct RuntimeRayRegionGeometry {
                         // Infinite quotients may legitimately lie beyond the
                         // finite ray window; an infinite difference is an
                         // invalid intermediate and must reach numerical status.
-                        geometry_failed.store(geometry_failed.load()|!isfinite(lo)|!isfinite(hi));
+                        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, !isfinite(lo) | !isfinite(hi));
                         const auto a=lo/w,b=hi/w;
                         enter.store(maximum(enter.load(),minimum(a,b)));exit.store(minimum(exit.load(),maximum(a,b)));
                     });
@@ -48,7 +49,7 @@ struct RuntimeRayRegionGeometry {
     }
     RuntimeRayRegionGeometry(const TableRegion &r,V3 o,V3 d,F begin,F end,bool point)
         :region(r),origin(o),direction(d),enter(begin),exit(end),point_query(point) {
-        geometry_failed.store(!finite3(origin)|!finite3(direction));
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, !finite3(origin) | !finite3(direction));
         intersects.store(!geometry_failed.load());
     }
     Bool active(F t) const {
@@ -61,7 +62,10 @@ struct RuntimeRayRegionGeometry {
         if_else(geometry_failed.load(),[&]{value.store(runtime_geometry_nan());},[&] {
             if_(active(t),[&] {
                 const auto p=local(t);
-                if_else(finite3(p),[&]{value.store(runtime_density(region,p,density_cache,root_searches));},[&]{value.store(runtime_geometry_nan());});
+                if_else(
+                    numerical_checks ? finite3(p) : Bool{true},
+                    [&] { value.store(runtime_density(region, p, density_cache, root_searches)); },
+                    [&] { value.store(runtime_geometry_nan()); });
             });
         });return value.load();
     }
@@ -117,19 +121,21 @@ class RuntimeMediumRayQuery {
     Float limit_;
     UInt medium_;
     bool include_emission_, trilinear_, point_query_{};
-    Bool geometry_failed_;
+    Var<bool> geometry_failed_ = false;
+
   public:
-    RuntimeMediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate,
-                          V3 o, V3 d, F limit, U medium = UInt{0u}, bool emission = false,
-                          bool trilinear = false)
+    RuntimeMediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
+                          U medium = UInt{0u}, bool emission = false, bool trilinear = false)
         : tables_(tables), aggregate_(aggregate), origin_(o), direction_(d), limit_(limit), medium_(medium),
-          include_emission_(emission), trilinear_(trilinear),
-          geometry_failed_(!finite3(o) | !finite3(d) | !isfinite(limit) | (limit < 0.f)) {}
-    RuntimeMediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate,
-                          V3 position, U medium = UInt{0u}, bool emission = false, bool trilinear = false)
-        : tables_(tables), aggregate_(aggregate), origin_(position), direction_(runes::float3{}),
-          limit_(0.f), medium_(medium), include_emission_(emission), trilinear_(trilinear),
-          point_query_(true), geometry_failed_(!finite3(position)) {}
+          include_emission_(emission), trilinear_(trilinear) {
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(o) | !finite3(d) | !isfinite(limit) | (limit < 0.f));
+    }
+    RuntimeMediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
+                          U medium = UInt{0u}, bool emission = false, bool trilinear = false)
+        : tables_(tables), aggregate_(aggregate), origin_(position), direction_(runes::float3{}), limit_(0.f),
+          medium_(medium), include_emission_(emission), trilinear_(trilinear), point_query_(true) {
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(position));
+    }
     const GpuVolumeTables &tables() const { return tables_; }
     const GpuVolumeAggregate &aggregate() const { return aggregate_; }
     const Float3 &origin() const { return origin_; }
@@ -139,10 +145,10 @@ class RuntimeMediumRayQuery {
     bool includes_emission() const { return include_emission_; }
     bool trilinear() const { return trilinear_; }
     bool is_point_query() const { return point_query_; }
-    Bool geometry_failed() const { return geometry_failed_; }
+    Bool geometry_failed() const { return geometry_failed_.load(); }
     ScatteringSupport scattering_support() const {
         ScatteringSupport result; result.begin.store(limit_);
-        Var<bool> failed = geometry_failed_;
+        Var<bool> failed = geometry_failed_.load();
         if_(!failed.load(), [&] {
             visit_runtime_aggregate_window(aggregate_, origin_, direction_, Float{0.f}, limit_, medium_, false,
                 [&](UInt id, F, F) {
@@ -176,7 +182,7 @@ class RuntimeRayQueryState {
     std::array<std::unique_ptr<RuntimePrivateArray<runes::uint4>>,3> density_levels;
     Var<std::uint32_t> count=0u;
     Var<bool> ready=false,overflow=false;
-    Var<bool> geometry_failed_=false;
+    Var<bool> geometry_failed_ = false;
     Var<float> cached_distance=0.f;
     Var<float> cached_end=0.f;
     Var<bool> cached_window_safe=true;
@@ -202,13 +208,14 @@ class RuntimeRayQueryState {
                 RuntimeRayRegionGeometry ray(TableRegion{tables_,id},origin_,direction_,limit_,medium_,point_query_);
                 // A failed transformed frame can make intersects false. Record
                 // it before elision; an off-ray BVH leaf is never consulted.
-                geometry_failed_.store(geometry_failed_.load()|ray.geometry_failed.load());
-                if_(ray.active(t),[&] {
-                    geometry_failed_.store(geometry_failed_.load()|!finite3(ray.local(t)));
+                SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load());
+                if_(ray.active(t), [&] {
+                    SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(ray.local(t)));
                     const auto contributes_here=contributes(ray.region);
                     // Elided source-only frames still participate in numerical
                     // status. Their local(t) must be checked at every new point.
-                    if(window_safe)if_(!contributes_here,[&]{window_safe->store(false);});
+                    if constexpr (numerical_checks)
+                        if (window_safe) if_(!contributes_here, [&] { window_safe->store(false); });
                     if_(!geometry_failed_.load()&contributes_here,[&]{visitor(ray);});
                 });
             },bounds_tests,leaf_visits);
@@ -254,7 +261,7 @@ class RuntimeRayQueryState {
           cached_origins(runtime_region_storage_capacity(tables_.recording.region_count)),
           cached_directions(runtime_region_storage_capacity(tables_.recording.region_count)),
           cached_ranges(runtime_region_storage_capacity(tables_.recording.region_count)) {
-        geometry_failed_.store(query.geometry_failed());
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, query.geometry_failed());
         if (cache_density) enable_density_cache();
     }
     RuntimeRayQueryState(RuntimeMediumRayQuery &&, QueryRole = QueryRole::Transport, bool = false) = delete;
@@ -280,7 +287,7 @@ class RuntimeRayQueryState {
     void reset() {ready.store(false);overflow.store(false);count.store(0u);entry_ready.store(false);}
     template<class Visitor>
     void for_each_active(F t,Visitor &&visitor,Var<std::uint32_t> *bounds_tests=nullptr,Var<std::uint32_t> *leaf_visits=nullptr) {
-        geometry_failed_.store(geometry_failed_.load()|!isfinite(t));
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !isfinite(t));
         refresh(t,bounds_tests,leaf_visits);
         auto cached=[&] {
             if_(!geometry_failed_.load(),[&] {for_(count.load(),[&](UInt i) {
@@ -289,7 +296,7 @@ class RuntimeRayQueryState {
                                               extract<0>(range),extract<1>(range),point_query_);
                 RuntimeDensityCacheView density{{density_levels[0].get(),density_levels[1].get(),density_levels[2].get()},i};
                 if(density_levels[0])ray.density_cache=&density;
-                geometry_failed_.store(geometry_failed_.load()|ray.geometry_failed.load()|!finite3(ray.local(t)));
+                SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load() | !finite3(ray.local(t)));
                 if_(!geometry_failed_.load(),[&]{visitor(ray);});
             });});
         };
@@ -299,7 +306,7 @@ class RuntimeRayQueryState {
     }
     Float next_entry(F t,F limit,Var<std::uint32_t> *bounds_tests=nullptr,Var<std::uint32_t> *leaf_visits=nullptr) {
         Var<float> result=limit;
-        geometry_failed_.store(geometry_failed_.load()|!isfinite(t)|!isfinite(limit));
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !isfinite(t) | !isfinite(limit));
         if_(!geometry_failed_.load(),[&] {
             // The original closest-entry traversal certifies this ray window.
             // Reuse only its covered range; a larger limit or a backwards query
@@ -314,7 +321,7 @@ class RuntimeRayQueryState {
             if_(entry_ready.load()&(t>=entry_begin.load())&(t<entry_end.load()),[&]{certified_begin.store(entry_begin.load());});
             visit_runtime_aggregate_window(aggregate_,origin_,direction_,t,result.load(),medium_,false,[&](UInt id,F,F) {
                 RuntimeRayRegionGeometry ray(TableRegion{tables_,id},origin_,direction_,limit_,medium_,point_query_);
-                geometry_failed_.store(geometry_failed_.load()|ray.geometry_failed.load());
+                SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load());
                 // Cache certificates stop at every geometric entry, including
                 // source-only frames elided by an extinction-only query. The
                 // tracker still receives its original contributing entry.

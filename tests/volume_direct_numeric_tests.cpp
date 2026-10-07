@@ -172,7 +172,8 @@ void carrier_test(Device &device) {
     for (unsigned i = 0; i < expected.size(); ++i)
         for (unsigned c = 0; c < 3; ++c)
             near(result[i][c], expected[i][c], 5e-5, "scaled signed carrier/zero null probability");
-    for (unsigned c = 0; c < 3; ++c) check(result[8][c] > 0, "invalid ray/incident input must report failure");
+    for (unsigned c = 0; c < 3; ++c)
+        check((result[8][c] > 0) == numerical_checks, "ray/incident diagnostics must follow the compile option");
     near(result[9][0], 0, 0, "zero multiplier clears carrier support");
     near(result[9][1], std::log(.25), 1e-6, "zero pn invalidates support without logging zero");
     std::cout << "scaled signed carrier, zero null probability and finite-input validation passed\n";

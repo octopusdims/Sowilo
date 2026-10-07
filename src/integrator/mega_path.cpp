@@ -80,10 +80,10 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
                          F cone_width, F cone_spread, UInt cutout_seed, Var<runes::float3> &radiance, Var<std::uint32_t> &invalid,
                          ShadowDiagnostic &debug, const GpuVolumes &volumes, UInt volume_seed, UInt medium,
                          volume::TransmittanceMethod method, const volume::TransmittanceOptions &options) {
-    const auto valid =
-        finite3(shadow.origin) & finite3(shadow.direction) & (dot3(shadow.direction, shadow.direction) > 0.f);
-    if_else(
-        valid,
+    const auto failed = SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
+                                                    !finite3(shadow.origin) | !finite3(shadow.direction) |
+                                                        !(dot3(shadow.direction, shadow.direction) > 0.f));
+    if_(!failed,
         [&] {
             const auto supported =
                 has_measure(light_pdf, PdfMeasure::SolidAngle) | has_measure(light_pdf, PdfMeasure::Discrete);
@@ -99,8 +99,7 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
                     radiance.store(radiance.load() + contribution);
                 });
             });
-        },
-        [&] { invalid.store(failure_bit(NumericalFailure::PathArithmetic)); });
+        });
 }
 
 struct PathContext {
@@ -164,7 +163,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     if (estimator == TransmittanceKind::UnbiasedRayMarching) required.write(pixel, 0u);
     volume::UrmWorkspace workspace{samples_scratch, means_scratch, required, pixel, capacity};
     FilmSum sum{prior_sums.read(pixel), context.prior_residuals->read(pixel)};
-    Var<std::uint32_t> numerical_status = prior_invalid->read(pixel);
+    Var<std::uint32_t> numerical_status = 0u;
+    if constexpr (numerical_checks) numerical_status.store(prior_invalid->read(pixel));
     volume::TrackingStatistics statistics;
     auto *stats = counts.empty() ? nullptr : &statistics;
     const auto method = estimator == TransmittanceKind::UnbiasedRayMarching ? volume::TransmittanceMethod{workspace}
@@ -392,10 +392,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                 random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)]);
                         }();
                         const auto evaluation = phase.evaluate(direction.load(), wi);
-                        if_(!has_measure(evaluation.pdf, PdfMeasure::SolidAngle), [&] {
-                            volume::tracking_failure(invalid, NumericalFailure::VolumePhaseSupport);
-                            break_();
-                        });
+                        if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumePhaseSupport,
+                                                        !has_measure(evaluation.pdf, PdfMeasure::SolidAngle)),
+                            [&] { break_(); });
                         throughput.store(scale(throughput.load() * evaluation.value, 1.f / evaluation.pdf.value));
                         volume_guide.store(volume_guide.load() * evaluation.value);
                         volume::check_tracking_weight(throughput.load(), invalid);
@@ -460,7 +459,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                     const auto valid = diagnostic_sums[i].add(
                                         scale(normalized(normals[i - 1]) + Float3{runes::float3{1, 1, 1}},
                                               .5f * filter_weight));
-                                    if_(!valid, [&] { invalid.store(invalid.load() | failure_bit(NumericalFailure::PathArithmetic)); });
+                                    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !valid);
                                 }
                         });
                     if (debug.enabled) {
@@ -576,17 +575,15 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                         manifold_path.scatter(scene, materials, hit, surface, material, scattered,
                                               max_depth - bounce.load() - 1u);
                     const auto length_squared = dot3(scattered.wi.load(), scattered.wi.load());
-                    if_(!(length_squared > 0.f) | !isfinite(length_squared), [&] {
-                        invalid.store(failure_bit(NumericalFailure::PathArithmetic));
-                        break_();
-                    });
+                    if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
+                                                    !(length_squared > 0.f) | !isfinite(length_squared)),
+                        [&] { break_(); });
                     throughput.store(throughput.load() * scattered.weight.load());
                     volume_guide.store(volume_guide.load() * scattered.weight.load());
                     eta_scale.store(eta_scale.load() * scattered.eta.load() * scattered.eta.load());
-                    if_(!finite3(throughput.load()) | !isfinite(eta_scale.load()), [&] {
-                        invalid.store(failure_bit(NumericalFailure::PathArithmetic));
-                        break_();
-                    });
+                    if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
+                                                    !finite3(throughput.load()) | !isfinite(eta_scale.load())),
+                        [&] { break_(); });
                     if_(volume::absolute_max_component(throughput.load()) == 0.f, [&] { break_(); });
                     // The first roulette decision follows the third scattering event.
                     // Radiance-mode refraction stores 1/eta^2 in the sample weight; undo
@@ -613,26 +610,25 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                     origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(), surface.position_error.load()));
                     scatter_ray_cone(cone_width, cone_spread, surface, scattered,
                                      scattering_broadening(materials.features, material));
-                    if_(!finite3(origin.load()) | !finite3(direction.load()), [&] {
-                        invalid.store(failure_bit(NumericalFailure::PathArithmetic));
-                        break_();
-                    });
+                    if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
+                                                    !finite3(origin.load()) | !finite3(direction.load())),
+                        [&] { break_(); });
                 }
                 bounce.store(bounce.load() + (1u));
             });
         // Path termination preserves prior contributions. Check once for
         // non-finite radiance, sensor response and accumulation overflow.
         const auto valid = sum.add(scale(film_response(response, radiance.load()), filter_weight));
-        if_(!valid, [&] { invalid.store(invalid.load() | failure_bit(NumericalFailure::PathArithmetic)); });
+        SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !valid);
         if (debug.enabled) {
             const auto aov_valid = diagnostic_sums[0].add(scale(debug.color.load(), filter_weight));
-            if_(!aov_valid, [&] { invalid.store(invalid.load() | failure_bit(NumericalFailure::PathArithmetic)); });
+            SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !aov_valid);
         }
-        numerical_status.store(numerical_status.load() | invalid.load());
+        if constexpr (numerical_checks) numerical_status.store(numerical_status.load() | invalid.load());
     });
     sums.write(pixel, sum.sum.load());
     context.residuals->write(pixel, sum.residual.load());
-    invalid_pixels->write(pixel, numerical_status.load());
+    if constexpr (numerical_checks) invalid_pixels->write(pixel, numerical_status.load());
     if (stats) counts->write(pixel, make_uint3(stats->extinction_queries.load(), stats->emission_queries.load(), stats->intervals.load()));
     if (!direct_counts.empty())
         direct_counts->write(
@@ -668,7 +664,7 @@ struct MegaPathIntegrator::Impl {
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
     std::uint32_t urm_capacity{1};
-    bool failed{}, validate_numerics{}, urm{};
+    bool failed{}, urm{};
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
     runes::ir::PreparationDiagnostics recording;
@@ -703,7 +699,7 @@ struct MegaPathIntegrator::Impl {
         runes::CommandEncoder commands;
         check_gpu(commands.copy(candidate_sums, sums, pixels));
         check_gpu(commands.copy(candidate_residuals, residuals, pixels));
-        check_gpu(commands.copy(candidate_invalid, invalid, pixels));
+        if constexpr (numerical_checks) check_gpu(commands.copy(candidate_invalid, invalid, pixels));
         if (!volume_counts.empty()) check_gpu(commands.copy(candidate_counts, volume_counts, pixels));
         if (!direct_counts.empty()) check_gpu(commands.copy(candidate_direct_counts, direct_counts, pixels));
         for (unsigned i = 0; i < 4; ++i)
@@ -744,15 +740,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     impl_->height = height;
     impl_->sums = device.create_buffer<runes::float3>(count);
     impl_->residuals = device.create_buffer<runes::float3>(count);
-    impl_->invalid = device.create_buffer<std::uint32_t>(count);
+    if constexpr (numerical_checks) impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint3>(count);
-    impl_->validate_numerics = settings.validate_numerics || !volumes.empty();
     impl_->urm = settings.transmittance == TransmittanceKind::UnbiasedRayMarching;
     if (impl_->urm) {
         impl_->candidate_sums = device.create_buffer<runes::float3>(count);
         impl_->candidate_residuals = device.create_buffer<runes::float3>(count);
-        impl_->candidate_invalid = device.create_buffer<std::uint32_t>(count);
+        if constexpr (numerical_checks) impl_->candidate_invalid = device.create_buffer<std::uint32_t>(count);
         if (settings.volume_statistics) impl_->candidate_counts = device.create_buffer<runes::uint3>(count);
         if (!impl_->direct_counts.empty()) impl_->candidate_direct_counts = device.create_buffer<runes::uint3>(count);
     }
@@ -926,7 +921,7 @@ const runes::ir::PreparationDiagnostics &MegaPathIntegrator::recording_diagnosti
 const runes::ir::CompilationDiagnostics &MegaPathIntegrator::compilation_diagnostics() const { return active().compilation; }
 void MegaPathIntegrator::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
-    if (!impl_->validate_numerics || impl_->validated == impl_->completed) return;
+    if (!numerical_checks || impl_->validated == impl_->completed) return;
     try {
         gpu_film().validate_numerics();
         impl_->validated = impl_->completed;
@@ -939,6 +934,7 @@ void MegaPathIntegrator::validate() const {
 std::uint32_t MegaPathIntegrator::numerical_failure_pixels() const {
     if (active().pending || !impl_->completed)
         throw std::logic_error("numerical diagnostics require a completed batch");
+    if constexpr (!numerical_checks) return 0;
     const auto status = check_gpu(impl_->invalid.download());
     return static_cast<std::uint32_t>(
         std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
@@ -946,10 +942,8 @@ std::uint32_t MegaPathIntegrator::numerical_failure_pixels() const {
 GpuFilmView MegaPathIntegrator::gpu_film() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return {impl_->sums,      impl_->film_validity,
-            impl_->width,     impl_->height,
-            impl_->completed, impl_->validate_numerics ? impl_->invalid : runes::Buffer<std::uint32_t>{},
-            impl_->residuals};
+    return {impl_->sums,      impl_->film_validity, impl_->width,    impl_->height,
+            impl_->completed, impl_->invalid,       impl_->residuals};
 }
 Film MegaPathIntegrator::download_film(const runes::Buffer<runes::float3> &buffer,
                                        const runes::Buffer<runes::float3> &residuals) const {

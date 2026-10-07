@@ -1,3 +1,4 @@
+#include "core/numerical_checks.hpp"
 #include "film/tone_mapping.hpp"
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,8 @@ ToneMapper::ToneMapper(ToneSettings settings)
         throw std::invalid_argument("exposure must have a finite, positive scale");
 }
 Vec3 ToneMapper::apply(Vec3 linear) const {
-    if (!finite(linear)) throw std::invalid_argument("display input must be finite");
+    if constexpr (numerical_checks)
+        if (!finite(linear)) throw std::invalid_argument("display input must be finite");
     return {display_channel(linear.x, scale_, mapping_), display_channel(linear.y, scale_, mapping_),
             display_channel(linear.z, scale_, mapping_)};
 }
