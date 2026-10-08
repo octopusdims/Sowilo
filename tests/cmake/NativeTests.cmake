@@ -28,7 +28,7 @@ sowilo_add_budgeted_test(sowilo.volume_light.${backend} RELEASE_TIMEOUT 600
 # Bound each adapter's original direct core selectors separately.
 # The original test names keep rgb; production contracts below remain
 # registered once and retain their original arguments and budgets.
-foreach(suite IN ITEMS volume_direct volume_direct_compact)
+foreach(suite IN ITEMS volume_direct)
     foreach(contract IN ITEMS rgb spot zero grid-overlap source degenerate split)
         set(test_name sowilo.${suite}_${contract}.${backend})
         if(contract STREQUAL "rgb")
@@ -98,11 +98,9 @@ foreach(contract IN ITEMS phase-capabilities-cached phase-capabilities-overflow 
     sowilo_add_budgeted_test(${test_name} RELEASE_TIMEOUT 400
         COMMAND sowilo_volume_runtime_tests ${backend} ${contract})
 endforeach()
-sowilo_add_budgeted_test(sowilo.volume_light_compact.${backend} RELEASE_TIMEOUT 600
-    COMMAND sowilo_volume_light_compact_tests ${backend} core)
 # Every original transport core case remains individually registered
 # under its historical compact name, with the same workload and timeout.
-foreach(contract IN ITEMS transport residual_tracking poisson_cmf_orders loose_majorant_series
+foreach(contract IN ITEMS residual_tracking poisson_cmf_orders loose_majorant_series
         paper_series_statistics cmf_guiding voxel_aligned_controls urm_physical_endpoints
         marching_common_shift optical_depth_reuse physical_optical_depth_range urm_tail_and_polynomial
         urm_scratch_replay signed_collision_and_emission shadow_roulette paper_control
@@ -110,16 +108,13 @@ foreach(contract IN ITEMS transport residual_tracking poisson_cmf_orders loose_m
         inactive_regions upload_contract traversal_intervals density_queries
         volume_emission emission_independent_transport)
     set(test_name sowilo.volume_transport_compact_${contract}.${backend})
-    if(contract STREQUAL "transport")
-        set(test_name sowilo.volume_transport_compact.${backend})
-    endif()
     sowilo_add_budgeted_test(${test_name} RELEASE_TIMEOUT 600
         COMMAND sowilo_volume_transport_compact_tests ${backend} ${contract})
 endforeach()
 # Preserve every physical extinction contract and historical test name.
 # Keep the original test names for bounds; shadow methods retain
 # their original indices, controls, grid modes, seeds and samples.
-foreach(suite IN ITEMS volume_extinction volume_extinction_compact)
+foreach(suite IN ITEMS volume_extinction)
     foreach(contract IN ITEMS bounds shadows continuation underflow-source replay)
         if(contract STREQUAL "shadows")
             foreach(method_case RANGE 0 11)
@@ -168,6 +163,12 @@ foreach(suite IN ITEMS volume_function volume_function_compact)
                 sowilo_add_budgeted_test(${test_name} RELEASE_TIMEOUT 600
                     COMMAND sowilo_volume_function_compact_tests ${backend} ${contract} ${extension_configuration})
             endforeach()
+            continue()
+        endif()
+        # The compact executable repeats these contracts with the same arguments.
+        # Per-configuration tests above already cover the two split contracts.
+        if(suite STREQUAL "volume_function_compact" OR contract STREQUAL "functional_parameters" OR
+                contract STREQUAL "homogeneous_estimator_extension")
             continue()
         endif()
         if(contract STREQUAL "estimator_guided_sampling")

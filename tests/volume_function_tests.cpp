@@ -632,8 +632,10 @@ void functional_parameters_test(Device &device, unsigned selected_configuration 
     const std::array regions{Volume{.medium_index = 0}};
     const auto volumes = test_upload_volumes(device, media, regions);
     // Baseline, guide rate, fluence, control, then invalid callback values.
+    // Release leaves numerical diagnostics unrecorded, so those variants are not built.
     constexpr std::array fluence_values{1.f, 1.f, 10.f, 1.f, std::numeric_limits<float>::quiet_NaN(), -1.f};
-    constexpr unsigned count = 16, variants = fluence_values.size();
+    constexpr unsigned count = 16;
+    constexpr unsigned variants = numerical_checks ? unsigned(fluence_values.size()) : 4u;
     auto output = device.create_buffer<float3>(count * variants);
     unsigned parameter_configuration_index = 0;
     for (auto method : {TransmittanceKind::ResidualRatio, TransmittanceKind::PowerSeriesCmf})

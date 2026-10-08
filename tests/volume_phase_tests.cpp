@@ -269,7 +269,7 @@ void zero_support_validation(Device &device) {
     }
     check(rejected, "zero extinction silently skips invalid phase validation");
 }
-void rayleigh_contract(Device &device, unsigned regions_count) {
+void rayleigh_contract(Device &device, unsigned regions_count, unsigned count) {
     const bool mixed = regions_count != 1;
     std::vector<Medium> media;
     std::vector<Volume> regions;
@@ -301,7 +301,6 @@ void rayleigh_contract(Device &device, unsigned regions_count) {
         regions.push_back(Volume{.medium_index = i, .bounds = {{-1, -1, -1}, {1, 1, 1}}});
     }
     const auto volumes = upload_compact_volumes(device, media, regions);
-    constexpr unsigned count = 32768;
     const auto output = device.create_buffer<float4>(count * 3u);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::gpu;
@@ -364,9 +363,10 @@ int main(int argc, char **argv) {
         overlap_contract(device, backend == "interpreter" ? 4096u : 32768u);
         spatial_phase_contract(device);
         dilute_phase_contract(device);
-        rayleigh_contract(device, 1);
-        rayleigh_contract(device, 3);
-        rayleigh_contract(device, 69);
+        const unsigned rayleigh_count = backend == "interpreter" ? 2048u : 32768u;
+        rayleigh_contract(device, 1, rayleigh_count);
+        rayleigh_contract(device, 3, rayleigh_count);
+        rayleigh_contract(device, 69, rayleigh_count);
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

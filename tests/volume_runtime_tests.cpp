@@ -984,7 +984,7 @@ void constant_physical_coefficients(Device &device) {
           "independent source capability fixture did not expand to one zero-extinction Grid");
     capability_bit_parity(device, source_scene, "independent zero-extinction source", true);
 }
-void scale_and_local_cost(Device &device) {
+void scale_and_local_cost(Device &device, bool interpreter) {
     Medium m;
     m.kind = MediumKind::Homogeneous;
     m.sigma_a = {.1f, .2f, .3f};
@@ -998,7 +998,9 @@ void scale_and_local_cost(Device &device) {
             regions[i].object_to_world(1, 3) = float(i) * 4.f;
         }
         const RuntimeScene scene(device, media, regions);
-        constexpr unsigned query_count = 65536;
+        // The recorded checks read one ray. The large repeated dispatch is a GPU timing sample.
+        const unsigned query_count = interpreter ? 64u : 65536u;
+        const unsigned repetitions = interpreter ? 1u : 4u;
         const auto output = device.create_buffer<float4>(query_count);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             using namespace sowilo::gpu;
@@ -1033,7 +1035,7 @@ void scale_and_local_cost(Device &device) {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_begin).count();
         double gpu_ms = 0.;
         bool gpu_timing = true;
-        for (unsigned repetition = 0; repetition < 4; ++repetition) {
+        for (unsigned repetition = 0; repetition < repetitions; ++repetition) {
             CommandEncoder commands;
             require(commands.dispatch(pipeline(output), query_count));
             const auto submission = require(device.submit(std::move(commands)));
@@ -1058,7 +1060,8 @@ void scale_and_local_cost(Device &device) {
                   << " table_bytes=" << table_bytes << " aggregate_bytes=" << scene.aggregate.bytes
                   << " gpu_bytes=" << (table_bytes + scene.aggregate.bytes + scene.emitters.bytes)
                   << " compile_ms=" << compile_ms << " queries=" << query_count
-                  << " mean_gpu_ms=" << (gpu_timing ? gpu_ms / 3. : -1.) << '\n';
+                  << " mean_gpu_ms=" << (gpu_timing && repetitions > 1 ? gpu_ms / double(repetitions - 1) : -1.)
+                  << '\n';
     }
 }
 void large_thin_geometry(Device &device) {
@@ -2046,7 +2049,8 @@ int main(int argc, char **argv) {
         run("parity", parity);
         run("overflow", overflow);
         run("constant", constant_physical_coefficients);
-        run("scaling", scale_and_local_cost);
+        const bool interpreter = std::string(argc > 1 ? argv[1] : "interpreter") == "interpreter";
+        run("scaling", [&](Device &runtime_device) { scale_and_local_cost(runtime_device, interpreter); });
         run("large-thin", large_thin_geometry);
         run("emitter", emitter_parity);
         run("phase", [&](Device &d) { robust_phase(d, phase_case); });
