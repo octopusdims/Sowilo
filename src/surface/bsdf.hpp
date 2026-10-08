@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface/material_kind.hpp"
 #include "surface/scene_feature.hpp"
 #include "surface/matte.hpp"
 #include "surface/plastic.hpp"
@@ -22,25 +23,28 @@ inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &ma
     if ((features & non_matte_features) == 0) return evaluate_matte(material, surface, wi, mode);
     Evaluation result{Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
     if_else(
-        material.kind.load() == 0u, [&] { result.store(evaluate_matte(material, surface, wi, mode)); },
+        material.kind.load() == material_tag(MaterialKind::Matte),
+        [&] { result.store(evaluate_matte(material, surface, wi, mode)); },
         [&] {
             if (has_feature(features, SceneFeature::Plastic))
-                if_(material.kind.load() == 1u, [&] { result.store(evaluate_plastic(material, surface, wi, mode)); });
+                if_(material.kind.load() == material_tag(MaterialKind::Plastic),
+                    [&] { result.store(evaluate_plastic(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::Conductor))
-                if_(material.kind.load() == 2u, [&] { result.store(evaluate_conductor(material, surface, wi, mode)); });
+                if_(material.kind.load() == material_tag(MaterialKind::Conductor),
+                    [&] { result.store(evaluate_conductor(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::Dielectric))
-                if_(material.kind.load() == 3u,
+                if_(material.kind.load() == material_tag(MaterialKind::Dielectric),
                     [&] { result.store(evaluate_dielectric(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::CoatedDiffuse))
-                if_(material.kind.load() == 4u, [&] {
+                if_(material.kind.load() == material_tag(MaterialKind::CoatedDiffuse), [&] {
                     result.store(coating::evaluate(material, surface, wi, mode, false,
                                                    has_feature(features, SceneFeature::LayerScattering)));
                 });
             if (has_feature(features, SceneFeature::DiffuseTransmission))
-                if_(material.kind.load() == 5u,
+                if_(material.kind.load() == material_tag(MaterialKind::DiffuseTransmission),
                     [&] { result.store(evaluate_diffuse_transmission(material, surface, wi, mode)); });
             if (has_feature(features, SceneFeature::CoatedConductor))
-                if_(material.kind.load() == 6u, [&] {
+                if_(material.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
                     result.store(coating::evaluate(material, surface, wi, mode, true,
                                                    has_feature(features, SceneFeature::LayerScattering)));
                 });
@@ -53,30 +57,31 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
     if ((features & non_matte_features) == 0) return sample_matte(material, surface, u, v, mode);
     auto result = null_scatter();
     if_else(
-        material.kind.load() == 0u, [&] { result.store(sample_matte(material, surface, u, v, mode)); },
+        material.kind.load() == material_tag(MaterialKind::Matte),
+        [&] { result.store(sample_matte(material, surface, u, v, mode)); },
         [&] {
             if (has_feature(features, SceneFeature::Plastic))
-                if_(material.kind.load() == 1u,
+                if_(material.kind.load() == material_tag(MaterialKind::Plastic),
                     [&] { result.store(sample_plastic(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::Conductor))
-                if_(material.kind.load() == 2u,
+                if_(material.kind.load() == material_tag(MaterialKind::Conductor),
                     [&] { result.store(sample_conductor(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::Dielectric))
-                if_(material.kind.load() == 3u,
+                if_(material.kind.load() == material_tag(MaterialKind::Dielectric),
                     [&] { result.store(sample_dielectric(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::ThinDielectric))
-                if_(material.kind.load() == 8u,
+                if_(material.kind.load() == material_tag(MaterialKind::ThinDielectric),
                     [&] { result.store(sample_thin_dielectric(material, surface, component)); });
             if (has_feature(features, SceneFeature::CoatedDiffuse))
-                if_(material.kind.load() == 4u, [&] {
+                if_(material.kind.load() == material_tag(MaterialKind::CoatedDiffuse), [&] {
                     result.store(coating::sample(material, surface, component, u, v, mode, false,
                                                  has_feature(features, SceneFeature::LayerScattering)));
                 });
             if (has_feature(features, SceneFeature::DiffuseTransmission))
-                if_(material.kind.load() == 5u,
+                if_(material.kind.load() == material_tag(MaterialKind::DiffuseTransmission),
                     [&] { result.store(sample_diffuse_transmission(material, surface, component, u, v, mode)); });
             if (has_feature(features, SceneFeature::CoatedConductor))
-                if_(material.kind.load() == 6u, [&] {
+                if_(material.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
                     result.store(coating::sample(material, surface, component, u, v, mode, true,
                                                  has_feature(features, SceneFeature::LayerScattering)));
                 });

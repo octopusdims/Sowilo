@@ -255,7 +255,7 @@ struct MaterialPreparation {
             const auto roughness = smooth ? 0.f : std::max(material.roughness, .001f);
             alpha_eta.push_back(
                 {material.remap_roughness ? roughness * roughness : roughness, conductor ? 1.f : material.ior});
-            kinds.push_back(static_cast<std::uint32_t>(material.kind));
+            kinds.push_back(material_tag(material.kind));
             checkers.push_back(material.checker_index.value_or(~0u));
             images.push_back(material.image_index.value_or(~0u));
         }

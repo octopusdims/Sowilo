@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "surface/material_kind.hpp"
 #include "texture/graph.hpp"
 
 #include <cstdint>
@@ -11,18 +12,6 @@
 
 namespace sowilo {
 
-enum class MaterialKind {
-    Matte,
-    Plastic,
-    Conductor,
-    Dielectric,
-    CoatedDiffuse,
-    DiffuseTransmission,
-    CoatedConductor,
-    Interface,
-    ThinDielectric,
-    Mix
-};
 struct Material {
     std::string name;
     MaterialKind kind{MaterialKind::Matte};

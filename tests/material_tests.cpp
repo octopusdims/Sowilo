@@ -574,6 +574,115 @@ void anisotropic_normal_moments(Device &device) {
     for (unsigned k = 0; k < 4; ++k)
         check(std::abs(actual[k] - expected[k]) < .008, "anisotropic VNDF agrees with independent moment integrals");
 }
+
+void material_dispatch_contract(Device &device) {
+    constexpr std::array kinds{MaterialKind::Matte,           MaterialKind::Plastic,
+                               MaterialKind::Conductor,       MaterialKind::Dielectric,
+                               MaterialKind::CoatedDiffuse,   MaterialKind::DiffuseTransmission,
+                               MaterialKind::CoatedConductor, MaterialKind::Interface,
+                               MaterialKind::ThinDielectric,  MaterialKind::Mix};
+    HostScene host;
+    for (auto kind : kinds)
+        host.materials.push_back(
+            Material{.kind = kind, .color = {.6f, .7f, .8f}, .eta = {.2f, .5f, .9f}, .k = {3, 3, 3}, .roughness = .3f});
+    host.materials.back().first_material = 0;
+    host.materials.back().second_material = 8;
+    host.materials.back().mix_amount = .25f;
+    const auto materials = upload_materials(device, host);
+    const auto tags = require(materials.kinds.download());
+    for (unsigned i = 0; i != kinds.size(); ++i)
+        check(tags[i] == i && material_tag(kinds[i]) == i, "stable uploaded MaterialKind tag");
+    constexpr unsigned count = kinds.size() * 2, rows = 4;
+    auto actual = device.create_buffer<float4>(count * rows), expected = device.create_buffer<float4>(count * rows);
+    auto decoded = device.create_buffer<uint2>(count);
+    Kernel1D kernel = [&](BufferWrite<float4> out, BufferWrite<float4> reference, BufferWrite<uint2> labels) {
+        const auto i = dispatch_id().x, root = i / 2u;
+        const auto draw = (cast<float>(i % 2u) + .25f) * .5f;
+        auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        const auto leaf = gpu::resolve_material(materials, root, surface, draw);
+        const auto material = gpu::material_parameters(materials, leaf, surface);
+        labels.write(i, gpu::make_uint2(leaf, material.kind.load()));
+        const auto wi = gpu::normalized(Float3{float3{.2f, .1f, 1.f}});
+        auto store = [&](auto &target, const gpu::Evaluation &evaluation, const gpu::Scatter &scatter) {
+            target.write(i * rows, gpu::pack(evaluation.f.load(), evaluation.pdf.value.load()));
+            target.write(i * rows + 1u, gpu::pack(scatter.wi.load(), scatter.pdf.value.load()));
+            target.write(i * rows + 2u, gpu::pack(scatter.weight.load(), scatter.eta.load()));
+            target.write(i * rows + 3u, gpu::make_float4(cast<float>(evaluation.pdf.measure.load()),
+                                                         cast<float>(scatter.pdf.measure.load()),
+                                                         cast<float>(scatter.flags.load()), 0.f));
+        };
+        store(out, gpu::evaluate_bsdf(materials.features, material, surface, wi),
+              gpu::sample_bsdf(materials.features, material, surface, draw, Float{.3f}, Float{.7f}));
+        // Select the reference algorithm from the host fixture, independently of
+        // the uploaded tag. Existing tests retain each algorithm's numeric oracle.
+        auto direct = [&](MaterialKind kind) {
+            using namespace gpu;
+            const auto mode = TransportMode::Radiance;
+            const Float u{.3f}, v{.7f};
+            Evaluation evaluation{Float3{float3{}}, solid_angle_pdf(Float{0.f})};
+            auto scatter = null_scatter();
+            switch (kind) {
+            case MaterialKind::Matte:
+                evaluation.store(evaluate_matte(material, surface, wi, mode));
+                scatter.store(sample_matte(material, surface, u, v, mode));
+                break;
+            case MaterialKind::Plastic:
+                evaluation.store(evaluate_plastic(material, surface, wi, mode));
+                scatter.store(sample_plastic(material, surface, draw, u, v, mode));
+                break;
+            case MaterialKind::Conductor:
+                evaluation.store(evaluate_conductor(material, surface, wi, mode));
+                scatter.store(sample_conductor(material, surface, draw, u, v, mode));
+                break;
+            case MaterialKind::Dielectric:
+                evaluation.store(evaluate_dielectric(material, surface, wi, mode));
+                scatter.store(sample_dielectric(material, surface, draw, u, v, mode));
+                break;
+            case MaterialKind::CoatedDiffuse:
+            case MaterialKind::CoatedConductor: {
+                const bool conductor = kind == MaterialKind::CoatedConductor;
+                evaluation.store(coating::evaluate(material, surface, wi, mode, conductor, false));
+                scatter.store(coating::sample(material, surface, draw, u, v, mode, conductor, false));
+                break;
+            }
+            case MaterialKind::DiffuseTransmission:
+                evaluation.store(evaluate_diffuse_transmission(material, surface, wi, mode));
+                scatter.store(sample_diffuse_transmission(material, surface, draw, u, v, mode));
+                break;
+            case MaterialKind::ThinDielectric:
+                scatter.store(sample_thin_dielectric(material, surface, draw));
+                break;
+            case MaterialKind::Interface:
+            case MaterialKind::Mix:
+                break;
+            }
+            store(reference, evaluation, scatter);
+        };
+        for (unsigned index = 0; index != kinds.size(); ++index)
+            if_(root == index, [&] {
+                if (kinds[index] == MaterialKind::Mix)
+                    if_else(
+                        draw < .25f, [&] { direct(MaterialKind::ThinDielectric); },
+                        [&] { direct(MaterialKind::Matte); });
+                else
+                    direct(kinds[index]);
+            });
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(actual, expected, decoded), count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto a = require(actual.download()), b = require(expected.download());
+    const auto labels = require(decoded.download());
+    for (unsigned i = 0; i != count; ++i) {
+        const auto leaf = i / 2u == 9u ? (i % 2u == 0u ? 8u : 0u) : i / 2u;
+        check(labels[i][0] == leaf && labels[i][1] == material_tag(kinds[leaf]),
+              "uploaded material resolves and decodes the expected leaf");
+        for (unsigned row = 0; row != rows; ++row)
+            for (unsigned lane = 0; lane != 4; ++lane)
+                near(a[i * rows + row][lane], b[i * rows + row][lane], "uploaded material BSDF dispatch", 0, 0);
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -586,6 +695,7 @@ int main(int argc, char **argv) {
         transmission_values(device);
         layered_values(device);
         extended_materials(device);
+        material_dispatch_contract(device);
         anisotropic_normal_moments(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;

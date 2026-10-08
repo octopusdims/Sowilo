@@ -39,9 +39,11 @@ Float scattering_broadening(std::uint32_t features, const BsdfParameters &materi
     Var<float> alpha = material.alpha.load();
     if (has_feature(features, SceneFeature::Anisotropic)) alpha.store(maximum(alpha.load(), alpha_y(material)));
     if (has_feature(features, SceneFeature::Plastic))
-        if_(material.kind.load() == 1u, [&] { result.store(2.f * sqrt(alpha.load())); });
+        if_(material.kind.load() == material_tag(MaterialKind::Plastic),
+            [&] { result.store(2.f * sqrt(alpha.load())); });
     if (has_feature(features, SceneFeature::Conductor))
-        if_(material.kind.load() == 2u, [&] { result.store(2.f * sqrt(alpha.load())); });
+        if_(material.kind.load() == material_tag(MaterialKind::Conductor),
+            [&] { result.store(2.f * sqrt(alpha.load())); });
     return result.load();
 }
 
@@ -69,7 +71,9 @@ void apply_path_roulette(const Bounce &bounce, const Samples &random, Throughput
 }
 
 template <typename Material> auto purely_specular_material(const Material &material) {
-    return ((material.kind.load() == 2u) | (material.kind.load() == 3u)) & (material.alpha.load() == 0.f);
+    return ((material.kind.load() == material_tag(MaterialKind::Conductor)) |
+            (material.kind.load() == material_tag(MaterialKind::Dielectric))) &
+           (material.alpha.load() == 0.f);
 }
 
 // Callbacks retain the different phase/BSDF support, origin and medium rules.
@@ -533,7 +537,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                     auto material = material_parameters(materials, material_index.load(), surface);
                     if (scene.has_medium_interfaces) {
                         const auto b = scene.instance_media->read(hit.instance_index);
-                        if_(((extract<3>(b) & 1u) != 0u) & (material.kind.load() == 3u),
+                        if_(((extract<3>(b) & 1u) != 0u) &
+                                (material.kind.load() == material_tag(MaterialKind::Dielectric)),
                             [&] { material.eta.store(bitcast<float>(extract<2>(b))); });
                     }
                     if (lights.count) {

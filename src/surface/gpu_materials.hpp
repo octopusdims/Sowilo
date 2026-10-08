@@ -91,7 +91,7 @@ inline UInt resolve_material(const GpuMaterials &materials, U root, const Surfac
     if (!materials.mix_depth) return index.load();
     Var<float> draw = random;
     for_(0u, materials.mix_depth, 1u, [&](UInt) {
-        if_(materials.kinds->read(index.load()) != static_cast<unsigned>(MaterialKind::Mix), [&] { break_(); });
+        if_(materials.kinds->read(index.load()) != material_tag(MaterialKind::Mix), [&] { break_(); });
         const auto node = materials.mix_roots->read(index.load());
         Var<float> amount = materials.mix_amounts->read(index.load());
         if (has_feature(materials.features, SceneFeature::TextureGraph))
@@ -146,7 +146,10 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             alpha.store(roughness);
             if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha.store(roughness * roughness); });
             const auto kind = materials.kinds->read(index);
-            if_(((kind == 2u) | (kind == 3u) | (kind == 4u) | (kind == 6u)) & (source_roughness == 0.f),
+            if_(((kind == material_tag(MaterialKind::Conductor)) | (kind == material_tag(MaterialKind::Dielectric)) |
+                 (kind == material_tag(MaterialKind::CoatedDiffuse)) |
+                 (kind == material_tag(MaterialKind::CoatedConductor))) &
+                    (source_roughness == 0.f),
                 [&] { alpha.store(0.f); });
         });
     }
@@ -165,7 +168,8 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
             if_(r.load() >= 0.f, [&] {
                 a.store(maximum(r.load(), .001f));
                 if_(materials.roughness_remaps->read(index) != 0u, [&] { a.store(a.load() * a.load()); });
-                if_((r.load() == 0.f) & (result.kind.load() != 1u), [&] { a.store(0.f); });
+                if_((r.load() == 0.f) & (result.kind.load() != material_tag(MaterialKind::Plastic)),
+                    [&] { a.store(0.f); });
             });
             return a.load();
         };
@@ -177,28 +181,30 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
         });
     }
     if (materials.features & coating_features)
-        if_((result.kind.load() == 4u) | (result.kind.load() == 6u), [&] {
-            const auto layer = materials.layer_albedo_phase->read(index);
-            result.layer_albedo.store(xyz(layer));
-            result.phase_g.store(extract<3>(layer));
-            if_(result.kind.load() == 6u, [&] {
-                const auto substrate = materials.substrates->read(index);
-                result.substrate_alpha.store(extract<0>(substrate));
-                if_(extract<1>(substrate) != 0.f, [&] {
-                    auto k = [](F r) {
-                        const auto value = clamp(r, 0.f, .9999f);
-                        return 2.f * sqrt(value / (1.f - value));
-                    };
-                    result.absorption.store(make_float3(k(extract<0>(color.load())), k(extract<1>(color.load())),
-                                                        k(extract<2>(color.load()))));
-                    result.color.store(splat(Float{1.f}));
+        if_((result.kind.load() == material_tag(MaterialKind::CoatedDiffuse)) |
+                (result.kind.load() == material_tag(MaterialKind::CoatedConductor)),
+            [&] {
+                const auto layer = materials.layer_albedo_phase->read(index);
+                result.layer_albedo.store(xyz(layer));
+                result.phase_g.store(extract<3>(layer));
+                if_(result.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
+                    const auto substrate = materials.substrates->read(index);
+                    result.substrate_alpha.store(extract<0>(substrate));
+                    if_(extract<1>(substrate) != 0.f, [&] {
+                        auto k = [](F r) {
+                            const auto value = clamp(r, 0.f, .9999f);
+                            return 2.f * sqrt(value / (1.f - value));
+                        };
+                        result.absorption.store(make_float3(k(extract<0>(color.load())), k(extract<1>(color.load())),
+                                                            k(extract<2>(color.load()))));
+                        result.color.store(splat(Float{1.f}));
+                    });
+                    result.color.store(scale(result.color.load(), 1.f / result.eta.load()));
+                    result.absorption.store(scale(result.absorption.load(), 1.f / result.eta.load()));
                 });
-                result.color.store(scale(result.color.load(), 1.f / result.eta.load()));
-                result.absorption.store(scale(result.absorption.load(), 1.f / result.eta.load()));
             });
-        });
     if (has_feature(materials.features, SceneFeature::DiffuseTransmission))
-        if_(result.kind.load() == 5u, [&] {
+        if_(result.kind.load() == material_tag(MaterialKind::DiffuseTransmission), [&] {
             const auto transmission = materials.transmission->read(index);
             Var<runes::float3> transmittance = xyz(transmission);
             if (has_feature(materials.features, SceneFeature::TextureGraph)) {

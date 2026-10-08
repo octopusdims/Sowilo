@@ -26,9 +26,9 @@ inline Bool supported(const GpuScene &scene, const GpuMaterials &materials, cons
                       const BsdfParameters &material) {
     const auto index = scene.instance_materials->read(hit.instance_index);
     const auto kind = materials.kinds->read(index);
-    const auto matched = (kind == static_cast<unsigned>(MaterialKind::Dielectric)) & (material.eta.load() == 1.f);
-    Var<bool> result = ((kind == static_cast<unsigned>(MaterialKind::Conductor)) |
-                        (kind == static_cast<unsigned>(MaterialKind::Dielectric))) &
+    const auto matched = (kind == material_tag(MaterialKind::Dielectric)) & (material.eta.load() == 1.f);
+    Var<bool> result = ((kind == material_tag(MaterialKind::Conductor)) |
+                        (kind == material_tag(MaterialKind::Dielectric))) &
                        ((material.alpha.load() == 0.f) | matched);
     if (has_feature(materials.features, SceneFeature::SurfaceMapping)) {
         const auto roots = materials.mapping_roots->read(index);
@@ -90,7 +90,7 @@ inline Interaction interaction(const GpuScene &scene, const GpuMaterials &materi
         result.eta.store(result.material.eta.load());
         if_(dot3(result.surface.wo.load(), result.surface.ng.load()) < 0.f,
             [&] { result.eta.store(1.f / result.eta.load()); });
-        if_(result.material.kind.load() == static_cast<unsigned>(MaterialKind::Conductor),
+        if_(result.material.kind.load() == material_tag(MaterialKind::Conductor),
             [&] { result.event.store(static_cast<unsigned>(Event::Reflection)); });
     });
     return result;

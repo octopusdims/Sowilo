@@ -83,7 +83,7 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
                                                                medium.load(), invalid, method, options));
                  if (boundary && scene.has_medium_interfaces) {
                      const auto material = scene.instance_materials->read(hit.instance_index);
-                     if_(materials.kinds->read(material) != static_cast<unsigned>(MaterialKind::Conductor), [&] {
+                     if_(materials.kinds->read(material) != material_tag(MaterialKind::Conductor), [&] {
                          medium.store(medium_on_side(scene, hit, end_normal.load(), direction, medium.load()));
                      });
                  }
@@ -126,7 +126,7 @@ struct PathState {
             [&] { start(surface, normalized(sample.wi.load()), remaining); },
             [&] {
                 Var<std::uint32_t> event = static_cast<unsigned>(Event::Transmission);
-                if_(material.kind.load() == static_cast<unsigned>(MaterialKind::Conductor),
+                if_(material.kind.load() == material_tag(MaterialKind::Conductor),
                     [&] { event.store(static_cast<unsigned>(Event::Reflection)); });
                 if_else(
                     active.load() & accepted_event(event.load(), sample) & supported(scene, materials, hit, material) &
