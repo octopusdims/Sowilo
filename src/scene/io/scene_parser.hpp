@@ -32,6 +32,7 @@ class SceneParser {
     std::vector<std::uint32_t> texture_order;
     std::vector<TextureRange> texture_bounds;
 
+    void parse_integrator();
     void parse_camera();
     void parse_film();
     std::uint32_t medium_reference(const Json &value, const std::string &where);

@@ -2,8 +2,10 @@
 
 #include "camera/camera.hpp"
 #include "core/error.hpp"
+#include "core/render_settings.hpp"
 #include "core/startup_metrics.hpp"
 #include "film/response.hpp"
+#include "film/tone_settings.hpp"
 #include "geometry/mesh.hpp"
 #include "light/area_emitter.hpp"
 #include "light/analytic.hpp"
@@ -42,6 +44,12 @@ struct HostScene {
     float source_meters_per_unit{1.f};
     Camera camera;
     FilmSettings film;
+    // Scene-owned render setup. Command-line flags override these only when present.
+    RenderSettings settings{};
+    std::uint32_t spp{64};
+    ToneSettings display{};
+    std::uint32_t aovs{};
+    std::optional<std::filesystem::path> output_file;
     std::vector<Mesh> meshes;
     std::vector<Instance> instances;
     std::vector<Medium> media;

@@ -1,5 +1,6 @@
 #pragma once
 #include "app/render_options.hpp"
+#include "scene/scene.hpp"
 #include <filesystem>
 #include <vector>
 
@@ -13,4 +14,6 @@ struct OutputPlan {
     std::vector<AovOutput> aovs;
 };
 [[nodiscard]] OutputPlan plan_outputs(const RenderOptions &, const std::filesystem::path &default_log);
+void adopt_scene_render(RenderOptions &, const HostScene &);
+[[nodiscard]] OutputPlan plan_scene_output(const RenderOptions &, const HostScene &, const OutputPlan &fallback);
 } // namespace sowilo

@@ -10,13 +10,10 @@ HostScene SceneParser::parse() {
             "area_emitters", "lights", "environment"},
            root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
-    const auto &integrator = required(document, "integrator", root);
-    fields(integrator, {"type"}, root + "/integrator");
-    if (word(integrator, "type", root + "/integrator") != "path")
-        fail(root + "/integrator", "only path integrator is supported");
     scene.source_path = source;
     scene.source_meters_per_unit = scalar(document, "meters_per_unit", 1.f, root);
     if (!(scene.source_meters_per_unit > 0.f)) fail(root + "/meters_per_unit", "must be positive");
+    parse_integrator();
     parse_camera();
     parse_film();
     parse_volume_materials();

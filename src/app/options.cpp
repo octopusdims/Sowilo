@@ -138,56 +138,75 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     o.width = integer(take(), arg);
                     o.height = integer(take(), arg);
                     o.size_set = true;
-                } else if (arg == "--spp")
+                } else if (arg == "--spp") {
                     o.spp = integer(take(), arg);
-                else if (arg == "--depth")
+                    o.specified |= cli_spp;
+                } else if (arg == "--depth") {
                     o.depth = integer(take(), arg, true);
-                else if (arg == "--seed")
+                    o.specified |= cli_depth;
+                } else if (arg == "--seed") {
                     o.seed = integer<std::uint64_t>(take(), arg, true);
-                else if (arg == "--mnee")
+                    o.specified |= cli_seed;
+                } else if (arg == "--mnee") {
                     o.mnee = true;
-                else if (arg == "--transmittance")
+                    o.specified |= cli_mnee;
+                } else if (arg == "--transmittance") {
                     o.transmittance = parse_choice(take(), transmittance_choices, "unknown transmittance estimator");
-                else if (arg == "--ray-steps")
+                    o.specified |= cli_transmittance;
+                } else if (arg == "--ray-steps") {
                     o.ray_marching_steps = integer(take(), arg);
-                else if (arg == "--series-order")
+                    o.specified |= cli_ray_steps;
+                } else if (arg == "--series-order") {
                     o.series_order =
                         parse_choice(take(), series_order_choices, "--series-order must be poisson or geometric");
-                else if (arg == "--volume-sampling")
+                    o.specified |= cli_series_order;
+                } else if (arg == "--volume-sampling") {
                     o.volume_sampling = parse_choice(take(), volume_sampling_choices,
                                                      "--volume-sampling must be functional or collision");
-                else if (arg == "--volume-direct-sampling")
+                    o.specified |= cli_volume_sampling;
+                } else if (arg == "--volume-direct-sampling") {
                     o.volume_direct_sampling =
                         parse_choice(take(), volume_direct_sampling_choices,
                                      "--volume-direct-sampling must be collision, distance-equiangular-mis or auto");
-                else if (arg == "--volume-direction-guide")
+                    o.specified |= cli_volume_direct;
+                } else if (arg == "--volume-direction-guide") {
                     o.volume_direction_guide = parse_choice(take(), volume_direction_guide_choices,
                                                             "--volume-direction-guide must be phase or lighting-cache");
-                else if (arg == "--volume-statistics")
+                    o.specified |= cli_volume_guide;
+                } else if (arg == "--volume-statistics") {
                     o.volume_statistics = true;
-                else if (arg == "--volume-guide-rate")
+                    o.specified |= cli_volume_statistics;
+                } else if (arg == "--volume-guide-rate") {
                     o.functional.guide_rate = integer(take(), arg);
-                else if (arg == "--volume-guide")
+                    o.specified |= cli_guide_rate;
+                } else if (arg == "--volume-guide") {
                     o.functional.guide =
                         parse_choice(take(), functional_guide_choices, "--volume-guide must be rrt or estimator");
-                else if (arg == "--volume-quadrature")
+                    o.specified |= cli_functional_guide;
+                } else if (arg == "--volume-quadrature") {
                     o.functional.quadrature_samples = integer(take(), arg);
-                else if (arg == "--volume-control")
+                    o.specified |= cli_quadrature;
+                } else if (arg == "--volume-control") {
                     o.volume_control.kind = parse_choice(take(), volume_control_choices, "unknown volume control");
-                else if (arg == "--volume-control-resolution") {
+                    o.specified |= cli_volume_control;
+                } else if (arg == "--volume-control-resolution") {
                     const auto value = integer(take(), arg);
                     if (value > 128 || (value & (value - 1)))
                         throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
                     o.volume_control.resolution = value;
-                } else if (arg == "--volume-control-grid")
+                    o.specified |= cli_volume_control_resolution;
+                } else if (arg == "--volume-control-grid") {
                     o.volume_control.grid = parse_choice(take(), volume_control_grid_choices,
                                                          "--volume-control-grid must be bounds or voxel8");
-                else if (arg == "--sampler")
+                    o.specified |= cli_volume_control_grid;
+                } else if (arg == "--sampler") {
                     o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
-                else if (arg == "--light-sampler")
+                    o.specified |= cli_sampler;
+                } else if (arg == "--light-sampler") {
                     o.light_sampler =
                         parse_choice(take(), light_sampler_choices, "--light-sampler must be power, uniform, or bvh");
-                else if (arg == "--aov") {
+                    o.specified |= cli_light_sampler;
+                } else if (arg == "--aov") {
                     auto values = take();
                     for (;;) {
                         const auto comma = values.find(',');
@@ -200,18 +219,22 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                             }
                         if (!found)
                             throw std::invalid_argument("--aov accepts shadow, ng, ns, ns-raw separated by commas");
+                        o.specified |= cli_aov;
                         if (comma == std::string_view::npos) break;
                         values.remove_prefix(comma + 1);
                     }
-                } else if (arg == "--out")
+                } else if (arg == "--out") {
                     o.output_name = path();
-                else if (arg == "--path")
+                    o.specified |= cli_out;
+                } else if (arg == "--path") {
                     o.output_directory = path();
-                else if (arg == "--log")
+                    o.specified |= cli_path;
+                } else if (arg == "--log")
                     o.log = path();
-                else if (arg == "--exposure")
+                else if (arg == "--exposure") {
                     o.tone.exposure_ev = exposure(take());
-                else if (arg == "--tone") {
+                    o.specified |= cli_exposure;
+                } else if (arg == "--tone") {
                     const auto value = take();
                     if (value == "standard")
                         o.tone.mapping = ToneMapping::Standard;
@@ -219,6 +242,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                         o.tone.mapping = ToneMapping::Reinhard;
                     else
                         throw std::invalid_argument("--tone must be standard or reinhard");
+                    o.specified |= cli_tone;
                 } else if (arg == "--preview")
                     o.preview = true;
                 else if (arg == "--time")
@@ -235,6 +259,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                         o.film = FilmFormat::Png;
                     else
                         throw std::invalid_argument("--film must be ppm, pfm, exr, or png");
+                    o.specified |= cli_film;
                 }
             }
         } else {

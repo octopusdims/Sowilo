@@ -1,5 +1,6 @@
 #include "app/output_plan.hpp"
 #include "core/path.hpp"
+#include <cctype>
 #include <cwctype>
 #include <stdexcept>
 #include <string>
@@ -69,5 +70,52 @@ OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &def
                 throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
     }
     return plan;
+}
+void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
+    const auto keep = [&](std::uint32_t bit) { return (o.specified & bit) == 0; };
+    if (keep(cli_spp)) o.spp = scene.spp;
+    if (keep(cli_depth)) o.depth = scene.settings.depth;
+    if (keep(cli_seed)) o.seed = scene.settings.seed;
+    if (keep(cli_sampler)) o.sampler = scene.settings.sampler;
+    if (keep(cli_light_sampler)) o.light_sampler = scene.settings.light_sampler;
+    if (keep(cli_mnee)) o.mnee = scene.settings.mnee;
+    if (keep(cli_transmittance)) o.transmittance = scene.settings.transmittance;
+    if (keep(cli_ray_steps)) o.ray_marching_steps = scene.settings.ray_marching_steps;
+    if (keep(cli_series_order)) o.series_order = scene.settings.series_order;
+    if (keep(cli_volume_sampling)) o.volume_sampling = scene.settings.volume_sampling;
+    if (keep(cli_volume_direct)) o.volume_direct_sampling = scene.settings.volume_direct_sampling;
+    if (keep(cli_volume_guide)) o.volume_direction_guide = scene.settings.volume_direction_guide;
+    if (keep(cli_volume_statistics)) o.volume_statistics = scene.settings.volume_statistics;
+    if (keep(cli_guide_rate)) o.functional.guide_rate = scene.settings.functional.guide_rate;
+    if (keep(cli_functional_guide)) o.functional.guide = scene.settings.functional.guide;
+    if (keep(cli_quadrature)) o.functional.quadrature_samples = scene.settings.functional.quadrature_samples;
+    if (keep(cli_volume_control)) o.volume_control.kind = scene.settings.volume_control.kind;
+    if (keep(cli_volume_control_resolution)) o.volume_control.resolution = scene.settings.volume_control.resolution;
+    if (keep(cli_volume_control_grid)) o.volume_control.grid = scene.settings.volume_control.grid;
+    if (keep(cli_exposure)) o.tone.exposure_ev = scene.display.exposure_ev;
+    if (keep(cli_tone)) o.tone.mapping = scene.display.mapping;
+    if (keep(cli_aov)) o.aovs = scene.aovs;
+    if (!scene.output_file || !keep(cli_path) || !keep(cli_out) || !keep(cli_film)) return;
+    auto extension = scene.output_file->extension().string();
+    for (auto &character : extension)
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    if (extension == ".ppm")
+        o.film = FilmFormat::Ppm;
+    else if (extension == ".pfm")
+        o.film = FilmFormat::Pfm;
+    else if (extension == ".exr")
+        o.film = FilmFormat::Exr;
+    else if (extension == ".png")
+        o.film = FilmFormat::Png;
+    else
+        throw std::invalid_argument("film file must end in ppm, pfm, exr, or png");
+}
+OutputPlan plan_scene_output(const RenderOptions &o, const HostScene &scene, const OutputPlan &fallback) {
+    if (!scene.output_file || (o.specified & (cli_path | cli_out))) return fallback;
+    RenderOptions planned = o;
+    planned.output_name = scene.output_file->stem();
+    const auto directory = scene.output_file->parent_path();
+    planned.output_directory = directory.empty() ? std::filesystem::path(".") : directory;
+    return plan_outputs(planned, fallback.log);
 }
 } // namespace sowilo

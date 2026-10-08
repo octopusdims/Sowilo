@@ -1,7 +1,117 @@
 #include "scene/io/scene_parser.hpp"
+#include "core/render_settings.hpp"
 #include <limits>
 
 namespace sowilo::scene_io {
+namespace {
+template <typename T, std::size_t N>
+T json_choice(const Json &object, const char *key, const std::array<Choice<T>, N> &choices, const std::string &where) {
+    const auto name = word(object, key, where);
+    for (const auto &choice : choices)
+        if (choice.name == name) return choice.value;
+    fail(where + "/" + key, "unsupported value");
+}
+std::uint64_t json_uint(const Json &object, const char *key, const std::string &where, bool zero) {
+    const auto item = where + "/" + key;
+    const auto &value = object.at(key);
+    if (!value.is_number_integer() || value < 0) fail(item, "expected an unsigned integer");
+    const auto wide = value.get<std::uint64_t>();
+    if (!zero && wide == 0) fail(item, "expected a positive integer");
+    return wide;
+}
+} // namespace
+
+void SceneParser::parse_integrator() {
+    const auto &integrator = required(document, "integrator", root);
+    const auto where = root + "/integrator";
+    fields(integrator,
+           {"type",
+            "spp",
+            "depth",
+            "seed",
+            "sampler",
+            "light_sampler",
+            "mnee",
+            "transmittance",
+            "ray_steps",
+            "series_order",
+            "volume_sampling",
+            "volume_direct_sampling",
+            "volume_direction_guide",
+            "volume_statistics",
+            "volume_guide_rate",
+            "volume_guide",
+            "volume_quadrature",
+            "volume_control",
+            "volume_control_resolution",
+            "volume_control_grid"},
+           where);
+    if (word(integrator, "type", where) != "path") fail(where, "only path integrator is supported");
+    auto &settings = scene.settings;
+    if (integrator.contains("spp")) {
+        const auto spp = json_uint(integrator, "spp", where, false);
+        if (spp > std::numeric_limits<std::uint32_t>::max()) fail(where + "/spp", "spp exceeds uint32");
+        scene.spp = static_cast<std::uint32_t>(spp);
+    }
+    if (integrator.contains("depth")) {
+        const auto depth = json_uint(integrator, "depth", where, true);
+        if (depth > 1024) fail(where + "/depth", "must not exceed 1024");
+        settings.depth = static_cast<std::uint32_t>(depth);
+    }
+    if (integrator.contains("seed")) settings.seed = json_uint(integrator, "seed", where, true);
+    if (integrator.contains("sampler")) settings.sampler = json_choice(integrator, "sampler", sampler_choices, where);
+    if (integrator.contains("light_sampler"))
+        settings.light_sampler = json_choice(integrator, "light_sampler", light_sampler_choices, where);
+    if (integrator.contains("mnee")) settings.mnee = flag(integrator, "mnee", false, where);
+    if (integrator.contains("transmittance"))
+        settings.transmittance = json_choice(integrator, "transmittance", transmittance_choices, where);
+    if (integrator.contains("ray_steps")) {
+        const auto steps = json_uint(integrator, "ray_steps", where, false);
+        if (steps > std::numeric_limits<std::uint32_t>::max()) fail(where + "/ray_steps", "ray_steps exceeds uint32");
+        settings.ray_marching_steps = static_cast<std::uint32_t>(steps);
+    }
+    if (integrator.contains("series_order"))
+        settings.series_order = json_choice(integrator, "series_order", series_order_choices, where);
+    if (integrator.contains("volume_sampling"))
+        settings.volume_sampling = json_choice(integrator, "volume_sampling", volume_sampling_choices, where);
+    if (integrator.contains("volume_direct_sampling"))
+        settings.volume_direct_sampling =
+            json_choice(integrator, "volume_direct_sampling", volume_direct_sampling_choices, where);
+    if (integrator.contains("volume_direction_guide"))
+        settings.volume_direction_guide =
+            json_choice(integrator, "volume_direction_guide", volume_direction_guide_choices, where);
+    if (integrator.contains("volume_statistics"))
+        settings.volume_statistics = flag(integrator, "volume_statistics", false, where);
+    if (integrator.contains("volume_guide_rate")) {
+        const auto rate = json_uint(integrator, "volume_guide_rate", where, false);
+        if (rate > std::numeric_limits<std::uint32_t>::max())
+            fail(where + "/volume_guide_rate", "volume_guide_rate exceeds uint32");
+        settings.functional.guide_rate = static_cast<std::uint32_t>(rate);
+    }
+    if (integrator.contains("volume_guide"))
+        settings.functional.guide = json_choice(integrator, "volume_guide", functional_guide_choices, where);
+    if (integrator.contains("volume_quadrature")) {
+        const auto samples = json_uint(integrator, "volume_quadrature", where, false);
+        if (samples > std::numeric_limits<std::uint32_t>::max())
+            fail(where + "/volume_quadrature", "volume_quadrature exceeds uint32");
+        settings.functional.quadrature_samples = static_cast<std::uint32_t>(samples);
+    }
+    if (integrator.contains("volume_control"))
+        settings.volume_control.kind = json_choice(integrator, "volume_control", volume_control_choices, where);
+    if (integrator.contains("volume_control_resolution")) {
+        const auto resolution = json_uint(integrator, "volume_control_resolution", where, false);
+        if (resolution > 128 || (resolution & (resolution - 1)))
+            fail(where + "/volume_control_resolution", "must be a power of two from 1 to 128");
+        settings.volume_control.resolution = static_cast<std::uint32_t>(resolution);
+    }
+    if (integrator.contains("volume_control_grid"))
+        settings.volume_control.grid =
+            json_choice(integrator, "volume_control_grid", volume_control_grid_choices, where);
+    if (settings.volume_control.grid == VolumeControlGrid::Voxel8 && settings.volume_control.resolution)
+        fail(where, "voxel8 fixes cell size; omit volume_control_resolution");
+    guarded([&] { validate_volume_direct_sampling(settings); }, where);
+}
+
 void SceneParser::parse_camera() {
     const auto &camera = required(document, "camera", root);
     const auto camera_where = root + "/camera";
@@ -41,7 +151,9 @@ void SceneParser::parse_film() {
     if (document.contains("film")) {
         const auto &film = document.at("film");
         const auto where = root + "/film";
-        fields(film, {"resolution", "iso", "white_balance", "max_component", "filter"}, where);
+        fields(film,
+               {"resolution", "iso", "white_balance", "max_component", "filter", "file", "tone", "exposure", "aovs"},
+               where);
         if (film.contains("filter")) {
             const auto &filter = film.at("filter");
             fields(filter, {"type", "radius", "alpha", "b", "c"}, where + "/filter");
@@ -76,6 +188,37 @@ void SceneParser::parse_film() {
                 size[i] = resolution[i].get<std::uint32_t>();
             }
             scene.film.resolution = size;
+        }
+        if (film.contains("file")) {
+            const auto name = text(film.at("file"), where + "/file");
+            if (name.empty()) fail(where + "/file", "expected a file path");
+            std::filesystem::path path{std::u8string{name.begin(), name.end()}};
+            if (path.is_relative()) path = source.parent_path() / path;
+            scene.output_file = std::filesystem::absolute(path).lexically_normal();
+        }
+        if (film.contains("tone")) {
+            const auto tone = word(film, "tone", where);
+            if (tone == "standard")
+                scene.display.mapping = ToneMapping::Standard;
+            else if (tone == "reinhard")
+                scene.display.mapping = ToneMapping::Reinhard;
+            else
+                fail(where + "/tone", "must be standard or reinhard");
+        }
+        if (film.contains("exposure")) scene.display.exposure_ev = scalar(film, "exposure", 0.f, where);
+        if (film.contains("aovs")) {
+            const auto &aovs = film.at("aovs");
+            if (!aovs.is_array()) fail(where + "/aovs", "expected an array of aov names");
+            for (const auto &name : aovs) {
+                const auto value = text(name, where + "/aovs");
+                bool found = false;
+                for (unsigned n = 0; n < aov_names.size(); ++n)
+                    if (value == aov_names[n]) {
+                        scene.aovs |= 1u << n;
+                        found = true;
+                    }
+                if (!found) fail(where + "/aovs", "accepts shadow, ng, ns, ns-raw");
+            }
         }
         guarded([&] { validate_film(scene.film); }, where);
     }

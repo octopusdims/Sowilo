@@ -107,12 +107,14 @@ int run_render(const runes::Context &context, RenderOptions o, const OutputPlan 
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         HostScene host;
         stage("load_scene", [&] { host = load_scene(o.scene, &startup); });
+        adopt_scene_render(o, host);
         if (!o.size_set && host.film.resolution) {
             o.width = (*host.film.resolution)[0];
             o.height = (*host.film.resolution)[1];
         }
-        Json configuration = render_configuration(o, host, plan);
-        const auto output_manifest = render_output_manifest(plan);
+        const auto outputs = plan_scene_output(o, host, plan);
+        Json configuration = render_configuration(o, host, outputs);
+        const auto output_manifest = render_output_manifest(outputs);
         log.record("INFO", "config", configuration.dump());
         log.record("INFO", "build",
                    std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") + "; Runes " +
@@ -225,8 +227,8 @@ int run_render(const runes::Context &context, RenderOptions o, const OutputPlan 
         if constexpr (numerical_checks) stage("validate_result", [&] { renderer->validate(); });
         const auto film = renderer->film();
         stage("write_images", [&] {
-            output_target = utf8_path(plan.beauty);
-            if (plan.beauty.has_parent_path()) std::filesystem::create_directories(plan.beauty.parent_path());
+            output_target = utf8_path(outputs.beauty);
+            if (outputs.beauty.has_parent_path()) std::filesystem::create_directories(outputs.beauty.parent_path());
             auto write_image = [&](const std::filesystem::path &path, const Film &image, bool diagnostic) {
                 output_target = utf8_path(path);
                 switch (o.film) {
@@ -246,8 +248,8 @@ int run_render(const runes::Context &context, RenderOptions o, const OutputPlan 
                 written.push_back(output_target);
                 log.record("INFO", "output", "wrote " + written.back());
             };
-            write_image(plan.beauty, film, false);
-            for (const auto &aov : plan.aovs) write_image(aov.path, renderer->aov(aov.kind), true);
+            write_image(outputs.beauty, film, false);
+            for (const auto &aov : outputs.aovs) write_image(aov.path, renderer->aov(aov.kind), true);
             output_target.clear();
         });
         Json metadata = configuration;
@@ -288,13 +290,13 @@ int run_render(const runes::Context &context, RenderOptions o, const OutputPlan 
         metadata["kernel_preparation"] =
             kernel_diagnostics(renderer->recording_diagnostics(), renderer->compilation_diagnostics());
         stage("write_record", [&] {
-            output_target = utf8_path(plan.record);
+            output_target = utf8_path(outputs.record);
             std::ofstream file;
             file.exceptions(std::ios::badbit | std::ios::failbit);
-            file.open(plan.record, std::ios::binary);
+            file.open(outputs.record, std::ios::binary);
             file << metadata.dump(2) << '\n';
             file.close();
-            written.push_back(utf8_path(plan.record));
+            written.push_back(utf8_path(outputs.record));
             log.record("INFO", "output", "wrote " + written.back());
             output_target.clear();
         });

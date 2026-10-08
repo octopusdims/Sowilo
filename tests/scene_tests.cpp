@@ -635,6 +635,37 @@ void test_film(const std::filesystem::path &source, const std::filesystem::path 
         rejects([&] { (void)load_scene(path); }, "film");
     }
 }
+void test_scene_render(const std::filesystem::path &temp) {
+    Json document{
+        {"format", "sowilo.scene"},
+        {"integrator",
+         {{"type", "path"},
+          {"spp", 12},
+          {"depth", 2},
+          {"seed", 7},
+          {"sampler", "sobol"},
+          {"transmittance", "urm"},
+          {"mnee", true}}},
+        {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
+        {"media",
+         Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}}})},
+        {"volumes", Json::array({{{"id", "region"}, {"medium", "fog"}, {"min", {0, 0, 0}}, {"max", {1, 1, 1}}}})},
+        {"film", {{"file", "frames/box.exr"}, {"tone", "reinhard"}, {"exposure", -1.5}, {"aovs", {"shadow", "ns"}}}}};
+    const auto path = temp / "render.json";
+    write_text(path, document.dump());
+    const auto scene = load_scene(path);
+    check(scene.spp == 12 && scene.settings.depth == 2 && scene.settings.seed == 7 &&
+              scene.settings.sampler == SamplerKind::Sobol &&
+              scene.settings.transmittance == TransmittanceKind::UnbiasedRayMarching && scene.settings.mnee,
+          "integrator render settings parsed");
+    check(scene.output_file && scene.output_file->filename() == "box.exr" &&
+              scene.display.mapping == ToneMapping::Reinhard && scene.display.exposure_ev == -1.5f &&
+              scene.aovs == (aov_bit(Aov::Shadow) | aov_bit(Aov::Ns)),
+          "film output settings parsed");
+    document["integrator"]["spp"] = 0;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "positive");
+}
 void test_volumes(const std::filesystem::path &temp) {
     Json document{
         {"format", "sowilo.scene"},
@@ -993,6 +1024,7 @@ int main() {
         test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_scene_render(temp.path);
         test_volumes(temp.path);
         test_volume_materials(temp.path);
         test_medium_boundaries(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

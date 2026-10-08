@@ -20,7 +20,34 @@ struct RenderOptions : RenderSettings {
     FilmFormat film{FilmFormat::Ppm};
     ToneSettings tone;
     bool preview{}, show_timing{}, size_set{};
+    // Bits record flags present on the command line. Unset fields keep the scene value.
+    std::uint32_t specified{};
 };
+inline constexpr std::uint32_t cli_spp = 1u << 0;
+inline constexpr std::uint32_t cli_depth = 1u << 1;
+inline constexpr std::uint32_t cli_seed = 1u << 2;
+inline constexpr std::uint32_t cli_sampler = 1u << 3;
+inline constexpr std::uint32_t cli_light_sampler = 1u << 4;
+inline constexpr std::uint32_t cli_mnee = 1u << 5;
+inline constexpr std::uint32_t cli_transmittance = 1u << 6;
+inline constexpr std::uint32_t cli_ray_steps = 1u << 7;
+inline constexpr std::uint32_t cli_series_order = 1u << 8;
+inline constexpr std::uint32_t cli_volume_sampling = 1u << 9;
+inline constexpr std::uint32_t cli_volume_direct = 1u << 10;
+inline constexpr std::uint32_t cli_volume_guide = 1u << 11;
+inline constexpr std::uint32_t cli_volume_statistics = 1u << 12;
+inline constexpr std::uint32_t cli_guide_rate = 1u << 13;
+inline constexpr std::uint32_t cli_functional_guide = 1u << 14;
+inline constexpr std::uint32_t cli_quadrature = 1u << 15;
+inline constexpr std::uint32_t cli_volume_control = 1u << 16;
+inline constexpr std::uint32_t cli_volume_control_resolution = 1u << 17;
+inline constexpr std::uint32_t cli_volume_control_grid = 1u << 18;
+inline constexpr std::uint32_t cli_exposure = 1u << 19;
+inline constexpr std::uint32_t cli_tone = 1u << 20;
+inline constexpr std::uint32_t cli_aov = 1u << 21;
+inline constexpr std::uint32_t cli_film = 1u << 22;
+inline constexpr std::uint32_t cli_path = 1u << 23;
+inline constexpr std::uint32_t cli_out = 1u << 24;
 [[nodiscard]] inline std::string_view film_name(FilmFormat format) {
     switch (format) {
     case FilmFormat::Ppm:
