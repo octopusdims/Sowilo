@@ -27,9 +27,9 @@ inline Bool supported(const GpuScene &scene, const GpuMaterials &materials, cons
     const auto index = scene.instance_materials->read(hit.instance_index);
     const auto kind = materials.kinds->read(index);
     const auto matched = (kind == material_tag(MaterialKind::Dielectric)) & (material.eta.load() == 1.f);
-    Var<bool> result = ((kind == material_tag(MaterialKind::Conductor)) |
-                        (kind == material_tag(MaterialKind::Dielectric))) &
-                       ((material.alpha.load() == 0.f) | matched);
+    Var<bool> result =
+        ((kind == material_tag(MaterialKind::Conductor)) | (kind == material_tag(MaterialKind::Dielectric))) &
+        ((material.alpha.load() == 0.f) | matched);
     if (has_feature(materials.features, SceneFeature::SurfaceMapping)) {
         const auto roots = materials.mapping_roots->read(index);
         result.store(result.load() & (extract<1>(roots) == 0u) & (extract<3>(roots) == 0u));
