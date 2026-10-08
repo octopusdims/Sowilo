@@ -1,3 +1,4 @@
+#include "film_snapshot.hpp"
 #include "integrator/mega_path.hpp"
 #include "renderer/resources.hpp"
 #include "volume/density_grid.hpp"
@@ -287,6 +288,9 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
         check(second.first_sample == 11 && second.completed_spp == samples, label + " split reset sample indices");
     }
     HostStage readback(label + "/compare-whole-split-film-aovs-statistics");
+    sowilo::test::snapshot_film(label + "-beauty", whole.film());
+    for (const auto aov : aovs)
+        sowilo::test::snapshot_film(label + "-" + std::string{aov_names[static_cast<unsigned>(aov)]}, whole.aov(aov));
     same_film(whole.film(), split.film(), label + " whole/split beauty");
     same_film(whole.film(), whole.gpu_film().download(), label + " GPU Film download");
     for (const auto aov : aovs)

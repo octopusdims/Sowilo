@@ -45,6 +45,8 @@ def capture(exe, output, backend, preview):
                 "settings": SETTINGS, "backend": backend, "platform": platform.platform(),
                 "source": {"sowilo": git_state(ROOT), "runes": git_state(ROOT / "src/runes")},
                 "binary": {"path": str(exe), "sha256": digest(exe)}, "build": build,
+                "runtime_libraries": {str(p): digest(p) for p in sorted(exe.parent.iterdir())
+                                      if p.is_file() and (p.suffix.lower() == ".dll" or ".dylib" in p.name)},
                 "validation_env": {k: v for k, v in env.items()
                                    if k.startswith(("MTL_", "RUNES_VULKAN_", "VK_LAYER_"))},
                 "cases": {}, "passed": False}
@@ -108,6 +110,11 @@ def capture(exe, output, backend, preview):
                     elif record["images"] != reference:
                         raise RuntimeError(f"{name}: progress or preview changed the completed image")
                     print(f"{name}: verified", flush=True)
+        for path, expected in manifest["runtime_libraries"].items():
+            if digest(Path(path)) != expected:
+                raise RuntimeError("runtime library changed during capture: " + path)
+        if digest(exe) != manifest["binary"]["sha256"]:
+            raise RuntimeError("executable changed during capture")
         manifest["passed"] = True
     except Exception as error:
         manifest["error"] = str(error)

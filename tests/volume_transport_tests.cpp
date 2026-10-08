@@ -1,3 +1,4 @@
+#include "film_snapshot.hpp"
 #include "reference/gpu_volumes.hpp"
 #include "reference/density_sampling.hpp"
 #include "volume/delta_tracking.hpp"
@@ -1070,6 +1071,7 @@ void renders(Device &device, bool native) {
     MegaPathIntegrator full(device, geometry, resources, 2, 2, settings);
     (void)full.render_batch(4);
     auto film = full.film();
+    sowilo::test::snapshot_film("volume-render", film);
     const auto average = mean(film);
     near(average.x, std::exp(-.4f), 1e-5f, "pure absorption camera outside");
     near(average.y, std::exp(-.6f), 1e-5f, "pure absorption RGB green");
@@ -1220,6 +1222,9 @@ void urm_batch_publication(Device &device, bool native) {
         same_film(a, b, "URM replay accumulated an incomplete attempt");
     };
     same(whole.film(), split.gpu_film().download());
+    sowilo::test::snapshot_film("volume-urm", whole.film());
+    for (auto aov : {Aov::Shadow, Aov::Ng, Aov::Ns, Aov::NsRaw})
+        sowilo::test::snapshot_film("volume-urm-" + std::to_string(static_cast<unsigned>(aov)), whole.aov(aov));
     check(mean(whole.film()).x > 0.f, "URM publication produced a black film");
     for (auto aov : {Aov::Shadow, Aov::Ng, Aov::Ns, Aov::NsRaw}) same(whole.aov(aov), split.aov(aov));
     if (native) check(mean(whole.aov(Aov::Ng)).x > 0.f, "URM publication lost surface AOVs");

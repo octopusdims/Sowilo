@@ -1,3 +1,4 @@
+#include "film_snapshot.hpp"
 #include "integrator/mega_path.hpp"
 #include "integrator/shadow_diagnostic.hpp"
 #include "geometry/boundary.hpp"
@@ -172,6 +173,7 @@ void batch_and_group(runes::Device &device) {
           "invalid host/compile timings");
     check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
     const auto complete = whole.film();
+    sowilo::test::snapshot_film("surface-batch", complete);
     same(complete, whole.gpu_film().download());
     auto checked = make_integrator(device, host, gpu, 24, 24, RenderSettings{.seed = 541, .depth = 6});
     (void)checked.render_batch(7);
