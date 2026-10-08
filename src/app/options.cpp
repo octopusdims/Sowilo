@@ -1,4 +1,5 @@
 #include "app/options.hpp"
+#include "core/path.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -7,7 +8,6 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
-#include <cwctype>
 
 namespace sowilo {
 namespace {
@@ -79,49 +79,7 @@ float exposure(std::string_view text) {
         throw std::invalid_argument("--exposure requires finite stops producing a finite positive scale");
     return value;
 }
-bool safe_name(const std::filesystem::path &p) {
-    return !p.empty() && !p.has_root_path() && !p.has_parent_path() && !p.filename().empty() && p != "." && p != "..";
-}
-bool alias(const std::filesystem::path &a, const std::filesystem::path &b) {
-    auto normalize = [](const std::filesystem::path &path) {
-        std::error_code error;
-        auto result = std::filesystem::weakly_canonical(std::filesystem::absolute(path), error);
-        if (error) result = std::filesystem::absolute(path).lexically_normal();
-#ifdef _WIN32
-        auto text = result.native();
-        for (auto &c : text) c = static_cast<wchar_t>(std::towlower(c));
-        result = text;
-#endif
-        return result;
-    };
-    if (normalize(a) == normalize(b)) return true;
-    std::error_code ec;
-    return std::filesystem::equivalent(a, b, ec) && !ec;
-}
-bool file_is_parent(const std::filesystem::path &file, const std::filesystem::path &child) {
-    auto parent = std::filesystem::absolute(child).parent_path();
-    while (!parent.empty()) {
-        if (alias(file, parent)) return true;
-        const auto next = parent.parent_path();
-        if (next == parent) break;
-        parent = next;
-    }
-    return false;
-}
 } // namespace
-std::string_view film_name(FilmFormat format) {
-    switch (format) {
-    case FilmFormat::Ppm:
-        return "ppm";
-    case FilmFormat::Pfm:
-        return "pfm";
-    case FilmFormat::Exr:
-        return "exr";
-    case FilmFormat::Png:
-        return "png";
-    }
-    throw std::invalid_argument("invalid film format");
-}
 CliOptions parse_cli(std::span<const std::string_view> args) {
     CliOptions cli;
     if (args.empty()) {
@@ -300,7 +258,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         throw std::invalid_argument("voxel8 fixes cell size; omit --volume-control-resolution");
     validate_volume_direct_sampling(o.volume_direct_sampling, o.volume_sampling, o.transmittance);
     validate_volume_direction_guide(o.volume_direction_guide);
-    if (o.output_name && !safe_name(*o.output_name))
+    if (o.output_name && !is_file_name(*o.output_name))
         throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
     return cli;
 }
@@ -308,42 +266,6 @@ RenderOptions parse_render_options(std::span<const std::string_view> args) {
     auto cli = parse_cli(args);
     if (cli.command != Command::Render) throw std::invalid_argument("expected a render command");
     return cli.render;
-}
-OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &default_log) {
-    auto name = o.output_name.value_or(o.scene.stem());
-    if (!safe_name(name)) throw std::invalid_argument("cannot derive a safe output name");
-    std::filesystem::path directory;
-    if (o.output_directory) {
-        if (o.output_directory->empty()) throw std::invalid_argument("--path requires a directory");
-        directory = o.output_directory->lexically_normal();
-        auto tail = directory.filename();
-        if (tail.empty()) tail = directory.parent_path().filename();
-        if (!o.output_name && safe_name(tail)) name = tail;
-    } else
-        directory = std::filesystem::path("out") / name;
-    auto suffix = [&](std::string ext) {
-        auto file = directory / name;
-        file += ext;
-        return file;
-    };
-    OutputPlan plan{suffix("." + std::string(film_name(o.film))), suffix(".json"), o.log.value_or(default_log)};
-    if (plan.log.empty() || plan.log.filename().empty() || plan.log.filename() == "." || plan.log.filename() == "..")
-        throw std::invalid_argument("--log must name a file");
-    std::vector files{plan.beauty, plan.record, plan.log};
-    for (unsigned i = 0; i < aov_names.size(); ++i)
-        if (o.aovs & (1u << i)) {
-            auto file = suffix("_" + std::string(aov_names[i]) + "." + std::string(film_name(o.film)));
-            plan.aovs.push_back({static_cast<Aov>(i), file});
-            files.push_back(file);
-        }
-    for (std::size_t i = 0; i < files.size(); ++i) {
-        if (alias(files[i], o.scene))
-            throw std::invalid_argument("output/log must not overwrite the scene: " + files[i].string());
-        for (std::size_t j = 0; j < i; ++j)
-            if (alias(files[i], files[j]) || file_is_parent(files[i], files[j]) || file_is_parent(files[j], files[i]))
-                throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
-    }
-    return plan;
 }
 std::string render_usage(bool all) {
     std::ostringstream out;

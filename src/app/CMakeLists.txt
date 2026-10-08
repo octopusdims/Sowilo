@@ -9,6 +9,9 @@ if(SOWILO_ENABLE_METAL)
     target_compile_definitions(sowilo_device PRIVATE SOWILO_HAS_METAL=1)
 endif()
 
+add_library(sowilo_output_plan STATIC output_plan.cpp)
+target_link_libraries(sowilo_output_plan PUBLIC sowilo_core)
+
 add_library(sowilo_options STATIC options.cpp)
 target_link_libraries(sowilo_options PUBLIC sowilo_core)
 
@@ -26,10 +29,10 @@ add_library(sowilo_app_support STATIC run_log.cpp progress.cpp)
 target_link_libraries(sowilo_app_support PUBLIC sowilo_core)
 
 add_library(sowilo_render_record STATIC render_record.cpp)
-target_link_libraries(sowilo_render_record PUBLIC sowilo_options nlohmann_json::nlohmann_json PRIVATE Runes::Core)
+target_link_libraries(sowilo_render_record PUBLIC sowilo_core nlohmann_json::nlohmann_json PRIVATE Runes::Core)
 
 add_library(sowilo_render STATIC render.cpp)
-target_link_libraries(sowilo_render PUBLIC sowilo_options
+target_link_libraries(sowilo_render PUBLIC sowilo_core
     PRIVATE sowilo_app_support sowilo_device sowilo_render_session sowilo_render_record
     sowilo_scene sowilo_integrator sowilo_preview)
 
@@ -42,7 +45,7 @@ add_custom_target(sowilo_version
     BYPRODUCTS "${sowilo_version_header}" VERBATIM)
 
 add_executable(sowilo main.cpp)
-target_link_libraries(sowilo PRIVATE sowilo_device sowilo_scene sowilo_render)
+target_link_libraries(sowilo PRIVATE sowilo_options sowilo_output_plan sowilo_device sowilo_scene sowilo_render)
 foreach(target IN ITEMS sowilo sowilo_render)
     add_dependencies(${target} sowilo_version)
     target_include_directories(${target} PRIVATE "${PROJECT_BINARY_DIR}/generated")

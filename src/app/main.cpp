@@ -1,5 +1,6 @@
 #include "app/device.hpp"
 #include "app/options.hpp"
+#include "app/output_plan.hpp"
 #include "app/render.hpp"
 #include "core/runes.hpp"
 #include "scene/scene.hpp"
