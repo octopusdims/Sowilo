@@ -39,7 +39,16 @@ int main() {
               "explicit automatic backend");
         check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
         check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
-        check(sowilo::plan_render_output(defaults, {}, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"),
+        const auto cpu = parse({"a.json", "--backend", "cpu", "--cpu-threads", "3", "--cpu-cache", "cache/native"});
+        check(cpu.backend == "cpu" && cpu.cpu_threads == 3 && cpu.cpu_cache == "cache/native",
+              "CPU backend and compilation options");
+        check(parse({"a.json", "--backend", "cpu", "--cpu-threads", "0"}).cpu_threads == 0,
+              "CPU options accept automatic thread count");
+        rejects({"a.json", "--cpu-threads", "-1"});
+        rejects({"a.json", "--cpu-threads", "4294967296"});
+        rejects({"a.json", "--cpu-cache", ""});
+        check(sowilo::plan_render_output(defaults, {}, "render.log").beauty ==
+                  std::filesystem::path("out/scene/scene.ppm"),
               "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan",    "--size", "1280",       "720",        "--spp",
                                    "24",     "--depth",   "12",        "--seed", "4294967295", "--exposure", "-1.5",

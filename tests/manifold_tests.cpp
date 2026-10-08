@@ -770,7 +770,8 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(backend);
         check(device.capabilities().ray_tracing, "manifold tests require hardware ray queries");
         if (selection == "volume-guiding") {
-            check(backend == "vulkan" || backend == "metal", "cached volume manifold requires a native backend");
+            check(backend == "vulkan" || backend == "metal" || backend == "cpu",
+                  "cached volume manifold requires a native backend");
             volume_guiding_receiver(device);
             return 0;
         }

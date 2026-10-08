@@ -29,6 +29,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"volume_sampling", volume_sampling_name(o.volume_sampling)},
                        {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
     const auto requested_volume = volume_sampling_metadata(o.volume_direct_sampling, o.volume_direction_guide);
+    configuration["cpu"] = {{"requested_threads", o.cpu_threads}, {"cache_directory", utf8_path(o.cpu_cache)}};
     configuration["volume_direct_sampling_requested"] = requested_volume.direct_sampling_requested;
     configuration["volume_direct_sampling_effective"] = nullptr;
     configuration["volume_direction_guide"] = requested_volume.direction_guide;
@@ -134,8 +135,16 @@ Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
            compile.native_pipeline_creation_ms ? Json(*compile.native_pipeline_creation_ms) : Json(nullptr)},
           {"specialization_cache_hit",
            compile.specialization_cache_hit ? Json(*compile.specialization_cache_hit) : Json(nullptr)},
+          {"llvm_lowering_cpu_ms", compile.llvm_lowering_ms ? Json(*compile.llvm_lowering_ms) : Json(nullptr)},
+          {"cpu_object_cache_lookup_ms",
+           compile.cpu_object_cache_lookup_ms ? Json(*compile.cpu_object_cache_lookup_ms) : Json(nullptr)},
+          {"llvm_optimization_cpu_ms",
+           compile.llvm_optimization_ms ? Json(*compile.llvm_optimization_ms) : Json(nullptr)},
+          {"native_codegen_and_link_cpu_ms",
+           compile.native_codegen_and_link_ms ? Json(*compile.native_codegen_and_link_ms) : Json(nullptr)},
+          {"cpu_object_cache_hit", compile.cpu_object_cache_hit ? Json(*compile.cpu_object_cache_hit) : Json(nullptr)},
           {"scope",
-           "Current Vulkan compute compile request: compile_spirv validation/generation/assembly and synchronous vkCreateComputePipelines creation; not driver-internal compiler-only time. Other backends/unexecuted stages are null; inclusive parent also includes mutex/module/layout work."}}},
+           "Per-request backend stages. Vulkan: SPIR-V generation/validation and synchronous pipeline creation. CPU: LLVM lowering, optimization, native codegen/link and verified object-cache reuse. Unexecuted or unreported stages are null; the parent includes additional setup and cache work."}}},
         {"backend_cache_lookup_reported", compile.backend_cache_lookup},
         {"backend_cache_hit", compile.backend_cache_hit},
         {"spirv_local_storage",

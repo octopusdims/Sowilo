@@ -23,7 +23,7 @@ int main() {
         using namespace sowilo;
         runes::Context context;
         rejects([&] { (void)select_backend(context, "auto"); },
-                "no rendering backend was built; enable Metal or Vulkan");
+                "no rendering backend was built; enable Metal, Vulkan or CPU");
         auto missing = create_backend_device(context, "metal");
         check(!missing && missing.error().code == runes::ErrorCode::backend_unavailable &&
                   missing.error().message == "requested backend was not built: metal",
@@ -53,13 +53,52 @@ int main() {
         check(!failure && failure.error().message == "test factory failure" && calls == 0,
               "failed selection fell back or lost its error");
         check(create_backend_device(context, "vulkan").has_value() && calls == 1, "explicit factory was not used");
+        unsigned cpu_calls = 0;
+        check(context
+                  .register_backend("cpu",
+                                    [&] {
+                                        ++cpu_calls;
+                                        return std::expected<runes::Device, runes::Error>{
+                                            std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable,
+                                                                         .message = "CPU test unavailable"})};
+                                    })
+                  .has_value(),
+              "register CPU fallback");
+        const auto unavailable = create_backend_device(context, "auto");
+        check(!unavailable && calls == 2 && cpu_calls == 1 &&
+                  unavailable.error().message.find("ray tracing unavailable") != std::string::npos &&
+                  unavailable.error().message.find("CPU test unavailable") != std::string::npos,
+              "automatic selection tries CPU after unsupported or incapable GPUs");
+        runes::Context broken;
+        check(broken
+                  .register_backend("vulkan",
+                                    [] {
+                                        return std::expected<runes::Device, runes::Error>{
+                                            std::unexpected(runes::Error{.code = runes::ErrorCode::execution_failed,
+                                                                         .message = "device initialization failed"})};
+                                    })
+                  .has_value(),
+              "register broken device");
+        check(broken
+                  .register_backend("cpu",
+                                    [&] {
+                                        ++cpu_calls;
+                                        return std::expected<runes::Device, runes::Error>{
+                                            runes::interpreter::create_device()};
+                                    })
+                  .has_value(),
+              "register fallback after broken device");
+        const auto broken_result = create_backend_device(broken, "auto");
+        check(!broken_result && broken_result.error().code == runes::ErrorCode::execution_failed && cpu_calls == 1,
+              "unexpected backend errors must retain their diagnostic");
         runes::DeviceCapabilities caps{};
-        rejects([&] { require_render_capabilities(caps, false); }, "backend/device lacks hardware ray tracing");
+        rejects([&] { require_render_capabilities(caps, false); }, "backend/device lacks ray tracing");
         require_render_capabilities(caps, false, false);
         rejects([&] { require_render_capabilities(caps, true, false); },
                 "the selected Runes device does not support window presentation");
         caps.ray_tracing = true;
         require_render_capabilities(caps, false);
+        require_render_capabilities(caps, true, true, true);
         rejects([&] { require_render_capabilities(caps, true); },
                 "the selected Runes device does not support window presentation");
         caps.presentation = true;

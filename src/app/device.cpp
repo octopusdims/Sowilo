@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
+#ifdef SOWILO_HAS_CPU
+#include <runes/cpu.hpp>
+#endif
 #ifdef SOWILO_HAS_VULKAN
 #include <runes/vulkan.hpp>
 #endif
@@ -10,7 +13,7 @@
 #endif
 
 namespace sowilo {
-void register_native_backends(runes::Context &context) {
+void register_native_backends(runes::Context &context, unsigned cpu_threads, const std::filesystem::path &cpu_cache) {
     const auto add = [&](const char *name, runes::Context::DeviceFactory factory) {
         const auto result = context.register_backend(name, std::move(factory));
         if (!result) throw std::logic_error(result.error().describe());
@@ -23,25 +26,60 @@ void register_native_backends(runes::Context &context) {
     add("metal", [] { return runes::metal::create_device(); });
 #endif
     (void)add;
+#ifdef SOWILO_HAS_CPU
+    add("cpu", [cpu_threads, cpu_cache] {
+        return runes::cpu::create_device({.worker_threads = cpu_threads, .cache_directory = cpu_cache});
+    });
+#endif
+    (void)cpu_threads;
+    (void)cpu_cache;
+}
+std::string_view backend_name(const runes::Device &device) {
+    switch (device.implementation()->kind()) {
+    case runes::detail::BackendKind::cpu:
+        return "cpu";
+    case runes::detail::BackendKind::metal:
+        return "metal";
+    case runes::detail::BackendKind::vulkan:
+        return "vulkan";
+    default:
+        throw std::logic_error("application received an unexpected rendering backend");
+    }
 }
 std::string select_backend(const runes::Context &context, std::string_view requested) {
     if (requested != "auto") return std::string(requested);
     const auto names = context.registered_backends();
-    for (const auto name : {"metal", "vulkan"})
+    for (const auto name : {"metal", "vulkan", "cpu"})
         if (std::find(names.begin(), names.end(), name) != names.end()) return name;
-    throw std::runtime_error("no rendering backend was built; enable Metal or Vulkan");
+    throw std::runtime_error("no rendering backend was built; enable Metal, Vulkan or CPU");
 }
 std::expected<runes::Device, runes::Error> create_backend_device(const runes::Context &context,
                                                                  std::string_view selected) {
     const auto names = context.registered_backends();
+    if (selected == "auto") {
+        std::string failures;
+        for (const auto name : {"metal", "vulkan", "cpu"}) {
+            if (std::find(names.begin(), names.end(), name) == names.end()) continue;
+            auto created = context.create_device(name);
+            if (created && created->capabilities().ray_tracing) return created;
+            if (!created && created.error().code != runes::ErrorCode::backend_unavailable &&
+                created.error().code != runes::ErrorCode::unsupported)
+                return created;
+            failures +=
+                std::string(name) + ": " + (created ? "ray tracing unavailable" : created.error().describe()) + "; ";
+        }
+        return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable,
+                                            .message = "no usable rendering backend: " + failures});
+    }
     if (std::find(names.begin(), names.end(), selected) == names.end())
         return std::unexpected(runes::Error{.code = runes::ErrorCode::backend_unavailable,
                                             .message = "requested backend was not built: " + std::string(selected)});
     return context.create_device(selected);
 }
-void require_render_capabilities(const runes::DeviceCapabilities &caps, bool preview, bool trace_surfaces) {
-    if (trace_surfaces && !caps.ray_tracing) throw std::runtime_error("backend/device lacks hardware ray tracing");
-    if (preview && !caps.presentation)
+void require_render_capabilities(const runes::DeviceCapabilities &caps, bool preview, bool trace_surfaces,
+                                 bool software_preview) {
+    if (trace_surfaces && !caps.ray_tracing) throw std::runtime_error("backend/device lacks ray tracing");
+    if (preview && !caps.presentation && !software_preview)
         throw std::invalid_argument("the selected Runes device does not support window presentation");
 }
 } // namespace sowilo

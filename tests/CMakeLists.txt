@@ -20,7 +20,7 @@ include(cmake/HostTests.cmake)
 include(cmake/ShadingTests.cmake)
 
 # Native backend suites
-foreach(backend IN ITEMS vulkan metal)
+foreach(backend IN ITEMS vulkan metal cpu)
     string(TOUPPER "${backend}" backend_option)
     if(NOT SOWILO_ENABLE_${backend_option})
         continue()

@@ -188,7 +188,9 @@ void path_ownership(Device &device, const HostScene &host) {
         Var<float> side = -1.f;
         if_(i == 1u, [&] { side.store(1.f); });
         const auto direction = gpu::normalized(make_float3(side.load(), Float{0.f}, Float{1.f}));
-        const auto hit = gpu::trace_scene(scene, gpu::Ray{surface.position.load(), direction, Float{0.f}, Float{10.f}});
+        const auto origin = gpu::offset_ray_origin(surface.position.load(), surface.ng.load(), direction,
+                                                   surface.position_error.load());
+        const auto hit = gpu::trace_scene(scene, gpu::Ray{origin, direction, Float{0.f}, Float{10.f}});
         const auto vertex = gpu::manifold::interaction(scene, resources.materials, hit, direction);
         const auto scattered =
             gpu::sample_conductor(vertex.material, vertex.surface, Float{.5f}, Float{.5f}, Float{.5f});
@@ -556,7 +558,7 @@ Vec3 render_mean(Device &device, const HostScene &host, bool mnee, SamplerKind s
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
-        check(device.capabilities().ray_tracing, "manifold root tests require hardware ray queries");
+        check(device.capabilities().ray_tracing, "manifold root tests require ray queries");
         const auto host = two_mirrors();
         seed_multiplicity(device, host);
         path_ownership(device, host);

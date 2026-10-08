@@ -39,6 +39,8 @@ if(SOWILO_BUILD_PREVIEW AND SOWILO_ENABLE_METAL AND APPLE)
     target_compile_definitions(sowilo_preview_tests PRIVATE SOWILO_TEST_PREVIEW_METAL=1)
 elseif(SOWILO_BUILD_PREVIEW AND SOWILO_ENABLE_VULKAN AND NOT APPLE)
     target_compile_definitions(sowilo_preview_tests PRIVATE SOWILO_TEST_PREVIEW_VULKAN=1)
+elseif(SOWILO_BUILD_PREVIEW AND SOWILO_ENABLE_CPU AND NOT APPLE)
+    target_compile_definitions(sowilo_preview_tests PRIVATE SOWILO_TEST_PREVIEW_CPU=1)
 endif()
 add_test(NAME sowilo.preview COMMAND sowilo_preview_tests)
 set_tests_properties(sowilo.preview PROPERTIES TIMEOUT 15

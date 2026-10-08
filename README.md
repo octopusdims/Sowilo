@@ -1,9 +1,9 @@
 # Sowilo
 
-Sowilo is an RGB, FP32 path tracer written with the Runes GPU DSL. It is also
-a practical workload for improving Runes's compiler and GPU runtime.
+Sowilo is an RGB, FP32 path tracer written with the Runes DSL. It is also
+a practical workload for improving Runes's compiler and CPU/GPU runtime.
 
-The renderer uses Vulkan or Metal ray queries, a mega-kernel path integrator,
+The renderer uses Vulkan/Metal ray queries or Runes's LLVM CPU software BVH, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static and linearly translating triangle instances, perspective/thin-lens, orthographic
 and panorama cameras, Box/Tent/Gaussian/Mitchell reconstruction, matte, dielectric-coated plastic,
@@ -13,8 +13,8 @@ textures, anisotropic plastic/conductor/dielectric, thin glass and stochastic ma
 normal and bump maps, stochastic alpha cutouts, point/spot/directional lights, triangle emitters
 and rotated latitude-longitude or equal-area HDR environments. Scene Film controls
 preserve ISO, per-sample XYZ clamping and daylight white balance.
-Native preview uses Runes Window with Metal on macOS and Vulkan on Windows/Linux.
-Both backends also support headless rendering.
+Native preview uses Runes Window with Metal on macOS and Vulkan or CPU software
+presentation on Windows/Linux, including native Wayland. All backends support headless rendering.
 Homogeneous media and OpenVDB/NanoVDB grids support spatial RGB albedo and HG
 anisotropy through shared scalar fields, RGB absorption, multiple
 scattering, volume shadows and additive regions. Mesh interior/exterior media,
@@ -44,6 +44,25 @@ ctest --test-dir build -C Release --output-on-failure
 CTest defaults to the everyday contracts. Set `-DSOWILO_TEST_EXTENDED=ON` at
 configuration time to register the exhaustive volume statistics and native render
 matrix. See [validation](docs/validation.md#repeating-checks) for commands and scope.
+
+For a CPU build on Windows or Linux x86-64, install LLVM 22 development libraries:
+
+```sh
+cmake -S . -B build-cpu -DCMAKE_BUILD_TYPE=Release \
+  -DSOWILO_ENABLE_CPU=ON -DSOWILO_ENABLE_VULKAN=OFF -DSOWILO_ENABLE_METAL=OFF \
+  -DSOWILO_BUILD_PREVIEW=ON -DSOWILO_FETCH_DEPENDENCIES=ON \
+  -DLLVM_DIR=/path/to/llvm-22/lib/cmake/llvm
+cmake --build build-cpu --config Release --parallel 4
+ctest --test-dir build-cpu -C Release --output-on-failure
+```
+
+The official Windows LLVM archive uses the static MSVC runtime; configure with
+`-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` to match it. For OpenVDB import, use
+`-DSOWILO_BUILD_OPENVDB=ON` to build the pinned core with the matching runtime;
+prebuilt C++ dependencies must also match that runtime. Preview needs GLFW 3.4;
+Linux also needs X11 and wayland-client development libraries. CPU rendering
+shares the full integrator and scene features with the GPU paths. See
+[CPU rendering](docs/cpu-backend.md) for thread/cache controls and software preview.
 
 On macOS, build and test the Metal renderer with native preview:
 
@@ -110,10 +129,11 @@ On macOS, Metal is selected automatically; `--preview` opens a native window:
 ./build-metal/sowilo scenes/shaderball/scene.json --preview --size 1280 720 --spp 256 --depth 8 --path out/shaderball-metal --film exr
 ```
 
-The backend is selected automatically from the enabled native backend: Metal on
-macOS, Vulkan on Windows/Linux. `--backend metal|vulkan` overrides selection;
-`--backend auto` restores it. An unavailable explicit backend fails without
-switching to another one. Logs and render records identify the selected backend.
+Automatic selection prefers Metal, then Vulkan, then CPU among compiled backends.
+An unavailable or unsupported GPU, including missing ray queries, falls back to CPU
+when enabled. `--backend metal|vulkan|cpu` selects explicitly; `--backend auto`
+restores automatic selection. An unavailable explicit backend fails.
+Logs and render records identify the selected backend.
 
 Defaults use the scene Film resolution (256x256 when absent), 64 SPP, depth 4
 and seed 0. `--size` overrides the raster size. `--film ppm|pfm|exr|png`

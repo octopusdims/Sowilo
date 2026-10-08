@@ -79,7 +79,7 @@ foreach(suite IN ITEMS volume_direction_guide volume_guided_phase)
     target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_volume_guiding sowilo_gpu_volumes
         sowilo_volume_data sowilo_nanovdb sowilo_device Runes::Interpreter)
 endforeach()
-if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL)
+if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     add_executable(sowilo_volume_guiding_replay_tests volume_guiding_replay_tests.cpp)
     target_link_libraries(sowilo_volume_guiding_replay_tests PRIVATE
         sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)

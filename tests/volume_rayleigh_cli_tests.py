@@ -166,7 +166,7 @@ def verify(options, directory):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("backend", choices=("vulkan", "metal"))
+    parser.add_argument("backend", choices=("vulkan", "metal", "cpu"))
     parser.add_argument("--mode", choices=("all", *MODES), default="all")
     parser.add_argument("--preview", action="store_true")
     output = parser.add_mutually_exclusive_group()

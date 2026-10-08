@@ -346,7 +346,8 @@ int main(int argc, char **argv) {
     try {
         std::string_view backend = "vulkan";
         int output_argument = 1;
-        if (argc > 1 && (std::string_view{argv[1]} == "vulkan" || std::string_view{argv[1]} == "metal")) {
+        if (argc > 1 && (std::string_view{argv[1]} == "vulkan" || std::string_view{argv[1]} == "metal" ||
+                         std::string_view{argv[1]} == "cpu")) {
             backend = argv[1];
             output_argument = 2;
         }

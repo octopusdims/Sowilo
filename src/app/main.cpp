@@ -24,9 +24,7 @@ int main(int argc, char **argv) {
     }
     try {
         runes::Context context;
-        register_native_backends(context);
-        if (cli.command == Command::Render || cli.command == Command::DeviceInfo)
-            cli.render.backend = select_backend(context, cli.render.backend);
+        register_native_backends(context, cli.render.cpu_threads, cli.render.cpu_cache);
         switch (cli.command) {
         case Command::Help:
             std::cout << render_usage();
@@ -49,9 +47,9 @@ int main(int argc, char **argv) {
         }
         case Command::DeviceInfo: {
             const auto device = check_gpu(create_backend_device(context, cli.render.backend));
+            cli.render.backend = backend_name(device);
             std::cout << "Backend: " << cli.render.backend << "\nDevice: " << device.name()
-                      << "\nHardware ray tracing: " << (device.capabilities().ray_tracing ? "available" : "unavailable")
-                      << '\n';
+                      << "\nRay tracing: " << (device.capabilities().ray_tracing ? "available" : "unavailable") << '\n';
             return 0;
         }
         case Command::Render:

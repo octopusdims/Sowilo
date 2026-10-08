@@ -1,7 +1,7 @@
 set(cli_preview_argument)
 set(cli_preview_option)
 if(SOWILO_BUILD_PREVIEW AND
-   ((backend STREQUAL "vulkan" AND NOT APPLE) OR
+   (((backend STREQUAL "vulkan" OR backend STREQUAL "cpu") AND NOT APPLE) OR
     (backend STREQUAL "metal" AND APPLE)))
     set(cli_preview_argument preview)
     set(cli_preview_option --preview)

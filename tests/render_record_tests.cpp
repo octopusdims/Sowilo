@@ -110,6 +110,15 @@ void diagnostics_tests() {
     check(sowilo::kernel_diagnostics(recorded, compiled).at("backend_compile_stages").at("specialization_cache_hit") ==
               true,
           "reported cache hit changed");
+    compiled.llvm_lowering_ms = 1.;
+    compiled.cpu_object_cache_lookup_ms = 0.;
+    compiled.native_codegen_and_link_ms = 2.;
+    compiled.cpu_object_cache_hit = true;
+    const auto cpu = sowilo::kernel_diagnostics(recorded, compiled).at("backend_compile_stages");
+    check(cpu.at("llvm_lowering_cpu_ms") == 1. && cpu.at("cpu_object_cache_lookup_ms") == 0. &&
+              cpu.at("native_codegen_and_link_cpu_ms") == 2. && cpu.at("cpu_object_cache_hit") == true &&
+              cpu.at("llvm_optimization_cpu_ms").is_null(),
+          "a cached CPU object must report lookup/link timings and skipped optimization");
 }
 } // namespace
 

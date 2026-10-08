@@ -25,7 +25,7 @@ target_link_libraries(sowilo_surface_mapping_tests PRIVATE sowilo_gpu_materials 
     Runes::Interpreter)
 add_executable(sowilo_shared_geometry_tests shared_geometry_tests.cpp)
 target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_lights sowilo_device Runes::Interpreter)
-if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL)
+if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     add_executable(sowilo_aov_tests aov_tests.cpp)
     target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film Runes::Interpreter
         sowilo_device)

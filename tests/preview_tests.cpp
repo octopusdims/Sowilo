@@ -9,9 +9,11 @@
 int main() {
     using namespace sowilo;
     try {
-#if defined(SOWILO_TEST_PREVIEW_METAL) || defined(SOWILO_TEST_PREVIEW_VULKAN)
+#if defined(SOWILO_TEST_PREVIEW_METAL) || defined(SOWILO_TEST_PREVIEW_VULKAN) || defined(SOWILO_TEST_PREVIEW_CPU)
 #ifdef SOWILO_TEST_PREVIEW_METAL
         constexpr auto backend = "metal";
+#elif defined(SOWILO_TEST_PREVIEW_CPU)
+        constexpr auto backend = "cpu";
 #else
         constexpr auto backend = "vulkan";
 #endif

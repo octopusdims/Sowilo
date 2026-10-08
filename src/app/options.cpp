@@ -24,7 +24,9 @@ struct Option {
     bool advanced{};
 };
 constexpr std::array options{
-    Option{"--backend", "NAME", "auto (default), vulkan or metal", 1},
+    Option{"--backend", "NAME", "auto (default), vulkan, metal or cpu", 1},
+    Option{"--cpu-threads", "N", "CPU worker threads (0: automatic)", 1, true},
+    Option{"--cpu-cache", "DIR", "CPU native object cache (disabled by default)", 1, true},
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
     Option{"--depth", "N", "Max scattering events (4; 0..1024)", 1},
@@ -130,8 +132,12 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 command(Command::DeviceInfo);
             else if (arg == "--backend") {
                 o.backend = take();
-                if (o.backend != "auto" && o.backend != "vulkan" && o.backend != "metal")
-                    throw std::invalid_argument("--backend must be auto, vulkan or metal");
+                if (o.backend != "auto" && o.backend != "vulkan" && o.backend != "metal" && o.backend != "cpu")
+                    throw std::invalid_argument("--backend must be auto, vulkan, metal or cpu");
+            } else if (arg == "--cpu-threads") {
+                o.cpu_threads = integer(take(), arg, true);
+            } else if (arg == "--cpu-cache") {
+                o.cpu_cache = path();
             } else {
                 render_option = true;
                 if (arg == "--size") {

@@ -19,6 +19,7 @@
 #include <csignal>
 #include <cmath>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <thread>
@@ -136,7 +137,10 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {
             device = check_gpu(create_backend_device(context, o.backend));
-            require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty());
+            o.backend = backend_name(*device);
+            configuration["backend"] = o.backend;
+            require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty(),
+                                        o.backend == "cpu" && Preview::available());
             if (o.preview) preview = std::make_unique<Preview>(*device, o.width, o.height);
         });
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
@@ -158,27 +162,40 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             }
         };
         stage("prepare_renderer", [&] {
-            const RenderSettings &settings = o;
-            {
-                PreparationPhase phase{observe, "upload_scene_and_build"};
-                gpu_scene = upload_scene(*device, host, &startup);
-            }
-            resources = prepare_render_resources(*device, host, settings, observe, &startup);
-            const auto resolved_volume = volume_sampling_metadata(o.volume_direct_sampling, o.volume_direction_guide,
-                                                                  resources.volume_direct_sampling);
-            configuration["volume_direct_sampling_effective"] = *resolved_volume.direct_sampling_effective;
-            configuration["volume_direct_sampling_reason"] = resources.volume_direct_sampling_reason;
-            if (o.volume_direct_sampling == VolumeDirectSamplingKind::Auto) {
-                if (std::isfinite(resources.volume_optical_depth_bound))
-                    configuration["volume_direct_sampling_optical_depth_bound"] = resources.volume_optical_depth_bound;
-                else
-                    configuration["volume_direct_sampling_optical_depth_bound"] = nullptr;
-            }
-            configuration["volume_direction_guide_enabled"] = resources.volume_direction_guide.enabled;
-            configuration["volume_direction_guide_angular_enabled"] = resources.volume_direction_guide.angular_enabled;
-            log.record("INFO", "volume_sampling", configuration.dump());
-            renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources, o.width, o.height, settings,
-                                                            observe);
+            const auto prepare = [&] {
+                const RenderSettings &settings = o;
+                {
+                    PreparationPhase phase{observe, "upload_scene_and_build"};
+                    gpu_scene = upload_scene(*device, host, &startup);
+                }
+                resources = prepare_render_resources(*device, host, settings, observe, &startup);
+                const auto resolved_volume = volume_sampling_metadata(
+                    o.volume_direct_sampling, o.volume_direction_guide, resources.volume_direct_sampling);
+                configuration["volume_direct_sampling_effective"] = *resolved_volume.direct_sampling_effective;
+                configuration["volume_direct_sampling_reason"] = resources.volume_direct_sampling_reason;
+                if (o.volume_direct_sampling == VolumeDirectSamplingKind::Auto) {
+                    if (std::isfinite(resources.volume_optical_depth_bound))
+                        configuration["volume_direct_sampling_optical_depth_bound"] =
+                            resources.volume_optical_depth_bound;
+                    else
+                        configuration["volume_direct_sampling_optical_depth_bound"] = nullptr;
+                }
+                configuration["volume_direction_guide_enabled"] = resources.volume_direction_guide.enabled;
+                configuration["volume_direction_guide_angular_enabled"] =
+                    resources.volume_direction_guide.angular_enabled;
+                log.record("INFO", "volume_sampling", configuration.dump());
+                renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources, o.width, o.height,
+                                                                settings, observe);
+            };
+            if (preview && o.backend == "cpu") {
+                auto pending = std::async(std::launch::async, prepare);
+                while (pending.wait_for(std::chrono::milliseconds{0}) != std::future_status::ready) {
+                    if (!preview->poll()) cancelled = 1;
+                    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+                }
+                pending.get();
+            } else
+                prepare();
         });
         log.record("INFO", "startup", startup_details().dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.

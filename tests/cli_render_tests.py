@@ -12,10 +12,10 @@ exe = Path(sys.argv[1]).resolve()
 scene = Path(sys.argv[2]).resolve()
 # Accept binary scene [backend] [preview], preserving the original Vulkan invocation.
 extra = sys.argv[3:]
-backend = extra.pop(0) if extra and extra[0] in ("vulkan", "metal") else "vulkan"
+backend = extra.pop(0) if extra and extra[0] in ("vulkan", "metal", "cpu") else "vulkan"
 preview_requested = extra == ["preview"]
 if extra and not preview_requested:
-    raise ValueError("usage: cli_render_tests.py BINARY SCENE [vulkan|metal] [preview]")
+    raise ValueError("usage: cli_render_tests.py BINARY SCENE [vulkan|metal|cpu] [preview]")
 
 
 def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independent", light="power", seed=19, aovs=False,

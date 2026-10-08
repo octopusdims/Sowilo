@@ -353,7 +353,7 @@ def main(argv=None):
     parser.add_argument("fixture", type=Path)
     parser.add_argument("extinction_scene", type=Path)
     parser.add_argument("phase_scene", type=Path)
-    parser.add_argument("backend", choices=("vulkan", "metal"))
+    parser.add_argument("backend", choices=("vulkan", "metal", "cpu"))
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--output-directory", type=Path)
     parser.add_argument("--render-timeout-seconds", type=positive_seconds, default=RENDER_SECONDS)
