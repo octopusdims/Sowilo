@@ -103,14 +103,14 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         stages[name] = elapsed(begin);
         log.record("INFO", "stage", current + " completed in " + stages[name].dump() + " ms");
     };
-    const auto log_path = o.log.value_or(default_log);
     try {
         HostScene host;
         try {
             stage("load_scene", [&] { host = load_scene(o.scene, &startup); });
         } catch (const std::exception &) {
             try {
-                log.open(log_path);
+                // Scene defaults are unavailable, but failure logs must still respect path conflicts.
+                log.open(plan_render_output(o, {}, default_log).log);
             } catch (const std::exception &) {
             }
             throw;

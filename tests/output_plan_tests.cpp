@@ -82,10 +82,23 @@ int main() {
         check(filed.beauty == std::filesystem::path{u8"frames/盒子.exr"} &&
                   filed.record == std::filesystem::path{u8"frames/盒子.json"},
               "film.file is the output when --path and --out are absent");
-        from_scene.output_directory = "results";
-        from_scene.specified |= sowilo::cli_path;
-        const auto overridden = planned(from_scene, scene);
-        check(overridden.beauty == "results/results.exr", "--path overrides film.file");
+        // CLI flags are set before scene defaults are adopted in a real invocation.
+        for (const auto flags : {sowilo::cli_path, sowilo::cli_out, sowilo::cli_path | sowilo::cli_out}) {
+            sowilo::RenderOptions relocated;
+            relocated.scene = from_scene.scene;
+            relocated.specified = flags;
+            if (flags & sowilo::cli_path) relocated.output_directory = "results";
+            if (flags & sowilo::cli_out) relocated.output_name = "renamed";
+            sowilo::adopt_scene_render(relocated, scene);
+            const auto expected = flags == sowilo::cli_path  ? "results/results.exr"
+                                  : flags == sowilo::cli_out ? "out/renamed/renamed.exr"
+                                                             : "results/renamed.exr";
+            check(planned(relocated, scene).beauty == expected, "relocation must retain the scene film format");
+            relocated.film = sowilo::FilmFormat::Png;
+            relocated.specified |= sowilo::cli_film;
+            sowilo::adopt_scene_render(relocated, scene);
+            check(planned(relocated, scene).beauty.extension() == ".png", "--film overrides the scene format");
+        }
         std::cout << "output plan tests passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -141,6 +141,20 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert metadata["camera"] == {"type": "orthographic", "shutter_open": .25, "shutter_close": .75,
                                       "velocity": [.125, 0, 0]}
         assert (root / name / f"{name}.ppm").read_bytes().startswith(f"P6\n{expected[0]} {expected[1]}\n255\n".encode())
+    # Changing only the location must retain the scene's linear output format.
+    film_scene["film"]["file"] = "frames/beauty.exr"
+    film_path.write_text(json.dumps(film_scene), encoding="utf-8")
+    for name, extra, expected in (
+            ("scene-file", [], "frames/beauty.exr"),
+            ("file-path", ["--path", "relocated"], "relocated/relocated.exr"),
+            ("file-name", ["--out", "renamed"], "out/renamed/renamed.exr"),
+            ("file-format", ["--film", "png"], "frames/beauty.png")):
+        invoke([film_path, "--backend", backend, "--spp", "1", "--depth", "0", "--size", "1", "1",
+                *extra, "--log", root / f"{name}.log"], render=False)
+        output = root / expected
+        metadata = json.loads(output.with_suffix(".json").read_text(encoding="utf-8"))
+        assert output.is_file() and metadata["film"] == output.suffix[1:]
+        assert (root / metadata["outputs"]["beauty"]).resolve() == output.resolve()
     for option in (["--film", "bad"], ["--tone", "agx"], ["--tone"], ["--tone", "--preview"],
                    ["--aov", "ng,"], ["--sampler", "bad"], ["--light-sampler", "bad"],
                    ["--seed", "18446744073709551616"], ["--out", "a/b"], ["--out", "."], ["--out", ".."],
@@ -160,6 +174,16 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     invoke(["--log", log_directory], 1)
     bad = root / "bad.json"
     bad.write_text("not JSON")
+    original = bad.read_bytes()
+    bad_alias = root / "bad-alias.log"
+    os.link(bad, bad_alias)
+    for log_path in (bad, bad_alias):
+        invoke([bad, "--log", log_path], 1, render=False)
+        assert bad.read_bytes() == original, "load-failure logging overwrote the input scene"
+    protected_log = root / "protected.ppm"
+    protected_log.write_text("preserve output")
+    invoke([bad, "--path", root, "--out", "protected", "--log", protected_log], 1, render=False)
+    assert protected_log.read_text() == "preserve output", "load-failure logging ignored an output conflict"
     error_log = root / "load-failure.log"
     invoke([bad, "--log", error_log, "--time"], 1, render=False)
     assert "[ERROR]" in error_log.read_text() and "load_scene" in error_log.read_text()

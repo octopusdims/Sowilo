@@ -95,7 +95,7 @@ void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     if (keep(cli_exposure)) o.tone.exposure_ev = scene.display.exposure_ev;
     if (keep(cli_tone)) o.tone.mapping = scene.display.mapping;
     if (keep(cli_aov)) o.aovs = scene.aovs;
-    if (!scene.output_file || !keep(cli_path) || !keep(cli_out) || !keep(cli_film)) return;
+    if (!scene.output_file || !keep(cli_film)) return;
     auto extension = scene.output_file->extension().string();
     for (auto &character : extension)
         character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
