@@ -252,6 +252,10 @@ implementation module defines its own targets and dependencies. CPU geometry
 and image loading have separate `sowilo_geometry` and `sowilo_images` targets.
 `tools/` and `tests/` define their own targets. Executables and tests build into
 the build root, beside the deployed runtime libraries.
+`tests/cmake/` groups volume, host, shading, native-backend and CLI test
+registrations. The test entry point retains shared timeout policy, backend
+selection, working directories and runtime deployment; include the registration
+files in that directory scope to preserve relative source paths.
 
 `scene/io/` contains private JSON and section parsers. `SceneParser` owns the
 scene, reference tables and shared asset caches, and exposes only the ordered
