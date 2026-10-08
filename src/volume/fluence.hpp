@@ -58,10 +58,8 @@ inline VolumeFluence prepare_volume_fluence(const HostLightSet &lights) {
             group.upper = light.upper;
             group.used = true;
         } else {
-            group.lower = {std::min(group.lower.x, light.lower.x), std::min(group.lower.y, light.lower.y),
-                           std::min(group.lower.z, light.lower.z)};
-            group.upper = {std::max(group.upper.x, light.upper.x), std::max(group.upper.y, light.upper.y),
-                           std::max(group.upper.z, light.upper.z)};
+            group.lower = min(group.lower, light.lower);
+            group.upper = max(group.upper, light.upper);
         }
         group.power += light.power;
     }

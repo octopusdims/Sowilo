@@ -3,7 +3,8 @@
 #include "texture/image.hpp"
 #include "texture/checker.hpp"
 #include "core/startup_metrics.hpp"
-#include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 namespace sowilo {
 struct TextureRange {
@@ -39,9 +40,6 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
                                                 const std::vector<Checker> &checkers,
                                                 std::span<const ImageStatistics> statistics) {
     if (statistics.size() != images.size()) throw std::invalid_argument("image statistics dimensions do not match");
-    auto maximum = [](Vec3 a, Vec3 b) { return Vec3{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; };
-    auto minimum = [](Vec3 a, Vec3 b) { return Vec3{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; };
-    auto product = [](Vec3 a, Vec3 b) { return Vec3{a.x * b.x, a.y * b.y, a.z * b.z}; };
     auto valid = [](Vec3 v) { return finite(v) && v.x >= 0.f && v.y >= 0.f && v.z >= 0.f; };
     std::vector<TextureRange> bounds(nodes.size());
     for (const auto i : topology) {
@@ -74,10 +72,10 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
             if (node.value_type == TextureValue::Float &&
                 (c.even.x != c.even.y || c.even.x != c.even.z || c.odd.x != c.odd.y || c.odd.x != c.odd.z))
                 throw std::invalid_argument("float checker channels must agree");
-            range = {minimum(c.even, c.odd), maximum(c.even, c.odd)};
+            range = {min(c.even, c.odd), max(c.even, c.odd)};
         } else if (node.operation == TextureOperation::Scale) {
-            range = {product(bounds[node.first].lower, bounds[node.second].lower),
-                     product(bounds[node.first].upper, bounds[node.second].upper)};
+            range = {bounds[node.first].lower * bounds[node.second].lower,
+                     bounds[node.first].upper * bounds[node.second].upper};
         } else if (node.operation == TextureOperation::Sqrt) {
             const auto lower = std::sqrt(bounds[node.first].lower.x), upper = std::sqrt(bounds[node.first].upper.x);
             range = {{lower, lower, lower}, {upper, upper, upper}};

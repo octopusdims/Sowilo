@@ -1,15 +1,14 @@
 #pragma once
 #include "geometry/mesh.hpp"
-#include <algorithm>
-#include <limits>
+#include <stdexcept>
 
 namespace sowilo {
 struct Bounds {
     Vec3 lower{INFINITY, INFINITY, INFINITY}, upper{-INFINITY, -INFINITY, -INFINITY};
     void extend(Vec3 p) {
         if (!finite(p)) throw std::invalid_argument("bounds require finite positions");
-        lower = {std::min(lower.x, p.x), std::min(lower.y, p.y), std::min(lower.z, p.z)};
-        upper = {std::max(upper.x, p.x), std::max(upper.y, p.y), std::max(upper.z, p.z)};
+        lower = min(lower, p);
+        upper = max(upper, p);
     }
     [[nodiscard]] Bounds transformed(const Mat4 &m) const {
         Bounds result;
