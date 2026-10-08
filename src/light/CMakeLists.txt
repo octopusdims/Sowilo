@@ -1,0 +1,5 @@
+add_library(sowilo_environment STATIC environment_distribution.cpp)
+target_link_libraries(sowilo_environment PUBLIC sowilo_core Runes::Runtime)
+
+add_library(sowilo_lights STATIC light_set.cpp light_sampler.cpp)
+target_link_libraries(sowilo_lights PUBLIC sowilo_gpu_scene sowilo_environment)

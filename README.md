@@ -200,7 +200,7 @@ The preview closes when rendering completes. Resizing it changes only the
 display size, with drawable pixels following the screen backing scale on macOS.
 Set `SOWILO_BUILD_PREVIEW=OFF` to omit native preview window support.
 
-The JSON record uses `format_version: 2`. It includes dimensions, seed,
+The JSON record uses `format: "sowilo.render"`. It includes dimensions, seed,
 `exposure_ev`, `tone_mapping`,
 completed/requested/submitted/displayed SPP, depth, device/backend, both Git
 revisions and build-time dirty flags. `scheduling` records the automatic policy;
@@ -247,5 +247,29 @@ created and used through Runes. Algorithmic helpers remain independent of the
 mega-kernel's path state and scheduling.
 
 The root `CMakeLists.txt` keeps project options and dependency discovery.
-`src/`, `tools/` and `tests/` define their own targets. Executables and tests
-still build into the build root, beside the deployed runtime libraries.
+`src/CMakeLists.txt` defines the shared source/configuration contract; each
+implementation module defines its own targets and dependencies. CPU geometry
+and image loading have separate `sowilo_geometry` and `sowilo_images` targets.
+`tools/` and `tests/` define their own targets. Executables and tests build into
+the build root, beside the deployed runtime libraries.
+
+`scene/io/` contains private JSON and section parsers. `SceneParser` owns the
+scene, reference tables and shared asset caches, and exposes only the ordered
+`parse()` operation. Keep file/schema policy there and public CPU data in
+`scene/scene.hpp`; GPU upload remains in `scene/gpu_scene.cpp`.
+
+`app/main.cpp` dispatches commands, `app/render.cpp` coordinates a render, and
+`app/render_session.cpp` schedules submissions and preview. `app/render_record.cpp`
+serializes configuration and compiler diagnostics from CPU values, so its
+contracts can be tested without creating a GPU device. Shared path serialization
+uses `core/path.hpp` to preserve UTF-8 in JSON and diagnostics.
+
+Apply the root `.clang-format` to changed C++ files. Include headers for the
+types/functions used directly, keep parser implementation headers private to
+`scene/io/`, and declare dependencies on the target that uses them. Extend the
+existing contract tests when changing scene validation, CLI behavior or records.
+
+JSON records, baseline manifests and validation evidence use their format name
+and actual fields rather than a manually maintained format/schema version.
+Comparisons check settings, case coverage, image hashes and explicit criteria;
+legacy version fields do not gate those checks.

@@ -12,7 +12,7 @@ spec.loader.exec_module(baseline)
 
 class BaselineTests(unittest.TestCase):
     def setUp(self):
-        self.reference = {"format": "sowilo.baseline", "format_version": 1, "passed": True,
+        self.reference = {"format": "sowilo.baseline", "passed": True,
                           "settings": {"spp": 4}, "backend": "metal",
                           "cases": {"test": {"inputs": {"scene": "source"}, "images": {"beauty": "image"},
                                              "wall_ms": 123, "metadata": {"timing": 456}}}}
@@ -23,6 +23,20 @@ class BaselineTests(unittest.TestCase):
         candidate["cases"]["test"]["wall_ms"] = 789
         candidate["cases"]["test"]["metadata"]["timing"] = 789
         baseline.compare(self.reference, candidate)
+
+    def test_legacy_format_version_does_not_gate_compatible_captures(self):
+        legacy = copy.deepcopy(self.reference)
+        legacy["format_version"] = 1
+        baseline.compare(legacy, self.reference)
+        baseline.compare(self.reference, legacy)
+
+    def test_wrong_format_is_rejected_even_when_both_labels_match(self):
+        wrong = copy.deepcopy(self.reference)
+        wrong["format"] = "other.capture"
+        with self.assertRaises(ValueError):
+            baseline.compare(wrong, wrong)
+        with self.assertRaises(ValueError):
+            baseline.compare(wrong, self.reference)
 
     def test_image_input_and_coverage_changes_fail(self):
         for field in ("inputs", "images"):

@@ -114,8 +114,8 @@ def compare(reference, candidate, grid):
 def evaluate_criteria(result, criteria):
     """Evaluate stored absolute limits verbatim; never estimate or adjust them."""
     try:
-        if criteria["schema_version"] != 1 or not isinstance(criteria["id"], str):
-            raise ValueError("unsupported or invalid criteria schema")
+        if not isinstance(criteria["id"], str):
+            raise ValueError("invalid criteria identifier")
         requirements = criteria["requirements"]
         if result["size"] != requirements["size"] or result["grid"] != requirements["grid"]:
             raise ValueError("image size/grid do not match the frozen criteria")

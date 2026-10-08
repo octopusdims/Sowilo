@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-cancel-") as temporary:
                 metadata = json.loads((root / "cancel.json").read_text(encoding="utf-8"))
                 assert metadata["cancelled"] and 0 < metadata["spp"] < 1000000
                 assert b"100.0%" not in stderr and stderr.endswith(b"\n")
-                assert metadata["format_version"] == 2 and metadata["submitted_spp"] == metadata["spp"]
+                assert "format_version" not in metadata and metadata["submitted_spp"] == metadata["spp"]
                 records = metadata["timing"]["submissions"]
                 assert records[0]["sample_count"] == 1 and records[-1]["completed_spp"] == metadata["spp"]
                 reference = subprocess.run(args("reference", metadata["spp"]), capture_output=True, timeout=120)

@@ -47,7 +47,7 @@ evidence_root = binary.parent / ("volume-cli-evidence-" + backend)
 evidence_root.mkdir(parents=True, exist_ok=True)
 evidence_directory = Path(tempfile.mkdtemp(prefix="run-", dir=evidence_root))
 evidence_path = evidence_directory / "partial-evidence.json"
-evidence = {"format": "sowilo.volume-cli-partial-evidence", "format_version": 1,
+evidence = {"format": "sowilo.volume-cli-partial-evidence",
             "verification": "incomplete", "binary": str(binary), "fixture": str(fixture),
             "source": str(source), "backend": backend, "processes": [], "records": []}
 
@@ -228,7 +228,7 @@ try:
     assert pure["timing"]["as_build_cpu_ms"] == 0
     assert len(render_calls) == max_renders, "volume CLI omitted a render contract"
     assert time.monotonic() <= deadline, "volume CLI exceeded its whole-script deadline"
-    summary = {"format": "sowilo.volume-cli-costs", "format_version": 1, "verification": "passed",
+    summary = {"format": "sowilo.volume-cli-costs", "verification": "passed",
                "backend": backend, "records": costs,
                "execution_budget": {"max_renders": max_renders, "process_seconds": options.process_seconds,
                                     "fixture_seconds": options.fixture_seconds, "margin_seconds": options.margin_seconds,

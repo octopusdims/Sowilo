@@ -300,6 +300,7 @@ class GuidingBenchmarkTests(unittest.TestCase):
                     return {"command": command, "returncode": 0,
                             "stdout": "mock Clang version 22\n", "stderr": ""}
                 with patch.object(old_suite, "source_provenance", return_value={}), \
+                        patch.object(old_suite.platform, "platform", return_value="test-platform"), \
                         patch.object(benchmark.subprocess, "run", side_effect=AssertionError("Provenance mock launched a program")):
                     record = old_suite.provenance(args, {"fixed_config": True},
                                                   capture_operation=capture, gpu_operation=lambda: {})

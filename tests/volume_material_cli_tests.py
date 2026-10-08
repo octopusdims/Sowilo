@@ -55,7 +55,7 @@ evidence_root = binary.parent / ("volume-material-cli-evidence-" + options.backe
 evidence_root.mkdir(parents=True, exist_ok=True)
 evidence_directory = Path(tempfile.mkdtemp(prefix="run-", dir=evidence_root))
 evidence_path = evidence_directory / "partial-evidence.json"
-evidence = {"format": "sowilo.volume-material-cli-partial-evidence", "format_version": 1,
+evidence = {"format": "sowilo.volume-material-cli-partial-evidence",
             "verification": "incomplete", "binary": str(binary), "fixture": str(fixture),
             "source": str(source), "backend": options.backend, "processes": [], "records": []}
 
@@ -233,7 +233,7 @@ def verify(directory):
         assert beauty[:4] == b"\x76\x2f\x31\x01"
         # Retain each completed render's real costs before the next expensive compile.
         # Partial evidence cannot claim that later cross-render comparisons passed.
-        partial = {"format": "sowilo.volume-material-cli-costs", "format_version": 2,
+        partial = {"format": "sowilo.volume-material-cli-costs",
                    "verification": "incomplete", "records": costs, "limits_seconds": limits,
                    "max_render_count": 8, "planned_render_count": planned_render_count,
                    "elapsed_seconds": time.monotonic() - verification_started}
@@ -284,7 +284,7 @@ def verify(directory):
         "shared material duplicated immutable field assets or programs"
     assert time.monotonic() <= deadline, "spatial-material CLI exceeded its total budget during final comparisons"
     assert len(costs) == planned_render_count, "spatial-material CLI omitted a planned render"
-    summary = {"format": "sowilo.volume-material-cli-costs", "format_version": 2,
+    summary = {"format": "sowilo.volume-material-cli-costs",
                "verification": "passed", "scene": source.as_posix(), "resolution": [24, 24], "records": costs,
                "limits_seconds": limits, "max_render_count": 8, "planned_render_count": planned_render_count,
                "elapsed_seconds": time.monotonic() - verification_started,

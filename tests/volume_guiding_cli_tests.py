@@ -176,7 +176,7 @@ def verify(options, directory):
     binary_files = (options.binary, *sorted(options.binary.parent.glob("*.dll")))
     locked_files = {str(path): digest(path) for path in (*binary_files, environment, *scene_paths.values(), *source_files)}
     summary = {
-        "format": "sowilo.volume-guiding-cli-costs", "format_version": 1, "verification": "running",
+        "format": "sowilo.volume-guiding-cli-costs", "verification": "running",
         "backend": options.backend, "resolution": [SIZE, SIZE], "spp": SPP, "depth": DEPTH, "seed": SEED,
         "deadlines_seconds": {"per_process": PROCESS_SECONDS, "total": TOTAL_SECONDS},
         "max_render_count": MAX_RENDERS, "preview_requested": options.preview,

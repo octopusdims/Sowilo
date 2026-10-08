@@ -200,7 +200,7 @@ def verify(options, directory):
     binary, fixture = options.binary, options.fixture
     sources = {"spatial-extinction": options.extinction_scene, "dual-hg-smoke": options.phase_scene}
     summary = {
-        "format": "sowilo.volume-coefficient-cli-costs", "format_version": 1, "verification": "running",
+        "format": "sowilo.volume-coefficient-cli-costs", "verification": "running",
         "backend": options.backend, "resolution": [SIZE, SIZE], "spp": SPP, "depth": DEPTH, "seed": SEED,
         "deadlines_seconds": {"per_scene": scene_seconds, "total": total_seconds,
             "per_process": options.render_timeout_seconds, "fixture": options.fixture_timeout_seconds,

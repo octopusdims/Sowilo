@@ -44,7 +44,7 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
         raise AssertionError(result.stderr or f"renderer exited {result.returncode}")
     metadata = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8"))
     assert metadata["scene"] == scene_path.absolute().as_posix()
-    assert metadata["format"] == "sowilo.render" and metadata["format_version"] == 2
+    assert metadata["format"] == "sowilo.render" and "format_version" not in metadata
     assert metadata["spp"] == metadata["requested_spp"] == 4 and metadata["seed"] == seed
     assert metadata["sampler"] == sampler and metadata["light_sampler"] == light
     assert metadata["tone_mapping"] == view and metadata["exposure_ev"] == exposure

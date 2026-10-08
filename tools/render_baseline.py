@@ -41,7 +41,7 @@ def capture(exe, output, backend, preview):
                 key, value = line.split("=", 1)
                 build[key] = value
     env = os.environ.copy()
-    manifest = {"format": "sowilo.baseline", "format_version": 1,
+    manifest = {"format": "sowilo.baseline",
                 "settings": SETTINGS, "backend": backend, "platform": platform.platform(),
                 "source": {"sowilo": git_state(ROOT), "runes": git_state(ROOT / "src/runes")},
                 "binary": {"path": str(exe), "sha256": digest(exe)}, "build": build,
@@ -118,9 +118,11 @@ def capture(exe, output, backend, preview):
 
 
 def compare(reference, candidate):
+    if any(manifest.get("format") != "sowilo.baseline" for manifest in (reference, candidate)):
+        raise ValueError("both manifests must describe sowilo.baseline captures")
     if not reference.get("passed") or not candidate.get("passed"):
         raise ValueError("both manifests must describe successful complete captures")
-    for field in ("format", "format_version", "settings", "backend"):
+    for field in ("settings", "backend"):
         if reference[field] != candidate[field]:
             raise ValueError(f"incompatible baseline {field}")
     if reference["cases"].keys() != candidate["cases"].keys():

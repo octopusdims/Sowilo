@@ -23,7 +23,7 @@ def fixture(candidate=None):
               "ensemble_difference": compare_exr.compare(reference, candidate, 2)}
     limits = {"linear_rgb_rmse": .2, "abs_mean_rgb": [.1, .1, .1], "abs_mean_luminance": .1}
     criteria = {
-        "schema_version": 1, "id": "synthetic-test-only", "settings": {},
+        "id": "synthetic-test-only", "settings": {},
         "requirements": {"size": [8, 8], "grid": 2, "reference_count": 3, "candidate_count": 3,
                          "distinct_image_hashes_per_ensemble": True, "nonnegative_candidate_rgb": True,
                          "settings_verification": "synthetic inputs"},
@@ -41,6 +41,22 @@ class FixedCriteriaTests(unittest.TestCase):
         evaluated = compare_exr.evaluate_criteria(result, criteria)
         self.assertTrue(evaluated["passed"])
         self.assertEqual(evaluated["checks_total"], 28)
+
+    def test_legacy_schema_version_does_not_gate_matching_criteria(self):
+        result, criteria = fixture()
+        criteria["schema_version"] = 1
+        self.assertTrue(compare_exr.evaluate_criteria(result, criteria)["passed"])
+
+    def test_missing_contract_fields_and_invalid_identifier_are_rejected(self):
+        for field in ("requirements", "reference", "global", "tiles", "settings"):
+            result, criteria = fixture()
+            del criteria[field]
+            with self.assertRaises(ValueError):
+                compare_exr.evaluate_criteria(result, criteria)
+        result, criteria = fixture()
+        criteria["id"] = 1
+        with self.assertRaises(ValueError):
+            compare_exr.evaluate_criteria(result, criteria)
 
     def test_known_energy_error(self):
         result, criteria = fixture(np.full((8, 8, 3), 1.3))
