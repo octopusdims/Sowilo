@@ -1,7 +1,9 @@
 """Bounded native CLI contracts for auto direct sampling and lighting-cache.
 
 Usage: volume_guiding_cli_tests.py BINARY BACKEND [--preview]
-       [--output-directory DIRECTORY]
+       [--output-directory DIRECTORY | --output-root DIRECTORY]
+
+An output root retains a fresh child directory per run, including failed runs.
 
 All renders run sequentially at 24x24, 4 spp, depth 4. There are 16 renders,
 or 18 with preview, with a 180-second process and 1700-second total deadline.
@@ -333,10 +335,19 @@ def main(argv=None):
     parser.add_argument("binary", type=Path)
     parser.add_argument("backend", choices=("vulkan", "metal"))
     parser.add_argument("--preview", action="store_true")
-    parser.add_argument("--output-directory", type=Path)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--output-directory", type=Path)
+    output.add_argument("--output-root", type=Path,
+                        help="retain each invocation in a fresh child directory")
     options = parser.parse_args(argv)
     options.binary = options.binary.resolve()
-    if options.output_directory:
+    if options.output_root:
+        root = options.output_root.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+        print(f"CLI evidence directory: {directory}", flush=True)
+        verify(options, directory)
+    elif options.output_directory:
         verify(options, options.output_directory.resolve())
     else:
         with tempfile.TemporaryDirectory(prefix="sowilo-volume-guiding-cli-") as directory:

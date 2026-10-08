@@ -7,6 +7,8 @@ Explicit 32 versus 11+21 batch splitting and real URM scratch replay are covered
 by the separate rayleigh-* selectors of volume_guiding_replay_tests.cpp. The CLI
 uses automatic scheduling and reports its actual submission intervals.
 Importing this module never launches a renderer.
+Use --output-root to retain a fresh child directory for each successful or failed
+run, or --output-directory to supply an explicit directory without prior artifacts.
 """
 import argparse
 import copy
@@ -167,10 +169,19 @@ def main(argv=None):
     parser.add_argument("backend", choices=("vulkan", "metal"))
     parser.add_argument("--mode", choices=("all", *MODES), default="all")
     parser.add_argument("--preview", action="store_true")
-    parser.add_argument("--output-directory", type=Path)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--output-directory", type=Path)
+    output.add_argument("--output-root", type=Path,
+                        help="retain each invocation in a fresh child directory")
     options = parser.parse_args(argv)
     options.binary = options.binary.resolve()
-    if options.output_directory:
+    if options.output_root:
+        root = options.output_root.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+        print(f"CLI evidence directory: {directory}", flush=True)
+        verify(options, directory)
+    elif options.output_directory:
         verify(options, options.output_directory.resolve())
     else:
         with tempfile.TemporaryDirectory(prefix="sowilo-rayleigh-cli-") as directory:

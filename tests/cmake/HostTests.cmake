@@ -8,6 +8,7 @@ add_test(NAME sowilo.exr.color COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/exr
     $<TARGET_FILE:sowilo_exr_read>)
 add_test(NAME sowilo.exr.comparison COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/exr_comparison_tests.py)
 add_test(NAME sowilo.baseline.contract COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/render_baseline_tests.py)
+add_test(NAME sowilo.volume_cli.output COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/volume_cli_output_tests.py)
 add_test(NAME sowilo.benchmark.backend COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/benchmark_backend_tests.py)
 add_test(NAME sowilo.benchmark.volume_guiding COMMAND ${python}
     ${CMAKE_CURRENT_SOURCE_DIR}/benchmark_volume_guiding_tests.py)
