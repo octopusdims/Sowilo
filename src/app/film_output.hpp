@@ -13,7 +13,10 @@ struct OutputPlan {
     std::filesystem::path beauty, record, log;
     std::vector<AovOutput> aovs;
 };
-[[nodiscard]] OutputPlan plan_outputs(const RenderOptions &, const std::filesystem::path &default_log);
+// Copy scene settings into options that this invocation did not set.
 void adopt_scene_render(RenderOptions &, const HostScene &);
-[[nodiscard]] OutputPlan plan_scene_output(const RenderOptions &, const HostScene &, const OutputPlan &fallback);
+// Resolve beauty, record, and AOVs after the scene is loaded.
+// --path or --out selects the location; otherwise film.file does, then out/NAME.
+[[nodiscard]] OutputPlan plan_render_output(const RenderOptions &, const HostScene &,
+                                            const std::filesystem::path &default_log);
 } // namespace sowilo

@@ -1,5 +1,5 @@
 #include "app/options.hpp"
-#include "app/output_plan.hpp"
+#include "app/film_output.hpp"
 #include <array>
 #include <iostream>
 #include <stdexcept>
@@ -39,7 +39,7 @@ int main() {
               "explicit automatic backend");
         check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
         check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
-        check(sowilo::plan_outputs(defaults, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"),
+        check(sowilo::plan_render_output(defaults, {}, "render.log").beauty == std::filesystem::path("out/scene/scene.ppm"),
               "default output directory");
         const auto custom = parse({"a.json", "--backend", "vulkan",    "--size", "1280",       "720",        "--spp",
                                    "24",     "--depth",   "12",        "--seed", "4294967295", "--exposure", "-1.5",
@@ -112,7 +112,7 @@ int main() {
         rejects({"a.json", "--log", "--time"});
         rejects({"a.json", "--film", "bmp"});
         auto output = [](std::initializer_list<std::string_view> args) {
-            return sowilo::plan_outputs(parse(args), "render.log");
+            return sowilo::plan_render_output(parse(args), {}, "render.log");
         };
         check(output({"scene.json", "--out", "test"}).beauty == "out/test/test.ppm", "named directory");
         check(output({"scene.json", "--path", "results/demo/"}).beauty == "results/demo/demo.ppm", "directory name");

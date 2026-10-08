@@ -149,12 +149,12 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     sentinel = root / "shared.log"
     sentinel.write_text("unchanged", encoding="utf-8")
     os.link(sentinel, root / "alias.ppm")
-    invoke(["--path", ".", "--out", "alias", "--log", sentinel], 2)
+    invoke(["--path", ".", "--out", "alias", "--log", sentinel], 1)
     assert sentinel.read_text() == "unchanged", "path alias was overwritten before validation"
     if os.name == "nt":
-        invoke(["--path", "case", "--out", "image", "--log", "CASE/IMAGE.PPM"], 2)
-    invoke(["--path", "new-output", "--log", "new-output"], 2)
-    invoke(["--path", "new-output", "--out", "image", "--log", "new-output/image.ppm/run.log"], 2)
+        invoke(["--path", "case", "--out", "image", "--log", "CASE/IMAGE.PPM"], 1)
+    invoke(["--path", "new-output", "--log", "new-output"], 1)
+    invoke(["--path", "new-output", "--out", "image", "--log", "new-output/image.ppm/run.log"], 1)
     log_directory = root / "log-directory"
     log_directory.mkdir()
     invoke(["--log", log_directory], 1)

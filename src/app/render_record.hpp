@@ -1,6 +1,6 @@
 #pragma once
 #include "app/render_options.hpp"
-#include "app/output_plan.hpp"
+#include "app/film_output.hpp"
 #include <nlohmann/json_fwd.hpp>
 
 namespace runes::ir {

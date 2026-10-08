@@ -1,5 +1,6 @@
 #include "app/render.hpp"
 #include "app/device.hpp"
+#include "app/film_output.hpp"
 #include "app/preview.hpp"
 #include "app/progress.hpp"
 #include "app/render_record.hpp"
@@ -34,8 +35,8 @@ double elapsed(Clock::time_point start) {
 }
 } // namespace
 
-int run_render(const runes::Context &context, RenderOptions o, const OutputPlan &plan, Clock::time_point start,
-               double validation_ms) {
+int run_render(const runes::Context &context, RenderOptions o, const std::filesystem::path &default_log,
+               Clock::time_point start, double validation_ms) {
     std::signal(SIGINT, cancel);
     std::signal(SIGTERM, cancel);
 #ifdef SIGBREAK
@@ -102,17 +103,28 @@ int run_render(const runes::Context &context, RenderOptions o, const OutputPlan 
         stages[name] = elapsed(begin);
         log.record("INFO", "stage", current + " completed in " + stages[name].dump() + " ms");
     };
+    const auto log_path = o.log.value_or(default_log);
     try {
-        log.open(plan.log);
-        log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         HostScene host;
-        stage("load_scene", [&] { host = load_scene(o.scene, &startup); });
+        try {
+            stage("load_scene", [&] { host = load_scene(o.scene, &startup); });
+        } catch (const std::exception &) {
+            try {
+                log.open(log_path);
+            } catch (const std::exception &) {
+            }
+            throw;
+        }
         adopt_scene_render(o, host);
         if (!o.size_set && host.film.resolution) {
             o.width = (*host.film.resolution)[0];
             o.height = (*host.film.resolution)[1];
         }
-        const auto outputs = plan_scene_output(o, host, plan);
+        current = "plan_output";
+        const auto outputs = plan_render_output(o, host, default_log);
+        log.open(outputs.log);
+        log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
+        log.record("INFO", "stage", "load_scene completed in " + stages["load_scene"].dump() + " ms");
         Json configuration = render_configuration(o, host, outputs);
         const auto output_manifest = render_output_manifest(outputs);
         log.record("INFO", "config", configuration.dump());

@@ -1,6 +1,5 @@
 #include "app/device.hpp"
 #include "app/options.hpp"
-#include "app/output_plan.hpp"
 #include "app/render.hpp"
 #include "core/runes.hpp"
 #include "scene/scene.hpp"
@@ -9,7 +8,6 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
-#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -17,12 +15,9 @@ int main(int argc, char **argv) {
     using namespace sowilo;
     const auto start = std::chrono::steady_clock::now();
     CliOptions cli;
-    std::optional<OutputPlan> output;
     try {
         std::vector<std::string_view> args(argv + 1, argv + argc);
         cli = parse_cli(args);
-        if (cli.command == Command::Render)
-            output = plan_outputs(cli.render, std::filesystem::path(SOWILO_PROJECT_ROOT) / "render.log");
     } catch (const std::exception &e) {
         std::cerr << "Sowilo: " << e.what() << "\nUse --help for usage.\n";
         return 2;
@@ -61,7 +56,7 @@ int main(int argc, char **argv) {
         }
         case Command::Render:
             return run_render(
-                context, cli.render, *output, start,
+                context, cli.render, std::filesystem::path(SOWILO_PROJECT_ROOT) / "render.log", start,
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         }
     } catch (const std::exception &e) {

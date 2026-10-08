@@ -263,10 +263,11 @@ scene, reference tables and shared asset caches, and exposes only the ordered
 `scene/scene.hpp`; GPU upload remains in `scene/gpu_scene.cpp`.
 
 `app/render_options.hpp` defines application configuration independently of CLI
-parsing. `app/options.cpp` parses arguments and formats help; `app/output_plan.cpp`
-derives output names and checks filesystem conflicts. The output planner has a
-separate CPU-only target, so records and rendering do not link the CLI parser.
-`core/path.hpp` shares file-name validation and UTF-8 path serialization.
+parsing. `app/options.cpp` parses arguments and formats help. After the scene
+loads, `app/film_output.cpp` applies unset fields from the scene and resolves
+the beauty, record, and AOV paths once. That resolver has a separate CPU-only
+target, so records and rendering do not link the CLI parser. `core/path.hpp`
+shares file-name validation and UTF-8 path serialization.
 
 `app/main.cpp` dispatches commands, `app/render.cpp` coordinates a render, and
 `app/render_session.cpp` schedules submissions and preview. `app/render_record.cpp`

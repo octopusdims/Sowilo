@@ -1,4 +1,4 @@
-#include "app/output_plan.hpp"
+#include "app/film_output.hpp"
 #include "core/path.hpp"
 #include <cctype>
 #include <cwctype>
@@ -34,8 +34,7 @@ bool file_is_parent(const std::filesystem::path &file, const std::filesystem::pa
     }
     return false;
 }
-} // namespace
-OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &default_log) {
+OutputPlan resolve_output(const RenderOptions &o, const std::filesystem::path &default_log) {
     auto name = o.output_name.value_or(o.scene.stem());
     if (!is_file_name(name)) throw std::invalid_argument("cannot derive a safe output name");
     std::filesystem::path directory;
@@ -71,6 +70,7 @@ OutputPlan plan_outputs(const RenderOptions &o, const std::filesystem::path &def
     }
     return plan;
 }
+} // namespace
 void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     const auto keep = [&](std::uint32_t bit) { return (o.specified & bit) == 0; };
     if (keep(cli_spp)) o.spp = scene.spp;
@@ -110,12 +110,14 @@ void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     else
         throw std::invalid_argument("film file must end in ppm, pfm, exr, or png");
 }
-OutputPlan plan_scene_output(const RenderOptions &o, const HostScene &scene, const OutputPlan &fallback) {
-    if (!scene.output_file || (o.specified & (cli_path | cli_out))) return fallback;
-    RenderOptions planned = o;
-    planned.output_name = scene.output_file->stem();
-    const auto directory = scene.output_file->parent_path();
-    planned.output_directory = directory.empty() ? std::filesystem::path(".") : directory;
-    return plan_outputs(planned, fallback.log);
+OutputPlan plan_render_output(const RenderOptions &options, const HostScene &scene,
+                              const std::filesystem::path &default_log) {
+    RenderOptions planned = options;
+    if (scene.output_file && (options.specified & (cli_path | cli_out)) == 0) {
+        planned.output_name = scene.output_file->stem();
+        const auto directory = scene.output_file->parent_path();
+        planned.output_directory = directory.empty() ? std::filesystem::path(".") : directory;
+    }
+    return resolve_output(planned, default_log);
 }
 } // namespace sowilo
