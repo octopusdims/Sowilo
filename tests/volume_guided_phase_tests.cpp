@@ -1,5 +1,5 @@
 #include "volume/guided_phase.hpp"
-#include "volume/runtime_phase.hpp"
+#include "volume/prepared_scattering_event.hpp"
 #include "test_device.hpp"
 #include <array>
 #include <cmath>
@@ -10,6 +10,9 @@
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
+namespace sowilo::gpu::volume {
+using RuntimePhaseMixture = PreparedScatteringEvent;
+}
 namespace {
 constexpr double pi = std::numbers::pi;
 void check(bool c, const char *m) {

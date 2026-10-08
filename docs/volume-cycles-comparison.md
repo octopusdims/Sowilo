@@ -22,8 +22,8 @@ Sowilo has separated scalar assets, field bindings, material coefficients and
 physical regions. Its extinction query is independent of scattering and phase,
 and events cache the complete RGB mixture. However,
 [`PhaseKind`](../src/volume/phase_descriptor.hpp) still describes only HG and
-dual HG, and [`RuntimePhaseMixture`](../src/volume/runtime_phase.hpp) stores
-anisotropy values and calls HG directly. A new phase needs a typed local closure
+dual HG, and the baseline phase mixture stored anisotropy values and called HG
+directly. A new phase needs a typed local closure
 and central sample/evaluate/PDF dispatch, with proposal moments available only
 when supported. The affine guide must not force every future phase to be HG.
 This is an extension limitation, not a discovered error in the tested HG PDFs.

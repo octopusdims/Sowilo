@@ -2,7 +2,7 @@
 #include "volume/volume_arena.hpp"
 #include "volume/runtime_traversal.hpp"
 #include "reference/volume_traversal.hpp"
-#include "volume/runtime_phase.hpp"
+#include "volume/prepared_scattering_event.hpp"
 #include "volume/runtime_emitter_sampling.hpp"
 #include "volume/phase.hpp"
 #include "reference/volume_phase.hpp"
@@ -26,6 +26,9 @@
 using namespace runes;
 using namespace sowilo;
 using sowilo::test::require;
+namespace sowilo::gpu::volume {
+using RuntimePhaseMixture = PreparedScatteringEvent;
+}
 namespace {
 using Query = gpu::volume::RuntimeMediumRayQuery;
 using QueryState = gpu::volume::RuntimeRayQueryState;
