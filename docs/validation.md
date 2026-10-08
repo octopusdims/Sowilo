@@ -16,6 +16,35 @@ are described in [volumes.md](volumes.md).
 
 ## Repeating checks
 
+The default CTest registry runs the everyday contracts. Volume coverage includes
+data/upload validation, material and phase fast paths, table/arena queries,
+tracking bounds, URM scratch replay, and native batch publication and rendering.
+The selected interpreter/native volume contracts have a 60-second Release budget
+(120 seconds in Debug).
+Native tests share a CTest resource lock so `-j` cannot overlap GPU compilation
+and rendering. Interpreter/host tests can still run concurrently.
+
+The exhaustive volume matrix is opt-in. It retains the original sample counts,
+assertions, tolerances and deadlines, including interpreter convergence checks,
+all native estimator/guide variants and CLI preview/statistics/AOV comparisons.
+These tests can take hours: tiny renders still compile large specialized shaders;
+reducing image size or SPP does not reduce that compilation cost.
+
+```sh
+cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=ON
+ctest --test-dir build-release -L volume --output-on-failure -j 1
+# Or select one exact contract from the exhaustive registry:
+ctest --test-dir build-release -R '^sowilo.volume_guiding_replay_functional.vulkan$' --output-on-failure
+# Restore the everyday registry; no rebuild is needed to change registration.
+cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=OFF
+```
+
+Set the same option in Debug or Metal build directories when full acceptance is
+needed. Report which registry was used; passing the everyday contracts is not a
+claim that the exhaustive matrix passed. `ctest -N -L volume` lists the currently
+registered volume tests. The option changes test registration only, not production
+targets, shaders or test executable defaults.
+
 Numerical diagnostics default to Debug, following Runes' `NDEBUG` convention.
 Use `-DSOWILO_ENABLE_NUMERICAL_CHECKS=ON` when validating diagnostics in an
 optimized build. Also run the normal transport/film regressions with the option

@@ -41,6 +41,10 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+CTest defaults to the everyday contracts. Set `-DSOWILO_TEST_EXTENDED=ON` at
+configuration time to register the exhaustive volume statistics and native render
+matrix. See [validation](docs/validation.md#repeating-checks) for commands and scope.
+
 On macOS, build and test the Metal renderer with native preview:
 
 ```sh
@@ -245,6 +249,19 @@ The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
 sampler, and `MegaPathIntegrator` records the mega-kernel. GPU resources are
 created and used through Runes. Algorithmic helpers remain independent of the
 mega-kernel's path state and scheduling.
+
+Within `integrator/`, `mega_path.cpp` owns resources, the single `Kernel2D`
+construction, compilation, submission, replay and readback. `path_tracing.cpp`
+records the sample/bounce loop and accumulation; `path_volume.cpp` and
+`path_surface.cpp` record its medium and surface branches. Their private
+declarations stay in `path_tracing.hpp` beside the implementations. Borrowed
+state aggregates record no DSL operations, and ordinary C++ calls across these
+translation units use the same active Runes builder. Recording count follows
+kernel construction and host calls, not whether code resides in a header.
+
+`surface/material_kind.hpp` defines the shared material enumeration and
+`material_tag` conversion used for both upload and device dispatch. Keep Mix
+leaf resolution and Interface behavior in the existing material pipeline.
 
 The root `CMakeLists.txt` keeps project options and dependency discovery.
 `src/CMakeLists.txt` defines the shared source/configuration contract; each

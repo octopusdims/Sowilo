@@ -1,4 +1,4 @@
-"""Bounded native Vulkan CLI contracts for auto direct sampling and lighting-cache.
+"""Bounded native CLI contracts for auto direct sampling and lighting-cache.
 
 Usage: volume_guiding_cli_tests.py BINARY BACKEND [--preview]
        [--output-directory DIRECTORY]
@@ -173,7 +173,8 @@ def verify(options, directory):
         write_json(path, document)
         scene_paths[case] = path
     source_files = (Path(__file__).resolve(), Path(__file__).with_name("volume_coefficient_cli_tests.py").resolve())
-    binary_files = (options.binary, *sorted(options.binary.parent.glob("*.dll")))
+    binary_files = (options.binary, *sorted(options.binary.parent.glob("*.dll")),
+                    *sorted(options.binary.parent.glob("*.dylib")))
     locked_files = {str(path): digest(path) for path in (*binary_files, environment, *scene_paths.values(), *source_files)}
     summary = {
         "format": "sowilo.volume-guiding-cli-costs", "verification": "running",
@@ -330,7 +331,7 @@ def verify(options, directory):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("backend", choices=("vulkan",))
+    parser.add_argument("backend", choices=("vulkan", "metal"))
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--output-directory", type=Path)
     options = parser.parse_args(argv)

@@ -1,4 +1,4 @@
-"""Bounded Vulkan CLI replay contracts for a Rayleigh/HG/dual-HG RGB mixture.
+"""Bounded native CLI replay contracts for a Rayleigh/HG/dual-HG RGB mixture.
 
 Each selected mode runs plain and statistics+AOV headless renders, plus preview
 when requested, at the established guiding suite's 24x24, 4 spp, depth 4.
@@ -71,9 +71,10 @@ def verify(options, directory):
     write_json(scene_path, scene(directory))
     sources = (Path(__file__).resolve(), Path(guiding.__file__).resolve(),
                Path(__file__).with_name("volume_coefficient_cli_tests.py").resolve())
-    binaries = (options.binary, *sorted(options.binary.parent.glob("*.dll")))
+    binaries = (options.binary, *sorted(options.binary.parent.glob("*.dll")),
+                *sorted(options.binary.parent.glob("*.dylib")))
     locked = {str(path): digest(path) for path in (*binaries, scene_path, *sources)}
-    summary = {"format": "sowilo.rayleigh-cli-replay", "verification": "running", "backend": "vulkan",
+    summary = {"format": "sowilo.rayleigh-cli-replay", "verification": "running", "backend": options.backend,
         "resolution": [SIZE, SIZE], "spp": SPP, "depth": DEPTH, "seed": SEED, "modes": list(modes),
         "max_render_count": render_count, "preview_requested": options.preview,
         "deadlines_seconds": {"per_process": guiding.PROCESS_SECONDS, "total": total_seconds},
@@ -92,7 +93,7 @@ def verify(options, directory):
         check(len(summary["records"]) < render_count, "Rayleigh render budget exceeded")
         sampling, direct, transmittance = MODES[mode]
         name = "rayleigh-" + mode + ("-preview" if preview else "-counted" if counted else "-plain")
-        arguments = [options.binary, scene_path, "--backend", "vulkan", "--size", SIZE, SIZE,
+        arguments = [options.binary, scene_path, "--backend", options.backend, "--size", SIZE, SIZE,
             "--spp", SPP, "--depth", DEPTH, "--seed", SEED, "--film", "exr", "--path", directory,
             "--out", name, "--log", directory / f"{name}.renderer.log", "--time", "--volume-sampling", sampling, "--volume-direct-sampling", direct,
             "--transmittance", transmittance, "--volume-direction-guide", "lighting-cache"]
@@ -106,7 +107,7 @@ def verify(options, directory):
               "native validation error in Rayleigh renderer log")
         record = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
         guiding.validate_submissions(record)
-        expected = {"backend": "vulkan", "seed": SEED, "volume_sampling": sampling,
+        expected = {"backend": options.backend, "seed": SEED, "volume_sampling": sampling,
             "volume_direct_sampling": direct, "volume_direct_sampling_requested": direct,
             "volume_direct_sampling_effective": direct, "transmittance": transmittance,
             "volume_direction_guide": "lighting-cache", "preview": preview}
@@ -163,7 +164,7 @@ def verify(options, directory):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("backend", choices=("vulkan",))
+    parser.add_argument("backend", choices=("vulkan", "metal"))
     parser.add_argument("--mode", choices=("all", *MODES), default="all")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--output-directory", type=Path)

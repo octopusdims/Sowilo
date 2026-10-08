@@ -16,6 +16,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string_view>
 
 using namespace sowilo;
 using namespace runes;
@@ -510,12 +511,17 @@ void scaled_material_support(Device &device) {
 int main(int argc, char **argv) {
     try {
         const std::string backend = argc > 1 ? argv[1] : "interpreter";
+        const std::string_view selection = argc > 2 ? argv[2] : "all";
+        check(argc <= 3 && (selection == "all" || selection == "contracts"),
+              "volume material selection must be all or contracts");
         auto device = sowilo::test::device(backend);
         const auto count = backend == "interpreter" ? 4096u : 32768u;
-        sampling_contract(device, count);
-        phase_contract(device, count);
+        if (selection == "all") {
+            sampling_contract(device, count);
+            phase_contract(device, count);
+        }
         source_and_fast_paths(device);
-        independent_source_estimator_contract(device, count);
+        if (selection == "all") independent_source_estimator_contract(device, count);
         scaled_material_support(device);
         return 0;
     } catch (const std::exception &e) {

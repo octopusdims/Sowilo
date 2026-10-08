@@ -9,7 +9,7 @@ endif()
 add_test(NAME sowilo.cli.render.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_render_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend} ${cli_preview_argument})
 set_tests_properties(sowilo.cli.render.${backend} PROPERTIES TIMEOUT 400)
-if(SOWILO_ENABLE_OPENVDB)
+if(SOWILO_TEST_EXTENDED AND SOWILO_ENABLE_OPENVDB)
     # Keep the complete CLI render comparisons in one process.
     # Six renders, plus two preview renders when requested; every
     # child process and the whole script have explicit deadlines.
@@ -51,16 +51,16 @@ if(SOWILO_ENABLE_OPENVDB)
         --total-margin-seconds "$<IF:$<CONFIG:Debug>,120,60>"
         --output-directory "${PROJECT_BINARY_DIR}/volume-coefficient-cli-${backend}-$<CONFIG>")
 endif()
-if(backend STREQUAL "vulkan")
-    add_test(NAME sowilo.volume_guiding_cli.vulkan COMMAND ${python}
-        ${CMAKE_CURRENT_SOURCE_DIR}/volume_guiding_cli_tests.py $<TARGET_FILE:sowilo> vulkan ${cli_preview_option}
-        --output-directory "${PROJECT_BINARY_DIR}/volume-guiding-cli-vulkan-$<CONFIG>")
-    set_tests_properties(sowilo.volume_guiding_cli.vulkan PROPERTIES TIMEOUT 1800)
+if(SOWILO_TEST_EXTENDED)
+    add_test(NAME sowilo.volume_guiding_cli.${backend} COMMAND ${python}
+        ${CMAKE_CURRENT_SOURCE_DIR}/volume_guiding_cli_tests.py $<TARGET_FILE:sowilo> ${backend} ${cli_preview_option}
+        --output-directory "${PROJECT_BINARY_DIR}/volume-guiding-cli-${backend}-$<CONFIG>")
+    set_tests_properties(sowilo.volume_guiding_cli.${backend} PROPERTIES TIMEOUT 1800)
     foreach(rayleigh_case IN ITEMS collision-rrt functional-rrt mis-rrt functional-urm)
-        set(test_name sowilo.volume_rayleigh_cli_${rayleigh_case}.vulkan)
+        set(test_name sowilo.volume_rayleigh_cli_${rayleigh_case}.${backend})
         add_test(NAME ${test_name} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/volume_rayleigh_cli_tests.py
-            $<TARGET_FILE:sowilo> vulkan --mode ${rayleigh_case} ${cli_preview_option}
-            --output-directory "${PROJECT_BINARY_DIR}/volume-rayleigh-cli-${rayleigh_case}-$<CONFIG>")
+            $<TARGET_FILE:sowilo> ${backend} --mode ${rayleigh_case} ${cli_preview_option}
+            --output-directory "${PROJECT_BINARY_DIR}/volume-rayleigh-cli-${rayleigh_case}-${backend}-$<CONFIG>")
         set_tests_properties(${test_name} PROPERTIES TIMEOUT 600)
     endforeach()
 endif()

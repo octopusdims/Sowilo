@@ -353,7 +353,7 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
 int main(int argc, char **argv) {
     try {
         const std::string_view backend = argc > 1 ? argv[1] : "vulkan";
-        check(backend == "vulkan", "this production guiding replay test validates Vulkan only");
+        check(backend == "vulkan" || backend == "metal", "guiding replay requires a native backend");
         const std::string_view requested = argc > 2 ? argv[2] : "all";
         auto configuration = requested;
         const bool rayleigh = configuration.starts_with("rayleigh-");

@@ -1,6 +1,10 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(python "${Python3_EXECUTABLE}" -B)
 
+# The exhaustive volume matrix recompiles many production shaders and runs
+# Monte Carlo convergence checks in the interpreter. Keep it opt-in.
+option(SOWILO_TEST_EXTENDED "Register exhaustive volume statistics and native render matrices" OFF)
+
 # Debug builds receive twice the Release budget.
 function(sowilo_add_budgeted_test name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "RELEASE_TIMEOUT" "COMMAND")
@@ -41,6 +45,19 @@ endif()
 get_property(sowilo_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${sowilo_tests} PROPERTIES WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
 foreach(test_name IN LISTS sowilo_tests)
+    if(test_name MATCHES "^sowilo\\.volume")
+        if(SOWILO_TEST_EXTENDED AND NOT test_name STREQUAL "sowilo.volume_direct_strategy")
+            set_property(TEST ${test_name} APPEND PROPERTY LABELS "volume;extended")
+        else()
+            set_property(TEST ${test_name} APPEND PROPERTY LABELS "volume;quick")
+        endif()
+    else()
+        set_property(TEST ${test_name} APPEND PROPERTY LABELS quick)
+    endif()
+    if(test_name MATCHES "\\.(vulkan|metal)$" OR test_name STREQUAL "sowilo.preview")
+        # Native shader compilation and rendering share a device even with -j.
+        set_tests_properties(${test_name} PROPERTIES RESOURCE_LOCK sowilo_native_gpu)
+    endif()
     if(test_name MATCHES "vulkan$")
         set_tests_properties(${test_name} PROPERTIES
             FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")

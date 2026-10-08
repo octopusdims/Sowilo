@@ -79,18 +79,24 @@ foreach(suite IN ITEMS volume_direction_guide volume_guided_phase)
     target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_volume_guiding sowilo_gpu_volumes
         sowilo_volume_data sowilo_nanovdb sowilo_device Runes::Interpreter)
 endforeach()
-if(SOWILO_ENABLE_VULKAN)
+if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL)
     add_executable(sowilo_volume_guiding_replay_tests volume_guiding_replay_tests.cpp)
     target_link_libraries(sowilo_volume_guiding_replay_tests PRIVATE
         sowilo_integrator sowilo_scene sowilo_nanovdb sowilo_device Runes::Interpreter)
 endif()
 
-foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_extinction volume_transport
-        volume_traversal volume_direct volume_direct_numeric volume_function volume_light volume_aggregate
-        volume_arena volume_runtime)
-    add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
-endforeach()
+if(SOWILO_TEST_EXTENDED)
+    foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_extinction volume_transport
+            volume_traversal volume_direct volume_direct_numeric volume_function volume_light volume_aggregate
+            volume_arena volume_runtime)
+        add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
+    endforeach()
+    foreach(suite IN ITEMS volume_direction_guide volume_guided_phase)
+        add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
+    endforeach()
+else()
+    set(backend interpreter)
+    include(${CMAKE_CURRENT_LIST_DIR}/VolumeQuickTests.cmake)
+    unset(backend)
+endif()
 add_test(NAME sowilo.volume_direct_strategy COMMAND sowilo_volume_direct_strategy_tests)
-foreach(suite IN ITEMS volume_direction_guide volume_guided_phase)
-    add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
-endforeach()

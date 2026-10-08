@@ -9,6 +9,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string_view>
 
 using namespace runes;
 using namespace sowilo;
@@ -356,17 +357,22 @@ void rayleigh_contract(Device &device, unsigned regions_count, unsigned count) {
 } // namespace
 int main(int argc, char **argv) {
     try {
-        descriptor_contract();
         const std::string backend = argc > 1 ? argv[1] : "interpreter";
+        const std::string_view selection = argc > 2 ? argv[2] : "all";
+        check(argc <= 3 && (selection == "all" || selection == "contracts"),
+              "volume phase selection must be all or contracts");
+        descriptor_contract();
         auto device = sowilo::test::device(backend);
         zero_support_validation(device);
-        overlap_contract(device, backend == "interpreter" ? 4096u : 32768u);
+        if (selection == "all") overlap_contract(device, backend == "interpreter" ? 4096u : 32768u);
         spatial_phase_contract(device);
         dilute_phase_contract(device);
-        const unsigned rayleigh_count = backend == "interpreter" ? 2048u : 32768u;
-        rayleigh_contract(device, 1, rayleigh_count);
-        rayleigh_contract(device, 3, rayleigh_count);
-        rayleigh_contract(device, 69, rayleigh_count);
+        if (selection == "all") {
+            const unsigned rayleigh_count = backend == "interpreter" ? 2048u : 32768u;
+            rayleigh_contract(device, 1, rayleigh_count);
+            rayleigh_contract(device, 3, rayleigh_count);
+            rayleigh_contract(device, 69, rayleigh_count);
+        }
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

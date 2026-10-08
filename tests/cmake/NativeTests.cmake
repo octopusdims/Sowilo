@@ -1,4 +1,15 @@
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
+foreach(suite IN ITEMS film_response camera sampling matte bsdf conductor dielectric coated_diffuse
+        coating diffuse_transmission checker environment area material texture_graph surface_mapping
+        shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
+    add_test(NAME sowilo.${suite}.${backend} COMMAND sowilo_${suite}_tests ${backend})
+endforeach()
+set_tests_properties(sowilo.mega_path.${backend} PROPERTIES TIMEOUT 180)
+if(NOT SOWILO_TEST_EXTENDED)
+    include(${CMAKE_CURRENT_LIST_DIR}/VolumeQuickTests.cmake)
+    return()
+endif()
+
 if(backend STREQUAL "vulkan")
     foreach(contract IN ITEMS low-taps endpoint-taps biased)
         sowilo_add_budgeted_test(sowilo.volume_urm_fold_${contract}.vulkan RELEASE_TIMEOUT 600
@@ -10,9 +21,7 @@ if(backend STREQUAL "vulkan")
     endforeach()
 endif()
 foreach(suite IN ITEMS volume_data volume_field volume_material volume_phase volume_traversal
-        volume_direct_numeric film_response camera sampling matte bsdf conductor dielectric coated_diffuse
-        coating diffuse_transmission checker environment area material texture_graph surface_mapping
-        shared_geometry aov mega_path alpha_visibility manifold manifold_roots)
+        volume_direct_numeric)
     add_test(NAME sowilo.${suite}.${backend} COMMAND sowilo_${suite}_tests ${backend})
 endforeach()
 sowilo_add_budgeted_test(sowilo.volume_transport.${backend} RELEASE_TIMEOUT 300
@@ -61,7 +70,6 @@ foreach(contract IN ITEMS boundary_thermal_material_proposal native_integration 
     sowilo_add_budgeted_test(sowilo.volume_light_${contract}.${backend} RELEASE_TIMEOUT 300
         COMMAND sowilo_volume_light_tests ${backend} ${contract})
 endforeach()
-set_tests_properties(sowilo.mega_path.${backend} PROPERTIES TIMEOUT 180)
 foreach(suite IN ITEMS volume_direction_guide volume_guided_phase volume_aggregate)
     add_test(NAME sowilo.${suite}.${backend} COMMAND sowilo_${suite}_tests ${backend})
     set_tests_properties(sowilo.${suite}.${backend} PROPERTIES TIMEOUT 400)
@@ -198,17 +206,15 @@ foreach(suite IN ITEMS volume_function volume_function_compact)
             COMMAND sowilo_${suite}_tests ${backend} ${contract})
     endforeach()
 endforeach()
-if(backend STREQUAL "vulkan")
-    sowilo_add_budgeted_test(sowilo.volume_guiding_replay.vulkan RELEASE_TIMEOUT 600
-        COMMAND sowilo_volume_guiding_replay_tests vulkan collision-rrt)
-    sowilo_add_budgeted_test(sowilo.volume_guiding_replay_mis.vulkan RELEASE_TIMEOUT 600
-        COMMAND sowilo_volume_guiding_replay_tests vulkan mis-rrt)
-    sowilo_add_budgeted_test(sowilo.volume_guiding_replay_functional.vulkan RELEASE_TIMEOUT 600
-        COMMAND sowilo_volume_guiding_replay_tests vulkan functional-urm)
-    foreach(replay_case IN ITEMS collision-rrt functional-rrt mis-rrt functional-urm)
-        sowilo_add_budgeted_test(sowilo.volume_rayleigh_replay_${replay_case}.vulkan RELEASE_TIMEOUT 600
-            COMMAND sowilo_volume_guiding_replay_tests vulkan rayleigh-${replay_case})
-    endforeach()
-    sowilo_add_budgeted_test(sowilo.volume_guiding_manifold.vulkan RELEASE_TIMEOUT 600
-        COMMAND sowilo_manifold_tests vulkan volume-guiding)
-endif()
+sowilo_add_budgeted_test(sowilo.volume_guiding_replay.${backend} RELEASE_TIMEOUT 600
+    COMMAND sowilo_volume_guiding_replay_tests ${backend} collision-rrt)
+sowilo_add_budgeted_test(sowilo.volume_guiding_replay_mis.${backend} RELEASE_TIMEOUT 600
+    COMMAND sowilo_volume_guiding_replay_tests ${backend} mis-rrt)
+sowilo_add_budgeted_test(sowilo.volume_guiding_replay_functional.${backend} RELEASE_TIMEOUT 600
+    COMMAND sowilo_volume_guiding_replay_tests ${backend} functional-urm)
+foreach(replay_case IN ITEMS collision-rrt functional-rrt mis-rrt functional-urm)
+    sowilo_add_budgeted_test(sowilo.volume_rayleigh_replay_${replay_case}.${backend} RELEASE_TIMEOUT 600
+        COMMAND sowilo_volume_guiding_replay_tests ${backend} rayleigh-${replay_case})
+endforeach()
+sowilo_add_budgeted_test(sowilo.volume_guiding_manifold.${backend} RELEASE_TIMEOUT 600
+    COMMAND sowilo_manifold_tests ${backend} volume-guiding)
