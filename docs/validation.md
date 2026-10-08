@@ -30,6 +30,16 @@ all native estimator/guide variants and CLI preview/statistics/AOV comparisons.
 These tests can take hours: tiny renders still compile large specialized shaders;
 reducing image size or SPP does not reduce that compilation cost.
 
+The guiding replay test is an integration contract, not a statistical proof that
+an estimator is unbiased. It compares 32 samples against 11+21, checks Film/AOV
+bits and committed counters, and forces URM scratch growth and replay. It also
+checks that pending batches cannot expose Film/AOV data and that instrumentation
+does not change the number of replay stages. Its four URM integrator instances
+require three shader variants: whole and split share one pipeline; disabling
+statistics and/or AOVs exercises two different specializations. Construction logs
+report cache hits and native compilation time when available. These variants
+cannot be removed without losing the corresponding instrumentation contracts.
+
 ```sh
 cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=ON
 ctest --test-dir build-release -L volume --output-on-failure -j 1

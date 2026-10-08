@@ -2,6 +2,7 @@
 #include "test_device.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -742,6 +743,98 @@ void conservative_local_frames(Device &device) {
     std::cout << "aggregate ill-conditioned shear, distant thin local ray frames and numerical fallback passed\n";
 }
 
+void conservative_clip_edges(Device &device) {
+    enum class Expected { Miss, EnclosesUnit, FullRange };
+    struct Case {
+        float4 origin, direction, options;
+        Expected expected;
+    };
+    const float scale = 32.f * std::numeric_limits<float>::epsilon();
+    const float bias = 32.f * std::numeric_limits<float>::min();
+    const float tiny = std::numeric_limits<float>::denorm_min();
+    const float huge = std::numeric_limits<float>::max();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<Case> cases;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        for (float sign : {-1.f, 1.f}) {
+            float4 origin{.5f, .5f, .5f, 0.f}, direction{-0.f, 0.f, -0.f, 0.f};
+            origin[axis] = sign > 0.f ? -1.f : 2.f;
+            direction[axis] = sign;
+            cases.push_back({origin, direction, {0.f, 3.f, scale, bias}, Expected::EnclosesUnit});
+            auto outside = origin;
+            outside[(axis + 1u) % 3u] = 2.f;
+            cases.push_back({outside, direction, {0.f, 3.f, scale, bias}, Expected::Miss});
+        }
+        for (float zero : {-0.f, 0.f, -tiny, tiny}) {
+            float4 direction{};
+            direction[axis] = zero;
+            cases.push_back({{.5f, .5f, .5f, 0.f}, direction, {0.f, 1.f, scale, bias}, Expected::FullRange});
+        }
+        for (float invalid : {-inf, inf, nan}) {
+            float4 origin{.5f, .5f, .5f, 0.f}, direction{};
+            origin[axis] = invalid;
+            cases.push_back({origin, direction, {0.f, 1.f, scale, bias}, Expected::Miss});
+            origin[axis] = .5f;
+            direction[axis] = invalid;
+            cases.push_back({origin, direction, {0.f, 1.f, scale, bias}, Expected::Miss});
+        }
+    }
+    for (float uncertain : {huge, inf, nan}) {
+        cases.push_back({{100, 100, 100, 0}, {1, 0, 0, 0}, {.25f, 4.f, scale, uncertain}, Expected::FullRange});
+    }
+    // X tightens the interval before a later axis overflows its quotient.
+    // The sticky uncertainty must discard that partial clip on either axis.
+    for (unsigned axis : {1u, 2u}) {
+        float4 origin{-1.f, .5f, .5f, 0.f};
+        origin[axis] = 10.f;
+        cases.push_back(
+            {origin, {1, 0, 0, 0}, {.25f, 4.f, 0.f, std::numeric_limits<float>::min()}, Expected::FullRange});
+    }
+    cases.push_back({{.5f, .5f, .5f, 0}, {}, {0.f, huge, scale, bias}, Expected::FullRange});
+    std::vector<float4> input;
+    for (const auto &test : cases) {
+        input.push_back(test.origin);
+        input.push_back(test.direction);
+        input.push_back(test.options);
+    }
+    const auto data = require(device.create_buffer<float4>(input));
+    const auto output = device.create_buffer<uint3>(cases.size());
+    // One data-driven kernel covers every axis and exceptional value. Scene
+    // variations must not create another copy of the clipping shader.
+    Kernel1D kernel = [](BufferRead<float4> data, BufferWrite<uint3> out) {
+        using namespace sowilo::gpu;
+        using namespace sowilo::gpu::volume;
+        const auto id = dispatch_id().x;
+        const auto origin = data.read(id * 3u), direction = data.read(id * 3u + 1u), options = data.read(id * 3u + 2u);
+        const auto interval =
+            aggregate_interval(xyz(origin), xyz(direction), extract<1>(options), Float3{float3{}},
+                               Float3{float3{1, 1, 1}}, extract<0>(options), extract<2>(options), extract<3>(options));
+        out.write(id, make_uint3(cast<unsigned>(interval.hit.load()), bitcast<unsigned>(interval.begin.load()),
+                                 bitcast<unsigned>(interval.end.load())));
+    };
+    const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(data, output), static_cast<unsigned>(cases.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        const auto &test = cases[i];
+        check(bool(actual[i][0]) == (test.expected != Expected::Miss),
+              "conservative clip edge hit " + std::to_string(i));
+        if (test.expected == Expected::EnclosesUnit) {
+            const auto begin = std::bit_cast<float>(actual[i][1]), end = std::bit_cast<float>(actual[i][2]);
+            check(std::isfinite(begin) && std::isfinite(end) && begin <= 1.f && end >= 2.f,
+                  "conservative clip edge does not enclose exact unit-box intersection");
+        } else if (test.expected == Expected::FullRange) {
+            check(actual[i][1] == std::bit_cast<unsigned>(test.options[0]) &&
+                      actual[i][2] == std::bit_cast<unsigned>(test.options[1]),
+                  "conservative clip fallback/inside ray changed the original interval");
+        }
+    }
+    std::cout << "conservative clip " << cases.size() << " axis/zero/subnormal/nonfinite/fallback cases passed\n";
+}
+
 void cone_huge_limit_scaling(Device &device) {
     std::size_t nodes = 0u, closest_nodes = 0u;
     std::uint64_t hash = 0u, closest_hash = 0u;
@@ -795,6 +888,7 @@ int main(int argc, char **argv) {
         disjoint_scaling(device);
         overlap_and_geometry(device);
         conservative_local_frames(device);
+        conservative_clip_edges(device);
         cone_huge_limit_scaling(device);
         std::cout << "aggregate structural, brute-force ray/point, activation, overlap and scaling checks passed\n";
         return 0;

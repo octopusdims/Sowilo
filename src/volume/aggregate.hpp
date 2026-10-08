@@ -152,9 +152,25 @@ inline AggregateInterval aggregate_interval(V3 origin, V3 direction, F limit, V3
                         });
                 });
             };
-            cone_axis(extract<0>(origin), extract<0>(direction), extract<0>(lower), extract<0>(upper));
-            cone_axis(extract<1>(origin), extract<1>(direction), extract<1>(lower), extract<1>(upper));
-            cone_axis(extract<2>(origin), extract<2>(direction), extract<2>(lower), extract<2>(upper));
+            // Record the conservative clip once; each axis retains its original
+            // arithmetic and x/y/z order, including the sticky uncertain state.
+            for_(3u, [&](UInt axis_index) {
+                Var<float> o = extract<0>(origin), d = extract<0>(direction), lo = extract<0>(lower),
+                           hi = extract<0>(upper);
+                if_(axis_index == 1u, [&] {
+                    o.store(extract<1>(origin));
+                    d.store(extract<1>(direction));
+                    lo.store(extract<1>(lower));
+                    hi.store(extract<1>(upper));
+                });
+                if_(axis_index == 2u, [&] {
+                    o.store(extract<2>(origin));
+                    d.store(extract<2>(direction));
+                    lo.store(extract<2>(lower));
+                    hi.store(extract<2>(upper));
+                });
+                cone_axis(o.load(), d.load(), lo.load(), hi.load());
+            });
             if_else(
                 uncertain.load(),
                 [&] {

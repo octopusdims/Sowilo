@@ -71,6 +71,13 @@ MegaPathIntegrator construct_integrator(runes::Device &device, const GpuScene &g
     const auto observer = preparation_progress(label);
     MegaPathIntegrator result(device, geometry, resources, width, height, settings, observer);
     std::cout << "host construction=" << label << " device_compile_ms=" << result.compile_ms() << std::endl;
+    const auto &diagnostics = result.compilation_diagnostics();
+    std::cout << "host compilation=" << label << " backend_cache_hit=" << diagnostics.backend_cache_hit;
+    if (diagnostics.specialization_cache_hit)
+        std::cout << " specialization_cache_hit=" << *diagnostics.specialization_cache_hit;
+    if (diagnostics.native_pipeline_creation_ms)
+        std::cout << " native_pipeline_ms=" << *diagnostics.native_pipeline_creation_ms;
+    std::cout << std::endl;
     stage.finish();
     return result;
 }
@@ -214,6 +221,18 @@ unsigned complete_urm(runes::Device &device, MegaPathIntegrator &integrator, uns
             check(same_statistics(previous, integrator.volume_statistics()), label + " candidate published counters");
             stage.finish();
         }
+        auto rejects_pending = [&](auto read) {
+            bool rejected = false;
+            try {
+                read();
+            } catch (const std::logic_error &) {
+                rejected = true;
+            }
+            check(rejected, label + " exposed a pending candidate or commit");
+        };
+        rejects_pending([&] { (void)integrator.film(); });
+        rejects_pending([&] { (void)integrator.gpu_film(); });
+        for (const auto aov : aovs) rejects_pending([&] { (void)integrator.aov(aov); });
         const auto result = [&] {
             HostStage stage(stage_label + "/poll-batch");
             const auto batch = integrator.poll_batch();
@@ -313,7 +332,11 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
     plain_settings.aovs = 0;
     plain_settings.volume_statistics = false;
     auto plain = construct_integrator(device, geometry, resources, plain_settings, label + "/plain");
-    (void)render_batch(device, plain, samples, label + "/plain");
+    if (transmittance == TransmittanceKind::UnbiasedRayMarching)
+        check(complete_urm(device, plain, samples, label + "/plain") == stages,
+              label + " statistics/AOV switches changed URM replay decisions");
+    else
+        (void)render_batch(device, plain, samples, label + "/plain");
     HostStage plain_readback(label + "/compare-plain-film-status");
     same_film(whole.film(), plain.film(), label + " statistics/AOV switches changed beauty");
     check(same_statistics(plain.volume_statistics(), VolumeStatistics{}), label + " disabled counters were published");
@@ -329,7 +352,8 @@ void exercise(runes::Device &device, const HostScene &host, const GpuScene &geom
         uninstrumented_settings.volume_statistics = false;
         auto uninstrumented =
             construct_integrator(device, geometry, resources, uninstrumented_settings, label + "/uninstrumented-aovs");
-        (void)render_batch(device, uninstrumented, samples, label + "/uninstrumented-aovs");
+        check(complete_urm(device, uninstrumented, samples, label + "/uninstrumented-aovs") == stages,
+              label + " statistics switch changed URM replay decisions");
         HostStage aov_readback(label + "/compare-uninstrumented-aovs-status");
         same_film(whole.film(), uninstrumented.film(), label + " statistics switch changed URM beauty");
         for (const auto aov : aovs)
