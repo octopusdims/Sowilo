@@ -98,7 +98,6 @@ int main() {
                 "the selected Runes device does not support window presentation");
         caps.ray_tracing = true;
         require_render_capabilities(caps, false);
-        require_render_capabilities(caps, true, true, true);
         rejects([&] { require_render_capabilities(caps, true); },
                 "the selected Runes device does not support window presentation");
         caps.presentation = true;

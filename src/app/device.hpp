@@ -11,6 +11,5 @@ void register_native_backends(runes::Context &, unsigned cpu_threads = 0, const 
 [[nodiscard]] std::string select_backend(const runes::Context &, std::string_view requested);
 [[nodiscard]] std::expected<runes::Device, runes::Error> create_backend_device(const runes::Context &,
                                                                                std::string_view selected);
-void require_render_capabilities(const runes::DeviceCapabilities &, bool preview, bool trace_surfaces = true,
-                                 bool software_preview = false);
+void require_render_capabilities(const runes::DeviceCapabilities &, bool preview, bool trace_surfaces = true);
 } // namespace sowilo

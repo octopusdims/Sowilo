@@ -76,10 +76,9 @@ std::expected<runes::Device, runes::Error> create_backend_device(const runes::Co
                                             .message = "requested backend was not built: " + std::string(selected)});
     return context.create_device(selected);
 }
-void require_render_capabilities(const runes::DeviceCapabilities &caps, bool preview, bool trace_surfaces,
-                                 bool software_preview) {
+void require_render_capabilities(const runes::DeviceCapabilities &caps, bool preview, bool trace_surfaces) {
     if (trace_surfaces && !caps.ray_tracing) throw std::runtime_error("backend/device lacks ray tracing");
-    if (preview && !caps.presentation && !software_preview)
+    if (preview && !caps.presentation)
         throw std::invalid_argument("the selected Runes device does not support window presentation");
 }
 } // namespace sowilo

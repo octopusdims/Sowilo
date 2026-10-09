@@ -139,8 +139,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             device = check_gpu(create_backend_device(context, o.backend));
             o.backend = backend_name(*device);
             configuration["backend"] = o.backend;
-            require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty(),
-                                        o.backend == "cpu" && Preview::available());
+            require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty());
             if (o.preview) preview = std::make_unique<Preview>(*device, o.width, o.height);
         });
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
@@ -244,6 +243,9 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                        .presentation_visible = [&] { return preview && preview->drawable_available(); },
                                        .idle = [](auto delay) { std::this_thread::sleep_for(delay); }};
             session_result = RenderSession{o.spp, bool(preview), std::move(callbacks)}.run();
+            // The final CPU frame is handed off at completion and has no next
+            // session tick. Give event polling a chance to paint it before exit.
+            if (preview && !session_result.cancelled) (void)preview->poll();
             progress.finish(completed);
         });
         const auto stopped = session_result.cancelled;

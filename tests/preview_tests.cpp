@@ -40,7 +40,7 @@ int main() {
         unsigned frames = 0;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
         while (preview.poll() && frames < 3 && std::chrono::steady_clock::now() < deadline) {
-            const ToneSettings frame_settings{.exposure_ev = .7f,
+            const ToneSettings frame_settings{.exposure_ev = frames == 2 ? 300.f : .7f,
                                               .mapping = frames == 1 ? ToneMapping::Reinhard : ToneMapping::Standard};
             if (preview.present(gpu, frame_settings)) {
                 ++frames;
@@ -50,6 +50,7 @@ int main() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         if (frames != 3) throw std::runtime_error("preview did not present three actual frames");
+        (void)preview.poll(); // Paint the final handed-off frame before closing.
         if (film.width() != width || film.height() != height || display_pixels(film, settings) != before)
             throw std::runtime_error("display resizing changed the fixed-resolution film");
         preview.close();

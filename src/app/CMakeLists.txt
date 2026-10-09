@@ -22,7 +22,7 @@ target_link_libraries(sowilo_options PUBLIC sowilo_core)
 add_library(sowilo_preview STATIC preview.cpp)
 target_link_libraries(sowilo_preview PUBLIC sowilo_display)
 if(sowilo_native_preview)
-    target_link_libraries(sowilo_preview PRIVATE Runes::Window)
+    target_link_libraries(sowilo_preview PRIVATE Runes::GUI)
     target_compile_definitions(sowilo_preview PRIVATE SOWILO_PREVIEW_WINDOW=1)
 endif()
 

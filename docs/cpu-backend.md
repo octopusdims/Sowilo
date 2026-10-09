@@ -24,9 +24,13 @@ reported separately when available. Verified object-cache hits skip O3 and nativ
 code generation while preserving optimized LLVM diagnostics. Fast math remains
 disabled by the renderer.
 
-CPU preview converts the last completed full-frame batch with the existing tone
-mapper and calls `Runes::Window::present_rgba8`. Windows uses GDI, X11 uses native
-images and Wayland uses bounded shared-memory buffers with release callbacks.
-Resize redraws the retained complete frame. Window events continue during CPU
-renderer preparation and rendering; closing or cancellation drains the current
-batch and exports only completed samples under the existing session contract.
+CPU and GPU preview use the same Display conversion, RGBA32F Texture, Swapchain
+and Stream. Exposure, tone mapping and sRGB conversion remain in Display. The CPU
+stream consumes the texture into an owned RGBA8 frame; Runes::GUI scales and paints
+that frame on the window thread during event polling, using GDI, X11 images or
+Wayland shared memory. Submission completion allows texture reuse without waiting
+for UI painting. Frame reservations are bounded by the swapchain buffer count.
+Resize redraws the retained successful frame, and the initial black frame maps a
+Wayland window before compilation. Window events continue during CPU renderer
+preparation and rendering; closing or cancellation drains the current batch and
+exports only completed samples under the existing session contract.
