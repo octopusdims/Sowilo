@@ -1,10 +1,12 @@
 #pragma once
+#include "sampler/sobol_directions.hpp"
 #include <array>
 #include <cstdint>
 #include <runes/dsl.hpp>
 #include <runes/runtime.hpp>
 
 namespace sowilo::sampling {
+inline constexpr unsigned sobol_dimensions = 128;
 // Primitive polynomials and initial direction numerators for the first
 // 32 Sobol dimensions. Dimension zero is van der Corput.
 inline constexpr auto sobol_directions = [] {
@@ -43,7 +45,7 @@ inline constexpr auto sobol_directions = [] {
                                           {7, 37, {1, 1, 3, 9, 25, 29, 41}},
                                           {7, 41, {1, 3, 5, 13, 23, 1, 55}},
                                           {7, 42, {1, 3, 7, 3, 13, 59, 17}}}};
-    std::array<std::uint32_t, 1024> table{};
+    std::array<std::uint32_t, sobol_dimensions * 32> table{};
     for (unsigned bit = 0; bit < 32; ++bit) table[bit] = 1u << (31 - bit);
     for (unsigned d = 1; d < 32; ++d) {
         const auto &s = seeds[d - 1];
@@ -56,6 +58,8 @@ inline constexpr auto sobol_directions = [] {
             v[bit - 1] = value;
         }
     }
+    for (unsigned i = 0; i < detail::additional_sobol_directions.size(); ++i)
+        table[32 * 32 + i] = detail::additional_sobol_directions[i];
     return table;
 }();
 template <typename U> auto sobol_hash(U a, U b, U c, U d) {
@@ -70,7 +74,7 @@ template <typename U> auto sobol_hash(U a, U b, U c, U d) {
 inline std::uint32_t sobol_word(std::uint64_t seed, std::uint32_t pixel, std::uint32_t sample,
                                 std::uint32_t dimension) {
     const auto lo = static_cast<std::uint32_t>(seed), hi = static_cast<std::uint32_t>(seed >> 32);
-    if (dimension >= 32) return sobol_hash(pixel, sample, dimension, lo ^ hi);
+    if (dimension >= sobol_dimensions) return sobol_hash(pixel, sample, dimension, lo ^ hi);
     auto word = sobol_hash(pixel, dimension, lo, hi);
     for (unsigned bit = 0; bit < 32; ++bit)
         if ((sample >> bit) & 1u) word ^= sobol_directions[dimension * 32 + bit];
@@ -94,7 +98,7 @@ class SobolSampler {
         using namespace runes;
         Var<std::uint32_t> word = 0u;
         if_else(
-            dimension_.load() < 32u,
+            dimension_.load() < sampling::sobol_dimensions,
             [&] {
                 word.store(sampling::sobol_hash(pixel_.load(), dimension_.load(), seed_.load(), UInt{high_}));
                 for_(0u, 32u, 1u, [&](UInt bit) {

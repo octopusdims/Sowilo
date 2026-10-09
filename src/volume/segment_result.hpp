@@ -40,11 +40,12 @@ inline MediumContinuation medium_continuation(const Collision &collision, V3 bet
 }
 inline MediumSegmentResult sample_collision_segment(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
                                                     V3 incident, UInt seed, Var<std::uint32_t> &invalid, UInt medium,
-                                                    TrackingStatistics *statistics = nullptr) {
+                                                    TrackingStatistics *statistics = nullptr,
+                                                    bool stratified_first = false) {
     MediumSegmentResult result;
     Var<runes::float3> beta = incident;
-    const auto collision =
-        sample(volumes, origin, direction, limit, beta, seed, invalid, medium, &result.source_radiance, statistics);
+    const auto collision = sample(volumes, origin, direction, limit, beta, seed, invalid, medium,
+                                  &result.source_radiance, statistics, stratified_first);
     result.continuation.store(medium_continuation(collision, beta.load()));
     return result;
 }

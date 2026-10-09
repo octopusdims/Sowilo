@@ -18,9 +18,12 @@ inline void transmittance_roulette(Var<runes::float3> &tr, Var<std::uint32_t> &s
         if_else(random(state) < .75f, [&] { tr.store(runes::float3{}); }, [&] { tr.store(scale(tr.load(), 4.f)); });
     });
 }
-inline Float next_candidate(F t, F rate, Var<std::uint32_t> &state) {
-    const auto step = -log2(maximum(1.f - random(state), 0x1p-24f)) * std::numbers::ln2_v<float> / rate;
+inline Float candidate_from_uniform(F t, F rate, F uniform) {
+    const auto step = -log2(maximum(1.f - uniform, 0x1p-24f)) * std::numbers::ln2_v<float> / rate;
     return maximum(maximum(next_float_up(t), 0x1p-126f), t + step);
+}
+inline Float next_candidate(F t, F rate, Var<std::uint32_t> &state) {
+    return candidate_from_uniform(t, rate, random(state));
 }
 inline Float3 exponential(V3 extinction, F distance) {
     return make_float3(exp(-extract<0>(extinction) * distance), exp(-extract<1>(extinction) * distance),

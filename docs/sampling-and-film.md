@@ -44,8 +44,17 @@ float rounding does not distort large non-power-of-two source sets. Retries
 leave the main path dimensions unchanged. The stream is deterministic
 pseudorandomness; it is not an independent-entropy guarantee.
 
-Sobol mode uses 32 dimensions of direction numbers, a per-pixel/dimension/seed
-digital XOR scramble, and a hashed fallback for dimensions 32 and higher.
+Sobol mode uses 128 dimensions of direction numbers, a per-pixel/dimension/seed
+digital XOR scramble, and a hashed fallback for dimensions 128 and higher.
+The first 32 dimensions retain their original sequence. The additional Joe-Kuo
+direction numbers are from Leonhard Gruenschloss's MIT-licensed Sobol matrices;
+their source revision and license are retained in `sampler/sobol_directions.hpp`.
+Collision tracking preserves the first Sobol distance draw directly; subsequent
+null-collision retries use the local PCG stream without consuming path dimensions.
+Path roulette starts after the third scattering event. Paths whose maximum
+absolute RGB throughput, corrected for radiance-mode refraction, is at least
+0.5 survive without a roulette decision. Lower-throughput paths retain a minimum
+survival probability of 0.05 and divide surviving throughput by that probability.
 Power and BVH light selection traverse a binary distribution. Power stores the
 PMF computed from its rounded branch probabilities; BVH reconstructs those
 probabilities at the reference point for MIS. The spatial strategy weights node

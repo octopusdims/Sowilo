@@ -8,6 +8,7 @@
 #include "geometry/interaction.hpp"
 #include "light/environment_sampling.hpp"
 #include "integrator/path_samples.hpp"
+#include "integrator/path_tracing.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
 #include <thread>
@@ -730,6 +731,30 @@ void sampled_aovs(runes::Device &device) {
         check(edge && background, "AOV edge coverage and black background");
     }
 }
+void roulette_policy(runes::Device &device) {
+    using namespace runes;
+    const std::array inputs{float4{.8f, .4f, .1f, 1.f},   float4{.01f, .02f, .03f, 1.f},
+                            float4{.1f, .2f, .4f, 1.f},   float4{.125f, .125f, .125f, 4.f},
+                            float4{-.3f, .1f, -.4f, 1.f}, float4{.2f, .1f, .15f, .25f},
+                            float4{.25f, .5f, .75f, 2.f}, float4{0, 0, 0, 1.f}};
+    const std::array expected{1.f, .05f, .4f, 1.f, .4f, .05f, 1.f, .05f};
+    const auto input = check_gpu(device.create_buffer<float4>(std::span{inputs}));
+    auto output = device.create_buffer<float>(inputs.size());
+    Kernel1D kernel = [](BufferRead<float4> input, BufferWrite<float> output) {
+        const auto i = dispatch_id().x;
+        const auto v = input.read(i);
+        output.write(i, path_tracing::roulette_survival(make_float3(extract<0>(v), extract<1>(v), extract<2>(v)),
+                                                        extract<3>(v)));
+    };
+    const auto pipeline = check_gpu(device.compile(kernel, {.fast_math = false}));
+    CommandEncoder commands;
+    check_gpu(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size())));
+    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+    const auto actual = check_gpu(output.download());
+    for (unsigned i = 0; i < expected.size(); ++i)
+        check(actual[i] == expected[i], "roulette changed high-throughput survival, signed RGB or eta compensation");
+}
+
 void shadow_palette(runes::Device &device) {
     using namespace runes;
     auto out = device.create_buffer<float3>(7);
@@ -798,6 +823,7 @@ int main(int argc, char **argv) {
             {"film response", film_response_paths},
             {"film precision", film_precision_paths},
             {"specular paths", specular_path_regression},
+            {"roulette policy", roulette_policy},
             {"finite failure", finite_failure},
             {"area PDF overflow", area_pdf_overflow_failure},
             {"sampled AOVs", sampled_aovs},

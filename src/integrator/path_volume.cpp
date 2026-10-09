@@ -124,9 +124,9 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
             segment_emission.store(sample.segment.source_radiance.load());
             if (!volumes.has_emitters()) radiance.store(radiance.load() + (segment_emission.load()));
         } else {
-            const auto segment =
-                volume::sample_collision_segment(volumes, origin.load(), direction.load(), distance.load(),
-                                                 throughput.load(), volume_seed, invalid, medium.load(), stats);
+            const auto segment = volume::sample_collision_segment(
+                volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed, invalid,
+                medium.load(), stats, context.settings.sampler == SamplerKind::Sobol);
             throughput.store(segment.continuation.throughput.load());
             collision.store(segment.continuation.collision);
             segment_emission.store(segment.source_radiance.load());

@@ -37,6 +37,19 @@ void vectors() {
                                   0x86fc4ddcu, 0x34659162u, 0x68794667u, 0xdde7c4d9u};
     std::uint32_t state = 0;
     for (const auto expected : sequence) check(sowilo::sampling::pcg_step(state) == expected, "PCG state sequence");
+    // Fixed unscrambled Sobol words from the pinned Joe-Kuo matrices verify the
+    // additional dimensions independently of the CPU/GPU shared lookup table.
+    constexpr std::array<std::uint32_t, 3> dimensions{32u, 63u, 127u};
+    constexpr std::array<std::uint32_t, 3> high_bit{0xe4014db3u, 0x121d6761u, 0xa0e541bfu};
+    constexpr std::array<std::uint32_t, 3> all_bits{0x4f67f005u, 0x5ff5f5dfu, 0x1fb9cea9u};
+    for (unsigned i = 0; i < dimensions.size(); ++i) {
+        const auto d = dimensions[i];
+        const auto scramble = sowilo::sampling::sobol_word(0, 0, 0, d);
+        check((sowilo::sampling::sobol_word(0, 0, 0x80000000u, d) ^ scramble) == high_bit[i],
+              "Sobol high index bit differs from the published direction matrix");
+        check((sowilo::sampling::sobol_word(0, 0, 0xffffffffu, d) ^ scramble) == all_bits[i],
+              "Sobol full index differs from the published direction matrix");
+    }
 }
 void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) {
     constexpr std::uint32_t pixels = 35, samples = 13;
@@ -138,22 +151,25 @@ void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) 
 }
 void sobol_sequence(Device &device) {
     constexpr std::uint64_t seed = 0x12345678deadbeefull;
-    constexpr unsigned samples = 9, dimensions = 41;
+    constexpr std::array<std::uint32_t, 13> sample_indices{
+        0u, 1u, 2u, 15u, 16u, 511u, 512u, 65535u, 65536u, 0x40000000u, 0x80000000u, 0x80000001u, 0xffffffffu};
+    constexpr unsigned samples = sample_indices.size(), dimensions = sowilo::sampling::sobol_dimensions + 9;
     const auto prepared = sowilo::prepare_sampler(device, sowilo::SamplerKind::Sobol, seed);
+    auto indices = require(device.create_buffer<std::uint32_t>(sample_indices));
     auto output = device.create_buffer<std::uint32_t>(samples * dimensions);
-    Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
-        const auto sample = dispatch_id().x;
-        auto rng = prepared.create(UInt{7u}, UInt{sample});
-        for_(dimensions, [&](UInt d) { out.write(sample * dimensions + d, rng.next_raw()); });
+    Kernel1D kernel = [=](BufferRead<std::uint32_t> indices, BufferWrite<std::uint32_t> out) {
+        const auto row = dispatch_id().x;
+        auto rng = prepared.create(UInt{7u}, indices.read(row));
+        for_(dimensions, [&](UInt d) { out.write(row * dimensions + d, rng.next_raw()); });
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), samples));
+    require(commands.dispatch(pipeline(indices, output), samples));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned s = 0; s < samples; ++s)
         for (unsigned d = 0; d < dimensions; ++d)
-            check(values[s * dimensions + d] == sowilo::sampling::sobol_word(seed, 7, s, d),
+            check(values[s * dimensions + d] == sowilo::sampling::sobol_word(seed, 7, sample_indices[s], d),
                   "Sobol CPU/GPU mismatch including fallback dimensions");
     check(sowilo::sampling::sobol_word(seed, 7, 0, 0) !=
               sowilo::sampling::sobol_word(static_cast<std::uint32_t>(seed), 7, 0, 0),

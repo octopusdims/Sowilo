@@ -171,7 +171,7 @@ performs an additional closest-hit query without changing beauty's random draws.
 
 Use `--seed N` and `--exposure EV` to control the run. Samples
 use all 64 seed bits. `--sampler independent|sobol` selects independent PCG
-or scrambled 32-dimensional Sobol sampling with hashed fallback dimensions.
+or scrambled 128-dimensional Sobol sampling with hashed fallback dimensions.
 `--light-sampler power|uniform|bvh` selects power-weighted (default), uniform,
 or spatial BVH light selection; direct lighting and MIS use matching probabilities.
 `--mnee` enables [manifold next-event estimation](docs/manifold-next-event-estimation.md)

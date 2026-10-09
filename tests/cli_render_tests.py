@@ -41,7 +41,7 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)
     if result.returncode or re.search(r"Vulkan validation error:|SYNC-HAZARD", result.stderr):
-        raise AssertionError(result.stderr or f"renderer exited {result.returncode}")
+        raise AssertionError(f"renderer exited {result.returncode}; stderr:\n{result.stderr}")
     metadata = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8"))
     assert metadata["scene"] == scene_path.absolute().as_posix()
     assert metadata["format"] == "sowilo.render" and "format_version" not in metadata

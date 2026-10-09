@@ -6,8 +6,10 @@
 namespace sowilo::path_tracing {
 
 Float roulette_survival(V3 throughput, F eta_scale) {
-    return clamp(volume::absolute_max_component(scale(throughput, eta_scale)), roulette_min_survival,
-                 roulette_max_survival);
+    const auto weight = volume::absolute_max_component(scale(throughput, eta_scale));
+    Var<float> survival = 1.f;
+    if_(weight < roulette_full_survival_threshold, [&] { survival.store(max(weight, roulette_min_survival)); });
+    return survival.load();
 }
 
 void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,

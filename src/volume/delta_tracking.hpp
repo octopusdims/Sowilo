@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/tracking_common.hpp"
 #include "volume/traversal.hpp"
+#include <memory>
 
 namespace sowilo::gpu::volume {
 // Distance is meaningful only for a real scattering event. beta is the weighted
@@ -15,11 +16,14 @@ struct Collision {
 };
 inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
                         UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
-                        Var<runes::float3> *radiance = nullptr, TrackingStatistics *statistics = nullptr) {
+                        Var<runes::float3> *radiance = nullptr, TrackingStatistics *statistics = nullptr,
+                        bool stratified_first = false) {
     Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive, statistics, false);
     Collision result;
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
+    std::unique_ptr<Var<bool>> first_candidate;
+    if (stratified_first) first_candidate = std::make_unique<Var<bool>>(true);
     while_(
         [&] {
             return (t.load() < limit) & (invalid.load() == 0u) & !result.scattered.load() &
@@ -49,7 +53,18 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
             });
             while_([&] { return (t.load() < segment.end.load()) & !result.scattered.load() & (invalid.load() == 0u); },
                    [&] {
-                       const auto candidate = next_candidate(t.load(), segment.candidate_rate.load(), state);
+                       const auto candidate = [&] {
+                           if (!first_candidate) return next_candidate(t.load(), segment.candidate_rate.load(), state);
+                           Var<float> draw = random(state);
+                           if_(first_candidate->load(), [&] {
+                               // A Sobol path dimension is already stratified. Preserve
+                               // its first distance draw instead of permuting it with
+                               // PCG; later candidates retain the local retry stream.
+                               draw.store(cast<float>(seed >> 8u) * 0x1p-24f);
+                               first_candidate->store(false);
+                           });
+                           return candidate_from_uniform(t.load(), segment.candidate_rate.load(), draw.load());
+                       }();
                        if_(candidate >= segment.end.load(), [&] {
                            t.store(segment.end.load());
                            break_();

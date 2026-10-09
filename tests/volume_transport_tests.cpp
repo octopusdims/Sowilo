@@ -153,6 +153,40 @@ void transport(Device &device, unsigned count) {
               << " cell bytes=" << grid.runtime->cell_bytes << " elapsed_ms="
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << '\n';
 }
+void stratified_distance(Device &device) {
+    auto host = slab();
+    host.media[0].sigma_a = {.2f, .2f, .2f};
+    host.media[0].sigma_s = {.4f, .4f, .4f};
+    const auto volumes = test_upload_volumes(device, host.media, host.volumes);
+    constexpr std::array<std::uint32_t, 8> seeds{0u,          1u,          0x20000000u, 0x40000000u,
+                                                 0x60000000u, 0x80000000u, 0xc0000000u, 0xffffff00u};
+    auto input = require(device.create_buffer<std::uint32_t>(seeds));
+    auto output = device.create_buffer<float4>(seeds.size());
+    Kernel1D kernel = [volumes](BufferRead<std::uint32_t> raw, BufferWrite<float4> out) {
+        using namespace sowilo::gpu;
+        const auto id = dispatch_id().x;
+        Var<std::uint32_t> invalid = 0u;
+        Var<runes::float3> beta = float3{1, 1, 1};
+        const auto event = volume::sample(volumes, Float3{float3{0, 0, .5f}}, Float3{float3{0, 0, 1}}, Float{1.f}, beta,
+                                          raw.read(id), invalid, UInt{0u}, nullptr, nullptr, true);
+        out.write(id, make_float4(cast<float>(event.scattered.load()), event.distance.load(), extract<0>(beta.load()),
+                                  cast<float>(invalid.load())));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(seeds.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < seeds.size(); ++i) {
+        const auto uniform = sampling::unit_float(seeds[i]);
+        const auto distance = -std::log2(std::max(1.f - uniform, 0x1p-24f)) * std::numbers::ln2_v<float> / .6f;
+        const bool scatter = distance < 1.f;
+        check(values[i][0] == float(scatter) && values[i][3] == 0.f, "stratified collision selected the wrong event");
+        near(values[i][1], scatter ? std::max(distance, 0x1p-126f) : 0.f, 5e-6f,
+             "first collision distance permuted the supplied Sobol word");
+        near(values[i][2], scatter ? .4f / .6f : 1.f, 2e-6f, "stratified collision changed the continuation weight");
+    }
+}
 void residual_tracking(Device &device, unsigned count) {
     auto host = slab();
     host.media[0].kind = MediumKind::Grid;
@@ -2388,6 +2422,7 @@ int main(int argc, char **argv) {
                       << std::endl;
         };
         run("transport", [&] { transport(device, native ? 32768 : 4096); });
+        run("stratified_distance", [&] { stratified_distance(device); });
         run("residual_tracking", [&] { residual_tracking(device, native ? 32768 : 4096); });
         run("poisson_cmf_orders", [&] { poisson_cmf_orders(device); });
         run("loose_majorant_series", [&] { loose_majorant_series(device); });
