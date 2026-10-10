@@ -1,6 +1,8 @@
 #include "surface/mapping_differential.hpp"
 #include "integrator/manifold_differential.hpp"
 #include "surface/roughness_differential.hpp"
+#include "integrator/cone_differential.hpp"
+#include "integrator/manifold_blocks.hpp"
 #include "bsdf_test_support.hpp"
 
 namespace {
@@ -241,6 +243,128 @@ void differentials(Device &device, bool geometric = false, bool degenerate = fal
             }
     }
 }
+void cone_differentials(Device &device) {
+    auto output = device.create_buffer<float4>(24u);
+    Kernel1D kernel = [](BufferWrite<float4> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        Var<float3> n0 = float3{.1f, .03f, 1}, dn0 = float3{.05f, -.08f, 0};
+        Var<float3> wo0 = float3{.5f, .2f, 1}, dwo0 = float3{.1f, -.03f, 0};
+        Var<float3> wi0 = float3{.8f, .2f, -1}, dwi0 = float3{-.07f, .06f, 0};
+        Var<float> eta = 1.5f, broadening = .4f;
+        if_(id == 1u, [&] { wi0.store(float3{.1f, .03f, -1}); });
+        if_(id == 3u, [&] { eta.store(1.f / 1.5f); });
+        if_(id == 4u, [&] { eta.store(1.f); });
+        if_(id == 6u, [&] { broadening.store(1.9f); });
+        if_(id == 7u, [&] {
+            n0.store(float3{0, 0, 1});
+            dn0.store(float3{});
+            wo0.store(float3{1, 0, 0});
+            dwo0.store(float3{});
+        });
+        const auto delta = (id < 5u) | (id == 7u), transmitted = id != 0u;
+        auto surface_at = [&](F t) {
+            return Surface{Float3{float3{}},
+                           Float3{float3{0, 0, 1}},
+                           normalized(n0.load() + scale(dn0.load(), t)),
+                           normalized(wo0.load() + scale(dwo0.load(), t)),
+                           Float2{float2{}},
+                           Float{0.f},
+                           Float{0.f}};
+        };
+        auto wi_at = [&](F t) { return normalized(wi0.load() + scale(dwi0.load(), t)); };
+        auto ordinary = [&](F t) {
+            const auto s = surface_at(t);
+            Var<float> width = .2f + .03f * t, spread = .3f + .02f * t;
+            advance_ray_cone(width, spread, s, wi_at(t), eta.load(), delta, transmitted, broadening.load() + .07f * t);
+            return make_float2(width.load(), spread.load());
+        };
+        const auto s = surface_at(Float{0.f});
+        const auto result = scatter_cone_differential(
+            s, normalization_derivative(n0.load(), dn0.load()), normalization_derivative(wo0.load(), dwo0.load()),
+            wi_at(Float{0.f}), normalization_derivative(wi0.load(), dwi0.load()), eta.load(), delta, transmitted,
+            broadening.load(), Float{.07f}, Float{.2f}, Float{.3f}, Float{.03f}, Float{.02f});
+        const auto value = ordinary(Float{0.f});
+        out.write(id * 3u, make_float4(extract<0>(result) - extract<0>(value), extract<1>(result) - extract<1>(value),
+                                       extract<2>(result), extract<3>(result)));
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            const auto h = pass ? .004f : .008f;
+            const auto a = ordinary(Float{h}), b = ordinary(Float{-h});
+            out.write(id * 3u + 1u + pass,
+                      make_float4((extract<0>(a) - extract<0>(b)) / (2.f * h),
+                                  (extract<1>(a) - extract<1>(b)) / (2.f * h), Float{0.f}, Float{0.f}));
+        }
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto result = require(output.download());
+    for (unsigned i = 0; i < 8; ++i)
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            near(result[i * 3u][axis], 0., "cone value matches PT", 0., 0.);
+            for (unsigned pass = 0; pass < 2; ++pass)
+                near(result[i * 3u][axis + 2u], result[i * 3u + 1u + pass][axis],
+                     "cone derivative " + std::to_string(i), .003, .0005);
+        }
+}
+void block_matrices(Device &device) {
+    const std::array<float4, 4> source{{{0, 2, 0, 1}, {1, 1, 0, 0}, {0, 0, 3, -1}, {2, 0, 1, 4}}};
+    std::vector<float4> input;
+    for (const auto magnitude : {1e-30f, 1.f, 1e30f})
+        for (auto row : source) {
+            for (unsigned i = 0; i < 4; ++i) row[i] *= magnitude;
+            input.push_back(row);
+        }
+    input.insert(input.end(), source.begin(), source.end());
+    input[13] = input[12];
+    for (unsigned i = 0; i < 4; ++i) input.push_back({});
+    input.insert(input.end(), source.begin(), source.end());
+    input[20][0] = std::numeric_limits<float>::infinity();
+    Kernel1D kernel = [](BufferRead<float4> input, BufferWrite<float4> output) {
+        using namespace gpu;
+        namespace block = manifold::blocks;
+        const auto id = dispatch_id().x;
+        block::Matrix a;
+        for_(4u, [&](UInt row) { a.rows.write(row, input.read(id * 4u + row)); });
+        const auto inverse = block::inverse(a);
+        for_(4u, [&](UInt row) { output.write(id * 10u + row, inverse.matrix.rows.read(row)); });
+        Var<float> valid = 0.f, arithmetic = 0.f;
+        if_(inverse.valid.load(), [&] { valid.store(1.f); });
+        if_(inverse.arithmetic.load(), [&] { arithmetic.store(1.f); });
+        output.write(id * 10u + 8u, make_float4(valid.load(), arithmetic.load(), Float{0.f}, Float{0.f}));
+        if_(inverse.valid.load(), [&] {
+            block::Matrix identity;
+            for (unsigned row = 0; row < 4; ++row) {
+                float4 value{};
+                value[row] = 1.f;
+                identity.rows.write(UInt{row}, value);
+            }
+            const auto product = block::multiply(a, inverse.matrix);
+            const auto residual = block::subtract(product, identity);
+            for_(4u, [&](UInt row) { output.write(id * 10u + 4u + row, residual.rows.read(row)); });
+            output.write(id * 10u + 9u, block::multiply(a, Float4{float4{.3f, -.2f, .7f, 1.1f}}));
+        });
+    };
+    const auto result = run(device, kernel, input, 6u, 10u);
+    for (unsigned i = 0; i < 6; ++i) {
+        check(result[i * 10u + 8u][0] == (i < 3 ? 1.f : 0.f), "pivoted inverse distinguishes singular blocks");
+        check(result[i * 10u + 8u][1] == (i == 5 ? 1.f : 0.f), "inverse reports nonfinite arithmetic separately");
+        if (i >= 3) continue;
+        for (unsigned row = 0; row < 4; ++row) {
+            for (unsigned col = 0; col < 4; ++col) {
+                double product = 0.;
+                for (unsigned k = 0; k < 4; ++k) product += double(input[i * 4u + row][k]) * result[i * 10u + k][col];
+                near(product, row == col ? 1. : 0., "FP64 host product verifies GPU inverse", 0., 2e-5);
+                near(result[i * 10u + 4u + row][col], 0., "GPU block product and subtraction", 0., 2e-5);
+            }
+            const std::array<float, 4> v{.3f, -.2f, .7f, 1.1f};
+            double expected = 0.;
+            for (unsigned k = 0; k < 4; ++k) expected += double(input[i * 4u + row][k]) * v[k];
+            near(result[i * 10u + 9u][row], expected, "block-vector product", 2e-5, 1e-35);
+        }
+    }
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -250,6 +374,8 @@ int main(int argc, char **argv) {
         differentials(device, true, true);
         differentials(device, true, false, true);
         differentials(device, true, true, true);
+        cone_differentials(device);
+        block_matrices(device);
         std::cout << checks << " mapped differential checks passed\n";
         return 0;
     } catch (const std::exception &error) {

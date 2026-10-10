@@ -8,19 +8,6 @@
 
 namespace sowilo::path_tracing {
 namespace {
-Float scattering_broadening(std::uint32_t features, const BsdfParameters &material) {
-    Var<float> result = 1.f;
-    Var<float> alpha = material.alpha.load();
-    if (has_feature(features, SceneFeature::Anisotropic)) alpha.store(maximum(alpha.load(), alpha_y(material)));
-    if (has_feature(features, SceneFeature::Plastic))
-        if_(material.kind.load() == material_tag(MaterialKind::Plastic),
-            [&] { result.store(2.f * sqrt(alpha.load())); });
-    if (has_feature(features, SceneFeature::Conductor))
-        if_(material.kind.load() == material_tag(MaterialKind::Conductor),
-            [&] { result.store(2.f * sqrt(alpha.load())); });
-    return result.load();
-}
-
 Float broadened_spread(std::uint32_t features, const BsdfParameters &material, F cone_spread) {
     // Opaque visibility does not evaluate coverage and needs no cone broadening.
     Var<float> result = cone_spread;
