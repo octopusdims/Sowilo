@@ -2,6 +2,7 @@
 
 #include "geometry/normals.hpp"
 #include "integrator/manifold_chain.hpp"
+#include "surface/mapping_differential.hpp"
 
 namespace sowilo::gpu::manifold {
 
@@ -49,6 +50,41 @@ struct SmoothNormalDifferential {
         return scale(dn_du.load(), dot3(grad_u.load(), dp)) + scale(dn_dv.load(), dot3(grad_v.load(), dp));
     }
 };
+
+inline SurfaceDifferential surface_geometry_differential(const GpuScene &scene, const Hit &hit, const Surface &surface,
+                                                         V3 dp, V3 d_wo, F cone_width, F d_cone_width) {
+    const auto data = triangle_hit_data(scene, hit, true);
+    const SmoothNormalDifferential normal{scene, hit, surface.ns.load()};
+    const auto dn = normal.evaluate(dp), n = surface.ns.load();
+    const auto raw_b = cross3(n, data.dpdu.load()), d_raw_b = cross3(dn, data.dpdu.load());
+    const auto raw_t = cross3(raw_b, n);
+    Var<runes::float3> dt = cross3(d_raw_b, n) + cross3(raw_b, dn), db = d_raw_b;
+    // A medium-interface orientation can flip ns after geometric derivatives
+    // were constructed. Preserve the stored frame's actual orientation.
+    if_(dot3(raw_b, surface.dpdv.load()) < 0.f, [&] { db.store(-db.load()); });
+    if_(dot3(raw_t, raw_t) < 1e-20f, [&] {
+        const Frame frame{n};
+        Var<runes::float3> up = runes::float3{0, 0, 1};
+        if_(absolute(extract<2>(n)) >= .9999f, [&] { up.store(runes::float3{0, 1, 0}); });
+        const auto tangent_derivative = normalization_derivative(cross3(up.load(), n), cross3(up.load(), dn));
+        dt.store(tangent_derivative);
+        db.store(cross3(dn, frame.tangent.load()) + cross3(n, tangent_derivative));
+        if_(dot3(frame.tangent.load(), surface.dpdu.load()) < 0.f, [&] { dt.store(-dt.load()); });
+        if_(dot3(frame.bitangent.load(), surface.dpdv.load()) < 0.f, [&] { db.store(-db.load()); });
+    });
+    const auto cosine = dot3(surface.ng.load(), surface.wo.load());
+    const auto denominator = maximum(absolute(cosine), 1e-6f);
+    Var<float> d_cosine = dot3(surface.ng.load(), d_wo);
+    if_(cosine < 0.f, [&] { d_cosine.store(-d_cosine.load()); });
+    if_(absolute(cosine) <= 1e-6f, [&] { d_cosine.store(0.f); });
+    const auto d_width = d_cone_width / denominator - cone_width * d_cosine.load() / (denominator * denominator);
+    return {make_float2(dot3(data.grad_u, dp), dot3(data.grad_v, dp)),
+            d_width * sqrt(dot3(data.grad_u, data.grad_u)),
+            d_width * sqrt(dot3(data.grad_v, data.grad_v)),
+            dn,
+            dt.load(),
+            db.load()};
+}
 
 struct ScatteringNormalDifferential {
     const Interaction &vertex;

@@ -339,3 +339,13 @@ steps because the ordinary BSDF already divides its FP32 texture difference
 by 0.0005. This module alone does not enable mapped SMS casters: propagated
 ray-cone constraints, mapped transfer Jacobians and piece handling still have
 to be integrated and tested in production rendering.
+
+The geometry-side differential now propagates position, incoming direction
+and cone width into UV, footprint and the stored tangent frame. Tests also
+use actual interpolated triangle normals, degenerate UVs and a subsequent
+medium-interface normal flip, rather than only synthetic surface inputs.
+`roughness_differential.hpp` follows both isotropic and anisotropic texture
+roots, remapping and zero/clamped-alpha pieces; it supplies the derivatives
+needed when rough scattering changes the cone spread. These extensions pass
+the same interpreter/Vulkan finite-difference suite but do not yet change
+mapped-caster eligibility.
