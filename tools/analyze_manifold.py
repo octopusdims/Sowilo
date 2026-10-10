@@ -17,13 +17,18 @@ def interval(values):
 
 def summarize(paths):
     groups = defaultdict(list)
+    references = []
     for path in paths:
         document = json.loads(path.read_text(encoding="utf-8"))
+        if document.get("complete") is False:
+            raise ValueError(f"{path}: benchmark is incomplete")
+        if "reference_metadata" in document:
+            references.append((path.name, document["reference_metadata"]))
         for row in document["runs"]:
             groups[row["scene"], row["method"]].append(row)
     lines = ["# Smooth manifold rendering comparison", "",
-             "Eight independent seeds per scene/method. Errors use the independent virtual-image integral; a black occluder removes direct light. Resolution: 8 × 8, depth: 2.", "",
-             "The time-budget column uses sample counts calibrated from a separate pilot. Actual times are reported; these are not identical hard deadlines. No incomplete SMS job is discarded to meet a deadline. Intervals are Student-t 95% intervals across eight seed means, not pixel-wise confidence intervals.", "",
+             "Eight independent seeds per scene/method, resolution 8 × 8. Metal/glass planar scenes use an independent virtual-image integral at depth 2; a black occluder removes direct light. The curved scene uses a separately seeded high-sample PT reference at depth 3.", "",
+             "The time-budget column uses sample counts calibrated from a separate pilot. Actual times are reported; these are not identical hard deadlines. No incomplete SMS job is discarded to meet a deadline. Intervals are nominal Student-t 95% intervals across eight seed means, not pixel-wise confidence intervals; eight seeds cannot establish rare-root tail coverage.", "",
              "`mnee_4` uses the enhanced solver with four surface points per caster; it is not the historical five-point implementation.", "",
              "| Scene | Method | SPP (time budget) | Actual ms | Equal-sample MSE (128 spp) | Time-budget MSE | Energy error ± 95% CI |", "|---|---|---:|---:|---:|---:|---:|"]
     for (scene, method), rows in groups.items():
@@ -37,6 +42,23 @@ def summarize(paths):
         et, et_ci = interval([r["calibrated_time"]["mse"] for r in rows])
         spp = rows[0]["calibrated_time"]["spp"]
         lines.append(f"| {scene} | {method} | {spp} | {ms:.1f} | {es:.4g} ± {es_ci:.2g} | {et:.4g} ± {et_ci:.2g} | {energy:+.2f}% ± {ci:.2f}% |")
+    lines += ["", "Actual-time efficiency and production costs:", "",
+              "`MSE × ms` describes the measured error-cost product; it is not a render stopped at an identical deadline or proof of inverse-time error scaling. Compilation is reported separately and is excluded from sampling time.", "",
+              "| Scene | Method | MSE × ms ± 95% CI | GPU ms | Compile ms | Peak queue MiB | Largest observed wait |",
+              "|---|---|---:|---:|---:|---:|---:|"]
+    for (scene, method), rows in groups.items():
+        values = [r["calibrated_time"] for r in rows]
+        efficiency, ci = interval([v["mse"] * v["sample_ms"] for v in values])
+        gpu = [v.get("gpu_ms") for v in values]
+        gpu_label = f"{statistics.mean(gpu):.1f}" if all(v is not None for v in gpu) else "unavailable"
+        compile_ms = statistics.mean(v["compile_ms"] for v in values)
+        memory = max(v["queue_bytes"] for v in values) / (1024 * 1024)
+        wait = max(v["last_batch_max_trials"] for v in values)
+        lines.append(f"| {scene} | {method} | {efficiency:.4g} ± {ci:.2g} | {gpu_label} | {compile_ms:.1f} | {memory:.2f} | {wait} |")
+    lines += ["", "Queue capacity is the maximum allocated by each run. Wait counts cover the last completed batch at the measurement point; they are not session-wide tail quantiles."]
+    for name, reference in references:
+        lines += ["", f"Reference metadata ({name}): {reference['method']}. {reference['note']}",
+                  f"RGB standard error of the reference mean: {reference['standard_error']}."]
     return "\n".join(lines)+"\n"
 
 

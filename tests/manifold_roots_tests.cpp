@@ -1,5 +1,6 @@
-#include "manifold_test_scene.hpp"
+#include "manifold_curved_scene.hpp"
 #include "integrator/sms_solver.hpp"
+#include "integrator/sms.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
 gpu::Surface receiver() {
@@ -207,62 +208,6 @@ void mixed_chain(Device &device) {
     }
 }
 
-struct Double3 {
-    double x, y, z;
-    Double3 operator+(Double3 b) const { return {x + b.x, y + b.y, z + b.z}; }
-    Double3 operator-(Double3 b) const { return {x - b.x, y - b.y, z - b.z}; }
-    Double3 operator*(double b) const { return {x * b, y * b, z * b}; }
-};
-
-double dot64(Double3 a, Double3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-Double3 cross64(Double3 a, Double3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-Double3 normalize64(Double3 v) { return v * (1. / std::sqrt(dot64(v, v))); }
-Double3 double3(Vec3 v) { return {v.x, v.y, v.z}; }
-Vec3 single3(Double3 v) { return {float(v.x), float(v.y), float(v.z)}; }
-
-HostScene curved_glass() {
-    HostScene host;
-    host.camera = {{0, -3.8f, 2.6f}, {0, 0, .5f}, {0, 0, 1}};
-    host.materials.push_back({.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
-    host.materials.push_back({.name = "receiver", .kind = MaterialKind::Matte});
-    host.materials.push_back({.name = "black", .kind = MaterialKind::Matte, .color = {}});
-    Mesh sphere;
-    const auto subdivide = [&](auto &&self, Double3 a, Double3 b, Double3 c, unsigned depth) -> void {
-        if (depth) {
-            const auto ab = normalize64(a + b), bc = normalize64(b + c), ca = normalize64(c + a);
-            self(self, a, ab, ca, depth - 1u);
-            self(self, ab, b, bc, depth - 1u);
-            self(self, ca, bc, c, depth - 1u);
-            self(self, ab, bc, ca, depth - 1u);
-        } else {
-            const auto first = static_cast<std::uint32_t>(sphere.vertices.size());
-            for (const auto n : {a, b, c})
-                sphere.vertices.push_back(
-                    {.position = single3(Double3{0, 0, 1.15} + n * .5), .normal = single3(n), .has_normal = true});
-            sphere.triangles.push_back({first, first + 1u, first + 2u});
-        }
-    };
-    for (const double x : {-1., 1.})
-        for (const double y : {-1., 1.})
-            for (const double z : {-1., 1.}) {
-                const Double3 a{x, 0, 0}, b{0, y, 0}, c{0, 0, z};
-                if (x * y * z > 0.)
-                    subdivide(subdivide, a, b, c, 4u);
-                else
-                    subdivide(subdivide, a, c, b, 4u);
-            }
-    host.meshes.push_back(std::move(sphere));
-    host.instances.push_back({.name = "glass sphere"});
-    host.meshes.push_back(
-        make_quad_mesh({-1.5f, -1.5f, .1f}, {1.5f, -1.5f, .1f}, {1.5f, 1.5f, .1f}, {-1.5f, 1.5f, .1f}));
-    host.instances.push_back({.name = "receiver", .mesh_index = 1u, .material_index = 1u});
-    host.meshes.push_back(
-        make_quad_mesh({-.015f, -.015f, 3}, {-.015f, .015f, 3}, {.015f, .015f, 3}, {.015f, -.015f, 3}));
-    host.emitters.push_back({"area", emission, false});
-    host.instances.push_back({.name = "area", .mesh_index = 2u, .material_index = 2u, .emitter_index = 0u});
-    return host;
-}
-
 // An independent double-precision ray tracer locates the physical roots. It
 // uses neither the GPU intersection nor its normal/BSDF/manifold helpers.
 Double3 glass_endpoint64(const Mesh &sphere, Double3 origin, Double3 direction) {
@@ -352,6 +297,55 @@ void local_curved_roots(Device &device) {
         check(v[2] < 1e-8f && std::abs(v[3] - 1.f) < .005f,
               "local glass roots preserve direction and transfer Jacobian");
     }
+}
+
+void random_curved_roots(Device &device) {
+    const auto host = curved_glass();
+    const std::array reference{glass_root64(host.meshes.front(), -.32, -.26),
+                               glass_root64(host.meshes.front(), .025, .08),
+                               glass_root64(host.meshes.front(), .19, .25)};
+    const auto scene = upload_scene(device, host);
+    const auto resources =
+        prepare_render_resources(device, host, RenderSettings{.mnee = true, .manifold_method = ManifoldMethod::Sms});
+    constexpr unsigned trials = 8192;
+    auto output = device.create_buffer<float4>(trials);
+    auto status = device.create_buffer<uint2>(trials);
+    Kernel1D kernel = [=](BufferWrite<float4> output, BufferWrite<uint2> status) {
+        const auto i = dispatch_id().x;
+        if_(i >= trials, [&] { return_(); });
+        const auto floor = gpu::trace_scene(
+            scene, gpu::Ray{Float3{float3{.01f, 0, .15f}}, Float3{float3{0, 0, -1}}, Float{0.f}, Float{.1f}});
+        const auto surface = gpu::surface_interaction(scene, floor, Float3{float3{0, 0, 1}}, Float{0.f});
+        const gpu::manifold::Target target{Float3{float3{0, 0, 3}}, Float3{float3{0, 0, -1}}};
+        Var<std::uint32_t> rng = i * 747796405u + 2891336453u;
+        const auto candidate =
+            gpu::sms::sample_root(scene, resources.materials, resources.manifold_seeds, surface, target, UInt{2u}, rng);
+        output.write(i, gpu::pack(candidate.direction.load(), cast<float>(candidate.valid.load())));
+        status.write(i, make_uint2(candidate.failure.load(), gpu::manifold::event_mask(candidate.chain)));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output, status), trials));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    const auto flags = require(status.download());
+    std::array<unsigned, 3> roots{};
+    std::array<unsigned, 6> failures{};
+    for (unsigned i = 0; i < trials; ++i) {
+        check(flags[i][0] < failures.size(), "random root trial returns a defined failure classification");
+        ++failures[flags[i][0]];
+        if (values[i][3] > 0.f && flags[i][1] == 0u)
+            for (unsigned root = 0; root < roots.size(); ++root) {
+                const auto d = Vec3{values[i][0], values[i][1], values[i][2]} - reference[root];
+                if (dot(d, d) < 1e-8f) ++roots[root];
+            }
+    }
+    std::cout << "random curved root counts=" << roots[0] << ',' << roots[1] << ',' << roots[2] << " of " << trials
+              << "; failure classes=";
+    for (const auto n : failures) std::cout << n << ',';
+    std::cout << std::endl;
+    for (const auto n : roots)
+        check(n > 0u, "global area/sphere initialization reaches every independently known root");
 }
 
 void root_orientation(Device &device) {
@@ -497,6 +491,7 @@ int main(int argc, char **argv) {
         check(device.capabilities().ray_tracing, "manifold root tests require ray queries");
         if (argc > 2 && std::string_view{argv[2]} == "local") {
             local_curved_roots(device);
+            random_curved_roots(device);
             std::cout << "local curved root tests passed\n";
             return 0;
         }
