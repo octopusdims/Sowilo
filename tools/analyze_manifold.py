@@ -18,15 +18,23 @@ def interval(values):
 def summarize(paths):
     groups = defaultdict(list)
     references = []
+    provenance = []
+    devices = set()
     for path in paths:
         document = json.loads(path.read_text(encoding="utf-8"))
         if document.get("complete") is False:
             raise ValueError(f"{path}: benchmark is incomplete")
         if "reference_metadata" in document:
             references.append((path.name, document["reference_metadata"]))
+        devices.add(document["device"])
+        if "implementation_commit" in document:
+            provenance.append(f"{path.name}: renderer sources `{document['implementation_commit']}`. "
+                              + document.get("driver_note", ""))
+        if "assessment" in document:
+            provenance.append(document["assessment"])
         for row in document["runs"]:
             groups[row["scene"], row["method"]].append(row)
-    lines = ["# Smooth manifold rendering comparison", "",
+    lines = ["# Manifold rendering comparison", "", "Devices: " + ", ".join(sorted(devices)) + ".", "",
              "Eight independent seeds per scene/method, resolution 8 × 8. Metal/glass planar scenes use an independent virtual-image integral at depth 2; a black occluder removes direct light. Curved glass (depth 3) and anisotropic rough scenes (depth 2) use separately seeded high-sample PT references.", "",
              "The time-budget column uses sample counts calibrated from a separate pilot. Actual times are reported; these are not identical hard deadlines. No incomplete SMS job is discarded to meet a deadline. Intervals are nominal Student-t 95% intervals across eight seed means, not pixel-wise confidence intervals; eight seeds cannot establish rare-root tail coverage.", "",
              "`mnee_4` uses the enhanced solver with four surface points per caster; it is not the historical five-point implementation.", "",
@@ -59,6 +67,8 @@ def summarize(paths):
     for name, reference in references:
         lines += ["", f"Reference metadata ({name}): {reference['method']}. {reference['note']}",
                   f"RGB standard error of the reference mean: {reference['standard_error']}."]
+    for note in provenance:
+        lines += ["", note]
     return "\n".join(lines)+"\n"
 
 
