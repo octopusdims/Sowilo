@@ -2,11 +2,16 @@
 #include "integrator/sms_solver.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
-void differential(Device &device, bool curved, bool transmission) {
+void differential(Device &device, bool curved, bool transmission, bool rough) {
     auto host = two_mirrors();
     if (transmission) {
         host.materials[0].kind = MaterialKind::Dielectric;
         host.materials[0].ior = 1.5f;
+    }
+    if (rough) {
+        host.materials[0].u_roughness = .2f;
+        host.materials[0].v_roughness = .35f;
+        host.materials[0].remap_roughness = false;
     }
     if (curved)
         for (unsigned m = 0; m < 2; ++m)
@@ -20,6 +25,10 @@ void differential(Device &device, bool curved, bool transmission) {
     Kernel1D kernel = [=](BufferWrite<float4> output) {
         using namespace gpu;
         manifold::Chain chain;
+        chain.rough = rough;
+        if (rough)
+            for_(manifold::max_chain_vertices,
+                 [&](UInt i) { chain.offsets.values.write(i, normalized(Float3{float3{.1f, .05f, 1.f}})); });
         chain.count.store(2u);
         chain.valid.store(true);
         for_(2u, [&](UInt i) { chain.vertices.write(i, make_uint2(i, UInt{transmission ? 0u : 1u})); });
@@ -85,8 +94,9 @@ void differential(Device &device, bool curved, bool transmission) {
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
-        for (bool curved : {false, true})
-            for (bool transmission : {false, true}) differential(device, curved, transmission);
+        for (bool rough : {false, true})
+            for (bool curved : {false, true})
+                for (bool transmission : {false, true}) differential(device, curved, transmission, rough);
         std::cout << "SMS block differential tests passed\n";
         return 0;
     } catch (const std::exception &e) {

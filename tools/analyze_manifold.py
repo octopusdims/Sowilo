@@ -27,7 +27,7 @@ def summarize(paths):
         for row in document["runs"]:
             groups[row["scene"], row["method"]].append(row)
     lines = ["# Smooth manifold rendering comparison", "",
-             "Eight independent seeds per scene/method, resolution 8 × 8. Metal/glass planar scenes use an independent virtual-image integral at depth 2; a black occluder removes direct light. The curved scene uses a separately seeded high-sample PT reference at depth 3.", "",
+             "Eight independent seeds per scene/method, resolution 8 × 8. Metal/glass planar scenes use an independent virtual-image integral at depth 2; a black occluder removes direct light. Curved glass (depth 3) and anisotropic rough scenes (depth 2) use separately seeded high-sample PT references.", "",
              "The time-budget column uses sample counts calibrated from a separate pilot. Actual times are reported; these are not identical hard deadlines. No incomplete SMS job is discarded to meet a deadline. Intervals are nominal Student-t 95% intervals across eight seed means, not pixel-wise confidence intervals; eight seeds cannot establish rare-root tail coverage.", "",
              "`mnee_4` uses the enhanced solver with four surface points per caster; it is not the historical five-point implementation.", "",
              "| Scene | Method | SPP (time budget) | Actual ms | Equal-sample MSE (128 spp) | Time-budget MSE | Energy error ± 95% CI |", "|---|---|---:|---:|---:|---:|---:|"]

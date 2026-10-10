@@ -74,7 +74,7 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
                const auto hit =
                    trace_scene(scene, Ray{origin.load(), ray.direction.load(), Float{0.f}, Float{ray_max}});
                if_(!hit.hit, [&] { break_(); });
-               auto vertex = interaction(scene, materials, hit, ray.direction.load());
+               auto vertex = interaction(scene, materials, hit, ray.direction.load(), chain.rough);
                // Projection replays the requested event, never infers it from
                // the material or changes branches during Newton iteration.
                vertex.event.store(extract<1>(chain.vertices.read(result.vertices.load())));
@@ -102,12 +102,12 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
                    continue_();
                });
 
-               const auto scattered = sample_smooth(vertex);
+               const auto scattered = sample_conditioned(vertex, chain, result.vertices.load());
                if_(!accepted_event(vertex.event.load(), scattered), [&] { break_(); });
 
-               Var<runes::float3> n = surface.ns.load();
+               Var<runes::float3> n = scattering_normal(vertex, chain, result.vertices.load());
                if_(dot3(n.load(), ray.direction.load()) > 0.f, [&] { n.store(-n.load()); });
-               const SmoothNormalDifferential normal{scene, hit, n.load()};
+               const ScatteringNormalDifferential normal{scene, hit, vertex, chain, result.vertices.load(), n.load()};
                const auto nu = normal.evaluate(pu), nv = normal.evaluate(pv);
                const auto ci = clamp(-dot3(n.load(), ray.direction.load()), 0.f, 1.f);
                Var<runes::float3> du = ray.dddu.load(), dv = ray.dddv.load();

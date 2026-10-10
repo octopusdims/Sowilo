@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/normals.hpp"
+#include "integrator/manifold_chain.hpp"
 
 namespace sowilo::gpu::manifold {
 
@@ -46,6 +47,47 @@ struct SmoothNormalDifferential {
 
     Float3 evaluate(V3 dp) const {
         return scale(dn_du.load(), dot3(grad_u.load(), dp)) + scale(dn_dv.load(), dot3(grad_v.load(), dp));
+    }
+};
+
+struct ScatteringNormalDifferential {
+    const Interaction &vertex;
+    const Chain &chain;
+    UInt index;
+    SmoothNormalDifferential base;
+    Float3 raw_tangent;
+    ScatteringNormalDifferential(const GpuScene &scene, const Hit &hit, const Interaction &v, const Chain &c, U i,
+                                 V3 smooth_normal)
+        : vertex{v}, chain{c}, index{i},
+          base{scene, hit, c.rough ? shading_frame(v.surface).normal : Float3{smooth_normal}},
+          raw_tangent{triangle_hit_data(scene, hit, c.rough).dpdu.load()} {}
+    Float3 evaluate(V3 dp) const {
+        Var<runes::float3> result = base.evaluate(dp);
+        if (chain.rough)
+            if_(rough_vertex(vertex), [&] {
+                const auto frame = microfacet_frame(vertex.surface, vertex.material);
+                const auto n = frame.normal, t = frame.tangent.load(), b = frame.bitangent.load();
+                const auto dn = result.load();
+                Var<runes::float3> up = runes::float3{0, 0, 1};
+                if_(absolute(extract<2>(n)) >= .9999f, [&] { up.store(runes::float3{0, 1, 0}); });
+                Var<runes::float3> tangent_raw = cross3(up.load(), n), tangent_derivative = cross3(up.load(), dn);
+                const auto projected = raw_tangent - scale(n, dot3(raw_tangent, n));
+                if_((vertex.material.alpha_v.load() >= 0.f) &
+                        (vertex.material.alpha_v.load() != vertex.material.alpha.load()) &
+                        (dot3(projected, projected) > 1e-20f),
+                    [&] {
+                        tangent_raw.store(projected);
+                        tangent_derivative.store(-scale(dn, dot3(raw_tangent, n)) - scale(n, dot3(raw_tangent, dn)));
+                    });
+                const auto dt = scale(tangent_derivative.load() - scale(t, dot3(t, tangent_derivative.load())),
+                                      1.f / sqrt(dot3(tangent_raw.load(), tangent_raw.load())));
+                const auto db = cross3(dn, t) + cross3(n, dt);
+                const auto h = chain.offsets.values.read(index);
+                result.store(scale(dt, extract<0>(h)) + scale(db, extract<1>(h)) + scale(dn, extract<2>(h)));
+            });
+        // Preserve the caller's smooth orientation and the BSDF's
+        // outgoing-facing convention for conditional microfacet frames.
+        return result.load();
     }
 };
 

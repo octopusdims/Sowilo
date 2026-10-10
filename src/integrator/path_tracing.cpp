@@ -123,6 +123,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         // real scattering event. Null interfaces preserve this weight.
         Var<float> emission_mis_weight = 1.f;
         manifold::PathState manifold_path;
+        manifold_path.chain.rough =
+            context.settings.manifold_method == ManifoldMethod::Sms && context.resources.manifold_seeds.rough;
         ShadowDiagnostic debug;
         debug.enabled = (mask & aov_bit(Aov::Shadow)) != 0 && scene.accel.valid();
         debug.boundaries = boundaries;

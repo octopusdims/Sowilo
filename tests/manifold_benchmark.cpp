@@ -72,11 +72,11 @@ Json measure(MegaPathIntegrator &integrator, Vec3 reference, const Timing &elaps
             {"last_batch_trials", queue.inverse_trials},
             {"last_batch_max_trials", queue.maximum_trials}};
 }
-std::pair<Vec3, Json> curved_reference(Device &device, const HostScene &host, const GpuScene &scene) {
+std::pair<Vec3, Json> sampled_reference(Device &device, const HostScene &host, const GpuScene &scene, bool curved) {
     std::vector<Vec3> means;
     Json runs = Json::array();
     for (unsigned i = 0; i < 4; ++i) {
-        const auto config = settings(methods[0], 719221u + i * 15485863u, true);
+        const auto config = settings(methods[0], 719221u + i * 15485863u, curved);
         const auto resources = prepare_render_resources(device, host, config);
         MegaPathIntegrator integrator(device, scene, resources, 8, 8, config);
         AutoBatchPolicy policy{false};
@@ -87,7 +87,7 @@ std::pair<Vec3, Json> curved_reference(Device &device, const HostScene &host, co
         const auto &mean = result["mean"];
         means.push_back({mean[0].get<float>(), mean[1].get<float>(), mean[2].get<float>()});
         runs.push_back({{"seed", config.seed}, {"measurement", result}});
-        std::cout << "curved reference seed=" << config.seed << " ms=" << elapsed.cpu << std::endl;
+        std::cout << "reference seed=" << config.seed << " ms=" << elapsed.cpu << std::endl;
     }
     Vec3 mean{};
     for (const auto v : means) mean = mean + v;
@@ -113,13 +113,14 @@ int main(int argc, char **argv) {
     try {
         if (argc < 3)
             throw std::invalid_argument(
-                "usage: sowilo_manifold_benchmark backend output.json [method|all] [label|-] [metal|glass|curved]");
+                "usage: sowilo_manifold_benchmark backend output.json [method|all] [label|-] [metal|glass|curved|rough_metal|rough_glass]");
         if (argc > 3 && std::string_view{argv[3]} != "all" &&
             std::none_of(std::begin(methods), std::end(methods),
                          [&](const auto &m) { return std::string_view{argv[3]} == m.name; }))
             throw std::invalid_argument("unknown benchmark method");
         if (argc > 5 && std::string_view{argv[5]} != "metal" && std::string_view{argv[5]} != "glass" &&
-            std::string_view{argv[5]} != "curved")
+            std::string_view{argv[5]} != "curved" && std::string_view{argv[5]} != "rough_metal" &&
+            std::string_view{argv[5]} != "rough_glass")
             throw std::invalid_argument("unknown benchmark scene");
         auto device = sowilo::test::device(argv[1]);
         Json report{
@@ -137,10 +138,16 @@ int main(int argc, char **argv) {
             if (!output) throw std::runtime_error("failed to write benchmark results");
         };
         save();
-        for (const std::string scene_name : {"metal", "glass", "curved"}) {
-            if (argc > 5 ? scene_name != argv[5] : scene_name == "curved") continue;
-            const bool curved = scene_name == "curved", glass = scene_name == "glass";
+        for (const std::string scene_name : {"metal", "glass", "curved", "rough_metal", "rough_glass"}) {
+            if (argc > 5 ? scene_name != argv[5] : scene_name != "metal" && scene_name != "glass") continue;
+            const bool curved = scene_name == "curved", glass = scene_name == "glass" || scene_name == "rough_glass";
+            const bool rough = scene_name.starts_with("rough_");
             auto host = curved ? curved_glass() : fixture(glass);
+            if (rough) {
+                host.materials[0].u_roughness = .15f;
+                host.materials[0].v_roughness = .3f;
+                host.materials[0].remap_roughness = false;
+            }
             if (curved) {
                 host.camera = {{.01f, 0, .15f}, {.01f, 0, .1f}, {0, 1, 0}};
                 host.camera.kind = CameraKind::Orthographic;
@@ -148,8 +155,8 @@ int main(int argc, char **argv) {
             }
             const auto scene = upload_scene(device, host);
             auto reference = quadrature(glass, false);
-            if (curved) {
-                auto measured = curved_reference(device, host, scene);
+            if (curved || rough) {
+                auto measured = sampled_reference(device, host, scene, curved);
                 reference = measured.first;
                 report["reference_metadata"] = measured.second;
             }

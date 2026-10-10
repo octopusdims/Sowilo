@@ -136,16 +136,63 @@ struct PathState {
     Chain chain;
     Var<bool> active{false};
 
-    void start(const Surface &surface, V3 wi, U remaining) {
+    void store(const PathState &other) {
+        receiver.store(other.receiver);
+        direction.store(other.direction.load());
+        budget.store(other.budget.load());
+        chain.store(other.chain);
+        active.store(other.active.load());
+    }
+    void start(const Surface &surface, V3 wi, U remaining, bool rough = false) {
         receiver.store(surface);
         direction.store(wi);
         budget.store(remaining);
         chain.count.store(0u);
         chain.valid.store(true);
+        chain.rough = rough;
+        chain.rough_mask.store(0u);
+        if (rough)
+            for_(max_chain_vertices, [&](UInt i) { chain.offsets.values.write(i, Float3{runes::float3{0, 0, 1}}); });
         active.store(true);
     }
     void scatter(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit, const Surface &surface,
-                 const BsdfParameters &material, const Scatter &sample, U remaining) {
+                 const BsdfParameters &material, const Scatter &sample, U remaining, bool rough = false) {
+        if (rough) {
+            const auto eligible = supported(scene, materials, hit, material, true);
+            const auto continuous = has_measure(sample.pdf.load(), PdfMeasure::SolidAngle);
+            if_else(
+                continuous & (!eligible | !active.load()),
+                [&] { start(surface, normalized(sample.wi.load()), remaining, true); },
+                [&] {
+                    Var<std::uint32_t> event = static_cast<unsigned>(Event::Transmission);
+                    if_((sample.flags.load() & static_cast<unsigned>(ScatterFlags::Reflection)) != 0u,
+                        [&] { event.store(static_cast<unsigned>(Event::Reflection)); });
+                    if_else(
+                        active.load() & eligible & valid_scatter_pdf(sample) &
+                            (chain.count.load() < max_chain_vertices),
+                        [&] {
+                            const auto i = chain.count.load();
+                            chain.vertices.write(i, make_uint2(hit.instance_index, event.load()));
+                            if_(continuous, [&] {
+                                const auto frame = microfacet_frame(surface, material);
+                                Var<float> eta = 1.f;
+                                if_(event.load() == static_cast<unsigned>(Event::Transmission), [&] {
+                                    eta.store(material.eta.load());
+                                    if_(dot3(surface.wo.load(), surface.ng.load()) < 0.f,
+                                        [&] { eta.store(1.f / eta.load()); });
+                                });
+                                Var<runes::float3> h =
+                                    normalized(frame.local(surface.wo.load() + scale(sample.wi.load(), eta.load())));
+                                if_(extract<2>(h.load()) < 0.f, [&] { h.store(-h.load()); });
+                                chain.offsets.values.write(i, h.load());
+                                chain.rough_mask.store(chain.rough_mask.load() | (1u << i));
+                            });
+                            chain.count.store(i + 1u);
+                        },
+                        [&] { active.store(false); });
+                });
+            return;
+        }
         if_else(
             has_measure(sample.pdf.load(), PdfMeasure::SolidAngle),
             [&] { start(surface, normalized(sample.wi.load()), remaining); },

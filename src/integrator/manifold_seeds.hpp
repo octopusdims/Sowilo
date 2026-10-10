@@ -13,6 +13,7 @@ struct ManifoldSeeds {
     runes::Buffer<runes::uint2> triangles;
     runes::Buffer<float> triangle_cdf;
     std::uint32_t triangle_count{};
+    bool rough{};
 };
 
 inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const HostScene &host,
@@ -24,15 +25,19 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
     std::vector<runes::uint2> triangles;
     std::vector<double> areas;
     double area_sum = 0.;
+    bool rough = false;
     for (std::uint32_t instance_id = 0; instance_id < host.instances.size(); ++instance_id) {
         const auto &instance = host.instances[instance_id];
         const auto &material = host.materials[instance.material_index];
         if (material.kind != MaterialKind::Conductor && material.kind != MaterialKind::Dielectric) continue;
-        if (material.u_roughness.value_or(material.roughness) != 0.f ||
-            material.v_roughness.value_or(material.roughness) != 0.f || material.normal_texture ||
-            material.bump_texture || material.roughness_texture || material.u_roughness_texture ||
-            material.v_roughness_texture)
+        const bool continuous = material.u_roughness.value_or(material.roughness) != 0.f ||
+                                material.v_roughness.value_or(material.roughness) != 0.f;
+        if ((!stochastic && continuous) || material.normal_texture || material.bump_texture ||
+            material.roughness_texture || material.u_roughness_texture || material.v_roughness_texture)
             continue;
+        if (stochastic && continuous && (material.color_texture || material.checker_index || material.image_index))
+            continue;
+        rough |= continuous;
         const auto &mesh = host.meshes[instance.mesh_index];
         if (mesh.triangles.empty()) continue;
 
@@ -82,6 +87,7 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
         }
     }
     ManifoldSeeds result;
+    result.rough = rough;
     if (!triangles.empty()) {
         std::vector<float> cdf;
         for (const auto area : areas) cdf.push_back(static_cast<float>(area / area_sum));

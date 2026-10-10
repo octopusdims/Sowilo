@@ -56,15 +56,15 @@ inline Constraint constraint(const GpuScene &scene, const GpuMaterials &material
         wi.store(target.normal);
         inverse_out.store(0.f);
     });
-    auto interaction = manifold::interaction(scene, materials, vertices.hit(i), -wo);
-    const auto n = interaction.surface.ns.load();
+    auto interaction = manifold::interaction(scene, materials, vertices.hit(i), -wo, chain.rough);
+    const auto n = scattering_normal(interaction, chain, i);
     Var<float> eta = 1.f;
     if_(extract<1>(chain.vertices.read(i)) == static_cast<unsigned>(Event::Transmission),
         [&] { eta.store(interaction.eta.load()); });
     const auto q = scale(wo + scale(wi.load(), eta.load()), 1.f / (1.f + eta.load()));
     const Frame frame{n};
     const auto t = frame.tangent.load(), b = frame.bitangent.load();
-    const SmoothNormalDifferential normal_derivative{scene, vertices.hit(i), n};
+    const ScatteringNormalDifferential normal_derivative{scene, vertices.hit(i), interaction, chain, i, n};
     Var<runes::float3> up = runes::float3{0, 0, 1};
     if_(absolute(extract<2>(n)) >= .9999f, [&] { up.store(runes::float3{0, 1, 0}); });
     const auto cross_n = cross3(up.load(), n);
@@ -108,8 +108,10 @@ inline Float error(const GpuScene &scene, const GpuMaterials &materials, const S
     return result.load();
 }
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
-                        const Target &target, U budget, V3 seed, U events) {
+                        const Target &target, U budget, V3 seed, U events, const OffsetNormals *offsets = nullptr) {
     Chain chain;
+    chain.rough = offsets != nullptr;
+    if (offsets) chain.offsets.store(*offsets);
     trace_chain(scene, materials, receiver, seed, budget, chain, events);
     Connection result;
     result.chain.store(chain);

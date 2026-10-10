@@ -47,10 +47,11 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
 }
 
 inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
-                              const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng) {
+                              const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng,
+                              const OffsetNormals *offsets = nullptr) {
     const auto direction = random_direction(seeds, scene, receiver.position.load(), rng);
     const auto events = sampling::pcg_step(rng);
-    return sms_solver::solve(scene, materials, receiver, target, budget, direction, events);
+    return sms_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets);
 }
 
 inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
@@ -58,7 +59,8 @@ inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const Ma
                   const Bool &reversed, Var<std::uint32_t> &rng) {
     Var<bool> found = false;
     for_(0u, 32u, 1u, [&](UInt) {
-        const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng);
+        const auto candidate =
+            sample_root(scene, materials, seeds, receiver, target, budget, rng, chain.rough ? &chain.offsets : nullptr);
         if_(same_root(candidate, chain, direction, reversed), [&] {
             found.store(true);
             break_();
@@ -70,7 +72,7 @@ inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const Ma
 inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
                               const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
                               U budget, U selection, F index, F u, F v, U initial_seed, U gate_seed, U inverse_seed,
-                              const Workspace &workspace, U event) {
+                              const Workspace &workspace, U event, U offset_seed = UInt{0u}) {
     LightConnection result;
     if (!lights.count) return result;
     const auto endpoint =
@@ -113,11 +115,33 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
     if_(valid.load(), [&] {
         const Target target{result.light.position.load(), result.light.normal.load(), result.directional.load()};
         Var<std::uint32_t> initial = initial_seed, gate = gate_seed;
-        result.path.store(sample_root(scene, materials, seeds, receiver, target, budget, initial));
+        OffsetNormals offsets;
+        if (seeds.rough) {
+            Var<std::uint32_t> rng = offset_seed;
+            for_(max_chain_vertices, [&](UInt i) {
+                const auto choice = random(rng), u = random(rng), v = random(rng);
+                Var<float> alpha = 1.f;
+                // Binary fractions retain exact mixture masses in unit_float.
+                if_(choice < .75f, [&] { alpha.store(.2f); });
+                if_(choice < .25f, [&] { alpha.store(.02f); });
+                const auto r = alpha.load() * sqrt(u / (1.f - u));
+                const auto phi = 2.f * pi * v;
+                offsets.values.write(i, normalized(make_float3(r * cos(phi), r * sin(phi), Float{1.f})));
+            });
+        }
+        result.path.store(
+            sample_root(scene, materials, seeds, receiver, target, budget, initial, seeds.rough ? &offsets : nullptr));
         result.path.valid.store(result.path.valid.load() &
                                 (result.light.double_sided.load() |
                                  (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
-        if_(result.path.valid.load() & !delta.load(), [&] {
+        Var<bool> pt_supported = !delta.load();
+        if (seeds.rough)
+            if_(result.path.valid.load(), [&] {
+                pt_supported.store(
+                    pt_supported.load() |
+                    (((result.path.chain.rough_mask.load() >> (result.path.chain.count.load() - 1u)) & 1u) != 0u));
+            });
+        if_(result.path.valid.load() & pt_supported.load(), [&] {
             result.path.valid.store(probe(scene, materials, seeds, receiver, target, budget, result.path.chain,
                                           result.path.direction.load(), result.path.reversed.load(), gate));
         });
@@ -154,7 +178,8 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
             });
             for_(0u, workspace.trial_batch, 1u, [&](UInt) {
                 if_(complete.load() != 0u, [&] { break_(); });
-                const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng);
+                const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng,
+                                                   seeds.rough ? &offsets : nullptr);
                 low.store(low.load() + 1u);
                 if_(low.load() == 0u, [&] {
                     high.store(high.load() + 1u);

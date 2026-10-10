@@ -239,7 +239,10 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                 previous_position.store(position);
                 finite_selection_reference.store(direct_mis ? Float3{segment_origin} : Float3{position});
                 previous_pdf.store(evaluation.pdf);
-                if (mnee) manifold_path.start(receiver, wi, max_depth - bounce.load() - 1u);
+                if (mnee)
+                    manifold_path.start(receiver, wi, max_depth - bounce.load() - 1u,
+                                        context.settings.manifold_method == ManifoldMethod::Sms &&
+                                            manifold_seeds.rough);
                 if (volumes.has_emitters())
                     emission_mis_weight.store(power_heuristic(
                         evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid)));

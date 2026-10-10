@@ -180,11 +180,9 @@ maximum waiting time for the latest submitted batch when it has completed. Host 
 metadata and cancellation integration. These checks supplement, rather than
 replace, the finite probability-model tests.
 
-Still pending: rough GGX and mapped-normal densities/differentials, compact
-queue scheduling and the complete equal-time benchmark suite. In particular,
-the smooth-path partition must not be applied to rough paths until conditional
-microfacet variables and change-of-measure factors are implemented on both
-SMS and PT sides. FP32 solver and root-matching tolerances remain numerical
+Still pending: filtered textures and mapped-normal differentials, compact
+queue scheduling and the complete equal-time benchmark suite. Constant rough
+GGX uses the conditional extension described below. FP32 solver and root-matching tolerances remain numerical
 limitations; these tests do not establish strict numerical unbiasedness.
 
 ### Stochastic endpoint measures
@@ -199,9 +197,11 @@ sources use a discrete PMF and environment sources retain the existing
 importance-sampled solid-angle density. Infinite visibility segments preserve
 the ordinary medium transmittance path.
 
-Only area/environment paths receive complementary PT allocation. Delta source
-caustics use the full SMS estimate over its solver support, without the probe
-gate. The environment escape term probes the same direction-endpoint root
+Area/environment paths receive complementary PT allocation. Delta source
+caustics whose final caster is delta use the full SMS estimate over its solver
+support, without the probe gate. A rough final caster also permits PT next-event
+sampling of a delta source, and therefore requires complementary allocation.
+The environment escape term probes the same direction-endpoint root
 distribution as SMS. `sowilo_sms_endpoints_tests` checks point, spot and
 directional mirror paths against independent formulas and checks environment
 allocation against high-sample PT. Volumetric emission endpoints remain outside
@@ -238,3 +238,48 @@ previous film while keeping earlier views invalid. No partial estimate becomes
 a completed sample. The benchmark driver now uses the same adaptive headless
 batch policy as the application; its pilot chooses a fixed sample count with
 no minimum of 64 or 128 samples, and records GPU time separately when available.
+
+### Conditional GGX paths
+
+The explicit SMS backend supports untextured rough conductors and dielectrics,
+including anisotropy, with the same GGX evaluation and shading-normal correction
+as PT. Eight local microfacet normals are drawn from an independent substream
+before the first root trial and held fixed during Newton, allocation probes and
+all inverse trials. The position-independent proposal mixes isotropic GGX NDFs
+with alpha 0.02, 0.2 and 1 with exact binary probabilities 1/4, 1/2 and 1/4.
+Its full mixture density is used;
+the physical BSDF still uses the actual, possibly anisotropic material alpha.
+This proposal has support throughout the upper hemisphere but is not tailored
+to highly polished or strongly anisotropic materials.
+
+For a rough vertex the conditional coefficient is `f * abs(cos(wi)) /
+(q(h) * J)`, where `J` is `1 / (4 * abs(wo.h))` for reflection and
+`abs(wi.h) / (wi.h + wo.h / eta)^2` for transmission. The BSDF supplies Fresnel,
+masking/shadowing and the radiance IOR factor. Only transmitted events update
+the medium. Local constraint and direction-space derivatives include rotation
+of the shading and anisotropic tangent frames with position. The original
+smooth solver specialization remains available for the finite MNEE baseline.
+
+Root trials still sample discrete instance/event sequences jointly; the waiting
+estimate inverts their joint root probability, including failures and branch
+choices. There is no additional division by an assumed uniform configuration
+probability. Conditional normal densities and the outer light density are
+accounted for separately.
+
+PT reconstructs the local microfacet normal for every rough scattering event.
+The chain starts at the last unsupported continuous receiver (or the first
+continuous camera interaction) and continues through eligible rough vertices.
+Both terminal emitter hits and next-event connections at a rough last caster
+use independent complementary probes. This includes point, spot and directional
+sources when PT can sample the final connection. The allocation never inserts
+a stochastic density estimate into the ordinary power heuristic.
+
+`sms_solver_tests` checks reflection/refraction blocks with flat and interpolated
+normals, including anisotropic conditional frames, against independent finite
+differences. `sms_rough_tests` compares full renderer energy against separately
+seeded high-sample PT for anisotropic metal reflection, glass reflection and
+glass transmission to a point source. Its `queue` mode compares every pixel for
+inverse-trial batches 1 and 16. Filtered color, normal, bump and roughness maps on
+rough casters remain on PT until cone propagation and mapped derivatives are
+implemented; merely allowing their material tags would use a different BSDF
+footprint from ordinary tracing.
