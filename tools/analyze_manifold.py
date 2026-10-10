@@ -78,7 +78,7 @@ def summarize(paths):
                   f"RGB standard error of the reference mean: {reference['standard_error']}."]
     for note in provenance:
         lines += ["", note]
-    return "\n".join(lines)+"\n"
+    return "\n".join(line.rstrip() for line in lines)+"\n"
 
 
 if __name__ == "__main__":
