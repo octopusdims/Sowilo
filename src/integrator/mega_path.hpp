@@ -15,6 +15,9 @@ namespace sowilo {
 struct RenderResources;
 struct SmsStatistics {
     std::uint64_t dispatches{}, queue_capacity_bytes{}, inverse_jobs{}, inverse_trials{}, maximum_trials{};
+    // Dispatches whose downloaded flags request another inverse-probability batch.
+    // Unlike the job statistics above, this covers all image tiles in the session.
+    std::uint64_t inverse_resume_dispatches{};
     std::uint32_t completed_image_rows{};
 };
 

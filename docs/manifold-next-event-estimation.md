@@ -441,3 +441,36 @@ zero/one/two. The smooth, rough and mapped production queue tests pass,
 including cancellation, split submissions, tile sizes and cache/statistics
 variants with bit-identical completed films. The point, spot, directional and
 environment regressions and all three constant-roughness energy cases pass.
+
+### Shared solver execution and rough-path allocation
+
+Initial selection, allocation probes and inverse trials now use the same
+recorded solver site for both mapped and unmapped chains. This preserves their
+separate RNG streams and the resumable inverse counter while avoiding three
+copies of the unmapped solver program. The 2x2 solver's residual-only line
+search no longer constructs unused normal derivatives; its Newton blocks
+retain the analytic derivatives.
+
+For a path containing a rough event, both PT and SMS now use one independent
+allocation probe. Entirely smooth chains retain 32. For global per-trial hit
+probability r and this shared path-dependent count m, the allocation mean is
+h=1-(1-r)^m. SMS contributes f*h in expectation, PT contributes f*(1-h), and
+zero-support paths remain entirely with PT. This changes allocation variance
+and cost, not the conditional inverse waiting law. Delta endpoints with a
+smooth final caster still receive the full SMS estimate over supported roots.
+There is no trial cap, weight clamp or renormalization of failed inverse trials.
+
+The queue also reports session-wide inverse-resume dispatches using a separate
+pending flag. This distinguishes actual inverse waits from mapped sample-prefix
+and URM scratch retries, and avoids treating the final tile's maximum wait as
+an image-wide statistic. Cancellation preserves already published pixels; the
+counter describes observed scheduling work rather than accepted contributions.
+
+The energy-test helper accumulates completed inverse jobs over all submitted
+batches, rather than requiring the final batch to contain a gated root.
+
+Smooth and mapped production queue
+regressions pass all six schedules, including cancellation and AOV publication;
+the rough queue, three constant-roughness energy cases, endpoint suite and
+block solver regressions pass as well. The finite model checks both uniform
+32-probe and shared path-dependent 1/32-probe allocation over eight seeds.

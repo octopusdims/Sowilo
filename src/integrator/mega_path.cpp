@@ -38,7 +38,7 @@ struct MegaPathIntegrator::Impl {
     bool failed{}, urm{}, sms{}, mapped_sms{}, deferred{};
     std::uint32_t depth{};
     std::size_t sms_capacity{};
-    std::uint64_t sms_dispatches{};
+    std::uint64_t sms_dispatches{}, sms_inverse_resumes{};
     std::uint32_t sms_last_first{}, sms_last_count{}, sms_last_pixel_first{};
     std::uint32_t sms_queue_budget_bytes{};
     runes::Buffer<runes::uint4> sms_jobs;
@@ -334,11 +334,14 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
                 const auto end = impl_->mapped_sms
                                      ? std::min(pending.tile_pixels, impl_->width * impl_->height - pending.first_pixel)
                                      : std::size_t(pending.strip_rows) * impl_->width;
+                bool inverse_resume = false;
                 for (std::size_t pixel = 0; pixel < end; ++pixel) {
                     const auto flags = flags_by_pixel[pixel];
                     if (flags & 2u) throw std::overflow_error("SMS inverse probability counter overflow");
                     retry |= (flags & 1u) != 0u;
+                    inverse_resume |= (flags & 4u) != 0u;
                 }
+                if (inverse_resume) ++impl_->sms_inverse_resumes;
             }
             if (retry) {
                 impl_->submit_attempt(pending);
@@ -412,6 +415,7 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
 SmsStatistics MegaPathIntegrator::sms_statistics() const {
     const auto &state = active();
     SmsStatistics result{state.sms_dispatches, state.sms_capacity * sizeof(runes::uint4)};
+    result.inverse_resume_dispatches = state.sms_inverse_resumes;
     result.completed_image_rows =
         state.pending ? (state.mapped_sms ? state.pending->first_pixel / state.width : state.pending->first_row)
                       : (state.sms_last_count ? state.height : 0u);

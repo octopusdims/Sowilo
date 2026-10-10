@@ -24,16 +24,18 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
     check(integrator.numerical_failure_pixels() == 0u, "SMS render has no numerical failure");
     const auto queue = integrator.sms_statistics();
     check(queue.queue_capacity_bytes <= queue_budget, "image strips bound the queue allocation in this fixture");
-    check(queue.dispatches >= 2u && queue.inverse_jobs > 0u, "production rendering completes inverse estimates");
-    // Conditioning on the outer configuration can finish every wait within
-    // an eight-trial dispatch. The one-trial run must still prove resumption;
-    // every other schedule is compared bit-for-bit against that run below.
+    check(queue.dispatches >= 2u, "production rendering finishes scheduled dispatches");
+    // A final tile (or final one-sample submission) may have no successful
+    // inverse job at all. Count actual inverse resumptions over the entire
+    // image, separately from sample-prefix retries.
+    // Every other schedule is compared bit-for-bit against this one-trial run.
     if (trials == 1u)
-        check(queue.dispatches > 2u && queue.maximum_trials > trials,
+        check(queue.dispatches > 2u && queue.inverse_resume_dispatches > 0u,
               "production inverse estimation actually resumes over dispatch boundaries");
     std::cout << "dispatches=" << queue.dispatches << " jobs=" << queue.inverse_jobs
-              << " mean_trials=" << double(queue.inverse_trials) / queue.inverse_jobs
-              << " max_trials=" << queue.maximum_trials << std::endl;
+              << " mean_trials=" << (queue.inverse_jobs ? double(queue.inverse_trials) / queue.inverse_jobs : 0.)
+              << " max_trials=" << queue.maximum_trials << " inverse_resumes=" << queue.inverse_resume_dispatches
+              << std::endl;
     const auto film = integrator.film();
     std::vector<Vec3> saved_aovs;
     if (mapped)

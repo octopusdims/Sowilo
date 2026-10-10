@@ -42,7 +42,8 @@ struct Constraint {
     Float4 lower, diagonal, upper;
 };
 inline Constraint constraint(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
-                             const Target &target, const Chain &chain, const Vertices &vertices, U i) {
+                             const Target &target, const Chain &chain, const Vertices &vertices, U i,
+                             bool derivatives = true) {
     const auto p = vertices.positions.read(i);
     Var<runes::float3> before = receiver.position.load(), after = target.position;
     if_(i > 0u, [&] { before.store(vertices.positions.read(i - 1u)); });
@@ -64,13 +65,14 @@ inline Constraint constraint(const GpuScene &scene, const GpuMaterials &material
     const auto q = scale(wo + scale(wi.load(), eta.load()), 1.f / (1.f + eta.load()));
     const Frame frame{n};
     const auto t = frame.tangent.load(), b = frame.bitangent.load();
+    auto project = [&](V3 dq) { return make_float2(dot3(t, dq), dot3(b, dq)); };
+    if (!derivatives) return {project(q), Float4{runes::float4{}}, Float4{runes::float4{}}, Float4{runes::float4{}}};
     const ScatteringNormalDifferential normal_derivative{scene, vertices.hit(i), interaction, chain, i, n};
     Var<runes::float3> up = runes::float3{0, 0, 1};
     if_(absolute(extract<2>(n)) >= .9999f, [&] { up.store(runes::float3{0, 1, 0}); });
     const auto cross_n = cross3(up.load(), n);
     const auto inverse_tangent_length = 1.f / sqrt(dot3(cross_n, cross_n));
     auto angular = [&](V3 w, V3 dp, F inv_distance) { return scale(dp - scale(w, dot3(w, dp)), inv_distance); };
-    auto project = [&](V3 dq) { return make_float2(dot3(t, dq), dot3(b, dq)); };
     auto lower = [&](V3 dp) { return project(scale(angular(wo, dp, 1.f / length_in), 1.f / (1.f + eta.load()))); };
     auto upper = [&](V3 dp) {
         return project(scale(angular(wi.load(), dp, inverse_out.load()), eta.load() / (1.f + eta.load())));
@@ -101,7 +103,7 @@ inline Float error(const GpuScene &scene, const GpuMaterials &materials, const S
                    const Chain &chain, const Vertices &vertices) {
     Var<float> result = 0.f;
     for_(chain.count.load(), [&](UInt i) {
-        const auto c = constraint(scene, materials, receiver, target, chain, vertices, i).residual;
+        const auto c = constraint(scene, materials, receiver, target, chain, vertices, i, false).residual;
         const auto x = extract<0>(c), y = extract<1>(c);
         result.store(maximum(result.load(), x * x + y * y));
     });

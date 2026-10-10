@@ -41,7 +41,13 @@ Vec3 render(Device &device, const HostScene &host, bool enabled, unsigned spp, u
     MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings);
     if (enabled && resources.manifold_seeds.mapped)
         std::cout << "mapped SMS compiled in " << integrator.compile_ms() << " ms" << std::endl;
-    for (unsigned first = 0; first < spp; first += 32u) (void)integrator.render_batch(std::min(32u, spp - first));
+    std::uint64_t inverse_jobs = 0u;
+    for (unsigned first = 0; first < spp; first += 32u) {
+        (void)integrator.render_batch(std::min(32u, spp - first));
+        // This fixture fits in one tile. A final batch may contain no gated
+        // root; require actual inverse jobs over the complete render instead.
+        if (enabled) inverse_jobs += integrator.sms_statistics().inverse_jobs;
+    }
     check(integrator.numerical_failure_pixels() == 0u, "rough SMS has no numerical failures");
     const auto film = integrator.film();
     Vec3 mean{};
@@ -49,8 +55,10 @@ Vec3 render(Device &device, const HostScene &host, bool enabled, unsigned spp, u
         mean = mean + film.average(i);
         if (pixels) pixels->push_back(film.average(i));
     }
-    const auto queue = integrator.sms_statistics();
-    if (enabled) check(queue.inverse_jobs > 0u, "rough rendering actually completes production inverse estimates");
+    if (enabled) {
+        std::cout << "completed inverse jobs=" << inverse_jobs << std::endl;
+        check(inverse_jobs > 0u, "rough rendering actually completes production inverse estimates");
+    }
     return mean / float(film.sums().size());
 }
 } // namespace

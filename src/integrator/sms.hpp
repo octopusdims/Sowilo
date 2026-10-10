@@ -12,6 +12,8 @@ using namespace manifold;
 // {absolute sample, initialized, cached, global pixel}, {cached RGB bits, status}. Pixel lanes exclusively
 // own their rows. Replaying a path resumes the inverse estimate, not its RNG.
 inline constexpr unsigned job_rows = 3u;
+// Pending bits: 0 requests replay, 1 signals counter overflow, 2 marks an
+// inverse wait (distinct from sample-prefix or URM scratch replay).
 struct Workspace {
     BufferReadWrite<runes::uint4> jobs;
     BufferReadWrite<std::uint32_t> pending;
@@ -112,11 +114,20 @@ inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &material
     return same.load();
 }
 
+// Rough chains already have a continuous PT proposal. One independent probe
+// avoids paying for 32 nonlinear solves merely to reassign those paths. Both
+// estimators use this same path-dependent law; inverse waiting is unchanged.
+inline UInt allocation_probe_count(const Chain &chain) {
+    Var<std::uint32_t> count = 32u;
+    if (chain.rough) if_(chain.rough_mask.load() != 0u, [&] { count.store(1u); });
+    return count.load();
+}
+
 inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                   const Surface &receiver, const Target &target, U budget, const Chain &chain, V3 direction,
                   const Bool &reversed, Var<std::uint32_t> &rng) {
     Var<bool> found = false;
-    for_(0u, 32u, 1u, [&](UInt) {
+    for_(0u, allocation_probe_count(chain), 1u, [&](UInt) {
         const auto candidate =
             sample_root(scene, materials, seeds, receiver, target, budget, rng, chain.rough ? &chain.offsets : nullptr);
         if_(same_sample_root(scene, materials, candidate, chain, direction, reversed), [&] {
@@ -127,12 +138,12 @@ inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const Ma
     return found.load();
 }
 
-// One recorded solve site for all three independent streams. Mapped solving
-// otherwise expands the entire texture/Jacobian program three times in this
-// kernel. The phase changes work organization, not the IID trial distribution.
-inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
+// One recorded solve site for all three independent streams. Sharing it avoids
+// expanding the geometry/texture/Jacobian program three times in this kernel.
+// The phase changes work organization, not the IID trial distribution.
+inline void queued_root_sample(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                                const Surface &receiver, const Target &target, U budget, U initial_seed, U gate_seed,
-                               U inverse_seed, const OffsetNormals &offsets, const Workspace &workspace, U event,
+                               U inverse_seed, const OffsetNormals *offsets, const Workspace &workspace, U event,
                                Bool delta, Configuration &configuration, LightConnection &result) {
     const auto row = job_rows * (workspace.base + event);
     const auto key = workspace.jobs.read(row + 1u);
@@ -151,7 +162,7 @@ inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materi
                    [&] { break_(); });
                configuration.enabled.store(phase.load() != 1u);
                const auto candidate =
-                   sample_root(scene, materials, seeds, receiver, target, budget, rng, &offsets, &configuration);
+                   sample_root(scene, materials, seeds, receiver, target, budget, rng, offsets, &configuration);
                if_(phase.load() == 0u, [&] {
                    result.path.store(candidate);
                    result.path.valid.store(
@@ -183,7 +194,7 @@ inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materi
                        rng.store(inverse_rng.load());
                        continue_();
                    });
-                   if_(gate_trials.load() == 32u, [&] {
+                   if_(gate_trials.load() == allocation_probe_count(result.path.chain), [&] {
                        result.path.valid.store(false);
                        break_();
                    });
@@ -212,7 +223,7 @@ inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materi
                 result.root_pmf.store(configuration.probability.load() / trials);
             },
             [&] {
-                workspace.pending.write(workspace.pending_pixel, workspace.pending.read(workspace.pending_pixel) | 1u);
+                workspace.pending.write(workspace.pending_pixel, workspace.pending.read(workspace.pending_pixel) | 5u);
                 result.path.valid.store(false);
             });
     });
@@ -263,7 +274,6 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
         });
     if_(valid.load(), [&] {
         const Target target{result.light.position.load(), result.light.normal.load(), result.directional.load()};
-        Var<std::uint32_t> initial = initial_seed, gate = gate_seed;
         auto configuration = sample_configuration(scene, materials, seeds, budget, configuration_seed);
         OffsetNormals offsets;
         if (seeds.rough) {
@@ -279,27 +289,8 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                 offsets.values.write(i, normalized(make_float3(r * cos(phi), r * sin(phi), Float{1.f})));
             });
         }
-        if (seeds.mapped) {
-            mapped_root_sample(scene, materials, seeds, receiver, target, budget, initial_seed, gate_seed, inverse_seed,
-                               offsets, workspace, event, delta.load(), configuration, result);
-        } else {
-            result.path.store(sample_root(scene, materials, seeds, receiver, target, budget, initial,
-                                          seeds.rough ? &offsets : nullptr, &configuration));
-            result.path.valid.store(result.path.valid.load() &
-                                    (result.light.double_sided.load() |
-                                     (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
-            Var<bool> pt_supported = !delta.load();
-            if (seeds.rough)
-                if_(result.path.valid.load(), [&] {
-                    pt_supported.store(
-                        pt_supported.load() |
-                        (((result.path.chain.rough_mask.load() >> (result.path.chain.count.load() - 1u)) & 1u) != 0u));
-                });
-            if_(result.path.valid.load() & pt_supported.load(), [&] {
-                result.path.valid.store(probe(scene, materials, seeds, receiver, target, budget, result.path.chain,
-                                              result.path.direction.load(), result.path.reversed.load(), gate));
-            });
-        }
+        queued_root_sample(scene, materials, seeds, receiver, target, budget, initial_seed, gate_seed, inverse_seed,
+                           seeds.rough ? &offsets : nullptr, workspace, event, delta.load(), configuration, result);
         if_(result.path.valid.load() & delta.load() & !result.directional.load(), [&] {
             // Fixed-position intensity uses a plane-perpendicular solid angle,
             // removing the arbitrary constraint plane's projected cosine.
@@ -320,51 +311,6 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                 result.light.radiance.store(scale(result.light.radiance.load(), falloff.load()));
             });
         });
-        if (!seeds.mapped)
-            if_(result.path.valid.load(), [&] {
-                const auto row = job_rows * (workspace.base + event);
-                const auto key = workspace.jobs.read(row + 1u);
-                Var<std::uint32_t> low = 0u, high = 0u, rng = inverse_seed, complete = 0u;
-                if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample) &
-                        (extract<3>(key) == workspace.pixel),
-                    [&] {
-                        const auto state = workspace.jobs.read(row);
-                        low.store(extract<0>(state));
-                        high.store(extract<1>(state));
-                        rng.store(extract<2>(state));
-                        complete.store(extract<3>(state));
-                    });
-                for_(0u, workspace.trial_batch, 1u, [&](UInt) {
-                    if_(complete.load() != 0u, [&] { break_(); });
-                    const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng,
-                                                       seeds.rough ? &offsets : nullptr, &configuration);
-                    low.store(low.load() + 1u);
-                    if_(low.load() == 0u, [&] {
-                        high.store(high.load() + 1u);
-                        if_(high.load() == 0u, [&] {
-                            workspace.pending.write(workspace.pending_pixel,
-                                                    workspace.pending.read(workspace.pending_pixel) | 2u);
-                            break_();
-                        });
-                    });
-                    if_(same_sample_root(scene, materials, candidate, result.path.chain, result.path.direction.load(),
-                                         result.path.reversed.load()),
-                        [&] { complete.store(1u); });
-                });
-                workspace.jobs.write(row, make_uint4(low.load(), high.load(), rng.load(), complete.load()));
-                workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{0u}, workspace.pixel));
-                if_else(
-                    complete.load() != 0u,
-                    [&] {
-                        const auto trials = cast<float>(high.load()) * 4294967296.f + cast<float>(low.load());
-                        result.root_pmf.store(configuration.probability.load() / trials);
-                    },
-                    [&] {
-                        workspace.pending.write(workspace.pending_pixel,
-                                                workspace.pending.read(workspace.pending_pixel) | 1u);
-                        result.path.valid.store(false);
-                    });
-            });
     });
     return result;
 }
