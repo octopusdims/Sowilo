@@ -1,0 +1,480 @@
+--- a/tests/cmake/ShadingTests.cmake
++++ b/tests/cmake/ShadingTests.cmake
+@@ -42,3 +42,6 @@
+         surface_mapping shared_geometry)
+     add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
+ endforeach()
++
++add_executable(sowilo_manifold_image_benchmark manifold_image_benchmark.cpp)
++target_link_libraries(sowilo_manifold_image_benchmark PRIVATE sowilo_integrator sowilo_scene sowilo_render_session Runes::Interpreter sowilo_device nlohmann_json::nlohmann_json)
+--- /dev/null
++++ b/tests/manifold_image_benchmark.cpp
+@@ -0,0 +1,211 @@
++#include "manifold_mapped_scene.hpp"
++#include "manifold_curved_scene.hpp"
++#include "app/render_session.hpp"
++#include <nlohmann/json.hpp>
++#include <fstream>
++
++namespace {
++using namespace sowilo::test::manifold_fixture;
++using Json = nlohmann::json;
++struct Method { const char *name; bool enabled; };
++constexpr Method methods[]{{"pt", false}, {"old_mnee", true}};
++struct Timing {
++    double cpu{};
++    std::optional<double> gpu{0.};
++};
++void advance(MegaPathIntegrator &integrator, unsigned target, Timing &time) {
++    AutoBatchPolicy policy{false};
++    while (integrator.completed_spp() < target) {
++        const auto batch = integrator.render_batch(policy.next(target - integrator.completed_spp()));
++        policy.observe(batch);
++        time.cpu += batch.cpu_ms;
++        if (time.gpu && batch.gpu_ms)
++            *time.gpu += *batch.gpu_ms;
++        else
++            time.gpu.reset();
++    }
++    check(integrator.numerical_failure_pixels() == 0u, "benchmark numerical failure");
++}
++std::vector<Vec3> pixels(MegaPathIntegrator &integrator) {
++    const auto film = integrator.film();
++    std::vector<Vec3> result;
++    for (std::size_t i = 0; i < film.sums().size(); ++i) result.push_back(film.average(i));
++    return result;
++}
++Vec3 mean(const std::vector<Vec3> &pixels) {
++    Vec3 result{};
++    for (const auto p : pixels) result = result + p;
++    return result / float(pixels.size());
++}
++Json measure(MegaPathIntegrator &integrator, const std::vector<Vec3> &reference, const Timing &time) {
++    const auto image = pixels(integrator);
++    const auto average = mean(image);
++    double mse = 0.;
++    for (std::size_t i = 0; i < image.size(); ++i) {
++        const auto d = image[i] - reference[i];
++        mse += (double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z) / 3.;
++    }
++
++    return {{"spp", integrator.completed_spp()},
++            {"sample_ms", time.cpu},
++            {"gpu_ms", time.gpu ? Json(*time.gpu) : Json(nullptr)},
++            {"compile_ms", integrator.compile_ms()},
++            {"mean", {average.x, average.y, average.z}},
++            {"mse", mse / image.size()},
++            {"queue_dispatches", 0u},
++            {"queue_bytes", 0u},
++            {"last_strip_inverse_jobs", 0u},
++            {"last_strip_trials", 0u},
++            {"last_strip_max_trials", 0u}};
++}
++HostScene fixture(std::string_view name) {
++    if (name == "curved") {
++        auto host = curved_glass();
++        host.camera = {{0, -.2f, .25f}, {0, 0, .1f}, {0, 1, 0}};
++        host.camera.kind = CameraKind::Orthographic;
++        host.camera.orthographic_scale = .7f;
++        return host;
++    }
++    unsigned variant;
++    if (name == "normal")
++        variant = 0u;
++    else if (name == "bump")
++        variant = 1u;
++    else if (name == "roughness")
++        variant = 2u;
++    else if (name == "high_frequency")
++        variant = 3u;
++    else if (name == "combined")
++        variant = 4u;
++    else if (name == "mixed")
++        variant = 5u;
++    else
++        throw std::invalid_argument("unknown image benchmark scene");
++    auto host = mapped_glass_scene(variant);
++    host.camera.orthographic_scale = name == "high_frequency" ? .5f : 2.f;
++    return host;
++}
++} // namespace
++
++int main(int argc, char **argv) {
++    try {
++        if (argc < 5)
++            throw std::invalid_argument(
++                "usage: sowilo_manifold_image_benchmark backend output.json scene source-revision [method|all] [side=32] [target-ms=1000] [equal-spp=8]");
++        const std::string scene_name = argv[3], selected = argc > 5 ? argv[5] : "all";
++        if (selected != "all" && std::none_of(std::begin(methods), std::end(methods),
++                                              [&](const auto &method) { return method.name == selected; }))
++            throw std::invalid_argument("unknown method");
++        const unsigned side = argc > 6 ? unsigned(std::stoul(argv[6])) : 32u;
++        const double target_ms = argc > 7 ? std::stod(argv[7]) : 1000.;
++        const unsigned equal_spp = argc > 8 ? unsigned(std::stoul(argv[8])) : 8u;
++        if (side == 0u || side > 256u || !std::isfinite(target_ms) || target_ms <= 0. || equal_spp == 0u)
++            throw std::invalid_argument("invalid measurement parameters");
++        auto device = sowilo::test::device(argv[1]);
++        const auto host = fixture(scene_name);
++        const auto depth = scene_name == "curved" ? 3u : 2u;
++        const auto scene = upload_scene(device, host);
++        auto settings = [&](Method method, unsigned seed) {
++            return RenderSettings{.seed = seed, .depth = depth, .mnee = method.enabled};
++        };
++        Json report{
++            {"device", device.name()},
++            {"width", side},
++            {"height", side},
++            {"equal_spp", equal_spp},
++            {"implementation_commit", argv[4]},
++            {"spatial_reference", true},
++            {"complete", false},
++            {"runs", Json::array()},
++            {"reference_runs", Json::array()},
++            {"note",
++             "Spatial per-pixel reference, not a receiver-point integral. Fixed sample counts use an independent time pilot; incomplete inverse estimates are never discarded."}};
++        auto save = [&] {
++            std::ofstream output(argv[2]);
++            output << report.dump(2) << '\n';
++            if (!output) throw std::runtime_error("failed to save measurement");
++        };
++        save();
++        std::vector<Vec3> reference(side * side);
++        std::vector<Vec3> reference_means;
++        for (unsigned seed = 0; seed < 4; ++seed) {
++            const auto config = settings(methods[0], 719221u + seed * 15485863u);
++            const auto resources = prepare_render_resources(device, host, config);
++            MegaPathIntegrator integrator(device, scene, resources, side, side, config);
++            Timing elapsed;
++            advance(integrator, 32768u, elapsed);
++            const auto image = pixels(integrator);
++            for (std::size_t i = 0; i < image.size(); ++i) reference[i] = reference[i] + image[i] * .25f;
++            reference_means.push_back(mean(image));
++            auto result = measure(integrator, reference, elapsed);
++            result.erase("mse");
++            report["reference_runs"].push_back({{"seed", config.seed}, {"measurement", result}});
++            save();
++            std::cout << "reference " << seed << " ms=" << elapsed.cpu << std::endl;
++        }
++        const auto reference_mean = mean(reference);
++        Vec3 variance{};
++        for (const auto m : reference_means) {
++            const auto d = m - reference_mean;
++            variance = variance + Vec3{d.x * d.x, d.y * d.y, d.z * d.z};
++        }
++        report["reference_metadata"] = {
++            {"method", "independent high-sample PT per pixel"},
++            {"standard_error", {std::sqrt(variance.x / 12.), std::sqrt(variance.y / 12.), std::sqrt(variance.z / 12.)}},
++            {"note",
++             "Four independent 32768-spp images. The standard error is for image-average RGB; the finite per-pixel reference also contributes uncertainty to MSE."}};
++        report["reference_pixels"] = Json::array();
++        for (const auto p : reference) report["reference_pixels"].push_back({p.x, p.y, p.z});
++        save();
++        for (const auto method : methods) {
++            if (selected != "all" && selected != method.name) continue;
++            const auto pilot_settings = settings(method, 190731u);
++            const auto resources = prepare_render_resources(device, host, pilot_settings);
++            MegaPathIntegrator pilot(device, scene, resources, side, side, pilot_settings);
++            Timing launch, warm;
++            advance(pilot, 1u, launch);
++            advance(pilot, 17u, warm);
++            const auto overhead = std::max(0., launch.cpu - warm.cpu / 16.);
++            const auto sample_budget = std::max(1., target_ms - overhead);
++            auto target = unsigned(std::clamp(sample_budget * 16. / warm.cpu, 1., 65536.));
++            Json calibrations = Json::array();
++            for (unsigned pass = 0; pass < 2; ++pass) {
++                Timing elapsed;
++                advance(pilot, pilot.completed_spp() + target, elapsed);
++                calibrations.push_back({{"spp", target}, {"cpu_ms", elapsed.cpu}});
++                target = unsigned(std::clamp(target * sample_budget / elapsed.cpu, 1., 65536.));
++            }
++            for (unsigned seed = 1; seed <= 8; ++seed) {
++                const auto config = settings(method, 92717u * seed + 137u);
++                const auto resources = prepare_render_resources(device, host, config);
++                MegaPathIntegrator integrator(device, scene, resources, side, side, config);
++                Timing elapsed;
++                Json row{{"scene", scene_name},
++                         {"method", method.name},
++                         {"depth", depth},
++                         {"seed", config.seed},
++                         {"reference", {reference_mean.x, reference_mean.y, reference_mean.z}},
++                         {"target_ms", target_ms},
++                         {"pilot_first_launch_ms", launch.cpu},
++                         {"estimated_launch_overhead_ms", overhead},
++                         {"calibrations", calibrations}};
++                advance(integrator, std::min(equal_spp, target), elapsed);
++                if (target <= equal_spp) row["calibrated_time"] = measure(integrator, reference, elapsed);
++                if (target >= equal_spp) row["equal_samples"] = measure(integrator, reference, elapsed);
++                advance(integrator, std::max(equal_spp, target), elapsed);
++                if (target < equal_spp) row["equal_samples"] = measure(integrator, reference, elapsed);
++                if (target > equal_spp) row["calibrated_time"] = measure(integrator, reference, elapsed);
++                report["runs"].push_back(row);
++                save();
++                std::cout << method.name << " seed=" << seed << " spp=" << target
++                          << " ms=" << row["calibrated_time"]["sample_ms"] << std::endl;
++            }
++        }
++        report["complete"] = true;
++        save();
++        return 0;
++    } catch (const std::exception &error) {
++        std::cerr << error.what() << '\n';
++        return 1;
++    }
++}
+--- /dev/null
++++ b/tests/manifold_test_scene.hpp
+@@ -0,0 +1,119 @@
++#pragma once
++#include "integrator/manifold_lighting.hpp"
++#include "integrator/mega_path.hpp"
++#include "renderer/resources.hpp"
++#include "surface/conductor.hpp"
++#include "surface/dielectric.hpp"
++#include "test_device.hpp"
++
++#include <array>
++#include <bit>
++#include <cmath>
++#include <complex>
++#include <cstdint>
++#include <iostream>
++#include <numbers>
++#include <string>
++#include <vector>
++
++namespace sowilo::test::manifold_fixture {
++using namespace sowilo;
++using namespace runes;
++using sowilo::test::require;
++namespace gpu = sowilo::gpu;
++
++constexpr Vec3 albedo{.6f, .8f, 1.f}, emission{2.f, 1.f, .5f};
++constexpr std::array<double, 3> metal_eta{.2, .8, 1.4}, metal_k{3.5, 2.3, 1.7};
++
++inline void check(bool condition, const std::string &message) {
++    if (!condition) throw std::runtime_error(message);
++}
++
++inline void near(double actual, double expected, const std::string &message, double tolerance) {
++    check(std::isfinite(actual) && std::abs(actual - expected) <= tolerance * std::abs(expected),
++          message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
++}
++
++inline void radiance_near(Vec3 actual, Vec3 expected, const std::string &message, double tolerance) {
++    near(actual.x, expected.x, message + "/red", tolerance);
++    near(actual.y, expected.y, message + "/green", tolerance);
++    near(actual.z, expected.z, message + "/blue", tolerance);
++}
++
++inline HostScene two_mirrors() {
++    HostScene host;
++    host.camera = {{0, 0, .2f}, {0, 0, 0}, {0, 1, 0}};
++    host.camera.kind = CameraKind::Orthographic;
++    host.camera.orthographic_scale = 1e-4f;
++    host.materials.push_back({.name = "metal",
++                              .kind = MaterialKind::Conductor,
++                              .eta = {.2f, .8f, 1.4f},
++                              .k = {3.5f, 2.3f, 1.7f},
++                              .roughness = 0.f});
++    host.materials.push_back({.name = "receiver", .kind = MaterialKind::Matte, .color = albedo});
++    host.materials.push_back({.name = "black", .kind = MaterialKind::Matte, .color = {}});
++    host.meshes.push_back(make_quad_mesh({-1, -1, .1f}, {-1, 1, .1f}, {-1, 1, 1.9f}, {-1, -1, 1.9f}));
++    host.meshes.push_back(make_quad_mesh({1, 1, .1f}, {1, -1, .1f}, {1, -1, 1.9f}, {1, 1, 1.9f}));
++    host.instances.push_back({.name = "left mirror"});
++    host.instances.push_back({.name = "right mirror", .mesh_index = 1u});
++    host.meshes.push_back(make_quad_mesh({-2, -2, 0}, {2, -2, 0}, {2, 2, 0}, {-2, 2, 0}));
++    host.instances.push_back({.name = "receiver", .mesh_index = 2u, .material_index = 1u});
++    host.meshes.push_back(make_quad_mesh({-.2f, -.2f, 2}, {-.2f, .2f, 2}, {.2f, .2f, 2}, {.2f, -.2f, 2}));
++    host.emitters.push_back({"area", emission, false});
++    host.instances.push_back({.name = "area", .mesh_index = 3u, .material_index = 2u, .emitter_index = 0u});
++    return host;
++}
++
++// Independent complex-amplitude Fresnel equations, with no renderer BSDF calls.
++inline double fresnel(double cosine, unsigned channel) {
++    const std::complex<double> n{metal_eta[channel], metal_k[channel]};
++    const auto ct = std::sqrt(1. - (1. - cosine * cosine) / (n * n));
++    const auto rs = (cosine - n * ct) / (cosine + n * ct);
++    const auto rp = (n * cosine - ct) / (n * cosine + ct);
++    return .5 * (std::norm(rs) + std::norm(rp));
++}
++
++inline std::array<double, 3> mirror_integrand(double x, double y, bool glass = false) {
++    std::array<double, 3> result{};
++    for (double plane : {-1., 1.}) {
++        // Unfold the reflection: the source's virtual image lies behind x=plane.
++        const double image_x = 2. * plane - x;
++        const double distance2 = image_x * image_x + y * y + 4.;
++        const double distance = std::sqrt(distance2), t = plane / image_x;
++        check(t > 0. && t < 1. && std::abs(t * y) < 1. && 2. * t > .1 && 2. * t < 1.9,
++              "analytic reflected ray lies inside its finite mirror patch");
++        const double receiver_cosine = 2. / distance;
++        const double area_geometry = 2. / (distance2 * distance);
++        for (unsigned channel = 0; channel < 3; ++channel) {
++            const double ci = std::abs(image_x) / distance;
++            const double ct = std::sqrt(1. - (1. - ci * ci) / 2.25);
++            const double rs = (ci - 1.5 * ct) / (ci + 1.5 * ct);
++            const double rp = (1.5 * ci - ct) / (1.5 * ci + ct);
++            const double reflectance = glass ? .5 * (rs * rs + rp * rp) : fresnel(ci, channel);
++            result[channel] += receiver_cosine * area_geometry * reflectance;
++        }
++    }
++    return result;
++}
++
++inline Vec3 radiance(const std::array<double, 3> &integral) {
++    return {static_cast<float>(integral[0] * albedo.x * emission.x / std::numbers::pi),
++            static_cast<float>(integral[1] * albedo.y * emission.y / std::numbers::pi),
++            static_cast<float>(integral[2] * albedo.z * emission.z / std::numbers::pi)};
++}
++
++inline Vec3 quadrature(bool glass = false, bool include_direct = true) {
++    constexpr unsigned resolution = 192;
++    std::array<double, 3> integral{};
++    for (unsigned y = 0; y < resolution; ++y)
++        for (unsigned x = 0; x < resolution; ++x) {
++            const double u = -.2 + .4 * (x + .5) / resolution, v = -.2 + .4 * (y + .5) / resolution;
++            const auto reflected = mirror_integrand(u, v, glass);
++            const double direct = include_direct ? 4. / std::pow(u * u + v * v + 4., 2) : 0.;
++            for (unsigned channel = 0; channel < 3; ++channel) integral[channel] += direct + reflected[channel];
++        }
++    for (auto &value : integral) value *= .16 / (resolution * resolution);
++    return radiance(integral);
++}
++
++} // namespace sowilo::test::manifold_fixture
+--- /dev/null
++++ b/tests/manifold_curved_scene.hpp
+@@ -0,0 +1,63 @@
++#pragma once
++#include "manifold_test_scene.hpp"
++
++namespace sowilo::test::manifold_fixture {
++struct Double3 {
++    double x, y, z;
++    Double3 operator+(Double3 b) const { return {x + b.x, y + b.y, z + b.z}; }
++    Double3 operator-(Double3 b) const { return {x - b.x, y - b.y, z - b.z}; }
++    Double3 operator*(double b) const { return {x * b, y * b, z * b}; }
++};
++
++inline double dot64(Double3 a, Double3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
++inline Double3 cross64(Double3 a, Double3 b) {
++    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
++}
++inline Double3 normalize64(Double3 v) { return v * (1. / std::sqrt(dot64(v, v))); }
++inline Double3 double3(Vec3 v) { return {v.x, v.y, v.z}; }
++inline Vec3 single3(Double3 v) { return {float(v.x), float(v.y), float(v.z)}; }
++
++inline HostScene curved_glass() {
++    HostScene host;
++    host.camera = {{0, -3.8f, 2.6f}, {0, 0, .5f}, {0, 0, 1}};
++    host.materials.push_back({.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
++    host.materials.push_back({.name = "receiver", .kind = MaterialKind::Matte});
++    host.materials.push_back({.name = "black", .kind = MaterialKind::Matte, .color = {}});
++    Mesh sphere;
++    const auto subdivide = [&](auto &&self, Double3 a, Double3 b, Double3 c, unsigned depth) -> void {
++        if (depth) {
++            const auto ab = normalize64(a + b), bc = normalize64(b + c), ca = normalize64(c + a);
++            self(self, a, ab, ca, depth - 1u);
++            self(self, ab, b, bc, depth - 1u);
++            self(self, ca, bc, c, depth - 1u);
++            self(self, ab, bc, ca, depth - 1u);
++        } else {
++            const auto first = static_cast<std::uint32_t>(sphere.vertices.size());
++            for (const auto n : {a, b, c})
++                sphere.vertices.push_back(
++                    {.position = single3(Double3{0, 0, 1.15} + n * .5), .normal = single3(n), .has_normal = true});
++            sphere.triangles.push_back({first, first + 1u, first + 2u});
++        }
++    };
++    for (const double x : {-1., 1.})
++        for (const double y : {-1., 1.})
++            for (const double z : {-1., 1.}) {
++                const Double3 a{x, 0, 0}, b{0, y, 0}, c{0, 0, z};
++                if (x * y * z > 0.)
++                    subdivide(subdivide, a, b, c, 4u);
++                else
++                    subdivide(subdivide, a, c, b, 4u);
++            }
++    host.meshes.push_back(std::move(sphere));
++    host.instances.push_back({.name = "glass sphere"});
++    host.meshes.push_back(
++        make_quad_mesh({-1.5f, -1.5f, .1f}, {1.5f, -1.5f, .1f}, {1.5f, 1.5f, .1f}, {-1.5f, 1.5f, .1f}));
++    host.instances.push_back({.name = "receiver", .mesh_index = 1u, .material_index = 1u});
++    host.meshes.push_back(
++        make_quad_mesh({-.015f, -.015f, 3}, {-.015f, .015f, 3}, {.015f, .015f, 3}, {.015f, -.015f, 3}));
++    host.emitters.push_back({"area", emission, false});
++    host.instances.push_back({.name = "area", .mesh_index = 2u, .material_index = 2u, .emitter_index = 0u});
++    return host;
++}
++
++} // namespace sowilo::test::manifold_fixture
+--- /dev/null
++++ b/tests/manifold_mapped_scene.hpp
+@@ -0,0 +1,66 @@
++#pragma once
++#include "manifold_test_scene.hpp"
++
++namespace sowilo::test::manifold_fixture {
++inline HostScene mapped_glass_scene(unsigned variant) {
++    auto host = two_mirrors();
++    auto &material = host.materials[0];
++    material.kind = MaterialKind::Dielectric;
++    material.ior = 1.5f;
++    material.roughness = .2f;
++    material.u_roughness = .15f;
++    material.v_roughness = .3f;
++    material.remap_roughness = false;
++    host.meshes[0] = make_quad_mesh({-2, -2, 1}, {-2, 2, 1}, {2, 2, 1}, {2, -2, 1});
++    if (variant == 3u) {
++        // Keep the high-frequency normal field inside the diffuse cone's
++        // passband; at unit separation it collapses to the coarsest mip.
++        for (auto &vertex : host.meshes[0].vertices) vertex.position.z = .01f;
++        host.camera.position.z = .005f;
++    }
++    host.instances.erase(host.instances.begin() + 1);
++    std::erase_if(host.instances, [](const auto &instance) { return instance.emitter_index.has_value(); });
++    host.emitters.clear();
++    host.lights.push_back(
++        {.name = "point", .kind = AnalyticLightKind::Point, .position = {0, 0, 2}, .intensity = emission});
++    ImageTexture image;
++    image.name = "filtered mapped caster";
++    image.image.width = image.image.height = 16u;
++    image.uv_scale = variant == 3u ? Vec2{32.f, 24.f} : Vec2{1.f, 1.f};
++    for (unsigned y = 0; y < 16u; ++y)
++        for (unsigned x = 0; x < 16u; ++x) {
++            const auto u = std::sin(2.f * std::numbers::pi_v<float> * x / 16.f);
++            const auto v = std::cos(2.f * std::numbers::pi_v<float> * y / 16.f);
++            image.image.pixels.push_back(variant == 1u ? Vec3{.02f + .015f * u * v, 0.f, 0.f}
++                                                       : Vec3{.5f + .04f * u, .5f + .04f * v, 1.f});
++        }
++    host.images.push_back(image);
++    host.textures.push_back({.operation = TextureOperation::Image, .first = 0u});
++    host.textures.push_back(
++        {.value_type = TextureValue::Float, .operation = TextureOperation::Image, .first = 0u, .channel = 0u});
++    if (variant == 1u)
++        host.materials[0].bump_texture = FloatTextureRef{1u};
++    else if (variant == 2u) {
++        host.materials[0].u_roughness_texture = FloatTextureRef{1u};
++        host.materials[0].v_roughness = .25f;
++    } else
++        host.materials[0].normal_texture = ColorTextureRef{0u};
++    if (variant == 4u) {
++        host.materials[0].u_roughness_texture = FloatTextureRef{1u};
++        host.materials[0].v_roughness = .25f;
++    }
++    if (variant == 5u) {
++        auto bump = host.materials[0];
++        bump.normal_texture.reset();
++        bump.bump_texture = FloatTextureRef{1u};
++        const auto material = unsigned(host.materials.size());
++        host.materials.push_back(bump);
++        host.meshes[0] = make_quad_mesh({-2, -2, 1}, {-2, 2, 1}, {0, 2, 1}, {0, -2, 1});
++        const auto mesh = unsigned(host.meshes.size());
++        host.meshes.push_back(make_quad_mesh({0, -2, 1}, {0, 2, 1}, {2, 2, 1}, {2, -2, 1}));
++        host.instances.push_back({.name = "bump caster", .mesh_index = mesh, .material_index = material});
++    }
++    return host;
++}
++
++} // namespace sowilo::test::manifold_fixture
