@@ -121,3 +121,30 @@ an initial 0.1 damping factor, growing on accepted steps and shrinking after
 rejection. It allows 64 iterations and reports seed, projection, singular,
 arithmetic, and iteration-limit failures. No geometric weight clamp is applied.
 These changes are finite-bank MNEE, not a stochastic SMS implementation.
+
+## SMS probability contract (not yet connected to rendering)
+
+`sowilo_manifold_probability_tests` provides an independent finite model for
+the planned stochastic estimator. For a root sampled with probability `p`, an
+independent geometric waiting time `K`, including the successful trial, has
+`E[K] = 1/p`. Four further independent probes give an ownership indicator `H`
+with expectation `h = 1 - (1-p)^4`. The SMS root term `f*K*H` then has expectation
+`f*h` after initial root selection; the ordinary path contribution multiplied
+by `1-H` supplies `f*(1-h)`. A root with `p=0` stays entirely with PT and never
+enters the waiting-time estimator. These equations apply to roots in a common
+conditional path space, not to PDFs in incompatible measures.
+
+The model covers unequal root probabilities, duplicate seed slots, failed
+solves, zero support, eight independent seeds, and resumable trial budgets of
+1, 7, 64 and 1024. An unfinished/cancelled wait exposes no contribution, and
+resumption retains its trial count. This is a mathematical contract test, not
+a production GPU work queue, a validation of floating-point root equivalence,
+or an equal-time rendering benchmark.
+
+Still pending: the stochastic rendering backend and public method selector,
+resumable GPU jobs and publication/cancellation integration, local manifold
+constraint solver, rough GGX and mapped-normal densities/differentials,
+additional light endpoint measures, and image-quality/performance benchmarks.
+In particular the finite-model partition must not be applied to rough paths
+until their conditional microfacet variables and change-of-measure factors are
+implemented and verified on both the SMS and PT sides.

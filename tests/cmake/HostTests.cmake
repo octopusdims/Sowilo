@@ -1,5 +1,5 @@
 # Application, film and script suites
-foreach(suite IN ITEMS texture_encoding mip_rows)
+foreach(suite IN ITEMS texture_encoding mip_rows manifold_probability)
     add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
     target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_core)
     add_test(NAME sowilo.${suite} COMMAND sowilo_${suite}_tests)
