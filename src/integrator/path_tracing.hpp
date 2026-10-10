@@ -76,8 +76,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
 Float roulette_survival(V3 throughput, F eta_scale);
 
 // The first decision follows the third scattering event.
-template <typename Bounce, typename Samples, typename Throughput, typename Scale>
-void apply_path_roulette(const Bounce &bounce, const Samples &random, Throughput &throughput, const Scale &eta_scale) {
+inline void apply_path_roulette(const Var<std::uint32_t> &bounce, const path_sampling::BounceSamples &random,
+                                Var<runes::float3> &throughput, const Var<float> &eta_scale) {
     if_(bounce.load() + 1u >= 3u, [&] {
         const auto survival = roulette_survival(throughput.load(), eta_scale.load());
         if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
