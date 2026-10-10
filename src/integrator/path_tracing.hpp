@@ -67,10 +67,11 @@ struct PathRecordRefs {
     std::array<FilmSum, 4> &diagnostic_sums;
 };
 
-void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
+void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferReadWrite<runes::float3> sums,
                  Uniform<runes::uint4> batch, BufferReadWrite<runes::float3> samples_scratch,
                  BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
-                 BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending);
+                 BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending,
+                 BufferReadWrite<std::uint32_t> sms_progress);
 
 void record_volume(const PathContext &context, const PathRecordRefs &record, const PathStateRefs &state, const Hit &hit,
                    const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);

@@ -217,6 +217,13 @@ struct MaterialPreparation {
             mapping_roots.push_back(
                 {normal_program.first, normal_program.second, bump_program.first, bump_program.second});
             enable(material.normal_texture || material.bump_texture, SceneFeature::SurfaceMapping);
+            result.normal_maps |= material.normal_texture.has_value();
+            result.bump_maps |= material.bump_texture.has_value();
+            result.roughness_maps |= material.roughness_texture.has_value();
+            result.axis_maps |= material.u_roughness_texture.has_value() || material.v_roughness_texture.has_value();
+            result.color_maps |= material.color_texture.has_value();
+            result.color_images |= material.image_index.has_value();
+            result.color_checkers |= material.checker_index.has_value();
             roots.push_back(
                 {color_program.first, color_program.second, roughness_program.first, roughness_program.second});
             std::pair<std::uint32_t, std::uint32_t> transmission_program{};

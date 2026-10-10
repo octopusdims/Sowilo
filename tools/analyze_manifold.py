@@ -20,6 +20,9 @@ def summarize(paths):
     references = []
     provenance = []
     devices = set()
+    resolutions = set()
+    sample_budgets = set()
+    spatial_reference = False
     for path in paths:
         document = json.loads(path.read_text(encoding="utf-8"))
         if document.get("complete") is False:
@@ -27,6 +30,9 @@ def summarize(paths):
         if "reference_metadata" in document:
             references.append((path.name, document["reference_metadata"]))
         devices.add(document["device"])
+        resolutions.add((document.get("width", 8), document.get("height", 8)))
+        sample_budgets.add(document.get("equal_spp", 128))
+        spatial_reference |= document.get("spatial_reference", False)
         if "implementation_commit" in document:
             provenance.append(f"{path.name}: renderer sources `{document['implementation_commit']}`. "
                               + document.get("driver_note", ""))
@@ -35,10 +41,13 @@ def summarize(paths):
         for row in document["runs"]:
             groups[row["scene"], row["method"]].append(row)
     lines = ["# Manifold rendering comparison", "", "Devices: " + ", ".join(sorted(devices)) + ".", "",
-             "Eight independent seeds per scene/method, resolution 8 × 8. Metal/glass planar scenes use an independent virtual-image integral at depth 2; a black occluder removes direct light. Curved glass (depth 3) and anisotropic rough scenes (depth 2) use separately seeded high-sample PT references.", "",
+             "Eight independent seeds per scene/method. Resolutions: " + ", ".join(f"{w} × {h}" for w, h in sorted(resolutions)) +
+             ". Equal-sample budgets: " + ", ".join(str(n) for n in sorted(sample_budgets)) + " spp. " +
+             ("Spatial image runs compare each pixel against an independently seeded high-sample PT reference; energy is the image-average RGB. Reference uncertainty is reported below." if spatial_reference else
+              "Metal/glass planar scenes use an independent virtual-image integral at depth 2; a black occluder removes direct light. Curved glass (depth 3) and anisotropic rough scenes (depth 2) use separately seeded high-sample PT references."), "",
              "The time-budget column uses sample counts calibrated from a separate pilot. Actual times are reported; these are not identical hard deadlines. No incomplete SMS job is discarded to meet a deadline. Intervals are nominal Student-t 95% intervals across eight seed means, not pixel-wise confidence intervals; eight seeds cannot establish rare-root tail coverage.", "",
              "`mnee_4` uses the enhanced solver with four surface points per caster; it is not the historical five-point implementation.", "",
-             "| Scene | Method | SPP (time budget) | Actual ms | Equal-sample MSE (128 spp) | Time-budget MSE | Energy error ± 95% CI |", "|---|---|---:|---:|---:|---:|---:|"]
+             "| Scene | Method | SPP (time budget) | Actual ms | Equal-sample MSE | Time-budget MSE | Energy error ± 95% CI |", "|---|---|---:|---:|---:|---:|---:|"]
     for (scene, method), rows in groups.items():
         if len(rows) != 8:
             raise ValueError(f"{scene}/{method}: expected 8 runs, found {len(rows)}")

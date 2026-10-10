@@ -26,6 +26,7 @@ target_link_libraries(sowilo_surface_mapping_tests PRIVATE sowilo_gpu_materials 
 add_executable(sowilo_mapping_differential_tests mapping_differential_tests.cpp)
 target_link_libraries(sowilo_mapping_differential_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_device
     Runes::Interpreter)
+add_test(NAME sowilo.sms_mapped_constraints.interpreter COMMAND sowilo_mapping_differential_tests interpreter manifold)
 add_executable(sowilo_shared_geometry_tests shared_geometry_tests.cpp)
 target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_lights sowilo_device Runes::Interpreter)
 if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
@@ -40,6 +41,9 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     endforeach()
     add_executable(sowilo_manifold_benchmark manifold_benchmark.cpp)
     target_link_libraries(sowilo_manifold_benchmark PRIVATE sowilo_integrator sowilo_scene sowilo_render_session Runes::Interpreter
+        sowilo_device nlohmann_json::nlohmann_json)
+    add_executable(sowilo_manifold_image_benchmark manifold_image_benchmark.cpp)
+    target_link_libraries(sowilo_manifold_image_benchmark PRIVATE sowilo_integrator sowilo_scene sowilo_render_session Runes::Interpreter
         sowilo_device nlohmann_json::nlohmann_json)
     target_compile_definitions(sowilo_mega_path_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()

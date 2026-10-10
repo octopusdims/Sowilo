@@ -66,6 +66,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
     const auto &functional = context.settings.functional;
     const auto &mnee = context.mnee;
     const bool rough_sms = context.settings.manifold_method == ManifoldMethod::Sms && manifold_seeds.rough;
+    const bool mapped_sms = context.settings.manifold_method == ManifoldMethod::Sms && manifold_seeds.mapped;
     auto &scene = state.scene;
     auto &sampler = state.sampler;
     auto &invalid = state.invalid;
@@ -128,6 +129,11 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             debug.instance.store(hit.instance_index);
         }
         auto material = material_parameters(materials, material_index.load(), surface);
+        if (mapped_sms) {
+            surface.manifold_width.store(cone_width.load());
+            surface.manifold_spread.store(
+                minimum(cone_spread.load() + scattering_broadening(materials.features, material), 2.f));
+        }
         if (scene.has_medium_interfaces) {
             const auto b = scene.instance_media->read(hit.instance_index);
             if_(((extract<3>(b) & 1u) != 0u) & (material.kind.load() == material_tag(MaterialKind::Dielectric)),
@@ -174,7 +180,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                                                                   cone_width.load(), shadow_spread, connection)));
                     });
                 if (mnee && rough_sms) {
-                    if_(manifold_path.active.load() & manifold::supported(scene, materials, hit, material, true) &
+                    if_(manifold_path.active.load() &
+                            manifold::supported(scene, materials, hit, material, true, mapped_sms) &
                             has_measure(bsdf.pdf.load(), PdfMeasure::SolidAngle),
                         [&] {
                             manifold::PathState candidate;
@@ -185,7 +192,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                             last.flags.store(static_cast<unsigned>(ScatterFlags::Reflection));
                             if_(transmission_hemisphere(surface, light.wi.load()),
                                 [&] { last.flags.store(static_cast<unsigned>(ScatterFlags::Transmission)); });
-                            candidate.scatter(scene, materials, hit, surface, material, last, UInt{0u}, true);
+                            candidate.scatter(scene, materials, hit, surface, material, last, UInt{0u}, true,
+                                              mapped_sms);
                             const auto endpoint = sample_finite_light_endpoint(
                                 lights, light_sampler, scene, surface.position.load(), random.selection_raw,
                                 random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)]);
@@ -246,8 +254,9 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             const auto purely_specular = purely_specular_material(material);
             Var<bool> receiver = !purely_specular;
             if (rough_sms)
-                receiver.store(receiver.load() & (!manifold_path.active.load() |
-                                                  !manifold::supported(scene, materials, hit, material, true)));
+                receiver.store(receiver.load() &
+                               (!manifold_path.active.load() |
+                                !manifold::supported(scene, materials, hit, material, true, mapped_sms)));
             if_(receiver.load(), [&] {
                 const auto contribution = connect_manifold(
                     scene, materials, lights, light_sampler, manifold_seeds, surface, max_depth - bounce.load() - 1u,
@@ -276,7 +285,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         if_(!valid_scatter_pdf(scattered) | (maximum_component(scattered.weight.load()) <= 0.f), [&] { break_(); });
         if (mnee)
             manifold_path.scatter(scene, materials, hit, surface, material, scattered, max_depth - bounce.load() - 1u,
-                                  rough_sms);
+                                  rough_sms, mapped_sms);
         const auto length_squared = dot3(scattered.wi.load(), scattered.wi.load());
         if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                         !(length_squared > 0.f) | !isfinite(length_squared)),

@@ -3,6 +3,7 @@
 
 #include "integrator/manifold_chain.hpp"
 #include "integrator/manifold_differential.hpp"
+#include "integrator/cone_differential.hpp"
 #include "surface/fresnel.hpp"
 
 namespace sowilo::gpu::manifold {
@@ -62,19 +63,31 @@ struct Walk {
 // Eliminate internal vertices by exact reflection/refraction. Projection
 // follows a fixed instance/event sequence, including across triangle seams;
 // only the final segment is intersected with the emitter plane.
-template <typename Segment>
+template <bool Differential = true, typename Segment>
 Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver, const Target &target,
           V3 direction, const Chain &chain, Segment &&segment) {
     Walk result;
     DifferentialRay ray{receiver.position.load(), direction};
+    Var<float> width = receiver.manifold_width.load(), spread = receiver.manifold_spread.load();
+    Var<runes::float2> d_width = runes::float2{}, d_spread = runes::float2{};
     Var<runes::float3> origin =
         offset_ray_origin(receiver.position.load(), receiver.ng.load(), direction, receiver.position_error.load());
+    Var<runes::float3> cone_origin = origin.load();
     while_([&] { return chain.valid.load() & (result.vertices.load() < chain.count.load()); },
            [&] {
                const auto hit =
                    trace_scene(scene, Ray{origin.load(), ray.direction.load(), Float{0.f}, Float{ray_max}});
                if_(!hit.hit, [&] { break_(); });
-               auto vertex = interaction(scene, materials, hit, ray.direction.load(), chain.rough);
+               Var<float> incoming_width = 0.f, cone_distance = 0.f;
+               if (chain.mapped) {
+                   // Match ordinary PT's distance from the offset ray origin.
+                   // Projection can step past unrelated geometry; keep the cone
+                   // anchored at the last actual scattering/null event in that case.
+                   cone_distance.store(hit.t + dot3(origin.load() - cone_origin.load(), ray.direction.load()));
+                   incoming_width.store(width.load() + cone_distance.load() * spread.load());
+               }
+               auto vertex = interaction(scene, materials, hit, ray.direction.load(), chain.rough, chain.mapped,
+                                         incoming_width.load());
                // Projection replays the requested event, never infers it from
                // the material or changes branches during Newton iteration.
                vertex.event.store(extract<1>(chain.vertices.read(result.vertices.load())));
@@ -92,45 +105,123 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
                const auto distance = dot3(surface.position.load() - ray.position.load(), ray.direction.load());
                const auto pu = ray.intersect_derivative(ray.dpdu.load(), ray.dddu.load(), distance, surface.ng.load());
                const auto pv = ray.intersect_derivative(ray.dpdv.load(), ray.dddv.load(), distance, surface.ng.load());
+               Var<runes::float2> incoming_d_width = runes::float2{};
+               if (chain.mapped) {
+                   const auto dt = make_float2(dot3(pu - ray.dpdu.load(), ray.direction.load()),
+                                               dot3(pv - ray.dpdv.load(), ray.direction.load()));
+                   incoming_d_width.store(d_width.load() + scale(d_spread.load(), cone_distance.load()) +
+                                          scale(dt, spread.load()));
+               }
                if_(vertex.null_boundary.load(), [&] {
                    segment(ray.position.load(), surface.position.load(), ray.direction.load(), hit, true);
                    ray.position.store(surface.position.load());
                    ray.dpdu.store(pu);
                    ray.dpdv.store(pv);
+                   if (chain.mapped) {
+                       width.store(incoming_width.load());
+                       d_width.store(incoming_d_width.load());
+                   }
                    origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), ray.direction.load(),
                                                   surface.position_error.load()));
+                   if (chain.mapped) cone_origin.store(origin.load());
                    continue_();
                });
+
+               if (chain.mapped)
+                   if_((rough_vertex(vertex) != (((chain.rough_mask.load() >> result.vertices.load()) & 1u) != 0u)) |
+                           !same_vertex_piece(materials, scene.instance_materials->read(hit.instance_index), hit,
+                                              vertex, chain, result.vertices.load()),
+                       [&] { break_(); });
 
                const auto scattered = sample_conditioned(vertex, chain, result.vertices.load());
                if_(!accepted_event(vertex.event.load(), scattered), [&] { break_(); });
 
-               Var<runes::float3> n = scattering_normal(vertex, chain, result.vertices.load());
-               if_(dot3(n.load(), ray.direction.load()) > 0.f, [&] { n.store(-n.load()); });
-               const ScatteringNormalDifferential normal{scene, hit, vertex, chain, result.vertices.load(), n.load()};
-               const auto nu = normal.evaluate(pu), nv = normal.evaluate(pv);
-               const auto ci = clamp(-dot3(n.load(), ray.direction.load()), 0.f, 1.f);
                Var<runes::float3> du = ray.dddu.load(), dv = ray.dddv.load();
-               if_else(
-                   vertex.event.load() == static_cast<unsigned>(Event::Reflection),
-                   [&] {
-                       du.store(reflect_derivative(ray.direction.load(), ray.dddu.load(), n.load(), nu));
-                       dv.store(reflect_derivative(ray.direction.load(), ray.dddv.load(), n.load(), nv));
-                   },
-                   [&] {
-                       if_(vertex.eta.load() != 1.f, [&] {
-                           const auto mu = 1.f / vertex.eta.load();
-                           const auto ct =
-                               sqrt(1.f - maximum(1.f - ci * ci, 0.f) / (vertex.eta.load() * vertex.eta.load()));
-                           const auto q = ci / vertex.eta.load() - ct;
-                           auto derivative = [&](V3 dd, V3 dn) {
-                               const auto dc = -dot3(dn, ray.direction.load()) - dot3(n.load(), dd);
-                               return scale(dd, mu) + scale(n.load(), (mu - mu * mu * ci / ct) * dc) + scale(dn, q);
-                           };
-                           du.store(derivative(ray.dddu.load(), nu));
-                           dv.store(derivative(ray.dddv.load(), nv));
+               if constexpr (Differential) {
+                   Var<runes::float3> n = scattering_normal(vertex, chain, result.vertices.load());
+                   if_(dot3(n.load(), ray.direction.load()) > 0.f, [&] { n.store(-n.load()); });
+                   Var<runes::float3> nu = runes::float3{}, nv = runes::float3{};
+                   Var<runes::float3> macro_u = runes::float3{}, macro_v = runes::float3{};
+                   Var<float> broaden_u = 0.f, broaden_v = 0.f;
+                   if (chain.mapped) {
+                       for_(2u, [&](UInt axis) {
+                           Var<runes::float3> dp = pu, dd = ray.dddu.load();
+                           Var<float> dw = extract<0>(incoming_d_width.load());
+                           if_(axis == 1u, [&] {
+                               dp.store(pv);
+                               dd.store(ray.dddv.load());
+                               dw.store(extract<1>(incoming_d_width.load()));
+                           });
+                           const auto d =
+                               mapped_vertex_differential(scene, materials, hit, vertex, chain, result.vertices.load(),
+                                                          dp.load(), -dd.load(), incoming_width.load(), dw.load());
+                           Var<runes::float3> oriented = d.scattering_normal;
+                           if_(dot3(n.load(), scattering_normal(vertex, chain, result.vertices.load())) < 0.f,
+                               [&] { oriented.store(-oriented.load()); });
+                           if_else(
+                               axis == 0u,
+                               [&] {
+                                   nu.store(oriented.load());
+                                   macro_u.store(d.normal);
+                                   broaden_u.store(d.broadening);
+                               },
+                               [&] {
+                                   nv.store(oriented.load());
+                                   macro_v.store(d.normal);
+                                   broaden_v.store(d.broadening);
+                               });
                        });
-                   });
+                   } else {
+                       const ScatteringNormalDifferential normal{scene,   hit, vertex, chain, result.vertices.load(),
+                                                                 n.load()};
+                       nu.store(normal.evaluate(pu));
+                       nv.store(normal.evaluate(pv));
+                   }
+                   const auto ci = clamp(-dot3(n.load(), ray.direction.load()), 0.f, 1.f);
+                   if_else(
+                       vertex.event.load() == static_cast<unsigned>(Event::Reflection),
+                       [&] {
+                           du.store(reflect_derivative(ray.direction.load(), ray.dddu.load(), n.load(), nu.load()));
+                           dv.store(reflect_derivative(ray.direction.load(), ray.dddv.load(), n.load(), nv.load()));
+                       },
+                       [&] {
+                           if_(vertex.eta.load() != 1.f, [&] {
+                               const auto mu = 1.f / vertex.eta.load();
+                               const auto ct =
+                                   sqrt(1.f - maximum(1.f - ci * ci, 0.f) / (vertex.eta.load() * vertex.eta.load()));
+                               const auto q = ci / vertex.eta.load() - ct;
+                               auto derivative = [&](V3 dd, V3 dn) {
+                                   const auto dc = -dot3(dn, ray.direction.load()) - dot3(n.load(), dd);
+                                   return scale(dd, mu) + scale(n.load(), (mu - mu * mu * ci / ct) * dc) + scale(dn, q);
+                               };
+                               du.store(derivative(ray.dddu.load(), nu.load()));
+                               dv.store(derivative(ray.dddv.load(), nv.load()));
+                           });
+                       });
+                   if (chain.mapped) {
+                       const auto broadening = scattering_broadening(materials.features, vertex.material);
+                       auto cone = [&](V3 dns, V3 dd, V3 dwi, F dw, F ds, F db) {
+                           return scatter_cone_differential(
+                               surface, dns, -dd, scattered.wi.load(), dwi, scattered.eta.load(), !rough_vertex(vertex),
+                               transmits(scattered), broadening, db, incoming_width.load(), spread.load(), dw, ds);
+                       };
+                       const auto cu =
+                           cone(macro_u.load(), ray.dddu.load(), du.load(), extract<0>(incoming_d_width.load()),
+                                extract<0>(d_spread.load()), broaden_u.load());
+                       const auto cv =
+                           cone(macro_v.load(), ray.dddv.load(), dv.load(), extract<1>(incoming_d_width.load()),
+                                extract<1>(d_spread.load()), broaden_v.load());
+                       width.store(extract<0>(cu));
+                       spread.store(extract<1>(cu));
+                       d_width.store(make_float2(extract<2>(cu), extract<2>(cv)));
+                       d_spread.store(make_float2(extract<3>(cu), extract<3>(cv)));
+                   }
+               } else if (chain.mapped) {
+                   width.store(incoming_width.load());
+                   advance_ray_cone(width, spread, surface, scattered.wi.load(), scattered.eta.load(),
+                                    !rough_vertex(vertex), transmits(scattered),
+                                    scattering_broadening(materials.features, vertex.material));
+               }
                segment(ray.position.load(), surface.position.load(), ray.direction.load(), hit, true);
                result.vertices.store(result.vertices.load() + (1u));
                result.weight.store(result.weight.load() * (scale(scattered.weight.load(), scattered.pdf.value.load())));
@@ -142,6 +233,7 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
                ray.dddv.store(dv.load());
                origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), ray.direction.load(),
                                               surface.position_error.load()));
+               if (chain.mapped) cone_origin.store(origin.load());
            });
     if_(chain.valid.load() & (chain.count.load() > 0u) & (result.vertices.load() == chain.count.load()), [&] {
         if_else(

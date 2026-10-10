@@ -1,5 +1,8 @@
 add_test(NAME sowilo.sms_curved.${backend} COMMAND sowilo_manifold_roots_tests ${backend} local)
 add_test(NAME sowilo.sms_rough_queue.${backend} COMMAND sowilo_sms_rough_tests ${backend} queue)
+add_test(NAME sowilo.sms_mapped_constraints.${backend} COMMAND sowilo_mapping_differential_tests ${backend} walk)
+add_test(NAME sowilo.sms_mapped.${backend} COMMAND sowilo_sms_rough_tests ${backend} mapped)
+add_test(NAME sowilo.sms_mapped_queue.${backend} COMMAND sowilo_sms_tests ${backend} mapped)
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
 foreach(suite IN ITEMS film_response camera sampling matte bsdf conductor dielectric coated_diffuse
         coating diffuse_transmission checker environment area material texture_graph surface_mapping
@@ -30,7 +33,7 @@ sowilo_add_budgeted_test(sowilo.volume_transport.${backend} RELEASE_TIMEOUT 300
     COMMAND sowilo_volume_transport_tests ${backend} transport)
 # These production renderer contracts retain their full checks in
 # individual tests, alongside every transport contract below.
-foreach(contract IN ITEMS urm_batch_publication renders mesh_boundaries absorption_primary)
+foreach(contract IN ITEMS urm_batch_publication sms_urm_publication renders mesh_boundaries absorption_primary)
     sowilo_add_budgeted_test(sowilo.volume_transport_${contract}.${backend} RELEASE_TIMEOUT 300
         COMMAND sowilo_volume_transport_tests ${backend} ${contract})
 endforeach()

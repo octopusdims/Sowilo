@@ -3,6 +3,7 @@
 #include "geometry/normals.hpp"
 #include "integrator/manifold_chain.hpp"
 #include "surface/mapping_differential.hpp"
+#include "surface/roughness_differential.hpp"
 
 namespace sowilo::gpu::manifold {
 
@@ -126,6 +127,63 @@ struct ScatteringNormalDifferential {
         return result.load();
     }
 };
+
+struct MappedVertexDifferential {
+    Float3 normal, scattering_normal;
+    Float broadening;
+};
+
+// The source tangent is the stored geometry frame, not the raw triangle edge:
+// normal mapping rotates ns without rotating dpdu in ordinary BSDF evaluation.
+inline MappedVertexDifferential mapped_vertex_differential(const GpuScene &scene, const GpuMaterials &materials,
+                                                           const Hit &hit, const Interaction &vertex,
+                                                           const Chain &chain, U index, V3 dp, V3 d_wo, F width,
+                                                           F d_width) {
+    const auto source =
+        unmapped_interaction(scene, materials, hit, -vertex.surface.wo.load(), chain.rough, true, width);
+    const auto geometry = surface_geometry_differential(scene, hit, source, dp, d_wo, width, d_width);
+    const auto material_index = scene.instance_materials->read(hit.instance_index);
+    const auto mapped = mapped_normal_differential(materials, material_index, source, geometry);
+    Var<runes::float3> result = mapped.derivative;
+    if (chain.rough) {
+        if_(dot3(vertex.surface.ns.load(), vertex.surface.wo.load()) < 0.f, [&] { result.store(-result.load()); });
+        if_(rough_vertex(vertex), [&] {
+            const auto frame = microfacet_frame(vertex.surface, vertex.material);
+            const auto n = frame.normal, dn = result.load();
+            Var<runes::float3> up = runes::float3{0, 0, 1};
+            if_(absolute(extract<2>(n)) >= .9999f, [&] { up.store(runes::float3{0, 1, 0}); });
+            Var<runes::float3> raw = cross3(up.load(), n), derivative = cross3(up.load(), dn);
+            const auto source_t = source.dpdu.load(), d_source_t = geometry.dpdu;
+            const auto projected = source_t - scale(n, dot3(source_t, n));
+            if_((vertex.material.alpha_v.load() >= 0.f) &
+                    (vertex.material.alpha_v.load() != vertex.material.alpha.load()) &
+                    (dot3(projected, projected) > 1e-20f),
+                [&] {
+                    raw.store(projected);
+                    derivative.store(d_source_t - scale(dn, dot3(source_t, n)) -
+                                     scale(n, dot3(d_source_t, n) + dot3(source_t, dn)));
+                });
+            const auto dt = normalization_derivative(raw.load(), derivative.load());
+            const auto db = cross3(dn, frame.tangent.load()) + cross3(n, dt);
+            const auto h = chain.offsets.values.read(index);
+            const auto unnormalized = frame.world(h);
+            result.store(normalization_derivative(unnormalized, scale(dt, extract<0>(h)) + scale(db, extract<1>(h)) +
+                                                                    scale(dn, extract<2>(h))));
+        });
+    }
+    Var<float> broadening = 0.f;
+    if_(vertex.material.kind.load() == material_tag(MaterialKind::Conductor), [&] {
+        const auto da = roughness_differential(materials, material_index, source, geometry, vertex.material);
+        Var<float> alpha = vertex.material.alpha.load(), derivative = extract<0>(da);
+        if (has_feature(materials.features, SceneFeature::Anisotropic))
+            if_(alpha_y(vertex.material) > alpha.load(), [&] {
+                alpha.store(alpha_y(vertex.material));
+                derivative.store(extract<1>(da));
+            });
+        if_(alpha.load() > 0.f, [&] { broadening.store(derivative.load() / sqrt(alpha.load())); });
+    });
+    return {mapped.derivative, result.load(), broadening.load()};
+}
 
 inline Float3 reflect_derivative(V3 direction, V3 dd, V3 normal, V3 dn) {
     const auto ci = -dot3(direction, normal);

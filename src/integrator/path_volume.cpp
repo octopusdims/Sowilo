@@ -147,13 +147,17 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                     volumes,
                     volume::RayPoint{origin.load(), direction.load(), collision.distance.load(), distance.load()},
                     direction_guide, medium.load());
-                const Surface receiver{Float3{position},
-                                       Float3{runes::float3{}},
-                                       Float3{runes::float3{}},
-                                       Float3{-direction.load()},
-                                       Float2{runes::float2{}},
-                                       Float{0.f},
-                                       Float{0.f}};
+                Surface receiver{Float3{position},
+                                 Float3{runes::float3{}},
+                                 Float3{runes::float3{}},
+                                 Float3{-direction.load()},
+                                 Float2{runes::float2{}},
+                                 Float{0.f},
+                                 Float{0.f}};
+                if (context.settings.manifold_method == ManifoldMethod::Sms && manifold_seeds.mapped) {
+                    receiver.manifold_width.store(cone_width.load());
+                    receiver.manifold_spread.store(cone_spread.load());
+                }
                 if (stats) stats->extinction_queries.store(stats->extinction_queries.load() + (1u));
                 if (lights.count) {
                     const auto light = sample_volume_light(lights, light_sampler, scene, position, random.selection_raw,
@@ -241,8 +245,9 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                 previous_pdf.store(evaluation.pdf);
                 if (mnee)
                     manifold_path.start(receiver, wi, max_depth - bounce.load() - 1u,
+                                        context.settings.manifold_method == ManifoldMethod::Sms && manifold_seeds.rough,
                                         context.settings.manifold_method == ManifoldMethod::Sms &&
-                                            manifold_seeds.rough);
+                                            manifold_seeds.mapped);
                 if (volumes.has_emitters())
                     emission_mis_weight.store(power_heuristic(
                         evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid)));

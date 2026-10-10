@@ -2,6 +2,7 @@
 
 #include "integrator/manifold_lighting.hpp"
 #include "integrator/sms_solver.hpp"
+#include "integrator/sms_mapped_solver.hpp"
 
 namespace sowilo::gpu::sms {
 using namespace manifold;
@@ -82,7 +83,23 @@ inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materia
                               const OffsetNormals *offsets = nullptr) {
     const auto direction = random_direction(seeds, scene, materials, receiver, target, rng);
     const auto events = sampling::pcg_step(rng);
+    if (seeds.mapped)
+        return sms_mapped_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets);
     return sms_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets);
+}
+
+inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &materials, const Connection &candidate,
+                             const Chain &chain, V3 direction, const Bool &reversed) {
+    Var<bool> same = same_root(candidate, chain, direction, reversed);
+    if (chain.mapped)
+        if_(same.load(), [&] {
+            for_(chain.count.load(), [&](UInt i) {
+                const auto material = scene.instance_materials->read(extract<0>(chain.vertices.read(i)));
+                same.store(same.load() & same_mapping_piece(materials, material, candidate.chain.mapping_points.read(i),
+                                                            chain.mapping_points.read(i)));
+            });
+        });
+    return same.load();
 }
 
 inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
@@ -92,12 +109,101 @@ inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const Ma
     for_(0u, 32u, 1u, [&](UInt) {
         const auto candidate =
             sample_root(scene, materials, seeds, receiver, target, budget, rng, chain.rough ? &chain.offsets : nullptr);
-        if_(same_root(candidate, chain, direction, reversed), [&] {
+        if_(same_sample_root(scene, materials, candidate, chain, direction, reversed), [&] {
             found.store(true);
             break_();
         });
     });
     return found.load();
+}
+
+// One recorded solve site for all three independent streams. Mapped solving
+// otherwise expands the entire texture/Jacobian program three times in this
+// kernel. The phase changes work organization, not the IID trial distribution.
+inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
+                               const Surface &receiver, const Target &target, U budget, U initial_seed, U gate_seed,
+                               U inverse_seed, const OffsetNormals &offsets, const Workspace &workspace, U event,
+                               Bool delta, LightConnection &result) {
+    const auto row = job_rows * (workspace.base + event);
+    const auto key = workspace.jobs.read(row + 1u);
+    Var<std::uint32_t> low = 0u, high = 0u, inverse_rng = inverse_seed, complete = 0u;
+    if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample) & (extract<3>(key) == workspace.pixel), [&] {
+        const auto saved = workspace.jobs.read(row);
+        low.store(extract<0>(saved));
+        high.store(extract<1>(saved));
+        inverse_rng.store(extract<2>(saved));
+        complete.store(extract<3>(saved));
+    });
+    Var<std::uint32_t> phase = 0u, gate_trials = 0u, inverse_trials = 0u, rng = initial_seed;
+    while_([] { return Bool{true}; },
+           [&] {
+               if_((phase.load() == 2u) & ((complete.load() != 0u) | (inverse_trials.load() == workspace.trial_batch)),
+                   [&] { break_(); });
+               const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng, &offsets);
+               if_(phase.load() == 0u, [&] {
+                   result.path.store(candidate);
+                   result.path.valid.store(
+                       result.path.valid.load() &
+                       (result.light.double_sided.load() |
+                        (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
+                   if_(!result.path.valid.load(), [&] { break_(); });
+                   const auto pt_supported =
+                       !delta |
+                       (((result.path.chain.rough_mask.load() >> (result.path.chain.count.load() - 1u)) & 1u) != 0u);
+                   if_else(
+                       pt_supported,
+                       [&] {
+                           phase.store(1u);
+                           rng.store(gate_seed);
+                       },
+                       [&] {
+                           phase.store(2u);
+                           rng.store(inverse_rng.load());
+                       });
+                   continue_();
+               });
+               const auto matched = same_sample_root(scene, materials, candidate, result.path.chain,
+                                                     result.path.direction.load(), result.path.reversed.load());
+               if_(phase.load() == 1u, [&] {
+                   gate_trials.store(gate_trials.load() + 1u);
+                   if_(matched, [&] {
+                       phase.store(2u);
+                       rng.store(inverse_rng.load());
+                       continue_();
+                   });
+                   if_(gate_trials.load() == 32u, [&] {
+                       result.path.valid.store(false);
+                       break_();
+                   });
+                   continue_();
+               });
+               inverse_rng.store(rng.load());
+               inverse_trials.store(inverse_trials.load() + 1u);
+               low.store(low.load() + 1u);
+               if_(low.load() == 0u, [&] {
+                   high.store(high.load() + 1u);
+                   if_(high.load() == 0u, [&] {
+                       workspace.pending.write(workspace.pending_pixel,
+                                               workspace.pending.read(workspace.pending_pixel) | 2u);
+                       break_();
+                   });
+               });
+               if_(matched, [&] { complete.store(1u); });
+           });
+    if_((phase.load() == 2u) & result.path.valid.load(), [&] {
+        workspace.jobs.write(row, make_uint4(low.load(), high.load(), inverse_rng.load(), complete.load()));
+        workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{0u}, workspace.pixel));
+        if_else(
+            complete.load() != 0u,
+            [&] {
+                const auto trials = cast<float>(high.load()) * 4294967296.f + cast<float>(low.load());
+                result.root_pmf.store(1.f / trials);
+            },
+            [&] {
+                workspace.pending.write(workspace.pending_pixel, workspace.pending.read(workspace.pending_pixel) | 1u);
+                result.path.valid.store(false);
+            });
+    });
 }
 
 inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
@@ -160,22 +266,27 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                 offsets.values.write(i, normalized(make_float3(r * cos(phi), r * sin(phi), Float{1.f})));
             });
         }
-        result.path.store(
-            sample_root(scene, materials, seeds, receiver, target, budget, initial, seeds.rough ? &offsets : nullptr));
-        result.path.valid.store(result.path.valid.load() &
-                                (result.light.double_sided.load() |
-                                 (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
-        Var<bool> pt_supported = !delta.load();
-        if (seeds.rough)
-            if_(result.path.valid.load(), [&] {
-                pt_supported.store(
-                    pt_supported.load() |
-                    (((result.path.chain.rough_mask.load() >> (result.path.chain.count.load() - 1u)) & 1u) != 0u));
+        if (seeds.mapped) {
+            mapped_root_sample(scene, materials, seeds, receiver, target, budget, initial_seed, gate_seed, inverse_seed,
+                               offsets, workspace, event, delta.load(), result);
+        } else {
+            result.path.store(sample_root(scene, materials, seeds, receiver, target, budget, initial,
+                                          seeds.rough ? &offsets : nullptr));
+            result.path.valid.store(result.path.valid.load() &
+                                    (result.light.double_sided.load() |
+                                     (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
+            Var<bool> pt_supported = !delta.load();
+            if (seeds.rough)
+                if_(result.path.valid.load(), [&] {
+                    pt_supported.store(
+                        pt_supported.load() |
+                        (((result.path.chain.rough_mask.load() >> (result.path.chain.count.load() - 1u)) & 1u) != 0u));
+                });
+            if_(result.path.valid.load() & pt_supported.load(), [&] {
+                result.path.valid.store(probe(scene, materials, seeds, receiver, target, budget, result.path.chain,
+                                              result.path.direction.load(), result.path.reversed.load(), gate));
             });
-        if_(result.path.valid.load() & pt_supported.load(), [&] {
-            result.path.valid.store(probe(scene, materials, seeds, receiver, target, budget, result.path.chain,
-                                          result.path.direction.load(), result.path.reversed.load(), gate));
-        });
+        }
         if_(result.path.valid.load() & delta.load() & !result.directional.load(), [&] {
             // Fixed-position intensity uses a plane-perpendicular solid angle,
             // removing the arbitrary constraint plane's projected cosine.
@@ -196,48 +307,51 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                 result.light.radiance.store(scale(result.light.radiance.load(), falloff.load()));
             });
         });
-        if_(result.path.valid.load(), [&] {
-            const auto row = job_rows * (workspace.base + event);
-            const auto key = workspace.jobs.read(row + 1u);
-            Var<std::uint32_t> low = 0u, high = 0u, rng = inverse_seed, complete = 0u;
-            if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample) & (extract<3>(key) == workspace.pixel),
-                [&] {
-                    const auto state = workspace.jobs.read(row);
-                    low.store(extract<0>(state));
-                    high.store(extract<1>(state));
-                    rng.store(extract<2>(state));
-                    complete.store(extract<3>(state));
-                });
-            for_(0u, workspace.trial_batch, 1u, [&](UInt) {
-                if_(complete.load() != 0u, [&] { break_(); });
-                const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng,
-                                                   seeds.rough ? &offsets : nullptr);
-                low.store(low.load() + 1u);
-                if_(low.load() == 0u, [&] {
-                    high.store(high.load() + 1u);
-                    if_(high.load() == 0u, [&] {
-                        workspace.pending.write(workspace.pending_pixel,
-                                                workspace.pending.read(workspace.pending_pixel) | 2u);
-                        break_();
+        if (!seeds.mapped)
+            if_(result.path.valid.load(), [&] {
+                const auto row = job_rows * (workspace.base + event);
+                const auto key = workspace.jobs.read(row + 1u);
+                Var<std::uint32_t> low = 0u, high = 0u, rng = inverse_seed, complete = 0u;
+                if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample) &
+                        (extract<3>(key) == workspace.pixel),
+                    [&] {
+                        const auto state = workspace.jobs.read(row);
+                        low.store(extract<0>(state));
+                        high.store(extract<1>(state));
+                        rng.store(extract<2>(state));
+                        complete.store(extract<3>(state));
                     });
+                for_(0u, workspace.trial_batch, 1u, [&](UInt) {
+                    if_(complete.load() != 0u, [&] { break_(); });
+                    const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng,
+                                                       seeds.rough ? &offsets : nullptr);
+                    low.store(low.load() + 1u);
+                    if_(low.load() == 0u, [&] {
+                        high.store(high.load() + 1u);
+                        if_(high.load() == 0u, [&] {
+                            workspace.pending.write(workspace.pending_pixel,
+                                                    workspace.pending.read(workspace.pending_pixel) | 2u);
+                            break_();
+                        });
+                    });
+                    if_(same_sample_root(scene, materials, candidate, result.path.chain, result.path.direction.load(),
+                                         result.path.reversed.load()),
+                        [&] { complete.store(1u); });
                 });
-                if_(same_root(candidate, result.path.chain, result.path.direction.load(), result.path.reversed.load()),
-                    [&] { complete.store(1u); });
+                workspace.jobs.write(row, make_uint4(low.load(), high.load(), rng.load(), complete.load()));
+                workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{0u}, workspace.pixel));
+                if_else(
+                    complete.load() != 0u,
+                    [&] {
+                        const auto trials = cast<float>(high.load()) * 4294967296.f + cast<float>(low.load());
+                        result.root_pmf.store(1.f / trials);
+                    },
+                    [&] {
+                        workspace.pending.write(workspace.pending_pixel,
+                                                workspace.pending.read(workspace.pending_pixel) | 1u);
+                        result.path.valid.store(false);
+                    });
             });
-            workspace.jobs.write(row, make_uint4(low.load(), high.load(), rng.load(), complete.load()));
-            workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{0u}, workspace.pixel));
-            if_else(
-                complete.load() != 0u,
-                [&] {
-                    const auto trials = cast<float>(high.load()) * 4294967296.f + cast<float>(low.load());
-                    result.root_pmf.store(1.f / trials);
-                },
-                [&] {
-                    workspace.pending.write(workspace.pending_pixel,
-                                            workspace.pending.read(workspace.pending_pixel) | 1u);
-                    result.path.valid.store(false);
-                });
-        });
     });
     return result;
 }

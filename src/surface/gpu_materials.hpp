@@ -32,6 +32,8 @@ struct GpuMaterials {
     runes::Buffer<runes::float2> axis_roughness;
     runes::Buffer<runes::uint4> axis_roots, mix_roots;
     runes::Buffer<float> mix_amounts;
+    bool normal_maps{}, bump_maps{}, roughness_maps{}, axis_maps{};
+    bool color_maps{}, color_images{}, color_checkers{};
 };
 [[nodiscard]] GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene,
                                             StartupMetrics *metrics = nullptr);
@@ -115,14 +117,14 @@ inline UInt resolve_material(const GpuMaterials &materials, U root, const Surfac
 }
 inline BsdfParameters material_parameters(const GpuMaterials &materials, U index, const Surface &surface) {
     Var<runes::float3> color = materials.colors->read(index);
-    if (has_feature(materials.features, SceneFeature::Checkers)) {
+    if (materials.color_checkers) {
         const auto checker_index = materials.checker_indices->read(index);
         if_(checker_index != ~0u, [&] {
             color.store(checker_color(materials, checker_index, surface.uv.load(), surface.footprint_u.load(),
                                       surface.footprint_v.load()));
         });
     }
-    if (has_feature(materials.features, SceneFeature::Images)) {
+    if (materials.color_images) {
         const auto image_index = materials.image_indices->read(index);
         if_(image_index != ~0u, [&] {
             color.store(image_color(materials.images, image_index, surface.uv.load(), surface.footprint_u.load(),
@@ -134,24 +136,27 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
     Var<float> alpha{extract<0>(parameters)};
     if (has_feature(materials.features, SceneFeature::TextureGraph)) {
         const auto roots = materials.texture_roots->read(index);
-        if_(extract<1>(roots) != 0u, [&] {
-            color.store(texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv.load(),
-                                      surface.footprint_u.load(), surface.footprint_v.load()));
-        });
-        if_(extract<3>(roots) != 0u, [&] {
-            const auto source_roughness =
-                extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), surface.uv.load(),
-                                         surface.footprint_u.load(), surface.footprint_v.load()));
-            const auto roughness = maximum(source_roughness, .001f);
-            alpha.store(roughness);
-            if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha.store(roughness * roughness); });
-            const auto kind = materials.kinds->read(index);
-            if_(((kind == material_tag(MaterialKind::Conductor)) | (kind == material_tag(MaterialKind::Dielectric)) |
-                 (kind == material_tag(MaterialKind::CoatedDiffuse)) |
-                 (kind == material_tag(MaterialKind::CoatedConductor))) &
-                    (source_roughness == 0.f),
-                [&] { alpha.store(0.f); });
-        });
+        if (materials.color_maps)
+            if_(extract<1>(roots) != 0u, [&] {
+                color.store(texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv.load(),
+                                          surface.footprint_u.load(), surface.footprint_v.load()));
+            });
+        if (materials.roughness_maps)
+            if_(extract<3>(roots) != 0u, [&] {
+                const auto source_roughness =
+                    extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), surface.uv.load(),
+                                             surface.footprint_u.load(), surface.footprint_v.load()));
+                const auto roughness = maximum(source_roughness, .001f);
+                alpha.store(roughness);
+                if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha.store(roughness * roughness); });
+                const auto kind = materials.kinds->read(index);
+                if_(((kind == material_tag(MaterialKind::Conductor)) |
+                     (kind == material_tag(MaterialKind::Dielectric)) |
+                     (kind == material_tag(MaterialKind::CoatedDiffuse)) |
+                     (kind == material_tag(MaterialKind::CoatedConductor))) &
+                        (source_roughness == 0.f),
+                    [&] { alpha.store(0.f); });
+            });
     }
     BsdfParameters result{materials.kinds->read(index), color.load(),          xyz(absorption), alpha.load(),
                           extract<1>(parameters),       extract<3>(absorption)};
@@ -160,7 +165,7 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
         const auto roots = materials.axis_roots->read(index);
         auto axis = [&](F constant, U offset, U count) {
             Var<float> a = alpha.load(), r = constant;
-            if (has_feature(materials.features, SceneFeature::TextureGraph))
+            if (materials.axis_maps)
                 if_(count > 0u, [&] {
                     r.store(extract<0>(texture_value(materials, offset, count, surface.uv.load(),
                                                      surface.footprint_u.load(), surface.footprint_v.load())));

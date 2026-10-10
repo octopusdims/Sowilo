@@ -4,6 +4,7 @@
 #include "integrator/cone_differential.hpp"
 #include "integrator/manifold_blocks.hpp"
 #include "bsdf_test_support.hpp"
+#include "sms_mapped_differential.hpp"
 
 namespace {
 void differentials(Device &device, bool geometric = false, bool degenerate = false, bool flipped = false) {
@@ -369,6 +370,11 @@ void block_matrices(Device &device) {
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        if (argc > 2 && (std::string_view{argv[2]} == "manifold" || std::string_view{argv[2]} == "walk")) {
+            mapped_constraints(device, std::string_view{argv[2]} == "walk");
+            std::cout << checks << " mapped constraint checks passed\n";
+            return 0;
+        }
         differentials(device);
         differentials(device, true);
         differentials(device, true, true);

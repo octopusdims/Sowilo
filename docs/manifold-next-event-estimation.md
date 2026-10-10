@@ -349,3 +349,53 @@ roots, remapping and zero/clamped-alpha pieces; it supplies the derivatives
 needed when rough scattering changes the cone spread. These extensions pass
 the same interpreter/Vulkan finite-difference suite but do not yet change
 mapped-caster eligibility.
+
+### Production mapped SMS integration
+
+SMS now admits mapped conductor and dielectric casters. The local solver uses
+four unknowns per vertex: two geometric tangent coordinates and outgoing ray
+cone width/spread. Analytic angular and cone recurrence constraints form a
+4-by-4 block tridiagonal system. Damped reprojection stays in the initial
+triangle and mapping piece, followed by direction-space polish and visibility
+replay. Ordinary BSDF texture coordinates, filtering, normal/bump evaluation,
+anisotropic GGX frames and shading-normal corrections are shared.
+
+Point checker cells, bump-offset cells, rough/delta classification and normal
+fallback/frame branches participate in piece validation. Filtered image
+reconstruction is continuous across texel/mip knots. Independent finite
+differences exercise the constraint blocks and complete transfer Jacobians.
+The geometric cone constraints use point distances; final replay uses actual
+offset-ray travel. Derivatives omit the floating-point ray-origin offset's
+change, so this remains an explicitly documented numerical approximation.
+
+Mapped inverse estimation records one solver body shared by its independent
+initial, allocation and inverse random streams. The host executes at most 64
+mapped pixels and one completed sample per pixel per dispatch. Completed sample
+prefixes (including compensated film sums, AOVs and diagnostics) survive replay;
+incomplete samples never overwrite those prefixes. Inverse trials have no total
+cap. Only a fully completed image batch is published. This avoids the observed
+Windows driver timeout from the former large mapped dispatch, without dropping
+unfinished contributions or modifying the waiting-count weight.
+
+The 11-by-7 production queue regression passes bit-identical comparisons for
+inverse batches 1/8, cached/uncached execution, individual sample submissions,
+64/13 and 33/33/11 pixel tiles, and cancellation preserving Film and AOVs.
+
+The image benchmark compares per-pixel images against independently
+seeded PT references and records calibration, actual time, compilation
+and queue storage. Output remains incomplete until every run finishes.
+Generated measurements and reports are local artifacts, not repository data.
+
+The mapped sample-prefix scheduler also passes a production grid-medium URM
+scratch-growth test at depth zero, comparing a 16-spp batch against 5+11 spp
+with nonzero volume query statistics and all AOVs. The offscreen mapped caster
+selects the actual scheduler while zero depth isolates its publication contract
+from inverse estimation. Manifold recording is now pruned for depth below two,
+since a receiver plus a caster cannot fit; recording that unreachable program
+previously exceeded the compiler's one-million-node expansion limit in this test.
+
+The high-frequency normal fixture places the caster 0.01 units above the
+receiver, with the camera inside the gap. Its spatial benchmark uses a 0.5-unit
+view. At the original unit separation the diffuse cone filtered every periodic
+normal field to its coarsest mip, so that earlier fixture did not test surviving
+high-frequency variation and is not used for the final spatial comparison.

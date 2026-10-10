@@ -21,7 +21,7 @@ inline Float2 roughness_differential(const GpuMaterials &materials, U index, con
         return result.load();
     };
     Var<float> base = 0.f;
-    if (has_feature(materials.features, SceneFeature::TextureGraph)) {
+    if (materials.roughness_maps) {
         const auto roots = materials.texture_roots->read(index);
         if_(extract<3>(roots) != 0u, [&] {
             const auto value = texture(extract<2>(roots), extract<3>(roots));
@@ -34,7 +34,7 @@ inline Float2 roughness_differential(const GpuMaterials &materials, U index, con
         const auto roots = materials.axis_roots->read(index);
         auto axis = [&](F constant, U offset, U count) {
             Var<float> r = constant, dr = 0.f, result = base.load();
-            if (has_feature(materials.features, SceneFeature::TextureGraph))
+            if (materials.axis_maps)
                 if_(count > 0u, [&] {
                     const auto value = texture(offset, count);
                     r.store(extract<0>(value.value));

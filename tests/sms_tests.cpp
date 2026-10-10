@@ -1,14 +1,17 @@
-#include "manifold_test_scene.hpp"
+#include "manifold_mapped_scene.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
 std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials, unsigned spp, bool statistics = false,
-                         bool split = false, unsigned queue_budget = 64u * 1024u * 1024u) {
+                         bool split = false, unsigned queue_budget = 64u * 1024u * 1024u, unsigned width = 8u,
+                         unsigned height = 8u) {
     const auto scene = upload_scene(device, host);
     RenderSettings settings{
         .seed = 92717, .depth = 2, .mnee = true, .manifold_method = ManifoldMethod::Sms, .sms_trial_batch = trials};
     settings.volume_statistics = statistics;
+    const bool mapped = !host.textures.empty();
+    if (mapped) settings.aovs = aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw);
     const auto resources = prepare_render_resources(device, host, settings);
-    MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings, {}, queue_budget);
+    MegaPathIntegrator integrator(device, scene, resources, width, height, settings, {}, queue_budget);
     integrator.submit_batch(1u);
     check(integrator.completed_spp() == 0u, "pending samples remain unpublished");
     check(integrator.cancel_pending_batch(), "SMS batch cancellation drains one dispatch");
@@ -27,8 +30,14 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
               << " mean_trials=" << double(queue.inverse_trials) / queue.inverse_jobs
               << " max_trials=" << queue.maximum_trials << std::endl;
     const auto film = integrator.film();
+    std::vector<Vec3> saved_aovs;
+    if (mapped)
+        for (auto aov : {Aov::Ng, Aov::Ns, Aov::NsRaw}) {
+            const auto image = integrator.aov(aov);
+            for (std::size_t i = 0; i < image.sums().size(); ++i) saved_aovs.push_back(image.average(i));
+        }
     const auto prior_view = integrator.gpu_film();
-    const bool striped = queue_budget < 8u * 8u * spp * settings.depth * 3u * 16u;
+    const bool striped = queue_budget < width * height * spp * settings.depth * 3u * 16u;
     integrator.submit_batch(striped ? spp : 1u);
     if (striped) {
         while (integrator.sms_statistics().completed_image_rows == 0u)
@@ -53,7 +62,18 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
     }
     const auto mean = sum / static_cast<float>(values.size());
     std::cout << "trials=" << trials << " mean=" << mean.x << ',' << mean.y << ',' << mean.z << std::endl;
-    radiance_near(mean, quadrature(), "production SMS energy against virtual-image quadrature", .06);
+    if (!mapped) radiance_near(mean, quadrature(), "production SMS energy against virtual-image quadrature", .06);
+    if (mapped) {
+        std::size_t offset = 0;
+        for (auto aov : {Aov::Ng, Aov::Ns, Aov::NsRaw}) {
+            const auto image = integrator.aov(aov);
+            for (std::size_t i = 0; i < image.sums().size(); ++i) {
+                const auto a = saved_aovs[offset++], b = image.average(i);
+                check(a.x == b.x && a.y == b.y && a.z == b.z, "cancellation preserves published AOVs");
+                values.push_back(b);
+            }
+        }
+    }
     return values;
 }
 } // namespace
@@ -61,18 +81,24 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "SMS tests require ray queries");
-        const auto host = two_mirrors();
-        const auto a = render(device, host, 1u, 32u);
-        const auto b = render(device, host, 8u, 32u);
+        const bool mapped = argc > 2 && std::string_view{argv[2]} == "mapped";
+        const auto host = mapped ? mapped_glass_scene(0u) : two_mirrors();
+        const auto spp = mapped ? 8u : 32u;
+        const auto width = mapped ? 11u : 8u, height = mapped ? 7u : 8u;
+        auto run = [&](unsigned trials, bool statistics = false, bool split = false,
+                       unsigned budget = 64u * 1024u * 1024u) {
+            return render(device, host, trials, spp, statistics, split, budget, width, height);
+        };
+        const auto a = run(1u);
+        const auto b = run(8u);
         for (std::size_t i = 0; i < a.size(); ++i)
             check(a[i].x == b[i].x && a[i].y == b[i].y && a[i].z == b[i].z,
                   "queue batching preserves every completed pixel bit for bit");
         // Three-row strips leave a shorter final strip and reuse job slots
         // with the same absolute sample indices but different global pixels.
-        constexpr unsigned three_rows = 3u * 8u * 32u * 2u * 3u * 16u;
-        for (const auto variant : {render(device, host, 8u, 32u, true), render(device, host, 8u, 32u, false, true),
-                                   render(device, host, 8u, 32u, false, false, three_rows),
-                                   render(device, host, 8u, 32u, true, false, three_rows)})
+        const unsigned three_rows = 3u * width * spp * 2u * 3u * 16u;
+        for (const auto variant :
+             {run(8u, true), run(8u, false, true), run(8u, false, false, three_rows), run(8u, true, false, three_rows)})
             for (std::size_t i = 0; i < a.size(); ++i)
                 check(a[i].x == variant[i].x && a[i].y == variant[i].y && a[i].z == variant[i].z,
                       "caching, sample batches and image strips preserve every pixel bit for bit");

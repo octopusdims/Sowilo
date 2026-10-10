@@ -1,4 +1,4 @@
-#include "manifold_test_scene.hpp"
+#include "manifold_mapped_scene.hpp"
 
 namespace {
 using namespace sowilo::test::manifold_fixture;
@@ -39,6 +39,8 @@ Vec3 render(Device &device, const HostScene &host, bool enabled, unsigned spp, u
     const auto resources = prepare_render_resources(device, host, settings);
     if (enabled) check(resources.manifold_seeds.rough, "rough materials enable the conditional SMS path");
     MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings);
+    if (enabled && resources.manifold_seeds.mapped)
+        std::cout << "mapped SMS compiled in " << integrator.compile_ms() << " ms" << std::endl;
     for (unsigned first = 0; first < spp; first += 32u) (void)integrator.render_batch(std::min(32u, spp - first));
     check(integrator.numerical_failure_pixels() == 0u, "rough SMS has no numerical failures");
     const auto film = integrator.film();
@@ -56,6 +58,21 @@ Vec3 render(Device &device, const HostScene &host, bool enabled, unsigned spp, u
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
+        if (argc > 2 && std::string_view{argv[2]} == "mapped") {
+            const unsigned first = argc > 3 ? unsigned(std::stoul(argv[3])) : 0u;
+            const unsigned end = argc > 3 ? first + 1u : 6u;
+            for (unsigned variant = first; variant < end; ++variant) {
+                const auto host = mapped_glass_scene(variant);
+                const auto reference = render(device, host, false, 16384u);
+                std::cout << "mapped variant=" << variant << " PT=" << reference.x << ',' << reference.y << ','
+                          << reference.z << std::endl;
+                const auto value = render(device, host, true, argc > 4 ? unsigned(std::stoul(argv[4])) : 1024u);
+                std::cout << "SMS=" << value.x << ',' << value.y << ',' << value.z << std::endl;
+                radiance_near(value, reference, "mapped conditional SMS preserves PT energy", .08);
+            }
+            std::cout << "production mapped SMS tests passed\n";
+            return 0;
+        }
         if (argc > 2 && std::string_view{argv[2]} == "queue") {
             const auto host = fixture(false, false);
             std::vector<Vec3> a, b;

@@ -66,7 +66,7 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
     Var<std::uint32_t> event_index = 0u;
     const auto &light = connection.light;
     const Target target{light.position.load(), light.normal.load(), connection.directional.load()};
-    const auto traced = walk(
+    const auto traced = walk<false>(
         scene, materials, receiver, target, connection.path.direction.load(), connection.path.chain,
         [&](V3 from, V3 to, V3 direction, const Hit &hit, bool boundary) {
             Var<runes::float3> end_normal = light.normal.load(), end_error = light.position_error.load(),
@@ -143,26 +143,28 @@ struct PathState {
         chain.store(other.chain);
         active.store(other.active.load());
     }
-    void start(const Surface &surface, V3 wi, U remaining, bool rough = false) {
+    void start(const Surface &surface, V3 wi, U remaining, bool rough = false, bool mapped = false) {
         receiver.store(surface);
         direction.store(wi);
         budget.store(remaining);
         chain.count.store(0u);
         chain.valid.store(true);
         chain.rough = rough;
+        chain.mapped = mapped;
         chain.rough_mask.store(0u);
         if (rough)
             for_(max_chain_vertices, [&](UInt i) { chain.offsets.values.write(i, Float3{runes::float3{0, 0, 1}}); });
         active.store(true);
     }
     void scatter(const GpuScene &scene, const GpuMaterials &materials, const Hit &hit, const Surface &surface,
-                 const BsdfParameters &material, const Scatter &sample, U remaining, bool rough = false) {
+                 const BsdfParameters &material, const Scatter &sample, U remaining, bool rough = false,
+                 bool mapped = false) {
         if (rough) {
-            const auto eligible = supported(scene, materials, hit, material, true);
+            const auto eligible = supported(scene, materials, hit, material, true, mapped);
             const auto continuous = has_measure(sample.pdf.load(), PdfMeasure::SolidAngle);
             if_else(
                 continuous & (!eligible | !active.load()),
-                [&] { start(surface, normalized(sample.wi.load()), remaining, true); },
+                [&] { start(surface, normalized(sample.wi.load()), remaining, true, mapped); },
                 [&] {
                     Var<std::uint32_t> event = static_cast<unsigned>(Event::Transmission);
                     if_((sample.flags.load() & static_cast<unsigned>(ScatterFlags::Reflection)) != 0u,
@@ -173,6 +175,11 @@ struct PathState {
                         [&] {
                             const auto i = chain.count.load();
                             chain.vertices.write(i, make_uint2(hit.instance_index, event.load()));
+                            if (mapped) {
+                                chain.pieces.write(
+                                    i, make_uint2(hit.primitive_index, mapping_frame_piece(surface, material)));
+                                chain.mapping_points.write(i, mapping_point(surface));
+                            }
                             if_(continuous, [&] {
                                 const auto frame = microfacet_frame(surface, material);
                                 Var<float> eta = 1.f;

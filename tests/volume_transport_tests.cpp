@@ -1201,7 +1201,7 @@ void renders(Device &device, bool native) {
         near(actual.z / reference.z, std::exp(-1.6f), .004f, "area shadow metric distance/blue");
     }
 }
-void urm_batch_publication(Device &device, bool native) {
+void urm_batch_publication(Device &device, bool native, bool mapped = false) {
     auto host = slab();
     host.media[0].kind = MediumKind::Grid;
     host.media[0].grid = constant_grid();
@@ -1222,6 +1222,20 @@ void urm_batch_publication(Device &device, bool native) {
                             .transmittance = TransmittanceKind::UnbiasedRayMarching,
                             .volume_sampling = VolumeSamplingKind::Functional,
                             .volume_statistics = true};
+    if (mapped) {
+        // A real mapped caster outside the primary view selects the production
+        // sample-prefix scheduler. Depth zero isolates URM scratch replay from
+        // inverse trials, which are covered by the mapped SMS queue suite.
+        const auto material = unsigned(host.materials.size()), mesh = unsigned(host.meshes.size());
+        host.textures.push_back({.name = "flat normal", .value = {.5f, .5f, 1.f}});
+        host.materials.push_back({.name = "offscreen mapped caster",
+                                  .kind = MaterialKind::Dielectric,
+                                  .normal_texture = ColorTextureRef{0u}});
+        host.meshes.push_back(make_quad_mesh({100, 100, 1}, {101, 100, 1}, {101, 101, 1}, {100, 101, 1}));
+        host.instances.push_back({.mesh_index = mesh, .material_index = material});
+        settings.mnee = true;
+        settings.manifold_method = ManifoldMethod::Sms;
+    }
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
@@ -1232,7 +1246,7 @@ void urm_batch_publication(Device &device, bool native) {
     auto complete = [&](MegaPathIntegrator &integrator, unsigned count) {
         const auto first = integrator.completed_spp();
         integrator.submit_batch(count);
-        for (unsigned stages = 1; stages <= 8; ++stages) {
+        for (unsigned stages = 1; stages <= (mapped ? 64u : 8u); ++stages) {
             // Finish queued GPU work before polling so the assertion observes
             // submission boundaries without relying on wall-clock latency.
             require(stream.synchronize());
@@ -1247,7 +1261,7 @@ void urm_batch_publication(Device &device, bool native) {
         }
         throw std::runtime_error("URM batch did not finish after scratch replay and publication");
     };
-    check(complete(whole, 16) >= 3, "URM publication fixture did not exercise scratch growth");
+    check(complete(whole, 16) >= (mapped ? 18u : 3u), "URM publication fixture did not exercise scratch growth");
     MegaPathIntegrator split(device, geometry, resources, 4, 4, settings);
     (void)complete(split, 5);
     (void)split.render_batch(11);
@@ -2410,7 +2424,8 @@ int main(int argc, char **argv) {
             if (argc > 2) {
                 const std::string_view selection{argv[2]};
                 const bool production =
-                    std::string_view{name} == "urm_batch_publication" || std::string_view{name} == "renders" ||
+                    std::string_view{name} == "urm_batch_publication" ||
+                    std::string_view{name} == "sms_urm_publication" || std::string_view{name} == "renders" ||
                     std::string_view{name} == "mesh_boundaries" || std::string_view{name} == "absorption_primary";
                 if (selection == "core" ? production : selection != name) return;
             }
@@ -2436,6 +2451,7 @@ int main(int argc, char **argv) {
         run("urm_tail_and_polynomial", [&] { urm_tail_and_polynomial(device); });
         run("urm_scratch_replay", [&] { urm_scratch_replay(device, native ? 4096 : 256); });
         run("urm_batch_publication", [&] { urm_batch_publication(device, native); });
+        if (native) run("sms_urm_publication", [&] { urm_batch_publication(device, native, true); });
         run("signed_collision_and_emission", [&] { signed_collision_and_emission(device); });
         run("shadow_roulette", [&] { shadow_roulette(device, native ? 32768 : 4096); });
         run("paper_control", [&] { paper_control(device, native ? 32768 : 4096); });
