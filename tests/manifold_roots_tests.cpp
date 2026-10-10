@@ -1,4 +1,5 @@
 #include "manifold_test_scene.hpp"
+#include "integrator/sms_solver.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
 gpu::Surface receiver() {
@@ -314,6 +315,45 @@ Vec3 glass_root64(const Mesh &sphere, double lo, double hi) {
     return single3(direction);
 }
 
+void local_curved_roots(Device &device) {
+    const auto host = curved_glass();
+    const auto &sphere = host.meshes.front();
+    const std::vector<float3> reference{to_runes(glass_root64(sphere, -.32, -.26)),
+                                        to_runes(glass_root64(sphere, .025, .08)),
+                                        to_runes(glass_root64(sphere, .19, .25))};
+    const auto input = require(device.create_buffer<float3>(reference));
+    const auto scene = upload_scene(device, host);
+    const auto resources = prepare_render_resources(device, host, RenderSettings{.mnee = true});
+    auto output = device.create_buffer<float4>(9u);
+    Kernel1D kernel = [=](BufferRead<float3> input, BufferWrite<float4> output) {
+        const auto i = dispatch_id().x;
+        if_(i >= 9u, [&] { return_(); });
+        const auto floor = gpu::trace_scene(
+            scene, gpu::Ray{Float3{float3{.01f, 0, .15f}}, Float3{float3{0, 0, -1}}, Float{0.f}, Float{.1f}});
+        const auto receiver = gpu::surface_interaction(scene, floor, Float3{float3{0, 0, 1}}, Float{0.f});
+        const gpu::manifold::Target target{Float3{float3{0, 0, 3}}, Float3{float3{0, 0, -1}}};
+        const auto exact = input.read(i / 3u);
+        const auto perturb = make_float3((cast<float>(i % 3u) - 1.f) * .0002f, Float{0.f}, Float{0.f});
+        const auto local = gpu::sms_solver::solve(scene, resources.materials, receiver, target, UInt{2u},
+                                                  gpu::normalized(exact + perturb), UInt{0u});
+        const auto polish =
+            gpu::manifold::solve(scene, resources.materials, receiver, target, UInt{2u}, exact, UInt{0u});
+        const auto delta = local.direction.load() - polish.direction.load();
+        output.write(i, make_float4(cast<float>(local.valid.load() & polish.valid.load()),
+                                    cast<float>(local.reversed.load() == polish.reversed.load()),
+                                    gpu::dot3(delta, delta), local.geometry.load() / polish.geometry.load()));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), 9u));
+    require(require(device.submit(std::move(commands))).wait());
+    for (const auto &v : require(output.download())) {
+        check(v[0] > 0.f && v[1] > 0.f, "local solver recovers all three curved glass roots and their orientations");
+        check(v[2] < 1e-8f && std::abs(v[3] - 1.f) < .005f,
+              "local glass roots preserve direction and transfer Jacobian");
+    }
+}
+
 void root_orientation(Device &device) {
     auto output = device.create_buffer<uint2>(1u);
     Kernel1D kernel = [=](BufferWrite<uint2> output) {
@@ -455,6 +495,11 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "manifold root tests require ray queries");
+        if (argc > 2 && std::string_view{argv[2]} == "local") {
+            local_curved_roots(device);
+            std::cout << "local curved root tests passed\n";
+            return 0;
+        }
         const auto host = two_mirrors();
         std::cout << "checking conductor root probabilities" << std::endl;
         seed_multiplicity(device, host);

@@ -63,7 +63,7 @@ unsigned root(std::mt19937_64 &rng) {
 
 bool probe(unsigned target, std::mt19937_64 &rng) {
     bool hit = false;
-    for (unsigned i = 0; i < 4u; ++i) hit |= root(rng) == target;
+    for (unsigned i = 0; i < 32u; ++i) hit |= root(rng) == target;
     return hit;
 }
 
@@ -120,7 +120,7 @@ void probability_contract() {
         }
     }
     for (unsigned r = 0; r < 4u; ++r) {
-        const auto hit_probability = 1. - std::pow(1. - probability[r], 4.);
+        const auto hit_probability = 1. - std::pow(1. - probability[r], 32.);
         sms[r].agrees(contribution[r] * hit_probability);
         pt[r].agrees(contribution[r] * (1. - hit_probability));
     }

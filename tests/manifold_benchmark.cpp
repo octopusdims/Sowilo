@@ -67,33 +67,36 @@ int main(int argc, char **argv) {
             const auto scene = upload_scene(device, host);
             const auto reference = quadrature(glass, false);
             for (const auto method : methods) {
+                if (argc > 3 && std::string_view{argv[3]} != method.name) continue;
                 const auto pilot_settings = settings(method, 190731);
                 const auto pilot_resources = prepare_render_resources(device, host, pilot_settings);
                 MegaPathIntegrator pilot(device, scene, pilot_resources, 8, 8, pilot_settings);
                 (void)pilot.render_batch(64);
                 const auto calibration = pilot.render_batch(64);
-                const auto calibrated =
-                    static_cast<unsigned>(std::clamp(500. / calibration.cpu_ms * 64., 128., 65536.));
+                const auto calibrated = static_cast<unsigned>(std::clamp(500. / calibration.cpu_ms * 64., 64., 65536.));
                 const auto target = ((calibrated + 63u) / 64u) * 64u;
                 for (unsigned seed = 1; seed <= 8; ++seed) {
                     const auto config = settings(method, 92717u * seed + 137u);
                     const auto resources = prepare_render_resources(device, host, config);
                     MegaPathIntegrator integrator(device, scene, resources, 8, 8, config);
                     double elapsed = 0.;
-                    for (unsigned i = 0; i < 2; ++i) elapsed += integrator.render_batch(64).cpu_ms;
                     Json run{{"scene", glass ? "glass" : "metal"},
-                             {"method", method.name},
+                             {"method", argc > 4 ? argv[4] : method.name},
                              {"seed", config.seed},
                              {"reference", {reference.x, reference.y, reference.z}},
                              {"target_ms", 500.},
-                             {"calibration_ms", calibration.cpu_ms},
-                             {"equal_samples", measure(integrator, reference, elapsed)}};
-                    while (integrator.completed_spp() < target) elapsed += integrator.render_batch(64).cpu_ms;
-                    run["calibrated_time"] = measure(integrator, reference, elapsed);
+                             {"calibration_ms", calibration.cpu_ms}};
+                    while (integrator.completed_spp() < std::max(128u, target)) {
+                        elapsed += integrator.render_batch(64).cpu_ms;
+                        if (integrator.completed_spp() == 128u)
+                            run["equal_samples"] = measure(integrator, reference, elapsed);
+                        if (integrator.completed_spp() == target)
+                            run["calibrated_time"] = measure(integrator, reference, elapsed);
+                    }
                     report["runs"].push_back(run);
                     std::ofstream(argv[2]) << report.dump(2) << '\n';
                     std::cout << (glass ? "glass" : "metal") << ' ' << method.name << " seed=" << seed
-                              << " spp=" << target << " ms=" << elapsed << std::endl;
+                              << " spp=" << target << " ms=" << run["calibrated_time"]["sample_ms"] << std::endl;
                 }
             }
         }

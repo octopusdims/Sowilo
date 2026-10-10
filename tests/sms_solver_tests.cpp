@@ -1,0 +1,96 @@
+#include "manifold_test_scene.hpp"
+#include "integrator/sms_solver.hpp"
+namespace {
+using namespace sowilo::test::manifold_fixture;
+void differential(Device &device, bool curved, bool transmission) {
+    auto host = two_mirrors();
+    if (transmission) {
+        host.materials[0].kind = MaterialKind::Dielectric;
+        host.materials[0].ior = 1.5f;
+    }
+    if (curved)
+        for (unsigned m = 0; m < 2; ++m)
+            for (auto &v : host.meshes[m].vertices) {
+                v.normal = normalize(Vec3{m ? -1.f : 1.f, .1f * v.position.y, .15f * v.position.z});
+                v.has_normal = true;
+            }
+    const auto scene = upload_scene(device, host);
+    const auto resources = prepare_render_resources(device, host, RenderSettings{.mnee = true});
+    auto output = device.create_buffer<float4>(8u);
+    Kernel1D kernel = [=](BufferWrite<float4> output) {
+        using namespace gpu;
+        manifold::Chain chain;
+        chain.count.store(2u);
+        chain.valid.store(true);
+        for_(2u, [&](UInt i) { chain.vertices.write(i, make_uint2(i, UInt{transmission ? 0u : 1u})); });
+        const Surface receiver{Float3{float3{}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float2{float2{}},
+                               Float{0.f},
+                               Float{0.f}};
+        const manifold::Target target{Float3{float3{0, 0, 2}}, Float3{float3{0, 0, -1}}};
+        sms_solver::Vertices vertices;
+        vertices.write(scene, UInt{0u}, Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{.28f, .22f}}});
+        vertices.write(scene, UInt{1u}, Hit{Bool{true}, Float{1.f}, UInt{1u}, UInt{1u}, Float2{float2{.5f, .28f}}});
+        for_(2u, [&](UInt i) {
+            const auto block = sms_solver::constraint(scene, resources.materials, receiver, target, chain, vertices, i);
+            for_(2u, [&](UInt j) {
+                Var<float4> matrix = block.diagonal;
+                if_(j < i, [&] { matrix.store(block.lower); });
+                if_(j > i, [&] { matrix.store(block.upper); });
+                const auto hit = vertices.hit(j);
+                const manifold::SmoothNormalDifferential gradient{scene, hit, vertices.normals.read(j)};
+                const Frame tangent{vertices.normals.read(j)};
+                for_(2u, [&](UInt axis) {
+                    Var<float3> direction = tangent.tangent.load();
+                    if_(axis == 1u, [&] { direction.store(tangent.bitangent.load()); });
+                    const auto shift = make_float2(dot3(gradient.grad_u.load(), direction.load()) * .001f,
+                                                   dot3(gradient.grad_v.load(), direction.load()) * .001f);
+                    sms_solver::Vertices plus, minus;
+                    plus.store(vertices, UInt{2u});
+                    minus.store(vertices, UInt{2u});
+                    plus.write(scene, j,
+                               Hit{hit.hit, hit.t, hit.instance_index, hit.primitive_index, hit.barycentrics + shift});
+                    minus.write(scene, j,
+                                Hit{hit.hit, hit.t, hit.instance_index, hit.primitive_index, hit.barycentrics - shift});
+                    const auto a =
+                        sms_solver::constraint(scene, resources.materials, receiver, target, chain, plus, i).residual;
+                    const auto b =
+                        sms_solver::constraint(scene, resources.materials, receiver, target, chain, minus, i).residual;
+                    const auto fd =
+                        make_float2((extract<0>(a) - extract<0>(b)) / .002f, (extract<1>(a) - extract<1>(b)) / .002f);
+                    Var<float2> analytic = make_float2(extract<0>(matrix.load()), extract<2>(matrix.load()));
+                    if_(axis == 1u,
+                        [&] { analytic.store(make_float2(extract<1>(matrix.load()), extract<3>(matrix.load()))); });
+                    output.write((i * 2u + j) * 2u + axis,
+                                 make_float4(extract<0>(analytic.load()), extract<1>(analytic.load()), extract<0>(fd),
+                                             extract<1>(fd)));
+                });
+            });
+        });
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (const auto &v : values)
+        for (unsigned c = 0; c < 2; ++c)
+            check(std::isfinite(v[c]) && std::abs(v[c] - v[c + 2]) < 5e-4f * (1.f + std::abs(v[c + 2])),
+                  "block constraint differential agrees with independently perturbed barycentric residuals");
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
+        for (bool curved : {false, true})
+            for (bool transmission : {false, true}) differential(device, curved, transmission);
+        std::cout << "SMS block differential tests passed\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

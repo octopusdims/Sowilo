@@ -33,10 +33,10 @@ def summarize(paths):
         errors = [100*(luminance(r["calibrated_time"]["mean"])/luminance(r["reference"])-1) for r in rows]
         energy, ci = interval(errors)
         ms = statistics.mean(r["calibrated_time"]["sample_ms"] for r in rows)
-        es = statistics.mean(r["equal_samples"]["mse"] for r in rows)
-        et = statistics.mean(r["calibrated_time"]["mse"] for r in rows)
+        es, es_ci = interval([r["equal_samples"]["mse"] for r in rows])
+        et, et_ci = interval([r["calibrated_time"]["mse"] for r in rows])
         spp = rows[0]["calibrated_time"]["spp"]
-        lines.append(f"| {scene} | {method} | {spp} | {ms:.1f} | {es:.4g} | {et:.4g} | {energy:+.2f}% ± {ci:.2f}% |")
+        lines.append(f"| {scene} | {method} | {spp} | {ms:.1f} | {es:.4g} ± {es_ci:.2g} | {et:.4g} ± {et_ci:.2g} | {energy:+.2f}% ± {ci:.2f}% |")
     return "\n".join(lines)+"\n"
 
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "integrator/manifold_lighting.hpp"
+#include "integrator/sms_solver.hpp"
 
 namespace sowilo::gpu::sms {
 using namespace manifold;
@@ -48,14 +49,14 @@ inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materia
                               const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng) {
     const auto direction = random_direction(seeds, scene, receiver.position.load(), rng);
     const auto events = sampling::pcg_step(rng);
-    return solve(scene, materials, receiver, target, budget, direction, events);
+    return sms_solver::solve(scene, materials, receiver, target, budget, direction, events);
 }
 
 inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                   const Surface &receiver, const Target &target, U budget, const Chain &chain, V3 direction,
                   const Bool &reversed, Var<std::uint32_t> &rng) {
     Var<bool> found = false;
-    for_(0u, 4u, 1u, [&](UInt) {
+    for_(0u, 32u, 1u, [&](UInt) {
         const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng);
         if_(same_root(candidate, chain, direction, reversed), [&] {
             found.store(true);

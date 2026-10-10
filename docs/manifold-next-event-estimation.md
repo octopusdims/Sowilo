@@ -127,8 +127,8 @@ These changes are finite-bank MNEE, not a stochastic SMS implementation.
 `sowilo_manifold_probability_tests` provides an independent finite model for
 the stochastic estimator. For a root sampled with probability `p`, an
 independent geometric waiting time `K`, including the successful trial, has
-`E[K] = 1/p`. Four further independent probes give an ownership indicator `H`
-with expectation `h = 1 - (1-p)^4`. The SMS root term `f*K*H` then has expectation
+`E[K] = 1/p`. Thirty-two further independent probes give an ownership indicator `H`
+with expectation `h = 1 - (1-p)^32`. The SMS root term `f*K*H` then has expectation
 `f*h` after initial root selection; the ordinary path contribution multiplied
 by `1-H` supplies `f*(1-h)`. A root with `p=0` stays entirely with PT and never
 enters the waiting-time estimator. These equations apply to roots in a common
@@ -153,8 +153,8 @@ maximum waiting time or a contribution cutoff.
 Initial directions mix world-area triangle sampling (3/4) and a uniform sphere
 (1/4). Event bits are random and fixed during each Newton solve. Root trials
 include their topology and event proposals in the measured probability, rather
-than assuming equiprobable seed-bank entries. Initial selection, the four-probe
-allocation gate, and geometric waiting trials use separate sampler seeds.
+than assuming equiprobable seed-bank entries. Initial selection, the independent allocation
+gate, and geometric waiting trials use separate sampler seeds.
 The failed initial trial returns zero. Failed repeat trials still count. The
 ordinary emitter contribution uses an independent gate with the same proposal.
 
@@ -177,9 +177,8 @@ maximum waiting time for the last completed batch. Host tests cover CLI, scene,
 metadata and cancellation integration. These checks supplement, rather than
 replace, the finite probability-model tests.
 
-Still pending: the local block-tridiagonal manifold constraint solver (the
-stochastic backend currently uses the direction-space solver), rough GGX and
-mapped-normal densities/differentials, compact queue scheduling and the complete equal-time benchmark suite. In particular,
+Still pending: rough GGX and mapped-normal densities/differentials, compact
+queue scheduling and the complete equal-time benchmark suite. In particular,
 the smooth-path partition must not be applied to rough paths until conditional
 microfacet variables and change-of-measure factors are implemented on both
 SMS and PT sides. FP32 solver and root-matching tolerances remain numerical
@@ -204,3 +203,25 @@ distribution as SMS. `sowilo_sms_endpoints_tests` checks point, spot and
 directional mirror paths against independent formulas and checks environment
 allocation against high-sample PT. Volumetric emission endpoints remain outside
 this extension.
+
+### Local manifold constraints
+
+The stochastic backend initializes a fixed instance/event chain, then solves
+normalized reflection/refraction constraints at its local vertices. Each vertex
+moves in its geometric tangent plane. Analytic derivatives include interpolated
+shading-normal and frame derivatives. The resulting 2x2 block-tridiagonal system
+uses block elimination and back substitution. A damped step projects back to
+the same instance, with failed projections counted as failed root trials. A
+final direction-space polish verifies actual ray replay, endpoint precision
+and transfer Jacobian without relaxing root equivalence.
+
+`sowilo_sms_solver_tests` compares all diagonal and neighboring derivative
+blocks with independently perturbed barycentric residuals for reflection and
+transmission, with flat and interpolated normals. The `local` mode of
+`sowilo_manifold_roots_tests` recovers the glass sphere's three FP64-reference
+roots from perturbed directions and checks direction, Jacobian magnitude and
+orientation against the existing solver.
+
+The allocation gate now permits 32 independent trials, stopping at the first
+hit. This increases coverage of the SMS partition; it does not bound or
+truncate the separate geometric waiting estimator.
