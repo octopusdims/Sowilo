@@ -39,6 +39,7 @@ constexpr std::array options{
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
     Option{"--mnee", "", "Sample specular caustics with manifold next-event estimation", 0, true},
+    Option{"--manifold-seed-points", "N", "Surface seed points per caster (16; 1..4096)", 1, true},
     Option{"--transmittance", "NAME", "rrt (default), dt, rt, rdt, rm-*, ps-*, urm or urm-biased", 1, true},
     Option{"--ray-steps", "N", "Ray-marching samples across heterogeneous support (16)", 1, true},
     Option{"--series-order", "NAME", "Single-term order: poisson (default) or geometric", 1, true},
@@ -156,6 +157,11 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 } else if (arg == "--mnee") {
                     o.mnee = true;
                     o.specified |= cli_mnee;
+                } else if (arg == "--manifold-seed-points") {
+                    o.manifold_seed_points = integer(take(), arg);
+                    if (o.manifold_seed_points > 4096u)
+                        throw std::invalid_argument("--manifold-seed-points must be in 1..4096");
+                    o.specified |= cli_manifold_seed_points;
                 } else if (arg == "--transmittance") {
                     o.transmittance = parse_choice(take(), transmittance_choices, "unknown transmittance estimator");
                     o.specified |= cli_transmittance;

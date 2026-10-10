@@ -141,6 +141,7 @@ struct RenderSettings {
     std::uint32_t ray_marching_steps{16};
     SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
     bool mnee{false};
+    std::uint32_t manifold_seed_points{16u};
     VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
     VolumeDirectionGuideKind volume_direction_guide{VolumeDirectionGuideKind::Phase};
 };

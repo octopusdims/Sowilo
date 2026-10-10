@@ -1,7 +1,7 @@
 # Manifold next-event estimation
 
 `--mnee` connects surface or volume scattering vertices to triangle area lights
-through smooth conductor reflections, dielectric transmissions, or chains that
+through smooth conductor reflections, dielectric reflections and transmissions, or chains that
 combine both. Connections support up to eight caster events. The option is off
 by default and is recorded as `mnee` in the render configuration and JSON output.
 
@@ -40,18 +40,25 @@ radiance-mode IOR factors, and medium transmittance along the path.
 
 ## Seed mixture and path ownership
 
-The deterministic seed bank contains the direct light direction and five points
-per eligible caster instance: its object-space bounds center and four triangle
-centroids selected at surface-area quantiles. Stored points follow instance
-transforms and translation motion; a point coinciding with the receiver uses
-the direct direction. There is no cap on the number of caster instances.
+The deterministic seed bank contains the direct light direction, each eligible
+caster's object-space bounds center, and 16 surface points per caster by default.
+`--manifold-seed-points N` (scene field `manifold_seed_points`, range 1..4096)
+controls the surface point count. Area strata select triangles in world-space
+area order; deterministic barycentric samples distinguish points on the same
+triangle. Stored points follow instance transforms and translation motion.
 
-For each sampled light point, one of the `N` seeds is chosen uniformly using a
-separate sampler draw, independent of light selection. If `k` seeds converge to
-the same root, its selection probability is `k / N`, so its contribution is
-multiplied by `N / k`. Duplicate seeds count toward `k`; failed seeds retain their
-probability mass. Counting multiplicity replays the finite bank, so this work
-grows with the number of caster instances.
+One seed is selected uniformly. A separate sampler draw supplies eight event
+bits: each dielectric vertex chooses reflection or transmission with probability
+1/2; conductors always reflect. This proposal probability is separate from
+physical Fresnel. Impossible branches (including transmission under total
+internal reflection) keep their probability mass as failures. Newton projection
+holds the captured instance/event sequence fixed.
+
+For a root with `d` dielectric events reached by `k` of the `N` seeds under that
+sequence, the probability is `(k/N) * 2^-d`. Its reciprocal weights the physical
+contribution. Replaying the root's event sequence counts multiplicity without
+enumerating all 256 masks; unused and conductor event bits integrate out.
+Reflection preserves the current medium, including at dielectric boundaries.
 
 Terminal area-emitter contributions are partitioned between MNEE and path
 tracing. When path tracing reaches an area light through an eligible chain, it
@@ -72,7 +79,7 @@ even when their relative IOR is exactly one.
 ## Scope
 
 Casters use smooth conductor or dielectric materials without normal, bump or
-roughness maps. Rough scattering, dielectric reflection and mixed caster
+roughness maps. Rough scattering and mixed caster
 materials remain with the existing path tracer. A dielectric relative IOR of
 exactly one permits roughness and roughness maps because transmission does not
 bend. A chain may combine conductor and dielectric instances; this does not
@@ -99,3 +106,18 @@ Sowilo's implementation is independently written. It does not copy Cycles'
 geometry clamp or its [biased light-path culling](https://github.com/blender/blender/blob/73cfbda0a06d4d0f841b9b444c42f82a3b1aab46/intern/cycles/kernel/integrator/intersect_closest.h#L397-L420).
 The finite-bank multiplicity calculation above is a separate estimator, not
 SMS's stochastic inverse-probability estimator.
+
+## Implementation references and validation baseline
+
+The expansion started from Sowilo `a72fd69ba21a03bd65baca2373f0b13aa5758ae3`.
+The original five-point/transmission implementation remains available at that
+revision for comparisons. Reference heads recorded before implementation:
+
+- Cycles: `a456b761034dda42c32eef9f4aae0fa5a5c9f604`.
+- SMS reference: `1f0e40342a8760450d5aa6202ea096feaa70256a`.
+
+The endpoint solver normalizes residuals by receiver-to-light distance and uses
+an initial 0.1 damping factor, growing on accepted steps and shrinking after
+rejection. It allows 64 iterations and reports seed, projection, singular,
+arithmetic, and iteration-limit failures. No geometric weight clamp is applied.
+These changes are finite-bank MNEE, not a stochastic SMS implementation.

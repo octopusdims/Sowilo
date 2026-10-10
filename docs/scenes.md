@@ -15,7 +15,7 @@ emission fields, coefficient units and OpenVDB/NanoVDB restrictions
 are documented in [volume rendering](volumes.md).
 
 `integrator` accepts the render setup otherwise supplied by command-line flags:
-`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `mnee`, `transmittance`,
+`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `mnee`, `manifold_seed_points`, `transmittance`,
 `ray_steps`, `series_order`, `volume_sampling`, `volume_direct_sampling`,
 `volume_direction_guide`, `volume_statistics`, `volume_guide_rate`, `volume_guide`,
 `volume_quadrature`, `volume_control`, `volume_control_resolution` and

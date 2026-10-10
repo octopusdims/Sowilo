@@ -15,7 +15,7 @@ struct LightConnection {
 
 inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
                               const GpuLightSampler &sampler, const ManifoldSeeds &seeds, const Surface &receiver,
-                              U max_vertices, U selection, F u, F v, U seed_selection) {
+                              U max_vertices, U selection, F u, F v, U seed_selection, U event_selection) {
     LightConnection result;
     if (!lights.area.count) return result;
     const auto selected = sample_light_source(sampler, receiver.position.load(), selection);
@@ -25,29 +25,32 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
         result.light.pdf.store(area_pdf(result.light.pdf.value.load() * selected.pmf));
         const Target target{result.light.position.load(), result.light.normal.load()};
         const auto selected_seed = select_uniform_light(seeds.count + 1u, seed_selection);
-        result.path.store(
-            solve(scene, materials, receiver, target, max_vertices,
-                  seed_direction(seeds, scene, receiver.position.load(), target.position, selected_seed)));
+        result.path.store(solve(scene, materials, receiver, target, max_vertices,
+                                seed_direction(seeds, scene, receiver.position.load(), target.position, selected_seed),
+                                event_selection));
         result.path.valid.store(result.path.valid.load() &
                                 (result.light.double_sided.load() |
                                  (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
         if_(result.path.valid.load(), [&] {
-            // A root reached by k of N equally likely deterministic seeds has
-            // probability k/N. Failed seeds keep their probability mass.
+            // Conditional on the event sequence, count k of N deterministic
+            // seeds. Multiply by its event probability below; failed seeds and
+            // impossible event branches keep their probability mass.
             Var<std::uint32_t> multiplicity = 0u;
+            const auto mask = event_mask(result.path.chain);
             for_(0u, seeds.count + 1u, 1u, [&](UInt index) {
                 if_else(
                     index == selected_seed, [&] { multiplicity.store(multiplicity.load() + (1u)); },
                     [&] {
                         const auto candidate =
                             solve(scene, materials, receiver, target, max_vertices,
-                                  seed_direction(seeds, scene, receiver.position.load(), target.position, index));
+                                  seed_direction(seeds, scene, receiver.position.load(), target.position, index), mask);
                         if_(same_root(candidate, result.path.chain, result.path.direction.load(),
                                       result.path.reversed.load()),
                             [&] { multiplicity.store(multiplicity.load() + (1u)); });
                     });
             });
-            result.root_pmf.store(cast<float>(multiplicity.load()) / float(seeds.count + 1u));
+            result.root_pmf.store(cast<float>(multiplicity.load()) / float(seeds.count + 1u) *
+                                  event_probability(scene, materials, result.path.chain));
         });
     });
     return result;
@@ -59,6 +62,7 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
                                 volume::TransmittanceMethod method, const volume::TransmittanceOptions &options) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     Var<runes::float3> normal = receiver.ng.load(), error = receiver.position_error.load();
+    Var<std::uint32_t> event_index = 0u;
     const auto &light = connection.light;
     const Target target{light.position.load(), light.normal.load()};
     const auto traced =
@@ -82,10 +86,17 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
                                                                Float{0.f}, UInt{0u}, sampling::pcg_step(volume_seed),
                                                                medium.load(), invalid, method, options));
                  if (boundary && scene.has_medium_interfaces) {
-                     const auto material = scene.instance_materials->read(hit.instance_index);
-                     if_(materials.kinds->read(material) != material_tag(MaterialKind::Conductor), [&] {
+                     const auto flags = extract<3>(scene.instance_media->read(hit.instance_index));
+                     const auto null_boundary = (flags & 2u) != 0u;
+                     Var<bool> transmission = null_boundary;
+                     if_(!null_boundary, [&] {
+                         transmission.store(extract<1>(connection.path.chain.vertices.read(event_index.load())) ==
+                                            static_cast<unsigned>(Event::Transmission));
+                     });
+                     if_(transmission.load(), [&] {
                          medium.store(medium_on_side(scene, hit, end_normal.load(), direction, medium.load()));
                      });
+                     if_(!null_boundary, [&] { event_index.store(event_index.load() + 1u); });
                  }
                  normal.store(end_normal.load());
                  error.store(end_error.load());
@@ -126,7 +137,7 @@ struct PathState {
             [&] { start(surface, normalized(sample.wi.load()), remaining); },
             [&] {
                 Var<std::uint32_t> event = static_cast<unsigned>(Event::Transmission);
-                if_(material.kind.load() == material_tag(MaterialKind::Conductor),
+                if_((sample.flags.load() & static_cast<unsigned>(ScatterFlags::Reflection)) != 0u,
                     [&] { event.store(static_cast<unsigned>(Event::Reflection)); });
                 if_else(
                     active.load() & accepted_event(event.load(), sample) & supported(scene, materials, hit, material) &
@@ -160,7 +171,8 @@ struct PathState {
                         for_(0u, seeds.count + 1u, 1u, [&](UInt index) {
                             const auto path = solve(
                                 scene, materials, receiver, target, budget.load(),
-                                seed_direction(seeds, scene, receiver.position.load(), emitter.position.load(), index));
+                                seed_direction(seeds, scene, receiver.position.load(), emitter.position.load(), index),
+                                event_mask(chain));
                             if_(same_root(path, chain, direction.load(), reversed), [&] {
                                 result.store(true);
                                 break_();

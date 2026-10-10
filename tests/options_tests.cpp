@@ -336,6 +336,10 @@ int main() {
         rejects({"a.json", "--volume-control-resolution", "0"});
         rejects({"a.json", "--volume-sampling", "bad"});
         rejects({"a.json", "--volume-sampling"});
+        check(parse({"a.json", "--manifold-seed-points", "32"}).manifold_seed_points == 32u,
+              "configurable manifold surface seed count");
+        rejects({"a.json", "--manifold-seed-points", "0"});
+        rejects({"a.json", "--manifold-seed-points", "4097"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

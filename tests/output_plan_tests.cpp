@@ -99,6 +99,14 @@ int main() {
             sowilo::adopt_scene_render(relocated, scene);
             check(planned(relocated, scene).beauty.extension() == ".png", "--film overrides the scene format");
         }
+        scene.settings.manifold_seed_points = 64u;
+        sowilo::RenderOptions inherited;
+        sowilo::adopt_scene_render(inherited, scene);
+        check(inherited.manifold_seed_points == 64u, "scene manifold seed count is adopted");
+        inherited.manifold_seed_points = 8u;
+        inherited.specified |= sowilo::cli_manifold_seed_points;
+        sowilo::adopt_scene_render(inherited, scene);
+        check(inherited.manifold_seed_points == 8u, "CLI manifold seed count overrides scene");
         std::cout << "output plan tests passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -645,7 +645,8 @@ void test_scene_render(const std::filesystem::path &temp) {
           {"seed", 7},
           {"sampler", "sobol"},
           {"transmittance", "urm"},
-          {"mnee", true}}},
+          {"mnee", true},
+          {"manifold_seed_points", 32}}},
         {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
         {"media",
          Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}}})},
@@ -656,12 +657,19 @@ void test_scene_render(const std::filesystem::path &temp) {
     const auto scene = load_scene(path);
     check(scene.spp == 12 && scene.settings.depth == 2 && scene.settings.seed == 7 &&
               scene.settings.sampler == SamplerKind::Sobol &&
-              scene.settings.transmittance == TransmittanceKind::UnbiasedRayMarching && scene.settings.mnee,
+              scene.settings.transmittance == TransmittanceKind::UnbiasedRayMarching && scene.settings.mnee &&
+              scene.settings.manifold_seed_points == 32u,
           "integrator render settings parsed");
     check(scene.output_file && scene.output_file->filename() == "box.exr" &&
               scene.display.mapping == ToneMapping::Reinhard && scene.display.exposure_ev == -1.5f &&
               scene.aovs == (aov_bit(Aov::Shadow) | aov_bit(Aov::Ns)),
           "film output settings parsed");
+    for (const auto count : {0, -1, 4097}) {
+        document["integrator"]["manifold_seed_points"] = count;
+        write_text(path, document.dump());
+        rejects([&] { (void)load_scene(path); }, "manifold_seed_points");
+    }
+    document["integrator"]["manifold_seed_points"] = 16;
     document["integrator"]["spp"] = 0;
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "positive");

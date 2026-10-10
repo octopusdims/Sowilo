@@ -72,7 +72,7 @@ double fresnel(double cosine, unsigned channel) {
     return .5 * (std::norm(rs) + std::norm(rp));
 }
 
-std::array<double, 3> mirror_integrand(double x, double y) {
+std::array<double, 3> mirror_integrand(double x, double y, bool glass = false) {
     std::array<double, 3> result{};
     for (double plane : {-1., 1.}) {
         // Unfold the reflection: the source's virtual image lies behind x=plane.
@@ -83,8 +83,14 @@ std::array<double, 3> mirror_integrand(double x, double y) {
               "analytic reflected ray lies inside its finite mirror patch");
         const double receiver_cosine = 2. / distance;
         const double area_geometry = 2. / (distance2 * distance);
-        for (unsigned channel = 0; channel < 3; ++channel)
-            result[channel] += receiver_cosine * area_geometry * fresnel(std::abs(image_x) / distance, channel);
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            const double ci = std::abs(image_x) / distance;
+            const double ct = std::sqrt(1. - (1. - ci * ci) / 2.25);
+            const double rs = (ci - 1.5 * ct) / (ci + 1.5 * ct);
+            const double rp = (1.5 * ci - ct) / (1.5 * ci + ct);
+            const double reflectance = glass ? .5 * (rs * rs + rp * rp) : fresnel(ci, channel);
+            result[channel] += receiver_cosine * area_geometry * reflectance;
+        }
     }
     return result;
 }
@@ -120,12 +126,14 @@ gpu::Surface receiver() {
             Float{0.f}};
 }
 
-void seed_multiplicity(Device &device, const HostScene &host) {
+void seed_multiplicity(Device &device, const HostScene &host, bool glass = false) {
     const auto scene = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, RenderSettings{.mnee = true});
-    const auto count = resources.manifold_seeds.count + 1u;
+    const auto seeds = resources.manifold_seeds.count + 1u;
+    const auto count = seeds * (glass ? 2u : 1u);
     std::vector<std::uint32_t> words(count);
-    for (unsigned i = 0; i < count; ++i) words[i] = static_cast<std::uint32_t>(((2ull * i + 1ull) << 31u) / count);
+    for (unsigned i = 0; i < count; ++i)
+        words[i] = static_cast<std::uint32_t>(((2ull * (i % seeds) + 1ull) << 31u) / seeds);
     const auto input = require(device.create_buffer<std::uint32_t>(words));
     auto output = device.create_buffer<float4>(count * 2u);
     auto status = device.create_buffer<uint2>(count);
@@ -134,7 +142,7 @@ void seed_multiplicity(Device &device, const HostScene &host) {
         const auto surface = receiver();
         const auto connection = gpu::manifold::sample(
             scene, resources.materials, resources.lights, resources.light_sampler, resources.manifold_seeds, surface,
-            UInt{1u}, UInt{1234567u}, Float{.37f}, Float{.61f}, input.read(i));
+            UInt{1u}, UInt{1234567u}, Float{.37f}, Float{.61f}, input.read(i), i / seeds);
         Var<runes::float3> value = float3{};
         Var<std::uint32_t> invalid = 0u, mirror = ~0u;
         if_(connection.path.valid.load(), [&] {
@@ -172,13 +180,13 @@ void seed_multiplicity(Device &device, const HostScene &host) {
             near(values[i * 2u][3], double(multiplicity[flags[i][0]]) / count,
                  "root PMF equals independently enumerated seed multiplicity", 1e-6);
     const auto point = values[1];
-    auto expected = mirror_integrand(point[0], point[1]);
+    auto expected = mirror_integrand(point[0], point[1], glass);
     for (auto &value : expected) value /= point[3];
     radiance_near(sum / static_cast<float>(count), radiance(expected),
                   "N/k weighting sums both unique reflection roots exactly once", .001);
 }
 
-void path_ownership(Device &device, const HostScene &host) {
+void path_ownership(Device &device, const HostScene &host, bool glass = false) {
     const auto scene = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, RenderSettings{.mnee = true});
     auto output = device.create_buffer<uint2>(4u);
@@ -193,7 +201,9 @@ void path_ownership(Device &device, const HostScene &host) {
         const auto hit = gpu::trace_scene(scene, gpu::Ray{origin, direction, Float{0.f}, Float{10.f}});
         const auto vertex = gpu::manifold::interaction(scene, resources.materials, hit, direction);
         const auto scattered =
-            gpu::sample_conductor(vertex.material, vertex.surface, Float{.5f}, Float{.5f}, Float{.5f});
+            glass ? gpu::sample_smooth_dielectric(vertex.material, vertex.surface, Float{0.f},
+                                                  gpu::TransportMode::Radiance)
+                  : gpu::sample_conductor(vertex.material, vertex.surface, Float{.5f}, Float{.5f}, Float{.5f});
         gpu::manifold::PathState state;
         state.start(surface, direction, UInt{1u});
         state.scatter(scene, resources.materials, hit, vertex.surface, vertex.material, scattered, UInt{0u});
@@ -560,11 +570,30 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "manifold root tests require ray queries");
         const auto host = two_mirrors();
+        std::cout << "checking conductor root probabilities" << std::endl;
         seed_multiplicity(device, host);
+        auto glass = two_mirrors();
+        glass.materials[0].kind = MaterialKind::Dielectric;
+        glass.materials[0].ior = 1.5f;
+        glass.media.push_back({.name = "absorber behind glass",
+                               .kind = MediumKind::Homogeneous,
+                               .sigma_a = {4.f, 8.f, 12.f},
+                               .ior = 1.5f});
+        glass.instances[0].medium_interface = MediumInterface{0u, ~0u};
+        glass.instances[1].medium_interface = MediumInterface{0u, ~0u};
+        std::cout << "checking dielectric root probabilities and absorbing boundary" << std::endl;
+        seed_multiplicity(device, glass, true);
+        std::cout << "checking conductor PT ownership" << std::endl;
         path_ownership(device, host);
+        std::cout << "checking dielectric PT ownership" << std::endl;
+        path_ownership(device, glass, true);
+        std::cout << "checking mixed chain" << std::endl;
         mixed_chain(device);
+        std::cout << "checking root orientation" << std::endl;
         root_orientation(device);
+        std::cout << "checking curved ownership" << std::endl;
         curved_path_ownership(device);
+        std::cout << "checking rendered energy" << std::endl;
         const auto expected = quadrature();
         const auto ordinary = render_mean(device, host, false, SamplerKind::Independent, 8192u);
         radiance_near(ordinary, expected, "ordinary PT agrees with direct plus two virtual-image integrals", .03);

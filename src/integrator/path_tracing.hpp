@@ -99,9 +99,11 @@ template <typename Connect>
 void connect_manifold(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
                       const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
                       U remaining, const path_sampling::BounceSamples &random, Sampler &sampler, Connect connect) {
+    const auto seed_selection = sampler.next_raw();
+    const auto event_selection = sampler.next_raw();
     const auto connection = manifold::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining,
                                              random.selection_raw, random[dimension(Dimension::light_u)],
-                                             random[dimension(Dimension::light_v)], sampler.next_raw());
+                                             random[dimension(Dimension::light_v)], seed_selection, event_selection);
     if_(connection.path.valid.load(), [&] { connect(connection); });
 }
 

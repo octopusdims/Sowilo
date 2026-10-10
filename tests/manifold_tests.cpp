@@ -273,8 +273,8 @@ void critical_angle(Device &device) {
 
     const auto scene = upload_scene(device, host);
     const auto materials = upload_materials(device, host);
-    auto status = device.create_buffer<uint2>(2);
-    Kernel1D kernel = [=](BufferWrite<uint2> status) {
+    auto status = device.create_buffer<uint4>(2);
+    Kernel1D kernel = [=](BufferWrite<uint4> status) {
         const auto i = dispatch_id().x;
         Var<float> angle = static_cast<float>(critical - step);
         if_(i == 1u, [&] { angle.store(static_cast<float>(critical + step)); });
@@ -289,7 +289,20 @@ void critical_angle(Device &device) {
                                               gpu::manifold::Target{Float3{float3{0, 0, 2}}, Float3{float3{0, 0, -1}}},
                                               make_float3(sin(angle.load()), Float{0.f}, cos(angle.load())), UInt{1u},
                                               [](gpu::V3, gpu::V3, gpu::V3, const gpu::Hit &, bool) {});
-        status.write(i, make_uint2(cast<unsigned>(path.valid.load()), path.vertices.load()));
+        gpu::manifold::Chain reflected_chain;
+        reflected_chain.valid.store(true);
+        reflected_chain.count.store(1u);
+        reflected_chain.vertices.write(
+            0u, make_uint2(UInt{0u}, UInt{static_cast<unsigned>(gpu::manifold::Event::Reflection)}));
+        const auto reflected = gpu::manifold::walk(
+            scene, materials, receiver,
+            gpu::manifold::Target{make_float3(2.f * sin(angle.load()) / cos(angle.load()), Float{0.f}, Float{0.f}),
+                                  Float3{float3{0, 0, 1}}},
+            make_float3(sin(angle.load()), Float{0.f}, cos(angle.load())), reflected_chain,
+            [](gpu::V3, gpu::V3, gpu::V3, const gpu::Hit &, bool) {});
+        status.write(i, make_uint4(cast<unsigned>(path.valid.load()), path.vertices.load(),
+                                   cast<unsigned>(reflected.valid.load()),
+                                   cast<unsigned>(extract<0>(reflected.weight.load()) > .99999f)));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -298,6 +311,9 @@ void critical_angle(Device &device) {
     const auto values = require(status.download());
     check(values[0][0] != 0u && values[0][1] == 1u, "subcritical Snell ray transmits");
     check(values[1][0] == 0u, "total internal reflection cannot become a transmission connection");
+    check(values[0][2] == 1u && values[1][2] == 1u,
+          "explicit dielectric reflection works on both sides of critical angle");
+    check(values[1][3] == 1u, "total internal reflection retains unit physical Fresnel weight");
 }
 
 void conductor_reflection(Device &device) {
@@ -524,9 +540,9 @@ void volume_receiver(Device &device) {
         const auto selection = sampling::pcg_step(state);
         const auto u = gpu::random(state), v = gpu::random(state);
         const auto seed_selection = sampling::pcg_step(state);
-        const auto connection =
-            gpu::manifold::sample(scene, resources.materials, resources.lights, resources.light_sampler,
-                                  resources.manifold_seeds, receiver, UInt{2u}, selection, u, v, seed_selection);
+        const auto connection = gpu::manifold::sample(
+            scene, resources.materials, resources.lights, resources.light_sampler, resources.manifold_seeds, receiver,
+            UInt{2u}, selection, u, v, seed_selection, sampling::pcg_step(state));
         Var<runes::float3> radiance = float3{};
         if_(connection.path.valid.load(), [&] {
             const auto incident = gpu::manifold::incident_radiance(
@@ -681,9 +697,9 @@ void volume_guiding_receiver(Device &device) {
         const auto selection = sampling::pcg_step(state);
         const auto u = gpu::random(state), v = gpu::random(state);
         const auto seed_selection = sampling::pcg_step(state);
-        const auto connection =
-            gpu::manifold::sample(scene, resources.materials, resources.lights, resources.light_sampler,
-                                  resources.manifold_seeds, receiver, UInt{2u}, selection, u, v, seed_selection);
+        const auto connection = gpu::manifold::sample(
+            scene, resources.materials, resources.lights, resources.light_sampler, resources.manifold_seeds, receiver,
+            UInt{2u}, selection, u, v, seed_selection, sampling::pcg_step(state));
         Var<runes::float3> radiance = float3{}, value = float3{};
         Var<float> density = 0.f;
         Var<std::uint32_t> measure = static_cast<unsigned>(gpu::PdfMeasure::None);

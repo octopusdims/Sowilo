@@ -10,11 +10,14 @@ namespace sowilo::gpu::manifold {
 inline constexpr float angular_tolerance = 2e-6f;
 inline constexpr float root_tolerance = 1e-4f;
 
+enum class SolveFailure : unsigned { None, Seed, Projection, Singular, Arithmetic, IterationLimit };
+
 struct Target {
     Float3 position, normal;
 };
 struct Connection {
     Var<bool> valid{false};
+    Var<std::uint32_t> failure{static_cast<unsigned>(SolveFailure::Seed)};
     Var<bool> reversed{false};
     Var<runes::float3> direction = runes::float3{}, last_direction = runes::float3{};
     Var<float> geometry{0.f};
@@ -23,6 +26,7 @@ struct Connection {
     Chain chain;
     void store(const Connection &other) {
         valid.store(other.valid.load());
+        failure.store(other.failure.load());
         reversed.store(other.reversed.load());
         direction.store(other.direction.load());
         last_direction.store(other.last_direction.load());
@@ -69,7 +73,10 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
                const auto hit =
                    trace_scene(scene, Ray{origin.load(), ray.direction.load(), Float{0.f}, Float{ray_max}});
                if_(!hit.hit, [&] { break_(); });
-               const auto vertex = interaction(scene, materials, hit, ray.direction.load());
+               auto vertex = interaction(scene, materials, hit, ray.direction.load());
+               // Projection replays the requested event, never infers it from
+               // the material or changes branches during Newton iteration.
+               vertex.event.store(extract<1>(chain.vertices.read(result.vertices.load())));
                const auto &surface = vertex.surface;
                if_(!vertex.null_boundary.load() &
                        !matches(chain, result.vertices.load(), hit.instance_index, vertex.event.load()),
@@ -168,25 +175,35 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
     result.chain.store(chain);
     const auto delta = target.position - receiver.position.load();
     const auto distance2 = dot3(delta, delta);
+    const auto distance_scale = maximum(sqrt(distance2), 1e-20f);
     const Frame endpoint_frame{target.normal};
     Var<runes::float3> direction = normalized(seed), best_direction = direction.load(), step = runes::float3{};
     Var<float> best_error = std::numeric_limits<float>::max();
+    Var<float> damping = .1f;
     if_(result.chain.valid.load(), [&] {
-        for_(0u, 32u, 1u, [&](UInt iteration) {
+        result.failure.store(static_cast<unsigned>(SolveFailure::IterationLimit));
+        for_(0u, 64u, 1u, [&](UInt iteration) {
             const auto path = walk(scene, materials, receiver, target, direction.load(), result.chain,
                                    [](V3, V3, V3, const Hit &, bool) {});
             const auto residual = path.position.load() - target.position;
-            const auto error = dot3(residual, residual);
+            const auto normalized_residual = scale(residual, 1.f / distance_scale);
+            const auto error = dot3(normalized_residual, normalized_residual);
             if_(path.valid.load() & (error < best_error.load()), [&] {
                 const auto a = dot3(endpoint_frame.tangent.load(), path.dpdu.load()),
                            b = dot3(endpoint_frame.tangent.load(), path.dpdv.load());
                 const auto c = dot3(endpoint_frame.bitangent.load(), path.dpdu.load()),
                            d = dot3(endpoint_frame.bitangent.load(), path.dpdv.load());
                 const auto scale_j = maximum(maximum(absolute(a), absolute(b)), maximum(absolute(c), absolute(d)));
-                if_(!(scale_j > 0.f) | !isfinite(scale_j), [&] { break_(); });
+                if_(!(scale_j > 0.f) | !isfinite(scale_j), [&] {
+                    result.failure.store(static_cast<unsigned>(SolveFailure::Singular));
+                    break_();
+                });
                 const auto an = a / scale_j, bn = b / scale_j, cn = c / scale_j, dn = d / scale_j;
                 const auto determinant = an * dn - bn * cn;
-                if_((determinant == 0.f) | !isfinite(determinant), [&] { break_(); });
+                if_((determinant == 0.f) | !isfinite(determinant), [&] {
+                    result.failure.store(static_cast<unsigned>(SolveFailure::Singular));
+                    break_();
+                });
                 const auto x = dot3(endpoint_frame.tangent.load(), residual) / scale_j,
                            y = dot3(endpoint_frame.bitangent.load(), residual) / scale_j;
                 const auto du = (bn * y - dn * x) / determinant, dv = (cn * x - an * y) / determinant;
@@ -194,7 +211,7 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                 // Keep angular convergence and allow for amplified roundoff;
                 // this small FP32 allowance is not a universal error bound.
                 const auto norm_j = scale_j * sqrt(an * an + bn * bn + cn * cn + dn * dn);
-                const auto tolerance = 1e-5f * sqrt(distance2) + 0x1p-21f * norm_j;
+                const auto tolerance = (1e-5f * sqrt(distance2) + 0x1p-21f * norm_j) / distance_scale;
                 if_((error <= tolerance * tolerance) & (du * du + dv * dv <= angular_tolerance * angular_tolerance),
                     [&] {
                         result.geometry.store((1.f / (scale_j * absolute(determinant))) / scale_j);
@@ -205,27 +222,42 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                         result.last_direction.store(path.last_direction.load());
                         result.weight.store(path.weight.load());
                         result.vertices.store(path.vertices.load());
-                        break_();
+                        result.failure.store(static_cast<unsigned>(SolveFailure::Arithmetic));
+                        if_(result.valid.load(),
+                            [&] { result.failure.store(static_cast<unsigned>(SolveFailure::None)); });
+                        // Polish converged roots before tracing visibility. A
+                        // merely tolerance-sized endpoint error can turn an
+                        // emitter endpoint into a spurious shadow occluder.
+                        // Keep this accepted result if FP32 prevents progress.
+                        if_(du * du + dv * dv <= 1e-16f, [&] { break_(); });
+                        damping.store(1.f);
                     });
                 best_direction.store(direction.load());
                 best_error.store(error);
                 const Frame frame{direction.load()};
-                step.store(scale(frame.tangent.load(), du) + scale(frame.bitangent.load(), dv));
+                step.store(scale(scale(frame.tangent.load(), du) + scale(frame.bitangent.load(), dv), damping.load()));
+                damping.store(minimum(1.f, damping.load() * 2.f));
                 direction.store(normalized(best_direction.load() + step.load()));
                 continue_();
             });
-            if_(iteration == 0u, [&] { break_(); });
+            if_(iteration == 0u, [&] {
+                result.failure.store(static_cast<unsigned>(SolveFailure::Projection));
+                break_();
+            });
+            if_(result.valid.load(), [&] { break_(); });
             step.store(scale(step.load(), .5f));
+            damping.store(damping.load() * .5f);
             direction.store(normalized(best_direction.load() + step.load()));
         });
     });
+    if_(result.valid.load(), [&] { result.failure.store(static_cast<unsigned>(SolveFailure::None)); });
     return result;
 }
 
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
-                        const Target &target, U max_vertices, V3 seed) {
+                        const Target &target, U max_vertices, V3 seed, U mask = UInt{0u}) {
     Chain chain;
-    trace_chain(scene, materials, receiver, seed, max_vertices, chain);
+    trace_chain(scene, materials, receiver, seed, max_vertices, chain, mask);
     return solve(scene, materials, receiver, target, chain, seed);
 }
 

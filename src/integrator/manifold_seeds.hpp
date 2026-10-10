@@ -12,7 +12,10 @@ struct ManifoldSeeds {
     std::uint32_t count{};
 };
 
-inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const HostScene &host) {
+inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const HostScene &host,
+                                            std::uint32_t surface_points = 16u) {
+    if (surface_points == 0u || surface_points > 4096u)
+        throw std::invalid_argument("manifold seed points must be in 1..4096");
     std::vector<runes::float3> positions;
     std::vector<std::uint32_t> instances;
     for (std::uint32_t instance_id = 0; instance_id < host.instances.size(); ++instance_id) {
@@ -48,13 +51,19 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
         };
         const auto bounds = mesh_bounds(mesh);
         append(bounds.lower * .5f + bounds.upper * .5f);
-        for (unsigned stratum = 0; stratum < 4; ++stratum) {
-            const auto quantile = total_area * (stratum + .5) / 4.;
+        for (unsigned stratum = 0; stratum < surface_points; ++stratum) {
+            const auto quantile = total_area * (stratum + .5) / surface_points;
             const auto selected = std::lower_bound(cumulative_area.begin(), cumulative_area.end(), quantile);
             const auto &triangle = mesh.triangles[selected - cumulative_area.begin()];
-            append(mesh.vertices[triangle[0]].position * (1.f / 3.f) +
-                   mesh.vertices[triangle[1]].position * (1.f / 3.f) +
-                   mesh.vertices[triangle[2]].position * (1.f / 3.f));
+            // Distinct points even when many area strata select the same face.
+            // Base-two radical inverse and a stratified coordinate give a
+            // deterministic area-preserving triangle parameterization.
+            double v = 0., bit = .5;
+            for (auto word = stratum + 1u; word; word >>= 1u, bit *= .5) v += (word & 1u) * bit;
+            const auto root = static_cast<float>(std::sqrt((stratum + .5) / surface_points));
+            append(mesh.vertices[triangle[0]].position * (1.f - root) +
+                   mesh.vertices[triangle[1]].position * (root * static_cast<float>(1. - v)) +
+                   mesh.vertices[triangle[2]].position * (root * static_cast<float>(v)));
         }
     }
     ManifoldSeeds result;

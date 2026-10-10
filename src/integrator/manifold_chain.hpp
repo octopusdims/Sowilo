@@ -99,13 +99,39 @@ inline Interaction interaction(const GpuScene &scene, const GpuMaterials &materi
 inline Scatter sample_smooth(const Interaction &vertex) {
     auto result = null_scatter();
     if_else(
-        vertex.event.load() == static_cast<unsigned>(Event::Reflection),
+        vertex.material.kind.load() == material_tag(MaterialKind::Conductor),
         [&] { result.store(sample_smooth_conductor(vertex.material, vertex.surface)); },
         [&] {
+            Var<float> component = 1.f;
+            if_(vertex.event.load() == static_cast<unsigned>(Event::Reflection), [&] { component.store(0.f); });
             result.store(
-                sample_smooth_dielectric(vertex.material, vertex.surface, Float{1.f}, TransportMode::Radiance));
+                sample_smooth_dielectric(vertex.material, vertex.surface, component.load(), TransportMode::Radiance));
         });
     return result;
+}
+
+// Bits are indexed by real scattering events (including conductors). Unused
+// bits integrate out. Glass branches each have probability 1/2, independent of
+// their physical Fresnel coefficient; impossible branches retain failure mass.
+inline void select_event(Interaction &vertex, U mask, U index) {
+    if_(vertex.material.kind.load() == material_tag(MaterialKind::Dielectric),
+        [&] { vertex.event.store((mask >> index) & 1u); });
+}
+
+inline UInt event_mask(const Chain &chain) {
+    Var<std::uint32_t> mask = 0u;
+    for_(chain.count.load(), [&](UInt i) { mask.store(mask.load() | (extract<1>(chain.vertices.read(i)) << i)); });
+    return mask.load();
+}
+
+inline Float event_probability(const GpuScene &scene, const GpuMaterials &materials, const Chain &chain) {
+    Var<float> probability = 1.f;
+    for_(chain.count.load(), [&](UInt i) {
+        const auto material = scene.instance_materials->read(extract<0>(chain.vertices.read(i)));
+        if_(materials.kinds->read(material) == material_tag(MaterialKind::Dielectric),
+            [&] { probability.store(probability.load() * .5f); });
+    });
+    return probability.load();
 }
 
 inline Bool matches(const Chain &chain, U index, U instance, U event) {
@@ -130,7 +156,7 @@ inline Bool same_chain(const Chain &a, const Chain &b) {
 // Capture the complete smooth chain without imposing an emitter plane. A
 // reflecting seed may first travel away from the eventual light endpoint.
 inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver, V3 seed,
-                        U max_vertices, Chain &chain) {
+                        U max_vertices, Chain &chain, U mask = UInt{0u}) {
     chain.count.store(0u);
     chain.valid.store(false);
     Var<runes::float3> direction = normalized(seed);
@@ -143,7 +169,7 @@ inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, co
                    chain.valid.store(chain.count.load() > 0u);
                    break_();
                });
-               const auto vertex = interaction(scene, materials, hit, direction.load());
+               auto vertex = interaction(scene, materials, hit, direction.load());
                const auto &surface = vertex.surface;
                if_(vertex.null_boundary.load(), [&] {
                    origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(),
@@ -157,6 +183,7 @@ inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, co
                if_((chain.count.load() == max_chain_vertices) | (chain.count.load() == max_vertices),
                    [&] { break_(); });
 
+               select_event(vertex, mask, chain.count.load());
                const auto scattered = sample_smooth(vertex);
                if_(!accepted_event(vertex.event.load(), scattered), [&] { break_(); });
                chain.vertices.write(chain.count.load(), make_uint2(hit.instance_index, vertex.event.load()));
