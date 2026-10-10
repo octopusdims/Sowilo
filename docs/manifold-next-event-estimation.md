@@ -283,3 +283,12 @@ inverse-trial batches 1 and 16. Filtered color, normal, bump and roughness maps 
 rough casters remain on PT until cone propagation and mapped derivatives are
 implemented; merely allowing their material tags would use a different BSDF
 footprint from ordinary tracing.
+
+### Endpoint-guided initialization
+
+For scenes with eligible dielectric casters, one quarter of root trials can
+start along the receiver-to-endpoint ray when its first hit is a conductor or
+dielectric. Rejected guidance falls back to the original area/sphere proposal;
+at least three quarters of trials retain the complete global proposal. This
+does not retry failed solves. Initial sampling, complementary allocation and
+inverse waiting all use the identical mixture, including its discrete atom.

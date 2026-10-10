@@ -18,15 +18,46 @@ struct Workspace {
     bool enabled{}, cache_contributions{};
 };
 
-inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene, V3 receiver,
-                               Var<std::uint32_t> &rng) {
+inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene, const GpuMaterials &materials,
+                               const Surface &receiver_surface, const Target &target, Var<std::uint32_t> &rng) {
+    const auto receiver = receiver_surface.position.load();
     const auto mixture = random(rng);
     const auto u = random(rng), v = random(rng);
     const auto z = 1.f - 2.f * u, radius = sqrt(maximum(0.f, 1.f - z * z));
     const auto phi = 6.283185307179586f * v;
     Var<runes::float3> direction = make_float3(radius * cos(phi), radius * sin(phi), z);
+    Var<bool> guided = false;
+    // Keep the global area/sphere proposal on at least 3/4 of trials. The
+    // optional endpoint ray is another atom in that same IID distribution,
+    // including when its first hit rejects guidance. Initial, allocation and
+    // inverse trials all call this function; no analytic uniform-root PMF is
+    // assumed and a failed Newton trial is never retried here.
+    if (seeds.dielectric)
+        if_(random(rng) < .25f, [&] {
+            Var<runes::float3> delta = target.position - receiver;
+            Var<float> limit = sqrt(dot3(delta.load(), delta.load()));
+            if_(target.directional, [&] {
+                delta.store(target.normal);
+                limit.store(ray_max);
+            });
+            if_(absolute_max(delta.load()) > 0.f, [&] {
+                const auto proposed = normalized(delta.load());
+                const auto origin = offset_ray_origin(receiver, receiver_surface.ng.load(), proposed,
+                                                      receiver_surface.position_error.load());
+                const auto hit = trace_scene(scene, Ray{origin, proposed, Float{0.f}, limit.load()});
+                if_(hit.hit, [&] {
+                    const auto kind = materials.kinds->read(scene.instance_materials->read(hit.instance_index));
+                    if_((kind == material_tag(MaterialKind::Dielectric)) |
+                            (kind == material_tag(MaterialKind::Conductor)),
+                        [&] {
+                            direction.store(proposed);
+                            guided.store(true);
+                        });
+                });
+            });
+        });
     if (seeds.triangle_count) {
-        if_(mixture < .75f, [&] {
+        if_(!guided.load() & (mixture < .75f), [&] {
             const auto selection = random(rng);
             Var<std::uint32_t> lo = 0u, hi = seeds.triangle_count - 1u;
             while_([&] { return lo.load() < hi.load(); },
@@ -49,7 +80,7 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
 inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                               const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng,
                               const OffsetNormals *offsets = nullptr) {
-    const auto direction = random_direction(seeds, scene, receiver.position.load(), rng);
+    const auto direction = random_direction(seeds, scene, materials, receiver, target, rng);
     const auto events = sampling::pcg_step(rng);
     return sms_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets);
 }

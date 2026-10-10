@@ -167,11 +167,18 @@ int main(int argc, char **argv) {
                 const auto pilot_resources = prepare_render_resources(device, host, pilot_settings);
                 MegaPathIntegrator pilot(device, scene, pilot_resources, 8, 8, pilot_settings);
                 AutoBatchPolicy pilot_policy{false};
-                Timing warm, calibration;
+                Timing first_launch, warm, calibration;
+                advance(pilot, 1u, pilot_policy, first_launch);
                 advance(pilot, 64u, pilot_policy, warm);
                 advance(pilot, 128u, pilot_policy, calibration);
                 Json calibrations = Json::array({{{"spp", 64u}, {"cpu_ms", calibration.cpu}}});
-                auto target = static_cast<unsigned>(std::clamp(500. / calibration.cpu * 64., 1., 65536.));
+                // Driver first-use costs can remain after Device::compile.
+                // Every measured run starts cold too, so reserve the pilot's
+                // estimated launch overhead rather than budgeting all 500 ms
+                // from warm throughput alone.
+                const auto launch_overhead = std::max(0., first_launch.cpu - calibration.cpu / 64.);
+                const auto sample_budget = std::max(1., 500. - launch_overhead);
+                auto target = static_cast<unsigned>(std::clamp(sample_budget / calibration.cpu * 64., 1., 65536.));
                 // Recalibrate at the actual workload size. A short 64-sample
                 // timing badly predicts queue tails and adaptive batch overhead.
                 for (unsigned pass = 0; pass < 2; ++pass) {
@@ -179,7 +186,7 @@ int main(int argc, char **argv) {
                     calibration = {};
                     advance(pilot, pilot.completed_spp() + target, policy, calibration);
                     calibrations.push_back({{"spp", target}, {"cpu_ms", calibration.cpu}});
-                    target = static_cast<unsigned>(std::clamp(target * 500. / calibration.cpu, 1., 65536.));
+                    target = static_cast<unsigned>(std::clamp(target * sample_budget / calibration.cpu, 1., 65536.));
                 }
                 for (unsigned seed = 1; seed <= 8; ++seed) {
                     const auto config = settings(method, 92717u * seed + 137u, curved);
@@ -193,6 +200,8 @@ int main(int argc, char **argv) {
                              {"seed", config.seed},
                              {"reference", {reference.x, reference.y, reference.z}},
                              {"target_ms", 500.},
+                             {"pilot_first_launch_ms", first_launch.cpu},
+                             {"estimated_launch_overhead_ms", launch_overhead},
                              {"calibrations", calibrations},
                              {"calibration_ms", calibration.cpu}};
                     advance(integrator, std::min(128u, target), policy, elapsed);
