@@ -158,11 +158,14 @@ gate, and geometric waiting trials use separate sampler seeds.
 The failed initial trial returns zero. Failed repeat trials still count. The
 ordinary emitter contribution uses an independent gate with the same proposal.
 
-Two persistent uint4 rows per pixel/sample/bounce retain a 64-bit waiting count,
-RNG state, completion flag and sample key. Each dispatch advances pending jobs
+Three persistent uint4 rows per pixel/sample/bounce retain a 64-bit waiting count,
+RNG state, completion flag, sample key and cached contribution. Each dispatch advances pending jobs
 by a bounded number of trials. The megakernel replays fixed-dimensional path
-sampling and recomputes contributions from the previous committed film; trial
-RNG states resume. Candidate beauty, residuals, AOVs and numerical status are
+sampling and recomputes unfinished contributions from the previous committed film;
+trial RNG states resume. Completed connections reuse their cached RGB and numerical
+status, and completed pixel lanes skip later attempts. The same fixed sampler
+draws occur on cache hits. Caching is disabled for URM and volume-statistics
+recording so their scratch refinement and logical query counts are replayed. Candidate beauty, residuals, AOVs and numerical status are
 published together only after all jobs complete. Cancellation drains the active
 dispatch, preserves the prior film, and reports incomplete output. Overflow is
 an explicit error, never a truncated contribution. Queue allocation currently
@@ -173,7 +176,7 @@ not yet a compact standalone wavefront solver.
 cancellation, energy against an independent virtual-image integral, and
 bit-identical pixels for trial batches 1 and 8. `sms_statistics()` exposes
 session dispatch count and queue capacity, plus inverse-estimation counts and
-maximum waiting time for the last completed batch. Host tests cover CLI, scene,
+maximum waiting time for the latest submitted batch when it has completed. Host tests cover CLI, scene,
 metadata and cancellation integration. These checks supplement, rather than
 replace, the finite probability-model tests.
 
@@ -225,3 +228,13 @@ orientation against the existing solver.
 The allocation gate now permits 32 independent trials, stopping at the first
 hit. This increases coverage of the SMS partition; it does not bound or
 truncate the separate geometric waiting estimator.
+
+### Replay caching and cancellation validation
+
+The production SMS test also compares cached and uncached execution (the volume
+statistics path), as well as one-sample and whole-batch submissions, bit for bit.
+Cancellation after completed samples restores a fresh valid GPU view of the
+previous film while keeping earlier views invalid. No partial estimate becomes
+a completed sample. The benchmark driver now uses the same adaptive headless
+batch policy as the application; its pilot chooses a fixed sample count with
+no minimum of 64 or 128 samples, and records GPU time separately when available.

@@ -39,7 +39,8 @@ class MegaPathIntegrator {
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
                                                runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
     bool cancel_pending_batch();
-    // Inverse-trial counts cover the last completed batch; dispatches cover the session.
+    // Inverse counts cover the latest submitted batch if completed, otherwise zero.
+    // Dispatches cover the session.
     [[nodiscard]] SmsStatistics sms_statistics() const;
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.

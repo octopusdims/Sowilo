@@ -36,7 +36,7 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
             sowilo_device)
     endforeach()
     add_executable(sowilo_manifold_benchmark manifold_benchmark.cpp)
-    target_link_libraries(sowilo_manifold_benchmark PRIVATE sowilo_integrator sowilo_scene Runes::Interpreter
+    target_link_libraries(sowilo_manifold_benchmark PRIVATE sowilo_integrator sowilo_scene sowilo_render_session Runes::Interpreter
         sowilo_device nlohmann_json::nlohmann_json)
     target_compile_definitions(sowilo_mega_path_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()

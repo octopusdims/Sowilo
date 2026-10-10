@@ -226,9 +226,10 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         if (mnee) {
             const auto purely_specular = purely_specular_material(material);
             if_(!purely_specular, [&] {
-                connect_manifold(
+                const auto contribution = connect_manifold(
                     scene, materials, lights, light_sampler, manifold_seeds, surface, max_depth - bounce.load() - 1u,
-                    random, sampler, state.sms_workspace, bounce.load(), [&](const auto &connection) {
+                    random, sampler, state.sms_workspace, bounce.load(), invalid, [&](const auto &connection) {
+                        Var<runes::float3> value = runes::float3{};
                         const auto wi = connection.path.direction.load();
                         const auto evaluation = evaluate_bsdf(materials.features, material, surface, wi);
                         if_(maximum_component(evaluation.f.load()) > 0.f, [&] {
@@ -236,10 +237,12 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                                 manifold::incident_radiance(scene, materials, volumes, surface, connection,
                                                             outgoing_medium(scene, hit, surface, wi, medium.load()),
                                                             volume_shadow_seed.load(), invalid, method, options);
-                            radiance.store(radiance.load() + (scale(throughput.load() * evaluation.f.load() * incident,
-                                                                    absolute(dot3(surface.ns.load(), wi)))));
+                            value.store(scale(throughput.load() * evaluation.f.load() * incident,
+                                              absolute(dot3(surface.ns.load(), wi))));
                         });
+                        return value.load();
                     });
+                radiance.store(radiance.load() + contribution);
             });
         }
         if_(invalid.load() != 0u, [&] { break_(); });

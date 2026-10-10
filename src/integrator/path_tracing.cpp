@@ -13,7 +13,7 @@ Float roulette_survival(V3 throughput, F eta_scale) {
 }
 
 void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
-                 Uniform<runes::uint3> batch, BufferReadWrite<runes::float3> samples_scratch,
+                 Uniform<runes::uint4> batch, BufferReadWrite<runes::float3> samples_scratch,
                  BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
                  BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending) {
     const auto &camera = context.resources.camera;
@@ -55,7 +55,11 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto pixel = y * width + x;
     const auto bounds = batch.value();
     const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds), capacity = extract<2>(bounds);
-    if (context.settings.mnee && context.settings.manifold_method == ManifoldMethod::Sms) sms_pending.write(pixel, 0u);
+    const bool sms_cache = estimator != TransmittanceKind::UnbiasedRayMarching && !context.settings.volume_statistics;
+    if (context.settings.mnee && context.settings.manifold_method == ManifoldMethod::Sms) {
+        if (sms_cache) if_((extract<3>(bounds) != 0u) & (sms_pending.read(pixel) == 0u), [&] { return_(); });
+        sms_pending.write(pixel, 0u);
+    }
     if (estimator == TransmittanceKind::UnbiasedRayMarching) required.write(pixel, 0u);
     volume::UrmWorkspace workspace{samples_scratch, means_scratch, required, pixel, capacity};
     FilmSum sum{prior_sums.read(pixel), context.prior_residuals->read(pixel)};
@@ -132,7 +136,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                            UInt{first_sample + offset},
                                            context.settings.sms_trial_batch,
                                            context.settings.mnee &&
-                                               context.settings.manifold_method == ManifoldMethod::Sms};
+                                               context.settings.manifold_method == ManifoldMethod::Sms,
+                                           sms_cache};
         const PathStateRefs state{scene,
                                   sampler,
                                   invalid,

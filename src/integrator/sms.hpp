@@ -6,15 +6,16 @@
 namespace sowilo::gpu::sms {
 using namespace manifold;
 
-// Two uint4 rows per job: {trial low, trial high, RNG, complete},
-// {absolute sample, initialized, reserved, reserved}. Pixel lanes exclusively
+// Three uint4 rows per job: {trial low, trial high, RNG, complete},
+// {absolute sample, initialized, cached, reserved}, {cached RGB bits, status}. Pixel lanes exclusively
 // own their rows. Replaying a path resumes the inverse estimate, not its RNG.
+inline constexpr unsigned job_rows = 3u;
 struct Workspace {
     BufferReadWrite<runes::uint4> jobs;
     BufferReadWrite<std::uint32_t> pending;
     UInt base, pixel, sample;
     unsigned trial_batch{};
-    bool enabled{};
+    bool enabled{}, cache_contributions{};
 };
 
 inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene, V3 receiver,
@@ -141,7 +142,7 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
             });
         });
         if_(result.path.valid.load(), [&] {
-            const auto row = 2u * (workspace.base + event);
+            const auto row = job_rows * (workspace.base + event);
             const auto key = workspace.jobs.read(row + 1u);
             Var<std::uint32_t> low = 0u, high = 0u, rng = inverse_seed, complete = 0u;
             if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample), [&] {

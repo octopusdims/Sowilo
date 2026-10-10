@@ -205,16 +205,18 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                         });
                 }
                 if (mnee) {
-                    connect_manifold(
-                        scene, materials, lights, light_sampler, manifold_seeds, receiver,
-                        max_depth - bounce.load() - 1u, random, sampler, state.sms_workspace, bounce.load(),
-                        [&](const auto &connection) {
-                            const auto evaluation = phase.evaluate(direction.load(), connection.path.direction.load());
-                            const auto incident = manifold::incident_radiance(
-                                scene, materials, volumes, receiver, connection, medium.load(),
-                                volume_shadow_seed.load(), invalid, method, options);
-                            radiance.store(radiance.load() + (throughput.load() * evaluation.value * incident));
-                        });
+                    const auto contribution =
+                        connect_manifold(scene, materials, lights, light_sampler, manifold_seeds, receiver,
+                                         max_depth - bounce.load() - 1u, random, sampler, state.sms_workspace,
+                                         bounce.load(), invalid, [&](const auto &connection) {
+                                             const auto evaluation =
+                                                 phase.evaluate(direction.load(), connection.path.direction.load());
+                                             const auto incident = manifold::incident_radiance(
+                                                 scene, materials, volumes, receiver, connection, medium.load(),
+                                                 volume_shadow_seed.load(), invalid, method, options);
+                                             return throughput.load() * evaluation.value * incident;
+                                         });
+                    radiance.store(radiance.load() + contribution);
                 }
                 const auto wi = [&] {
                     if (direction_guide.angular_enabled)

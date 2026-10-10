@@ -1,26 +1,42 @@
 #include "manifold_test_scene.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
-std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials, unsigned spp) {
+std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials, unsigned spp, bool statistics = false,
+                         bool split = false) {
     const auto scene = upload_scene(device, host);
-    const RenderSettings settings{
+    RenderSettings settings{
         .seed = 92717, .depth = 2, .mnee = true, .manifold_method = ManifoldMethod::Sms, .sms_trial_batch = trials};
+    settings.volume_statistics = statistics;
     const auto resources = prepare_render_resources(device, host, settings);
     MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings);
     integrator.submit_batch(1u);
     check(integrator.completed_spp() == 0u, "pending samples remain unpublished");
     check(integrator.cancel_pending_batch(), "SMS batch cancellation drains one dispatch");
     check(integrator.completed_spp() == 0u, "cancellation does not publish the candidate film");
-    const auto stats = integrator.render_batch(spp);
+    if (split)
+        for (unsigned i = 0; i < spp; ++i) (void)integrator.render_batch(1u);
+    else
+        (void)integrator.render_batch(spp);
     check(integrator.completed_spp() == spp, "all samples complete after queue drain");
     check(integrator.numerical_failure_pixels() == 0u, "SMS render has no numerical failure");
     const auto queue = integrator.sms_statistics();
-    check(queue.dispatches > 2u && queue.inverse_jobs > 0u && queue.maximum_trials > trials,
+    check(queue.dispatches > 2u && queue.inverse_jobs > 0u && (split || queue.maximum_trials > trials),
           "production inverse estimation actually resumes over dispatch boundaries");
     std::cout << "dispatches=" << queue.dispatches << " jobs=" << queue.inverse_jobs
               << " mean_trials=" << double(queue.inverse_trials) / queue.inverse_jobs
               << " max_trials=" << queue.maximum_trials << std::endl;
     const auto film = integrator.film();
+    const auto prior_view = integrator.gpu_film();
+    integrator.submit_batch(1u);
+    check(!prior_view.valid(), "new submissions invalidate earlier film views");
+    check(integrator.cancel_pending_batch(), "cancel a batch after completed samples");
+    check(integrator.completed_spp() == spp && integrator.gpu_film().valid() && !prior_view.valid(),
+          "cancellation restores the prior published film with a fresh validity token");
+    const auto restored = integrator.film();
+    for (std::size_t i = 0; i < film.sums().size(); ++i) {
+        const auto a = film.average(i), b = restored.average(i);
+        check(a.x == b.x && a.y == b.y && a.z == b.z, "cancelled work leaves the completed film unchanged");
+    }
     Vec3 sum{};
     std::vector<Vec3> values;
     for (std::size_t i = 0; i < film.sums().size(); ++i) {
@@ -43,6 +59,10 @@ int main(int argc, char **argv) {
         for (std::size_t i = 0; i < a.size(); ++i)
             check(a[i].x == b[i].x && a[i].y == b[i].y && a[i].z == b[i].z,
                   "queue batching preserves every completed pixel bit for bit");
+        for (const auto variant : {render(device, host, 8u, 32u, true), render(device, host, 8u, 32u, false, true)})
+            for (std::size_t i = 0; i < a.size(); ++i)
+                check(a[i].x == variant[i].x && a[i].y == variant[i].y && a[i].z == variant[i].z,
+                      "contribution caching and submitted batch size preserve each pixel bit for bit");
         std::cout << "production SMS tests passed\n";
         return 0;
     } catch (const std::exception &error) {

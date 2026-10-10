@@ -1,4 +1,5 @@
 #include "manifold_test_scene.hpp"
+#include "app/render_session.hpp"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <iomanip>
@@ -33,7 +34,22 @@ HostScene fixture(bool glass) {
     host.instances.push_back({.name = "direct blocker", .mesh_index = 4, .material_index = 2});
     return host;
 }
-Json measure(MegaPathIntegrator &integrator, Vec3 reference, double elapsed) {
+struct Timing {
+    double cpu{};
+    std::optional<double> gpu{0.};
+};
+void advance(MegaPathIntegrator &integrator, unsigned target, AutoBatchPolicy &policy, Timing &time) {
+    while (integrator.completed_spp() < target) {
+        const auto batch = integrator.render_batch(policy.next(target - integrator.completed_spp()));
+        policy.observe(batch);
+        time.cpu += batch.cpu_ms;
+        if (time.gpu && batch.gpu_ms)
+            *time.gpu += *batch.gpu_ms;
+        else
+            time.gpu.reset();
+    }
+}
+Json measure(MegaPathIntegrator &integrator, Vec3 reference, const Timing &elapsed) {
     const auto film = integrator.film();
     double mse = 0.;
     Vec3 mean{};
@@ -44,11 +60,17 @@ Json measure(MegaPathIntegrator &integrator, Vec3 reference, double elapsed) {
     }
     mean = mean / static_cast<float>(film.sums().size());
     const auto queue = integrator.sms_statistics();
-    return {{"spp", integrator.completed_spp()},         {"sample_ms", elapsed},
-            {"compile_ms", integrator.compile_ms()},     {"mean", {mean.x, mean.y, mean.z}},
-            {"mse", mse / film.sums().size()},           {"queue_dispatches", queue.dispatches},
-            {"queue_bytes", queue.queue_capacity_bytes}, {"last_batch_inverse_jobs", queue.inverse_jobs},
-            {"last_batch_trials", queue.inverse_trials}, {"last_batch_max_trials", queue.maximum_trials}};
+    return {{"spp", integrator.completed_spp()},
+            {"sample_ms", elapsed.cpu},
+            {"gpu_ms", elapsed.gpu ? Json(*elapsed.gpu) : Json(nullptr)},
+            {"compile_ms", integrator.compile_ms()},
+            {"mean", {mean.x, mean.y, mean.z}},
+            {"mse", mse / film.sums().size()},
+            {"queue_dispatches", queue.dispatches},
+            {"queue_bytes", queue.queue_capacity_bytes},
+            {"last_batch_inverse_jobs", queue.inverse_jobs},
+            {"last_batch_trials", queue.inverse_trials},
+            {"last_batch_max_trials", queue.maximum_trials}};
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -61,6 +83,7 @@ int main(int argc, char **argv) {
             {"height", 8},
             {"note",
              "Calibrated fixed sample counts from a separate pilot; actual times reported. mnee_4 is the enhanced solver with four surface seeds, not the historical five-point binary."},
+            {"batch_policy", "RenderSession headless adaptive"},
             {"runs", Json::array()}};
         for (bool glass : {false, true}) {
             const auto host = fixture(glass);
@@ -71,28 +94,29 @@ int main(int argc, char **argv) {
                 const auto pilot_settings = settings(method, 190731);
                 const auto pilot_resources = prepare_render_resources(device, host, pilot_settings);
                 MegaPathIntegrator pilot(device, scene, pilot_resources, 8, 8, pilot_settings);
-                (void)pilot.render_batch(64);
-                const auto calibration = pilot.render_batch(64);
-                const auto calibrated = static_cast<unsigned>(std::clamp(500. / calibration.cpu_ms * 64., 64., 65536.));
-                const auto target = ((calibrated + 63u) / 64u) * 64u;
+                AutoBatchPolicy pilot_policy{false};
+                Timing warm, calibration;
+                advance(pilot, 64u, pilot_policy, warm);
+                advance(pilot, 128u, pilot_policy, calibration);
+                const auto target = static_cast<unsigned>(std::clamp(500. / calibration.cpu * 64., 1., 65536.));
                 for (unsigned seed = 1; seed <= 8; ++seed) {
                     const auto config = settings(method, 92717u * seed + 137u);
                     const auto resources = prepare_render_resources(device, host, config);
                     MegaPathIntegrator integrator(device, scene, resources, 8, 8, config);
-                    double elapsed = 0.;
+                    Timing elapsed;
+                    AutoBatchPolicy policy{false};
                     Json run{{"scene", glass ? "glass" : "metal"},
                              {"method", argc > 4 ? argv[4] : method.name},
                              {"seed", config.seed},
                              {"reference", {reference.x, reference.y, reference.z}},
                              {"target_ms", 500.},
-                             {"calibration_ms", calibration.cpu_ms}};
-                    while (integrator.completed_spp() < std::max(128u, target)) {
-                        elapsed += integrator.render_batch(64).cpu_ms;
-                        if (integrator.completed_spp() == 128u)
-                            run["equal_samples"] = measure(integrator, reference, elapsed);
-                        if (integrator.completed_spp() == target)
-                            run["calibrated_time"] = measure(integrator, reference, elapsed);
-                    }
+                             {"calibration_ms", calibration.cpu}};
+                    advance(integrator, std::min(128u, target), policy, elapsed);
+                    if (target <= 128u) run["calibrated_time"] = measure(integrator, reference, elapsed);
+                    if (target >= 128u) run["equal_samples"] = measure(integrator, reference, elapsed);
+                    advance(integrator, std::max(128u, target), policy, elapsed);
+                    if (target < 128u) run["equal_samples"] = measure(integrator, reference, elapsed);
+                    if (target > 128u) run["calibrated_time"] = measure(integrator, reference, elapsed);
                     report["runs"].push_back(run);
                     std::ofstream(argv[2]) << report.dump(2) << '\n';
                     std::cout << (glass ? "glass" : "metal") << ' ' << method.name << " seed=" << seed

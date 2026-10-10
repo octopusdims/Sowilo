@@ -67,7 +67,7 @@ struct PathRecordRefs {
 };
 
 void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
-                 Uniform<runes::uint3> batch, BufferReadWrite<runes::float3> samples_scratch,
+                 Uniform<runes::uint4> batch, BufferReadWrite<runes::float3> samples_scratch,
                  BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
                  BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending);
 
@@ -99,25 +99,59 @@ void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sa
 }
 
 template <typename Connect>
-void connect_manifold(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
-                      const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
-                      U remaining, const path_sampling::BounceSamples &random, Sampler &sampler,
-                      const sms::Workspace &workspace, U event, Connect connect) {
+Float3 connect_manifold(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
+                        const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
+                        U remaining, const path_sampling::BounceSamples &random, Sampler &sampler,
+                        const sms::Workspace &workspace, U event, Var<std::uint32_t> &invalid, Connect connect) {
+    Var<runes::float3> value = runes::float3{};
     if (workspace.enabled) {
+        // Keep exactly these sampler draws even when reusing a completed job.
         const auto initial = sampler.next_raw(), gate = sampler.next_raw(), inverse = sampler.next_raw();
-        const auto connection =
-            sms::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining, random.selection_raw,
-                        random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
-                        random[dimension(Dimension::light_v)], initial, gate, inverse, workspace, event);
-        if_(connection.path.valid.load(), [&] { connect(connection); });
-        return;
+        const auto row = sms::job_rows * (workspace.base + event);
+        auto compute = [&] {
+            const auto connection =
+                sms::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining, random.selection_raw,
+                            random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
+                            random[dimension(Dimension::light_v)], initial, gate, inverse, workspace, event);
+            if_(connection.path.valid.load(), [&] { value.store(connect(connection)); });
+        };
+        if (workspace.cache_contributions) {
+            const auto key = workspace.jobs.read(row + 1u);
+            const auto same = (extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample);
+            if_else(
+                same & (extract<2>(key) != 0u),
+                [&] {
+                    const auto cached = workspace.jobs.read(row + 2u);
+                    value.store(make_float3(bitcast<float>(extract<0>(cached)), bitcast<float>(extract<1>(cached)),
+                                            bitcast<float>(extract<2>(cached))));
+                    invalid.store(invalid.load() | extract<3>(cached));
+                },
+                [&] {
+                    compute();
+                    const auto current = workspace.jobs.read(row + 1u);
+                    const auto initialized = (extract<1>(current) != 0u) & (extract<0>(current) == workspace.sample);
+                    const auto state = workspace.jobs.read(row);
+                    const auto waiting = initialized & (extract<3>(state) == 0u);
+                    if_(!waiting, [&] {
+                        if_(!initialized, [&] { workspace.jobs.write(row, runes::UInt4{runes::uint4{}}); });
+                        workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{1u}, UInt{0u}));
+                        workspace.jobs.write(row + 2u, make_uint4(bitcast<std::uint32_t>(extract<0>(value.load())),
+                                                                  bitcast<std::uint32_t>(extract<1>(value.load())),
+                                                                  bitcast<std::uint32_t>(extract<2>(value.load())),
+                                                                  invalid.load()));
+                    });
+                });
+        } else
+            compute();
+        return value.load();
     }
     const auto seed_selection = sampler.next_raw();
     const auto event_selection = sampler.next_raw();
     const auto connection = manifold::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining,
                                              random.selection_raw, random[dimension(Dimension::light_u)],
                                              random[dimension(Dimension::light_v)], seed_selection, event_selection);
-    if_(connection.path.valid.load(), [&] { connect(connection); });
+    if_(connection.path.valid.load(), [&] { value.store(connect(connection)); });
+    return value.load();
 }
 
 } // namespace sowilo::path_tracing
