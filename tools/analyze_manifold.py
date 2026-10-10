@@ -23,8 +23,12 @@ def summarize(paths):
     resolutions = set()
     sample_budgets = set()
     spatial_reference = False
-    for path in paths:
-        document = json.loads(path.read_text(encoding="utf-8"))
+    documents = [(path, json.loads(path.read_text(encoding="utf-8"))) for path in paths]
+    revisions = defaultdict(set)
+    for _, document in documents:
+        for row in document["runs"]:
+            revisions[row["scene"], row["method"]].add(document.get("implementation_commit", "unknown"))
+    for path, document in documents:
         if document.get("complete") is False:
             raise ValueError(f"{path}: benchmark is incomplete")
         if "reference_metadata" in document:
@@ -39,7 +43,10 @@ def summarize(paths):
         if "assessment" in document:
             provenance.append(document["assessment"])
         for row in document["runs"]:
-            groups[row["scene"], row["method"]].append(row)
+            method = row["method"]
+            if len(revisions[row["scene"], method]) > 1:
+                method += " @ " + document.get("implementation_commit", "unknown")[:7]
+            groups[row["scene"], method].append(row)
     lines = ["# Manifold rendering comparison", "", "Devices: " + ", ".join(sorted(devices)) + ".", "",
              "Eight independent seeds per scene/method. Resolutions: " + ", ".join(f"{w} × {h}" for w, h in sorted(resolutions)) +
              ". Equal-sample budgets: " + ", ".join(str(n) for n in sorted(sample_budgets)) + " spp. " +
@@ -73,6 +80,22 @@ def summarize(paths):
         wait = max(v.get("last_strip_max_trials", v.get("last_batch_max_trials", 0)) for v in values)
         lines.append(f"| {scene} | {method} | {efficiency:.4g} ± {ci:.2g} | {gpu_label} | {compile_ms:.1f} | {memory:.2f} | {wait} |")
     lines += ["", "Queue capacity is the maximum job storage allocated by each run. Wait counts cover the final image strip (the complete image in pre-strip measurements) of the last completed batch; they are not session-wide tail quantiles."]
+    diagnostics = [(scene, method, [r["calibrated_time"] for r in rows])
+                   for (scene, method), rows in groups.items()
+                   if all("optimized_ir_nodes" in r["calibrated_time"] for r in rows)]
+    if diagnostics:
+        lines += ["", "Shader compilation diagnostics:", "",
+                  "Logical private storage is the IR allocation total, not measured hardware registers, local-memory traffic or spills. These diagnostics describe the compiled pipeline; cached pipeline reuse is not a new compilation.", "",
+                  "| Scene | Method | Expanded nodes | Optimized nodes | Logical private KiB | SPIR-V ms | Native pipeline ms |",
+                  "|---|---|---:|---:|---:|---:|---:|"]
+        for scene, method, values in diagnostics:
+            def optional_mean(key):
+                items = [v.get(key) for v in values]
+                return f"{statistics.mean(items):.1f}" if all(v is not None for v in items) else "unavailable"
+            lines.append(f"| {scene} | {method} | {max(v['expanded_ir_nodes'] for v in values)} | "
+                         f"{max(v['optimized_ir_nodes'] for v in values)} | "
+                         f"{max(v['logical_private_bytes'] for v in values) / 1024:.2f} | "
+                         f"{optional_mean('spirv_codegen_ms')} | {optional_mean('native_pipeline_creation_ms')} |")
     for name, reference in references:
         lines += ["", f"Reference metadata ({name}): {reference['method']}. {reference['note']}",
                   f"RGB standard error of the reference mean: {reference['standard_error']}."]
