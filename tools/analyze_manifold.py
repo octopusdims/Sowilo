@@ -61,9 +61,9 @@ def summarize(paths):
         gpu_label = f"{statistics.mean(gpu):.1f}" if all(v is not None for v in gpu) else "unavailable"
         compile_ms = statistics.mean(v["compile_ms"] for v in values)
         memory = max(v["queue_bytes"] for v in values) / (1024 * 1024)
-        wait = max(v["last_batch_max_trials"] for v in values)
+        wait = max(v.get("last_strip_max_trials", v.get("last_batch_max_trials", 0)) for v in values)
         lines.append(f"| {scene} | {method} | {efficiency:.4g} ± {ci:.2g} | {gpu_label} | {compile_ms:.1f} | {memory:.2f} | {wait} |")
-    lines += ["", "Queue capacity is the maximum allocated by each run. Wait counts cover the last completed batch at the measurement point; they are not session-wide tail quantiles."]
+    lines += ["", "Queue capacity is the maximum job storage allocated by each run. Wait counts cover the final image strip (the complete image in pre-strip measurements) of the last completed batch; they are not session-wide tail quantiles."]
     for name, reference in references:
         lines += ["", f"Reference metadata ({name}): {reference['method']}. {reference['note']}",
                   f"RGB standard error of the reference mean: {reference['standard_error']}."]

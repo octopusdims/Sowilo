@@ -68,9 +68,9 @@ Json measure(MegaPathIntegrator &integrator, Vec3 reference, const Timing &elaps
             {"mse", mse / film.sums().size()},
             {"queue_dispatches", queue.dispatches},
             {"queue_bytes", queue.queue_capacity_bytes},
-            {"last_batch_inverse_jobs", queue.inverse_jobs},
-            {"last_batch_trials", queue.inverse_trials},
-            {"last_batch_max_trials", queue.maximum_trials}};
+            {"last_strip_inverse_jobs", queue.inverse_jobs},
+            {"last_strip_trials", queue.inverse_trials},
+            {"last_strip_max_trials", queue.maximum_trials}};
 }
 std::pair<Vec3, Json> sampled_reference(Device &device, const HostScene &host, const GpuScene &scene, bool curved) {
     std::vector<Vec3> means;

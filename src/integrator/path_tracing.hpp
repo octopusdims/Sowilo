@@ -26,6 +26,7 @@ struct PathContext {
     runes::Buffer<runes::float3> residuals, prior_residuals;
     runes::Buffer<runes::uint3> counts, prior_counts, direct_counts, prior_direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels, prior_invalid;
+    std::uint32_t sms_queue_budget_bytes{64u * 1024u * 1024u};
 };
 
 // These aggregates only borrow objects created by trace_paths. Constructing
@@ -118,7 +119,8 @@ Float3 connect_manifold(const GpuScene &scene, const GpuMaterials &materials, co
         };
         if (workspace.cache_contributions) {
             const auto key = workspace.jobs.read(row + 1u);
-            const auto same = (extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample);
+            const auto same =
+                (extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample) & (extract<3>(key) == workspace.pixel);
             if_else(
                 same & (extract<2>(key) != 0u),
                 [&] {
@@ -130,12 +132,14 @@ Float3 connect_manifold(const GpuScene &scene, const GpuMaterials &materials, co
                 [&] {
                     compute();
                     const auto current = workspace.jobs.read(row + 1u);
-                    const auto initialized = (extract<1>(current) != 0u) & (extract<0>(current) == workspace.sample);
+                    const auto initialized = (extract<1>(current) != 0u) & (extract<0>(current) == workspace.sample) &
+                                             (extract<3>(current) == workspace.pixel);
                     const auto state = workspace.jobs.read(row);
                     const auto waiting = initialized & (extract<3>(state) == 0u);
                     if_(!waiting, [&] {
                         if_(!initialized, [&] { workspace.jobs.write(row, runes::UInt4{runes::uint4{}}); });
-                        workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{1u}, UInt{0u}));
+                        workspace.jobs.write(row + 1u,
+                                             make_uint4(workspace.sample, UInt{1u}, UInt{1u}, workspace.pixel));
                         workspace.jobs.write(row + 2u, make_uint4(bitcast<std::uint32_t>(extract<0>(value.load())),
                                                                   bitcast<std::uint32_t>(extract<1>(value.load())),
                                                                   bitcast<std::uint32_t>(extract<2>(value.load())),

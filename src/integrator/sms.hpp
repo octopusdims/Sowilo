@@ -13,7 +13,7 @@ inline constexpr unsigned job_rows = 3u;
 struct Workspace {
     BufferReadWrite<runes::uint4> jobs;
     BufferReadWrite<std::uint32_t> pending;
-    UInt base, pixel, sample;
+    UInt base, pixel, pending_pixel, sample;
     unsigned trial_batch{};
     bool enabled{}, cache_contributions{};
 };
@@ -200,13 +200,14 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
             const auto row = job_rows * (workspace.base + event);
             const auto key = workspace.jobs.read(row + 1u);
             Var<std::uint32_t> low = 0u, high = 0u, rng = inverse_seed, complete = 0u;
-            if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample), [&] {
-                const auto state = workspace.jobs.read(row);
-                low.store(extract<0>(state));
-                high.store(extract<1>(state));
-                rng.store(extract<2>(state));
-                complete.store(extract<3>(state));
-            });
+            if_((extract<1>(key) != 0u) & (extract<0>(key) == workspace.sample) & (extract<3>(key) == workspace.pixel),
+                [&] {
+                    const auto state = workspace.jobs.read(row);
+                    low.store(extract<0>(state));
+                    high.store(extract<1>(state));
+                    rng.store(extract<2>(state));
+                    complete.store(extract<3>(state));
+                });
             for_(0u, workspace.trial_batch, 1u, [&](UInt) {
                 if_(complete.load() != 0u, [&] { break_(); });
                 const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng,
@@ -215,7 +216,8 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                 if_(low.load() == 0u, [&] {
                     high.store(high.load() + 1u);
                     if_(high.load() == 0u, [&] {
-                        workspace.pending.write(workspace.pixel, workspace.pending.read(workspace.pixel) | 2u);
+                        workspace.pending.write(workspace.pending_pixel,
+                                                workspace.pending.read(workspace.pending_pixel) | 2u);
                         break_();
                     });
                 });
@@ -223,7 +225,7 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                     [&] { complete.store(1u); });
             });
             workspace.jobs.write(row, make_uint4(low.load(), high.load(), rng.load(), complete.load()));
-            workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{0u}, UInt{0u}));
+            workspace.jobs.write(row + 1u, make_uint4(workspace.sample, UInt{1u}, UInt{0u}, workspace.pixel));
             if_else(
                 complete.load() != 0u,
                 [&] {
@@ -231,7 +233,8 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                     result.root_pmf.store(1.f / trials);
                 },
                 [&] {
-                    workspace.pending.write(workspace.pixel, workspace.pending.read(workspace.pixel) | 1u);
+                    workspace.pending.write(workspace.pending_pixel,
+                                            workspace.pending.read(workspace.pending_pixel) | 1u);
                     result.path.valid.store(false);
                 });
         });

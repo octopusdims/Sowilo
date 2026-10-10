@@ -2,6 +2,7 @@
 #include "camera/perspective.hpp"
 #include "film/response_sampling.hpp"
 #include "integrator/visibility.hpp"
+#include <algorithm>
 
 namespace sowilo::path_tracing {
 
@@ -51,14 +52,24 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto &invalid_pixels = context.invalid_pixels;
     const auto &prior_invalid = context.prior_invalid;
 
-    const auto x = dispatch_id().x, y = dispatch_id().y;
-    const auto pixel = y * width + x;
     const auto bounds = batch.value();
     const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds), capacity = extract<2>(bounds);
+    const auto first_row = extract<3>(bounds) >> 1u;
+    const auto x = dispatch_id().x, y = dispatch_id().y + first_row;
+    const auto pixel = y * width + x;
+    Var<std::uint32_t> queue_pixels = width * height, queue_pixel = pixel;
     const bool sms_cache = estimator != TransmittanceKind::UnbiasedRayMarching && !context.settings.volume_statistics;
     if (context.settings.mnee && context.settings.manifold_method == ManifoldMethod::Sms) {
-        if (sms_cache) if_((extract<3>(bounds) != 0u) & (sms_pending.read(pixel) == 0u), [&] { return_(); });
-        sms_pending.write(pixel, 0u);
+        const auto rows_per_sample = std::uint32_t(
+            context.sms_queue_budget_bytes / (sms::job_rows * sizeof(runes::uint4)) / std::max(1u, max_depth) / width);
+        Var<std::uint32_t> rows = UInt{rows_per_sample} / sample_count;
+        if_(rows.load() == 0u, [&] { rows.store(1u); });
+        if_(rows.load() > height - first_row, [&] { rows.store(height - first_row); });
+        queue_pixels.store(rows.load() * width);
+        queue_pixel.store(dispatch_id().y * width + x);
+        if (sms_cache)
+            if_(((extract<3>(bounds) & 1u) != 0u) & (sms_pending.read(queue_pixel.load()) == 0u), [&] { return_(); });
+        sms_pending.write(queue_pixel.load(), 0u);
     }
     if (estimator == TransmittanceKind::UnbiasedRayMarching) required.write(pixel, 0u);
     volume::UrmWorkspace workspace{samples_scratch, means_scratch, required, pixel, capacity};
@@ -133,8 +144,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         Var<std::uint32_t> bounce = 0u;
         const sms::Workspace sms_workspace{sms_jobs,
                                            sms_pending,
-                                           (offset * width * height + pixel) * max_depth,
+                                           (offset * queue_pixels.load() + queue_pixel.load()) * max_depth,
                                            UInt{pixel},
+                                           queue_pixel.load(),
                                            UInt{first_sample + offset},
                                            context.settings.sms_trial_batch,
                                            context.settings.mnee &&

@@ -15,6 +15,7 @@ namespace sowilo {
 struct RenderResources;
 struct SmsStatistics {
     std::uint64_t dispatches{}, queue_capacity_bytes{}, inverse_jobs{}, inverse_trials{}, maximum_trials{};
+    std::uint32_t completed_image_rows{};
 };
 
 class MegaPathIntegrator {
@@ -25,7 +26,8 @@ class MegaPathIntegrator {
 
   public:
     MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &, std::uint32_t width,
-                       std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
+                       std::uint32_t height, const RenderSettings &, const PreparationObserver & = {},
+                       std::uint32_t sms_queue_budget_bytes = 64u * 1024u * 1024u);
     ~MegaPathIntegrator();
     MegaPathIntegrator(MegaPathIntegrator &&) noexcept;
     MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
@@ -39,7 +41,9 @@ class MegaPathIntegrator {
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
                                                runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
     bool cancel_pending_batch();
-    // Inverse counts cover the latest submitted batch if completed, otherwise zero.
+    // Inverse counts cover the final image strip of the latest completed batch.
+    // The queue budget has a minimum allocation of one full image row.
+    // During a pending batch only host counters and completed rows are returned.
     // Dispatches cover the session.
     [[nodiscard]] SmsStatistics sms_statistics() const;
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;

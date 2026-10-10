@@ -292,3 +292,29 @@ dielectric. Rejected guidance falls back to the original area/sphere proposal;
 at least three quarters of trials retain the complete global proposal. This
 does not retry failed solves. Initial sampling, complementary allocation and
 inverse waiting all use the identical mixture, including its discrete atom.
+
+### Bounded image-strip queue storage
+
+The integrator reuses inverse-trial storage across image strips with a default
+64 MiB job-storage budget, exposed as an optional constructor argument for
+embedding and tests. The smallest allocation is one full image row at the
+requested sample count and depth; exceptionally large rows can exceed that
+budget and must still fit GPU addressing limits. Film/AOV buffers and URM
+scratch are separate from this budget. This is bounded strip scheduling, not
+a compact wavefront path-state implementation.
+
+Job keys include the global pixel and absolute sample index. Pending flags
+use strip-local pixels, reducing their host readback to the active strip.
+Every strip completes all its inverse trials before its storage is reused;
+candidate Film, AOVs and numerical status remain unpublished until the whole
+submitted batch completes. Cancellation after finished strips preserves the
+previous published batch and leaves the render incomplete. Per-job inverse
+statistics now describe the final strip, while dispatch counts cover the
+session; pending queries return host counters and finished image rows without
+reading in-flight GPU buffers.
+
+The production SMS regression compares unstriped rendering with 3/3/2-row
+strips, both with contribution caching and with uncached volume-statistics
+execution. It also cancels after the first strip finishes and checks that the
+previous Film remains bit-identical. The existing inverse-trial batch and
+one-sample submission comparisons remain part of that regression.

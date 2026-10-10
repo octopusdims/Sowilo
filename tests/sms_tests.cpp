@@ -2,13 +2,13 @@
 namespace {
 using namespace sowilo::test::manifold_fixture;
 std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials, unsigned spp, bool statistics = false,
-                         bool split = false) {
+                         bool split = false, unsigned queue_budget = 64u * 1024u * 1024u) {
     const auto scene = upload_scene(device, host);
     RenderSettings settings{
         .seed = 92717, .depth = 2, .mnee = true, .manifold_method = ManifoldMethod::Sms, .sms_trial_batch = trials};
     settings.volume_statistics = statistics;
     const auto resources = prepare_render_resources(device, host, settings);
-    MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings);
+    MegaPathIntegrator integrator(device, scene, resources, 8, 8, settings, {}, queue_budget);
     integrator.submit_batch(1u);
     check(integrator.completed_spp() == 0u, "pending samples remain unpublished");
     check(integrator.cancel_pending_batch(), "SMS batch cancellation drains one dispatch");
@@ -20,6 +20,7 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
     check(integrator.completed_spp() == spp, "all samples complete after queue drain");
     check(integrator.numerical_failure_pixels() == 0u, "SMS render has no numerical failure");
     const auto queue = integrator.sms_statistics();
+    check(queue.queue_capacity_bytes <= queue_budget, "image strips bound the queue allocation in this fixture");
     check(queue.dispatches > 2u && queue.inverse_jobs > 0u && (split || queue.maximum_trials > trials),
           "production inverse estimation actually resumes over dispatch boundaries");
     std::cout << "dispatches=" << queue.dispatches << " jobs=" << queue.inverse_jobs
@@ -27,7 +28,14 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
               << " max_trials=" << queue.maximum_trials << std::endl;
     const auto film = integrator.film();
     const auto prior_view = integrator.gpu_film();
-    integrator.submit_batch(1u);
+    const bool striped = queue_budget < 8u * 8u * spp * settings.depth * 3u * 16u;
+    integrator.submit_batch(striped ? spp : 1u);
+    if (striped) {
+        while (integrator.sms_statistics().completed_image_rows == 0u)
+            check(!integrator.wait_batch_for(std::chrono::milliseconds{1}),
+                  "a completed strip does not publish a whole batch");
+        check(integrator.completed_spp() == spp, "finished strips remain unpublished before cancellation");
+    }
     check(!prior_view.valid(), "new submissions invalidate earlier film views");
     check(integrator.cancel_pending_batch(), "cancel a batch after completed samples");
     check(integrator.completed_spp() == spp && integrator.gpu_film().valid() && !prior_view.valid(),
@@ -59,10 +67,15 @@ int main(int argc, char **argv) {
         for (std::size_t i = 0; i < a.size(); ++i)
             check(a[i].x == b[i].x && a[i].y == b[i].y && a[i].z == b[i].z,
                   "queue batching preserves every completed pixel bit for bit");
-        for (const auto variant : {render(device, host, 8u, 32u, true), render(device, host, 8u, 32u, false, true)})
+        // Three-row strips leave a shorter final strip and reuse job slots
+        // with the same absolute sample indices but different global pixels.
+        constexpr unsigned three_rows = 3u * 8u * 32u * 2u * 3u * 16u;
+        for (const auto variant : {render(device, host, 8u, 32u, true), render(device, host, 8u, 32u, false, true),
+                                   render(device, host, 8u, 32u, false, false, three_rows),
+                                   render(device, host, 8u, 32u, true, false, three_rows)})
             for (std::size_t i = 0; i < a.size(); ++i)
                 check(a[i].x == variant[i].x && a[i].y == variant[i].y && a[i].z == variant[i].z,
-                      "contribution caching and submitted batch size preserve each pixel bit for bit");
+                      "caching, sample batches and image strips preserve every pixel bit for bit");
         std::cout << "production SMS tests passed\n";
         return 0;
     } catch (const std::exception &error) {
