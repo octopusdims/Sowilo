@@ -208,6 +208,77 @@ void source_orientation(const Device &device) {
         near(values[i * 5 + 4][3], vy, "source V footprint");
     }
 }
+
+void mesh_build_inputs(const Device &device) {
+    if (!device.capabilities().ray_tracing) return;
+    HostScene host;
+    host.materials.resize(2);
+    Mesh mesh;
+    mesh.vertices = {
+        {.position = {0, 0, 0}}, {.position = {2, 0, 0}}, {.position = {0, 2, 0}}, {.position = {2, 2, 0}}};
+    mesh.triangles = {{0, 1, 2}, {2, 1, 3}};
+    host.meshes.push_back(mesh);
+    for (auto &vertex : mesh.vertices) {
+        vertex.normal = {0, 1, 1};
+        vertex.uv = {.4f, .6f};
+        vertex.has_normal = vertex.has_uv = true;
+    }
+    host.meshes.push_back(mesh);
+    std::swap(mesh.triangles[0], mesh.triangles[1]);
+    host.meshes.push_back(mesh);
+    std::swap(mesh.triangles[0], mesh.triangles[1]);
+    for (auto &vertex : mesh.vertices) vertex.position.z = 1.f;
+    host.meshes.push_back(mesh);
+    for (auto &vertex : mesh.vertices) vertex.position.z = 0.f;
+    mesh.triangles.resize(1);
+    host.meshes.push_back(mesh);
+    for (unsigned i = 0; i < 6; ++i) {
+        Instance instance{.mesh_index = i == 5 ? 0u : i, .material_index = i == 1 ? 1u : 0u};
+        instance.object_to_world(0, 3) = float(i * 10);
+        host.instances.push_back(instance);
+    }
+    const auto geometry = upload_scene(device, host);
+    check(geometry.meshes[0].state() == geometry.meshes[1].state(),
+          "identical geometry with different shading attributes did not share its build");
+    for (unsigned i = 2; i < geometry.meshes.size(); ++i)
+        check(geometry.meshes[i].state() != geometry.meshes[0].state(),
+              "different vertex positions or primitive order shared an incompatible build");
+    check(geometry.positions.size() == 20 && geometry.triangles.size() == 9,
+          "native geometry reuse changed the shading layout");
+    const auto materials = require(geometry.instance_materials.download());
+    check(materials[1] == 1u && materials[5] == 0u, "shared geometry changed instance materials");
+    std::array<float3, 6> origins;
+    for (unsigned i = 0; i < origins.size(); ++i) origins[i] = {float(i * 10) + .25f, .5f, 3.f};
+    const auto rays = require(device.create_buffer<float3>(std::span{origins}));
+    auto output = device.create_buffer<float4>(18);
+    Kernel1D kernel = [&](BufferRead<float3> origins, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const Ray ray{origins.read(i), Float3{float3{0, 0, -1}}, Float{0.f}, Float{10.f}};
+        const auto hit = trace_scene(geometry, ray);
+        const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
+        out.write(i * 3u, make_float4(hit.t, cast<float>(hit.instance_index), cast<float>(hit.primitive_index),
+                                      cast<float>(hit.hit & occluded_scene(geometry, ray))));
+        out.write(i * 3u + 1u, pack(surface.position.load(), extract<0>(surface.uv.load())));
+        out.write(i * 3u + 2u, pack(surface.ns.load(), extract<1>(surface.uv.load())));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(rays, output), 6u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < origins.size(); ++i) {
+        near(values[i * 3][0], i == 3 ? 2.f : 3.f, "mesh-local vertices changed hit distance");
+        near(values[i * 3][1], float(i), "shared build changed instance identity");
+        near(values[i * 3][2], i == 2 ? 1.f : 0.f, "mesh-local indices changed primitive order");
+        near(values[i * 3][3], 1.f, "mesh-local build lost closest-hit or occlusion");
+        for (unsigned axis = 0; axis < 3; ++axis)
+            near(values[i * 3 + 1][axis], axis == 2 ? (i == 3 ? 1.f : 0.f) : origins[i][axis],
+                 "shared build selected another mesh's shading vertices");
+        near(values[i * 3 + 1][3], i == 0 || i == 5 ? 0.f : .4f, "shared build changed authored U");
+        near(values[i * 3 + 2][3], i == 0 || i == 5 ? 0.f : .6f, "shared build changed authored V");
+        near(values[i * 3 + 2][2], i == 0 || i == 5 ? 1.f : std::sqrt(.5f), "shared build changed authored normals");
+    }
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -215,6 +286,7 @@ int main(int argc, char **argv) {
         many_instances(device);
         invalid_geometry(device);
         source_orientation(device);
+        mesh_build_inputs(device);
         std::cout << checks << " shared geometry checks passed\n";
         return 0;
     } catch (const std::exception &e) {

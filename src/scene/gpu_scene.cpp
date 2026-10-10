@@ -8,6 +8,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 namespace sowilo {
 namespace {
@@ -38,6 +39,29 @@ runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &value
     return result;
 }
 runes::float3 pack_vector(Vec3 value) { return {value.x, value.y, value.z}; }
+struct MeshHash {
+    std::size_t operator()(const Mesh *mesh) const {
+        std::size_t hash = mesh->vertices.size();
+        auto combine = [&](auto value) {
+            hash ^= std::hash<decltype(value)>{}(value) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+        };
+        for (const auto &vertex : mesh->vertices) {
+            combine(vertex.position.x);
+            combine(vertex.position.y);
+            combine(vertex.position.z);
+        }
+        for (const auto &triangle : mesh->triangles)
+            for (auto index : triangle) combine(index);
+        return hash;
+    }
+};
+struct MeshEqual {
+    bool operator()(const Mesh *a, const Mesh *b) const {
+        return a->triangles == b->triangles &&
+               std::equal(a->vertices.begin(), a->vertices.end(), b->vertices.begin(), b->vertices.end(),
+                          [](const Vertex &a, const Vertex &b) { return a.position == b.position; });
+    }
+};
 void valid(bool condition, const std::string &message) {
     if (!condition) throw std::invalid_argument("GPU scene: " + message);
 }
@@ -223,8 +247,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         for (const auto &mesh : scene.meshes)
             for (const auto &v : mesh.vertices) positions.push_back(pack_vector(v.position));
         pack.finish();
-        result.positions =
-            upload(device, positions, "positions", metrics, runes::BufferUsage::acceleration_build_input);
+        result.positions = upload(device, positions, "positions", metrics);
     }
     {
         StartupTimer pack{metrics, "geometry_attribute_pack"};
@@ -269,21 +292,29 @@ GpuScene upload_scene(const runes::Device &device, const HostScene &scene, Start
     auto rt = check_gpu(runes::raytracing::create_device(device), "create native ray tracing extension");
     auto result = upload_geometry(device, scene, metrics);
     result.meshes.reserve(scene.meshes.size());
-    std::uint32_t vertex_offset = 0;
+    std::unordered_map<const Mesh *, runes::raytracing::TriangleMesh, MeshHash, MeshEqual> mesh_cache;
+    mesh_cache.reserve(scene.meshes.size());
     for (const auto &mesh : scene.meshes) {
-        StartupTimer pack{metrics, "geometry_attribute_pack"};
-        std::vector<std::uint32_t> indices;
-        indices.reserve(mesh.triangles.size() * 3);
-        for (const auto &t : mesh.triangles)
-            for (auto i : t) indices.push_back(i + vertex_offset);
-        vertex_offset += static_cast<std::uint32_t>(mesh.vertices.size());
-        pack.finish();
-        const auto i =
-            upload(device, indices, mesh.name + " indices", metrics, runes::BufferUsage::acceleration_build_input);
-        const auto build_start = std::chrono::steady_clock::now();
-        result.meshes.push_back(check_gpu(rt.create_mesh(result.positions, i), "build mesh '" + mesh.name + "'"));
-        result.as_build_ms +=
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
+        auto [cached, inserted] = mesh_cache.try_emplace(&mesh);
+        if (inserted) {
+            StartupTimer pack{metrics, "geometry_attribute_pack"};
+            std::vector<runes::float3> positions;
+            positions.reserve(mesh.vertices.size());
+            for (const auto &vertex : mesh.vertices) positions.push_back(pack_vector(vertex.position));
+            std::vector<std::uint32_t> indices;
+            indices.reserve(mesh.triangles.size() * 3);
+            for (const auto &triangle : mesh.triangles) indices.insert(indices.end(), triangle.begin(), triangle.end());
+            pack.finish();
+            const auto v = upload(device, positions, mesh.name + " vertices", metrics,
+                                  runes::BufferUsage::acceleration_build_input);
+            const auto i =
+                upload(device, indices, mesh.name + " indices", metrics, runes::BufferUsage::acceleration_build_input);
+            const auto build_start = std::chrono::steady_clock::now();
+            cached->second = check_gpu(rt.create_mesh(v, i), "build mesh '" + mesh.name + "'");
+            result.as_build_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
+        }
+        result.meshes.push_back(cached->second);
     }
     StartupTimer instances_prepare{metrics, "accel_instance_prepare"};
     std::vector<runes::raytracing::Instance> instances;
