@@ -13,6 +13,16 @@ namespace sowilo::gpu::manifold {
 inline constexpr unsigned max_chain_vertices = 8u;
 enum class Event : unsigned { Transmission, Reflection };
 
+// The discrete outer configuration is independent of root initialization and
+// inverse waiting. A disabled configuration retains the exploratory proposal
+// used by complementary PT allocation probes.
+struct Configuration {
+    runes::Array<std::uint32_t, max_chain_vertices> instances;
+    Var<std::uint32_t> count = 0u, events = 0u, first_caster = 0u;
+    Var<float> probability = 0.f;
+    Var<bool> enabled = true;
+};
+
 struct OffsetNormals {
     runes::Array<runes::float3, max_chain_vertices> values;
     void store(const OffsetNormals &other) {
@@ -308,7 +318,8 @@ struct ChainHits {
     }
 };
 inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver, V3 seed,
-                        U max_vertices, Chain &chain, U mask = UInt{0u}, ChainHits *hits = nullptr) {
+                        U max_vertices, Chain &chain, U mask = UInt{0u}, ChainHits *hits = nullptr,
+                        const Configuration *configuration = nullptr) {
     chain.count.store(0u);
     chain.rough_mask.store(0u);
     chain.valid.store(false);
@@ -319,6 +330,13 @@ inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, co
     while_(
         [] { return Bool{true}; },
         [&] {
+            if (configuration)
+                if_(configuration->enabled.load() & (configuration->count.load() > 0u) &
+                        (chain.count.load() == configuration->count.load()),
+                    [&] {
+                        chain.valid.store(true);
+                        break_();
+                    });
             const auto hit = trace_scene(scene, Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}});
             if_(!hit.hit, [&] {
                 chain.valid.store(chain.count.load() > 0u);
@@ -338,7 +356,16 @@ inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, co
             });
             if_((chain.count.load() == max_chain_vertices) | (chain.count.load() == max_vertices), [&] { break_(); });
 
+            if (configuration)
+                if_(configuration->enabled.load(), [&] {
+                    if_(chain.count.load() >= configuration->count.load(), [&] { break_(); });
+                    if_(hit.instance_index != configuration->instances.read(chain.count.load()), [&] { break_(); });
+                });
+
             select_event(vertex, mask, chain.count.load());
+            if (configuration)
+                if_(configuration->enabled.load(),
+                    [&] { vertex.event.store((configuration->events.load() >> chain.count.load()) & 1u); });
             const auto scattered = sample_conditioned(vertex, chain, chain.count.load());
             if_(!accepted_event(vertex.event.load(), scattered), [&] { break_(); });
             if (chain.mapped)
@@ -363,6 +390,9 @@ inline void trace_chain(const GpuScene &scene, const GpuMaterials &materials, co
             origin.store(offset_ray_origin(surface.position.load(), surface.ng.load(), direction.load(),
                                            surface.position_error.load()));
         });
+    if (configuration)
+        if_(configuration->enabled.load(),
+            [&] { chain.valid.store(chain.valid.load() & (chain.count.load() == configuration->count.load())); });
 }
 
 } // namespace sowilo::gpu::manifold

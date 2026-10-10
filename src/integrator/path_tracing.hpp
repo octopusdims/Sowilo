@@ -110,12 +110,13 @@ Float3 connect_manifold(const GpuScene &scene, const GpuMaterials &materials, co
         // Keep exactly these sampler draws even when reusing a completed job.
         const auto initial = sampler.next_raw(), gate = sampler.next_raw(), inverse = sampler.next_raw();
         const auto offset = seeds.rough ? sampler.next_raw() : UInt{0u};
+        const auto configuration = sampler.next_raw();
         const auto row = sms::job_rows * (workspace.base + event);
         auto compute = [&] {
-            const auto connection =
-                sms::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining, random.selection_raw,
-                            random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
-                            random[dimension(Dimension::light_v)], initial, gate, inverse, workspace, event, offset);
+            const auto connection = sms::sample(
+                scene, materials, lights, light_sampler, seeds, receiver, remaining, random.selection_raw,
+                random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
+                random[dimension(Dimension::light_v)], initial, gate, inverse, workspace, event, offset, configuration);
             if_(connection.path.valid.load(), [&] { value.store(connect(connection)); });
         };
         if (workspace.cache_contributions) {

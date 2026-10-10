@@ -127,12 +127,61 @@ void probability_contract() {
     combined.agrees(15.);
     check(sms[3].sum == 0., "zero-support root entered inverse probability estimation");
 }
+
+void conditional_configuration_contract() {
+    constexpr std::array contribution{1., 2., 4., 8.};
+    constexpr std::array probe_probability{.25, .125, .0625, 0.};
+    auto conditional_root = [](unsigned configuration, std::mt19937_64 &rng) {
+        const auto word = rng() & 31u;
+        if (configuration == 0u) {
+            if (word < 16u) return 0u;
+            if (word < 20u) return 1u;
+        } else if (word < 8u)
+            return 2u;
+        return 4u;
+    };
+    std::array<Moments, 4> sms, pt;
+    Moments combined;
+    for (unsigned seed = 0; seed < 8u; ++seed) {
+        std::mt19937_64 configuration(601u + seed), initial(701u + seed), inverse(809u + seed), gate(907u + seed),
+            continuation(1009u + seed), pt_gate(1103u + seed);
+        for (unsigned sample = 0; sample < 65536u; ++sample) {
+            const auto config = (configuration() & 3u) == 0u ? 0u : 1u;
+            const auto q = config == 0u ? .25 : .75;
+            const auto selected = conditional_root(config, initial);
+            std::array<double, 4> sms_value{}, pt_value{};
+            if (selected < 4u) {
+                WaitingTime waiting;
+                while (!waiting.complete)
+                    waiting.advance(3u, [&] { return conditional_root(config, inverse) == selected; });
+                sms_value[selected] = contribution[selected] * *waiting.value() / q * probe(selected, gate);
+            }
+            const auto selected_pt = continuation() & 3u;
+            pt_value[selected_pt] = 4. * contribution[selected_pt] * !probe(selected_pt, pt_gate);
+            double total = 0.;
+            for (unsigned r = 0; r < 4u; ++r) {
+                sms[r].add(sms_value[r]);
+                pt[r].add(pt_value[r]);
+                total += sms_value[r] + pt_value[r];
+            }
+            combined.add(total);
+        }
+    }
+    for (unsigned r = 0; r < 4u; ++r) {
+        const auto hit = 1. - std::pow(1. - probe_probability[r], 32.);
+        sms[r].agrees(contribution[r] * hit);
+        pt[r].agrees(contribution[r] * (1. - hit));
+    }
+    combined.agrees(15.);
+    check(sms[3].sum == 0., "conditional zero-support root entered inverse estimation");
+}
 } // namespace
 
 int main() {
     try {
         resume_contract();
         probability_contract();
+        conditional_configuration_contract();
         std::cout << "SMS finite probability and resumable waiting-time contracts passed (8 seeds)\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

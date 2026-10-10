@@ -3,6 +3,7 @@ add_test(NAME sowilo.sms_rough_queue.${backend} COMMAND sowilo_sms_rough_tests $
 add_test(NAME sowilo.sms_mapped_constraints.${backend} COMMAND sowilo_mapping_differential_tests ${backend} walk)
 add_test(NAME sowilo.sms_mapped.${backend} COMMAND sowilo_sms_rough_tests ${backend} mapped)
 add_test(NAME sowilo.sms_mapped_queue.${backend} COMMAND sowilo_sms_tests ${backend} mapped)
+add_test(NAME sowilo.manifold_configuration.${backend} COMMAND sowilo_manifold_configuration_tests ${backend})
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
 foreach(suite IN ITEMS film_response camera sampling matte bsdf conductor dielectric coated_diffuse
         coating diffuse_transmission checker environment area material texture_graph surface_mapping

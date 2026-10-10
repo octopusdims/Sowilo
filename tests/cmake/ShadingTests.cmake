@@ -27,6 +27,10 @@ add_executable(sowilo_mapping_differential_tests mapping_differential_tests.cpp)
 target_link_libraries(sowilo_mapping_differential_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_device
     Runes::Interpreter)
 add_test(NAME sowilo.sms_mapped_constraints.interpreter COMMAND sowilo_mapping_differential_tests interpreter manifold)
+add_executable(sowilo_manifold_configuration_tests manifold_configuration_tests.cpp)
+target_link_libraries(sowilo_manifold_configuration_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_geometry
+    sowilo_device Runes::Interpreter)
+add_test(NAME sowilo.manifold_configuration.interpreter COMMAND sowilo_manifold_configuration_tests interpreter)
 add_executable(sowilo_shared_geometry_tests shared_geometry_tests.cpp)
 target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_lights sowilo_device Runes::Interpreter)
 if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)

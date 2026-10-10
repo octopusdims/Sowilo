@@ -1,5 +1,10 @@
 # Manifold next-event estimation
 
+The opening sections describe the finite-bank MNEE baseline. SMS development
+checkpoints follow in order; the final sections describe the current mapped
+backend and explicit outer configuration law. Historical pending items apply
+to their stated checkpoint, not automatically to HEAD.
+
 `--mnee` connects surface or volume scattering vertices to triangle area lights
 through smooth conductor reflections, dielectric reflections and transmissions, or chains that
 combine both. Connections support up to eight caster events. The option is off
@@ -141,7 +146,7 @@ resumption retains its trial count. This is a mathematical contract test, not
 a production GPU work queue, a validation of floating-point root equivalence,
 or an equal-time rendering benchmark.
 
-## Opt-in stochastic rendering backend
+## Initial opt-in stochastic rendering backend
 
 `--manifold-method sms` (or scene `integrator.manifold_method: "sms"`)
 enables stochastic root sampling for smooth conductor/dielectric chains and
@@ -260,9 +265,10 @@ the medium. Local constraint and direction-space derivatives include rotation
 of the shading and anisotropic tangent frames with position. The original
 smooth solver specialization remains available for the finite MNEE baseline.
 
-Root trials still sample discrete instance/event sequences jointly; the waiting
-estimate inverts their joint root probability, including failures and branch
-choices. There is no additional division by an assumed uniform configuration
+At the initial rough-material checkpoint, root trials sampled discrete
+instance/event sequences jointly; the waiting estimate inverted their joint
+root probability, including failures and branch choices. That implementation
+had no additional division by an assumed uniform configuration
 probability. Conditional normal densities and the outer light density are
 accounted for separately.
 
@@ -399,3 +405,39 @@ receiver, with the camera inside the gap. Its spatial benchmark uses a 0.5-unit
 view. At the original unit separation the diffuse cone filtered every periodic
 normal field to its coarsest mip, so that earlier fixture did not test surviving
 high-frequency variation and is not used for the final spatial comparison.
+
+### Explicit outer path configurations
+
+The current SMS backend samples a length L uniformly from 1 through
+B=min(8, remaining depth), then samples each instance uniformly from the N
+eligible casters. Each dielectric chooses reflection/transmission with mass
+1/2; conductors choose reflection with mass 1. Consequently the known outer
+mass is Q=1/(B*N^L*2^D), where D counts dielectric events. Impossible sequences
+remain failed initial samples. Integer rejection sampling avoids modulo bias,
+using a separate configuration stream with no effect on later sampler dimensions.
+
+Initial and inverse trials hold this exact configuration and the conditional
+microfacet normals fixed. Their area proposal is normalized over the first
+requested caster, mixed with full-sphere exploration and endpoint guidance.
+A successful root receives waiting weight K/Q, with E[K | configuration, root]
+=1/p. The light and conditional-normal densities remain separate factors.
+Allocation probes keep their independent global exploratory distribution on
+both SMS and PT; they do not reuse the inverse trials or insert a random PDF
+estimate into a power heuristic.
+
+Tracing stops after the requested number of actual events, so a fixed-position
+endpoint before another eligible caster is supported. Null interfaces do not
+consume events. The configuration's events override exploratory seed bits and
+remain unchanged throughout local Newton and direction polish. Configuration
+mismatches, extra requested events and exhausted depth remain sampling failures.
+
+The production configuration sampler is checked against all twelve discrete
+configurations of a two-caster, two-depth model in both interpreter and Vulkan,
+including its nonuniform event masses and a non-power-of-two rejection loop.
+A separate eight-seed hierarchical model validates Q, conditional waiting and an
+independent complementary probe law. Analytic plane tests exercise finite
+endpoints before another caster, fixed events, mismatched instances and depth
+zero/one/two. The smooth, rough and mapped production queue tests pass,
+including cancellation, split submissions, tile sizes and cache/statistics
+variants with bit-identical completed films. The point, spot, directional and
+environment regressions and all three constant-roughness energy cases pass.

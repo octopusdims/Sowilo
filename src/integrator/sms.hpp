@@ -3,12 +3,13 @@
 #include "integrator/manifold_lighting.hpp"
 #include "integrator/sms_solver.hpp"
 #include "integrator/sms_mapped_solver.hpp"
+#include "integrator/manifold_configuration.hpp"
 
 namespace sowilo::gpu::sms {
 using namespace manifold;
 
 // Three uint4 rows per job: {trial low, trial high, RNG, complete},
-// {absolute sample, initialized, cached, reserved}, {cached RGB bits, status}. Pixel lanes exclusively
+// {absolute sample, initialized, cached, global pixel}, {cached RGB bits, status}. Pixel lanes exclusively
 // own their rows. Replaying a path resumes the inverse estimate, not its RNG.
 inline constexpr unsigned job_rows = 3u;
 struct Workspace {
@@ -20,7 +21,8 @@ struct Workspace {
 };
 
 inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene, const GpuMaterials &materials,
-                               const Surface &receiver_surface, const Target &target, Var<std::uint32_t> &rng) {
+                               const Surface &receiver_surface, const Target &target, Var<std::uint32_t> &rng,
+                               const Configuration *configuration = nullptr) {
     const auto receiver = receiver_surface.position.load();
     const auto mixture = random(rng);
     const auto u = random(rng), v = random(rng);
@@ -28,11 +30,11 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
     const auto phi = 6.283185307179586f * v;
     Var<runes::float3> direction = make_float3(radius * cos(phi), radius * sin(phi), z);
     Var<bool> guided = false;
-    // Keep the global area/sphere proposal on at least 3/4 of trials. The
+    // Keep area/sphere exploration on at least 3/4 of trials. The
     // optional endpoint ray is another atom in that same IID distribution,
-    // including when its first hit rejects guidance. Initial, allocation and
-    // inverse trials all call this function; no analytic uniform-root PMF is
-    // assumed and a failed Newton trial is never retried here.
+    // including when its first hit rejects guidance. Initial and inverse
+    // trials condition the area branch on the same first caster; allocation
+    // probes retain the global proposal. A failed Newton trial is not retried.
     if (seeds.dielectric)
         if_(random(rng) < .25f, [&] {
             Var<runes::float3> delta = target.position - receiver;
@@ -61,12 +63,19 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
         if_(!guided.load() & (mixture < .75f), [&] {
             const auto selection = random(rng);
             Var<std::uint32_t> lo = 0u, hi = seeds.triangle_count - 1u;
+            if (configuration && seeds.caster_count)
+                if_(configuration->enabled.load(), [&] {
+                    const auto range = seeds.caster_triangles->read(configuration->first_caster.load());
+                    lo.store(extract<0>(range));
+                    hi.store(extract<1>(range) - 1u);
+                });
             while_([&] { return lo.load() < hi.load(); },
                    [&] {
                        const auto mid = lo.load() + (hi.load() - lo.load()) / 2u;
-                       if_else(
-                           selection < seeds.triangle_cdf->read(mid), [&] { hi.store(mid); },
-                           [&] { lo.store(mid + 1u); });
+                       Var<float> cdf = seeds.triangle_cdf->read(mid);
+                       if (configuration && seeds.caster_count)
+                           if_(configuration->enabled.load(), [&] { cdf.store(seeds.caster_triangle_cdf->read(mid)); });
+                       if_else(selection < cdf.load(), [&] { hi.store(mid); }, [&] { lo.store(mid + 1u); });
                    });
             const auto ref = seeds.triangles->read(lo.load());
             const auto triangle = world_triangle(scene, extract<0>(ref), extract<1>(ref));
@@ -80,12 +89,13 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
 
 inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                               const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng,
-                              const OffsetNormals *offsets = nullptr) {
-    const auto direction = random_direction(seeds, scene, materials, receiver, target, rng);
+                              const OffsetNormals *offsets = nullptr, const Configuration *configuration = nullptr) {
+    const auto direction = random_direction(seeds, scene, materials, receiver, target, rng, configuration);
     const auto events = sampling::pcg_step(rng);
     if (seeds.mapped)
-        return sms_mapped_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets);
-    return sms_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets);
+        return sms_mapped_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets,
+                                        configuration);
+    return sms_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets, configuration);
 }
 
 inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &materials, const Connection &candidate,
@@ -123,7 +133,7 @@ inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const Ma
 inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                                const Surface &receiver, const Target &target, U budget, U initial_seed, U gate_seed,
                                U inverse_seed, const OffsetNormals &offsets, const Workspace &workspace, U event,
-                               Bool delta, LightConnection &result) {
+                               Bool delta, Configuration &configuration, LightConnection &result) {
     const auto row = job_rows * (workspace.base + event);
     const auto key = workspace.jobs.read(row + 1u);
     Var<std::uint32_t> low = 0u, high = 0u, inverse_rng = inverse_seed, complete = 0u;
@@ -139,7 +149,9 @@ inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materi
            [&] {
                if_((phase.load() == 2u) & ((complete.load() != 0u) | (inverse_trials.load() == workspace.trial_batch)),
                    [&] { break_(); });
-               const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng, &offsets);
+               configuration.enabled.store(phase.load() != 1u);
+               const auto candidate =
+                   sample_root(scene, materials, seeds, receiver, target, budget, rng, &offsets, &configuration);
                if_(phase.load() == 0u, [&] {
                    result.path.store(candidate);
                    result.path.valid.store(
@@ -197,7 +209,7 @@ inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materi
             complete.load() != 0u,
             [&] {
                 const auto trials = cast<float>(high.load()) * 4294967296.f + cast<float>(low.load());
-                result.root_pmf.store(1.f / trials);
+                result.root_pmf.store(configuration.probability.load() / trials);
             },
             [&] {
                 workspace.pending.write(workspace.pending_pixel, workspace.pending.read(workspace.pending_pixel) | 1u);
@@ -209,7 +221,7 @@ inline void mapped_root_sample(const GpuScene &scene, const GpuMaterials &materi
 inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
                               const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
                               U budget, U selection, F index, F u, F v, U initial_seed, U gate_seed, U inverse_seed,
-                              const Workspace &workspace, U event, U offset_seed = UInt{0u}) {
+                              const Workspace &workspace, U event, U offset_seed, U configuration_seed) {
     LightConnection result;
     if (!lights.count) return result;
     const auto endpoint =
@@ -252,6 +264,7 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
     if_(valid.load(), [&] {
         const Target target{result.light.position.load(), result.light.normal.load(), result.directional.load()};
         Var<std::uint32_t> initial = initial_seed, gate = gate_seed;
+        auto configuration = sample_configuration(scene, materials, seeds, budget, configuration_seed);
         OffsetNormals offsets;
         if (seeds.rough) {
             Var<std::uint32_t> rng = offset_seed;
@@ -268,10 +281,10 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
         }
         if (seeds.mapped) {
             mapped_root_sample(scene, materials, seeds, receiver, target, budget, initial_seed, gate_seed, inverse_seed,
-                               offsets, workspace, event, delta.load(), result);
+                               offsets, workspace, event, delta.load(), configuration, result);
         } else {
             result.path.store(sample_root(scene, materials, seeds, receiver, target, budget, initial,
-                                          seeds.rough ? &offsets : nullptr));
+                                          seeds.rough ? &offsets : nullptr, &configuration));
             result.path.valid.store(result.path.valid.load() &
                                     (result.light.double_sided.load() |
                                      (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
@@ -324,7 +337,7 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                 for_(0u, workspace.trial_batch, 1u, [&](UInt) {
                     if_(complete.load() != 0u, [&] { break_(); });
                     const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng,
-                                                       seeds.rough ? &offsets : nullptr);
+                                                       seeds.rough ? &offsets : nullptr, &configuration);
                     low.store(low.load() + 1u);
                     if_(low.load() == 0u, [&] {
                         high.store(high.load() + 1u);
@@ -344,7 +357,7 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
                     complete.load() != 0u,
                     [&] {
                         const auto trials = cast<float>(high.load()) * 4294967296.f + cast<float>(low.load());
-                        result.root_pmf.store(1.f / trials);
+                        result.root_pmf.store(configuration.probability.load() / trials);
                     },
                     [&] {
                         workspace.pending.write(workspace.pending_pixel,

@@ -54,10 +54,20 @@ Json measure(MegaPathIntegrator &integrator, const std::vector<Vec3> &reference,
         mse += (double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z) / 3.;
     }
     const auto queue = integrator.sms_statistics();
+    const auto &compilation = integrator.compilation_diagnostics();
+    const auto &ir = compilation.preparation;
     return {{"spp", integrator.completed_spp()},
             {"sample_ms", time.cpu},
             {"gpu_ms", time.gpu ? Json(*time.gpu) : Json(nullptr)},
             {"compile_ms", integrator.compile_ms()},
+            {"expanded_ir_nodes", ir.expanded.nodes},
+            {"optimized_ir_nodes", ir.optimized.nodes},
+            {"logical_private_bytes", ir.optimized.private_bytes},
+            {"spirv_codegen_ms", compilation.spirv_codegen_and_validation_ms
+                                     ? Json(*compilation.spirv_codegen_and_validation_ms)
+                                     : Json(nullptr)},
+            {"native_pipeline_creation_ms",
+             compilation.native_pipeline_creation_ms ? Json(*compilation.native_pipeline_creation_ms) : Json(nullptr)},
             {"mean", {average.x, average.y, average.z}},
             {"mse", mse / image.size()},
             {"queue_dispatches", queue.dispatches},

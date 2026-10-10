@@ -164,13 +164,14 @@ inline Float error(const GpuScene &scene, const GpuMaterials &materials, const S
 }
 
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
-                        const Target &target, U budget, V3 seed, U events, const OffsetNormals *offsets = nullptr) {
+                        const Target &target, U budget, V3 seed, U events, const OffsetNormals *offsets = nullptr,
+                        const Configuration *configuration = nullptr) {
     Chain chain;
     chain.rough = offsets != nullptr;
     chain.mapped = true;
     if (offsets) chain.offsets.store(*offsets);
     ChainHits hits;
-    trace_chain(scene, materials, receiver, seed, budget, chain, events, &hits);
+    trace_chain(scene, materials, receiver, seed, budget, chain, events, &hits, configuration);
     Connection result;
     result.chain.store(chain);
     if_(chain.valid.load(), [&] {

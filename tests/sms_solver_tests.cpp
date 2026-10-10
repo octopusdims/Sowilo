@@ -2,6 +2,71 @@
 #include "integrator/sms_solver.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
+void fixed_topology_endpoints(Device &device) {
+    auto host = two_mirrors();
+    host.materials[0].kind = MaterialKind::Dielectric;
+    host.materials[0].ior = 1.5f;
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto z = 1.f + 2.f * i;
+        host.meshes[i] = make_quad_mesh({-2, -2, z}, {-2, 2, z}, {2, 2, z}, {2, -2, z});
+    }
+    std::erase_if(host.instances, [](const auto &instance) { return instance.emitter_index.has_value(); });
+    host.emitters.clear();
+    const auto scene = upload_scene(device, host);
+    const auto materials = upload_materials(device, host);
+    auto output = device.create_buffer<float4>(6u);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        const Surface receiver{Float3{float3{}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float2{float2{}},
+                               Float{0.f},
+                               Float{0.f}};
+        const manifold::Target target{Float3{float3{0, 0, 2}}, Float3{float3{0, 0, -1}}};
+        manifold::Configuration configuration;
+        configuration.count.store(1u);
+        configuration.instances.write(UInt{0u}, UInt{0u});
+        configuration.instances.write(UInt{1u}, UInt{1u});
+        configuration.events.store(0u);
+        if_(id == 1u, [&] { configuration.instances.write(UInt{0u}, UInt{1u}); });
+        if_((id == 2u) | (id == 3u), [&] {
+            configuration.count.store(2u);
+            configuration.events.store(2u);
+        });
+        if_(id == 4u, [&] { configuration.enabled.store(false); });
+        Var<std::uint32_t> budget = 1u;
+        if_(id == 2u, [&] { budget.store(2u); });
+        if_(id == 5u, [&] {
+            budget.store(0u);
+            configuration.count.store(0u);
+        });
+        Var<std::uint32_t> exploratory_events = configuration.events.load() ^ 1u;
+        if_(id == 4u, [&] { exploratory_events.store(0u); });
+        const auto connection = sms_solver::solve(scene, materials, receiver, target, budget.load(),
+                                                  normalized(Float3{float3{.1f, .05f, 1.f}}), exploratory_events.load(),
+                                                  nullptr, &configuration);
+        out.write(id, make_float4(cast<float>(connection.valid.load()), cast<float>(connection.chain.count.load()),
+                                  extract<0>(connection.direction.load()), extract<1>(connection.direction.load())));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 6u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < 6u; ++i) {
+        const bool valid = i == 0u || i == 2u;
+        check(values[i][0] == float(valid), "fixed configuration endpoint, mismatch and depth support");
+        if (valid) {
+            check(values[i][1] == (i == 0u ? 1.f : 2.f), "fixed configuration retains its exact event count");
+            check(std::abs(values[i][2]) < 1e-5f && std::abs(values[i][3]) < 1e-5f,
+                  "fixed configuration converges to the analytic normal-incidence path");
+        }
+    }
+}
+
 void differential(Device &device, bool curved, bool transmission, bool rough) {
     auto host = two_mirrors();
     if (transmission) {
@@ -97,6 +162,7 @@ int main(int argc, char **argv) {
         for (bool rough : {false, true})
             for (bool curved : {false, true})
                 for (bool transmission : {false, true}) differential(device, curved, transmission, rough);
+        fixed_topology_endpoints(device);
         std::cout << "SMS block differential tests passed\n";
         return 0;
     } catch (const std::exception &e) {

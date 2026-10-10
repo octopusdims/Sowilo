@@ -13,6 +13,10 @@ struct ManifoldSeeds {
     runes::Buffer<runes::uint2> triangles;
     runes::Buffer<float> triangle_cdf;
     std::uint32_t triangle_count{};
+    runes::Buffer<std::uint32_t> casters;
+    runes::Buffer<runes::uint2> caster_triangles;
+    runes::Buffer<float> caster_triangle_cdf;
+    std::uint32_t caster_count{};
     bool rough{}, dielectric{}, mapped{};
 };
 
@@ -23,6 +27,9 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
     std::vector<runes::float3> positions;
     std::vector<std::uint32_t> instances;
     std::vector<runes::uint2> triangles;
+    std::vector<std::uint32_t> casters;
+    std::vector<runes::uint2> caster_triangles;
+    std::vector<float> caster_triangle_cdf;
     std::vector<double> areas;
     double area_sum = 0.;
     bool rough = false, dielectric = false, mapped = false;
@@ -45,6 +52,8 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
 
         std::vector<double> cumulative_area;
         cumulative_area.reserve(mesh.triangles.size());
+        const auto first_triangle = static_cast<std::uint32_t>(triangles.size());
+        std::vector<double> local_areas;
         double total_area = 0.;
         for (const auto &triangle : mesh.triangles) {
             const auto a = mesh.vertices[triangle[0]].position, b = mesh.vertices[triangle[1]].position,
@@ -62,11 +71,17 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
                     area_sum += area;
                     triangles.push_back({instance_id, static_cast<std::uint32_t>(cumulative_area.size() - 1u)});
                     areas.push_back(area_sum);
+                    local_areas.push_back(total_area);
                 }
             }
         }
         if (total_area == 0.) continue;
         dielectric |= material.kind == MaterialKind::Dielectric;
+        if (stochastic) {
+            casters.push_back(instance_id);
+            caster_triangles.push_back({first_triangle, static_cast<std::uint32_t>(triangles.size())});
+            for (const auto area : local_areas) caster_triangle_cdf.push_back(static_cast<float>(area / total_area));
+        }
 
         auto append = [&](Vec3 point) {
             positions.push_back(to_runes(point));
@@ -93,6 +108,12 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
     result.rough = rough;
     result.dielectric = dielectric;
     result.mapped = mapped;
+    result.caster_count = static_cast<std::uint32_t>(casters.size());
+    if (result.caster_count) {
+        result.casters = check_gpu(device.create_buffer<std::uint32_t>(casters));
+        result.caster_triangles = check_gpu(device.create_buffer<runes::uint2>(caster_triangles));
+        result.caster_triangle_cdf = check_gpu(device.create_buffer<float>(caster_triangle_cdf));
+    }
     if (!triangles.empty()) {
         std::vector<float> cdf;
         for (const auto area : areas) cdf.push_back(static_cast<float>(area / area_sum));
