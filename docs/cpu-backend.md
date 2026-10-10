@@ -1,14 +1,19 @@
 # CPU rendering
 
-`SOWILO_ENABLE_CPU=ON` links Runes's LLVM 22 backend and software triangle BVH.
+`SOWILO_ENABLE_CPU=ON` links Runes's LLVM 22 backend and Embree ray tracing.
 Windows and Linux x86-64 are the initial targets. The shared DSL integrator retains
 materials, texture graphs, affine and translating instances, volumes, MNEE,
 cameras, reconstruction filters, numerical diagnostics, AOVs and image outputs.
 OpenVDB import follows the normal build option; it is independent of the backend.
-Runes does not depend on Embree.
+CPU rendering requires an installed Embree 4.4 or newer 4.x package with
+triangles, instances and ray masks enabled and backface culling disabled.
+Set `LLVM_DIR` to LLVM's CMake package directory and `CMAKE_PREFIX_PATH` to the
+Embree installation prefix. GPU builds with CPU disabled require no Embree.
+See [Runes CPU build requirements](../src/runes/docs/build.md#llvm-cpu-dependencies).
 When using the official Windows LLVM archive's static MSVC runtime, build the
 pinned OpenVDB core with `SOWILO_BUILD_OPENVDB=ON`; Sowilo chooses a static core
-for that runtime. Avoid mixing it with prebuilt OpenVDB libraries using `/MD`.
+for that runtime. Build Embree with the same CRT, and avoid mixing in prebuilt
+OpenVDB libraries using `/MD`.
 
 ```sh
 sowilo scenes/cornell_box/scene.json --backend cpu --cpu-threads 8 \
