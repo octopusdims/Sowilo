@@ -10,14 +10,20 @@ struct ManifoldSeeds {
     runes::Buffer<runes::float3> positions;
     runes::Buffer<std::uint32_t> instances;
     std::uint32_t count{};
+    runes::Buffer<runes::uint2> triangles;
+    runes::Buffer<float> triangle_cdf;
+    std::uint32_t triangle_count{};
 };
 
 inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const HostScene &host,
-                                            std::uint32_t surface_points = 16u) {
+                                            std::uint32_t surface_points = 16u, bool stochastic = false) {
     if (surface_points == 0u || surface_points > 4096u)
         throw std::invalid_argument("manifold seed points must be in 1..4096");
     std::vector<runes::float3> positions;
     std::vector<std::uint32_t> instances;
+    std::vector<runes::uint2> triangles;
+    std::vector<double> areas;
+    double area_sum = 0.;
     for (std::uint32_t instance_id = 0; instance_id < host.instances.size(); ++instance_id) {
         const auto &instance = host.instances[instance_id];
         const auto &material = host.materials[instance.material_index];
@@ -42,6 +48,15 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
                 std::hypot(double(e1.y) * e2.z - double(e1.z) * e2.y, double(e1.z) * e2.x - double(e1.x) * e2.z,
                            double(e1.x) * e2.y - double(e1.y) * e2.x);
             cumulative_area.push_back(total_area);
+            if (stochastic) {
+                const double area =
+                    total_area - (cumulative_area.size() > 1u ? cumulative_area[cumulative_area.size() - 2u] : 0.);
+                if (area > 0.) {
+                    area_sum += area;
+                    triangles.push_back({instance_id, static_cast<std::uint32_t>(cumulative_area.size() - 1u)});
+                    areas.push_back(area_sum);
+                }
+            }
         }
         if (total_area == 0.) continue;
 
@@ -67,6 +82,13 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
         }
     }
     ManifoldSeeds result;
+    if (!triangles.empty()) {
+        std::vector<float> cdf;
+        for (const auto area : areas) cdf.push_back(static_cast<float>(area / area_sum));
+        result.triangle_count = static_cast<std::uint32_t>(triangles.size());
+        result.triangles = check_gpu(device.create_buffer<runes::uint2>(triangles));
+        result.triangle_cdf = check_gpu(device.create_buffer<float>(cdf));
+    }
     result.count = static_cast<std::uint32_t>(positions.size());
     if (result.count) {
         result.positions = check_gpu(device.create_buffer<runes::float3>(positions));

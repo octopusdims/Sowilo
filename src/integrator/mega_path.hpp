@@ -13,6 +13,9 @@
 namespace sowilo {
 
 struct RenderResources;
+struct SmsStatistics {
+    std::uint64_t dispatches{}, queue_capacity_bytes{}, inverse_jobs{}, inverse_trials{}, maximum_trials{};
+};
 
 class MegaPathIntegrator {
     struct Impl;
@@ -35,6 +38,9 @@ class MegaPathIntegrator {
     [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout);
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
                                                runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
+    bool cancel_pending_batch();
+    // Inverse-trial counts cover the last completed batch; dispatches cover the session.
+    [[nodiscard]] SmsStatistics sms_statistics() const;
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;

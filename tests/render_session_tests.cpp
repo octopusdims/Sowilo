@@ -164,6 +164,17 @@ void cancellation_and_failure_tests() {
     const auto closed = closing.run(100, true, close_callbacks);
     check(closed.cancelled && closed.completed_spp == 1 && closing.counts.size() == 1,
           "window close failed to drain pending work");
+    Fake deferred;
+    deferred.stop_in_flight = true;
+    auto deferred_callbacks = deferred.callbacks();
+    deferred_callbacks.cancel_pending = [&] {
+        deferred.pending = 0u;
+        return true;
+    };
+    const auto cancelled = deferred.run(100, true, deferred_callbacks);
+    check(cancelled.cancelled && cancelled.completed_spp == 0u && cancelled.submitted_spp == 1u &&
+              deferred.images.empty() && deferred.waits == 0u,
+          "deferred cancellation preserves incomplete status");
     Fake failed;
     failed.fail = true;
     rejects([&] { (void)failed.run(100, true); });

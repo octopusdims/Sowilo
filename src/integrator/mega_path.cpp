@@ -11,10 +11,12 @@
 namespace sowilo {
 
 struct MegaPathIntegrator::Impl {
-    using Pipeline = runes::ComputePipeline<
-        2, std::tuple<runes::BufferRead<runes::float3>, runes::BufferWrite<runes::float3>, runes::Uniform<runes::uint3>,
-                      runes::BufferReadWrite<runes::float3>, runes::BufferReadWrite<runes::float3>,
-                      runes::BufferReadWrite<std::uint32_t>>>;
+    using Pipeline =
+        runes::ComputePipeline<2,
+                               std::tuple<runes::BufferRead<runes::float3>, runes::BufferWrite<runes::float3>,
+                                          runes::Uniform<runes::uint3>, runes::BufferReadWrite<runes::float3>,
+                                          runes::BufferReadWrite<runes::float3>, runes::BufferReadWrite<std::uint32_t>,
+                                          runes::BufferReadWrite<runes::uint4>, runes::BufferReadWrite<std::uint32_t>>>;
     runes::Device device;
     runes::Buffer<runes::float3> sums;
     runes::Buffer<runes::float3> candidate_sums;
@@ -32,14 +34,20 @@ struct MegaPathIntegrator::Impl {
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
     std::uint32_t urm_capacity{1};
-    bool failed{}, urm{};
+    bool failed{}, urm{}, sms{}, deferred{};
+    std::uint32_t depth{};
+    std::size_t sms_capacity{};
+    std::uint64_t sms_dispatches{};
+    std::uint32_t sms_last_first{}, sms_last_count{};
+    runes::Buffer<runes::uint4> sms_jobs;
+    runes::Buffer<std::uint32_t> sms_pending;
     std::shared_ptr<GpuFilmView::Validity> film_validity;
     double compile_ms{};
     runes::ir::PreparationDiagnostics recording;
     runes::ir::CompilationDiagnostics compilation;
     struct Pending {
         runes::Submission submission;
-        runes::Readback<std::uint32_t> required;
+        runes::Readback<std::uint32_t> required, sms_required;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
         runes::ThreadgroupSize group;
@@ -55,10 +63,14 @@ struct MegaPathIntegrator::Impl {
     void submit_attempt(Pending &pending) {
         runes::CommandEncoder commands;
         check_gpu(commands.update(batch, runes::uint3{pending.first, pending.count, urm_capacity}));
-        check_gpu(
-            commands.dispatch(pipeline(sums, urm ? candidate_sums : sums, batch, urm_samples, urm_means, urm_required),
-                              runes::DispatchSize::two(width, height), pending.group));
+        check_gpu(commands.dispatch(pipeline(sums, deferred ? candidate_sums : sums, batch, urm_samples, urm_means,
+                                             urm_required, sms_jobs, sms_pending),
+                                    runes::DispatchSize::two(width, height), pending.group));
         if (urm) pending.required = check_gpu(commands.download(urm_required));
+        if (sms) {
+            pending.sms_required = check_gpu(commands.download(sms_pending));
+            ++sms_dispatches;
+        }
         pending.submission = check_gpu(device.submit(std::move(commands)));
     }
 
@@ -112,7 +124,14 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint3>(count);
     impl_->urm = settings.transmittance == TransmittanceKind::UnbiasedRayMarching;
-    if (impl_->urm) {
+    impl_->sms = settings.mnee && settings.manifold_method == ManifoldMethod::Sms;
+    impl_->deferred = impl_->urm || impl_->sms;
+    impl_->depth = settings.depth;
+    if (!settings.sms_trial_batch || settings.sms_trial_batch > 64u)
+        throw std::invalid_argument("SMS trial batch must be in 1..64");
+    impl_->sms_jobs = device.create_buffer<runes::uint4>(1u);
+    impl_->sms_pending = device.create_buffer<std::uint32_t>(impl_->sms ? count : 1u);
+    if (impl_->deferred) {
         impl_->candidate_sums = device.create_buffer<runes::float3>(count);
         impl_->candidate_residuals = device.create_buffer<runes::float3>(count);
         if constexpr (numerical_checks) impl_->candidate_invalid = device.create_buffer<std::uint32_t>(count);
@@ -129,15 +148,15 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
             impl_->aovs[i] = device.create_buffer<runes::float3>(count);
             impl_->aov_residuals[i] = device.create_buffer<runes::float3>(count);
         }
-    if (impl_->urm)
+    if (impl_->deferred)
         for (unsigned i = 0; i < 4; ++i)
             if (settings.aovs & (1u << i)) {
                 impl_->candidate_aovs[i] = device.create_buffer<runes::float3>(count);
                 impl_->candidate_aov_residuals[i] = device.create_buffer<runes::float3>(count);
             }
-    const auto render_aovs = impl_->urm ? impl_->candidate_aovs : impl_->aovs;
-    const auto render_invalid = impl_->urm ? impl_->candidate_invalid : impl_->invalid;
-    const auto render_counts = impl_->urm ? impl_->candidate_counts : impl_->volume_counts;
+    const auto render_aovs = impl_->deferred ? impl_->candidate_aovs : impl_->aovs;
+    const auto render_invalid = impl_->deferred ? impl_->candidate_invalid : impl_->invalid;
+    const auto render_counts = impl_->deferred ? impl_->candidate_counts : impl_->volume_counts;
 
     upload.finish();
     PreparationPhase record{observer, "record_kernel"};
@@ -150,20 +169,22 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                       mnee,
                                       render_aovs,
                                       impl_->aovs,
-                                      impl_->urm ? impl_->candidate_aov_residuals : impl_->aov_residuals,
+                                      impl_->deferred ? impl_->candidate_aov_residuals : impl_->aov_residuals,
                                       impl_->aov_residuals,
-                                      impl_->urm ? impl_->candidate_residuals : impl_->residuals,
+                                      impl_->deferred ? impl_->candidate_residuals : impl_->residuals,
                                       impl_->residuals,
                                       render_counts,
                                       impl_->volume_counts,
-                                      impl_->urm ? impl_->candidate_direct_counts : impl_->direct_counts,
+                                      impl_->deferred ? impl_->candidate_direct_counts : impl_->direct_counts,
                                       impl_->direct_counts,
                                       render_invalid,
                                       impl_->invalid};
     Kernel2D kernel = [context](BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
                                 Uniform<runes::uint3> batch, BufferReadWrite<runes::float3> samples_scratch,
-                                BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required) {
-        path_tracing::trace_paths(context, prior_sums, sums, batch, samples_scratch, means_scratch, required);
+                                BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
+                                BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending) {
+        path_tracing::trace_paths(context, prior_sums, sums, batch, samples_scratch, means_scratch, required, sms_jobs,
+                                  sms_pending);
     };
     record.finish();
     impl_->recording = kernel.preparation_diagnostics();
@@ -215,6 +236,18 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
         pending.first = impl_->completed;
         pending.count = count;
         pending.group = group;
+        if (impl_->sms) {
+            const auto pixels = std::uint64_t(impl_->width) * impl_->height;
+            const auto limit = std::numeric_limits<std::uint32_t>::max();
+            if (impl_->depth && (pixels > limit / 2u / impl_->depth || count > limit / 2u / impl_->depth / pixels))
+                throw std::overflow_error(
+                    "SMS queue exceeds buffer addressing limits; reduce image size or batch size");
+            const auto rows = pixels * count * impl_->depth * 2u;
+            if (rows > impl_->sms_capacity) {
+                impl_->sms_jobs = impl_->device.create_buffer<runes::uint4>(rows);
+                impl_->sms_capacity = rows;
+            }
+        }
         impl_->submit_attempt(pending);
     } catch (...) {
         impl_->pending.reset();
@@ -240,14 +273,26 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
         else
             pending.gpu_ms.reset();
         pending.elapsed_ms += profile.elapsed_ms;
-        if (impl_->urm && !pending.committing) {
-            std::uint32_t needed = 0;
-            for (const auto count : check_gpu(pending.required.wait())) needed = std::max(needed, count);
-            if (needed > impl_->urm_capacity) {
-                impl_->urm_capacity = needed;
-                const std::size_t entries = std::size_t(impl_->width) * impl_->height * needed;
-                impl_->urm_samples = impl_->device.create_buffer<runes::float3>(entries);
-                impl_->urm_means = impl_->device.create_buffer<runes::float3>(entries);
+        if (impl_->deferred && !pending.committing) {
+            bool retry = false;
+            if (impl_->urm) {
+                std::uint32_t needed = 0;
+                for (const auto count : check_gpu(pending.required.wait())) needed = std::max(needed, count);
+                if (needed > impl_->urm_capacity) {
+                    impl_->urm_capacity = needed;
+                    const std::size_t entries = std::size_t(impl_->width) * impl_->height * needed;
+                    impl_->urm_samples = impl_->device.create_buffer<runes::float3>(entries);
+                    impl_->urm_means = impl_->device.create_buffer<runes::float3>(entries);
+                    retry = true;
+                }
+            }
+            if (impl_->sms) {
+                for (const auto flags : check_gpu(pending.sms_required.wait())) {
+                    if (flags & 2u) throw std::overflow_error("SMS inverse probability counter overflow");
+                    retry |= (flags & 1u) != 0u;
+                }
+            }
+            if (retry) {
                 impl_->submit_attempt(pending);
                 return {};
             }
@@ -257,6 +302,8 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
         }
         auto validity = std::make_shared<GpuFilmView::Validity>();
         impl_->completed += pending.count;
+        impl_->sms_last_first = pending.first;
+        impl_->sms_last_count = pending.count;
         impl_->film_validity = std::move(validity);
         const BatchStatistics result{
             pending.first,
@@ -274,6 +321,16 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
     }
 }
 
+bool MegaPathIntegrator::cancel_pending_batch() {
+    auto &state = active();
+    if (!state.sms || !state.pending || state.pending->committing) return false;
+    // Drain only the currently bounded dispatch. Never publish candidate Film
+    // or restart the remaining geometric trials while servicing cancellation.
+    check_gpu(state.pending->submission.wait());
+    state.pending.reset();
+    return true;
+}
+
 BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     submit_batch(count, group);
     for (;;) {
@@ -281,6 +338,25 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
         (void)impl_->pending->submission.wait();
         if (auto result = poll_batch()) return *result;
     }
+}
+
+SmsStatistics MegaPathIntegrator::sms_statistics() const {
+    const auto &state = active();
+    if (state.pending) throw std::logic_error("cannot inspect a pending SMS queue");
+    SmsStatistics result{state.sms_dispatches, state.sms_capacity * sizeof(runes::uint4)};
+    if (!state.sms || !state.sms_last_count) return result;
+    const auto rows = check_gpu(state.sms_jobs.download());
+    for (std::size_t i = 0; i + 1 < rows.size(); i += 2) {
+        const auto &job = rows[i], &key = rows[i + 1];
+        if (!key[1] || key[0] < state.sms_last_first || key[0] >= state.completed || !job[3]) continue;
+        const auto trials = (std::uint64_t(job[1]) << 32u) | job[0];
+        if (trials > std::numeric_limits<std::uint64_t>::max() - result.inverse_trials)
+            throw std::overflow_error("SMS statistics counter overflow");
+        ++result.inverse_jobs;
+        result.inverse_trials += trials;
+        result.maximum_trials = std::max(result.maximum_trials, trials);
+    }
+    return result;
 }
 
 std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }

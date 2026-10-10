@@ -100,7 +100,9 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     result.volume_fluence = prepare_volume_fluence(lights);
     result.lights = upload_light_set(device, lights, environment);
     result.light_sampler = prepare_light_sampler(device, lights, settings.light_sampler);
-    if (settings.mnee) result.manifold_seeds = prepare_manifold_seeds(device, host, settings.manifold_seed_points);
+    if (settings.mnee)
+        result.manifold_seeds = prepare_manifold_seeds(device, host, settings.manifold_seed_points,
+                                                       settings.manifold_method == ManifoldMethod::Sms);
     result.sampler = prepare_sampler(device, settings.sampler, settings.seed);
     if ((settings.aovs & aov_bit(Aov::Shadow)) && !host.instances.empty())
         result.boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));

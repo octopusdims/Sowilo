@@ -47,6 +47,10 @@ SessionResult RenderSession::run() {
         std::optional<BatchStatistics> batch;
         for (;;) {
             check_stop();
+            if (result.cancelled && callbacks_.cancel_pending && callbacks_.cancel_pending()) {
+                if (callbacks_.progress) callbacks_.progress(result.completed_spp, true);
+                return result;
+            }
             batch = callbacks_.wait(poll_interval);
             if (batch) break;
         }

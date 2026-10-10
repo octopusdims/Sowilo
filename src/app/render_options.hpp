@@ -50,6 +50,8 @@ inline constexpr std::uint32_t cli_aov = 1u << 21;
 inline constexpr std::uint32_t cli_film = 1u << 22;
 inline constexpr std::uint32_t cli_path = 1u << 23;
 inline constexpr std::uint32_t cli_out = 1u << 24;
+inline constexpr std::uint32_t cli_manifold_method = 1u << 26;
+inline constexpr std::uint32_t cli_sms_trial_batch = 1u << 27;
 inline constexpr std::uint32_t cli_manifold_seed_points = 1u << 25;
 [[nodiscard]] inline std::string_view film_name(FilmFormat format) {
     switch (format) {

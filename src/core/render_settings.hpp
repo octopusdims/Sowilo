@@ -8,6 +8,10 @@
 namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
+enum class ManifoldMethod { Mnee, Sms };
+inline constexpr std::string_view manifold_method_name(ManifoldMethod method) {
+    return method == ManifoldMethod::Sms ? "sms" : "mnee";
+}
 enum class TransmittanceKind {
     Delta,
     Ratio,
@@ -58,6 +62,8 @@ constexpr std::string_view choice_name(T value, const std::array<Choice<T>, N> &
     return fallback;
 }
 
+inline constexpr std::array manifold_method_choices{Choice{"mnee", ManifoldMethod::Mnee},
+                                                    Choice{"sms", ManifoldMethod::Sms}};
 inline constexpr std::array sampler_choices{Choice{"independent", SamplerKind::Independent},
                                             Choice{"sobol", SamplerKind::Sobol}};
 inline constexpr std::array light_sampler_choices{Choice{"power", LightSamplerKind::Power},
@@ -142,6 +148,8 @@ struct RenderSettings {
     SeriesOrderDistribution series_order{SeriesOrderDistribution::Poisson};
     bool mnee{false};
     std::uint32_t manifold_seed_points{16u};
+    ManifoldMethod manifold_method{ManifoldMethod::Mnee};
+    std::uint32_t sms_trial_batch{4u};
     VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
     VolumeDirectionGuideKind volume_direction_guide{VolumeDirectionGuideKind::Phase};
 };

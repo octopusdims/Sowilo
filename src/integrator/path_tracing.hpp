@@ -3,6 +3,7 @@
 #include "integrator/mega_path.hpp"
 #include "integrator/path_samples.hpp"
 #include "integrator/manifold_lighting.hpp"
+#include "integrator/sms.hpp"
 #include "integrator/volume_lighting.hpp"
 #include "integrator/shadow_diagnostic.hpp"
 #include "film/accumulation_sampling.hpp"
@@ -53,6 +54,7 @@ struct PathStateRefs {
     const UInt &pixel;
     const UInt &first_sample;
     const UInt &offset;
+    const sms::Workspace &sms_workspace;
 };
 
 struct PathRecordRefs {
@@ -66,7 +68,8 @@ struct PathRecordRefs {
 
 void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
                  Uniform<runes::uint3> batch, BufferReadWrite<runes::float3> samples_scratch,
-                 BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required);
+                 BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
+                 BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending);
 
 void record_volume(const PathContext &context, const PathRecordRefs &record, const PathStateRefs &state, const Hit &hit,
                    const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
@@ -98,7 +101,17 @@ void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sa
 template <typename Connect>
 void connect_manifold(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
                       const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
-                      U remaining, const path_sampling::BounceSamples &random, Sampler &sampler, Connect connect) {
+                      U remaining, const path_sampling::BounceSamples &random, Sampler &sampler,
+                      const sms::Workspace &workspace, U event, Connect connect) {
+    if (workspace.enabled) {
+        const auto initial = sampler.next_raw(), gate = sampler.next_raw(), inverse = sampler.next_raw();
+        const auto connection =
+            sms::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining, random.selection_raw,
+                        random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], initial, gate,
+                        inverse, workspace, event);
+        if_(connection.path.valid.load(), [&] { connect(connection); });
+        return;
+    }
     const auto seed_selection = sampler.next_raw();
     const auto event_selection = sampler.next_raw();
     const auto connection = manifold::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining,

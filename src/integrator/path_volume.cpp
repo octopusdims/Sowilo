@@ -207,7 +207,8 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                 if (mnee) {
                     connect_manifold(
                         scene, materials, lights, light_sampler, manifold_seeds, receiver,
-                        max_depth - bounce.load() - 1u, random, sampler, [&](const auto &connection) {
+                        max_depth - bounce.load() - 1u, random, sampler, state.sms_workspace, bounce.load(),
+                        [&](const auto &connection) {
                             const auto evaluation = phase.evaluate(direction.load(), connection.path.direction.load());
                             const auto incident = manifold::incident_radiance(
                                 scene, materials, volumes, receiver, connection, medium.load(),

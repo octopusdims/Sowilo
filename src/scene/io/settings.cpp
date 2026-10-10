@@ -33,6 +33,8 @@ void SceneParser::parse_integrator() {
             "light_sampler",
             "mnee",
             "manifold_seed_points",
+            "manifold_method",
+            "sms_trial_batch",
             "transmittance",
             "ray_steps",
             "series_order",
@@ -64,6 +66,15 @@ void SceneParser::parse_integrator() {
     if (integrator.contains("light_sampler"))
         settings.light_sampler = json_choice(integrator, "light_sampler", light_sampler_choices, where);
     if (integrator.contains("mnee")) settings.mnee = flag(integrator, "mnee", false, where);
+    if (integrator.contains("manifold_method")) {
+        settings.manifold_method = json_choice(integrator, "manifold_method", manifold_method_choices, where);
+        settings.mnee = true;
+    }
+    if (integrator.contains("sms_trial_batch")) {
+        const auto count = json_uint(integrator, "sms_trial_batch", where, false);
+        if (count > 64u) fail(where + "/sms_trial_batch", "must be in 1..64");
+        settings.sms_trial_batch = static_cast<std::uint32_t>(count);
+    }
     if (integrator.contains("manifold_seed_points")) {
         const auto count = json_uint(integrator, "manifold_seed_points", where, false);
         if (count > 4096u) fail(where + "/manifold_seed_points", "must be in 1..4096");

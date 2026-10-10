@@ -14,7 +14,8 @@ Float roulette_survival(V3 throughput, F eta_scale) {
 
 void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sums, BufferWrite<runes::float3> sums,
                  Uniform<runes::uint3> batch, BufferReadWrite<runes::float3> samples_scratch,
-                 BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required) {
+                 BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
+                 BufferReadWrite<runes::uint4> sms_jobs, BufferReadWrite<std::uint32_t> sms_pending) {
     const auto &camera = context.resources.camera;
     const auto &camera_settings = context.resources.camera_settings;
     const auto &camera_medium = context.resources.camera_medium;
@@ -54,6 +55,7 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
     const auto pixel = y * width + x;
     const auto bounds = batch.value();
     const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds), capacity = extract<2>(bounds);
+    if (context.settings.mnee && context.settings.manifold_method == ManifoldMethod::Sms) sms_pending.write(pixel, 0u);
     if (estimator == TransmittanceKind::UnbiasedRayMarching) required.write(pixel, 0u);
     volume::UrmWorkspace workspace{samples_scratch, means_scratch, required, pixel, capacity};
     FilmSum sum{prior_sums.read(pixel), context.prior_residuals->read(pixel)};
@@ -123,6 +125,14 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         // max_depth counts real surface and volume scattering events. The additional terminal
         // ray still evaluates emission/environment, completing both MIS strategies.
         Var<std::uint32_t> bounce = 0u;
+        const sms::Workspace sms_workspace{sms_jobs,
+                                           sms_pending,
+                                           (offset * width * height + pixel) * max_depth,
+                                           UInt{pixel},
+                                           UInt{first_sample + offset},
+                                           context.settings.sms_trial_batch,
+                                           context.settings.mnee &&
+                                               context.settings.manifold_method == ManifoldMethod::Sms};
         const PathStateRefs state{scene,
                                   sampler,
                                   invalid,
@@ -145,7 +155,8 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                   filter_weight,
                                   pixel,
                                   first_sample,
-                                  offset};
+                                  offset,
+                                  sms_workspace};
         while_([&] { return bounce.load() <= max_depth; },
                [&] {
                    const auto random =

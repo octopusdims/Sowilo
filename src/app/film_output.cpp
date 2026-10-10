@@ -79,6 +79,8 @@ void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     if (keep(cli_sampler)) o.sampler = scene.settings.sampler;
     if (keep(cli_light_sampler)) o.light_sampler = scene.settings.light_sampler;
     if (keep(cli_mnee)) o.mnee = scene.settings.mnee;
+    if (keep(cli_manifold_method)) o.manifold_method = scene.settings.manifold_method;
+    if (keep(cli_sms_trial_batch)) o.sms_trial_batch = scene.settings.sms_trial_batch;
     if (keep(cli_manifold_seed_points)) o.manifold_seed_points = scene.settings.manifold_seed_points;
     if (keep(cli_transmittance)) o.transmittance = scene.settings.transmittance;
     if (keep(cli_ray_steps)) o.ray_marching_steps = scene.settings.ray_marching_steps;

@@ -39,6 +39,8 @@ constexpr std::array options{
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
     Option{"--mnee", "", "Sample specular caustics with manifold next-event estimation", 0, true},
+    Option{"--manifold-method", "METHOD", "Enable manifold sampling: mnee or sms", 1, true},
+    Option{"--sms-trial-batch", "N", "Inverse-probability trials per dispatch (4; 1..64)", 1, true},
     Option{"--manifold-seed-points", "N", "Surface seed points per caster (16; 1..4096)", 1, true},
     Option{"--transmittance", "NAME", "rrt (default), dt, rt, rdt, rm-*, ps-*, urm or urm-biased", 1, true},
     Option{"--ray-steps", "N", "Ray-marching samples across heterogeneous support (16)", 1, true},
@@ -157,6 +159,15 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 } else if (arg == "--mnee") {
                     o.mnee = true;
                     o.specified |= cli_mnee;
+                } else if (arg == "--manifold-method") {
+                    o.manifold_method =
+                        parse_choice(take(), manifold_method_choices, "--manifold-method must be mnee or sms");
+                    o.mnee = true;
+                    o.specified |= cli_manifold_method | cli_mnee;
+                } else if (arg == "--sms-trial-batch") {
+                    o.sms_trial_batch = integer(take(), arg);
+                    if (o.sms_trial_batch > 64u) throw std::invalid_argument("--sms-trial-batch must be in 1..64");
+                    o.specified |= cli_sms_trial_batch;
                 } else if (arg == "--manifold-seed-points") {
                     o.manifold_seed_points = integer(take(), arg);
                     if (o.manifold_seed_points > 4096u)

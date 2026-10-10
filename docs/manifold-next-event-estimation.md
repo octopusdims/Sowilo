@@ -122,10 +122,10 @@ rejection. It allows 64 iterations and reports seed, projection, singular,
 arithmetic, and iteration-limit failures. No geometric weight clamp is applied.
 These changes are finite-bank MNEE, not a stochastic SMS implementation.
 
-## SMS probability contract (not yet connected to rendering)
+## SMS probability contract
 
 `sowilo_manifold_probability_tests` provides an independent finite model for
-the planned stochastic estimator. For a root sampled with probability `p`, an
+the stochastic estimator. For a root sampled with probability `p`, an
 independent geometric waiting time `K`, including the successful trial, has
 `E[K] = 1/p`. Four further independent probes give an ownership indicator `H`
 with expectation `h = 1 - (1-p)^4`. The SMS root term `f*K*H` then has expectation
@@ -141,10 +141,47 @@ resumption retains its trial count. This is a mathematical contract test, not
 a production GPU work queue, a validation of floating-point root equivalence,
 or an equal-time rendering benchmark.
 
-Still pending: the stochastic rendering backend and public method selector,
-resumable GPU jobs and publication/cancellation integration, local manifold
-constraint solver, rough GGX and mapped-normal densities/differentials,
-additional light endpoint measures, and image-quality/performance benchmarks.
-In particular the finite-model partition must not be applied to rough paths
-until their conditional microfacet variables and change-of-measure factors are
-implemented and verified on both the SMS and PT sides.
+## Opt-in stochastic rendering backend
+
+`--manifold-method sms` (or scene `integrator.manifold_method: "sms"`)
+enables stochastic root sampling for smooth conductor/dielectric chains and
+area lights. Explicit `mnee` retains the finite-bank method; `--mnee` and the
+existing scene boolean retain their defaults. `--sms-trial-batch N` / scene
+`sms_trial_batch` accepts 1..64, default 4. This controls scheduling only, not a
+maximum waiting time or a contribution cutoff.
+
+Initial directions mix world-area triangle sampling (3/4) and a uniform sphere
+(1/4). Event bits are random and fixed during each Newton solve. Root trials
+include their topology and event proposals in the measured probability, rather
+than assuming equiprobable seed-bank entries. Initial selection, the four-probe
+allocation gate, and geometric waiting trials use separate sampler seeds.
+The failed initial trial returns zero. Failed repeat trials still count. The
+ordinary emitter contribution uses an independent gate with the same proposal.
+
+Two persistent uint4 rows per pixel/sample/bounce retain a 64-bit waiting count,
+RNG state, completion flag and sample key. Each dispatch advances pending jobs
+by a bounded number of trials. The megakernel replays fixed-dimensional path
+sampling and recomputes contributions from the previous committed film; trial
+RNG states resume. Candidate beauty, residuals, AOVs and numerical status are
+published together only after all jobs complete. Cancellation drains the active
+dispatch, preserves the prior film, and reports incomplete output. Overflow is
+an explicit error, never a truncated contribution. Queue allocation currently
+scales with pixels * submitted samples * depth; this is a dense replay queue,
+not yet a compact standalone wavefront solver.
+
+`sowilo_sms_tests vulkan` exercises the production integrator, including
+cancellation, energy against an independent virtual-image integral, and
+bit-identical pixels for trial batches 1 and 8. `sms_statistics()` exposes
+session dispatch count and queue capacity, plus inverse-estimation counts and
+maximum waiting time for the last completed batch. Host tests cover CLI, scene,
+metadata and cancellation integration. These checks supplement, rather than
+replace, the finite probability-model tests.
+
+Still pending: the local block-tridiagonal manifold constraint solver (the
+stochastic backend currently uses the direction-space solver), rough GGX and
+mapped-normal densities/differentials, additional endpoint measures, compact
+queue scheduling and the complete equal-time benchmark suite. In particular,
+the smooth-path partition must not be applied to rough paths until conditional
+microfacet variables and change-of-measure factors are implemented on both
+SMS and PT sides. FP32 solver and root-matching tolerances remain numerical
+limitations; these tests do not establish strict numerical unbiasedness.

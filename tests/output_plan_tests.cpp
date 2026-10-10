@@ -100,8 +100,12 @@ int main() {
             check(planned(relocated, scene).beauty.extension() == ".png", "--film overrides the scene format");
         }
         scene.settings.manifold_seed_points = 64u;
+        scene.settings.manifold_method = sowilo::ManifoldMethod::Sms;
+        scene.settings.sms_trial_batch = 7u;
         sowilo::RenderOptions inherited;
         sowilo::adopt_scene_render(inherited, scene);
+        check(inherited.manifold_method == sowilo::ManifoldMethod::Sms && inherited.sms_trial_batch == 7u,
+              "scene SMS settings adopted");
         check(inherited.manifold_seed_points == 64u, "scene manifold seed count is adopted");
         inherited.manifold_seed_points = 8u;
         inherited.specified |= sowilo::cli_manifold_seed_points;

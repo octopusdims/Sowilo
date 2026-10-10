@@ -158,7 +158,13 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             });
             if (mnee)
                 if_(maximum_component(emitted) > 0.f, [&] {
-                    if_(manifold_path.owns(scene, materials, manifold_seeds, surface), [&] { weight.store(0.f); });
+                    if (context.settings.manifold_method == ManifoldMethod::Sms) {
+                        const auto seed = sampler.next_raw();
+                        if_(sms::owns(scene, materials, manifold_seeds, manifold_path, surface, seed),
+                            [&] { weight.store(0.f); });
+                    } else {
+                        if_(manifold_path.owns(scene, materials, manifold_seeds, surface), [&] { weight.store(0.f); });
+                    }
                 });
             radiance.store(radiance.load() + scale(throughput.load() * emitted, weight.load()));
         }
@@ -221,7 +227,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             if_(!purely_specular, [&] {
                 connect_manifold(
                     scene, materials, lights, light_sampler, manifold_seeds, surface, max_depth - bounce.load() - 1u,
-                    random, sampler, [&](const auto &connection) {
+                    random, sampler, state.sms_workspace, bounce.load(), [&](const auto &connection) {
                         const auto wi = connection.path.direction.load();
                         const auto evaluation = evaluate_bsdf(materials.features, material, surface, wi);
                         if_(maximum_component(evaluation.f.load()) > 0.f, [&] {

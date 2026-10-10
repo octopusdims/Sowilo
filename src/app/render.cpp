@@ -242,6 +242,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                            },
                                        .presentation_visible = [&] { return preview && preview->drawable_available(); },
                                        .idle = [](auto delay) { std::this_thread::sleep_for(delay); }};
+            callbacks.cancel_pending = [&] { return renderer->cancel_pending_batch(); };
             session_result = RenderSession{o.spp, bool(preview), std::move(callbacks)}.run();
             // The final CPU frame is handed off at completion and has no next
             // session tick. Give event polling a chance to paint it before exit.

@@ -338,6 +338,13 @@ int main() {
         rejects({"a.json", "--volume-sampling"});
         check(parse({"a.json", "--manifold-seed-points", "32"}).manifold_seed_points == 32u,
               "configurable manifold surface seed count");
+        check(parse({"a.json", "--manifold-method", "sms"}).manifold_method == sowilo::ManifoldMethod::Sms,
+              "SMS method is selectable");
+        check(parse({"a.json", "--manifold-method", "mnee"}).mnee, "explicit method enables manifold sampling");
+        check(parse({"a.json", "--sms-trial-batch", "8"}).sms_trial_batch == 8u, "SMS trial batch");
+        rejects({"a.json", "--manifold-method", "unknown"});
+        rejects({"a.json", "--sms-trial-batch", "0"});
+        rejects({"a.json", "--sms-trial-batch", "65"});
         rejects({"a.json", "--manifold-seed-points", "0"});
         rejects({"a.json", "--manifold-seed-points", "4097"});
         std::cout << "render option tests passed\n";

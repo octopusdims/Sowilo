@@ -25,6 +25,8 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"sampler", sampler_name(o.sampler)},
                        {"light_sampler", light_sampler_name(o.light_sampler)},
                        {"mnee", o.mnee},
+                       {"manifold_method", manifold_method_name(o.manifold_method)},
+                       {"sms_trial_batch", o.sms_trial_batch},
                        {"manifold_seed_points", o.manifold_seed_points},
                        {"transmittance", transmittance_name(o.transmittance)},
                        {"volume_sampling", volume_sampling_name(o.volume_sampling)},

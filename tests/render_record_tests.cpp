@@ -21,6 +21,8 @@ void configuration_tests() {
     options.volume_direction_guide = VolumeDirectionGuideKind::LightingCache;
     options.preview = true;
     options.manifold_seed_points = 32u;
+    options.manifold_method = sowilo::ManifoldMethod::Sms;
+    options.sms_trial_batch = 7u;
     options.tone.exposure_ev = 2.f;
     HostScene scene;
     scene.film.resolution = {640, 480};
@@ -33,6 +35,7 @@ void configuration_tests() {
                           .log = "render.log",
                           .aovs = {{Aov::Shadow, "out/shadow.exr"}, {Aov::NsRaw, "out/ns-raw.exr"}}};
     const auto config = render_configuration(options, scene, plan);
+    check(config.at("manifold_method") == "sms" && config.at("sms_trial_batch") == 7u, "SMS settings recorded");
     check(config.at("manifold_seed_points") == 32u, "manifold seed count recorded for reproducibility");
     const auto path_bytes = std::filesystem::absolute(options.scene).generic_u8string();
     check(config.at("scene") == std::string(path_bytes.begin(), path_bytes.end()), "scene path loses UTF-8 bytes");
