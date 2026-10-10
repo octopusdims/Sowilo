@@ -318,3 +318,24 @@ strips, both with contribution caching and with uncached volume-statistics
 execution. It also cancels after the first strip finishes and checks that the
 previous Film remains bit-identical. The existing inverse-trial batch and
 one-sample submission comparisons remain part of that regression.
+
+### Mapped differential building blocks
+
+`texture/differential.hpp` differentiates the existing bilinear/trilinear
+image sampler with respect to UV and filter footprint, filtered checkers,
+scalar channel extraction and Scale/Sqrt texture-graph nodes.
+`surface/mapping_differential.hpp` adds normal-map frame rotation and bump-map
+forward-step derivatives, including the step's dependence on footprint.
+Normalization derivatives scale their arguments before squaring. These
+derivatives are valid within the current reconstruction piece; discontinuous
+piece transitions still require solver-side rejection.
+
+The interpreter and Vulkan `mapping_differential` tests compare ordinary BSDF
+mapping values and two independent finite-difference steps for constant,
+image, checker and composed maps, rotating geometry, varying mip footprints
+and all six scalar image channels. Separate extreme-scale normalization
+checks use magnitudes 1e-30 and 1e30. Point bump differences use larger outer
+steps because the ordinary BSDF already divides its FP32 texture difference
+by 0.0005. This module alone does not enable mapped SMS casters: propagated
+ray-cone constraints, mapped transfer Jacobians and piece handling still have
+to be integrated and tested in production rendering.

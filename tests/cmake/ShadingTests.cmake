@@ -23,6 +23,9 @@ target_link_libraries(sowilo_texture_graph_tests PRIVATE sowilo_gpu_materials so
 add_executable(sowilo_surface_mapping_tests surface_mapping_tests.cpp)
 target_link_libraries(sowilo_surface_mapping_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_device
     Runes::Interpreter)
+add_executable(sowilo_mapping_differential_tests mapping_differential_tests.cpp)
+target_link_libraries(sowilo_mapping_differential_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_device
+    Runes::Interpreter)
 add_executable(sowilo_shared_geometry_tests shared_geometry_tests.cpp)
 target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_lights sowilo_device Runes::Interpreter)
 if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
@@ -42,6 +45,6 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
 endif()
 foreach(suite IN ITEMS film_response numerical_diagnostics camera sampling matte bsdf conductor dielectric
         coated_diffuse coating diffuse_transmission checker environment area material texture_graph
-        surface_mapping shared_geometry)
+        surface_mapping mapping_differential shared_geometry)
     add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
 endforeach()
