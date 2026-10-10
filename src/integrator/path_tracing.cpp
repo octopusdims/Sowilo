@@ -174,6 +174,13 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                                                                             previous_position.load(), direction.load());
                                weight.store(power_heuristic(previous_pdf.load(), competing));
                            });
+                           if (context.mnee && lights.environment.enabled &&
+                               context.settings.manifold_method == ManifoldMethod::Sms) {
+                               const auto seed = sampler.next_raw();
+                               if_(sms::owns(scene, materials, context.resources.manifold_seeds, manifold_path,
+                                             manifold::Target{direction.load(), direction.load(), Bool{true}}, seed),
+                                   [&] { weight.store(0.f); });
+                           }
                            radiance.store(radiance.load() +
                                           scale(throughput.load() * environment_radiance(lights, direction.load()),
                                                 weight.load()));

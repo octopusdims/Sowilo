@@ -107,8 +107,8 @@ void connect_manifold(const GpuScene &scene, const GpuMaterials &materials, cons
         const auto initial = sampler.next_raw(), gate = sampler.next_raw(), inverse = sampler.next_raw();
         const auto connection =
             sms::sample(scene, materials, lights, light_sampler, seeds, receiver, remaining, random.selection_raw,
-                        random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], initial, gate,
-                        inverse, workspace, event);
+                        random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
+                        random[dimension(Dimension::light_v)], initial, gate, inverse, workspace, event);
         if_(connection.path.valid.load(), [&] { connect(connection); });
         return;
     }

@@ -1,7 +1,7 @@
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
 foreach(suite IN ITEMS film_response camera sampling matte bsdf conductor dielectric coated_diffuse
         coating diffuse_transmission checker environment area material texture_graph surface_mapping
-        shared_geometry aov mega_path alpha_visibility manifold manifold_roots sms)
+        shared_geometry aov mega_path alpha_visibility manifold manifold_roots sms sms_endpoints)
     add_test(NAME sowilo.${suite}.${backend} COMMAND sowilo_${suite}_tests ${backend})
 endforeach()
 set_tests_properties(sowilo.mega_path.${backend} PROPERTIES TIMEOUT 180)

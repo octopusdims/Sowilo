@@ -160,7 +160,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                 if_(maximum_component(emitted) > 0.f, [&] {
                     if (context.settings.manifold_method == ManifoldMethod::Sms) {
                         const auto seed = sampler.next_raw();
-                        if_(sms::owns(scene, materials, manifold_seeds, manifold_path, surface, seed),
+                        if_(sms::owns(scene, materials, manifold_seeds, manifold_path,
+                                      manifold::Target{surface.position.load(), surface.ng.load()}, seed),
                             [&] { weight.store(0.f); });
                     } else {
                         if_(manifold_path.owns(scene, materials, manifold_seeds, surface), [&] { weight.store(0.f); });

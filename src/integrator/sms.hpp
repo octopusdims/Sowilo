@@ -67,24 +67,77 @@ inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const Ma
 
 inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materials, const GpuLightSet &lights,
                               const GpuLightSampler &light_sampler, const ManifoldSeeds &seeds, const Surface &receiver,
-                              U budget, U selection, F u, F v, U initial_seed, U gate_seed, U inverse_seed,
+                              U budget, U selection, F index, F u, F v, U initial_seed, U gate_seed, U inverse_seed,
                               const Workspace &workspace, U event) {
     LightConnection result;
-    if (!lights.area.count) return result;
-    const auto selected = sample_light_source(light_sampler, receiver.position.load(), selection);
-    const auto source = lights.references->read(selected.id);
-    if_(extract<0>(source) == static_cast<unsigned>(LightKind::Area), [&] {
-        result.light.store(sample_area(lights.area, scene, extract<1>(source), u, v));
-        result.light.pdf.store(area_pdf(result.light.pdf.value.load() * selected.pmf));
-        const Target target{result.light.position.load(), result.light.normal.load()};
+    if (!lights.count) return result;
+    const auto endpoint =
+        sample_finite_light_endpoint(lights, light_sampler, scene, receiver.position.load(), selection, u, v);
+    Var<bool> valid = endpoint.valid.load();
+    Var<bool> delta = endpoint.source_kind.load() == static_cast<unsigned>(LightKind::Analytic);
+    result.light.position.store(endpoint.position.load());
+    result.light.normal.store(endpoint.normal.load());
+    result.light.radiance.store(endpoint.radiance.load());
+    result.light.pdf.store(area_pdf(endpoint.source_pmf.load() * endpoint.conditional_area_pdf.value.load()));
+    result.light.double_sided.store(endpoint.double_sided.load());
+    result.light.position_error.store(endpoint.position_error.load());
+    result.light.traversal_error.store(endpoint.traversal_error.load());
+    if_(delta.load(), [&] {
+        result.light.pdf.store(discrete_pdf(endpoint.source_pmf.load()));
+        result.light.double_sided.store(true);
+        if_else(
+            endpoint.analytic_kind.load() == float(AnalyticLightKind::Directional),
+            [&] {
+                valid.store(true);
+                result.directional.store(true);
+                result.light.normal.store(-endpoint.spot_direction.load());
+            },
+            [&] {
+                const auto d = receiver.position.load() - endpoint.position.load();
+                valid.store(absolute_max(d) > 0.f);
+                if_(valid.load(), [&] { result.light.normal.store(normalized(d)); });
+            });
+    });
+    if (lights.environment.enabled)
+        if_(endpoint.source_kind.load() == static_cast<unsigned>(LightKind::Environment), [&] {
+            const auto environment = environment_sample(lights.environment, index, u, v);
+            valid.store(environment.pdf.value > 0.f);
+            result.directional.store(true);
+            result.light.normal.store(environment.wi);
+            result.light.radiance.store(environment.radiance);
+            result.light.pdf.store(solid_angle_pdf(endpoint.source_pmf.load() * environment.pdf.value));
+            result.light.double_sided.store(true);
+        });
+    if_(valid.load(), [&] {
+        const Target target{result.light.position.load(), result.light.normal.load(), result.directional.load()};
         Var<std::uint32_t> initial = initial_seed, gate = gate_seed;
         result.path.store(sample_root(scene, materials, seeds, receiver, target, budget, initial));
         result.path.valid.store(result.path.valid.load() &
                                 (result.light.double_sided.load() |
                                  (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
-        if_(result.path.valid.load(), [&] {
+        if_(result.path.valid.load() & !delta.load(), [&] {
             result.path.valid.store(probe(scene, materials, seeds, receiver, target, budget, result.path.chain,
                                           result.path.direction.load(), result.path.reversed.load(), gate));
+        });
+        if_(result.path.valid.load() & delta.load() & !result.directional.load(), [&] {
+            // Fixed-position intensity uses a plane-perpendicular solid angle,
+            // removing the arbitrary constraint plane's projected cosine.
+            const auto cosine = absolute(dot3(result.light.normal.load(), result.path.last_direction.load()));
+            result.path.geometry.store(result.path.geometry.load() / cosine);
+            if_(endpoint.analytic_kind.load() == float(AnalyticLightKind::Spot), [&] {
+                const auto c = dot3(-result.path.last_direction.load(), endpoint.spot_direction.load());
+                Var<float> falloff = 0.f;
+                if_else(
+                    endpoint.spot_inner_cos.load() == endpoint.spot_outer_cos.load(),
+                    [&] { if_(c >= endpoint.spot_outer_cos.load(), [&] { falloff.store(1.f); }); },
+                    [&] {
+                        const auto t = clamp((c - endpoint.spot_outer_cos.load()) /
+                                                 (endpoint.spot_inner_cos.load() - endpoint.spot_outer_cos.load()),
+                                             0.f, 1.f);
+                        falloff.store(t * t * t * t);
+                    });
+                result.light.radiance.store(scale(result.light.radiance.load(), falloff.load()));
+            });
         });
         if_(result.path.valid.load(), [&] {
             const auto row = 2u * (workspace.base + event);
@@ -129,10 +182,9 @@ inline LightConnection sample(const GpuScene &scene, const GpuMaterials &materia
 }
 
 inline Bool owns(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
-                 const PathState &path, const Surface &emitter, U seed) {
+                 const PathState &path, const Target &target, U seed) {
     Var<bool> result = false;
     if_(path.active.load() & (path.chain.count.load() > 0u), [&] {
-        const Target target{emitter.position.load(), emitter.ng.load()};
         const auto traced = walk(scene, materials, path.receiver, target, path.direction.load(), path.chain,
                                  [](V3, V3, V3, const Hit &, bool) {});
         if_(traced.valid.load(), [&] {

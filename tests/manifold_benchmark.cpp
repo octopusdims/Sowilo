@@ -1,0 +1,105 @@
+#include "manifold_test_scene.hpp"
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <iomanip>
+namespace {
+using namespace sowilo::test::manifold_fixture;
+using Json = nlohmann::json;
+struct Method {
+    const char *name;
+    bool enabled;
+    ManifoldMethod method;
+    unsigned seeds;
+};
+constexpr Method methods[]{{"pt", false, ManifoldMethod::Mnee, 16},
+                           {"mnee_4", true, ManifoldMethod::Mnee, 4},
+                           {"mnee_16", true, ManifoldMethod::Mnee, 16},
+                           {"sms", true, ManifoldMethod::Sms, 16}};
+RenderSettings settings(Method method, unsigned seed) {
+    return {.seed = seed,
+            .depth = 2,
+            .mnee = method.enabled,
+            .manifold_seed_points = method.seeds,
+            .manifold_method = method.method,
+            .sms_trial_batch = 8};
+}
+HostScene fixture(bool glass) {
+    auto host = two_mirrors();
+    if (glass) {
+        host.materials[0].kind = MaterialKind::Dielectric;
+        host.materials[0].ior = 1.5f;
+    }
+    host.meshes.push_back(make_quad_mesh({-.3f, -.3f, 1}, {.3f, -.3f, 1}, {.3f, .3f, 1}, {-.3f, .3f, 1}));
+    host.instances.push_back({.name = "direct blocker", .mesh_index = 4, .material_index = 2});
+    return host;
+}
+Json measure(MegaPathIntegrator &integrator, Vec3 reference, double elapsed) {
+    const auto film = integrator.film();
+    double mse = 0.;
+    Vec3 mean{};
+    for (std::size_t i = 0; i < film.sums().size(); ++i) {
+        const auto v = film.average(i), d = v - reference;
+        mean = mean + v;
+        mse += (d.x * d.x + d.y * d.y + d.z * d.z) / 3.;
+    }
+    mean = mean / static_cast<float>(film.sums().size());
+    const auto queue = integrator.sms_statistics();
+    return {{"spp", integrator.completed_spp()},         {"sample_ms", elapsed},
+            {"compile_ms", integrator.compile_ms()},     {"mean", {mean.x, mean.y, mean.z}},
+            {"mse", mse / film.sums().size()},           {"queue_dispatches", queue.dispatches},
+            {"queue_bytes", queue.queue_capacity_bytes}, {"last_batch_inverse_jobs", queue.inverse_jobs},
+            {"last_batch_trials", queue.inverse_trials}, {"last_batch_max_trials", queue.maximum_trials}};
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc < 3) throw std::invalid_argument("usage: sowilo_manifold_benchmark backend output.json");
+        auto device = sowilo::test::device(argv[1]);
+        Json report{
+            {"device", device.name()},
+            {"width", 8},
+            {"height", 8},
+            {"note",
+             "Calibrated fixed sample counts from a separate pilot; actual times reported. mnee_4 is the enhanced solver with four surface seeds, not the historical five-point binary."},
+            {"runs", Json::array()}};
+        for (bool glass : {false, true}) {
+            const auto host = fixture(glass);
+            const auto scene = upload_scene(device, host);
+            const auto reference = quadrature(glass, false);
+            for (const auto method : methods) {
+                const auto pilot_settings = settings(method, 190731);
+                const auto pilot_resources = prepare_render_resources(device, host, pilot_settings);
+                MegaPathIntegrator pilot(device, scene, pilot_resources, 8, 8, pilot_settings);
+                (void)pilot.render_batch(64);
+                const auto calibration = pilot.render_batch(64);
+                const auto calibrated =
+                    static_cast<unsigned>(std::clamp(500. / calibration.cpu_ms * 64., 128., 65536.));
+                const auto target = ((calibrated + 63u) / 64u) * 64u;
+                for (unsigned seed = 1; seed <= 8; ++seed) {
+                    const auto config = settings(method, 92717u * seed + 137u);
+                    const auto resources = prepare_render_resources(device, host, config);
+                    MegaPathIntegrator integrator(device, scene, resources, 8, 8, config);
+                    double elapsed = 0.;
+                    for (unsigned i = 0; i < 2; ++i) elapsed += integrator.render_batch(64).cpu_ms;
+                    Json run{{"scene", glass ? "glass" : "metal"},
+                             {"method", method.name},
+                             {"seed", config.seed},
+                             {"reference", {reference.x, reference.y, reference.z}},
+                             {"target_ms", 500.},
+                             {"calibration_ms", calibration.cpu_ms},
+                             {"equal_samples", measure(integrator, reference, elapsed)}};
+                    while (integrator.completed_spp() < target) elapsed += integrator.render_batch(64).cpu_ms;
+                    run["calibrated_time"] = measure(integrator, reference, elapsed);
+                    report["runs"].push_back(run);
+                    std::ofstream(argv[2]) << report.dump(2) << '\n';
+                    std::cout << (glass ? "glass" : "metal") << ' ' << method.name << " seed=" << seed
+                              << " spp=" << target << " ms=" << elapsed << std::endl;
+                }
+            }
+        }
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

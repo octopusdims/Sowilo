@@ -145,7 +145,7 @@ or an equal-time rendering benchmark.
 
 `--manifold-method sms` (or scene `integrator.manifold_method: "sms"`)
 enables stochastic root sampling for smooth conductor/dielectric chains and
-area lights. Explicit `mnee` retains the finite-bank method; `--mnee` and the
+area, point, spot, directional and environment lights. Explicit `mnee` retains the finite-bank method; `--mnee` and the
 existing scene boolean retain their defaults. `--sms-trial-batch N` / scene
 `sms_trial_batch` accepts 1..64, default 4. This controls scheduling only, not a
 maximum waiting time or a contribution cutoff.
@@ -179,9 +179,28 @@ replace, the finite probability-model tests.
 
 Still pending: the local block-tridiagonal manifold constraint solver (the
 stochastic backend currently uses the direction-space solver), rough GGX and
-mapped-normal densities/differentials, additional endpoint measures, compact
-queue scheduling and the complete equal-time benchmark suite. In particular,
+mapped-normal densities/differentials, compact queue scheduling and the complete equal-time benchmark suite. In particular,
 the smooth-path partition must not be applied to rough paths until conditional
 microfacet variables and change-of-measure factors are implemented on both
 SMS and PT sides. FP32 solver and root-matching tolerances remain numerical
 limitations; these tests do not establish strict numerical unbiasedness.
+
+### Stochastic endpoint measures
+
+SMS samples the existing light selection distribution once. Area endpoints keep
+position constraints and their area PDF. Point and spot endpoints use fixed
+positions and a discrete source PMF, with the constraint-plane projected cosine
+removed from the geometric factor; spot falloff uses the final light segment.
+Directional and environment endpoints constrain the outgoing chain direction.
+Their derivatives and geometric factors live in direction space; directional
+sources use a discrete PMF and environment sources retain the existing
+importance-sampled solid-angle density. Infinite visibility segments preserve
+the ordinary medium transmittance path.
+
+Only area/environment paths receive complementary PT allocation. Delta source
+caustics use the full SMS estimate over its solver support, without the probe
+gate. The environment escape term probes the same direction-endpoint root
+distribution as SMS. `sowilo_sms_endpoints_tests` checks point, spot and
+directional mirror paths against independent formulas and checks environment
+allocation against high-sample PT. Volumetric emission endpoints remain outside
+this extension.

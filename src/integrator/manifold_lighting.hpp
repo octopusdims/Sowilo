@@ -9,6 +9,7 @@ namespace sowilo::gpu::manifold {
 struct LightConnection {
     AreaSample light{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}}, area_pdf(Float{0.f}),
                      Bool{false}};
+    Var<bool> directional{false};
     Connection path;
     Var<float> root_pmf{1.f};
 };
@@ -64,43 +65,56 @@ inline Float3 incident_radiance(const GpuScene &scene, const GpuMaterials &mater
     Var<runes::float3> normal = receiver.ng.load(), error = receiver.position_error.load();
     Var<std::uint32_t> event_index = 0u;
     const auto &light = connection.light;
-    const Target target{light.position.load(), light.normal.load()};
-    const auto traced =
-        walk(scene, materials, receiver, target, connection.path.direction.load(), connection.path.chain,
-             [&](V3 from, V3 to, V3 direction, const Hit &hit, bool boundary) {
-                 Var<runes::float3> end_normal = light.normal.load(), end_error = light.position_error.load(),
-                                    traversal_error = light.traversal_error.load();
-                 if (boundary) {
-                     const auto surface = surface_interaction(scene, hit, -direction, Float{0.f});
-                     end_normal.store(surface.ng.load());
-                     end_error.store(surface.position_error.load());
-                     traversal_error.store(surface.traversal_error.load());
-                     if (scene.has_medium_interfaces) {
-                         const auto flags = extract<3>(scene.instance_media->read(hit.instance_index));
-                         if_((flags & 1u) != 0u, [&] { end_normal.store(boundary_normal(scene, hit)); });
-                     }
-                 }
-                 const auto shadow = area_shadow_ray(from, normal.load(), to, end_normal.load(), direction,
-                                                     error.load(), end_error.load(), traversal_error.load());
-                 tr.store(tr.load() * connection_transmittance(scene, materials, volumes, shadow, Float{0.f},
-                                                               Float{0.f}, UInt{0u}, sampling::pcg_step(volume_seed),
-                                                               medium.load(), invalid, method, options));
-                 if (boundary && scene.has_medium_interfaces) {
-                     const auto flags = extract<3>(scene.instance_media->read(hit.instance_index));
-                     const auto null_boundary = (flags & 2u) != 0u;
-                     Var<bool> transmission = null_boundary;
-                     if_(!null_boundary, [&] {
-                         transmission.store(extract<1>(connection.path.chain.vertices.read(event_index.load())) ==
-                                            static_cast<unsigned>(Event::Transmission));
-                     });
-                     if_(transmission.load(), [&] {
-                         medium.store(medium_on_side(scene, hit, end_normal.load(), direction, medium.load()));
-                     });
-                     if_(!null_boundary, [&] { event_index.store(event_index.load() + 1u); });
-                 }
-                 normal.store(end_normal.load());
-                 error.store(end_error.load());
-             });
+    const Target target{light.position.load(), light.normal.load(), connection.directional.load()};
+    const auto traced = walk(
+        scene, materials, receiver, target, connection.path.direction.load(), connection.path.chain,
+        [&](V3 from, V3 to, V3 direction, const Hit &hit, bool boundary) {
+            Var<runes::float3> end_normal = light.normal.load(), end_error = light.position_error.load(),
+                               traversal_error = light.traversal_error.load();
+            if (boundary) {
+                const auto surface = surface_interaction(scene, hit, -direction, Float{0.f});
+                end_normal.store(surface.ng.load());
+                end_error.store(surface.position_error.load());
+                traversal_error.store(surface.traversal_error.load());
+                if (scene.has_medium_interfaces) {
+                    const auto flags = extract<3>(scene.instance_media->read(hit.instance_index));
+                    if_((flags & 1u) != 0u, [&] { end_normal.store(boundary_normal(scene, hit)); });
+                }
+            }
+            auto attenuate = [&](const Ray &shadow) {
+                tr.store(tr.load() * connection_transmittance(scene, materials, volumes, shadow, Float{0.f}, Float{0.f},
+                                                              UInt{0u}, sampling::pcg_step(volume_seed), medium.load(),
+                                                              invalid, method, options));
+            };
+            auto finite_segment = [&] {
+                attenuate(area_shadow_ray(from, normal.load(), to, end_normal.load(), direction, error.load(),
+                                          end_error.load(), traversal_error.load()));
+            };
+            if (boundary)
+                finite_segment();
+            else
+                if_else(
+                    connection.directional.load(),
+                    [&] {
+                        attenuate(Ray{offset_ray_origin(from, normal.load(), direction, error.load()),
+                                      Float3{direction}, Float{0.f}, Float{ray_max}});
+                    },
+                    finite_segment);
+            if (boundary && scene.has_medium_interfaces) {
+                const auto flags = extract<3>(scene.instance_media->read(hit.instance_index));
+                const auto null_boundary = (flags & 2u) != 0u;
+                Var<bool> transmission = null_boundary;
+                if_(!null_boundary, [&] {
+                    transmission.store(extract<1>(connection.path.chain.vertices.read(event_index.load())) ==
+                                       static_cast<unsigned>(Event::Transmission));
+                });
+                if_(transmission.load(),
+                    [&] { medium.store(medium_on_side(scene, hit, end_normal.load(), direction, medium.load())); });
+                if_(!null_boundary, [&] { event_index.store(event_index.load() + 1u); });
+            }
+            normal.store(end_normal.load());
+            error.store(end_error.load());
+        });
     if_(!traced.valid.load(), [&] { tr.store(runes::float3{}); });
     return scale(tr.load() * light.radiance.load() * connection.path.weight.load(),
                  connection.path.geometry.load() / (light.pdf.value.load() * connection.root_pmf.load()));

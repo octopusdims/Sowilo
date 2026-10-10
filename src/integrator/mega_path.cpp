@@ -111,7 +111,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     const auto materials = resources.materials;
     const auto volumes = resources.volumes;
     const auto lights = resources.lights;
-    const bool mnee = settings.mnee && lights.area.count &&
+    const bool mnee = settings.mnee &&
+                      (settings.manifold_method == ManifoldMethod::Sms ? lights.count : lights.area.count) &&
                       (has_feature(materials.features, SceneFeature::Dielectric) ||
                        has_feature(materials.features, SceneFeature::Conductor)) &&
                       !has_feature(materials.features, SceneFeature::Cutouts);

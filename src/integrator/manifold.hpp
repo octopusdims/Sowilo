@@ -14,6 +14,7 @@ enum class SolveFailure : unsigned { None, Seed, Projection, Singular, Arithmeti
 
 struct Target {
     Float3 position, normal;
+    Bool directional{false};
 };
 struct Connection {
     Var<bool> valid{false};
@@ -143,20 +144,35 @@ Walk walk(const GpuScene &scene, const GpuMaterials &materials, const Surface &r
                                               surface.position_error.load()));
            });
     if_(chain.valid.load() & (chain.count.load() > 0u) & (result.vertices.load() == chain.count.load()), [&] {
-        const auto cosine = dot3(ray.direction.load(), target.normal);
-        if_(absolute(cosine) > 1e-7f, [&] {
-            const auto end = dot3(target.position - origin.load(), target.normal) / cosine;
-            if_(end > 0.f, [&] {
-                result.position.store(origin.load() + scale(ray.direction.load(), end));
+        if_else(
+            target.directional,
+            [&] {
+                result.position.store(ray.direction.load());
                 result.last_direction.store(ray.direction.load());
-                const auto distance = dot3(result.position.load() - ray.position.load(), ray.direction.load());
-                result.dpdu.store(ray.intersect_derivative(ray.dpdu.load(), ray.dddu.load(), distance, target.normal));
-                result.dpdv.store(ray.intersect_derivative(ray.dpdv.load(), ray.dddv.load(), distance, target.normal));
-                result.valid.store(true);
-                const Hit endpoint{Bool{false}, Float{end}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
-                segment(ray.position.load(), result.position.load(), ray.direction.load(), endpoint, false);
+                result.dpdu.store(ray.dddu.load());
+                result.dpdv.store(ray.dddv.load());
+                result.valid.store(dot3(ray.direction.load(), target.normal) > 0.f);
+                const Hit endpoint{Bool{false}, Float{ray_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+                segment(ray.position.load(), ray.position.load(), ray.direction.load(), endpoint, false);
+            },
+            [&] {
+                const auto cosine = dot3(ray.direction.load(), target.normal);
+                if_(absolute(cosine) > 1e-7f, [&] {
+                    const auto end = dot3(target.position - origin.load(), target.normal) / cosine;
+                    if_(end > 0.f, [&] {
+                        result.position.store(origin.load() + scale(ray.direction.load(), end));
+                        result.last_direction.store(ray.direction.load());
+                        const auto distance = dot3(result.position.load() - ray.position.load(), ray.direction.load());
+                        result.dpdu.store(
+                            ray.intersect_derivative(ray.dpdu.load(), ray.dddu.load(), distance, target.normal));
+                        result.dpdv.store(
+                            ray.intersect_derivative(ray.dpdv.load(), ray.dddv.load(), distance, target.normal));
+                        result.valid.store(true);
+                        const Hit endpoint{Bool{false}, Float{end}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+                        segment(ray.position.load(), result.position.load(), ray.direction.load(), endpoint, false);
+                    });
+                });
             });
-        });
     });
     return result;
 }
@@ -173,9 +189,13 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                         const Target &target, const Chain &chain, V3 seed) {
     Connection result;
     result.chain.store(chain);
-    const auto delta = target.position - receiver.position.load();
-    const auto distance2 = dot3(delta, delta);
-    const auto distance_scale = maximum(sqrt(distance2), 1e-20f);
+    Var<runes::float3> endpoint_position = target.position;
+    Var<float> distance2 = dot3(target.position - receiver.position.load(), target.position - receiver.position.load());
+    if_(target.directional, [&] {
+        endpoint_position.store(target.normal);
+        distance2.store(1.f);
+    });
+    const auto distance_scale = maximum(sqrt(distance2.load()), 1e-20f);
     const Frame endpoint_frame{target.normal};
     Var<runes::float3> direction = normalized(seed), best_direction = direction.load(), step = runes::float3{};
     Var<float> best_error = std::numeric_limits<float>::max();
@@ -185,7 +205,7 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
         for_(0u, 64u, 1u, [&](UInt iteration) {
             const auto path = walk(scene, materials, receiver, target, direction.load(), result.chain,
                                    [](V3, V3, V3, const Hit &, bool) {});
-            const auto residual = path.position.load() - target.position;
+            const auto residual = path.position.load() - endpoint_position.load();
             const auto normalized_residual = scale(residual, 1.f / distance_scale);
             const auto error = dot3(normalized_residual, normalized_residual);
             if_(path.valid.load() & (error < best_error.load()), [&] {
@@ -211,7 +231,7 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                 // Keep angular convergence and allow for amplified roundoff;
                 // this small FP32 allowance is not a universal error bound.
                 const auto norm_j = scale_j * sqrt(an * an + bn * bn + cn * cn + dn * dn);
-                const auto tolerance = (1e-5f * sqrt(distance2) + 0x1p-21f * norm_j) / distance_scale;
+                const auto tolerance = (1e-5f * sqrt(distance2.load()) + 0x1p-21f * norm_j) / distance_scale;
                 if_((error <= tolerance * tolerance) & (du * du + dv * dv <= angular_tolerance * angular_tolerance),
                     [&] {
                         result.geometry.store((1.f / (scale_j * absolute(determinant))) / scale_j);

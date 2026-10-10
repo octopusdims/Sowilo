@@ -30,11 +30,14 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film Runes::Interpreter
         sowilo_device)
     target_compile_definitions(sowilo_aov_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-    foreach(suite IN ITEMS mega_path alpha_visibility manifold manifold_roots sms)
+    foreach(suite IN ITEMS mega_path alpha_visibility manifold manifold_roots sms sms_endpoints)
         add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
         target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_integrator sowilo_scene Runes::Interpreter
             sowilo_device)
     endforeach()
+    add_executable(sowilo_manifold_benchmark manifold_benchmark.cpp)
+    target_link_libraries(sowilo_manifold_benchmark PRIVATE sowilo_integrator sowilo_scene Runes::Interpreter
+        sowilo_device nlohmann_json::nlohmann_json)
     target_compile_definitions(sowilo_mega_path_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()
 foreach(suite IN ITEMS film_response numerical_diagnostics camera sampling matte bsdf conductor dielectric
