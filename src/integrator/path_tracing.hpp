@@ -27,6 +27,7 @@ struct PathContext {
     runes::Buffer<runes::uint3> counts, prior_counts, direct_counts, prior_direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels, prior_invalid;
     std::uint32_t sms_queue_budget_bytes{64u * 1024u * 1024u};
+    runes::Buffer<std::uint32_t> execution_counts;
 };
 
 // These aggregates only borrow objects created by trace_paths. Constructing

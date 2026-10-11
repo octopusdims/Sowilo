@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <chrono>
+#include <array>
 #include <runes/ir/pipeline.hpp>
 
 namespace sowilo {
@@ -16,9 +17,18 @@ struct RenderResources;
 struct SmsStatistics {
     std::uint64_t dispatches{}, queue_capacity_bytes{}, inverse_jobs{}, inverse_trials{}, maximum_trials{};
     // Dispatches whose downloaded flags request another inverse-probability batch.
-    // Unlike the job statistics above, this covers all image tiles in the session.
+    // This includes unfinished/cancelled work as well as published batches.
     std::uint64_t inverse_resume_dispatches{};
     std::uint32_t completed_image_rows{};
+    // Completed jobs in the latest published batch, bucketed by floor(log2(K)).
+    std::array<std::uint64_t, 64> inverse_trial_histogram{};
+    std::uint64_t session_inverse_jobs{}, session_inverse_trials{};
+    std::uint64_t session_maximum_trials{};
+    std::array<std::uint64_t, 64> session_trial_histogram{};
+    // Optional executed-work counters, including retries and cancelled work:
+    // rays, six failure categories, successes, initial/gate/inverse/PT solves,
+    // matching roots, comparisons, reserved, overflow. See execution_counters.hpp.
+    std::array<std::uint64_t, 16> execution{};
 };
 
 class MegaPathIntegrator {
@@ -44,9 +54,9 @@ class MegaPathIntegrator {
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
                                                runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
     bool cancel_pending_batch();
-    // Inverse counts cover the final image strip of the latest completed batch.
+    // Inverse counts cover all tiles of the latest published batch.
     // The queue budget has a minimum allocation of one full image row.
-    // During a pending batch only host counters and completed rows are returned.
+    // Pending/cancelled work does not change published inverse counts.
     // Dispatches cover the session.
     [[nodiscard]] SmsStatistics sms_statistics() const;
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;

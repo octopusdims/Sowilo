@@ -286,6 +286,8 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         });
         Json metadata = configuration;
         metadata["numerics"] = {{"enabled", numerical_checks}, {"failed_pixels", 0}};
+        if (o.manifold_statistics)
+            metadata["manifold_statistics"] = manifold_statistics_record(renderer->sms_statistics());
         if (o.volume_statistics) {
             const auto counts = renderer->volume_statistics();
             metadata["volume_statistics"] = {{"coefficient_queries", counts.coefficient_queries},

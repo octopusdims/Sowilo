@@ -102,9 +102,11 @@ int main() {
         scene.settings.manifold_seed_points = 64u;
         scene.settings.manifold_method = sowilo::ManifoldMethod::Sms;
         scene.settings.sms_trial_batch = 7u;
+        scene.settings.manifold_statistics = true;
         sowilo::RenderOptions inherited;
         sowilo::adopt_scene_render(inherited, scene);
-        check(inherited.manifold_method == sowilo::ManifoldMethod::Sms && inherited.sms_trial_batch == 7u,
+        check(inherited.manifold_method == sowilo::ManifoldMethod::Sms && inherited.sms_trial_batch == 7u &&
+                  inherited.manifold_statistics,
               "scene SMS settings adopted");
         check(inherited.manifold_seed_points == 64u, "scene manifold seed count is adopted");
         inherited.manifold_seed_points = 8u;

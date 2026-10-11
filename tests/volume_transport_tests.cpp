@@ -13,6 +13,7 @@
 #include "integrator/medium_boundary.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
+#include "manifold_mapped_scene.hpp"
 #include "volume_test_upload.hpp"
 #include "volume/volume_arena.hpp"
 #include "reference/volume_traversal.hpp"
@@ -1282,6 +1283,41 @@ void urm_batch_publication(Device &device, bool native, bool mapped = false) {
           "URM statistics included discarded attempts");
     check(whole.numerical_failure_pixels() == 0 && split.numerical_failure_pixels() == 0, "URM batch numerical status");
 }
+void sms_urm_scattering(Device &device) {
+    auto host = sowilo::test::manifold_fixture::mapped_glass_scene(0u);
+    host.media.push_back(
+        {.name = "absorbing grid", .kind = MediumKind::Grid, .sigma_a = {.2f, .3f, .4f}, .grid = constant_grid()});
+    host.volumes.push_back({.name = "mapped caustic volume", .medium_index = 0u, .bounds = {{0, 0, 0}, {7, 7, 7}}});
+    for (unsigned axis = 0; axis < 3; ++axis) host.volumes[0].object_to_world(axis, 3) = -3.f;
+    RenderSettings settings{.seed = 92717,
+                            .depth = 2,
+                            .aovs = 15u,
+                            .mnee = true,
+                            .manifold_method = ManifoldMethod::Sms,
+                            .sms_trial_batch = 1u};
+    settings.transmittance = TransmittanceKind::UnbiasedRayMarching;
+    settings.volume_sampling = VolumeSamplingKind::Functional;
+    settings.volume_statistics = true;
+    const auto geometry = upload_scene(device, host);
+    const auto resources = prepare_render_resources(device, host, settings);
+    MegaPathIntegrator whole(device, geometry, resources, 4, 4, settings);
+    (void)whole.render_batch(32u);
+    MegaPathIntegrator split(device, geometry, resources, 4, 4, settings);
+    (void)split.render_batch(13u);
+    (void)split.render_batch(19u);
+    same_film(whole.film(), split.film(), "nonzero-depth mapped URM split replay");
+    for (auto aov : {Aov::Shadow, Aov::Ng, Aov::Ns, Aov::NsRaw})
+        same_film(whole.aov(aov), split.aov(aov), "nonzero-depth mapped URM AOV replay");
+    check(mean(whole.film()).x > 0.f, "mapped URM scattering is black");
+    const auto a = whole.volume_statistics(), b = split.volume_statistics();
+    check(a.coefficient_queries > 0 && a.coefficient_queries == b.coefficient_queries &&
+              a.emission_queries == b.emission_queries && a.intervals == b.intervals,
+          "mapped scattering URM counts discarded attempts");
+    check(whole.sms_statistics().inverse_resume_dispatches > 0u,
+          "mapped scattering URM must resume actual inverse trials");
+    check(whole.numerical_failure_pixels() == 0u && split.numerical_failure_pixels() == 0u,
+          "mapped scattering URM numerical failure");
+}
 void absorption_primary(Device &device) {
     auto host = slab();
     host.media[0].kind = MediumKind::Grid;
@@ -2425,8 +2461,9 @@ int main(int argc, char **argv) {
                 const std::string_view selection{argv[2]};
                 const bool production =
                     std::string_view{name} == "urm_batch_publication" ||
-                    std::string_view{name} == "sms_urm_publication" || std::string_view{name} == "renders" ||
-                    std::string_view{name} == "mesh_boundaries" || std::string_view{name} == "absorption_primary";
+                    std::string_view{name} == "sms_urm_publication" || std::string_view{name} == "sms_urm_scattering" ||
+                    std::string_view{name} == "renders" || std::string_view{name} == "mesh_boundaries" ||
+                    std::string_view{name} == "absorption_primary";
                 if (selection == "core" ? production : selection != name) return;
             }
             std::cout << name << " started" << std::endl;
@@ -2452,6 +2489,7 @@ int main(int argc, char **argv) {
         run("urm_scratch_replay", [&] { urm_scratch_replay(device, native ? 4096 : 256); });
         run("urm_batch_publication", [&] { urm_batch_publication(device, native); });
         if (native) run("sms_urm_publication", [&] { urm_batch_publication(device, native, true); });
+        if (native) run("sms_urm_scattering", [&] { sms_urm_scattering(device); });
         run("signed_collision_and_emission", [&] { signed_collision_and_emission(device); });
         run("shadow_roulette", [&] { shadow_roulette(device, native ? 32768 : 4096); });
         run("paper_control", [&] { paper_control(device, native ? 32768 : 4096); });

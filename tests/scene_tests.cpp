@@ -648,7 +648,8 @@ void test_scene_render(const std::filesystem::path &temp) {
           {"mnee", true},
           {"manifold_seed_points", 32},
           {"manifold_method", "sms"},
-          {"sms_trial_batch", 7}}},
+          {"sms_trial_batch", 7},
+          {"manifold_statistics", true}}},
         {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
         {"media",
          Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}}})},
@@ -661,7 +662,7 @@ void test_scene_render(const std::filesystem::path &temp) {
               scene.settings.sampler == SamplerKind::Sobol &&
               scene.settings.transmittance == TransmittanceKind::UnbiasedRayMarching && scene.settings.mnee &&
               scene.settings.manifold_seed_points == 32u && scene.settings.manifold_method == ManifoldMethod::Sms &&
-              scene.settings.sms_trial_batch == 7u,
+              scene.settings.sms_trial_batch == 7u && scene.settings.manifold_statistics,
           "integrator render settings parsed");
     check(scene.output_file && scene.output_file->filename() == "box.exr" &&
               scene.display.mapping == ToneMapping::Reinhard && scene.display.exposure_ev == -1.5f &&

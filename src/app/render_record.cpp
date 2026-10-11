@@ -3,6 +3,7 @@
 #include "app/volume_metadata.hpp"
 #include "core/path.hpp"
 #include "scene/scene.hpp"
+#include "integrator/mega_path.hpp"
 #include <runes/ir/pipeline.hpp>
 #include <nlohmann/json.hpp>
 #include <array>
@@ -10,6 +11,38 @@
 
 namespace sowilo {
 using Json = nlohmann::json;
+Json manifold_statistics_record(const SmsStatistics &s) {
+    const auto &e = s.execution;
+    const auto solves = double(e[8]) + double(e[9]) + double(e[10]) + double(e[11]);
+    return {{"dispatches", s.dispatches},
+            {"inverse_resume_dispatches", s.inverse_resume_dispatches},
+            {"queue_peak_bytes", s.queue_capacity_bytes},
+            {"completed_inverse_jobs", s.session_inverse_jobs},
+            {"completed_inverse_trials", s.session_inverse_trials},
+            {"maximum_trials", s.session_maximum_trials},
+            {"log2_trial_histogram", s.session_trial_histogram},
+            {"mean_trials",
+             s.session_inverse_jobs ? double(s.session_inverse_trials) / double(s.session_inverse_jobs) : 0.},
+            {"last_batch_maximum_trials", s.maximum_trials},
+            {"last_batch_log2_trial_histogram", s.inverse_trial_histogram},
+            {"executed_ray_queries", e[0]},
+            {"executed_solve_failures",
+             {{"unspecified", e[1]},
+              {"seed", e[2]},
+              {"projection", e[3]},
+              {"singular", e[4]},
+              {"arithmetic", e[5]},
+              {"iteration_limit", e[6]}}},
+            {"executed_solve_successes", e[7]},
+            {"solve_success_rate", solves ? Json(double(e[7]) / solves) : Json(nullptr)},
+            {"root_match_rate", e[13] ? Json(double(e[12]) / double(e[13])) : Json(nullptr)},
+            {"executed_solves_by_phase",
+             {{"initial", e[8]}, {"sms_allocation", e[9]}, {"inverse", e[10]}, {"pt_allocation", e[11]}}},
+            {"root_matches", e[12]},
+            {"root_comparisons", e[13]},
+            {"execution_scope",
+             "All dispatched work including replay and cancellation; completed estimates exclude cancelled batches"}};
+}
 Json render_configuration(const RenderOptions &o, const HostScene &host, const OutputPlan &plan) {
     Json configuration{{"scene", utf8_path(std::filesystem::absolute(o.scene))},
                        {"width", o.width},
@@ -27,6 +60,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"mnee", o.mnee},
                        {"manifold_method", manifold_method_name(o.manifold_method)},
                        {"sms_trial_batch", o.sms_trial_batch},
+                       {"manifold_statistics", o.manifold_statistics},
                        {"manifold_seed_points", o.manifold_seed_points},
                        {"transmittance", transmittance_name(o.transmittance)},
                        {"volume_sampling", volume_sampling_name(o.volume_sampling)},

@@ -80,6 +80,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         return make_uint2(dispatch_id().x, dispatch_id().y + first_row);
     }();
     const auto x = extract<0>(coordinates), y = extract<1>(coordinates), pixel = y * width + x;
+    if (!context.execution_counts.empty())
+        for_(ExecutionCounters::count,
+             [&](UInt i) { context.execution_counts->write(pixel * ExecutionCounters::count + i, 0u); });
     if (!sample_continuation) queue_pixel.store(pixel);
     const auto replay = (extract<3>(bounds) & 1u) != 0u;
     Var<std::uint32_t> first_offset = 0u;
@@ -181,6 +184,9 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         Var<std::uint32_t> invalid = 0u;
         auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
         auto scene = scene_template;
+        if (!context.execution_counts.empty())
+            scene.execution_counters = std::make_shared<ExecutionCounters>(
+                ExecutionCounters{context.execution_counts, UInt{pixel * ExecutionCounters::count}});
         Var<float> time = camera_settings.shutter_open;
         if (camera_settings.shutter_close > camera_settings.shutter_open)
             time.store(time.load() +

@@ -91,18 +91,26 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
 
 inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                               const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng,
-                              const OffsetNormals *offsets = nullptr, const Configuration *configuration = nullptr) {
+                              const OffsetNormals *offsets = nullptr, const Configuration *configuration = nullptr,
+                              U phase = UInt{3u}) {
+    if (scene.execution_counters) scene.execution_counters->add(8u + phase);
     const auto direction = random_direction(seeds, scene, materials, receiver, target, rng, configuration);
     const auto events = sampling::pcg_step(rng);
-    if (seeds.mapped)
-        return sms_mapped_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets,
-                                        configuration);
-    return sms_solver::solve(scene, materials, receiver, target, budget, direction, events, offsets, configuration);
+    auto result = seeds.mapped ? sms_mapped_solver::solve(scene, materials, receiver, target, budget, direction, events,
+                                                          offsets, configuration)
+                               : sms_solver::solve(scene, materials, receiver, target, budget, direction, events,
+                                                   offsets, configuration);
+    if (scene.execution_counters)
+        if_else(
+            result.valid.load(), [&] { scene.execution_counters->add(UInt{7u}); },
+            [&] { scene.execution_counters->add(1u + result.failure.load()); });
+    return result;
 }
 
 inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &materials, const Connection &candidate,
                              const Chain &chain, V3 direction, const Bool &reversed) {
     Var<bool> same = same_root(candidate, chain, direction, reversed);
+    if (scene.execution_counters) scene.execution_counters->add(UInt{13u});
     if (chain.mapped)
         if_(same.load(), [&] {
             for_(chain.count.load(), [&](UInt i) {
@@ -111,6 +119,7 @@ inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &material
                                                             chain.mapping_points.read(i)));
             });
         });
+    if (scene.execution_counters) if_(same.load(), [&] { scene.execution_counters->add(UInt{12u}); });
     return same.load();
 }
 
@@ -161,8 +170,8 @@ inline void queued_root_sample(const GpuScene &scene, const GpuMaterials &materi
                if_((phase.load() == 2u) & ((complete.load() != 0u) | (inverse_trials.load() == workspace.trial_batch)),
                    [&] { break_(); });
                configuration.enabled.store(phase.load() != 1u);
-               const auto candidate =
-                   sample_root(scene, materials, seeds, receiver, target, budget, rng, offsets, &configuration);
+               const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng, offsets,
+                                                  &configuration, phase.load());
                if_(phase.load() == 0u, [&] {
                    result.path.store(candidate);
                    result.path.valid.store(

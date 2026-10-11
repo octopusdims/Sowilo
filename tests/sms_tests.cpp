@@ -3,11 +3,12 @@ namespace {
 using namespace sowilo::test::manifold_fixture;
 std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials, unsigned spp, bool statistics = false,
                          bool split = false, unsigned queue_budget = 64u * 1024u * 1024u, unsigned width = 8u,
-                         unsigned height = 8u) {
+                         unsigned height = 8u, SmsStatistics *statistics_result = nullptr) {
     const auto scene = upload_scene(device, host);
     RenderSettings settings{
         .seed = 92717, .depth = 2, .mnee = true, .manifold_method = ManifoldMethod::Sms, .sms_trial_batch = trials};
     settings.volume_statistics = statistics;
+    settings.manifold_statistics = statistics;
     const bool mapped = !host.textures.empty();
     if (mapped) settings.aovs = aov_bit(Aov::Ng) | aov_bit(Aov::Ns) | aov_bit(Aov::NsRaw);
     const auto resources = prepare_render_resources(device, host, settings);
@@ -23,6 +24,24 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
     check(integrator.completed_spp() == spp, "all samples complete after queue drain");
     check(integrator.numerical_failure_pixels() == 0u, "SMS render has no numerical failure");
     const auto queue = integrator.sms_statistics();
+    if (statistics_result) *statistics_result = queue;
+    check(queue.session_inverse_jobs > 0u && queue.session_inverse_trials >= queue.session_inverse_jobs,
+          "full-session inverse counts include completed jobs across tiles and submissions");
+    std::uint64_t histogram_jobs = 0u;
+    for (const auto jobs : queue.inverse_trial_histogram) histogram_jobs += jobs;
+    check(histogram_jobs == queue.inverse_jobs, "inverse tail histogram accounts for every published job");
+    if (statistics) {
+        const auto &e = queue.execution;
+        std::uint64_t outcomes = e[7];
+        for (unsigned i = 1u; i <= 6u; ++i) outcomes += e[i];
+        std::cout << "execution rays=" << e[0] << " initial=" << e[8] << " gate=" << e[9] << " inverse=" << e[10]
+                  << " pt=" << e[11] << " successes=" << e[7] << " matches=" << e[12] << '/' << e[13] << std::endl;
+        std::cout << "outcomes=" << outcomes << " failures=";
+        for (unsigned i = 1u; i <= 6u; ++i) std::cout << e[i] << ',';
+        std::cout << std::endl;
+        check(e[0] > 0u && outcomes == e[8] + e[9] + e[10] + e[11] && e[12] <= e[13],
+              "executed solves partition into success/failure outcomes and phases");
+    }
     check(queue.queue_capacity_bytes <= queue_budget, "image strips bound the queue allocation in this fixture");
     check(queue.dispatches >= 2u, "production rendering finishes scheduled dispatches");
     // A final tile (or final one-sample submission) may have no successful
@@ -54,6 +73,11 @@ std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials,
     }
     check(!prior_view.valid(), "new submissions invalidate earlier film views");
     check(integrator.cancel_pending_batch(), "cancel a batch after completed samples");
+    const auto cancelled_statistics = integrator.sms_statistics();
+    check(cancelled_statistics.session_inverse_jobs == queue.session_inverse_jobs &&
+              cancelled_statistics.session_inverse_trials == queue.session_inverse_trials &&
+              cancelled_statistics.inverse_trial_histogram == queue.inverse_trial_histogram,
+          "cancelled tiles never enter published inverse statistics");
     check(integrator.completed_spp() == spp && integrator.gpu_film().valid() && !prior_view.valid(),
           "cancellation restores the prior published film with a fresh validity token");
     const auto restored = integrator.film();
@@ -92,9 +116,18 @@ int main(int argc, char **argv) {
         const auto host = mapped ? mapped_glass_scene(0u) : two_mirrors();
         const auto spp = mapped ? 8u : 32u;
         const auto width = mapped ? 11u : 8u, height = mapped ? 7u : 8u;
+        SmsStatistics baseline;
         auto run = [&](unsigned trials, bool statistics = false, bool split = false,
                        unsigned budget = 64u * 1024u * 1024u) {
-            return render(device, host, trials, spp, statistics, split, budget, width, height);
+            SmsStatistics measured;
+            auto pixels = render(device, host, trials, spp, statistics, split, budget, width, height, &measured);
+            if (!baseline.session_inverse_jobs)
+                baseline = measured;
+            else
+                check(baseline.session_inverse_jobs == measured.session_inverse_jobs &&
+                          baseline.session_inverse_trials == measured.session_inverse_trials,
+                      "inverse totals are invariant under batch size, tile size, and cache policy");
+            return pixels;
         };
         const auto a = run(1u);
         const auto b = run(8u);

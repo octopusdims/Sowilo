@@ -10,6 +10,8 @@ struct CompilationDiagnostics;
 
 namespace sowilo {
 struct HostScene;
+struct SmsStatistics;
+[[nodiscard]] nlohmann::json manifold_statistics_record(const SmsStatistics &);
 // Serialization uses CPU data and diagnostic values, without creating a device.
 [[nodiscard]] nlohmann::json render_configuration(const RenderOptions &, const HostScene &, const OutputPlan &);
 [[nodiscard]] nlohmann::json render_output_manifest(const OutputPlan &);

@@ -5,6 +5,7 @@
 #include <memory>
 #include "core/dsl_math.hpp"
 #include "geometry/ray_state.hpp"
+#include "core/execution_counters.hpp"
 
 namespace sowilo {
 
@@ -43,6 +44,7 @@ struct GpuScene {
     runes::Buffer<runes::float3> velocities;
     // Populated only while recording a sample. The uploaded scene remains immutable.
     std::shared_ptr<const runes::Float> time;
+    std::shared_ptr<const gpu::ExecutionCounters> execution_counters;
 };
 
 // Builds static native structures and uploads shading data using only Runes.
@@ -57,8 +59,10 @@ struct GpuScene {
 namespace sowilo::gpu {
 inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+    if (scene.execution_counters) scene.execution_counters->add(UInt{0u});
     HitState result{scene.accel->trace_closest(ray)};
     for (const auto &moving : scene.moving) {
+        if (scene.execution_counters) scene.execution_counters->add(UInt{0u});
         Var<float> time = 0.f;
         if (scene.time) time.store(*scene.time);
         Var<float> limit = ray.t_max;
@@ -75,7 +79,10 @@ inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
 }
 inline Bool occluded_scene(const GpuScene &scene, const Ray &ray) {
     if (!scene.accel.valid()) return Bool{false};
-    if (scene.moving.empty()) return scene.accel->occluded(ray);
+    if (scene.moving.empty()) {
+        if (scene.execution_counters) scene.execution_counters->add(UInt{0u});
+        return scene.accel->occluded(ray);
+    }
     return trace_scene(scene, ray).hit;
 }
 } // namespace sowilo::gpu

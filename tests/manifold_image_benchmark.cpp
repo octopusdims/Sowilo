@@ -73,9 +73,14 @@ Json measure(MegaPathIntegrator &integrator, const std::vector<Vec3> &reference,
             {"queue_dispatches", queue.dispatches},
             {"inverse_resume_dispatches", queue.inverse_resume_dispatches},
             {"queue_bytes", queue.queue_capacity_bytes},
-            {"last_strip_inverse_jobs", queue.inverse_jobs},
-            {"last_strip_trials", queue.inverse_trials},
-            {"last_strip_max_trials", queue.maximum_trials}};
+            {"last_batch_inverse_jobs", queue.inverse_jobs},
+            {"last_batch_inverse_trials", queue.inverse_trials},
+            {"last_batch_max_trials", queue.maximum_trials},
+            {"last_batch_trial_histogram", queue.inverse_trial_histogram},
+            {"session_inverse_jobs", queue.session_inverse_jobs},
+            {"session_inverse_trials", queue.session_inverse_trials},
+            {"session_maximum_trials", queue.session_maximum_trials},
+            {"session_trial_histogram", queue.session_trial_histogram}};
 }
 HostScene fixture(std::string_view name) {
     if (name == "curved") {

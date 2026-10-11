@@ -150,6 +150,7 @@ struct RenderSettings {
     std::uint32_t manifold_seed_points{16u};
     ManifoldMethod manifold_method{ManifoldMethod::Mnee};
     std::uint32_t sms_trial_batch{4u};
+    bool manifold_statistics{};
     VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
     VolumeDirectionGuideKind volume_direction_guide{VolumeDirectionGuideKind::Phase};
 };

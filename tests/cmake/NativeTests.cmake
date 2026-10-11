@@ -34,7 +34,7 @@ sowilo_add_budgeted_test(sowilo.volume_transport.${backend} RELEASE_TIMEOUT 300
     COMMAND sowilo_volume_transport_tests ${backend} transport)
 # These production renderer contracts retain their full checks in
 # individual tests, alongside every transport contract below.
-foreach(contract IN ITEMS urm_batch_publication sms_urm_publication renders mesh_boundaries absorption_primary)
+foreach(contract IN ITEMS urm_batch_publication sms_urm_publication sms_urm_scattering renders mesh_boundaries absorption_primary)
     sowilo_add_budgeted_test(sowilo.volume_transport_${contract}.${backend} RELEASE_TIMEOUT 300
         COMMAND sowilo_volume_transport_tests ${backend} ${contract})
 endforeach()

@@ -474,3 +474,28 @@ regressions pass all six schedules, including cancellation and AOV publication;
 the rough queue, three constant-roughness energy cases, endpoint suite and
 block solver regressions pass as well. The finite model checks both uniform
 32-probe and shared path-dependent 1/32-probe allocation over eight seeds.
+
+### Session statistics and mapped URM at nonzero depth
+
+The next implementation checkpoint replaces final-tile inverse readback with
+aggregation before every tile is reused. Counts, maximum waiting time and a
+64-bin floor(log2(K)) histogram are published transactionally with the completed
+batch, with separate session totals. Cancellation retains the previous published
+statistics. The histogram reports bounded ranges, not exact percentile values.
+
+`--manifold-statistics` (scene field `integrator.manifold_statistics`) enables
+executed ray-query counts, solve outcomes by failure category, solve counts by
+initial/allocation/inverse/PT-allocation phase, and root matches/comparisons.
+Executed work includes retries and cancellation; accepted inverse counts do not.
+Instrumentation consumes no random numbers. It adds buffer traffic and readback,
+so performance measurements leave it disabled and use separate diagnostic runs.
+The render record includes these fields alongside existing compile/render timings.
+Counters detect overflow rather than wrapping silently.
+
+The `sms_urm_scattering` Vulkan regression uses visible mapped rough glass,
+a diffuse receiver, a point emitter and an absorbing density grid at depth two.
+It compares 32 spp against 13+19 spp with bit-identical beauty/AOV output and
+volume counters, requires nonzero radiance and actual inverse continuation, and
+checks numerical status. The original depth-zero publication test remains a
+separate scratch/prefix regression. This establishes one real mapped-volume
+combination, not exhaustive coverage of all scattering media and map types.

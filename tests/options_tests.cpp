@@ -342,6 +342,7 @@ int main() {
               "SMS method is selectable");
         check(parse({"a.json", "--manifold-method", "mnee"}).mnee, "explicit method enables manifold sampling");
         check(parse({"a.json", "--sms-trial-batch", "8"}).sms_trial_batch == 8u, "SMS trial batch");
+        check(parse({"a.json", "--manifold-statistics"}).manifold_statistics, "SMS execution statistics");
         rejects({"a.json", "--manifold-method", "unknown"});
         rejects({"a.json", "--sms-trial-batch", "0"});
         rejects({"a.json", "--sms-trial-batch", "65"});

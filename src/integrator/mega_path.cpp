@@ -3,6 +3,7 @@
 #include "core/runes.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <limits>
 #include <stdexcept>
@@ -39,7 +40,10 @@ struct MegaPathIntegrator::Impl {
     std::uint32_t depth{};
     std::size_t sms_capacity{};
     std::uint64_t sms_dispatches{}, sms_inverse_resumes{};
-    std::uint32_t sms_last_first{}, sms_last_count{}, sms_last_pixel_first{};
+    SmsStatistics sms_published;
+    std::array<std::uint64_t, 16> execution_totals{};
+    runes::Buffer<std::uint32_t> execution_counts;
+    std::uint32_t sms_last_count{};
     std::uint32_t sms_queue_budget_bytes{};
     runes::Buffer<runes::uint4> sms_jobs;
     runes::Buffer<std::uint32_t> sms_pending;
@@ -51,6 +55,7 @@ struct MegaPathIntegrator::Impl {
     struct Pending {
         runes::Submission submission;
         runes::Readback<std::uint32_t> required, sms_required;
+        runes::Readback<std::uint32_t> execution_required;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
         std::uint32_t first_row{}, strip_rows{};
@@ -60,8 +65,44 @@ struct MegaPathIntegrator::Impl {
         double elapsed_ms{};
         bool committing{};
         std::uint32_t attempts{};
+        SmsStatistics sms_statistics;
     };
     std::optional<Pending> pending;
+    void collect_execution(Pending &work) {
+        if (execution_counts.empty()) return;
+        const auto data = check_gpu(work.execution_required.wait());
+        const auto first = mapped_sms ? work.first_pixel : work.first_row * width;
+        const auto count = mapped_sms ? std::min(work.tile_pixels, width * height - first) : work.strip_rows * width;
+        for (std::size_t pixel = first; pixel < std::size_t(first) + count; ++pixel)
+            for (unsigned i = 0; i < execution_totals.size(); ++i) {
+                const auto value = data[pixel * execution_totals.size() + i];
+                if ((i == 15u && value) || value > ~std::uint64_t{} - execution_totals[i])
+                    throw std::overflow_error("SMS execution statistics counter overflow");
+                execution_totals[i] += value;
+            }
+    }
+    void collect_sms_tile(Pending &work) {
+        if (!sms) return;
+        const auto first_pixel = mapped_sms ? work.first_pixel : work.first_row * width;
+        const auto count =
+            mapped_sms ? std::min(work.tile_pixels, width * height - first_pixel) : work.strip_rows * width;
+        const auto rows = check_gpu(sms_jobs.download());
+        auto &stats = work.sms_statistics;
+        for (std::size_t i = 0; i + 1 < rows.size(); i += gpu::sms::job_rows) {
+            const auto &job = rows[i], &key = rows[i + 1];
+            if (!key[1] || !job[3] || key[0] < work.first || key[0] - work.first >= work.count ||
+                key[3] < first_pixel || key[3] - first_pixel >= count)
+                continue;
+            const auto trials = (std::uint64_t(job[1]) << 32u) | job[0];
+            if (!trials) throw std::logic_error("completed SMS inverse job has no trials");
+            if (trials > std::numeric_limits<std::uint64_t>::max() - stats.inverse_trials)
+                throw std::overflow_error("SMS statistics counter overflow");
+            ++stats.inverse_jobs;
+            stats.inverse_trials += trials;
+            stats.maximum_trials = std::max(stats.maximum_trials, trials);
+            ++stats.inverse_trial_histogram[std::bit_width(trials) - 1u];
+        }
+    }
     ~Impl() {
         if (pending) (void)pending->submission.wait();
     }
@@ -78,6 +119,7 @@ struct MegaPathIntegrator::Impl {
                                                : runes::DispatchSize::two(width, pending.strip_rows),
                                     pending.group));
         if (urm) pending.required = check_gpu(commands.download(urm_required));
+        if (!execution_counts.empty()) pending.execution_required = check_gpu(commands.download(execution_counts));
         if (sms) {
             pending.sms_required = check_gpu(commands.download(sms_pending));
             ++sms_dispatches;
@@ -140,6 +182,11 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint3>(count);
     impl_->urm = settings.transmittance == TransmittanceKind::UnbiasedRayMarching;
     impl_->sms = settings.mnee && settings.manifold_method == ManifoldMethod::Sms;
+    if (impl_->sms && settings.manifold_statistics) {
+        if (count > std::numeric_limits<std::uint32_t>::max() / gpu::ExecutionCounters::count)
+            throw std::overflow_error("SMS statistics exceed buffer addressing limits");
+        impl_->execution_counts = device.create_buffer<std::uint32_t>(count * gpu::ExecutionCounters::count);
+    }
     impl_->mapped_sms = impl_->sms && resources.manifold_seeds.mapped;
     impl_->deferred = impl_->urm || impl_->sms;
     impl_->depth = settings.depth;
@@ -198,7 +245,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
                                       impl_->direct_counts,
                                       render_invalid,
                                       impl_->invalid,
-                                      sms_queue_budget_bytes};
+                                      sms_queue_budget_bytes,
+                                      impl_->execution_counts};
     Kernel2D kernel = [context](BufferRead<runes::float3> prior_sums, BufferReadWrite<runes::float3> sums,
                                 Uniform<runes::uint4> batch, BufferReadWrite<runes::float3> samples_scratch,
                                 BufferReadWrite<runes::float3> means_scratch, BufferReadWrite<std::uint32_t> required,
@@ -317,6 +365,7 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
             pending.gpu_ms.reset();
         pending.elapsed_ms += profile.elapsed_ms;
         if (impl_->deferred && !pending.committing) {
+            impl_->collect_execution(pending);
             bool retry = false;
             if (impl_->urm) {
                 std::uint32_t needed = 0;
@@ -347,6 +396,7 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
                 impl_->submit_attempt(pending);
                 return {};
             }
+            impl_->collect_sms_tile(pending);
             if (impl_->mapped_sms && pending.tile_pixels < impl_->width * impl_->height - pending.first_pixel) {
                 pending.first_pixel += pending.tile_pixels;
                 pending.attempts = 0u;
@@ -366,9 +416,21 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
         }
         auto validity = std::make_shared<GpuFilmView::Validity>();
         impl_->completed += pending.count;
-        impl_->sms_last_first = pending.first;
+        auto &statistics = pending.sms_statistics;
+        if (statistics.inverse_trials >
+                std::numeric_limits<std::uint64_t>::max() - impl_->sms_published.session_inverse_trials ||
+            statistics.inverse_jobs >
+                std::numeric_limits<std::uint64_t>::max() - impl_->sms_published.session_inverse_jobs)
+            throw std::overflow_error("SMS session statistics counter overflow");
+        statistics.session_inverse_jobs = impl_->sms_published.session_inverse_jobs + statistics.inverse_jobs;
+        statistics.session_inverse_trials = impl_->sms_published.session_inverse_trials + statistics.inverse_trials;
+        statistics.session_maximum_trials =
+            std::max(impl_->sms_published.session_maximum_trials, statistics.maximum_trials);
+        for (unsigned i = 0; i < statistics.session_trial_histogram.size(); ++i)
+            statistics.session_trial_histogram[i] =
+                impl_->sms_published.session_trial_histogram[i] + statistics.inverse_trial_histogram[i];
+        impl_->sms_published = statistics;
         impl_->sms_last_count = pending.count;
-        impl_->sms_last_pixel_first = impl_->mapped_sms ? pending.first_pixel : pending.first_row * impl_->width;
         impl_->film_validity = std::move(validity);
         const BatchStatistics result{
             pending.first,
@@ -393,6 +455,7 @@ bool MegaPathIntegrator::cancel_pending_batch() {
     // or restart the remaining geometric trials while servicing cancellation.
     try {
         check_gpu(state.pending->submission.wait());
+        state.collect_execution(*state.pending);
         state.pending.reset();
         if (state.completed) state.film_validity = std::make_shared<GpuFilmView::Validity>();
         return true;
@@ -414,26 +477,14 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
 
 SmsStatistics MegaPathIntegrator::sms_statistics() const {
     const auto &state = active();
-    SmsStatistics result{state.sms_dispatches, state.sms_capacity * sizeof(runes::uint4)};
+    auto result = state.sms_published;
+    result.dispatches = state.sms_dispatches;
+    result.queue_capacity_bytes = state.sms_capacity * sizeof(runes::uint4);
     result.inverse_resume_dispatches = state.sms_inverse_resumes;
+    result.execution = state.execution_totals;
     result.completed_image_rows =
         state.pending ? (state.mapped_sms ? state.pending->first_pixel / state.width : state.pending->first_row)
                       : (state.sms_last_count ? state.height : 0u);
-    if (state.pending) return result;
-    if (!state.sms || !state.sms_last_count) return result;
-    const auto rows = check_gpu(state.sms_jobs.download());
-    for (std::size_t i = 0; i + 1 < rows.size(); i += gpu::sms::job_rows) {
-        const auto &job = rows[i], &key = rows[i + 1];
-        if (!key[1] || key[0] < state.sms_last_first || key[0] >= state.completed || !job[3] ||
-            key[3] < state.sms_last_pixel_first)
-            continue;
-        const auto trials = (std::uint64_t(job[1]) << 32u) | job[0];
-        if (trials > std::numeric_limits<std::uint64_t>::max() - result.inverse_trials)
-            throw std::overflow_error("SMS statistics counter overflow");
-        ++result.inverse_jobs;
-        result.inverse_trials += trials;
-        result.maximum_trials = std::max(result.maximum_trials, trials);
-    }
     return result;
 }
 

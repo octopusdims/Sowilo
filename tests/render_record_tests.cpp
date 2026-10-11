@@ -1,6 +1,7 @@
 #include "app/render_record.hpp"
 #include "app/render_session.hpp"
 #include "scene/scene.hpp"
+#include "integrator/mega_path.hpp"
 #include <runes/ir/pipeline.hpp>
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -131,6 +132,16 @@ int main() {
     try {
         configuration_tests();
         diagnostics_tests();
+        sowilo::SmsStatistics counts;
+        check(sowilo::manifold_statistics_record(counts).at("solve_success_rate").is_null(),
+              "no executed solves must not imply a measured zero success rate");
+        counts.session_inverse_jobs = 4u;
+        counts.session_inverse_trials = 10u;
+        counts.execution[7] = 3u;
+        counts.execution[8] = 4u;
+        const auto sms = sowilo::manifold_statistics_record(counts);
+        check(sms.at("mean_trials") == 2.5 && sms.at("solve_success_rate") == .75,
+              "SMS metadata uses the full session denominators");
         std::cout << "render record contracts passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

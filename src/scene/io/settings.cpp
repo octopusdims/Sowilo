@@ -35,6 +35,7 @@ void SceneParser::parse_integrator() {
             "manifold_seed_points",
             "manifold_method",
             "sms_trial_batch",
+            "manifold_statistics",
             "transmittance",
             "ray_steps",
             "series_order",
@@ -66,6 +67,8 @@ void SceneParser::parse_integrator() {
     if (integrator.contains("light_sampler"))
         settings.light_sampler = json_choice(integrator, "light_sampler", light_sampler_choices, where);
     if (integrator.contains("mnee")) settings.mnee = flag(integrator, "mnee", false, where);
+    if (integrator.contains("manifold_statistics"))
+        settings.manifold_statistics = flag(integrator, "manifold_statistics", false, where);
     if (integrator.contains("manifold_method")) {
         settings.manifold_method = json_choice(integrator, "manifold_method", manifold_method_choices, where);
         settings.mnee = true;
