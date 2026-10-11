@@ -528,3 +528,12 @@ pieces. Existing floating-point, projection and root-identity limitations remain
 The mapped energy suite contains a reflection fixture whose black blocker
 removes direct receiver-to-light illumination, so its reference checks
 the reflected contribution rather than a much brighter direct term.
+
+### Implementation limits
+
+SMS remains explicitly enabled. The queue uses dense replay with persistent
+sample prefixes, not a compact standalone solver queue. The mapped+URM
+regression covers an absorbing grid, not all scattering media. Volumetric
+emission endpoints remain with PT; mixed materials and actual displacement
+remain outside this extension. Floating-point precision, finite solver
+tolerances and root identity remain numerical limitations.
