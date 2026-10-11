@@ -99,15 +99,26 @@ inline Constraint constraint(const GpuScene &scene, const GpuMaterials &material
         auto angular = [&](V3 w, V3 delta, F inverse) { return scale(delta - scale(w, dot3(w, delta)), inverse); };
         const auto d_wo = angular(wo, d_before.load() - dp.load(), inverse_in);
         const auto d_wi = angular(wi.load(), d_after.load() - dp.load(), inverse_out.load());
-        const auto d = mapped_vertex_differential(scene, materials, vertices.hit(i), vertex, chain, i, dp.load(), d_wo,
-                                                  width, d_width);
-        const auto dt = normalization_derivative(cross3(up.load(), n), cross3(up.load(), d.scattering_normal));
-        const auto db = cross3(d.scattering_normal, t) + cross3(n, dt);
+        Var<runes::float3> d_normal = runes::float3{}, d_scattering = runes::float3{};
+        Var<float> d_broadening = 0.f;
+        // Only the preceding state and this vertex's position change its
+        // mapped geometry/texture inputs. Its outgoing cone and all following
+        // coordinates have exactly zero input differentials. The following
+        // position still changes wi and the cone constraint below.
+        if_(((which == 0u) & (i > 0u)) | ((which == 1u) & (coordinate < 2u)), [&] {
+            const auto d = mapped_vertex_differential(scene, materials, vertices.hit(i), vertex, chain, i, dp.load(),
+                                                      d_wo, width, d_width);
+            d_normal.store(d.normal);
+            d_scattering.store(d.scattering_normal);
+            d_broadening.store(d.broadening);
+        });
+        const auto dt = normalization_derivative(cross3(up.load(), n), cross3(up.load(), d_scattering.load()));
+        const auto db = cross3(d_scattering.load(), t) + cross3(n, dt);
         const auto dq = scale(d_wo + scale(d_wi, eta.load()), 1.f / (1.f + eta.load()));
         const auto da = project(dq) + make_float2(dot3(dt, q), dot3(db, q));
-        const auto dc = scatter_cone_differential(vertex.surface, d.normal, d_wo, wi.load(), d_wi, eta.load(),
-                                                  !rough_vertex(vertex), transmission, broadening, d.broadening, width,
-                                                  spread, d_width, d_prev_spread.load());
+        const auto dc = scatter_cone_differential(vertex.surface, d_normal.load(), d_wo, wi.load(), d_wi, eta.load(),
+                                                  !rough_vertex(vertex), transmission, broadening, d_broadening.load(),
+                                                  width, spread, d_width, d_prev_spread.load());
         columns.write(j,
                       make_float4(extract<0>(da), extract<1>(da), (d_here_width.load() - extract<2>(dc)) / length_scale,
                                   d_here_spread.load() - extract<3>(dc)));

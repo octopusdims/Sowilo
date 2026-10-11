@@ -629,3 +629,23 @@ now visits only active slots and requires each key to match that slot's exact
 sample and pixel, rather than merely falling inside the batch ranges. Rendering
 already checked keys before using cached contributions; this fixes duplicate
 logical job/trial counts without changing the estimator.
+
+### Zero input columns in the mapped Jacobian
+
+Only the current vertex position and the preceding vertex's position/cone
+change the current mapped normal and roughness inputs. The current outgoing
+cone and all following-vertex coordinates have zero input differentials for
+this texture calculation. The mapped solver skips rebuilding geometry and
+texture differentials for these columns: two evaluations at the first vertex,
+at most six elsewhere, instead of twelve. It still evaluates every angular
+and cone constraint column, including the following vertex's effect on the
+outgoing direction. There is no residual approximation, cached cross-trial
+normal, changed convergence tolerance or new random draw.
+
+The profiling driver supports an isolated `constraints` mode. Each timing
+submission repeats 64 dispatches of 8192 vertices and reports milliseconds per
+dispatch; one warmup submission is discarded and seven are retained. These
+microbenchmarks include output writes and are not a measured fraction of
+production rendering time. The separate production runs retain full pixels,
+inverse totals, executed solve/ray counts and GPU/CPU timings. Instrumented
+timings are kept separate from ordinary rendering comparisons.
