@@ -128,8 +128,8 @@ void probability_contract() {
     check(sms[3].sum == 0., "zero-support root entered inverse probability estimation");
 }
 
-void conditional_configuration_contract(bool short_rough_probes) {
-    auto probe_count = [=](unsigned r) { return short_rough_probes && (r == 1u || r == 2u) ? 1u : 32u; };
+void conditional_configuration_contract(unsigned policy) {
+    auto probe_count = [=](unsigned r) { return policy == 2u || (policy == 1u && (r == 1u || r == 2u)) ? 1u : 32u; };
     constexpr std::array contribution{1., 2., 4., 8.};
     constexpr std::array probe_probability{.25, .125, .0625, 0.};
     auto conditional_root = [](unsigned configuration, std::mt19937_64 &rng) {
@@ -184,8 +184,9 @@ int main() {
     try {
         resume_contract();
         probability_contract();
-        conditional_configuration_contract(false);
-        conditional_configuration_contract(true);
+        conditional_configuration_contract(0u);
+        conditional_configuration_contract(1u);
+        conditional_configuration_contract(2u);
         std::cout << "SMS finite probability and resumable waiting-time contracts passed (8 seeds)\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

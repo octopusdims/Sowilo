@@ -12,6 +12,8 @@ using namespace manifold;
 // {absolute sample, initialized, cached, global pixel}, {cached RGB bits, status}. Pixel lanes exclusively
 // own their rows. Replaying a path resumes the inverse estimate, not its RNG.
 inline constexpr unsigned job_rows = 3u;
+inline constexpr unsigned mapped_tile_side = 16u;
+inline constexpr unsigned mapped_tile_capacity = mapped_tile_side * mapped_tile_side;
 // Pending bits: 0 requests replay, 1 signals counter overflow, 2 marks an
 // inverse wait (distinct from sample-prefix or URM scratch replay).
 struct Workspace {
@@ -123,14 +125,10 @@ inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &material
     return same.load();
 }
 
-// Rough chains already have a continuous PT proposal. One independent probe
-// avoids paying for 32 nonlinear solves merely to reassign those paths. Both
-// estimators use this same path-dependent law; inverse waiting is unchanged.
-inline UInt allocation_probe_count(const Chain &chain) {
-    Var<std::uint32_t> count = 32u;
-    if (chain.rough) if_(chain.rough_mask.load() != 0u, [&] { count.store(1u); });
-    return count.load();
-}
+// Both estimators use one independent allocation probe. Repeated allocation
+// probes are expensive on low-probability roots; the complementary PT weight
+// retains their contribution. This never limits inverse-probability waiting.
+inline UInt allocation_probe_count(const Chain &) { return UInt{1u}; }
 
 inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                   const Surface &receiver, const Target &target, U budget, const Chain &chain, V3 direction,

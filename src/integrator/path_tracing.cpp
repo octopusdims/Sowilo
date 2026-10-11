@@ -66,11 +66,12 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
                 context.sms_queue_budget_bytes / (sms::job_rows * sizeof(runes::uint4)) / std::max(1u, max_depth));
             Var<std::uint32_t> tile = UInt{pixels_per_sample} / sample_count;
             if_(tile.load() == 0u, [&] { tile.store(1u); });
-            if_(tile.load() > std::min(64u, width * height), [&] { tile.store(std::min(64u, width * height)); });
+            if_(tile.load() > std::min(sms::mapped_tile_capacity, width * height),
+                [&] { tile.store(std::min(sms::mapped_tile_capacity, width * height)); });
             const auto first_pixel = first_row * tile.load();
             const auto remaining = width * height - first_pixel;
             if_(tile.load() > remaining, [&] { tile.store(remaining); });
-            const auto local = dispatch_id().y * 8u + dispatch_id().x;
+            const auto local = dispatch_id().y * sms::mapped_tile_side + dispatch_id().x;
             if_(local >= tile.load(), [&] { return_(); });
             queue_pixel.store(local);
             queue_pixels.store(tile.load());

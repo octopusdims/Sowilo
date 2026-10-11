@@ -499,3 +499,16 @@ volume counters, requires nonzero radiance and actual inverse continuation, and
 checks numerical status. The original depth-zero publication test remains a
 separate scratch/prefix regression. This establishes one real mapped-volume
 combination, not exhaustive coverage of all scattering media and map types.
+
+### Allocation and mapped scheduling cost
+
+The subsequent optimization uses one independent allocation probe for smooth
+as well as rough PT-supported paths. Both SMS and PT use the same complementary
+law; only the allocation probability changes. Delta endpoints unsupported by
+PT retain their full SMS assignment, and inverse waiting remains unbounded.
+The finite probability regression covers the previous 32-probe law, the mixed
+32/1 law, and the new one-probe law across eight seeds.
+
+Mapped tiles now allow 256 active pixels (a 16x16 dispatch), still constrained
+by the queue byte budget and completed-sample prefixes. No queue entry is
+discarded to meet a scheduling limit.

@@ -113,11 +113,12 @@ struct MegaPathIntegrator::Impl {
         const auto region = mapped_sms ? pending.first_pixel / pending.tile_pixels : pending.first_row;
         check_gpu(
             commands.update(batch, runes::uint4{pending.first, pending.count, urm_capacity, (region << 1u) | replay}));
-        check_gpu(commands.dispatch(pipeline(sums, deferred ? candidate_sums : sums, batch, urm_samples, urm_means,
-                                             urm_required, sms_jobs, sms_pending, sms_progress),
-                                    mapped_sms ? runes::DispatchSize::two(8u, 8u)
-                                               : runes::DispatchSize::two(width, pending.strip_rows),
-                                    pending.group));
+        check_gpu(commands.dispatch(
+            pipeline(sums, deferred ? candidate_sums : sums, batch, urm_samples, urm_means, urm_required, sms_jobs,
+                     sms_pending, sms_progress),
+            mapped_sms ? runes::DispatchSize::two(gpu::sms::mapped_tile_side, gpu::sms::mapped_tile_side)
+                       : runes::DispatchSize::two(width, pending.strip_rows),
+            pending.group));
         if (urm) pending.required = check_gpu(commands.download(urm_required));
         if (!execution_counts.empty()) pending.execution_required = check_gpu(commands.download(execution_counts));
         if (sms) {
@@ -320,8 +321,8 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
                 // must not turn a single mapped dispatch into an entire row.
                 const auto capacity = impl_->sms_queue_budget_bytes / (gpu::sms::job_rows * sizeof(runes::uint4)) /
                                       std::max(1u, impl_->depth) / count;
-                pending.tile_pixels =
-                    std::min({64u, impl_->width * impl_->height, std::max(1u, std::uint32_t(capacity))});
+                pending.tile_pixels = std::min({gpu::sms::mapped_tile_capacity, impl_->width * impl_->height,
+                                                std::max(1u, std::uint32_t(capacity))});
                 pixels = pending.tile_pixels;
             }
             if (pixels > impl_->sms_pending.size())
