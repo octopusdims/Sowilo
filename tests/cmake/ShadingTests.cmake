@@ -43,6 +43,9 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
         target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_integrator sowilo_scene Runes::Interpreter
             sowilo_device)
     endforeach()
+    add_executable(sowilo_manifold_profile manifold_profile.cpp)
+    target_link_libraries(sowilo_manifold_profile PRIVATE sowilo_integrator sowilo_scene Runes::Interpreter
+        sowilo_device nlohmann_json::nlohmann_json)
     add_executable(sowilo_manifold_benchmark manifold_benchmark.cpp)
     target_link_libraries(sowilo_manifold_benchmark PRIVATE sowilo_integrator sowilo_scene sowilo_render_session Runes::Interpreter
         sowilo_device nlohmann_json::nlohmann_json)

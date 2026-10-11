@@ -68,6 +68,16 @@ inline HostScene mapped_glass_scene(unsigned variant) {
         host.meshes.push_back(make_quad_mesh({0, -2, 1}, {0, 2, 1}, {2, 2, 1}, {2, -2, 1}));
         host.instances.push_back({.name = "bump caster", .mesh_index = mesh, .material_index = material});
     }
+    // Generated quads deliberately have no UVs. Author them for every mapped
+    // caster so these fixtures exercise spatial variation and filtering.
+    for (const auto &instance : host.instances) {
+        const auto &m = host.materials[instance.material_index];
+        if (m.kind != MaterialKind::Dielectric) continue;
+        for (auto &vertex : host.meshes[instance.mesh_index].vertices) {
+            vertex.uv = {(vertex.position.x + 2.f) * .25f, (vertex.position.y + 2.f) * .25f};
+            vertex.has_uv = true;
+        }
+    }
     return host;
 }
 

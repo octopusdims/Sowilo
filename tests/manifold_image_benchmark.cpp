@@ -115,10 +115,11 @@ int main(int argc, char **argv) {
     try {
         if (argc < 5)
             throw std::invalid_argument(
-                "usage: sowilo_manifold_image_benchmark backend output.json scene source-revision [method|all] [side=32] [target-ms=1000] [equal-spp=8]");
+                "usage: sowilo_manifold_image_benchmark backend output.json scene source-revision [method|pt_sms|all] [side=32] [target-ms=1000] [equal-spp=8]");
         const std::string scene_name = argv[3], selected = argc > 5 ? argv[5] : "all";
-        if (selected != "all" && std::none_of(std::begin(methods), std::end(methods),
-                                              [&](const auto &method) { return method.name == selected; }))
+        if (selected != "all" && selected != "pt_sms" &&
+            std::none_of(std::begin(methods), std::end(methods),
+                         [&](const auto &method) { return method.name == selected; }))
             throw std::invalid_argument("unknown method");
         const unsigned side = argc > 6 ? unsigned(std::stoul(argv[6])) : 32u;
         const double target_ms = argc > 7 ? std::stod(argv[7]) : 1000.;
@@ -187,7 +188,9 @@ int main(int argc, char **argv) {
         for (const auto p : reference) report["reference_pixels"].push_back({p.x, p.y, p.z});
         save();
         for (const auto method : methods) {
-            if (selected != "all" && selected != method.name) continue;
+            if (selected == "pt_sms" ? (std::string_view{method.name} != "pt" && std::string_view{method.name} != "sms")
+                                     : (selected != "all" && selected != method.name))
+                continue;
             const auto pilot_settings = settings(method, 190731u);
             const auto resources = prepare_render_resources(device, host, pilot_settings);
             MegaPathIntegrator pilot(device, scene, resources, side, side, pilot_settings);
