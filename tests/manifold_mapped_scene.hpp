@@ -23,6 +23,14 @@ inline HostScene mapped_glass_scene(unsigned variant) {
     host.emitters.clear();
     host.lights.push_back(
         {.name = "point", .kind = AnalyticLightKind::Point, .position = {0, 0, 2}, .intensity = emission});
+    if (variant == 6u) {
+        host.lights.back().position = {1.f, 0.f, .5f};
+        // Block receiver-to-light NEE while leaving the reflected connection
+        // above the receiver visible, so this checks mapped reflection energy.
+        const auto mesh = unsigned(host.meshes.size());
+        host.meshes.push_back(make_quad_mesh({.4f, -.1f, .25f}, {.6f, -.1f, .25f}, {.6f, .1f, .25f}, {.4f, .1f, .25f}));
+        host.instances.push_back({.name = "direct-light blocker", .mesh_index = mesh, .material_index = 2u});
+    }
     ImageTexture image;
     image.name = "filtered mapped caster";
     image.image.width = image.image.height = 16u;

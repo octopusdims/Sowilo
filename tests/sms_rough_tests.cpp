@@ -68,10 +68,17 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         if (argc > 2 && std::string_view{argv[2]} == "mapped") {
             const unsigned first = argc > 3 ? unsigned(std::stoul(argv[3])) : 0u;
-            const unsigned end = argc > 3 ? first + 1u : 6u;
+            const unsigned end = argc > 3 ? first + 1u : 7u;
             for (unsigned variant = first; variant < end; ++variant) {
                 const auto host = mapped_glass_scene(variant);
                 const auto reference = render(device, host, false, 16384u);
+                if (variant == 6u) {
+                    auto black = host;
+                    black.materials[0] = {.name = "black caster", .kind = MaterialKind::Matte, .color = {}};
+                    const auto direct = render(device, black, false, 1u);
+                    check(reference.x > 0.f && direct.x == 0.f && direct.y == 0.f && direct.z == 0.f,
+                          "mapped reflection fixture removes direct illumination and has a nonzero reference");
+                }
                 std::cout << "mapped variant=" << variant << " PT=" << reference.x << ',' << reference.y << ','
                           << reference.z << std::endl;
                 const auto value = render(device, host, true, argc > 4 ? unsigned(std::stoul(argv[4])) : 1024u);

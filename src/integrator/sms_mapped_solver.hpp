@@ -149,10 +149,32 @@ inline void initialize_cones(const GpuScene &scene, const GpuMaterials &material
     });
 }
 
+inline Bool feasible_event(const Surface &receiver, const Target &target, const Chain &chain, const Vertices &vertices,
+                           U i) {
+    const auto p = vertices.positions.read(i), ng = vertices.normals.read(i);
+    Var<runes::float3> before = receiver.position.load(), after = target.position;
+    if_(i > 0u, [&] { before.store(vertices.positions.read(i - 1u)); });
+    if_(i + 1u < chain.count.load(), [&] { after.store(vertices.positions.read(i + 1u)); });
+    const auto incoming = dot3(before.load() - p, ng);
+    Var<float> outgoing = dot3(after.load() - p, ng);
+    if_(target.directional & (i + 1u == chain.count.load()), [&] { outgoing.store(dot3(target.normal, ng)); });
+    const auto transmission = extract<1>(chain.vertices.read(i)) == static_cast<unsigned>(Event::Transmission);
+    return isfinite(incoming) & isfinite(outgoing.load()) & (incoming != 0.f) & (outgoing.load() != 0.f) &
+           (transmission == ((incoming > 0.f) != (outgoing.load() > 0.f)));
+}
+
 inline Float error(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver, const Target &target,
                    const Chain &chain, const Vertices &vertices, F length_scale) {
     Var<float> residual = 0.f;
     for_(chain.count.load(), [&](UInt i) {
+        // A fixed reflection/transmission event must retain the BSDF's
+        // geometric hemispheres. Reject impossible seeds/steps before texture
+        // differentials and Newton backtracking. Every non-grazing valid root
+        // retains an open feasible neighborhood in the proposal distribution.
+        if_(!feasible_event(receiver, target, chain, vertices, i), [&] {
+            residual.store(std::numeric_limits<float>::infinity());
+            break_();
+        });
         const auto c = constraint(scene, materials, receiver, target, chain, vertices, i, length_scale, false);
         if_(!c.valid.load(), [&] {
             residual.store(std::numeric_limits<float>::infinity());

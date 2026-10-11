@@ -512,3 +512,19 @@ The finite probability regression covers the previous 32-probe law, the mixed
 Mapped tiles now allow 256 active pixels (a 16x16 dispatch), still constrained
 by the queue byte budget and completed-sample prefixes. No queue entry is
 discarded to meet a scheduling limit.
+
+### Reject geometrically incompatible mapped events early
+
+Mapped residual evaluation now checks the geometric hemispheres of each fixed
+event before evaluating texture constraints and backtracking. Reflection keeps
+the two directions on the same side; transmission places them on opposite
+sides. Finite and directional endpoints use their own outgoing direction, and
+reversing the geometric normal does not change the result. This changes trial
+failure/convergence basins, not the event probabilities or inverse weighting;
+initial, inverse and independent allocation trials run the identical solver.
+Non-grazing physical roots retain feasible neighborhoods within their surface
+pieces. Existing floating-point, projection and root-identity limitations remain.
+
+The mapped energy suite contains a reflection fixture whose black blocker
+removes direct receiver-to-light illumination, so its reference checks
+the reflected contribution rather than a much brighter direct term.

@@ -1,7 +1,45 @@
 #include "manifold_test_scene.hpp"
 #include "integrator/sms_solver.hpp"
+#include "integrator/sms_mapped_solver.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
+void geometric_event_domain(Device &device) {
+    auto output = device.create_buffer<std::uint32_t>(8u);
+    Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        const Surface receiver{Float3{float3{}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float2{float2{}},
+                               Float{0.f},
+                               Float{0.f}};
+        Var<float> side = -1.f, normal_sign = 1.f;
+        if_((id & 2u) != 0u, [&] { side.store(1.f); });
+        if_((id & 4u) != 0u, [&] { normal_sign.store(-1.f); });
+        const auto direction = make_float3(Float{0.f}, Float{0.f}, side.load());
+        Var<runes::float3> endpoint = Float3{float3{0, 0, 1}} + direction;
+        if_((id & 4u) != 0u, [&] { endpoint.store(Float3{float3{0, 0, 1}} - direction); });
+        const manifold::Target target{endpoint.load(), direction, (id & 4u) != 0u};
+        manifold::Chain chain;
+        chain.count.store(1u);
+        chain.vertices.write(UInt{0u}, make_uint2(UInt{0u}, id & 1u));
+        sms_mapped_solver::Vertices vertices;
+        vertices.positions.write(UInt{0u}, Float3{float3{0, 0, 1}});
+        vertices.normals.write(UInt{0u}, make_float3(Float{0.f}, Float{0.f}, normal_sign.load()));
+        out.write(id,
+                  cast<std::uint32_t>(sms_mapped_solver::feasible_event(receiver, target, chain, vertices, UInt{0u})));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), DispatchSize::one(8u), {1, 1, 1}));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < values.size(); ++i)
+        check(values[i] == (((i & 3u) == 1u || (i & 3u) == 2u) ? 1u : 0u),
+              "fixed event geometric domain agrees for finite/directional endpoints and reversed normals");
+}
 void fixed_topology_endpoints(Device &device) {
     auto host = two_mirrors();
     host.materials[0].kind = MaterialKind::Dielectric;
@@ -163,6 +201,7 @@ int main(int argc, char **argv) {
             for (bool curved : {false, true})
                 for (bool transmission : {false, true}) differential(device, curved, transmission, rough);
         fixed_topology_endpoints(device);
+        geometric_event_domain(device);
         std::cout << "SMS block differential tests passed\n";
         return 0;
     } catch (const std::exception &e) {
