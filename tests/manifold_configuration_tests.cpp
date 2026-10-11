@@ -4,6 +4,51 @@
 
 namespace {
 using namespace sowilo::test::manifold_fixture;
+void seed_eligibility(Device &device) {
+    const auto original = two_mirrors();
+    for (bool rough : {false, true})
+        for (unsigned map = 0u; map < 8u; ++map) {
+            auto host = original;
+            auto &material = host.materials[0];
+            material.roughness = rough ? .2f : 0.f;
+            switch (map) {
+            case 0:
+                material.color_texture = ColorTextureRef{0u};
+                break;
+            case 1:
+                material.checker_index = 0u;
+                break;
+            case 2:
+                material.image_index = 0u;
+                break;
+            case 3:
+                material.normal_texture = ColorTextureRef{0u};
+                break;
+            case 4:
+                material.bump_texture = FloatTextureRef{0u};
+                break;
+            case 5:
+                material.roughness_texture = FloatTextureRef{0u};
+                break;
+            case 6:
+                material.u_roughness_texture = FloatTextureRef{0u};
+                break;
+            case 7:
+                material.v_roughness_texture = FloatTextureRef{0u};
+                break;
+            }
+            // Deliberately synthetic inputs: upload rejects caster colors today.
+            // Seed classification must still distinguish colors from constraints.
+            // Production upload and legal textured receivers are tested separately.
+            const auto seeds = prepare_manifold_seeds(device, host, 16u, true);
+            check(seeds.caster_count == 2u, "color and constraint maps retain eligible casters");
+            check(seeds.mapped == (map >= 3u), "only scattering constraint maps select the mapped backend");
+            check(seeds.rough == (rough || map >= 3u), "color alone does not enable offset-normal sampling");
+            const auto finite = prepare_manifold_seeds(device, host, 16u, false);
+            check((finite.count > 0u) == (!rough && map < 3u), "finite MNEE retains smooth color-only casters");
+        }
+}
+
 void configurations(Device &device) {
     auto host = two_mirrors();
     const auto material = unsigned(host.materials.size());
@@ -79,6 +124,7 @@ void configurations(Device &device) {
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        seed_eligibility(device);
         configurations(device);
         std::cout << "production configuration sampler tests passed\n";
         return 0;

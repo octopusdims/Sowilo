@@ -39,14 +39,14 @@ inline ManifoldSeeds prepare_manifold_seeds(const runes::Device &device, const H
         if (material.kind != MaterialKind::Conductor && material.kind != MaterialKind::Dielectric) continue;
         const bool continuous = material.u_roughness.value_or(material.roughness) != 0.f ||
                                 material.v_roughness.value_or(material.roughness) != 0.f;
-        const bool textured = material.normal_texture || material.bump_texture || material.roughness_texture ||
-                              material.u_roughness_texture || material.v_roughness_texture || material.color_texture ||
-                              material.checker_index || material.image_index;
-        if (!stochastic && (continuous || material.normal_texture || material.bump_texture ||
-                            material.roughness_texture || material.u_roughness_texture || material.v_roughness_texture))
-            continue;
-        mapped |= stochastic && textured;
-        rough |= continuous || (stochastic && textured);
+        // Color changes throughput, not the manifold constraints. Only maps
+        // that change scattering directions require the mapped solver.
+        const bool mapped_constraints = material.normal_texture || material.bump_texture ||
+                                        material.roughness_texture || material.u_roughness_texture ||
+                                        material.v_roughness_texture;
+        if (!stochastic && (continuous || mapped_constraints)) continue;
+        mapped |= stochastic && mapped_constraints;
+        rough |= continuous || (stochastic && mapped_constraints);
         const auto &mesh = host.meshes[instance.mesh_index];
         if (mesh.triangles.empty()) continue;
 

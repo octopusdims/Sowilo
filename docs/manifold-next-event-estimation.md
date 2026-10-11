@@ -230,7 +230,8 @@ transmission, with flat and interpolated normals. The `local` mode of
 roots from perturbed directions and checks direction, Jacobian magnitude and
 orientation against the existing solver.
 
-The allocation gate now permits 32 independent trials, stopping at the first
+At this historical checkpoint the allocation gate permitted 32 independent
+trials (HEAD uses one for every chain), stopping at the first
 hit. This increases coverage of the SMS partition; it does not bound or
 truncate the separate geometric waiting estimator.
 
@@ -451,9 +452,10 @@ copies of the unmapped solver program. The 2x2 solver's residual-only line
 search no longer constructs unused normal derivatives; its Newton blocks
 retain the analytic derivatives.
 
-For a path containing a rough event, both PT and SMS now use one independent
-allocation probe. Entirely smooth chains retain 32. For global per-trial hit
-probability r and this shared path-dependent count m, the allocation mean is
+At this historical checkpoint, rough paths used one independent allocation
+probe on both PT and SMS, while entirely smooth chains retained 32. This was
+superseded by the single-probe policy for all chains described below. For global
+per-trial hit probability r and this shared path-dependent count m, the allocation mean is
 h=1-(1-r)^m. SMS contributes f*h in expectation, PT contributes f*(1-h), and
 zero-support paths remain entirely with PT. This changes allocation variance
 and cost, not the conditional inverse waiting law. Delta endpoints with a
@@ -522,8 +524,12 @@ sides. Finite and directional endpoints use their own outgoing direction, and
 reversing the geometric normal does not change the result. This changes trial
 failure/convergence basins, not the event probabilities or inverse weighting;
 initial, inverse and independent allocation trials run the identical solver.
-Non-grazing physical roots retain feasible neighborhoods within their surface
-pieces. Existing floating-point, projection and root-identity limitations remain.
+An infeasible current iterate fails immediately, even if motion along the same
+instance could lead to a feasible root. An infeasible backtracking candidate
+instead reduces the step and tries again. Non-grazing physical roots retain
+geometrically feasible neighborhoods within their surface pieces; this alone
+is not a proof of positive proposal/convergence probability for every root.
+Existing floating-point, projection and root-identity limitations remain.
 
 The mapped energy suite contains a reflection fixture whose black blocker
 removes direct receiver-to-light illumination, so its reference checks
@@ -537,3 +543,60 @@ regression covers an absorbing grid, not all scattering media. Volumetric
 emission endpoints remain with PT; mixed materials and actual displacement
 remain outside this extension. Floating-point precision, finite solver
 tolerances and root identity remain numerical limitations.
+
+### Color-only textures and reference implementation comparison
+
+Seed classification no longer lets color-only checker, image or texture-graph
+references select the mapped backend or enable the offset-normal random stream.
+Only normal, bump and roughness maps do so. This is a defensive classification
+fix, not a measured production speedup: `upload_materials` rejects all three
+color forms on both Conductor and Dielectric. Reflectance color is supported
+only on CoatedConductor, which is not an eligible manifold caster. A synthetic
+HostScene passed directly to seed preparation can exercise the old condition,
+but that input cannot pass the ordinary rendering resource preparation.
+
+The references inspected for this correction are the pinned
+[official SMS implementation](https://github.com/tizian/specular-manifold-sampling/blob/1f0e40342a8760450d5aa6202ea096feaa70256a/src/librender/manifold_ms.cpp)
+and [Cycles MNEE](https://github.com/blender/cycles/blob/a456b761034dda42c32eef9f4aae0fa5a5c9f604/src/kernel/integrator/mnee.h).
+SMS separates `newton_solver` from `specular_reflectance` and chooses offset
+normals from roughness; Cycles evaluates closure weight in
+`mnee_eval_bsdf_contribution`. These support separating directional constraints
+from throughput. Their implementations are not copied. Supporting new caster
+color parameters would additionally require ordinary ray-cone filtering during
+path replay; this correction does not add that material feature or remove its upload validation.
+
+The SMS reference validates geometric reflection/refraction hemispheres after
+convergence. Our early guard remains a different convergence-domain policy,
+with the limits described above; sharing it between trials establishes matching
+trial laws, not a global root-coverage proof. No change to that guard or claim
+of improved curved-root coverage is made by this color-only correction.
+
+Regression coverage distinguishes synthetic seed classification from valid
+rendering. Tests check all three rejected caster-color forms on both conductor
+and dielectric, all five supported constraint-map fields, and valid textured
+receivers/coated conductors that must not select mapped SMS. Production smooth
+and rough SMS runs compare high-frequency receiver checker/image/graph colors
+pixelwise against their filtered mean, alongside ordinary PT. Direct lighting
+is blocked and actual inverse jobs and one-trial queue continuation are required.
+A different fallback color prevents accidentally ignoring the texture from
+passing the comparison. These tests establish eligibility and rendering
+compatibility, not a performance improvement on mapped normal/roughness scenes.
+The configuration tests passed on interpreter and Vulkan; `sms_color` passed
+all 18 production renders on Vulkan (8x8, 32 spp). The completed inverse-job
+counts were 548 for smooth and 392 for rough casters, unchanged across color
+forms and trial batch sizes. The application build and clang-format check passed.
+
+### Integer waiting time and floating-point weight
+
+The persistent waiting counter K is a pair of 32-bit words and the histogram
+uses integer counts. Weight evaluation converts it to float as
+`float(high) * 2^32 + float(low)` and stores Q/K before dividing the contribution
+by that value. Every integer through 2^24 is representable; beyond that range
+some low bits are rounded, with further rounding in the division. Integer
+counter precision therefore does not imply exact weight arithmetic.
+
+For IID geometric waiting, the identity is E[K]=1/p, not E[1/K]=p. In fact, for
+0<p<1, E[1/K]=-p*log(p)/(1-p). The estimator uses the former identity, with
+conditional waiting weight K/Q. Float rounding is an additional numerical
+limitation, even below 2^24 for non-exact divisions; there is no trial cap,
+contribution clipping or renormalization in this correction.
