@@ -406,6 +406,11 @@ receiver, with the camera inside the gap. Its spatial benchmark uses a 0.5-unit
 view. At the original unit separation the diffuse cone filtered every periodic
 normal field to its coarsest mip, so that earlier fixture did not test surviving
 high-frequency variation and is not used for the final spatial comparison.
+The subsequent profiling audit also found that these generated caster quads
+had no authored UVs. Measurements predating `7ba84ea` therefore did not test
+spatially varying normal maps even at this smaller separation. The corrected
+fixture authors continuous UVs on every caster, including both mixed-map halves;
+performance comparisons must rebuild both the baseline and candidate with it.
 
 ### Explicit outer path configurations
 
@@ -511,7 +516,7 @@ PT retain their full SMS assignment, and inverse waiting remains unbounded.
 The finite probability regression covers the previous 32-probe law, the mixed
 32/1 law, and the new one-probe law across eight seeds.
 
-Mapped tiles now allow 256 active pixels (a 16x16 dispatch), still constrained
+At this checkpoint mapped tiles allowed 256 active pixels (a 16x16 dispatch), still constrained
 by the queue byte budget and completed-sample prefixes. No queue entry is
 discarded to meet a scheduling limit.
 
@@ -600,3 +605,27 @@ For IID geometric waiting, the identity is E[K]=1/p, not E[1/K]=p. In fact, for
 conditional waiting weight K/Q. Float rounding is an additional numerical
 limitation, even below 2^24 for non-exact divisions; there is no trial cap,
 contribution clipping or renormalization in this correction.
+
+### Bounded multi-sample mapped dispatches
+
+The profiled scheduler uses 32x32 tiles and at most four completed samples per
+lane per dispatch, subject to the existing queue byte budget. Each complete
+sample stores its film, compensated residual, AOV, numerical status and volume
+counter prefix before the next sample starts. A subsequent inverse or URM wait
+leaves that checkpoint untouched. Candidate buffers are still published only
+after the whole requested batch completes; cancellation restores the prior
+published batch. Trial batches, random substreams, event/configuration masses,
+allocation probes and inverse waiting weights are unchanged.
+
+The mapped queue regression uses a 35x31 image, crossing the default tile
+boundary and exercising a short tail tile, non-aligned rows, smaller byte
+budgets, split sample submissions, instrumentation and cancellation. Its GPU
+fixture check verifies interpolated UVs, positive texture footprints and actual
+normal variation rather than relying on texture metadata alone.
+
+This larger cancellation test exposed stale inverse-statistics entries when
+the cancelled batch and subsequent batch used different tile strides. Readback
+now visits only active slots and requires each key to match that slot's exact
+sample and pixel, rather than merely falling inside the batch ranges. Rendering
+already checked keys before using cached contributions; this fixes duplicate
+logical job/trial counts without changing the estimator.

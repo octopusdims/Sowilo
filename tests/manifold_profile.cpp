@@ -57,20 +57,23 @@ Json constraint_profile(Device &device, bool derivatives) {
     };
     const auto pipeline = require(device.compile(kernel));
     Json samples = Json::array();
+    constexpr unsigned repeats = 64u;
     for (unsigned run = 0u; run < 8u; ++run) {
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), DispatchSize::one(count), {64, 1, 1}));
+        for (unsigned repeat = 0u; repeat < repeats; ++repeat)
+            require(commands.dispatch(pipeline(output), DispatchSize::one(count), {64, 1, 1}));
         auto submission = require(device.submit(std::move(commands)));
         require(submission.wait());
         const auto timing = require(submission.profile());
         check(timing.gpu_ms.has_value(), "constraint profiling requires GPU timestamps");
-        if (run) samples.push_back(*timing.gpu_ms);
+        if (run) samples.push_back(*timing.gpu_ms / repeats);
     }
     const auto values = require(output.download());
     for (unsigned i = 0u; i < count; ++i)
         for (unsigned j = 0u; j < (derivatives ? 13u : 1u); ++j)
             for (unsigned c = 0u; c < 4u; ++c) check(std::isfinite(values[i * 13u + j][c]), "profile output is finite");
-    return {{"vertices", count}, {"gpu_ms", samples}, {"full_jacobian", derivatives}};
+    return {
+        {"vertices", count}, {"repeats_per_submission", repeats}, {"gpu_ms", samples}, {"full_jacobian", derivatives}};
 }
 
 Json render_profile(Device &device, unsigned trials, bool counters) {
@@ -109,7 +112,10 @@ Json render_profile(Device &device, unsigned trials, bool counters) {
 
 int main(int argc, char **argv) {
     try {
-        if (argc != 4) throw std::invalid_argument("usage: manifold_profile backend output.json revision");
+        if (argc < 4 || argc > 5)
+            throw std::invalid_argument("usage: manifold_profile backend output.json revision [all|constraints]");
+        const std::string_view mode = argc > 4 ? argv[4] : "all";
+        if (mode != "all" && mode != "constraints") throw std::invalid_argument("unknown profiling mode");
         auto device = sowilo::test::device(argv[1]);
         Json report{{"revision", argv[3]}, {"device", device.name()}, {"complete", false}};
         auto save = [&] {
@@ -122,12 +128,14 @@ int main(int argc, char **argv) {
             save();
             std::cout << "constraints derivatives=" << derivatives << std::endl;
         }
-        for (unsigned trials : {1u, 8u, 64u}) {
-            report["renders"].push_back(render_profile(device, trials, false));
-            save();
-            std::cout << "render trials=" << trials << std::endl;
+        if (mode == "all") {
+            for (unsigned trials : {1u, 8u, 64u}) {
+                report["renders"].push_back(render_profile(device, trials, false));
+                save();
+                std::cout << "render trials=" << trials << std::endl;
+            }
+            report["renders"].push_back(render_profile(device, 8u, true));
         }
-        report["renders"].push_back(render_profile(device, 8u, true));
         report["complete"] = true;
         save();
         return 0;

@@ -82,17 +82,22 @@ struct MegaPathIntegrator::Impl {
             }
     }
     void collect_sms_tile(Pending &work) {
-        if (!sms) return;
+        if (!sms || !depth) return;
         const auto first_pixel = mapped_sms ? work.first_pixel : work.first_row * width;
         const auto count =
             mapped_sms ? std::min(work.tile_pixels, width * height - first_pixel) : work.strip_rows * width;
         const auto rows = check_gpu(sms_jobs.download());
         auto &stats = work.sms_statistics;
-        for (std::size_t i = 0; i + 1 < rows.size(); i += gpu::sms::job_rows) {
+        const auto jobs = std::size_t(count) * work.count * depth;
+        for (std::size_t slot = 0; slot < jobs; ++slot) {
+            const auto i = slot * gpu::sms::job_rows;
             const auto &job = rows[i], &key = rows[i + 1];
-            if (!key[1] || !job[3] || key[0] < work.first || key[0] - work.first >= work.count ||
-                key[3] < first_pixel || key[3] - first_pixel >= count)
-                continue;
+            // A cancelled batch can leave the same sample/pixel key in a
+            // different slot when its tile stride differs. Range checks alone
+            // count those stale duplicates; validate the slot's exact owner.
+            const auto sample = work.first + slot / (std::size_t(count) * depth);
+            const auto pixel = first_pixel + (slot / depth) % count;
+            if (!key[1] || !job[3] || key[0] != sample || key[3] != pixel) continue;
             const auto trials = (std::uint64_t(job[1]) << 32u) | job[0];
             if (!trials) throw std::logic_error("completed SMS inverse job has no trials");
             if (trials > std::numeric_limits<std::uint64_t>::max() - stats.inverse_trials)
@@ -113,12 +118,16 @@ struct MegaPathIntegrator::Impl {
         const auto region = mapped_sms ? pending.first_pixel / pending.tile_pixels : pending.first_row;
         check_gpu(
             commands.update(batch, runes::uint4{pending.first, pending.count, urm_capacity, (region << 1u) | replay}));
-        check_gpu(commands.dispatch(
-            pipeline(sums, deferred ? candidate_sums : sums, batch, urm_samples, urm_means, urm_required, sms_jobs,
-                     sms_pending, sms_progress),
-            mapped_sms ? runes::DispatchSize::two(gpu::sms::mapped_tile_side, gpu::sms::mapped_tile_side)
-                       : runes::DispatchSize::two(width, pending.strip_rows),
-            pending.group));
+        auto dispatch = runes::DispatchSize::two(width, pending.strip_rows);
+        if (mapped_sms) {
+            const auto active = std::min(pending.tile_pixels, width * height - pending.first_pixel);
+            dispatch =
+                runes::DispatchSize::two(std::min(active, gpu::sms::mapped_tile_side),
+                                         (active + gpu::sms::mapped_tile_side - 1u) / gpu::sms::mapped_tile_side);
+        }
+        check_gpu(commands.dispatch(pipeline(sums, deferred ? candidate_sums : sums, batch, urm_samples, urm_means,
+                                             urm_required, sms_jobs, sms_pending, sms_progress),
+                                    dispatch, pending.group));
         if (urm) pending.required = check_gpu(commands.download(urm_required));
         if (!execution_counts.empty()) pending.execution_required = check_gpu(commands.download(execution_counts));
         if (sms) {

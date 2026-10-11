@@ -179,7 +179,6 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
             }
     };
     if (sample_continuation) if_(!replay, store_candidate);
-    Var<bool> completed_sample = false;
     const PathRecordRefs record{fluence, stats, method, options, direct_mis, diagnostic_sums};
     for_(first_offset.load(), sample_count, 1u, [&](UInt offset) {
         Var<std::uint32_t> invalid = 0u;
@@ -312,13 +311,17 @@ void trace_paths(const PathContext &context, BufferRead<runes::float3> prior_sum
         }
         if constexpr (numerical_checks) numerical_status.store(numerical_status.load() | invalid.load());
         if (sample_continuation) {
+            // Save each complete prefix before starting another sample. A
+            // subsequent SMS/URM wait must not publish its partial AOVs or
+            // volume counters over this checkpoint.
+            store_candidate();
             sms_progress.write(queue_pixel.load(), offset + 1u);
-            completed_sample.store(true);
-            if_(offset + 1u < sample_count, [&] { sms_pending.write(queue_pixel.load(), 1u); });
-            break_();
+            if_(offset + 1u - first_offset.load() >= sms::mapped_samples_per_dispatch, [&] {
+                if_(offset + 1u < sample_count, [&] { sms_pending.write(queue_pixel.load(), 1u); });
+                break_();
+            });
         }
     });
-    if (sample_continuation) if_(completed_sample.load(), store_candidate);
     if (!sample_continuation) store_candidate();
 }
 

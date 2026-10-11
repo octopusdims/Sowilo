@@ -12,8 +12,9 @@ using namespace manifold;
 // {absolute sample, initialized, cached, global pixel}, {cached RGB bits, status}. Pixel lanes exclusively
 // own their rows. Replaying a path resumes the inverse estimate, not its RNG.
 inline constexpr unsigned job_rows = 3u;
-inline constexpr unsigned mapped_tile_side = 16u;
+inline constexpr unsigned mapped_tile_side = 32u;
 inline constexpr unsigned mapped_tile_capacity = mapped_tile_side * mapped_tile_side;
+inline constexpr unsigned mapped_samples_per_dispatch = 4u;
 // Pending bits: 0 requests replay, 1 signals counter overflow, 2 marks an
 // inverse wait (distinct from sample-prefix or URM scratch replay).
 struct Workspace {

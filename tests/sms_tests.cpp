@@ -1,6 +1,36 @@
 #include "manifold_mapped_scene.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
+void mapped_fixture_coordinates(Device &device) {
+    const auto host = mapped_glass_scene(3u);
+    const auto scene = upload_geometry(device, host);
+    const auto materials = upload_materials(device, host);
+    auto output = device.create_buffer<float4>(4u);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        const auto f = cast<float>(id);
+        const Hit hit{Bool{true}, Float{0.f}, UInt{0u}, UInt{0u}, make_float2(.22f + .05f * f, .31f + .02f * f)};
+        const auto v = manifold::interaction(scene, materials, hit, Float3{float3{0, 0, 1}}, true, true, Float{1e-5f});
+        out.write(2u * id, pack(v.surface.ns.load(), v.surface.footprint_u.load()));
+        out.write(2u * id + 1u, make_float4(extract<0>(v.surface.uv.load()), extract<1>(v.surface.uv.load()),
+                                            v.surface.footprint_v.load(), Float{0.f}));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 2u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0u; i < 2u; ++i) {
+        check(std::abs(values[2u * i + 1u][0] - (.31f + .02f * i)) < 1e-6f &&
+                  std::abs(values[2u * i + 1u][1] - (.53f + .07f * i)) < 1e-6f,
+              "mapped fixture interpolates authored caster UVs");
+        check(values[2u * i][3] > 0.f && values[2u * i + 1u][2] > 0.f,
+              "mapped fixture retains nonzero UV footprint gradients");
+    }
+    check(std::abs(values[0][0] - values[2][0]) + std::abs(values[0][1] - values[2][1]) > .001f,
+          "high-frequency caster normal actually varies across the surface");
+}
 std::vector<Vec3> render(Device &device, const HostScene &host, unsigned trials, unsigned spp, bool statistics = false,
                          bool split = false, unsigned queue_budget = 64u * 1024u * 1024u, unsigned width = 8u,
                          unsigned height = 8u, SmsStatistics *statistics_result = nullptr) {
@@ -113,9 +143,12 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "SMS tests require ray queries");
         const bool mapped = argc > 2 && std::string_view{argv[2]} == "mapped";
+        if (mapped) mapped_fixture_coordinates(device);
         const auto host = mapped ? mapped_glass_scene(0u) : two_mirrors();
         const auto spp = mapped ? 8u : 32u;
-        const auto width = mapped ? 11u : 8u, height = mapped ? 7u : 8u;
+        // Cross the default 32x32 tile boundary, with a short final tile and
+        // image rows that do not align to the dispatch width.
+        const auto width = mapped ? 35u : 8u, height = mapped ? 31u : 8u;
         SmsStatistics baseline;
         auto run = [&](unsigned trials, bool statistics = false, bool split = false,
                        unsigned budget = 64u * 1024u * 1024u) {

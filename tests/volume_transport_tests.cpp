@@ -1262,7 +1262,9 @@ void urm_batch_publication(Device &device, bool native, bool mapped = false) {
         }
         throw std::runtime_error("URM batch did not finish after scratch replay and publication");
     };
-    check(complete(whole, 16) >= (mapped ? 18u : 3u), "URM publication fixture did not exercise scratch growth");
+    // Four mapped samples per dispatch need four ordinary submissions plus
+    // publication. At least one additional submission must grow URM scratch.
+    check(complete(whole, 16) >= (mapped ? 6u : 3u), "URM publication fixture did not exercise scratch growth");
     MegaPathIntegrator split(device, geometry, resources, 4, 4, settings);
     (void)complete(split, 5);
     (void)split.render_batch(11);
