@@ -1,4 +1,6 @@
 #include "manifold_mapped_scene.hpp"
+#include "manifold_curved_scene.hpp"
+#include "integrator/sms.hpp"
 #include "integrator/sms_mapped_solver.hpp"
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -76,12 +78,19 @@ Json constraint_profile(Device &device, bool derivatives) {
         {"vertices", count}, {"repeats_per_submission", repeats}, {"gpu_ms", samples}, {"full_jacobian", derivatives}};
 }
 
-Json render_profile(Device &device, unsigned trials, bool counters) {
-    auto host = mapped_glass_scene(3u);
-    host.camera.orthographic_scale = .5f;
+Json render_profile(Device &device, unsigned trials, bool counters, bool curved = false) {
+    auto host = curved ? curved_glass() : mapped_glass_scene(3u);
+    if (curved) {
+        host.camera = {{0, -.2f, .25f}, {0, 0, .1f}, {0, 1, 0}};
+        host.camera.kind = CameraKind::Orthographic;
+    }
+    host.camera.orthographic_scale = curved ? .7f : .5f;
     const auto scene = upload_scene(device, host);
-    RenderSettings settings{
-        .seed = 92854u, .depth = 2u, .mnee = true, .manifold_method = ManifoldMethod::Sms, .sms_trial_batch = trials};
+    RenderSettings settings{.seed = 92854u,
+                            .depth = curved ? 3u : 2u,
+                            .mnee = true,
+                            .manifold_method = ManifoldMethod::Sms,
+                            .sms_trial_batch = trials};
     settings.manifold_statistics = counters;
     const auto resources = prepare_render_resources(device, host, settings);
     MegaPathIntegrator integrator(device, scene, resources, 32u, 32u, settings);
@@ -108,14 +117,73 @@ Json render_profile(Device &device, unsigned trials, bool counters) {
             {"maximum_wait", q.session_maximum_trials},
             {"execution", q.execution}};
 }
+
+// Isolate the two dominant solve distributions without timing atomics. The
+// plane footprint matches the curved benchmark camera; endpoints cover its
+// small area emitter. These are throughput measurements, not estimator output.
+Json curved_trials(Device &device, bool allocation) {
+    const auto host = curved_glass();
+    const auto scene = upload_scene(device, host);
+    const RenderSettings settings{.depth = 3u, .mnee = true, .manifold_method = ManifoldMethod::Sms};
+    const auto resources = prepare_render_resources(device, host, settings);
+    constexpr unsigned count = 8192u;
+    auto output = device.create_buffer<uint4>(count);
+    Kernel1D kernel = [=](BufferWrite<uint4> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        Var<std::uint32_t> rng = sampling::pcg_hash(id + 7919u);
+        const auto x = (random(rng) - .5f) * .7f;
+        const auto y = (random(rng) - .5f) * (.7f / .6f);
+        const Surface receiver{make_float3(x, y, Float{.1f}),
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, -.8f, .6f}},
+                               Float2{float2{}},
+                               Float{0.f},
+                               Float{0.f}};
+        const manifold::Target target{make_float3((random(rng) - .5f) * .03f, (random(rng) - .5f) * .03f, Float{3.f}),
+                                      Float3{float3{0, 0, -1}}};
+        auto configuration = sms::sample_configuration(scene, resources.materials, resources.manifold_seeds, UInt{2u},
+                                                       sampling::pcg_step(rng));
+        const auto root = sms::sample_root(scene, resources.materials, resources.manifold_seeds, receiver, target,
+                                           UInt{2u}, rng, nullptr, allocation ? nullptr : &configuration);
+        out.write(id, make_uint4(cast<std::uint32_t>(root.valid.load()), root.failure.load(), root.chain.count.load(),
+                                 manifold::event_mask(root.chain)));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    Json times = Json::array();
+    for (unsigned run = 0u; run < 8u; ++run) {
+        CommandEncoder commands;
+        for (unsigned repeat = 0u; repeat < 8u; ++repeat)
+            require(commands.dispatch(pipeline(output), DispatchSize::one(count), {64, 1, 1}));
+        auto submission = require(device.submit(std::move(commands)));
+        require(submission.wait());
+        const auto timing = require(submission.profile());
+        check(timing.gpu_ms.has_value(), "trial profiling requires GPU timestamps");
+        if (run) times.push_back(*timing.gpu_ms / 8u);
+    }
+    Json histogram = Json::object();
+    for (const auto v : require(output.download())) {
+        const auto key =
+            std::to_string(v[0]) + ":" + std::to_string(v[1]) + ":" + std::to_string(v[2]) + ":" + std::to_string(v[3]);
+        histogram[key] = histogram.value(key, 0u) + 1u;
+    }
+    return {{"allocation", allocation},
+            {"count", count},
+            {"gpu_ms", times},
+            {"histogram_key", "valid:failure:chain_length:event_mask"},
+            {"histogram", histogram}};
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         if (argc < 4 || argc > 5)
-            throw std::invalid_argument("usage: manifold_profile backend output.json revision [all|constraints]");
+            throw std::invalid_argument(
+                "usage: manifold_profile backend output.json revision [all|constraints|curved]");
         const std::string_view mode = argc > 4 ? argv[4] : "all";
-        if (mode != "all" && mode != "constraints") throw std::invalid_argument("unknown profiling mode");
+        if (mode != "all" && mode != "constraints" && mode != "curved")
+            throw std::invalid_argument("unknown profiling mode");
         auto device = sowilo::test::device(argv[1]);
         Json report{{"revision", argv[3]}, {"device", device.name()}, {"complete", false}};
         auto save = [&] {
@@ -123,18 +191,26 @@ int main(int argc, char **argv) {
             out << report.dump(2) << '\n';
             check(bool(out), "profile output");
         };
-        for (bool derivatives : {false, true}) {
-            report["constraints"].push_back(constraint_profile(device, derivatives));
-            save();
-            std::cout << "constraints derivatives=" << derivatives << std::endl;
+        if (mode == "curved") {
+            for (bool allocation : {false, true}) {
+                report["trials"].push_back(curved_trials(device, allocation));
+                save();
+                std::cout << "curved trials allocation=" << allocation << std::endl;
+            }
         }
-        if (mode == "all") {
+        if (mode != "curved")
+            for (bool derivatives : {false, true}) {
+                report["constraints"].push_back(constraint_profile(device, derivatives));
+                save();
+                std::cout << "constraints derivatives=" << derivatives << std::endl;
+            }
+        if (mode == "all" || mode == "curved") {
             for (unsigned trials : {1u, 8u, 64u}) {
-                report["renders"].push_back(render_profile(device, trials, false));
+                report["renders"].push_back(render_profile(device, trials, false, mode == "curved"));
                 save();
                 std::cout << "render trials=" << trials << std::endl;
             }
-            report["renders"].push_back(render_profile(device, 8u, true));
+            report["renders"].push_back(render_profile(device, 8u, true, mode == "curved"));
         }
         report["complete"] = true;
         save();
