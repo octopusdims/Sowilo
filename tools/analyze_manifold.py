@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import re
 import statistics
 from collections import defaultdict
 from pathlib import Path
@@ -44,8 +45,14 @@ def summarize(paths):
             provenance.append(document["assessment"])
         for row in document["runs"]:
             method = row["method"]
-            if len(revisions[row["scene"], method]) > 1:
-                method += " @ " + document.get("implementation_commit", "unknown")[:7]
+            if document.get("comparison_label"):
+                method += " @ " + document["comparison_label"]
+            elif len(revisions[row["scene"], method]) > 1:
+                revision = document.get("implementation_commit", "unknown")
+                # Keep ablation labels intact: truncation can merge two
+                # distinct experiments based on the same source commit.
+                label = revision[:7] if re.fullmatch(r"[0-9a-fA-F]{40}", revision) else revision
+                method += " @ " + label
             groups[row["scene"], method].append(row)
     lines = ["# Manifold rendering comparison", "", "Devices: " + ", ".join(sorted(devices)) + ".", "",
              "Eight independent seeds per scene/method. Resolutions: " + ", ".join(f"{w} × {h}" for w, h in sorted(resolutions)) +

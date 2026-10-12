@@ -140,6 +140,9 @@ int main(int argc, char **argv) {
         const unsigned side = argc > 6 ? unsigned(std::stoul(argv[6])) : 32u;
         const double target_ms = argc > 7 ? std::stod(argv[7]) : 1000.;
         const unsigned equal_spp = argc > 8 ? unsigned(std::stoul(argv[8])) : 8u;
+        // Cheap PT fixtures can exceed 65536 spp in the requested time. This
+        // bounds pilot work only; pending inverse estimates always complete.
+        constexpr double calibration_spp_limit = 1048576.;
         if (side == 0u || side > 256u || !std::isfinite(target_ms) || target_ms <= 0. || equal_spp == 0u)
             throw std::invalid_argument("invalid measurement parameters");
         auto device = sowilo::test::device(argv[1]);
@@ -159,6 +162,7 @@ int main(int argc, char **argv) {
             {"width", side},
             {"height", side},
             {"equal_spp", equal_spp},
+            {"calibration_spp_limit", unsigned(calibration_spp_limit)},
             {"implementation_commit", argv[4]},
             {"sms_allocation_probes",
              {{"smooth", sms_smooth_allocation_probes}, {"rough_or_mapped", sms_rough_allocation_probes}}},
@@ -219,13 +223,13 @@ int main(int argc, char **argv) {
             advance(pilot, 17u, warm);
             const auto overhead = std::max(0., launch.cpu - warm.cpu / 16.);
             const auto sample_budget = std::max(1., target_ms - overhead);
-            auto target = unsigned(std::clamp(sample_budget * 16. / warm.cpu, 1., 65536.));
+            auto target = unsigned(std::clamp(sample_budget * 16. / warm.cpu, 1., calibration_spp_limit));
             Json calibrations = Json::array();
             for (unsigned pass = 0; pass < 2; ++pass) {
                 Timing elapsed;
                 advance(pilot, pilot.completed_spp() + target, elapsed);
                 calibrations.push_back({{"spp", target}, {"cpu_ms", elapsed.cpu}});
-                target = unsigned(std::clamp(target * sample_budget / elapsed.cpu, 1., 65536.));
+                target = unsigned(std::clamp(target * sample_budget / elapsed.cpu, 1., calibration_spp_limit));
             }
             for (unsigned seed = 1; seed <= 8; ++seed) {
                 const auto config = settings(method, 92717u * seed + 137u);
