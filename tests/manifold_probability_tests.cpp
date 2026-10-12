@@ -62,9 +62,9 @@ unsigned root(std::mt19937_64 &rng) {
 }
 
 bool probe(unsigned target, std::mt19937_64 &rng, unsigned trials = 32u) {
-    bool hit = false;
-    for (unsigned i = 0; i < trials; ++i) hit |= root(rng) == target;
-    return hit;
+    for (unsigned i = 0; i < trials; ++i)
+        if (root(rng) == target) return true;
+    return false;
 }
 
 void resume_contract() {

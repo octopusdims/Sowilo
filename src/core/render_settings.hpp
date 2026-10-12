@@ -9,6 +9,8 @@ namespace sowilo {
 enum class SamplerKind { Independent, Sobol };
 enum class LightSamplerKind { Uniform, Power, Bvh };
 enum class ManifoldMethod { Mnee, Sms };
+inline constexpr unsigned sms_smooth_allocation_probes = 32u;
+inline constexpr unsigned sms_rough_allocation_probes = 1u;
 inline constexpr std::string_view manifold_method_name(ManifoldMethod method) {
     return method == ManifoldMethod::Sms ? "sms" : "mnee";
 }

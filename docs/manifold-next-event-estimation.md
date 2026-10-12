@@ -459,7 +459,7 @@ retain the analytic derivatives.
 
 At this historical checkpoint, rough paths used one independent allocation
 probe on both PT and SMS, while entirely smooth chains retained 32. This was
-superseded by the single-probe policy for all chains described below. For global
+temporarily superseded by the single-probe policy for all chains described below; the final curved-allocation update restores 32 for smooth backends. For global
 per-trial hit probability r and this shared path-dependent count m, the allocation mean is
 h=1-(1-r)^m. SMS contributes f*h in expectation, PT contributes f*(1-h), and
 zero-support paths remain entirely with PT. This changes allocation variance
@@ -509,8 +509,8 @@ combination, not exhaustive coverage of all scattering media and map types.
 
 ### Allocation and mapped scheduling cost
 
-The subsequent optimization uses one independent allocation probe for smooth
-as well as rough PT-supported paths. Both SMS and PT use the same complementary
+At that historical checkpoint the optimization used one independent allocation probe for smooth
+as well as rough PT-supported paths; see the final curved-allocation update below for the current policy. Both SMS and PT use the same complementary
 law; only the allocation probability changes. Delta endpoints unsupported by
 PT retain their full SMS assignment, and inverse waiting remains unbounded.
 The finite probability regression covers the previous 32-probe law, the mixed
@@ -649,3 +649,35 @@ microbenchmarks include output writes and are not a measured fraction of
 production rendering time. The separate production runs retain full pixels,
 inverse totals, executed solve/ray counts and GPU/CPU timings. Instrumented
 timings are kept separate from ordinary rendering comparisons.
+
+### Curved allocation and redundant solve work
+
+The current policy uses 32 independent global allocation probes for smooth
+backends, stopping at the first match; rough and mapped backends use one.
+Both SMS and PT call the same policy. For per-trial root probability r, their
+expected allocation weights are h=1-(1-r)^32 and 1-h on smooth paths. The
+configuration-conditioned initial proposal and inverse distribution are
+unchanged, and the inverse waiting time is still unbounded. Render records
+include both counts. Smooth vertices in a scene using the rough/mapped backend
+also use that backend's one-probe policy on both sides.
+
+A topology mismatch (instance/event sequence) cannot reach the required root
+under fixed-topology Newton. Allocation trials now reject that mismatch before
+Newton, without removing the failed trial's probability mass. PT reconstructs
+its transfer Jacobian only after a probe matches its direction and topology;
+orientation and mapped-piece checks still participate in final root identity.
+Smooth Newton records each constraint once per iterate for both residual and
+block elimination, while backtracking keeps residual-only evaluations.
+
+For smooth backends without null/medium interfaces or cutouts, an initial
+solved path checks the same offset visibility segments as ordinary incident
+radiance before allocation. This removes exact-zero occluded connections, such
+as a single transmission into a closed sphere with an omitted exit. It does
+not test initial seeds for visibility before Newton, change the inverse trial
+solver, or reject unfinished waiting jobs. Scenes requiring interface/cutout
+traversal retain the original evaluation path. Geometry visibility is distinct
+from volumetric attenuation, which remains in ordinary incident radiance.
+
+The numerical limits described above still apply. In particular, the inverse
+identity is E[K]=1/p; the integer counter does not eliminate float weighting
+error, and shared trial laws do not establish universal solver root coverage.

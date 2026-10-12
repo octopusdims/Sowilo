@@ -127,10 +127,61 @@ inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &material
     return same.load();
 }
 
-// Both estimators use one independent allocation probe. Repeated allocation
-// probes are expensive on low-probability roots; the complementary PT weight
-// retains their contribution. This never limits inverse-probability waiting.
-inline UInt allocation_probe_count(const Chain &) { return UInt{1u}; }
+// Both estimators use the same independent allocation experiment, stopping at
+// its first hit. Smooth chains need repeated probes to transfer rare caustics
+// out of PT; rough/mapped chains retain the cheaper one-probe policy. The
+// weights are complementary Bernoulli outcomes, never estimated MIS PDFs.
+// This finite allocation experiment does not limit inverse-probability waiting.
+inline UInt allocation_probe_count(const Chain &chain) {
+    return UInt{chain.rough || chain.mapped ? sms_rough_allocation_probes : sms_smooth_allocation_probes};
+}
+
+// A solved constraint can still connect through an opaque obstacle (including
+// an omitted exit from a closed dielectric). Such a path contributes exactly
+// zero. Check the same offset segments as incident_radiance before spending
+// allocation/inverse trials; never apply this test to the IID root trials.
+// Null interfaces and cutouts need their ordinary transmittance traversal.
+inline Bool unoccluded_connection(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
+                                  const LightConnection &connection) {
+    if (scene.has_medium_interfaces || has_feature(materials.features, SceneFeature::Cutouts)) return Bool{true};
+    Var<bool> visible = true;
+    Var<runes::float3> normal = receiver.ng.load(), error = receiver.position_error.load();
+    const auto &light = connection.light;
+    const Target target{light.position.load(), light.normal.load(), connection.directional.load()};
+    const auto traced =
+        walk<false>(scene, materials, receiver, target, connection.path.direction.load(), connection.path.chain,
+                    [&](V3 from, V3 to, V3 direction, const Hit &hit, bool boundary) {
+                        Var<runes::float3> end_normal = light.normal.load(), end_error = light.position_error.load(),
+                                           traversal_error = light.traversal_error.load();
+                        if (boundary) {
+                            const auto surface = surface_interaction(scene, hit, -direction, Float{0.f});
+                            end_normal.store(surface.ng.load());
+                            end_error.store(surface.position_error.load());
+                            traversal_error.store(surface.traversal_error.load());
+                        }
+                        if_(visible.load(), [&] {
+                            auto finite_segment = [&] {
+                                visible.store(!occluded_scene(
+                                    scene, area_shadow_ray(from, normal.load(), to, end_normal.load(), direction,
+                                                           error.load(), end_error.load(), traversal_error.load())));
+                            };
+                            if (boundary)
+                                finite_segment();
+                            else
+                                if_else(
+                                    connection.directional.load(),
+                                    [&] {
+                                        visible.store(!occluded_scene(
+                                            scene, Ray{offset_ray_origin(from, normal.load(), direction, error.load()),
+                                                       Float3{direction}, Float{0.f}, Float{ray_max}}));
+                                    },
+                                    finite_segment);
+                        });
+                        normal.store(end_normal.load());
+                        error.store(end_error.load());
+                    });
+    return visible.load() & traced.valid.load();
+}
 
 // One recorded solve site for all three independent streams. Sharing it avoids
 // expanding the geometry/texture/Jacobian program three times in this kernel.
@@ -164,6 +215,10 @@ inline void queued_root_sample(const GpuScene &scene, const GpuMaterials &materi
                        (result.light.double_sided.load() |
                         (dot3(result.light.normal.load(), -result.path.last_direction.load()) > 0.f)));
                    if_(!result.path.valid.load(), [&] { break_(); });
+                   if (!seeds.rough && !seeds.mapped) {
+                       result.path.valid.store(unoccluded_connection(scene, materials, receiver, result));
+                       if_(!result.path.valid.load(), [&] { break_(); });
+                   }
                    const auto pt_supported =
                        !delta |
                        (((result.path.chain.rough_mask.load() >> (result.path.chain.count.load() - 1u)) & 1u) != 0u);

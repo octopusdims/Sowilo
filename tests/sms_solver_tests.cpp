@@ -6,6 +6,62 @@
 #include "manifold_mapped_scene.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
+void zero_connection_filter(Device &device) {
+    const auto host = curved_glass();
+    const auto scene = upload_scene(device, host);
+    const auto resources = prepare_render_resources(
+        device, host, RenderSettings{.depth = 3u, .mnee = true, .manifold_method = ManifoldMethod::Sms});
+    constexpr unsigned count = 256u;
+    auto output = device.create_buffer<float4>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        const Surface receiver{make_float3((cast<float>(id % 16u) - 7.5f) * .02f, Float{.03f}, Float{.1f}),
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float3{float3{0, 0, 1}},
+                               Float2{float2{}},
+                               Float{0.f},
+                               Float{0.f}};
+        manifold::LightConnection connection;
+        connection.light.store(sample_area(resources.lights.area, scene, UInt{0u}, Float{.43f}, Float{.63f}));
+        const manifold::Target target{connection.light.position.load(), connection.light.normal.load()};
+        manifold::Configuration configuration;
+        configuration.count.store(1u + id % 2u);
+        for_(2u, [&](UInt i) { configuration.instances.write(i, UInt{0u}); });
+        Var<std::uint32_t> rng = sampling::pcg_hash(id + 4637u), invalid = 0u;
+        connection.path.store(sms::sample_root(scene, resources.materials, resources.manifold_seeds, receiver, target,
+                                               UInt{2u}, rng, nullptr, &configuration));
+        Var<bool> visible = false;
+        Var<float> value = 0.f;
+        if_(connection.path.valid.load(), [&] {
+            visible.store(sms::unoccluded_connection(scene, resources.materials, receiver, connection));
+            const auto radiance = manifold::incident_radiance(
+                scene, resources.materials, resources.volumes, receiver, connection, Var<std::uint32_t>{0u},
+                Var<std::uint32_t>{17u}, invalid, volume::TransmittanceMethod{TransmittanceKind::Ratio},
+                volume::TransmittanceOptions{});
+            value.store(maximum_component(radiance));
+        });
+        out.write(id, make_float4(cast<float>(connection.path.valid.load()), cast<float>(visible.load()), value.load(),
+                                  cast<float>(invalid.load())));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), DispatchSize::one(count), {64, 1, 1}));
+    require(require(device.submit(std::move(commands))).wait());
+    unsigned occluded = 0u, clear = 0u;
+    for (const auto v : require(output.download())) {
+        check(v[3] == 0.f && std::isfinite(v[2]), "visibility comparison has finite transport");
+        if (v[0] == 0.f) continue;
+        if (v[1] == 0.f) {
+            ++occluded;
+            check(v[2] == 0.f, "early visibility only rejects exact-zero ordinary incident radiance");
+        } else if (v[2] > 0.f)
+            ++clear;
+    }
+    check(occluded > 0u && clear > 0u, "visibility comparison exercises omitted exits and clear double refraction");
+    std::cout << "zero connections=" << occluded << " clear=" << clear << std::endl;
+}
 void allocation_topology_filter(Device &device, bool mapped) {
     const auto host = mapped ? mapped_glass_scene(0u) : curved_glass();
     const auto scene = upload_scene(device, host);
@@ -261,6 +317,7 @@ int main(int argc, char **argv) {
         geometric_event_domain(device);
         allocation_topology_filter(device, false);
         allocation_topology_filter(device, true);
+        zero_connection_filter(device);
         std::cout << "SMS block differential tests passed\n";
         return 0;
     } catch (const std::exception &e) {

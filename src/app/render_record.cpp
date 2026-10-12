@@ -61,6 +61,8 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"mnee", o.mnee},
                        {"manifold_method", manifold_method_name(o.manifold_method)},
                        {"sms_trial_batch", o.sms_trial_batch},
+                       {"sms_allocation_probes",
+                        {{"smooth", sms_smooth_allocation_probes}, {"rough_or_mapped", sms_rough_allocation_probes}}},
                        {"manifold_statistics", o.manifold_statistics},
                        {"manifold_seed_points", o.manifold_seed_points},
                        {"transmittance", transmittance_name(o.transmittance)},

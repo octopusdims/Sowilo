@@ -49,9 +49,23 @@ Json measure(MegaPathIntegrator &integrator, const std::vector<Vec3> &reference,
     const auto image = pixels(integrator);
     const auto average = mean(image);
     double mse = 0.;
+    std::vector<std::pair<double, std::size_t>> pixel_errors;
     for (std::size_t i = 0; i < image.size(); ++i) {
         const auto d = image[i] - reference[i];
-        mse += (double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z) / 3.;
+        const auto error = (double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z) / 3.;
+        mse += error;
+        pixel_errors.emplace_back(error, i);
+    }
+    std::sort(pixel_errors.rbegin(), pixel_errors.rend());
+    Json largest_errors = Json::array();
+    double largest_error_sum = 0.;
+    for (unsigned rank = 0; rank < std::min<std::size_t>(4u, pixel_errors.size()); ++rank) {
+        const auto [error, i] = pixel_errors[rank];
+        largest_error_sum += error;
+        largest_errors.push_back({{"pixel", i},
+                                  {"squared_error", error},
+                                  {"value", {image[i].x, image[i].y, image[i].z}},
+                                  {"reference", {reference[i].x, reference[i].y, reference[i].z}}});
     }
     const auto queue = integrator.sms_statistics();
     const auto &compilation = integrator.compilation_diagnostics();
@@ -70,6 +84,8 @@ Json measure(MegaPathIntegrator &integrator, const std::vector<Vec3> &reference,
              compilation.native_pipeline_creation_ms ? Json(*compilation.native_pipeline_creation_ms) : Json(nullptr)},
             {"mean", {average.x, average.y, average.z}},
             {"mse", mse / image.size()},
+            {"largest_four_error_fraction", mse > 0. ? largest_error_sum / mse : 0.},
+            {"largest_error_pixels", largest_errors},
             {"queue_dispatches", queue.dispatches},
             {"inverse_resume_dispatches", queue.inverse_resume_dispatches},
             {"queue_bytes", queue.queue_capacity_bytes},
@@ -144,6 +160,8 @@ int main(int argc, char **argv) {
             {"height", side},
             {"equal_spp", equal_spp},
             {"implementation_commit", argv[4]},
+            {"sms_allocation_probes",
+             {{"smooth", sms_smooth_allocation_probes}, {"rough_or_mapped", sms_rough_allocation_probes}}},
             {"spatial_reference", true},
             {"complete", false},
             {"runs", Json::array()},
@@ -169,6 +187,8 @@ int main(int argc, char **argv) {
             reference_means.push_back(mean(image));
             auto result = measure(integrator, reference, elapsed);
             result.erase("mse");
+            result.erase("largest_four_error_fraction");
+            result.erase("largest_error_pixels");
             report["reference_runs"].push_back({{"seed", config.seed}, {"measurement", result}});
             save();
             std::cout << "reference " << seed << " ms=" << elapsed.cpu << std::endl;
