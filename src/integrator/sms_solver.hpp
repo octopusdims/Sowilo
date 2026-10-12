@@ -111,11 +111,21 @@ inline Float error(const GpuScene &scene, const GpuMaterials &materials, const S
 }
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
                         const Target &target, U budget, V3 seed, U events, const OffsetNormals *offsets = nullptr,
-                        const Configuration *configuration = nullptr) {
+                        const Configuration *configuration = nullptr, const Chain *required_chain = nullptr,
+                        Bool filter_topology = Bool{true}) {
     Chain chain;
     chain.rough = offsets != nullptr;
     if (offsets) chain.offsets.store(*offsets);
     trace_chain(scene, materials, receiver, seed, budget, chain, events, nullptr, configuration);
+    // Newton keeps the instance/event sequence fixed. A global allocation
+    // proposal with another topology can never match the requested root.
+    if (required_chain)
+        if_(filter_topology & chain.valid.load(), [&] {
+            if_(!same_topology(chain, *required_chain), [&] {
+                chain.valid.store(false);
+                if (scene.execution_counters) scene.execution_counters->add(UInt{14u});
+            });
+        });
     Connection result;
     result.chain.store(chain);
     if_(chain.valid.load(), [&] {
@@ -135,7 +145,22 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
         if_(count.load() == chain.count.load(), [&] {
             result.failure.store(static_cast<unsigned>(SolveFailure::IterationLimit));
             for_(0u, 32u, 1u, [&](UInt) {
-                const auto residual = error(scene, materials, receiver, target, chain, vertices);
+                // The residual and Jacobian share the same interaction,
+                // directions and shading frame. Record each constraint once;
+                // backtracking still evaluates only its cheaper residual.
+                runes::Array<runes::float4, max_chain_vertices> lower, diagonal_blocks, upper;
+                runes::Array<runes::float2, max_chain_vertices> rhs, step;
+                Var<float> residual_max = 0.f;
+                for_(chain.count.load(), [&](UInt i) {
+                    const auto block = constraint(scene, materials, receiver, target, chain, vertices, i);
+                    lower.write(i, block.lower);
+                    diagonal_blocks.write(i, block.diagonal);
+                    upper.write(i, block.upper);
+                    rhs.write(i, -block.residual);
+                    const auto x = extract<0>(block.residual), y = extract<1>(block.residual);
+                    residual_max.store(maximum(residual_max.load(), x * x + y * y));
+                });
+                const auto residual = residual_max.load();
                 if_(!isfinite(residual), [&] {
                     result.failure.store(static_cast<unsigned>(SolveFailure::Arithmetic));
                     break_();
@@ -148,16 +173,13 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                                         normalized(vertices.positions.read(UInt{0u}) - receiver.position.load())));
                     break_();
                 });
-                runes::Array<runes::float4, max_chain_vertices> upper;
-                runes::Array<runes::float2, max_chain_vertices> rhs, step;
                 Var<bool> invertible = true;
                 for_(chain.count.load(), [&](UInt i) {
-                    const auto block = constraint(scene, materials, receiver, target, chain, vertices, i);
-                    Var<runes::float4> diagonal = block.diagonal;
-                    Var<runes::float2> right = -block.residual;
+                    Var<runes::float4> diagonal = diagonal_blocks.read(i);
+                    Var<runes::float2> right = rhs.read(i);
                     if_(i > 0u, [&] {
-                        diagonal.store(diagonal.load() - mul(block.lower, upper.read(i - 1u)));
-                        right.store(right.load() - mul(block.lower, rhs.read(i - 1u)));
+                        diagonal.store(diagonal.load() - mul(lower.read(i), upper.read(i - 1u)));
+                        right.store(right.load() - mul(lower.read(i), rhs.read(i - 1u)));
                     });
                     const auto m = diagonal.load();
                     const auto magnitude = maximum(maximum(absolute(extract<0>(m)), absolute(extract<1>(m))),
@@ -175,7 +197,7 @@ inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, co
                     });
                     const auto inverse = make_float4(d / (det * magnitude), -b / (det * magnitude),
                                                      -c / (det * magnitude), a / (det * magnitude));
-                    upper.write(i, mul(inverse, block.upper));
+                    upper.write(i, mul(inverse, upper.read(i)));
                     rhs.write(i, mul(inverse, right.load()));
                 });
                 if_(!invertible.load(), [&] {

@@ -40,6 +40,7 @@ Json manifold_statistics_record(const SmsStatistics &s) {
              {{"initial", e[8]}, {"sms_allocation", e[9]}, {"inverse", e[10]}, {"pt_allocation", e[11]}}},
             {"root_matches", e[12]},
             {"root_comparisons", e[13]},
+            {"topology_rejections", e[14]},
             {"execution_scope",
              "All dispatched work including replay and cancellation; completed estimates exclude cancelled batches"}};
 }

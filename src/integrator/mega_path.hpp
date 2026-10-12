@@ -27,7 +27,7 @@ struct SmsStatistics {
     std::array<std::uint64_t, 64> session_trial_histogram{};
     // Optional executed-work counters, including retries and cancelled work:
     // rays, six failure categories, successes, initial/gate/inverse/PT solves,
-    // matching roots, comparisons, reserved, overflow. See execution_counters.hpp.
+    // matching roots, comparisons, topology rejections, overflow. See execution_counters.hpp.
     std::array<std::uint64_t, 16> execution{};
 };
 

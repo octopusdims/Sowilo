@@ -1,8 +1,65 @@
 #include "manifold_test_scene.hpp"
 #include "integrator/sms_solver.hpp"
 #include "integrator/sms_mapped_solver.hpp"
+#include "integrator/sms.hpp"
+#include "manifold_curved_scene.hpp"
+#include "manifold_mapped_scene.hpp"
 namespace {
 using namespace sowilo::test::manifold_fixture;
+void allocation_topology_filter(Device &device, bool mapped) {
+    const auto host = mapped ? mapped_glass_scene(0u) : curved_glass();
+    const auto scene = upload_scene(device, host);
+    const auto resources = prepare_render_resources(
+        device, host, RenderSettings{.depth = 3u, .mnee = true, .manifold_method = ManifoldMethod::Sms});
+    constexpr unsigned count = 512u;
+    auto output = device.create_buffer<float4>(count);
+    Kernel1D kernel = [=](BufferWrite<float4> out) {
+        using namespace gpu;
+        const auto id = dispatch_id().x;
+        const Surface receiver{
+            make_float3((cast<float>(id % 16u) - 7.5f) * .025f, Float{.04f}, Float{mapped ? 0.f : .1f}),
+            Float3{float3{0, 0, 1}},
+            Float3{float3{0, 0, 1}},
+            Float3{float3{0, 0, 1}},
+            Float2{float2{}},
+            Float{0.f},
+            Float{0.f}};
+        const manifold::Target target{Float3{float3{0, 0, mapped ? 2.f : 3.f}}, Float3{float3{0, 0, -1}}};
+        manifold::Chain required;
+        required.valid.store(true);
+        required.count.store(mapped ? 1u : 2u);
+        for_(required.count.load(), [&](UInt i) { required.vertices.write(i, uint2{0u, 0u}); });
+        manifold::OffsetNormals offsets;
+        if (mapped)
+            for_(manifold::max_chain_vertices,
+                 [&](UInt i) { offsets.values.write(i, normalized(Float3{float3{.08f, -.1f, 1.f}})); });
+        Var<std::uint32_t> a_rng = sampling::pcg_hash(id + 7919u), b_rng = a_rng.load();
+        const auto a = sms::sample_root(scene, resources.materials, resources.manifold_seeds, receiver, target,
+                                        UInt{2u}, a_rng, mapped ? &offsets : nullptr);
+        const auto b = sms::sample_root(scene, resources.materials, resources.manifold_seeds, receiver, target,
+                                        UInt{2u}, b_rng, mapped ? &offsets : nullptr, nullptr, UInt{3u}, &required);
+        const auto expected = a.valid.load() & manifold::same_topology(a.chain, required);
+        Var<float> error = 0.f;
+        if_(expected & b.valid.load(), [&] {
+            const auto d = a.direction.load() - b.direction.load();
+            error.store(dot3(d, d) + absolute(a.geometry.load() - b.geometry.load()) / a.geometry.load());
+        });
+        out.write(id, make_float4(cast<float>(expected), cast<float>(b.valid.load()), error.load(),
+                                  cast<float>(a_rng.load() == b_rng.load())));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), DispatchSize::one(count), {64, 1, 1}));
+    require(require(device.submit(std::move(commands))).wait());
+    unsigned successes = 0u, failures = 0u;
+    for (const auto v : require(output.download())) {
+        check(v[0] == v[1] && std::isfinite(v[2]) && v[2] < 1e-5f && v[3] == 1.f,
+              "topology rejection preserves matching roots, transfer Jacobians and proposal RNG");
+        v[0] != 0.f ? ++successes : ++failures;
+    }
+    check(successes > 0u && failures > 0u, "topology comparison exercises matching roots and failed proposals");
+    std::cout << "allocation filter mapped=" << mapped << " matches=" << successes << '/' << count << std::endl;
+}
 void geometric_event_domain(Device &device) {
     auto output = device.create_buffer<std::uint32_t>(8u);
     Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
@@ -202,6 +259,8 @@ int main(int argc, char **argv) {
                 for (bool transmission : {false, true}) differential(device, curved, transmission, rough);
         fixed_topology_endpoints(device);
         geometric_event_domain(device);
+        allocation_topology_filter(device, false);
+        allocation_topology_filter(device, true);
         std::cout << "SMS block differential tests passed\n";
         return 0;
     } catch (const std::exception &e) {

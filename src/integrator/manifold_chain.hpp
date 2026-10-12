@@ -285,25 +285,33 @@ inline Bool matches(const Chain &chain, U index, U instance, U event) {
     return (extract<0>(vertex) == instance) & (extract<1>(vertex) == event);
 }
 
-inline Bool same_chain(const Chain &a, const Chain &b) {
-    Var<bool> result = a.valid.load() & b.valid.load() & (a.count.load() == b.count.load()) &
-                       (a.rough_mask.load() == b.rough_mask.load());
+inline Bool same_topology(const Chain &a, const Chain &b) {
+    Var<bool> result = a.valid.load() & b.valid.load() & (a.count.load() == b.count.load());
     if_(result.load(), [&] {
-        for_(0u, a.count.load(), 1u, [&](UInt index) {
+        for_(a.count.load(), [&](UInt index) {
             const auto vertex = a.vertices.read(index);
             if_(!matches(b, index, extract<0>(vertex), extract<1>(vertex)), [&] {
                 result.store(false);
                 break_();
             });
-            if (a.mapped && b.mapped)
+        });
+    });
+    return result.load();
+}
+
+inline Bool same_chain(const Chain &a, const Chain &b) {
+    Var<bool> result = same_topology(a, b) & (a.rough_mask.load() == b.rough_mask.load());
+    if (a.mapped && b.mapped)
+        if_(result.load(), [&] {
+            for_(a.count.load(), [&](UInt index) {
                 if_((extract<0>(a.pieces.read(index)) != extract<0>(b.pieces.read(index))) |
                         (extract<1>(a.pieces.read(index)) != extract<1>(b.pieces.read(index))),
                     [&] {
                         result.store(false);
                         break_();
                     });
+            });
         });
-    });
     return result.load();
 }
 

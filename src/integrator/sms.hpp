@@ -95,14 +95,15 @@ inline Float3 random_direction(const ManifoldSeeds &seeds, const GpuScene &scene
 inline Connection sample_root(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
                               const Surface &receiver, const Target &target, U budget, Var<std::uint32_t> &rng,
                               const OffsetNormals *offsets = nullptr, const Configuration *configuration = nullptr,
-                              U phase = UInt{3u}) {
+                              U phase = UInt{3u}, const Chain *required_chain = nullptr,
+                              Bool filter_topology = Bool{true}) {
     if (scene.execution_counters) scene.execution_counters->add(8u + phase);
     const auto direction = random_direction(seeds, scene, materials, receiver, target, rng, configuration);
     const auto events = sampling::pcg_step(rng);
     auto result = seeds.mapped ? sms_mapped_solver::solve(scene, materials, receiver, target, budget, direction, events,
-                                                          offsets, configuration)
+                                                          offsets, configuration, required_chain, filter_topology)
                                : sms_solver::solve(scene, materials, receiver, target, budget, direction, events,
-                                                   offsets, configuration);
+                                                   offsets, configuration, required_chain, filter_topology);
     if (scene.execution_counters)
         if_else(
             result.valid.load(), [&] { scene.execution_counters->add(UInt{7u}); },
@@ -131,21 +132,6 @@ inline Bool same_sample_root(const GpuScene &scene, const GpuMaterials &material
 // retains their contribution. This never limits inverse-probability waiting.
 inline UInt allocation_probe_count(const Chain &) { return UInt{1u}; }
 
-inline Bool probe(const GpuScene &scene, const GpuMaterials &materials, const ManifoldSeeds &seeds,
-                  const Surface &receiver, const Target &target, U budget, const Chain &chain, V3 direction,
-                  const Bool &reversed, Var<std::uint32_t> &rng) {
-    Var<bool> found = false;
-    for_(0u, allocation_probe_count(chain), 1u, [&](UInt) {
-        const auto candidate =
-            sample_root(scene, materials, seeds, receiver, target, budget, rng, chain.rough ? &chain.offsets : nullptr);
-        if_(same_sample_root(scene, materials, candidate, chain, direction, reversed), [&] {
-            found.store(true);
-            break_();
-        });
-    });
-    return found.load();
-}
-
 // One recorded solve site for all three independent streams. Sharing it avoids
 // expanding the geometry/texture/Jacobian program three times in this kernel.
 // The phase changes work organization, not the IID trial distribution.
@@ -170,7 +156,7 @@ inline void queued_root_sample(const GpuScene &scene, const GpuMaterials &materi
                    [&] { break_(); });
                configuration.enabled.store(phase.load() != 1u);
                const auto candidate = sample_root(scene, materials, seeds, receiver, target, budget, rng, offsets,
-                                                  &configuration, phase.load());
+                                                  &configuration, phase.load(), &result.path.chain, phase.load() == 1u);
                if_(phase.load() == 0u, [&] {
                    result.path.store(candidate);
                    result.path.valid.store(
@@ -327,23 +313,34 @@ inline Bool owns(const GpuScene &scene, const GpuMaterials &materials, const Man
                  const PathState &path, const Target &target, U seed) {
     Var<bool> result = false;
     if_(path.active.load() & (path.chain.count.load() > 0u), [&] {
-        const auto traced = walk(scene, materials, path.receiver, target, path.direction.load(), path.chain,
-                                 [](V3, V3, V3, const Hit &, bool) {});
-        if_(traced.valid.load(), [&] {
-            const Frame frame{target.normal};
-            const auto a = dot3(frame.tangent.load(), traced.dpdu.load()),
-                       b = dot3(frame.tangent.load(), traced.dpdv.load());
-            const auto c = dot3(frame.bitangent.load(), traced.dpdu.load()),
-                       d = dot3(frame.bitangent.load(), traced.dpdv.load());
-            const auto scale_j = maximum(maximum(absolute(a), absolute(b)), maximum(absolute(c), absolute(d)));
-            if_((scale_j > 0.f) & isfinite(scale_j), [&] {
-                const auto det = (a / scale_j) * (d / scale_j) - (b / scale_j) * (c / scale_j);
-                if_((det != 0.f) & isfinite(det), [&] {
-                    Var<std::uint32_t> rng = seed;
-                    result.store(probe(scene, materials, seeds, path.receiver, target, path.budget.load(), path.chain,
-                                       path.direction.load(), det < 0.f, rng));
+        Var<std::uint32_t> rng = seed;
+        for_(allocation_probe_count(path.chain), [&](UInt) {
+            const auto candidate =
+                sample_root(scene, materials, seeds, path.receiver, target, path.budget.load(), rng,
+                            path.chain.rough ? &path.chain.offsets : nullptr, nullptr, UInt{3u}, &path.chain);
+            // Most probes fail or land on a different root. Reconstruct the
+            // PT transfer Jacobian only when direction and topology match;
+            // its orientation still participates in the final root test.
+            if_(same_root(candidate, path.chain, path.direction.load(), candidate.reversed.load()), [&] {
+                const auto traced = walk(scene, materials, path.receiver, target, path.direction.load(), path.chain,
+                                         [](V3, V3, V3, const Hit &, bool) {});
+                if_(traced.valid.load(), [&] {
+                    const Frame frame{target.normal};
+                    const auto a = dot3(frame.tangent.load(), traced.dpdu.load()),
+                               b = dot3(frame.tangent.load(), traced.dpdv.load());
+                    const auto c = dot3(frame.bitangent.load(), traced.dpdu.load()),
+                               d = dot3(frame.bitangent.load(), traced.dpdv.load());
+                    const auto scale_j = maximum(maximum(absolute(a), absolute(b)), maximum(absolute(c), absolute(d)));
+                    if_((scale_j > 0.f) & isfinite(scale_j), [&] {
+                        const auto det = (a / scale_j) * (d / scale_j) - (b / scale_j) * (c / scale_j);
+                        if_((det != 0.f) & isfinite(det), [&] {
+                            result.store(same_sample_root(scene, materials, candidate, path.chain,
+                                                          path.direction.load(), det < 0.f));
+                        });
+                    });
                 });
             });
+            if_(result.load(), [&] { break_(); });
         });
     });
     return result.load();

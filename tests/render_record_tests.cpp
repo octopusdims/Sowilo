@@ -139,9 +139,11 @@ int main() {
         counts.session_inverse_trials = 10u;
         counts.execution[7] = 3u;
         counts.execution[8] = 4u;
+        counts.execution[14] = 2u;
         const auto sms = sowilo::manifold_statistics_record(counts);
         check(sms.at("mean_trials") == 2.5 && sms.at("solve_success_rate") == .75,
               "SMS metadata uses the full session denominators");
+        check(sms.at("topology_rejections") == 2u, "allocation topology rejections are recorded separately");
         std::cout << "render record contracts passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -198,13 +198,23 @@ inline Float error(const GpuScene &scene, const GpuMaterials &materials, const S
 
 inline Connection solve(const GpuScene &scene, const GpuMaterials &materials, const Surface &receiver,
                         const Target &target, U budget, V3 seed, U events, const OffsetNormals *offsets = nullptr,
-                        const Configuration *configuration = nullptr) {
+                        const Configuration *configuration = nullptr, const Chain *required_chain = nullptr,
+                        Bool filter_topology = Bool{true}) {
     Chain chain;
     chain.rough = offsets != nullptr;
     chain.mapped = true;
     if (offsets) chain.offsets.store(*offsets);
     ChainHits hits;
     trace_chain(scene, materials, receiver, seed, budget, chain, events, &hits, configuration);
+    // Newton keeps the instance/event sequence fixed. A global allocation
+    // proposal with another topology can never match the requested root.
+    if (required_chain)
+        if_(filter_topology & chain.valid.load(), [&] {
+            if_(!same_topology(chain, *required_chain), [&] {
+                chain.valid.store(false);
+                if (scene.execution_counters) scene.execution_counters->add(UInt{14u});
+            });
+        });
     Connection result;
     result.chain.store(chain);
     if_(chain.valid.load(), [&] {
