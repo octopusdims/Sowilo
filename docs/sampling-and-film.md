@@ -96,10 +96,9 @@ exponent range. With numerical checks enabled, non-finite samples or overflow le
 intact and record a numerical failure.
 
 A pixel's samples are added in increasing global sample order. Both components
-persist across batches, and URM commits or retries both together, including
-requested AOVs. Changing batch size never rounds compensation away. The extra
-storage is 12 bytes per pixel for beauty and each requested AOV; URM candidate
-buffers retain an additional copy of each pair.
+persist across batches, including requested AOVs. Changing batch size never
+rounds compensation away. The extra storage is 12 bytes per pixel for beauty
+and each requested AOV.
 
 Dividing by the completed sample count occurs only when reading the average.
 CPU resolve adds both components in FP64 and divides by the exact integer SPP,
@@ -180,10 +179,9 @@ cancellation and 40-bit input ranges; it checks both components for whole versus
 split batches and verifies that invalid additions preserve prior state.
 `tests/mega_path_tests.cpp` checks the production integrator's 8191-sample
 constant-emission result, normal AOVs, batching, view download and CPU-to-GPU
-round trips. Existing transport/CLI suites retain URM replay and preview
-checks. These describe available coverage; actual backend execution results
-are recorded separately, and the current implementation workflow validates
-Vulkan only.
+round trips. Transport and CLI suites also cover preview and cancellation.
+These describe available coverage; actual backend execution results belong
+in the independent archive.
 
 `submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
 no result until it has finished, then checks submission errors and publishes

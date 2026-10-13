@@ -276,9 +276,8 @@ with the full RGB extinction minimum/maximum, including the field background and
 arbitrary placement. Without density, the region uses the complete field range;
 it is never pruned by a density hierarchy. Midrange coefficients supply a control
 proxy rather than a physical approximation. Constant controls use the composed
-range. Trilinear controls interpolate the density control and multiply it by that
-proxy; their signed residual interval includes the independent extinction field's
-full variation and FP32 reconstruction headroom. The physical field is always
+range. Their signed residual interval includes the independent extinction
+field's full variation and FP32 reconstruction headroom. The physical field is always
 evaluated at the query. These conservative bounds favor correctness over spatial
 tightness; a later material hierarchy may refine them. A constant extinction
 subgraph collapses to the existing constant-coefficient path. Upload rejects a
@@ -399,9 +398,8 @@ Negative RGB components outside the sRGB gamut are clipped. A 5 nm spectral
 quadrature and interpolated temperature table approximate spectral transport.
 
 Homogeneous absorption/source segments use an analytic integral, including the
-zero-extinction limit. Functional sampling reuses the realized transmittance
-function to integrate homogeneous sources and sample heterogeneous emission.
-The source integral covers the full ray segment independently of the selected
+zero-extinction limit. Tracking samples heterogeneous emission. The source
+integral covers the full ray segment independently of the selected
 scattering event. Independent source fields retain their own spatial support.
 Empty heterogeneous cells still integrate overlapping homogeneous emission.
 Emitted radiance participates in the path and can illuminate surfaces and other

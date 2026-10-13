@@ -2,7 +2,7 @@
 
 `SOWILO_ENABLE_CPU=ON` links Runes's LLVM 22 backend and Embree ray tracing.
 Windows and Linux x86-64 are the initial targets. The shared DSL integrator retains
-materials, texture graphs, affine and translating instances, volumes, MNEE,
+materials, texture graphs, affine and translating instances, volumes,
 cameras, reconstruction filters, numerical diagnostics, AOVs and image outputs.
 OpenVDB import follows the normal build option; it is independent of the backend.
 CPU rendering requires an installed Embree 4.4 or newer 4.x package with

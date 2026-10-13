@@ -27,24 +27,13 @@ and rendering. Interpreter/host tests can still run concurrently.
 
 The exhaustive volume matrix is opt-in. It retains the original sample counts,
 assertions, tolerances and deadlines, including interpreter convergence checks,
-all native estimator/guide variants and CLI preview/statistics/AOV comparisons.
+all supported native estimators and CLI preview/statistics/AOV comparisons.
 These tests can take hours: tiny renders still compile large specialized shaders;
 reducing image size or SPP does not reduce that compilation cost.
-
-The guiding replay test is an integration contract, not a statistical proof that
-an estimator is unbiased. It compares 32 samples against 11+21, checks Film/AOV
-bits and committed counters, and forces URM scratch growth and replay. It also
-checks that pending batches cannot expose Film/AOV data and that instrumentation
-does not change the number of replay stages. Its four URM integrator instances
-require three shader variants: whole and split share one pipeline; disabling
-statistics and/or AOVs exercises two different specializations. Construction logs
-report cache hits and native compilation time when available. These variants
-cannot be removed without losing the corresponding instrumentation contracts.
 
 ```sh
 cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=ON
 ctest --test-dir build-release -L volume --output-on-failure -j 1
-# Or select one exact contract from the exhaustive registry:
 # Restore the everyday registry; no rebuild is needed to change registration.
 cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=OFF
 ```
@@ -330,12 +319,15 @@ objects with a unique `name`, a `scene` path, optional CLI `arguments`, and
 optional asset `dependencies`. Capture the same cases with the candidate
 binary and `--reference ORIGINAL_OUTPUT/manifest.json` to require identical
 input hashes, arguments, device identity and image bytes. Output directories
-must be new; keep captures under ignored `out/` or a local archive.
+must be new; keep completed captures outside tracked documentation.
 
 Measure a Release executable and record both Sowilo and Runes Git
 revisions, dirty flags, binary and input hashes, command line, device, driver,
 toolchain, power conditions and process environment for each run. Store raw
-records, logs and generated images under ignored `out/measurements/`.
+records, logs and generated images in `archive/`. Use `out/` for temporary
+build and run files, then collect completed results in the archive. Keep
+generated reports out of `docs/`; its Markdown files describe lasting
+contracts, usage and limitations.
 For deliberately uncommitted experiments, archive the complete source of both
 repositories (including new files), per-file hashes and diffs before measuring.
 Record the dirty revisions as such; a base commit alone does not identify the

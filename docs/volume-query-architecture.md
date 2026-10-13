@@ -42,8 +42,7 @@ local point. It does not retain answers across distances or coordinate frames.
 `PreparedScatteringEvent` owns a canonical `RayPoint`, medium identity, physical
 RGB scattering weights and local phase closures. The event is prepared at a real
 scattering event, not at each null-collision candidate. NEE and continuation at
-that point share the event; an independently sampled direct-distance point
-creates a distinct event. Distance denominators never substitute for angular
+that point share the event. Distance denominators never substitute for angular
 PDFs. The event's full overlap mixture is used for angular evaluation and PDF,
 including the uncached overflow path.
 
@@ -55,10 +54,9 @@ their own query. Numerical failures remain sticky across event consumers.
 
 Dual HG expands to two HG lobes. A typed `PhaseClosure` holds local model
 parameters; central evaluation/sampling dispatch also implements Rayleigh.
-Trackers do not branch on phase kind. The proposal supplies an optional
-first-moment vector to affine guiding; absence of a valid moment bypasses the
-guide. This is an explicit future extension contract, not an assumption that a
-general phase can be encoded by HG anisotropy.
+Trackers do not branch on phase kind. The proposal exposes an optional
+first-moment vector without assuming a general phase can be encoded by HG
+anisotropy.
 An empty or purely absorbing event has no normalized scattering proposal and
 reports an invalid moment. A nonempty Rayleigh proposal has a valid zero moment.
 
