@@ -21,8 +21,6 @@ scattering, volume shadows and additive regions. Mesh interior/exterior media,
 relative dielectric IORs, null boundaries and camera media support nested
 liquids and glass. Volume sources support constant emission, independent
 emission fields and temperature-driven fire; see [volume rendering](docs/volumes.md).
-Opt-in [manifold next-event estimation](docs/manifold-next-event-estimation.md)
-samples area-light caustics on surfaces and in media through smooth glass and mirrors.
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).
@@ -174,10 +172,7 @@ use all 64 seed bits. `--sampler independent|sobol` selects independent PCG
 or scrambled 128-dimensional Sobol sampling with hashed fallback dimensions.
 `--light-sampler power|uniform|bvh` selects power-weighted (default), uniform,
 or spatial BVH light selection; direct lighting and MIS use matching probabilities.
-`--mnee` enables [manifold next-event estimation](docs/manifold-next-event-estimation.md)
-for smooth reflection/refraction chains of up to eight caster events; it is off by default.
-Sample draws
-depend on seed, pixel and global sample index; batching and preview preserve
+Sample draws depend on seed, pixel and global sample index; batching and preview preserve
 the sample sequence and FP32 accumulation order.
 `--depth N` permits at most N real surface or volume scattering events and
 evaluates emission or the environment along the final ray. Depth zero evaluates

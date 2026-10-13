@@ -13,18 +13,10 @@ struct MediumContinuation {
         throughput.store(other.throughput.load());
     }
 };
-struct DirectDistanceSample {
-    Var<bool> valid = false;
-    Var<float> distance = 0.f;
-    // Includes incident throughput, scattering, and distance MIS, but no light
-    // selection, angular MIS, or shadow transmittance factor.
-    Var<runes::float3> scattering_weight = runes::float3{};
-};
 struct MediumSegmentResult {
     MediumContinuation continuation;
     // Incident-throughput weighted; the caller owns angular emission MIS.
     Var<runes::float3> source_radiance = runes::float3{};
-    DirectDistanceSample direct_sample;
 };
 inline MediumContinuation medium_continuation(const Collision &collision, V3 beta) {
     MediumContinuation result;

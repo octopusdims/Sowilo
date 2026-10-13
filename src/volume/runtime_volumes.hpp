@@ -13,7 +13,7 @@ struct RuntimeVolumes {
     GpuVolumeTables tables;
     GpuVolumeAggregate aggregate, emitter_aggregate;
     std::uint32_t region_count{}, emitter_count{};
-    bool scattering{}, emissive{}, heterogeneous{}, trilinear{};
+    bool scattering{}, emissive{}, heterogeneous{};
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};
     std::uint64_t table_bytes{}, gpu_bytes{};
 };

@@ -1,5 +1,5 @@
 #pragma once
-#include "volume/control_polynomial.hpp"
+#include "core/dsl_math.hpp"
 
 namespace sowilo::gpu::volume {
 struct Interval {
@@ -10,8 +10,6 @@ struct Interval {
     Var<runes::float3> heterogeneous_extinction_minimum = runes::float3{},
                        heterogeneous_extinction_average = runes::float3{};
     Var<runes::float3> heterogeneous_extinction_control = runes::float3{};
-    ControlPolynomial polynomial;
-    Var<runes::float3> residual_minimum = runes::float3{}, residual_maximum = runes::float3{};
     // Conservative proposal support, never a substitute for physical values.
     Var<runes::float3> scattering_average = runes::float3{};
     Var<float> grid_source_bound = 0.f;

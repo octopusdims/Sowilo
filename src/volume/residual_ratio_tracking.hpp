@@ -41,8 +41,7 @@ inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin,
                        // exp(-control * full_length) first can underflow before compensation.
                        const auto end = minimum(candidate.load(), segment.end.load());
                        tr.store(tr.load() *
-                                exponential(segment.homogeneous_extinction.load() + control.average(t.load(), end),
-                                            end - t.load()));
+                                exponential(segment.homogeneous_extinction.load() + control.load(), end - t.load()));
                        if_(candidate.load() >= segment.end.load(), [&] {
                            t.store(segment.end.load());
                            break_();

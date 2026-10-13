@@ -132,20 +132,20 @@ class RuntimeMediumRayQuery {
     Float3 origin_, direction_;
     Float limit_;
     UInt medium_;
-    bool include_emission_, trilinear_, point_query_{};
+    bool include_emission_, point_query_{};
     Var<bool> geometry_failed_ = false;
 
   public:
     RuntimeMediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
-                          U medium = UInt{0u}, bool emission = false, bool trilinear = false)
+                          U medium = UInt{0u}, bool emission = false)
         : tables_(tables), aggregate_(aggregate), origin_(o), direction_(d), limit_(limit), medium_(medium),
-          include_emission_(emission), trilinear_(trilinear) {
+          include_emission_(emission) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(o) | !finite3(d) | !isfinite(limit) | (limit < 0.f));
     }
     RuntimeMediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
-                          U medium = UInt{0u}, bool emission = false, bool trilinear = false)
+                          U medium = UInt{0u}, bool emission = false)
         : tables_(tables), aggregate_(aggregate), origin_(position), direction_(runes::float3{}), limit_(0.f),
-          medium_(medium), include_emission_(emission), trilinear_(trilinear), point_query_(true) {
+          medium_(medium), include_emission_(emission), point_query_(true) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(position));
     }
     const GpuVolumeTables &tables() const { return tables_; }
@@ -155,7 +155,6 @@ class RuntimeMediumRayQuery {
     const Float &limit() const { return limit_; }
     const UInt &medium() const { return medium_; }
     bool includes_emission() const { return include_emission_; }
-    bool trilinear() const { return trilinear_; }
     bool is_point_query() const { return point_query_; }
     Bool geometry_failed() const { return geometry_failed_.load(); }
     ScatteringSupport scattering_support() const {

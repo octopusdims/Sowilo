@@ -1,7 +1,6 @@
 #pragma once
 #include "volume_query.hpp"
 #include "volume/tracking_options.hpp"
-#include "volume/control_polynomial.hpp"
 #include "volume/interval.hpp"
 #include <algorithm>
 #include <limits>
@@ -157,11 +156,7 @@ struct RegionTraversalCursor {
                 end_axis(extract<0>(origin), extract<0>(direction), extract<0>(lo.load()), extract<0>(hi.load()));
                 end_axis(extract<1>(origin), extract<1>(direction), extract<1>(lo.load()), extract<1>(hi.load()));
                 end_axis(extract<2>(origin), extract<2>(direction), extract<2>(lo.load()), extract<2>(hi.load()));
-                if (!v.trilinear_control.empty()) {
-                    cell_low.store(lo.load());
-                    cell_high.store(hi.load());
-                    cell_index.store(index.load());
-                }
+
                 const auto st = volume_extinction(v);
                 const float extinction = std::max({st.x, st.y, st.z});
                 const auto maximum_density = bitcast<float>(extract<0>(node.load()));
@@ -230,66 +225,6 @@ struct RegionTraversalCursor {
             }
         });
     }
-    void polynomial(F t, Interval &segment) {
-        const auto &v = *region;
-        if (!v.grid) {
-            if (v.extinction_varying)
-                if_(active(t), [&] {
-                    const Float3 control = to_runes(v.extinction_control);
-                    segment.polynomial.c[0].store(segment.polynomial.c[0].load() + (control));
-                    // Account for separately rounded extinction/control sums
-                    // when several independently placed materials overlap.
-                    const auto error = scale(Float3{to_runes(v.sigma_t)}, 64.f * std::numeric_limits<float>::epsilon());
-                    const auto lo =
-                        segment.residual_minimum.load() + Float3{to_runes(v.extinction_lower)} - control - error;
-                    const auto hi = segment.residual_maximum.load() + Float3{to_runes(v.sigma_t)} - control + error;
-                    segment.residual_minimum.store(make_float3(next_float_down(extract<0>(lo)),
-                                                               next_float_down(extract<1>(lo)),
-                                                               next_float_down(extract<2>(lo))));
-                    segment.residual_maximum.store(make_float3(
-                        next_float_up(extract<0>(hi)), next_float_up(extract<1>(hi)), next_float_up(extract<2>(hi))));
-                });
-            return;
-        }
-        if (v.trilinear_control.empty()) return;
-        if_(active(t), [&] {
-            const auto extent = cell_high.load() - cell_low.load();
-            const auto offset = origin + scale(direction, t) - cell_low.load();
-            const auto delta = scale(direction, segment.polynomial.length.load());
-            const auto px = extract<0>(offset) / extract<0>(extent), qx = extract<0>(delta) / extract<0>(extent);
-            const auto py = extract<1>(offset) / extract<1>(extent), qy = extract<1>(delta) / extract<1>(extent);
-            const auto pz = extract<2>(offset) / extract<2>(extent), qz = extract<2>(delta) / extract<2>(extent);
-            auto along_y = [&](const runes::Float4 &values) {
-                const auto dz0 = extract<1>(values) - extract<0>(values), dz1 = extract<3>(values) - extract<2>(values);
-                const auto a0 = extract<0>(values) + dz0 * pz, a1 = dz0 * qz;
-                const auto b0 = extract<2>(values) + dz1 * pz, b1 = dz1 * qz;
-                return std::array<Float, 3>{Float{a0 + (b0 - a0) * py}, Float{a1 + (b1 - a1) * py + (b0 - a0) * qy},
-                                            Float{(b1 - a1) * qy}};
-            };
-            const auto a = along_y(v.trilinear_control->read(cell_index.load() * 3u));
-            const auto b = along_y(v.trilinear_control->read(cell_index.load() * 3u + 1u));
-            const std::array<Float, 4> c{
-                Float{a[0] + (b[0] - a[0]) * px}, Float{a[1] + (b[1] - a[1]) * px + (b[0] - a[0]) * qx},
-                Float{a[2] + (b[2] - a[2]) * px + (b[1] - a[1]) * qx}, Float{(b[2] - a[2]) * qx}};
-            const Float3 st = to_runes(v.extinction_varying ? v.extinction_average : volume_extinction(v));
-            for (unsigned i = 0; i < 4; ++i)
-                segment.polynomial.c[i].store(segment.polynomial.c[i].load() + (scale(st, c[i] * v.density_scale)));
-            const auto bounds = v.trilinear_control->read(cell_index.load() * 3u + 2u);
-            Var<runes::float3> lo = segment.residual_minimum.load() + scale(st, extract<0>(bounds) * v.density_scale);
-            Var<runes::float3> hi = segment.residual_maximum.load() + scale(st, extract<1>(bounds) * v.density_scale);
-            if (v.extinction_varying) {
-                lo.store(segment.residual_minimum.load() + v.composed_residual_bounds->read(cell_index.load() * 2u));
-                hi.store(segment.residual_maximum.load() +
-                         v.composed_residual_bounds->read(cell_index.load() * 2u + 1u));
-            }
-            segment.residual_minimum.store(make_float3(next_float_down(extract<0>(lo.load())),
-                                                       next_float_down(extract<1>(lo.load())),
-                                                       next_float_down(extract<2>(lo.load()))));
-            segment.residual_maximum.store(make_float3(next_float_up(extract<0>(hi.load())),
-                                                       next_float_up(extract<1>(hi.load())),
-                                                       next_float_up(extract<2>(hi.load()))));
-        });
-    }
 };
 // Owning single-region compatibility interface. Multi-region traversal keeps
 // ownership in MediumRayQuery so cursor state never owns the shared geometry.
@@ -307,12 +242,11 @@ class MediumTraversalCursor {
     std::vector<std::unique_ptr<RegionTraversalCursor>> rays;
     bool include_emission;
     TrackingStatistics *statistics;
-    bool trilinear;
 
   public:
     explicit MediumTraversalCursor(const MediumRayQuery &query, TrackingStatistics *stats = nullptr,
                                    bool control = true)
-        : include_emission(query.includes_emission()), statistics(stats), trilinear(query.trilinear() && control) {
+        : include_emission(query.includes_emission()), statistics(stats) {
         for (const auto &ray : query.regions()) rays.push_back(std::make_unique<RegionTraversalCursor>(*ray));
     }
     // Reset mutable caches without changing the ray, emission policy, query
@@ -324,12 +258,7 @@ class MediumTraversalCursor {
         if (statistics) statistics->intervals.store(statistics->intervals.load() + (1u));
         Interval result{Float{limit}};
         for (auto &r : rays) r->interval(t, result, include_emission);
-        if (trilinear && control) {
-            result.polynomial.varying = true;
-            result.polynomial.begin.store(t);
-            result.polynomial.length.store(result.end.load() - t);
-            for (auto &r : rays) r->polynomial(t, result);
-        }
+
         const auto h = maximum_component(result.homogeneous_extinction.load());
         if_((result.extinction_majorant.load() > 0.f) | (h > 0.f),
             [&] { result.extinction_majorant.store(next_float_up(result.extinction_majorant.load() + h)); });

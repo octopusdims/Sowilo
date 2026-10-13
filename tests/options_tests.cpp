@@ -30,9 +30,6 @@ int main() {
                   !defaults.size_set,
               "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
-        check(!defaults.mnee && !sowilo::RenderSettings{}.mnee, "manifold next-event estimation is opt-in");
-        const auto mnee = parse({"--mnee", "a.json", "--depth", "8"});
-        check(mnee.mnee && mnee.scene == "a.json" && mnee.depth == 8, "MNEE is a standalone render switch");
         check(defaults.tone.mapping == sowilo::ToneMapping::Standard && defaults.tone.exposure_ev == 0.f,
               "display defaults to Standard at zero exposure");
         check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto",
@@ -78,8 +75,7 @@ int main() {
         };
         separated("--volume-direct-sampling NAME", "collision");
         separated("--volume-direction-guide NAME", "phase");
-        separated("--volume-control-resolution N", "Super-grid");
-        separated("--volume-control-grid bounds|voxel8", "Bounds-fitted");
+        separated("--volume-control-grid bounds", "Bounds-fitted");
         for (const auto flag : {"--batch-spp", "--batch-spp=8"}) {
             bool migration = false;
             try {
@@ -154,200 +150,34 @@ int main() {
               "ratio tracking option");
         check(parse({"a.json", "--transmittance", "dt"}).transmittance == sowilo::TransmittanceKind::Delta,
               "delta tracking option");
-        check(parse({"a.json", "--transmittance", "rdt"}).transmittance == sowilo::TransmittanceKind::ResidualDelta,
-              "residual delta tracking option");
-        check(parse({"a.json", "--transmittance", "rm-midpoint", "--ray-steps", "32"}).ray_marching_steps == 32,
-              "ray-marching step count");
-        check(parse({"a.json", "--transmittance", "ps-single", "--series-order", "geometric"}).series_order ==
-                  sowilo::SeriesOrderDistribution::Geometric,
-              "single-term order distribution");
-        check(parse({"a.json", "--transmittance", "ps-cmf"}).transmittance == sowilo::TransmittanceKind::PowerSeriesCmf,
-              "CMF series option");
-        check(parse({"a.json", "--transmittance", "ps-cmf-majorant"}).transmittance ==
-                  sowilo::TransmittanceKind::PowerSeriesCmfMajorant,
-              "majorant-guided CMF option");
-        check(parse({"a.json", "--transmittance", "ps-single", "--volume-sampling", "functional"}).transmittance ==
-                  sowilo::TransmittanceKind::PowerSeriesSingle,
-              "single-term functional option");
-        check(parse({"a.json", "--transmittance", "urm"}).transmittance ==
-                  sowilo::TransmittanceKind::UnbiasedRayMarching,
-              "URM option");
-        check(parse({"a.json", "--transmittance", "urm-biased"}).transmittance ==
-                  sowilo::TransmittanceKind::BiasedRayMarching,
-              "biased URM control option");
-        rejects({"a.json", "--transmittance"});
-        rejects({"a.json", "--transmittance", "bad"});
-        check(defaults.volume_sampling == sowilo::VolumeSamplingKind::Collision, "default collision volume sampling");
-        check(parse({"a.json", "--volume-sampling", "functional"}).volume_sampling ==
-                  sowilo::VolumeSamplingKind::Functional,
-              "functional integration option");
-        check(parse({"a.json", "--volume-sampling", "collision"}).volume_sampling ==
-                  sowilo::VolumeSamplingKind::Collision,
-              "legacy collision sampling option");
-        check(defaults.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision &&
-                  sowilo::RenderSettings{}.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision,
-              "direct-distance MIS must remain opt-in");
-        check(defaults.volume_direction_guide == sowilo::VolumeDirectionGuideKind::Phase &&
-                  sowilo::RenderSettings{}.volume_direction_guide == sowilo::VolumeDirectionGuideKind::Phase,
-              "lighting direction proposals must remain opt-in");
-        const auto automatic = parse({"a.json", "--volume-direct-sampling", "auto"});
-        check(automatic.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Auto &&
-                  automatic.volume_sampling == sowilo::VolumeSamplingKind::Collision &&
-                  automatic.volume_direction_guide == sowilo::VolumeDirectionGuideKind::Phase &&
-                  automatic.transmittance == sowilo::TransmittanceKind::ResidualRatio,
-              "auto preserves continuation, phase and transmittance defaults");
-        check(sowilo::volume_direct_sampling_name(automatic.volume_direct_sampling) == "auto",
-              "auto requested mode metadata name");
-        const auto lighting = parse({"a.json", "--volume-direction-guide", "lighting-cache"});
-        check(lighting.volume_direction_guide == sowilo::VolumeDirectionGuideKind::LightingCache &&
-                  lighting.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision &&
-                  lighting.functional.guide == sowilo::FunctionalGuideKind::Rrt,
-              "direction proposals do not alter distance or functional sampling");
-        check(sowilo::volume_direction_guide_name(lighting.volume_direction_guide) == "lighting-cache" &&
-                  sowilo::volume_direction_guide_name(defaults.volume_direction_guide) == "phase",
-              "direction proposal metadata names");
-        check(parse({"a.json", "--volume-direct-sampling", "auto", "--volume-direction-guide", "lighting-cache"})
-                      .volume_direction_guide == sowilo::VolumeDirectionGuideKind::LightingCache,
-              "auto and lighting proposals can be selected independently");
-        check(parse({"a.json", "--volume-direction-guide", "lighting-cache", "--volume-direction-guide", "phase"})
-                      .volume_direction_guide == sowilo::VolumeDirectionGuideKind::Phase,
-              "repeated direction options use the final value");
-        rejects({"a.json", "--volume-direction-guide"});
-        rejects({"a.json", "--volume-direction-guide", "--preview"});
-        rejects({"a.json", "--volume-direction-guide", "bad"});
-        rejects({"a.json", "--volume-direction-guide", ""});
-        const auto direct = parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis"});
-        check(direct.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis &&
-                  direct.volume_sampling == sowilo::VolumeSamplingKind::Collision &&
-                  direct.transmittance == sowilo::TransmittanceKind::ResidualRatio,
-              "direct-distance sampling preserves continuation and transmittance defaults");
-        check(sowilo::volume_direct_sampling_name(direct.volume_direct_sampling) == "distance-equiangular-mis",
-              "direct-distance mode metadata name");
-        check(sowilo::render_usage(true).find("--volume-direct-sampling") != std::string::npos,
-              "direct-distance option missing from advanced help");
-        check(sowilo::render_usage(true).find("--volume-direction-guide") != std::string::npos &&
-                  sowilo::render_usage(true).find("lighting-cache") != std::string::npos &&
-                  sowilo::render_usage(true).find("or auto") != std::string::npos,
-              "volume proposal choices missing from advanced help");
-        rejects({"a.json", "--volume-direct-sampling"});
-        rejects({"a.json", "--volume-direct-sampling", "bad"});
-        rejects({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--volume-sampling", "functional"});
-        rejects({"a.json", "--volume-direct-sampling", "auto", "--volume-sampling", "functional"});
-        for (const auto mode : {"dt", "rt", "rdt", "rrt", "ps-single", "ps-truncated", "ps-recursive", "ps-cmf",
-                                "ps-cmf-majorant", "urm"}) {
-            for (const auto direct_mode : {"distance-equiangular-mis", "auto"}) {
-                const auto option = parse({"a.json", "--volume-direct-sampling", direct_mode, "--transmittance", mode});
-                sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
-                    .transmittance = option.transmittance, .volume_direct_sampling = option.volume_direct_sampling});
-            }
-        }
-        for (const auto mode : {"rm-midpoint", "rm-jittered", "urm-biased"}) {
-            const auto legacy = parse({"a.json", "--transmittance", mode});
-            sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{.transmittance = legacy.transmittance});
-            for (const auto direct_mode : {"distance-equiangular-mis", "auto"}) {
-                rejects({"a.json", "--volume-direct-sampling", direct_mode, "--transmittance", mode});
-                bool host_rejected = false;
-                try {
-                    sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
-                        .transmittance = legacy.transmittance,
-                        .volume_direct_sampling = direct_mode == std::string_view{"auto"}
-                                                      ? sowilo::VolumeDirectSamplingKind::Auto
-                                                      : sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis});
-                } catch (const std::invalid_argument &error) {
-                    const auto message = std::string_view(error.what());
-                    host_rejected = message.find("unbiased") != std::string_view::npos &&
-                                    message.find(direct_mode) != std::string_view::npos;
-                }
-                check(host_rejected, "C++ caller accepted a biased MIS or auto configuration");
-            }
-        }
-        for (const auto direct_kind :
-             {sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis, sowilo::VolumeDirectSamplingKind::Auto}) {
-            bool functional_rejected = false;
-            try {
-                sowilo::validate_volume_direct_sampling(sowilo::RenderSettings{
-                    .volume_sampling = sowilo::VolumeSamplingKind::Functional, .volume_direct_sampling = direct_kind});
-            } catch (const std::invalid_argument &error) {
-                const auto message = std::string_view(error.what());
-                functional_rejected =
-                    message.find("--volume-sampling collision") != std::string_view::npos &&
-                    message.find(sowilo::volume_direct_sampling_name(direct_kind)) != std::string_view::npos;
-            }
-            check(functional_rejected, "C++ caller accepted functional continuation with MIS or auto");
-        }
-        for (const auto settings :
-             {sowilo::RenderSettings{.volume_direct_sampling = static_cast<sowilo::VolumeDirectSamplingKind>(~0u)},
-              sowilo::RenderSettings{.transmittance = static_cast<sowilo::TransmittanceKind>(~0u),
-                                     .volume_direct_sampling =
-                                         sowilo::VolumeDirectSamplingKind::DistanceEquiangularMis},
-              sowilo::RenderSettings{.transmittance = static_cast<sowilo::TransmittanceKind>(~0u),
-                                     .volume_direct_sampling = sowilo::VolumeDirectSamplingKind::Auto},
-              sowilo::RenderSettings{.volume_direction_guide = static_cast<sowilo::VolumeDirectionGuideKind>(~0u)}}) {
-            bool rejected = false;
-            try {
-                sowilo::validate_volume_direct_sampling(settings);
-            } catch (const std::invalid_argument &) {
-                rejected = true;
-            }
-            check(rejected, "C++ caller accepted an invalid volume sampling enum");
-        }
-        check(parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--volume-sampling",
-                     "functional", "--volume-direct-sampling", "collision"})
-                      .volume_sampling == sowilo::VolumeSamplingKind::Functional,
-              "validate the final direct mode after repeated options");
-        check(parse({"a.json", "--volume-direct-sampling", "distance-equiangular-mis", "--transmittance", "rm-midpoint",
-                     "--transmittance", "rrt"})
-                      .transmittance == sowilo::TransmittanceKind::ResidualRatio,
-              "validate the final transmittance after repeated options");
-        check(parse({"a.json", "--volume-direct-sampling", "auto", "--volume-sampling", "functional",
-                     "--volume-direct-sampling", "collision"})
-                      .volume_sampling == sowilo::VolumeSamplingKind::Functional,
-              "final collision restores legal functional continuation after auto");
-        check(parse({"a.json", "--volume-direct-sampling", "auto", "--transmittance", "urm-biased", "--transmittance",
-                     "urm"})
-                      .transmittance == sowilo::TransmittanceKind::UnbiasedRayMarching,
-              "auto validates the final transmittance after repeated options");
-        check(parse({"a.json", "--volume-statistics"}).volume_statistics, "volume query statistics option");
-        check(parse({"a.json", "--volume-guide-rate", "4"}).functional.guide_rate == 4, "functional guide rate option");
-        check(parse({"a.json", "--volume-guide", "estimator"}).functional.guide ==
-                  sowilo::FunctionalGuideKind::Estimator,
-              "estimator functional guide option");
-        check(parse({"a.json", "--volume-guide", "rrt"}).functional.guide == sowilo::FunctionalGuideKind::Rrt,
-              "RRT functional guide option");
-        check(parse({"a.json", "--volume-quadrature", "3"}).functional.quadrature_samples == 3,
-              "functional quadrature option");
-        rejects({"a.json", "--volume-guide-rate", "0"});
-        rejects({"a.json", "--volume-quadrature", "0"});
-        rejects({"a.json", "--volume-guide", "bad"});
-        check(parse({"a.json", "--volume-control", "trilinear-continuous"}).volume_control.kind ==
-                  sowilo::VolumeControlKind::TrilinearContinuous,
-              "continuous control option");
-        check(parse({"a.json", "--volume-control-grid", "voxel8"}).volume_control.grid ==
-                  sowilo::VolumeControlGrid::Voxel8,
-              "voxel aligned control grid option");
-        rejects({"a.json", "--volume-control-grid", "bad"});
-        rejects({"a.json", "--volume-control-grid", "voxel8", "--volume-control-resolution", "16"});
-        check(parse({"a.json", "--volume-control", "trilinear-discontinuous", "--volume-control-resolution", "16"})
-                      .volume_control.resolution == 16,
-              "control resolution option");
-        rejects({"a.json", "--volume-control", "bad"});
-        rejects({"a.json", "--volume-control-resolution", "3"});
-        rejects({"a.json", "--volume-control-resolution", "256"});
-        rejects({"a.json", "--volume-control-resolution", "0"});
-        rejects({"a.json", "--volume-sampling", "bad"});
+        check(parse({"a.json", "--transmittance", "rrt"}).transmittance == sowilo::TransmittanceKind::ResidualRatio,
+              "residual ratio tracking option");
+        const auto baseline = parse({"a.json", "--volume-sampling", "collision", "--volume-direct-sampling",
+                                     "collision", "--volume-direction-guide", "phase", "--volume-control", "constant",
+                                     "--volume-control-grid", "bounds", "--volume-statistics"});
+        check(baseline.volume_statistics && baseline.volume_sampling == sowilo::VolumeSamplingKind::Collision &&
+                  baseline.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision &&
+                  baseline.volume_direction_guide == sowilo::VolumeDirectionGuideKind::Phase &&
+                  baseline.volume_control.kind == sowilo::VolumeControlKind::Constant &&
+                  baseline.volume_control.grid == sowilo::VolumeControlGrid::Bounds,
+              "baseline compatibility selectors");
+        for (const auto value : {"rdt", "rm-midpoint", "rm-jittered", "ps-single", "ps-truncated", "ps-recursive",
+                                 "ps-cmf", "ps-cmf-majorant", "urm", "urm-biased", "bad"})
+            rejects({"a.json", "--transmittance", value});
+        for (const auto value : {"functional", "bad"}) rejects({"a.json", "--volume-sampling", value});
+        for (const auto value : {"auto", "distance", "equiangular", "mis"})
+            rejects({"a.json", "--volume-direct-sampling", value});
+        rejects({"a.json", "--volume-direction-guide", "lighting-cache"});
+        rejects({"a.json", "--volume-control", "trilinear-continuous"});
+        rejects({"a.json", "--volume-control", "trilinear-discontinuous"});
+        rejects({"a.json", "--volume-control-grid", "voxel8"});
+        for (const auto flag : {"--mnee", "--manifold-statistics"}) rejects({"a.json", flag});
+        for (const auto option :
+             {"--ray-steps", "--series-order", "--series-terms", "--series-probability", "--series-tau",
+              "--urm-capacity", "--volume-guide", "--volume-guide-rate", "--volume-quadrature",
+              "--volume-control-resolution", "--manifold-seed-points", "--manifold-method", "--sms-trial-batch"})
+            rejects({"a.json", option, "0"});
         rejects({"a.json", "--volume-sampling"});
-        check(parse({"a.json", "--manifold-seed-points", "32"}).manifold_seed_points == 32u,
-              "configurable manifold surface seed count");
-        check(parse({"a.json", "--manifold-method", "sms"}).manifold_method == sowilo::ManifoldMethod::Sms,
-              "SMS method is selectable");
-        check(parse({"a.json", "--manifold-method", "mnee"}).mnee, "explicit method enables manifold sampling");
-        check(parse({"a.json", "--sms-trial-batch", "8"}).sms_trial_batch == 8u, "SMS trial batch");
-        check(parse({"a.json", "--manifold-statistics"}).manifold_statistics, "SMS execution statistics");
-        rejects({"a.json", "--manifold-method", "unknown"});
-        rejects({"a.json", "--sms-trial-batch", "0"});
-        rejects({"a.json", "--sms-trial-batch", "65"});
-        rejects({"a.json", "--manifold-seed-points", "0"});
-        rejects({"a.json", "--manifold-seed-points", "4097"});
         std::cout << "render option tests passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

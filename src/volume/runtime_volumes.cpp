@@ -16,7 +16,6 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
     RuntimeVolumes result;
     result.region_count = host.meta[0][1];
     result.emitter_count = host.meta[2][1];
-    result.trilinear = control.kind != VolumeControlKind::Constant;
     for (std::uint32_t i = 0; i < result.region_count; ++i) {
         const auto flags = host.meta[host.meta[0][0] + i * volume_table::region_meta_stride][0];
         result.scattering |= (flags & volume_table::ScatteringSupport) != 0;

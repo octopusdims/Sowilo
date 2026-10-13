@@ -59,14 +59,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
     const auto &volumes = context.resources.volumes;
     const auto &lights = context.resources.lights;
     const auto &light_sampler = context.resources.light_sampler;
-    const auto &manifold_seeds = context.resources.manifold_seeds;
     const auto &max_depth = context.settings.depth;
     const auto &mask = context.settings.aovs;
-    const auto &volume_sampling = context.settings.volume_sampling;
-    const auto &functional = context.settings.functional;
-    const auto &mnee = context.mnee;
-    const bool rough_sms = context.settings.manifold_method == ManifoldMethod::Sms && manifold_seeds.rough;
-    const bool mapped_sms = context.settings.manifold_method == ManifoldMethod::Sms && manifold_seeds.mapped;
     auto &scene = state.scene;
     auto &sampler = state.sampler;
     auto &invalid = state.invalid;
@@ -76,7 +70,6 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
     auto &direction = state.direction;
     auto &radiance = state.radiance;
     auto &throughput = state.throughput;
-    auto &volume_guide = state.volume_guide;
     auto &previous_position = state.previous_position;
     auto &finite_selection_reference = state.finite_selection_reference;
     auto &eta_scale = state.eta_scale;
@@ -84,7 +77,6 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
     auto &cone_spread = state.cone_spread;
     auto &emission_mis_weight = state.emission_mis_weight;
     auto &previous_pdf = state.previous_pdf;
-    auto &manifold_path = state.manifold_path;
     auto &debug = state.debug;
     auto &filter_weight = state.filter_weight;
     auto &method = record.method;
@@ -129,11 +121,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             debug.instance.store(hit.instance_index);
         }
         auto material = material_parameters(materials, material_index.load(), surface);
-        if (mapped_sms) {
-            surface.manifold_width.store(cone_width.load());
-            surface.manifold_spread.store(
-                minimum(cone_spread.load() + scattering_broadening(materials.features, material), 2.f));
-        }
+
         if (scene.has_medium_interfaces) {
             const auto b = scene.instance_media->read(hit.instance_index);
             if_(((extract<3>(b) & 1u) != 0u) & (material.kind.load() == material_tag(MaterialKind::Dielectric)),
@@ -150,17 +138,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                 if_(invalid.load() != 0u, [&] { break_(); });
                 weight.store(power_heuristic(previous_pdf.load(), competing));
             });
-            if (mnee)
-                if_(maximum_component(emitted) > 0.f, [&] {
-                    if (context.settings.manifold_method == ManifoldMethod::Sms) {
-                        const auto seed = sampler.next_raw();
-                        if_(sms::owns(scene, materials, manifold_seeds, manifold_path,
-                                      manifold::Target{surface.position.load(), surface.ng.load()}, seed),
-                            [&] { weight.store(0.f); });
-                    } else {
-                        if_(manifold_path.owns(scene, materials, manifold_seeds, surface), [&] { weight.store(0.f); });
-                    }
-                });
+
             radiance.store(radiance.load() + scale(throughput.load() * emitted, weight.load()));
         }
         if_(bounce.load() == max_depth, [&] { break_(); });
@@ -179,39 +157,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                             scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
                                                                   cone_width.load(), shadow_spread, connection)));
                     });
-                if (mnee && rough_sms) {
-                    if_(manifold_path.active.load() &
-                            manifold::supported(scene, materials, hit, material, true, mapped_sms) &
-                            has_measure(bsdf.pdf.load(), PdfMeasure::SolidAngle),
-                        [&] {
-                            manifold::PathState candidate;
-                            candidate.store(manifold_path);
-                            auto last = null_scatter();
-                            last.wi.store(light.wi.load());
-                            last.pdf.store(bsdf.pdf.load());
-                            last.flags.store(static_cast<unsigned>(ScatterFlags::Reflection));
-                            if_(transmission_hemisphere(surface, light.wi.load()),
-                                [&] { last.flags.store(static_cast<unsigned>(ScatterFlags::Transmission)); });
-                            candidate.scatter(scene, materials, hit, surface, material, last, UInt{0u}, true,
-                                              mapped_sms);
-                            const auto endpoint = sample_finite_light_endpoint(
-                                lights, light_sampler, scene, surface.position.load(), random.selection_raw,
-                                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)]);
-                            Var<runes::float3> normal = endpoint.normal.load();
-                            if_(endpoint.source_kind.load() == static_cast<unsigned>(LightKind::Analytic), [&] {
-                                // Match SMS's canonical point/spot constraint
-                                // plane at the original receiver, not this caster.
-                                normal.store(
-                                    normalized(manifold_path.receiver.position.load() - endpoint.position.load()));
-                            });
-                            if_(!light.finite.load(), [&] { normal.store(light.wi.load()); });
-                            const manifold::Target target{endpoint.position.load(), normal.load(),
-                                                          !light.finite.load()};
-                            const auto gate = sampler.next_raw();
-                            if_(sms::owns(scene, materials, manifold_seeds, candidate, target, gate),
-                                [&] { emitted.store(runes::float3{}); });
-                        });
-                }
+
                 direct_contribution(
                     scene, materials, surface, throughput.load(), bsdf, light.wi.load(), emitted.load(),
                     light.pdf.load(), light.shadow.load(), cone_width.load(), shadow_spread,
@@ -240,7 +186,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                                     scene, materials, volumes, shadow_origin, light.wi.load(), cone_width.load(),
                                     shadow_spread, cutout_seed, source_seed,
                                     outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()), invalid,
-                                    method, volume_sampling, functional, options);
+                                    method, options);
                                 radiance.store(radiance.load() +
                                                scale(throughput.load() * bsdf.f.load() * emitted,
                                                      absolute(dot3(surface.ns.load(), light.wi.load())) *
@@ -250,48 +196,19 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                     });
             });
         }
-        if (mnee) {
-            const auto purely_specular = purely_specular_material(material);
-            Var<bool> receiver = !purely_specular;
-            if (rough_sms)
-                receiver.store(receiver.load() &
-                               (!manifold_path.active.load() |
-                                !manifold::supported(scene, materials, hit, material, true, mapped_sms)));
-            if_(receiver.load(), [&] {
-                const auto contribution = connect_manifold(
-                    scene, materials, lights, light_sampler, manifold_seeds, surface, max_depth - bounce.load() - 1u,
-                    random, sampler, state.sms_workspace, bounce.load(), invalid, [&](const auto &connection) {
-                        Var<runes::float3> value = runes::float3{};
-                        const auto wi = connection.path.direction.load();
-                        const auto evaluation = evaluate_bsdf(materials.features, material, surface, wi);
-                        if_(maximum_component(evaluation.f.load()) > 0.f, [&] {
-                            const auto incident =
-                                manifold::incident_radiance(scene, materials, volumes, surface, connection,
-                                                            outgoing_medium(scene, hit, surface, wi, medium.load()),
-                                                            volume_shadow_seed.load(), invalid, method, options);
-                            value.store(scale(throughput.load() * evaluation.f.load() * incident,
-                                              absolute(dot3(surface.ns.load(), wi))));
-                        });
-                        return value.load();
-                    });
-                radiance.store(radiance.load() + contribution);
-            });
-        }
+
         if_(invalid.load() != 0u, [&] { break_(); });
         if (materials.features & coating_features) surface.scattering_seed.store(sampler.next_raw());
         const auto scattered =
             sample_bsdf(materials.features, material, surface, random[dimension(Dimension::bsdf_component)],
                         random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)]);
         if_(!valid_scatter_pdf(scattered) | (maximum_component(scattered.weight.load()) <= 0.f), [&] { break_(); });
-        if (mnee)
-            manifold_path.scatter(scene, materials, hit, surface, material, scattered, max_depth - bounce.load() - 1u,
-                                  rough_sms, mapped_sms);
+
         const auto length_squared = dot3(scattered.wi.load(), scattered.wi.load());
         if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                         !(length_squared > 0.f) | !isfinite(length_squared)),
             [&] { break_(); });
         throughput.store(throughput.load() * scattered.weight.load());
-        volume_guide.store(volume_guide.load() * scattered.weight.load());
         eta_scale.store(eta_scale.load() * scattered.eta.load() * scattered.eta.load());
         if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                         !finite3(throughput.load()) | !isfinite(eta_scale.load())),

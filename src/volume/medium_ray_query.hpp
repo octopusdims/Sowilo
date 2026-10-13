@@ -15,6 +15,6 @@ class MediumRayQuery : public RuntimeMediumRayQuery {
     MediumRayQuery(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u},
                    bool emission = false)
         : RuntimeMediumRayQuery(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
-                                origin, direction, limit, medium, emission, volumes.trilinear) {}
+                                origin, direction, limit, medium, emission) {}
 };
 } // namespace sowilo::gpu::volume

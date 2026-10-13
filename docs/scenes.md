@@ -15,11 +15,13 @@ emission fields, coefficient units and OpenVDB/NanoVDB restrictions
 are documented in [volume rendering](volumes.md).
 
 `integrator` accepts the render setup otherwise supplied by command-line flags:
-`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `mnee`, `manifold_seed_points`, `transmittance`,
-`ray_steps`, `series_order`, `volume_sampling`, `volume_direct_sampling`,
-`volume_direction_guide`, `volume_statistics`, `volume_guide_rate`, `volume_guide`,
-`volume_quadrature`, `volume_control`, `volume_control_resolution` and
-`volume_control_grid`. Omitted fields keep the command-line defaults. A present
+`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `transmittance`,
+`volume_sampling`, `volume_direct_sampling`, `volume_direction_guide`,
+`volume_statistics`, `volume_control` and `volume_control_grid`.
+Transmittance accepts `dt`, `rt` or `rrt`. The compatibility selectors accept
+`collision`, `collision`, `phase`, `constant` and `bounds`, respectively.
+Unsupported values and properties are errors, including disabled experimental
+properties. Omitted fields keep the command-line defaults. A present
 command-line flag replaces the scene value.
 
 `film` may also name the beauty output and its display: `file` (relative to the

@@ -13,7 +13,7 @@ class StartupMetrics;
 // Production resource handle: only the runtime table representation is admitted.
 struct GpuVolumes {
     std::shared_ptr<const RuntimeVolumes> runtime;
-    bool emissive{}, scattering{}, trilinear{};
+    bool emissive{}, scattering{};
     [[nodiscard]] std::size_t region_count() const { return runtime ? runtime->region_count : 0; }
     [[nodiscard]] std::size_t emitter_count() const { return runtime ? runtime->emitter_count : 0; }
     [[nodiscard]] bool empty() const { return region_count() == 0; }

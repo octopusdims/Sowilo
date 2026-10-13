@@ -114,7 +114,6 @@ class RuntimeTraversalCursor {
             throw std::logic_error("transport coefficients requested from an extinction-only cursor");
     }
     TrackingStatistics *statistics;
-    bool trilinear;
     void interval_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         const auto &v = ray.region;
         result.end.store(minimum(result.end.load(), ray.exit.load()));
@@ -205,7 +204,7 @@ class RuntimeTraversalCursor {
                         runtime_if_region_capability(v, volume_table::ExtinctionVarying,
                                                      [&] { extinction.store(upper); });
                         // A conservative bound is a support proxy, not the physical
-                        // coefficient of the constant functional integral.
+                        // coefficient of a constant medium.
                         scattering.store(extinction.load() * runtime_field_upper(v.tables, extract<1>(v.material())));
                     });
                     result.scattering_average.store(result.scattering_average.load() + (scattering.load()));
@@ -244,61 +243,11 @@ class RuntimeTraversalCursor {
                 }
             });
     }
-    void polynomial_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
-        const auto &v = ray.region;
-        runtime_region_capability_branch(
-            v, volume_table::Grid,
-            [&] {
-                runtime_if_region_capability(v, volume_table::TrilinearControl, [&] {
-                    const auto cell = runtime_control_cell(ray, t);
-                    const auto extent = cell.upper.load() - cell.lower.load(),
-                               offset = ray.local(t) - cell.lower.load();
-                    const auto delta = scale(ray.direction, result.polynomial.length.load());
-                    const auto px = extract<0>(offset) / extract<0>(extent),
-                               qx = extract<0>(delta) / extract<0>(extent);
-                    const auto py = extract<1>(offset) / extract<1>(extent),
-                               qy = extract<1>(delta) / extract<1>(extent);
-                    const auto pz = extract<2>(offset) / extract<2>(extent),
-                               qz = extract<2>(delta) / extract<2>(extent);
-                    auto along_y = [&](V4 values) {
-                        const auto dz0 = extract<1>(values) - extract<0>(values),
-                                   dz1 = extract<3>(values) - extract<2>(values);
-                        const auto a0 = extract<0>(values) + dz0 * pz, a1 = dz0 * qz;
-                        const auto b0 = extract<2>(values) + dz1 * pz, b1 = dz1 * qz;
-                        return std::array<Float, 3>{Float{a0 + (b0 - a0) * py},
-                                                    Float{a1 + (b1 - a1) * py + (b0 - a0) * qy}, Float{(b1 - a1) * qy}};
-                    };
-                    const auto a = along_y(v.cell_value(cell.index.load(), 6)),
-                               b = along_y(v.cell_value(cell.index.load(), 7));
-                    const std::array<Float, 4> c{
-                        Float{a[0] + (b[0] - a[0]) * px}, Float{a[1] + (b[1] - a[1]) * px + (b[0] - a[0]) * qx},
-                        Float{a[2] + (b[2] - a[2]) * px + (b[1] - a[1]) * qx}, Float{(b[2] - a[2]) * qx}};
-                    const auto proxy = v.extinction_proxy();
-                    const auto density_scale = extract<3>(v.value(3));
-                    for (unsigned i = 0; i < 4; ++i)
-                        result.polynomial.c[i].store(result.polynomial.c[i].load() +
-                                                     (scale(proxy, c[i] * density_scale)));
-                    result.residual_minimum.store(runtime_add_signed(result.residual_minimum.load(),
-                                                                     xyz(v.cell_value(cell.index.load(), 4)), false));
-                    result.residual_maximum.store(runtime_add_signed(result.residual_maximum.load(),
-                                                                     xyz(v.cell_value(cell.index.load(), 5)), true));
-                });
-            },
-            [&] {
-                runtime_if_region_capability(v, volume_table::ExtinctionVarying, [&] {
-                    result.polynomial.c[0].store(result.polynomial.c[0].load() + (xyz(v.cell_value(UInt{0u}, 3))));
-                    result.residual_minimum.store(
-                        runtime_add_signed(result.residual_minimum.load(), xyz(v.cell_value(UInt{0u}, 4)), false));
-                    result.residual_maximum.store(
-                        runtime_add_signed(result.residual_maximum.load(), xyz(v.cell_value(UInt{0u}, 5)), true));
-                });
-            });
-    }
 
   public:
     explicit RuntimeTraversalCursor(const RuntimeMediumRayQuery &q, TrackingStatistics *stats = nullptr,
                                     bool control = true, QueryRole role = QueryRole::Transport)
-        : query(q), state_(q, role, true), role_(role), statistics(stats), trilinear(q.trilinear() && control) {}
+        : query(q), state_(q, role, true), role_(role), statistics(stats) {}
     RuntimeTraversalCursor(RuntimeMediumRayQuery &&, TrackingStatistics * = nullptr, bool = true,
                            QueryRole = QueryRole::Transport) = delete;
     RuntimeTraversalCursor(const RuntimeMediumRayQuery &&, TrackingStatistics * = nullptr, bool = true,
@@ -312,12 +261,7 @@ class RuntimeTraversalCursor {
         if (statistics) statistics->intervals.store(statistics->intervals.load() + (1u));
         Interval result{state_.next_entry(t, limit)};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) { interval_region(ray, t, result); });
-        if (trilinear && control) {
-            result.polynomial.varying = true;
-            result.polynomial.begin.store(t);
-            result.polynomial.length.store(result.end.load() - t);
-            state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) { polynomial_region(ray, t, result); });
-        }
+
         const auto h = maximum_component(result.homogeneous_extinction.load());
         if_((result.extinction_majorant.load() > 0.f) | (h > 0.f),
             [&] { result.extinction_majorant.store(next_float_up(result.extinction_majorant.load() + h)); });
@@ -394,9 +338,8 @@ class RuntimeWalker {
   public:
     RuntimeWalker(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
                   U medium = UInt{0u}, bool emission = false, TrackingStatistics *statistics = nullptr,
-                  bool control = true, bool trilinear = false, QueryRole role = QueryRole::Transport)
-        : query_(tables, aggregate, o, d, limit, medium, emission, trilinear),
-          cursor_(query_, statistics, control, role) {}
+                  bool control = true, QueryRole role = QueryRole::Transport)
+        : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, control, role) {}
     const RuntimeMediumRayQuery &query() const { return query_; }
     RuntimeRayQueryState &state() { return cursor_.state(); }
     const RuntimeRayQueryState &state() const { return cursor_.state(); }

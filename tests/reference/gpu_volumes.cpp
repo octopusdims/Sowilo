@@ -48,18 +48,12 @@ void validate_medium(const Medium &medium) {
 struct GridBuffers {
     runes::Buffer<std::uint32_t> density;
     runes::Buffer<runes::uint4> majorants;
-    runes::Buffer<runes::float4> trilinear;
     std::vector<MajorantNode> nodes;
     VolumeBounds bounds;
-    std::vector<TrilinearControlNode> control_nodes;
 };
 GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid, VolumeControlSettings settings,
                            FieldUploadCache &fields) {
-    DensityHierarchy control_hierarchy;
-    const bool rebuild = settings.resolution || settings.kind != VolumeControlKind::Constant ||
-                         settings.grid != VolumeControlGrid::Bounds;
-    if (rebuild) control_hierarchy = rebuild_density_hierarchy(grid.nano, settings);
-    const auto &tree = rebuild ? control_hierarchy.majorants : grid.hierarchy.majorants;
+    const auto &tree = grid.hierarchy.majorants;
     std::vector<runes::uint4> nodes;
     nodes.reserve(tree.size());
     for (const auto &node : tree) {
@@ -72,22 +66,7 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
     // Runes also checks the backend's actual maximum storage-buffer range.
     auto density = fields.asset_buffer(grid);
     auto majorants = check_gpu(device.create_buffer<runes::uint4>(nodes));
-    runes::Buffer<runes::float4> trilinear;
-    if (!control_hierarchy.controls.empty()) {
-        std::vector<runes::float4> values;
-        for (const auto &c : control_hierarchy.controls) {
-            values.push_back({c.corners[0], c.corners[1], c.corners[2], c.corners[3]});
-            values.push_back({c.corners[4], c.corners[5], c.corners[6], c.corners[7]});
-            values.push_back({c.residual_minimum, c.residual_maximum, 0, 0});
-        }
-        trilinear = check_gpu(device.create_buffer<runes::float4>(values));
-    }
-    return {std::move(density),
-            std::move(majorants),
-            std::move(trilinear),
-            tree,
-            rebuild ? control_hierarchy.bounds : grid.hierarchy.bounds,
-            control_hierarchy.controls};
+    return {std::move(density), std::move(majorants), tree, grid.hierarchy.bounds};
 }
 float upper_bound(double value) {
     if (value == 0.) return 0.f;
@@ -104,12 +83,11 @@ Vec3 midpoint(Vec3 lo, Vec3 hi) {
     return {float((double(lo.x) + hi.x) * .5), float((double(lo.y) + hi.y) * .5), float((double(lo.z) + hi.z) * .5)};
 }
 struct ComposedBuffers {
-    runes::Buffer<runes::float3> bounds, control, residual;
+    runes::Buffer<runes::float3> bounds, control;
 };
 ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density, const GpuVolume &v,
                                        double diagonal, LegacyGpuVolumes &result) {
     std::vector<runes::float3> bounds(density.nodes.size() * 3), control(density.nodes.size());
-    std::vector<runes::float3> residual(density.control_nodes.empty() ? 0 : density.nodes.size() * 2);
     const float lo[]{v.extinction_lower.x, v.extinction_lower.y, v.extinction_lower.z};
     const float hi[]{v.sigma_t.x, v.sigma_t.y, v.sigma_t.z};
     const float proxy[]{v.extinction_average.x, v.extinction_average.y, v.extinction_average.z};
@@ -124,33 +102,16 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
             bounds[index * 3 + 1][channel] = lower;
             bounds[index * 3 + 2][channel] = average;
             control[index][channel] = float(residual_control(lower, average, upper, size));
-            if (!residual.empty()) {
-                const auto &corners = density.control_nodes[index].corners;
-                const auto [begin, end] = std::minmax_element(corners.begin(), corners.end());
-                const double control_lower = double(*begin) * v.density_scale * proxy[channel];
-                const double control_upper = double(*end) * v.density_scale * proxy[channel];
-                // The field may attain any verified value independently of the
-                // density interpolant. Bound their product versus all control
-                // corners, with headroom for FP32 polynomial reconstruction.
-                const double error = 64. * std::numeric_limits<float>::epsilon() *
-                                     std::max({double(upper), std::abs(control_lower), std::abs(control_upper)});
-                residual[index * 2][channel] = std::nextafter(float(lower - control_upper - error), -INFINITY);
-                residual[index * 2 + 1][channel] = std::nextafter(float(upper - control_lower + error), INFINITY);
-            }
         }
         if (node.children)
             for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
     };
     build(build, 0, diagonal);
     ComposedBuffers buffers{check_gpu(device.create_buffer<runes::float3>(bounds)),
-                            check_gpu(device.create_buffer<runes::float3>(control)),
-                            {}};
+                            check_gpu(device.create_buffer<runes::float3>(control))};
     result.majorant_bytes += bounds.size() * sizeof(runes::float3);
     result.residual_control_bytes += control.size() * sizeof(runes::float3);
-    if (!residual.empty()) {
-        buffers.residual = check_gpu(device.create_buffer<runes::float3>(residual));
-        result.residual_control_bytes += residual.size() * sizeof(runes::float3);
-    }
+
     return buffers;
 }
 } // namespace
@@ -160,7 +121,6 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
                                 VolumeControlSettings settings) {
     StartupTimer timer{metrics, "volume_upload"};
     LegacyGpuVolumes result;
-    result.trilinear = settings.kind != VolumeControlKind::Constant;
     std::map<const DensityGrid *, GridBuffers> shared;
     FieldUploadCache fields(device);
     using ControlKey = std::tuple<const DensityGrid *, double, double, double, double>;
@@ -175,8 +135,6 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
             it->second = upload_density(device, grid, settings, fields);
             result.density_bytes += grid.nano.words.size() * 4;
             result.majorant_bytes += it->second.nodes.size() * sizeof(runes::uint4);
-            if (!it->second.trilinear.empty())
-                result.residual_control_bytes += it->second.nodes.size() * 3 * sizeof(runes::float4);
         }
         return it->second;
     };
@@ -238,7 +196,6 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
             v.control_bounds = data.bounds;
             v.density = data.density;
             v.majorants = data.majorants;
-            v.trilinear_control = data.trilinear;
         }
         if (medium.material) {
             v.albedo = bind_field(upload_field(medium.material->albedo, fields), v.local_to_material);
@@ -304,7 +261,6 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
                 auto [it, inserted] = composed.try_emplace(key);
                 if (inserted) it->second = upload_composed_bounds(device, buffers(*medium.grid), v, diagonal, result);
                 v.composed_extinction_bounds = it->second.bounds;
-                v.composed_residual_bounds = it->second.residual;
                 v.residual_control = it->second.control;
             } else {
                 const auto st = volume_extinction(v);

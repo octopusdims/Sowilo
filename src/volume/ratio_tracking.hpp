@@ -16,7 +16,7 @@ inline Float3 tracking_transmittance(const GpuVolumes &volumes, V3 origin, V3 di
                check_interval(t.load(), segment.end.load(), invalid);
                if_(invalid.load() != 0u, [&] { break_(); });
                const auto parameters = tracking_segment(segment, estimator, options.control, invalid);
-               tr.store(tr.load() * exponential(segment.homogeneous_extinction.load() + parameters.control.c[0].load(),
+               tr.store(tr.load() * exponential(segment.homogeneous_extinction.load() + parameters.control.load(),
                                                 segment.end.load() - t.load()));
                const auto rate = parameters.candidate_rate.load();
                if_(invalid.load() != 0u, [&] { break_(); });

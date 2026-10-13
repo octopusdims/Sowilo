@@ -26,16 +26,14 @@ struct GpuVolume {
     GpuPhase phase;
     GpuField extinction_field;
     Vec3 extinction_lower{}, extinction_average{}, extinction_control{};
-    // Three RGB entries/node: upper, lower, mean; two entries/node for signed
-    // residual limits of the density trilinear control multiplied by a midpoint.
-    runes::Buffer<runes::float3> composed_extinction_bounds, composed_residual_bounds;
+    // Three RGB entries/node: upper, lower, mean.
+    runes::Buffer<runes::float3> composed_extinction_bounds;
     bool extinction_varying{};
     bool material{}, scattering_varying{}, emission_varying{};
     float g{}, density_scale = 1.f;
     runes::Buffer<std::uint32_t> density;
-    runes::Buffer<runes::uint4> majorants;          // max, children, min, average (float bits)
-    runes::Buffer<runes::float3> residual_control;  // Per-cell RGB, in world inverse metres.
-    runes::Buffer<runes::float4> trilinear_control; // Three entries/node: 8 corners, signed residual bounds.
+    runes::Buffer<runes::uint4> majorants;         // max, children, min, average (float bits)
+    runes::Buffer<runes::float3> residual_control; // Per-cell RGB, in world inverse metres.
     std::uint32_t root_byte{};
     bool grid{};
     bool emissive{};
@@ -69,7 +67,6 @@ struct LegacyGpuVolumes {
     bool emissive{};
     bool scattering{};
     std::uint64_t residual_control_bytes{};
-    bool trilinear{};
     [[nodiscard]] std::size_t region_count() const { return regions.size(); }
     [[nodiscard]] std::size_t emitter_count() const { return emitters.size(); }
     [[nodiscard]] bool empty() const { return region_count() == 0; }

@@ -644,12 +644,12 @@ void test_scene_render(const std::filesystem::path &temp) {
           {"depth", 2},
           {"seed", 7},
           {"sampler", "sobol"},
-          {"transmittance", "urm"},
-          {"mnee", true},
-          {"manifold_seed_points", 32},
-          {"manifold_method", "sms"},
-          {"sms_trial_batch", 7},
-          {"manifold_statistics", true}}},
+          {"transmittance", "rrt"},
+          {"volume_sampling", "collision"},
+          {"volume_direct_sampling", "collision"},
+          {"volume_direction_guide", "phase"},
+          {"volume_control", "constant"},
+          {"volume_control_grid", "bounds"}}},
         {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
         {"media",
          Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}}})},
@@ -660,30 +660,28 @@ void test_scene_render(const std::filesystem::path &temp) {
     const auto scene = load_scene(path);
     check(scene.spp == 12 && scene.settings.depth == 2 && scene.settings.seed == 7 &&
               scene.settings.sampler == SamplerKind::Sobol &&
-              scene.settings.transmittance == TransmittanceKind::UnbiasedRayMarching && scene.settings.mnee &&
-              scene.settings.manifold_seed_points == 32u && scene.settings.manifold_method == ManifoldMethod::Sms &&
-              scene.settings.sms_trial_batch == 7u && scene.settings.manifold_statistics,
+              scene.settings.transmittance == TransmittanceKind::ResidualRatio,
           "integrator render settings parsed");
     check(scene.output_file && scene.output_file->filename() == "box.exr" &&
               scene.display.mapping == ToneMapping::Reinhard && scene.display.exposure_ev == -1.5f &&
               scene.aovs == (aov_bit(Aov::Shadow) | aov_bit(Aov::Ns)),
           "film output settings parsed");
-    for (const auto count : {0, -1, 4097}) {
-        document["integrator"]["manifold_seed_points"] = count;
+    const auto clean = document;
+    for (const auto key :
+         {"mnee", "manifold_seed_points", "manifold_method", "sms_trial_batch", "manifold_statistics", "ray_steps",
+          "series_order", "urm_capacity", "functional_guide", "volume_control_resolution"}) {
+        document = clean;
+        document["integrator"][key] = false;
         write_text(path, document.dump());
-        rejects([&] { (void)load_scene(path); }, "manifold_seed_points");
+        rejects([&] { (void)load_scene(path); }, key);
     }
-    document["integrator"]["manifold_seed_points"] = 16;
-    for (const auto count : {0, -1, 65}) {
-        document["integrator"]["sms_trial_batch"] = count;
+    for (const auto value : {"rdt", "rm-midpoint", "ps-single", "urm"}) {
+        document = clean;
+        document["integrator"]["transmittance"] = value;
         write_text(path, document.dump());
-        rejects([&] { (void)load_scene(path); }, "sms_trial_batch");
+        rejects([&] { (void)load_scene(path); }, "transmittance");
     }
-    document["integrator"]["sms_trial_batch"] = 4;
-    document["integrator"]["manifold_method"] = "unknown";
-    write_text(path, document.dump());
-    rejects([&] { (void)load_scene(path); }, "manifold_method");
-    document["integrator"]["manifold_method"] = "mnee";
+    document = clean;
     document["integrator"]["spp"] = 0;
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "positive");

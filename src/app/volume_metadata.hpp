@@ -19,15 +19,9 @@ volume_sampling_metadata(VolumeDirectSamplingKind requested, VolumeDirectionGuid
     const bool known = std::any_of(volume_direct_sampling_choices.begin(), volume_direct_sampling_choices.end(),
                                    [&](const auto &choice) { return choice.value == requested; });
     if (!known) throw std::invalid_argument("invalid requested volume direct sampling kind");
-    validate_volume_direction_guide(guide);
-    if (effective) {
-        if (*effective != VolumeDirectSamplingKind::Collision &&
-            *effective != VolumeDirectSamplingKind::DistanceEquiangularMis)
-            throw std::invalid_argument(
-                "effective volume direct sampling must be collision or distance-equiangular-mis");
-        if (requested != VolumeDirectSamplingKind::Auto && requested != *effective)
-            throw std::invalid_argument("effective volume direct sampling differs from an explicit request");
-    }
+    if (guide != VolumeDirectionGuideKind::Phase) throw std::invalid_argument("unsupported volume direction guide");
+    if (effective && *effective != VolumeDirectSamplingKind::Collision)
+        throw std::invalid_argument("unsupported effective volume direct sampling");
     return {volume_direct_sampling_name(requested),
             effective ? std::optional{volume_direct_sampling_name(*effective)} : std::nullopt,
             volume_direction_guide_name(guide)};

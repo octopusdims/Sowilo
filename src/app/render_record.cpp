@@ -11,39 +11,6 @@
 
 namespace sowilo {
 using Json = nlohmann::json;
-Json manifold_statistics_record(const SmsStatistics &s) {
-    const auto &e = s.execution;
-    const auto solves = double(e[8]) + double(e[9]) + double(e[10]) + double(e[11]);
-    return {{"dispatches", s.dispatches},
-            {"inverse_resume_dispatches", s.inverse_resume_dispatches},
-            {"queue_peak_bytes", s.queue_capacity_bytes},
-            {"completed_inverse_jobs", s.session_inverse_jobs},
-            {"completed_inverse_trials", s.session_inverse_trials},
-            {"maximum_trials", s.session_maximum_trials},
-            {"log2_trial_histogram", s.session_trial_histogram},
-            {"mean_trials",
-             s.session_inverse_jobs ? double(s.session_inverse_trials) / double(s.session_inverse_jobs) : 0.},
-            {"last_batch_maximum_trials", s.maximum_trials},
-            {"last_batch_log2_trial_histogram", s.inverse_trial_histogram},
-            {"executed_ray_queries", e[0]},
-            {"executed_solve_failures",
-             {{"unspecified", e[1]},
-              {"seed", e[2]},
-              {"projection", e[3]},
-              {"singular", e[4]},
-              {"arithmetic", e[5]},
-              {"iteration_limit", e[6]}}},
-            {"executed_solve_successes", e[7]},
-            {"solve_success_rate", solves ? Json(double(e[7]) / solves) : Json(nullptr)},
-            {"root_match_rate", e[13] ? Json(double(e[12]) / double(e[13])) : Json(nullptr)},
-            {"executed_solves_by_phase",
-             {{"initial", e[8]}, {"sms_allocation", e[9]}, {"inverse", e[10]}, {"pt_allocation", e[11]}}},
-            {"root_matches", e[12]},
-            {"root_comparisons", e[13]},
-            {"topology_rejections", e[14]},
-            {"execution_scope",
-             "All dispatched work including replay and cancellation; completed estimates exclude cancelled batches"}};
-}
 Json render_configuration(const RenderOptions &o, const HostScene &host, const OutputPlan &plan) {
     Json configuration{{"scene", utf8_path(std::filesystem::absolute(o.scene))},
                        {"width", o.width},
@@ -58,13 +25,6 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"film", film_name(o.film)},
                        {"sampler", sampler_name(o.sampler)},
                        {"light_sampler", light_sampler_name(o.light_sampler)},
-                       {"mnee", o.mnee},
-                       {"manifold_method", manifold_method_name(o.manifold_method)},
-                       {"sms_trial_batch", o.sms_trial_batch},
-                       {"sms_allocation_probes",
-                        {{"smooth", sms_smooth_allocation_probes}, {"rough_or_mapped", sms_rough_allocation_probes}}},
-                       {"manifold_statistics", o.manifold_statistics},
-                       {"manifold_seed_points", o.manifold_seed_points},
                        {"transmittance", transmittance_name(o.transmittance)},
                        {"volume_sampling", volume_sampling_name(o.volume_sampling)},
                        {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
@@ -73,13 +33,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
     configuration["volume_direct_sampling_requested"] = requested_volume.direct_sampling_requested;
     configuration["volume_direct_sampling_effective"] = nullptr;
     configuration["volume_direction_guide"] = requested_volume.direction_guide;
-    configuration["transmittance_parameters"] = {{"ray_steps", o.ray_marching_steps},
-                                                 {"series_order", series_order_name(o.series_order)}};
-    configuration["functional_sampling"] = {{"guide_rate", o.functional.guide_rate},
-                                            {"quadrature_samples", o.functional.quadrature_samples},
-                                            {"guide", functional_guide_name(o.functional.guide)}};
     configuration["volume_control"] = {{"kind", volume_control_name(o.volume_control.kind)},
-                                       {"resolution", o.volume_control.resolution},
                                        {"grid", volume_control_grid_name(o.volume_control.grid)}};
     configuration["scene_film"] = {
         {"iso", host.film.iso}, {"white_balance", host.film.white_balance}, {"max_component", nullptr}};

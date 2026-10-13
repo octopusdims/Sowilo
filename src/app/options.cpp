@@ -38,26 +38,13 @@ constexpr std::array options{
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
-    Option{"--mnee", "", "Sample specular caustics with manifold next-event estimation", 0, true},
-    Option{"--manifold-method", "METHOD", "Enable manifold sampling: mnee or sms", 1, true},
-    Option{"--sms-trial-batch", "N", "Inverse-probability trials per dispatch (4; 1..64)", 1, true},
-    Option{"--manifold-statistics", "", "Record SMS solve, root and ray execution counts", 0, true},
-    Option{"--manifold-seed-points", "N", "Surface seed points per caster (16; 1..4096)", 1, true},
-    Option{"--transmittance", "NAME", "rrt (default), dt, rt, rdt, rm-*, ps-*, urm or urm-biased", 1, true},
-    Option{"--ray-steps", "N", "Ray-marching samples across heterogeneous support (16)", 1, true},
-    Option{"--series-order", "NAME", "Single-term order: poisson (default) or geometric", 1, true},
-    Option{"--volume-sampling", "NAME", "collision (default) or functional distance sampling", 1, true},
-    Option{"--volume-direct-sampling", "NAME",
-           "collision (default), distance-equiangular-mis or auto (currently collision; MIS/auto require unbiased T)",
-           1, true},
-    Option{"--volume-direction-guide", "NAME", "phase (default) or lighting-cache direction proposal", 1, true},
+    Option{"--transmittance", "NAME", "rrt (default), dt or rt", 1, true},
+    Option{"--volume-sampling", "NAME", "collision distance sampling", 1, true},
+    Option{"--volume-direct-sampling", "NAME", "collision direct lighting", 1, true},
+    Option{"--volume-direction-guide", "NAME", "physical phase sampling", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
-    Option{"--volume-guide-rate", "N", "Functional guide Poisson rate multiplier (1)", 1, true},
-    Option{"--volume-guide", "NAME", "Functional guide: rrt (default) or estimator", 1, true},
-    Option{"--volume-quadrature", "N", "Functional scattering nodes per piece (1)", 1, true},
-    Option{"--volume-control", "NAME", "constant, trilinear-continuous or trilinear-discontinuous", 1, true},
-    Option{"--volume-control-resolution", "N", "Super-grid cells/axis, power of two from 1 to 128", 1, true},
-    Option{"--volume-control-grid", "bounds|voxel8", "Bounds-fitted grid or voxel-aligned 8^3 cells", 1, true},
+    Option{"--volume-control", "NAME", "constant residual control", 1, true},
+    Option{"--volume-control-grid", "bounds", "Bounds-fitted density hierarchy", 1, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
@@ -157,74 +144,32 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 } else if (arg == "--seed") {
                     o.seed = integer<std::uint64_t>(take(), arg, true);
                     o.specified |= cli_seed;
-                } else if (arg == "--mnee") {
-                    o.mnee = true;
-                    o.specified |= cli_mnee;
-                } else if (arg == "--manifold-method") {
-                    o.manifold_method =
-                        parse_choice(take(), manifold_method_choices, "--manifold-method must be mnee or sms");
-                    o.mnee = true;
-                    o.specified |= cli_manifold_method | cli_mnee;
-                } else if (arg == "--manifold-statistics") {
-                    o.manifold_statistics = true;
-                    o.specified |= cli_manifold_statistics;
-                } else if (arg == "--sms-trial-batch") {
-                    o.sms_trial_batch = integer(take(), arg);
-                    if (o.sms_trial_batch > 64u) throw std::invalid_argument("--sms-trial-batch must be in 1..64");
-                    o.specified |= cli_sms_trial_batch;
-                } else if (arg == "--manifold-seed-points") {
-                    o.manifold_seed_points = integer(take(), arg);
-                    if (o.manifold_seed_points > 4096u)
-                        throw std::invalid_argument("--manifold-seed-points must be in 1..4096");
-                    o.specified |= cli_manifold_seed_points;
                 } else if (arg == "--transmittance") {
-                    o.transmittance = parse_choice(take(), transmittance_choices, "unknown transmittance estimator");
+                    o.transmittance =
+                        parse_choice(take(), transmittance_choices, "--transmittance must be dt, rt or rrt");
                     o.specified |= cli_transmittance;
-                } else if (arg == "--ray-steps") {
-                    o.ray_marching_steps = integer(take(), arg);
-                    o.specified |= cli_ray_steps;
-                } else if (arg == "--series-order") {
-                    o.series_order =
-                        parse_choice(take(), series_order_choices, "--series-order must be poisson or geometric");
-                    o.specified |= cli_series_order;
                 } else if (arg == "--volume-sampling") {
-                    o.volume_sampling = parse_choice(take(), volume_sampling_choices,
-                                                     "--volume-sampling must be functional or collision");
+                    o.volume_sampling =
+                        parse_choice(take(), volume_sampling_choices, "--volume-sampling only supports collision");
                     o.specified |= cli_volume_sampling;
                 } else if (arg == "--volume-direct-sampling") {
-                    o.volume_direct_sampling =
-                        parse_choice(take(), volume_direct_sampling_choices,
-                                     "--volume-direct-sampling must be collision, distance-equiangular-mis or auto");
+                    o.volume_direct_sampling = parse_choice(take(), volume_direct_sampling_choices,
+                                                            "--volume-direct-sampling only supports collision");
                     o.specified |= cli_volume_direct;
                 } else if (arg == "--volume-direction-guide") {
                     o.volume_direction_guide = parse_choice(take(), volume_direction_guide_choices,
-                                                            "--volume-direction-guide must be phase or lighting-cache");
+                                                            "--volume-direction-guide only supports phase");
                     o.specified |= cli_volume_guide;
                 } else if (arg == "--volume-statistics") {
                     o.volume_statistics = true;
                     o.specified |= cli_volume_statistics;
-                } else if (arg == "--volume-guide-rate") {
-                    o.functional.guide_rate = integer(take(), arg);
-                    o.specified |= cli_guide_rate;
-                } else if (arg == "--volume-guide") {
-                    o.functional.guide =
-                        parse_choice(take(), functional_guide_choices, "--volume-guide must be rrt or estimator");
-                    o.specified |= cli_functional_guide;
-                } else if (arg == "--volume-quadrature") {
-                    o.functional.quadrature_samples = integer(take(), arg);
-                    o.specified |= cli_quadrature;
                 } else if (arg == "--volume-control") {
-                    o.volume_control.kind = parse_choice(take(), volume_control_choices, "unknown volume control");
+                    o.volume_control.kind =
+                        parse_choice(take(), volume_control_choices, "--volume-control only supports constant");
                     o.specified |= cli_volume_control;
-                } else if (arg == "--volume-control-resolution") {
-                    const auto value = integer(take(), arg);
-                    if (value > 128 || (value & (value - 1)))
-                        throw std::invalid_argument("control resolution must be a power of two from 1 to 128");
-                    o.volume_control.resolution = value;
-                    o.specified |= cli_volume_control_resolution;
                 } else if (arg == "--volume-control-grid") {
-                    o.volume_control.grid = parse_choice(take(), volume_control_grid_choices,
-                                                         "--volume-control-grid must be bounds or voxel8");
+                    o.volume_control.grid =
+                        parse_choice(take(), volume_control_grid_choices, "--volume-control-grid only supports bounds");
                     o.specified |= cli_volume_control_grid;
                 } else if (arg == "--sampler") {
                     o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
@@ -306,10 +251,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         o.height > std::numeric_limits<int>::max())
         throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
     if (o.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
-    if (o.volume_control.grid == VolumeControlGrid::Voxel8 && o.volume_control.resolution)
-        throw std::invalid_argument("voxel8 fixes cell size; omit --volume-control-resolution");
-    validate_volume_direct_sampling(o.volume_direct_sampling, o.volume_sampling, o.transmittance);
-    validate_volume_direction_guide(o.volume_direction_guide);
+
+    validate_volume_direct_sampling(o);
     if (o.output_name && !is_file_name(*o.output_name))
         throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
     return cli;

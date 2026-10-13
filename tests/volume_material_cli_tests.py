@@ -38,13 +38,13 @@ parser.add_argument("--total-timeout-seconds", type=positive_seconds, default=10
 options = parser.parse_args()
 binary, fixture, source = (p.resolve() for p in (options.binary, options.fixture, options.scene))
 # At most eight renderer invocations (seven without preview), plus one fixture.
-# Release default: 8*120 + fixture30 + finalization30 = 1020 seconds.
+# The fixed render set covers collision sampling, diagnostics, preview and shared assets.
 verification_started = time.monotonic()
 deadline = verification_started + options.total_timeout_seconds
 limits = {"render": options.render_timeout_seconds, "fixture": options.fixture_timeout_seconds,
           "total": options.total_timeout_seconds}
-planned_render_count = 7 + int(options.preview)
-print("material_budget=" + json.dumps({"limits_seconds": limits, "max_render_count": 8,
+planned_render_count = 3 + int(options.preview)
+print("material_budget=" + json.dumps({"limits_seconds": limits, "max_render_count": 4,
                                       "planned_render_count": planned_render_count,
                                       "fixture_process_count": 1}, separators=(",", ":")), flush=True)
 
@@ -235,7 +235,7 @@ def verify(directory):
         # Partial evidence cannot claim that later cross-render comparisons passed.
         partial = {"format": "sowilo.volume-material-cli-costs",
                    "verification": "incomplete", "records": costs, "limits_seconds": limits,
-                   "max_render_count": 8, "planned_render_count": planned_render_count,
+                   "max_render_count": 4, "planned_render_count": planned_render_count,
                    "elapsed_seconds": time.monotonic() - verification_started}
         (directory / "volume-material-costs.partial.json").write_text(
             json.dumps(partial, indent=2) + "\n", encoding="utf-8")
@@ -256,21 +256,6 @@ def verify(directory):
         assert shown == collision, "preview scheduling changed spatial-material samples"
         assert preview["displayed_spp"] == 4
 
-    _, functional = render("material-functional", ("--volume-sampling", "functional"))
-    assert functional["volume_sampling"] == "functional"
-    _, direct = render("material-direct-mis", ("--volume-direct-sampling", "distance-equiangular-mis"))
-    assert direct["volume_sampling"] == "collision" and direct["transmittance"] == "rrt"
-    assert direct["volume_direct_sampling"] == "distance-equiangular-mis"
-
-    # This is genuine heterogeneous density, so native URM uses the automatic
-    # scratch/publication path. Retry counts are not exposed in CLI metadata;
-    # the native volume_transport test separately observes actual scratch growth.
-    urm_args = ("--volume-sampling", "functional", "--transmittance", "urm")
-    urm, urm_record = render("material-urm", urm_args)
-    urm_counted, _ = render("material-urm-counted-aov", (*urm_args, *extras))
-    assert urm_counted == urm, "URM scratch publication/statistics/AOV recording changed beauty"
-    assert urm_record["transmittance"] == "urm" and urm_record["volume_sampling"] == "functional"
-
     # Reuse immutable assets and programs in a displaced, scaled region.
     # Placement-dependent controls, metadata and aggregates may grow.
     shared = copy.deepcopy(document)
@@ -286,15 +271,14 @@ def verify(directory):
     assert len(costs) == planned_render_count, "spatial-material CLI omitted a planned render"
     summary = {"format": "sowilo.volume-material-cli-costs",
                "verification": "passed", "scene": source.as_posix(), "resolution": [24, 24], "records": costs,
-               "limits_seconds": limits, "max_render_count": 8, "planned_render_count": planned_render_count,
+               "limits_seconds": limits, "max_render_count": 4, "planned_render_count": planned_render_count,
                "elapsed_seconds": time.monotonic() - verification_started,
                "timing_scope": "small correctness renders; diagnostic measurements, no speedup claim",
-               "sharing_scope": "immutable assets/programs shared; placement-derived controls and per-instance tables may grow",
-               "urm_replay_observation": "CLI executes automatic scratch/publication; retry counts are unavailable in its metadata"}
+               "sharing_scope": "immutable assets/programs shared; placement-derived controls and per-instance tables may grow"}
     (directory / "volume-material-costs.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     # CTest retains stdout even when the temporary asset directory is removed.
     print("material_costs=" + json.dumps(summary, separators=(",", ":")))
-    print(f"{options.backend}: spatial collision/functional/direct MIS, URM publication, asset sharing, "
+    print(f"{options.backend}: spatial collision, asset sharing, "
           f"statistics/AOV and requested preview passed; costs: {directory / 'volume-material-costs.json'}")
 
 

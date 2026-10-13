@@ -62,7 +62,7 @@ general phase can be encoded by HG anisotropy.
 An empty or purely absorbing event has no normalized scattering proposal and
 reports an invalid moment. A nonempty Rayleigh proposal has a valid zero moment.
 
-## Recording and cost evidence
+## Recording capabilities
 
 Upload derives recording capabilities from the validated final tables. In
 particular, heterogeneous extinction can be certified absent only when every
@@ -70,14 +70,6 @@ RGB upper bound in every control cell of every grid or varying-extinction
 region is exactly zero. Positive subnormals, unknown region flags and manually
 assembled resource sets retain the generic path. This certificate does not
 remove source-only regions or imply constant scattering or emission.
-
-The functional estimator uses that certificate only to omit its unreachable
-heterogeneous fallback; its existing analytic interval, source evaluation,
-random streams and prefix accumulation remain unchanged. URM can omit its
-stochastic body when optical depth is measured by the same call from certified
-tables. A supplied `RayOpticalDepth` has no provenance certificate and always
-retains the original path. Geometry and interval checks, sticky failures and
-the final weight check remain in both recordings.
 
 Runes `Value<T>` members are immutable snapshots. Mutable accumulators, cursors,
 RNGs and loop state use noncopyable `Var<T>` and explicit `load()/store()`.

@@ -168,20 +168,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                     gpu_scene = upload_scene(*device, host, &startup);
                 }
                 resources = prepare_render_resources(*device, host, settings, observe, &startup);
-                const auto resolved_volume = volume_sampling_metadata(
-                    o.volume_direct_sampling, o.volume_direction_guide, resources.volume_direct_sampling);
-                configuration["volume_direct_sampling_effective"] = *resolved_volume.direct_sampling_effective;
-                configuration["volume_direct_sampling_reason"] = resources.volume_direct_sampling_reason;
-                if (o.volume_direct_sampling == VolumeDirectSamplingKind::Auto) {
-                    if (std::isfinite(resources.volume_optical_depth_bound))
-                        configuration["volume_direct_sampling_optical_depth_bound"] =
-                            resources.volume_optical_depth_bound;
-                    else
-                        configuration["volume_direct_sampling_optical_depth_bound"] = nullptr;
-                }
-                configuration["volume_direction_guide_enabled"] = resources.volume_direction_guide.enabled;
-                configuration["volume_direction_guide_angular_enabled"] =
-                    resources.volume_direction_guide.angular_enabled;
+                configuration["volume_direct_sampling_effective"] = "collision";
                 log.record("INFO", "volume_sampling", configuration.dump());
                 renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources, o.width, o.height,
                                                                 settings, observe);
@@ -286,14 +273,12 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         });
         Json metadata = configuration;
         metadata["numerics"] = {{"enabled", numerical_checks}, {"failed_pixels", 0}};
-        if (o.manifold_statistics)
-            metadata["manifold_statistics"] = manifold_statistics_record(renderer->sms_statistics());
+
         if (o.volume_statistics) {
             const auto counts = renderer->volume_statistics();
             metadata["volume_statistics"] = {{"coefficient_queries", counts.coefficient_queries},
                                              {"emission_queries", counts.emission_queries},
                                              {"intervals", counts.intervals},
-                                             {"direct_attempts", counts.direct_attempts},
                                              {"direct_tracking_events", counts.direct_tracking_events},
                                              {"direct_connections", counts.direct_connections}};
         }

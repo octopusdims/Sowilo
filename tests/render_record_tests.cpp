@@ -18,12 +18,9 @@ void configuration_tests() {
     options.scene = std::filesystem::path{u8"scenes/场景.json"};
     options.width = 320;
     options.height = 240;
-    options.volume_direct_sampling = VolumeDirectSamplingKind::Auto;
-    options.volume_direction_guide = VolumeDirectionGuideKind::LightingCache;
+    options.volume_direct_sampling = VolumeDirectSamplingKind::Collision;
+    options.volume_direction_guide = VolumeDirectionGuideKind::Phase;
     options.preview = true;
-    options.manifold_seed_points = 32u;
-    options.manifold_method = sowilo::ManifoldMethod::Sms;
-    options.sms_trial_batch = 7u;
     options.tone.exposure_ev = 2.f;
     HostScene scene;
     scene.film.resolution = {640, 480};
@@ -36,11 +33,11 @@ void configuration_tests() {
                           .log = "render.log",
                           .aovs = {{Aov::Shadow, "out/shadow.exr"}, {Aov::NsRaw, "out/ns-raw.exr"}}};
     const auto config = render_configuration(options, scene, plan);
-    check(config.at("manifold_method") == "sms" && config.at("sms_trial_batch") == 7u, "SMS settings recorded");
-    check(config.at("sms_allocation_probes").at("smooth") == 32u &&
-              config.at("sms_allocation_probes").at("rough_or_mapped") == 1u,
-          "shared smooth and rough allocation policies are recorded");
-    check(config.at("manifold_seed_points") == 32u, "manifold seed count recorded for reproducibility");
+    for (const auto key : {"manifold_method", "manifold_seed_points", "sms_trial_batch", "sms_allocation_probes",
+                           "transmittance_parameters", "functional_sampling"})
+        check(!config.contains(key), "baseline record exposes experiment-only configuration");
+    check(config.at("volume_control") == nlohmann::json{{"kind", "constant"}, {"grid", "bounds"}},
+          "baseline control metadata must retain its fixed semantics without experimental fields");
     const auto path_bytes = std::filesystem::absolute(options.scene).generic_u8string();
     check(config.at("scene") == std::string(path_bytes.begin(), path_bytes.end()), "scene path loses UTF-8 bytes");
     check(config.at("width") == 320 && config.at("height") == 240 &&
@@ -51,9 +48,8 @@ void configuration_tests() {
               config.at("camera").at("type") == "orthographic" &&
               config.at("camera").at("velocity") == nlohmann::json::array({1.f, 2.f, 3.f}),
           "source Film and camera metadata changed");
-    check(config.at("volume_direct_sampling_requested") == "auto" &&
-              config.at("volume_direct_sampling_effective").is_null() &&
-              config.at("volume_direction_guide") == "lighting-cache",
+    check(config.at("volume_direct_sampling_requested") == "collision" &&
+              config.at("volume_direct_sampling_effective").is_null() && config.at("volume_direction_guide") == "phase",
           "configuration must keep unresolved sampling choices pending");
     check(config.at("aov") == nlohmann::json::array({"shadow", "ns-raw"}) && config.at("exposure_ev") == 2.f &&
               config.at("scheduling").at("target_ms") == AutoBatchPolicy::budget(true),
@@ -135,18 +131,6 @@ int main() {
     try {
         configuration_tests();
         diagnostics_tests();
-        sowilo::SmsStatistics counts;
-        check(sowilo::manifold_statistics_record(counts).at("solve_success_rate").is_null(),
-              "no executed solves must not imply a measured zero success rate");
-        counts.session_inverse_jobs = 4u;
-        counts.session_inverse_trials = 10u;
-        counts.execution[7] = 3u;
-        counts.execution[8] = 4u;
-        counts.execution[14] = 2u;
-        const auto sms = sowilo::manifold_statistics_record(counts);
-        check(sms.at("mean_trials") == 2.5 && sms.at("solve_success_rate") == .75,
-              "SMS metadata uses the full session denominators");
-        check(sms.at("topology_rejections") == 2u, "allocation topology rejections are recorded separately");
         std::cout << "render record contracts passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

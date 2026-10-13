@@ -1,5 +1,5 @@
 # Application, film and script suites
-foreach(suite IN ITEMS texture_encoding mip_rows manifold_probability)
+foreach(suite IN ITEMS texture_encoding mip_rows)
     add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
     target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_core)
     add_test(NAME sowilo.${suite} COMMAND sowilo_${suite}_tests)
@@ -8,10 +8,6 @@ add_test(NAME sowilo.exr.color COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/exr
     $<TARGET_FILE:sowilo_exr_read>)
 add_test(NAME sowilo.exr.comparison COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/exr_comparison_tests.py)
 add_test(NAME sowilo.baseline.contract COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/render_baseline_tests.py)
-add_test(NAME sowilo.volume_cli.output COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/volume_cli_output_tests.py)
-add_test(NAME sowilo.benchmark.backend COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/benchmark_backend_tests.py)
-add_test(NAME sowilo.benchmark.volume_guiding COMMAND ${python}
-    ${CMAKE_CURRENT_SOURCE_DIR}/benchmark_volume_guiding_tests.py)
 add_executable(sowilo_display_tests display_tests.cpp)
 target_link_libraries(sowilo_display_tests PRIVATE sowilo_display sowilo_device Runes::Interpreter)
 add_test(NAME sowilo.display.interpreter COMMAND sowilo_display_tests interpreter)

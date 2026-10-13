@@ -172,7 +172,7 @@ void independent_cursor_test(Device &device) {
                                   .sigma_s = {.3f, .2f, .1f}}};
     const std::array regions{Volume{.name = "grid", .medium_index = 0}, Volume{.name = "source", .medium_index = 1},
                              Volume{.name = "homogeneous", .medium_index = 2, .bounds = {{0, 0, 0}, {15, 7, 7}}}};
-    const auto volumes = upload_volumes(device, media, regions, nullptr, {VolumeControlKind::TrilinearContinuous, 4});
+    const auto volumes = upload_volumes(device, media, regions, nullptr, {});
     constexpr unsigned count = 16, fields = 16;
     auto output = device.create_buffer<float3>(count * fields);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
@@ -216,8 +216,10 @@ void independent_cursor_test(Device &device) {
                   make_float3(revisited.end.load() - initial.end.load(),
                               revisited.candidate_rate.load() - initial.candidate_rate.load(),
                               revisited.extinction_majorant.load() - initial.extinction_majorant.load()));
-        out.write(id * fields + 5u, initial.polynomial.at(t) - revisited.polynomial.at(t) + initial.polynomial.at(t) -
-                                        canonical.polynomial.at(t));
+        out.write(id * fields + 5u, initial.heterogeneous_extinction_control.load() -
+                                        revisited.heterogeneous_extinction_control.load() +
+                                        initial.heterogeneous_extinction_control.load() -
+                                        canonical.heterogeneous_extinction_control.load());
         out.write(id * fields + 6u, values.extinction.load() - canonical_values.extinction.load() +
                                         values.emission.load() - canonical_values.emission.load());
         // Make the independent cursor's operations observably live on native
@@ -233,7 +235,8 @@ void independent_cursor_test(Device &device) {
                   make_float3(reset_interval.end.load() - initial.end.load(),
                               reset_interval.candidate_rate.load() - initial.candidate_rate.load(),
                               reset_interval.extinction_majorant.load() - initial.extinction_majorant.load()));
-        out.write(id * fields + 12u, reset_interval.polynomial.at(t) - initial.polynomial.at(t));
+        out.write(id * fields + 12u, reset_interval.heterogeneous_extinction_control.load() -
+                                         initial.heterogeneous_extinction_control.load());
         out.write(id * fields + 13u, preserved.extinction.load() - unrelated.extinction.load() +
                                          preserved.emission.load() - unrelated.emission.load());
         out.write(id * fields + 14u,

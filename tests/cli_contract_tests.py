@@ -65,17 +65,14 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     normal = json.loads((root / "timed/timed.json").read_text())
     assert ("validate_result" in normal["timing"]["stages_cpu_ms"]) == normal["numerics"]["enabled"]
     assert normal["numerics"]["failed_pixels"] == 0 and "Sowilo warning:" not in result.stderr
-    invoke(["--path", "direct-mode", "--volume-direct-sampling", "distance-equiangular-mis"], quiet=True)
-    direct_mode = json.loads((root / "direct-mode/direct-mode.json").read_text(encoding="utf-8"))
-    assert direct_mode["volume_direct_sampling"] == "distance-equiangular-mis"
-    assert direct_mode["volume_sampling"] == "collision" and direct_mode["transmittance"] == "rrt"
-    assert (root / "timed/timed.ppm").read_bytes() == (root / "direct-mode/direct-mode.ppm").read_bytes()
-    direct_conflicts = [(["--volume-sampling", "functional"], "--volume-sampling collision")]
-    direct_conflicts += [(["--transmittance", mode], "unbiased")
-                         for mode in ("rm-midpoint", "rm-jittered", "urm-biased")]
-    for extra, reason in direct_conflicts:
-        rejected = invoke(["--volume-direct-sampling", "distance-equiangular-mis", *extra], 2)
-        assert reason in rejected.stderr
+    for option, value in (("--volume-direct-sampling", "distance-equiangular-mis"),
+                          ("--volume-sampling", "functional"), ("--transmittance", "urm"),
+                          ("--volume-direction-guide", "lighting-cache"),
+                          ("--volume-control", "trilinear-continuous")):
+        rejected = invoke([option, value], 2)
+        assert option in rejected.stderr
+    rejected = invoke(["--mnee"], 2)
+    assert "--mnee" in rejected.stderr
     # A constant visible emitter isolates display changes from transport noise.
     # View settings affect both LDR formats, but preserve linear beauty and AOVs.
     display_scene = json.loads(scene.read_text(encoding="utf-8"))

@@ -82,7 +82,7 @@ inline Float3 transmittance_event_weight(V3 residual, F rate, Var<std::uint32_t>
     // media; negative residuals legitimately produce weights greater than one.
     Var<runes::float3> weight = make_float3(1.f - extract<0>(residual) / rate, 1.f - extract<1>(residual) / rate,
                                             1.f - extract<2>(residual) / rate);
-    if (estimator == TransmittanceKind::Delta || estimator == TransmittanceKind::ResidualDelta) {
+    if (estimator == TransmittanceKind::Delta) {
         const auto u = random(state);
         weight.store(make_float3(cast<float>(u < extract<0>(weight.load())), cast<float>(u < extract<1>(weight.load())),
                                  cast<float>(u < extract<2>(weight.load()))));

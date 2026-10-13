@@ -51,19 +51,6 @@ if(SOWILO_TEST_EXTENDED AND SOWILO_ENABLE_OPENVDB)
         --total-margin-seconds "$<IF:$<CONFIG:Debug>,120,60>"
         --output-directory "${PROJECT_BINARY_DIR}/volume-coefficient-cli-${backend}-$<CONFIG>")
 endif()
-if(SOWILO_TEST_EXTENDED)
-    add_test(NAME sowilo.volume_guiding_cli.${backend} COMMAND ${python}
-        ${CMAKE_CURRENT_SOURCE_DIR}/volume_guiding_cli_tests.py $<TARGET_FILE:sowilo> ${backend} ${cli_preview_option}
-        --output-root "${PROJECT_BINARY_DIR}/volume-guiding-cli-${backend}-$<CONFIG>")
-    set_tests_properties(sowilo.volume_guiding_cli.${backend} PROPERTIES TIMEOUT 1800)
-    foreach(rayleigh_case IN ITEMS collision-rrt functional-rrt mis-rrt functional-urm)
-        set(test_name sowilo.volume_rayleigh_cli_${rayleigh_case}.${backend})
-        add_test(NAME ${test_name} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/volume_rayleigh_cli_tests.py
-            $<TARGET_FILE:sowilo> ${backend} --mode ${rayleigh_case} ${cli_preview_option}
-            --output-root "${PROJECT_BINARY_DIR}/volume-rayleigh-cli-${rayleigh_case}-${backend}-$<CONFIG>")
-        set_tests_properties(${test_name} PROPERTIES TIMEOUT 600)
-    endforeach()
-endif()
 add_test(NAME sowilo.cli.contract.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_contract_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend})
 set_tests_properties(sowilo.cli.contract.${backend} PROPERTIES TIMEOUT 180)

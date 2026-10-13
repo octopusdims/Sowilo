@@ -185,9 +185,6 @@ checks. These describe available coverage; actual backend execution results
 are recorded separately, and the current implementation workflow validates
 Vulkan only.
 
-The independently isolated Film checkpoint and measured numerical error are
-recorded in [Film precision validation](film-precision-validation.md).
-
 `submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
 no result until it has finished, then checks submission errors and publishes
 completion exactly once. `wait_batch_for(timeout)` waits for completion or the

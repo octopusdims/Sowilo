@@ -57,7 +57,7 @@ inline constexpr std::uint32_t invalid = ~0u;
 inline constexpr unsigned header_rows = 3, region_meta_stride = 3, region_value_stride = 19;
 inline constexpr unsigned material_meta_stride = 2, material_value_stride = 3;
 inline constexpr unsigned field_node_meta_stride = 2, field_node_value_stride = 6;
-inline constexpr unsigned cell_value_stride = 8, emitter_value_stride = 7;
+inline constexpr unsigned cell_value_stride = 4, emitter_value_stride = 7;
 enum RegionFlag : std::uint32_t {
     Grid = 1u,
     Material = 2u,
@@ -68,7 +68,6 @@ enum RegionFlag : std::uint32_t {
     ScatteringVarying = 64u,
     EmissionVarying = 128u,
     TemperatureVarying = 256u,
-    TrilinearControl = 512u,
     ScatteringSupport = 1024u,
 };
 enum FieldFlag : std::uint32_t { Scalar = 1u, Constant = 2u };
@@ -95,7 +94,7 @@ enum FieldFlag : std::uint32_t { Scalar = 1u, Constant = 2u };
 // lower/upper/parameters, to_index[3]. Ramp row: position/value RGB.
 // Cell meta: children local index (zero=leaf), value base, reserved x2.
 // Cell values: extinction upper/lower/mean (w=density max/min/mean),
-// residual control, signed residual min/max, trilinear corners[2].
+// constant residual control.
 // Emitter meta: node value base/count, emitter value base, region ID.
 // Emitter values: unit_to_world[3], world_to_unit[3], CDFlo/hi/volume scale.
 // Emitter node: CDFlo/hi/unit PDF/bitcast(local child index).

@@ -25,9 +25,6 @@ struct Surface {
     // for normal/bump maps or anisotropic materials; geometric normals remain unchanged.
     Var<runes::float3> dpdu = runes::float3{}, dpdv = runes::float3{};
     Var<runes::float3> dndu = runes::float3{}, dndv = runes::float3{};
-    // Outgoing continuous-event cone at a manifold receiver. The sampled
-    // BSDF direction does not change this circular footprint recurrence.
-    Var<float> manifold_width = 0.f, manifold_spread = 0.f;
     Var<std::uint32_t> mapping_branch = 0u;
     void store(const Surface &other) {
         position.store(other.position.load());
@@ -45,8 +42,6 @@ struct Surface {
         dpdv.store(other.dpdv.load());
         dndu.store(other.dndu.load());
         dndv.store(other.dndv.load());
-        manifold_width.store(other.manifold_width.load());
-        manifold_spread.store(other.manifold_spread.load());
         mapping_branch.store(other.mapping_branch.load());
     }
 };

@@ -25,29 +25,8 @@ void SceneParser::parse_integrator() {
     const auto &integrator = required(document, "integrator", root);
     const auto where = root + "/integrator";
     fields(integrator,
-           {"type",
-            "spp",
-            "depth",
-            "seed",
-            "sampler",
-            "light_sampler",
-            "mnee",
-            "manifold_seed_points",
-            "manifold_method",
-            "sms_trial_batch",
-            "manifold_statistics",
-            "transmittance",
-            "ray_steps",
-            "series_order",
-            "volume_sampling",
-            "volume_direct_sampling",
-            "volume_direction_guide",
-            "volume_statistics",
-            "volume_guide_rate",
-            "volume_guide",
-            "volume_quadrature",
-            "volume_control",
-            "volume_control_resolution",
+           {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_sampling",
+            "volume_direct_sampling", "volume_direction_guide", "volume_statistics", "volume_control",
             "volume_control_grid"},
            where);
     if (word(integrator, "type", where) != "path") fail(where, "only path integrator is supported");
@@ -66,32 +45,10 @@ void SceneParser::parse_integrator() {
     if (integrator.contains("sampler")) settings.sampler = json_choice(integrator, "sampler", sampler_choices, where);
     if (integrator.contains("light_sampler"))
         settings.light_sampler = json_choice(integrator, "light_sampler", light_sampler_choices, where);
-    if (integrator.contains("mnee")) settings.mnee = flag(integrator, "mnee", false, where);
-    if (integrator.contains("manifold_statistics"))
-        settings.manifold_statistics = flag(integrator, "manifold_statistics", false, where);
-    if (integrator.contains("manifold_method")) {
-        settings.manifold_method = json_choice(integrator, "manifold_method", manifold_method_choices, where);
-        settings.mnee = true;
-    }
-    if (integrator.contains("sms_trial_batch")) {
-        const auto count = json_uint(integrator, "sms_trial_batch", where, false);
-        if (count > 64u) fail(where + "/sms_trial_batch", "must be in 1..64");
-        settings.sms_trial_batch = static_cast<std::uint32_t>(count);
-    }
-    if (integrator.contains("manifold_seed_points")) {
-        const auto count = json_uint(integrator, "manifold_seed_points", where, false);
-        if (count > 4096u) fail(where + "/manifold_seed_points", "must be in 1..4096");
-        settings.manifold_seed_points = static_cast<std::uint32_t>(count);
-    }
+
     if (integrator.contains("transmittance"))
         settings.transmittance = json_choice(integrator, "transmittance", transmittance_choices, where);
-    if (integrator.contains("ray_steps")) {
-        const auto steps = json_uint(integrator, "ray_steps", where, false);
-        if (steps > std::numeric_limits<std::uint32_t>::max()) fail(where + "/ray_steps", "ray_steps exceeds uint32");
-        settings.ray_marching_steps = static_cast<std::uint32_t>(steps);
-    }
-    if (integrator.contains("series_order"))
-        settings.series_order = json_choice(integrator, "series_order", series_order_choices, where);
+
     if (integrator.contains("volume_sampling"))
         settings.volume_sampling = json_choice(integrator, "volume_sampling", volume_sampling_choices, where);
     if (integrator.contains("volume_direct_sampling"))
@@ -102,33 +59,14 @@ void SceneParser::parse_integrator() {
             json_choice(integrator, "volume_direction_guide", volume_direction_guide_choices, where);
     if (integrator.contains("volume_statistics"))
         settings.volume_statistics = flag(integrator, "volume_statistics", false, where);
-    if (integrator.contains("volume_guide_rate")) {
-        const auto rate = json_uint(integrator, "volume_guide_rate", where, false);
-        if (rate > std::numeric_limits<std::uint32_t>::max())
-            fail(where + "/volume_guide_rate", "volume_guide_rate exceeds uint32");
-        settings.functional.guide_rate = static_cast<std::uint32_t>(rate);
-    }
-    if (integrator.contains("volume_guide"))
-        settings.functional.guide = json_choice(integrator, "volume_guide", functional_guide_choices, where);
-    if (integrator.contains("volume_quadrature")) {
-        const auto samples = json_uint(integrator, "volume_quadrature", where, false);
-        if (samples > std::numeric_limits<std::uint32_t>::max())
-            fail(where + "/volume_quadrature", "volume_quadrature exceeds uint32");
-        settings.functional.quadrature_samples = static_cast<std::uint32_t>(samples);
-    }
+
     if (integrator.contains("volume_control"))
         settings.volume_control.kind = json_choice(integrator, "volume_control", volume_control_choices, where);
-    if (integrator.contains("volume_control_resolution")) {
-        const auto resolution = json_uint(integrator, "volume_control_resolution", where, false);
-        if (resolution > 128 || (resolution & (resolution - 1)))
-            fail(where + "/volume_control_resolution", "must be a power of two from 1 to 128");
-        settings.volume_control.resolution = static_cast<std::uint32_t>(resolution);
-    }
+
     if (integrator.contains("volume_control_grid"))
         settings.volume_control.grid =
             json_choice(integrator, "volume_control_grid", volume_control_grid_choices, where);
-    if (settings.volume_control.grid == VolumeControlGrid::Voxel8 && settings.volume_control.resolution)
-        fail(where, "voxel8 fixes cell size; omit volume_control_resolution");
+
     guarded([&] { validate_volume_direct_sampling(settings); }, where);
 }
 

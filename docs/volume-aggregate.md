@@ -160,7 +160,4 @@ leaf and root-search counters establish which repeated work was removed.
 `query-cache-overflow` verifies that all 96 overlapping regions still contribute.
 
 Existing material/thermal/source parity, transformed thin-region, invalid-frame,
-phase mixture and transport tests cover the surrounding contracts. Rework
-results and limitations are recorded in [the validation record](volume-aggregate-validation.md).
-The previous detailed diagnostic chronology is retained in the pre-rework Git
-history, rather than presented as validation of a different candidate.
+phase mixture and transport tests cover the surrounding contracts.

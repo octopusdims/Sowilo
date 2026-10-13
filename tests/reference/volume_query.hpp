@@ -14,11 +14,11 @@ class MediumRayQuery {
     std::vector<std::unique_ptr<const RayRegionGeometry>> rays_;
     Float3 origin_, direction_;
     Float limit_;
-    bool include_emission_, trilinear_;
+    bool include_emission_;
 
   public:
     MediumRayQuery(const LegacyGpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
-        : origin_(o), direction_(d), limit_(limit), include_emission_(emission), trilinear_(volumes.trilinear) {
+        : origin_(o), direction_(d), limit_(limit), include_emission_(emission) {
         for (const auto &v : volumes.regions) {
             const auto extinction = volume_extinction(v);
             // Keep the legacy resource selection and region order. An emitting
@@ -32,7 +32,6 @@ class MediumRayQuery {
     const Float3 &direction() const { return direction_; }
     const Float &limit() const { return limit_; }
     bool includes_emission() const { return include_emission_; }
-    bool trilinear() const { return trilinear_; }
 
     // Conservative hull of every region that may scatter, clipped to the full
     // physical segment and active boundary medium. Gaps deliberately remain in

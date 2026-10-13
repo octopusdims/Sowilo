@@ -5,7 +5,7 @@ Usage: volume_coefficient_cli_tests.py BINARY FIXTURE EXTINCTION_SCENE PHASE_SCE
        [--fixture-timeout-seconds SECONDS] [--scene-margin-seconds SECONDS] [--total-margin-seconds SECONDS]
 
 Renders run serially at 24x24, 4 spp. Each of two scenes retains all four modes
-and its shared-asset placement comparison: 13 renders with preview, 9 without.
+and its shared-asset placement comparison: 4 renders with preview, 3 without.
 Scene and total deadlines derive from this fixed call count and explicit process
 limits. Costs describe small correctness renders; they do not establish a speedup.
 Importing this file does not launch the renderer.
@@ -56,7 +56,7 @@ def positive_seconds(value):
 
 
 def verification_budget(options):
-    renders_per_scene = 4 * (3 if options.preview else 2) + 1
+    renders_per_scene = (3 if options.preview else 2) + 1
     scene_seconds = renders_per_scene * options.render_timeout_seconds + options.scene_margin_seconds
     total_seconds = 2 * scene_seconds + options.fixture_timeout_seconds + options.total_margin_seconds
     check(math.isfinite(scene_seconds) and math.isfinite(total_seconds), "coefficient CLI deadline arithmetic overflow")
@@ -218,7 +218,6 @@ def verify(options, directory):
         "records": [], "scenes": {},
         "timing_scope": "small correctness renders; timings are diagnostic and make no speedup claim",
         "sharing_scope": "only immutable field/density asset uploads must be shared; placement-derived controls and tables may grow",
-        "urm_replay_observation": "actual EXR output and published transport counters checked; scratch retry counts are not exposed by CLI metadata",
     }
     summary_path = directory / "volume-coefficient-costs.json"
     write_json(summary_path, summary)
@@ -291,9 +290,6 @@ def verify(options, directory):
             extras = ("--volume-statistics", "--aov", ",".join(AOVS))
             modes = (
                 ("collision", (), "collision", "rrt", "collision"),
-                ("functional", ("--volume-sampling", "functional"), "functional", "rrt", "collision"),
-                ("direct-mis", ("--volume-direct-sampling", "distance-equiangular-mis"), "collision", "rrt", "distance-equiangular-mis"),
-                ("functional-urm", ("--volume-sampling", "functional", "--transmittance", "urm"), "functional", "urm", "collision"),
             )
             baseline_assets = None
             for label, arguments, sampling, transmittance, direct in modes:
@@ -309,14 +305,12 @@ def verify(options, directory):
                     check(shown == counted, f"{case}/{label}: preview changed exact beauty/AOV EXRs")
                     check(preview_record["volume_statistics"] == counters["volume_statistics"],
                           f"{case}/{label}: preview changed published transport counters")
-                if transmittance == "urm":
-                    summary["scenes"][case] = {
-                        "medium_kind": kind, "phase": phase, "urm_output_verified": True,
-                        "urm_published_counters": counters["volume_statistics"],
-                        "preview_verified": options.preview,
-                    }
             for row in scene_rows:
                 check(row["asset_upload_bytes"] == baseline_assets, "diagnostic or estimator options changed immutable field uploads")
+            summary["scenes"][case] = {
+                "medium_kind": kind, "phase": phase, "statistics_aov_exact": True,
+                "published_counters": counters["volume_statistics"], "preview_verified": options.preview,
+            }
             shared = copy.deepcopy(document)
             region = copy.deepcopy(shared["volumes"][0])
             region.update(id="shared-coefficient-copy", translate=[12, 0, 0], scale=[1.4, .8, 1.1])
@@ -343,7 +337,7 @@ def verify(options, directory):
     write_json(summary_path, summary)
     # CTest retains this evidence even when generated assets were temporary.
     print("coefficient_costs=" + json.dumps(summary, separators=(",", ":"), allow_nan=False), flush=True)
-    print(f"{options.backend}: spatial extinction and dual HG collision/functional/direct MIS, actual functional URM "
+    print(f"{options.backend}: spatial extinction and dual HG collision "
           f"outputs/counters, shared assets, statistics/AOV and requested preview passed; costs: {summary_path}", flush=True)
 
 

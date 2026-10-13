@@ -1,7 +1,7 @@
 # Validation and current limits
 
-Sowilo implements RGB FP32 surface and volume path tracing through Runes Vulkan and Metal
-ray queries: static/translating triangle instances, perspective/thin-lens, orthographic
+Sowilo implements RGB FP32 surface and volume path tracing through Runes CPU,
+Vulkan and Metal backends: static/translating triangle instances, perspective/thin-lens, orthographic
 and panorama cameras, reconstruction filters, matte, coated plastic,
 smooth/rough conductor, smooth/rough dielectric, scattering coated diffuse/conductor,
 Lambertian diffuse transmission,
@@ -9,8 +9,9 @@ typed texture graphs, filtered checkers, mipmapped image textures, stochastic al
 normal and bump mapping,
 anisotropic plastic/conductor/dielectric, thin glass, material mixtures, point/spot/directional
 lights, area emitters and HDR environments, and PPM/PFM/EXR/PNG output.
-Progressive window preview uses Runes Window with Metal on macOS and Vulkan on
-Windows/Linux. GPU resources, builds, dispatch and presentation belong to Runes.
+Progressive window preview uses Runes Window with Metal on macOS and Vulkan or
+CPU software presentation on Windows/Linux. Device resources, builds, dispatch
+and presentation belong to Runes.
 Volume contracts, dependency configuration and native reader/transport tests
 are described in [volumes.md](volumes.md).
 
@@ -18,7 +19,7 @@ are described in [volumes.md](volumes.md).
 
 The default CTest registry runs the everyday contracts. Volume coverage includes
 data/upload validation, material and phase fast paths, table/arena queries,
-tracking bounds, URM scratch replay, and native batch publication and rendering.
+tracking bounds, and native batch publication and rendering.
 The selected interpreter/native volume contracts have a 60-second Release budget
 (120 seconds in Debug).
 Native tests share a CTest resource lock so `-j` cannot overlap GPU compilation
@@ -44,7 +45,6 @@ cannot be removed without losing the corresponding instrumentation contracts.
 cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=ON
 ctest --test-dir build-release -L volume --output-on-failure -j 1
 # Or select one exact contract from the exhaustive registry:
-ctest --test-dir build-release -R '^sowilo.volume_guiding_replay_functional.vulkan$' --output-on-failure
 # Restore the everyday registry; no rebuild is needed to change registration.
 cmake -S . -B build-release -DSOWILO_TEST_EXTENDED=OFF
 ```
@@ -154,31 +154,6 @@ with each result.
 
 ## Covered contracts
 
-### Manifold caustic connections
-
-`sowilo_manifold_tests` checks refractive directions, Fresnel transmission and
-the solid-angle/area Jacobian against independent parallel-slab and nested-IOR
-solutions. Critical-angle cases compare subcritical transmission with total
-internal reflection rejection. Planar conductor tests compare reflected
-directions, RGB Fresnel and the Jacobian with a virtual-light construction.
-Curved shading-normal derivatives are compared with central differences at two
-step sizes. `sowilo_manifold_roots_tests` checks distinct solutions, duplicate-seed
-multiplicity, `N / k` weighting and instance/event-chain ownership.
-An independent FP64 triangle/Snell solver finds three curved-glass paths;
-actual PT replay checks covered roots and preserves uncovered roots with the
-same instance/event chain. Opposite Jacobian orientations remain distinct.
-Its mixed glass/mirror chain uses an unfolded Snell reference and an absorbing
-medium behind the mirror to check that reflection keeps the incident medium.
-Native renders check area-light energy, index-matched PT/MNEE
-agreement without duplicate emission, final-segment occlusion and absorption
-inside glass. A fixed fog receiver checks anisotropic phase evaluation and
-transmittance along the bent connection against independent area quadrature.
-These checks cover the [documented MNEE subset](manifold-next-event-estimation.md),
-not global coverage of all specular paths.
-Curved-caster image comparisons additionally exercise FP32 convergence near
-folds, where ray-origin offsets and root identity can affect agreement despite
-passing planar direction and Jacobian checks.
-
 ### Shared geometry and instance lighting
 
 The shared geometry suite uploads 65,537 instances of a 65,536-triangle mesh,
@@ -261,30 +236,6 @@ Surface mapping tests exercise tangent orientation under mirrored/nonuniform
 geometry, affine height gradients, normal curvature, zero-vector maps and
 degenerate UVs. A native path-rendered AOV verifies that shading uses the mapped
 normal while retaining the geometric and original source normals.
-
-### Architecture migration baseline
-
-Capture the fixed Cornell Box and Shaderball cases before changing the runtime
-boundary, then compare a rebuilt candidate on the same backend:
-
-```bash
-python3 -B tools/render_baseline.py build-release/sowilo --backend metal \
-  --preview --output out/architecture-baseline
-python3 -B tools/render_baseline.py build-release/sowilo --backend metal \
-  --preview --output out/architecture-candidate \
-  --compare out/architecture-baseline/manifest.json
-```
-
-Use `--backend vulkan` on Windows/Linux and the validation environment above.
-Omit `--preview` in both commands when testing a headless configuration. Each
-capture requires a new directory and retains logs and a failure manifest if a
-render fails. The manifest records source and executable provenance, compiler
-and CMake configuration, scene-directory hashes, exact commands, render metadata
-and timings. PFM and PNG beauty/AOV hashes must agree across progress and optional
-preview variants. Candidate comparisons require the same settings, case set,
-scene inputs and image bytes; timing and version changes are recorded separately.
-This is a compatibility check, not a statistical performance benchmark or an
-independent-renderer reference.
 
 ### Emissive-volume light sampling
 
@@ -372,6 +323,14 @@ equivalent camera motion and exact accumulation across motion batches.
 These checks do not establish rotating/deforming geometry or moving-volume support.
 
 ## Measurement methods
+
+`tools/check_render_parity.py BINARY CASES OUTPUT --backend cpu|vulkan|metal`
+captures fixed-seed PFM beauty and all four AOVs. `CASES` is a JSON array of
+objects with a unique `name`, a `scene` path, optional CLI `arguments`, and
+optional asset `dependencies`. Capture the same cases with the candidate
+binary and `--reference ORIGINAL_OUTPUT/manifest.json` to require identical
+input hashes, arguments, device identity and image bytes. Output directories
+must be new; keep captures under ignored `out/` or a local archive.
 
 Measure a Release executable and record both Sowilo and Runes Git
 revisions, dirty flags, binary and input hashes, command line, device, driver,
@@ -510,68 +469,3 @@ do not infer speedups from functional tests or from one short run.
 
 Report time outside backend completion separately from GPU time: it includes
 CPU validation and completion waiting and does not isolate polling overhead.
-
-### Volume measurement tools
-
-`tools/benchmark_transmittance.py` compares DT, RT and RRT using the sibling
-`Sowilo-scene` repository. Keep the hierarchy, integrator, light sampler and
-scene settings fixed. Remove the Film sample clamp, retain all linear RGB pixels
-and use independent references. A separate pilot estimates a common cost budget;
-report measured GPU sampling time as well as the requested budget. Variance times
-GPU sampling seconds excludes loading, building, compilation and output. Report
-those separately, preserve reference disagreement and account for heavy tails.
-
-Run `validate`, `pilot`, `reference`, then `measure` with the same `--renderer`,
-`--scene-root` and a new `--output` directory; `validate` prepares the inputs.
-Use `tools/analyze_transmittance.py` on that directory with `--reader` pointing
-to the matching `sowilo_exr_read`. Analysis requires NumPy and Matplotlib.
-
-### Isolated absorption checks
-
-Use fixed orthographic rays through volume grids with geometry, scattering,
-emission and lighting removed. Compare DT, RT and RRT with the same hierarchy
-and rays. The independent CPU reference reads upstream NanoVDB voxels and
-integrates trilinear density in FP64 along grid-Z rays; cross-check world-space
-rays against GPU midpoint integration. Calibrate query budgets in a separate
-pilot, then measure actual combined-RGB extinction queries. Report
-`mean_over_seeds(MSE_linear_RGB * actual_queries)` over unclipped full images;
-this measures query efficiency, not wall time. Keep pilot and measurement seeds
-independent and note when successive budgets reuse sample prefixes. Keep
-numerical and bound checks enabled and run correctness validation separately.
-
-Build `sowilo_transmittance_queries` and `sowilo_exr_read` in Release. Run
-`tools/benchmark_transmittance_queries.py` with `--executable`, `--scene-root`
-and a new `--output` directory; add `--validate` for correctness runs and use
-a separate output directory for measurements. Analyze it with
-`tools/analyze_transmittance_queries.py DIRECTORY --reader READER`.
-
-The volume benchmark scripts accept `--backend vulkan|metal` and default to
-Vulkan for existing workflows. Runes compiles the same renderer/query kernels
-for the selected backend; the Python runners select the device and validation
-environment. Use one backend and binary throughout a multi-phase output directory.
-Validation enables Vulkan SDK layers or Metal API/shader checks; Metal shader
-faults report to stderr and abort. Measurements clear both backends' validation
-variables. NVIDIA telemetry is optional and is not collected on Metal.
-
-Initialize the private `Sowilo-scene` repository and fetch its LFS assets first;
-a small LFS pointer file is not a usable VDB/NanoVDB grid. Run with `python` in
-Windows PowerShell or `python3` in Linux/macOS shells. Windows Ninja Release
-executables have an `.exe` suffix. Set `$env:PYTHONUTF8 = '1'` in PowerShell or
-`export PYTHONUTF8=1` in Bash/zsh. NumPy and Matplotlib are needed for analysis.
-
-macOS Bash/zsh (Metal), after the Release build above; commands run at the
-repository root and assume the scene repository is at `../Sowilo-scene`:
-
-```sh
-cmake --build build-metal-release --parallel 6 --target sowilo sowilo_transmittance_queries sowilo_exr_read
-python3 tools/benchmark_transmittance.py validate --backend metal --renderer build-metal-release/sowilo --scene-root ../Sowilo-scene --output out/measurements/metal-transmittance
-python3 tools/benchmark_transmittance_queries.py --backend metal --validate --executable build-metal-release/sowilo_transmittance_queries --scene-root ../Sowilo-scene --output out/measurements/metal-absorption-check --size 32
-```
-
-Continue transmittance with `pilot`, `reference`, then `measure`, passing the
-same backend, renderer, scene root and output. For absorption measurements,
-omit `--validate` and choose another new output directory. The small absorption
-image above is a correctness check, not a converged performance comparison.
-See the [scattering workflow](residual-ratio-tracking-scattering.md#reproduce)
-and [control/functional workflow](residual-ratio-tracking-refinement.md#reproduce)
-for the other Metal commands.

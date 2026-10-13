@@ -53,11 +53,9 @@ from cursor-owned active sets, density caches and numerical failure state. `trav
 overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
 samples collisions and updates path throughput; `residual_ratio_tracking.hpp`
 estimates segment transmittance, including exact homogeneous attenuation.
-`ratio_tracking.hpp` preserves the existing `transmittance` entry point. Terminal
-estimates and streamed functions retain separate loops: termination/roulette
-and functional proposal support have different requirements. They share event
-weights and validation in `tracking_common.hpp`, and control/rate preparation
-and checked residual evaluation in `tracking_segment.hpp`. Host policy selection
+`ratio_tracking.hpp` preserves the existing `transmittance` entry point. Tracking estimators share event weights and validation in
+`tracking_common.hpp`, and control/rate preparation and checked residual
+evaluation in `tracking_segment.hpp`. Host policy selection
 still specializes the recorded kernel; it adds no per-ray estimator switch.
 `phase_descriptor.hpp` describes single/dual HG fields and Rayleigh; arena tables
 store their resources. `phase.hpp` exposes prepared events and `phase_closure.hpp`
@@ -71,7 +69,7 @@ caller; forwarding functions do not need a second public entry point.
 Traversal transforms directions without normalization so distances stay in
 world metres. Ray activity uses half-open intervals, while phase point queries
 include both bounds. Sampled scattering events pass a `RayPoint` to the phase
-mixture: collision, functional and event queries use the same canonical
+mixture: collision and event queries use the same canonical
 `RuntimeMediumRayQuery` coordinates, preserving half-open support and coordinate
 arithmetic. This avoids
 losing a thin volume when a large world-space translation rounds the event
@@ -89,10 +87,6 @@ and source bounds are importance/support proxies, not physical coefficients.
 
 `Collision::distance` is meaningful only when `scattered` is true. Collision
 sampling updates throughput to a weighted scattering/escape contribution.
-Functional sampling exposes `joint_distance_denominator` for its selected
-quadrature/resampling event and a separate discrete `escape_probability`.
-The joint denominator is not a marginal distance PDF and cannot be used in
-distance MIS; directional MIS still uses the existing typed `Pdf` contract.
 
 With `SOWILO_ENABLE_NUMERICAL_CHECKS` enabled (Debug by default), numerical status accumulates reason bits across events and samples. Film export
 reports the pixel and distinguishes interval progress, non-finite extinction,
@@ -308,9 +302,6 @@ build-release/sowilo.exe --backend vulkan scenes/volumes/spatial-extinction.json
 build-release/sowilo.exe --backend vulkan scenes/volumes/dual-hg-smoke.json --spp 64 --film exr --path out/volume-example --out dual-hg-smoke
 ```
 
-The first-stage verification results and upload/timing measurements are recorded
-in [spatial volume material validation](volume-material-validation.md).
-
 The first scene varies RGB scattering and HG independently. The second keeps
 albedo constant and varies HG. The attribute file uses signed values, nonzero
 background and an original voxel transform different from density.
@@ -364,8 +355,7 @@ For a boundary with no surface scattering, use a surface with `type: "interface"
 Its two media must have equal IORs. Such crossings consume no scattering depth,
 preserve the preceding MIS event, and are traversed by shadow connections with
 transmittance integrated on every segment. Refractive glass blocks a straight
-shadow connection. `--mnee` adds area-light connections through smooth glass and
-mirror chains; see [manifold next-event estimation](manifold-next-event-estimation.md).
+shadow connection.
 Other indirect and caustic paths continue through BSDF path sampling.
 Boundary instances reject alpha cutouts; null interfaces reject area emission.
 
@@ -457,9 +447,7 @@ as `volume_emitter_bytes` in startup metrics.
 Straight source connections traverse equal-IOR null interfaces and alpha cutouts.
 They stop at opaque or refracting surfaces. Sampling a volume light does not
 solve glass caustics: specular transmission to volume emitters continues through
-BSDF path sampling. [MNEE](manifold-next-event-estimation.md) connects surface and
-volume receivers to area lights. No volume-source proposal includes occlusion, Fresnel,
-or the receiver's BSDF/phase in its importance weights.
+BSDF path sampling.
 
 ## Sampling and validation
 
@@ -485,9 +473,9 @@ records, and the OpenVDB tree is released before majorant construction. Bounds
 include FP32 rounding headroom. A measured density exceeding its extinction majorant fails
 the render through numerical status in checks-enabled builds.
 
-Functional distance sampling uses the realized transmittance function, point
-scattering coefficients and an approximate fluence field. Shadow connections use an independent residual
-ratio-tracking stream; homogeneous intervals use exact exponential transmittance.
+Collision tracking samples volume continuation and emitted radiance.
+Shadow connections use an independent tracking stream; homogeneous intervals
+use exact exponential transmittance.
 Overlapping regions sum extinction and scattering. Their RGB phase functions are weighted
 by scattering coefficients; direction sampling evaluates the full scalar
 mixture PDF for MIS. Phase connections have no surface cosine. Shadow rays are
@@ -503,7 +491,7 @@ The conservative bounds include every trilinear corner, inactive values and
 unstored zero background. Constant tiles are counted without voxel expansion.
 Each legacy hierarchy node occupies 16 bytes; repeated volume instances share
 the uploaded data. The compact runtime stores one 16-byte cell metadata row and
-eight float4 value rows for composed bounds, control, residuals and corners.
+four float4 value rows for composed upper/lower/mean bounds and constant control.
 Cells share when their material and placement-dependent control inputs match.
 The mean is an average over stencil samples, not an exact ray integral.
 
@@ -532,55 +520,20 @@ up to floating-point rounding; heterogeneous intervals still use an unbiased
 Monte Carlo estimate. Preprocessing and traversal costs remain scene dependent.
 
 `--transmittance rrt|rt|dt` selects transmittance estimation for shadows and pure
-absorption; the default is `rrt`. With functional distance sampling it also
-selects transmittance for volume scattering and emission.
-The functional comparisons use the same density hierarchy, distance proposal and analytic
-homogeneous attenuation. `dt` couples three binary RGB survival estimators using
-shared candidate events, while `rt` multiplies fractional survival weights.
-The option specializes the kernel at recording time and is saved in render JSON.
-`--volume-control constant|trilinear-continuous|trilinear-discontinuous` selects
-the control field; constant remains the default. `--volume-control-resolution N`
-selects a power-of-two super-grid resolution from 1 to 128. Trilinear controls
-use exactly integrated cubic extinction along rays and strictly bounded signed
-residuals. See the [control and sampling experiments](residual-ratio-tracking-refinement.md)
-for preparation choices, costs, and reproduction instructions.
+absorption; the default is `rrt`. `dt` couples three binary RGB survival
+estimators using shared candidate events, while `rt` multiplies fractional
+survival weights. The option specializes the kernel at recording time and is
+saved in render JSON.
 
-`--volume-sampling functional` explicitly enables the functional integration
-in paper Section 5.2. It streams functional transmittance and draws random
-quadrature nodes on each scattering piece. `--volume-guide-rate N` scales its
-Poisson guide rate and `--volume-quadrature N` selects nodes per piece (both
-default to 1). Node weights are proportional
-to `sum_RGB(guide_color * T(s) * sigma_s(s)) * fluence_proxy(s)` divided by the
-within-piece node density. Weighted reservoir resampling selects one node, with
-an additional escape atom weighted by terminal transmittance. Path throughput
-uses `T(s)*sigma_s(s)/(nodes_per_piece * node_density * selection_probability)`; this joint
-denominator is not the marginal PDF of the resampled distance.
-RRT reuses the sampled function; RT and DT estimate transmittance independently
-at the same nodes. The guide color follows the common RRT realization and
-surface/phase weights separately from actual throughput. Separate random
-streams and guide state preserve a common proposal across all three estimators.
-Actual scattering is queried at world points, consistently with phase sampling.
-Fluence uses constant
-environment illumination and up to eight unoccluded area-light clusters,
-evaluated at the quadrature nodes; it is a sampling approximation. With no
-external lights it uses unit fluence. This is our explicit implementation
-choice: the paper does not specify its fluence reconstruction.
-
-The within-piece proposal integrates an exponential analytically; with trilinear
-control its rate matches the piece's integrated optical thickness. Weights retain
-the actual exponential-of-quartic transmittance. The sampler
-retains the selected location, denominator and transmittance, so memory is independent of the
-number of tracking events. There is no fixed event limit or fallback PDF.
-The functional representation uses no transmittance roulette. The existing
-shadow roulette described below remains separate.
-`--volume-sampling collision` is the default, preserving the earlier weighted delta
-collision and source integrators. The functional experiment has higher variance
-on some multiple-scattering scenes; see the
-[scattering comparison](residual-ratio-tracking-scattering.md). In collision mode
-`--transmittance` affects shadows and pure absorption only.
+The compatibility selectors `--volume-sampling collision`,
+`--volume-direct-sampling collision`, `--volume-direction-guide phase`,
+`--volume-control constant` and `--volume-control-grid bounds` accept the
+baseline behavior. Experimental values and experimental options are rejected.
+Volume continuation uses weighted delta collisions and physical phase sampling;
+`--transmittance` affects shadows and pure absorption.
 
 `--volume-statistics` records combined RGB coefficient queries (including
-guide construction, independent transmittance, scattering and phase lookups),
+transmittance, scattering and phase lookups),
 separate source queries and traversal intervals in render JSON. Each combined
 query may read several overlapping grids; these are not voxel-read counts.
 Preprocessing, cell metadata, light sampling and geometry traversal are not
@@ -633,9 +586,3 @@ independent 1 nm spectral integration. `volume_cli_tests.py`
 checks real VDB smoke through Film export, AOVs and preview, including exact
 preview/headless image equality. Run the native Vulkan/Metal variants and the
 complete existing regression suite as described in [validation.md](validation.md).
-
-The sibling `Sowilo-scene` repository contains Glass of Water (original plus
-clear/tinted/inside-water variants), PBRT Explosion and shadeops Matchbulb.
-Each package has source attribution, asset hashes, native settings and an
-independently rendered PBRT comparison. Their scene recipes remain local under
-ignored `_work/`; rendering the packaged assets requires no conversion tools.

@@ -16,26 +16,17 @@ inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
                        channel(extract<1>(lower), extract<1>(selected), extract<1>(bound)),
                        channel(extract<2>(lower), extract<2>(selected), extract<2>(bound)));
 }
-inline ControlPolynomial control_polynomial(const Interval &segment, ResidualControl kind) {
-    if (segment.polynomial.varying && kind == ResidualControl::Paper) return segment.polynomial.clone();
-    ControlPolynomial result;
-    result.c[0].store(residual_control(segment, kind));
-    return result;
-}
-inline Float residual_rate(const Interval &segment, const ControlPolynomial &control) {
-    if (control.varying)
-        return next_float_up(maximum(maximum_component(-segment.residual_minimum.load()),
-                                     maximum_component(segment.residual_maximum.load())));
-    return next_float_up(
-        maximum(maximum_component(control.c[0].load() - segment.heterogeneous_extinction_minimum.load()),
-                maximum_component(segment.heterogeneous_extinction_bound.load() - control.c[0].load())));
+inline Float residual_rate(const Interval &segment, const Var<runes::float3> &control) {
+
+    return next_float_up(maximum(maximum_component(control.load() - segment.heterogeneous_extinction_minimum.load()),
+                                 maximum_component(segment.heterogeneous_extinction_bound.load() - control.load())));
 }
 
 // Shared setup for terminal estimates and streamed realizations. This rate
 // samples heterogeneous extinction/residuals only; emission proposals and
 // homogeneous extinction must never inflate it. Policies are selected on host.
 struct TrackingSegment {
-    ControlPolynomial control;
+    Var<runes::float3> control = runes::float3{};
     Var<float> candidate_rate = 0.f;
 };
 inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKind estimator, ResidualControl kind,
@@ -43,13 +34,10 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
     if (!(rate_scale >= 1.f) || !std::isfinite(rate_scale))
         throw std::invalid_argument("tracking rate scale must be finite and at least one");
     TrackingSegment result;
-    if (estimator == TransmittanceKind::ResidualRatio) result.control.store(control_polynomial(segment, kind));
-    if (estimator == TransmittanceKind::ResidualDelta)
-        result.control.c[0].store(segment.heterogeneous_extinction_minimum.load());
+    if (estimator == TransmittanceKind::ResidualRatio) result.control.store(residual_control(segment, kind));
+
     result.candidate_rate.store(maximum_component(segment.heterogeneous_extinction_bound.load()));
-    if (estimator == TransmittanceKind::ResidualDelta)
-        result.candidate_rate.store(
-            maximum_component(segment.heterogeneous_extinction_bound.load() - result.control.c[0].load()));
+
     if (estimator == TransmittanceKind::ResidualRatio)
         if_(result.candidate_rate.load() > 0.f, [&] {
             result.candidate_rate.store(residual_rate(segment, result.control));
@@ -59,14 +47,13 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
     check_tracking_rate(result.candidate_rate.load(), invalid);
     return result;
 }
-inline Float3 checked_residual(Walker &walker, const Interval &segment, const ControlPolynomial &control, F position,
+inline Float3 checked_residual(Walker &walker, const Interval &segment, const Var<runes::float3> &control, F position,
                                Var<std::uint32_t> &invalid) {
     const auto extinction = walker.heterogeneous_extinction(position);
     check_extinction(extinction, segment.heterogeneous_extinction_minimum.load(),
                      segment.heterogeneous_extinction_bound.load(), invalid);
-    const auto residual = extinction - control.at(position);
-    if (control.varying)
-        check_residual(residual, segment.residual_minimum.load(), segment.residual_maximum.load(), invalid);
+    const auto residual = extinction - control.load();
+
     return residual;
 }
 } // namespace sowilo::gpu::volume

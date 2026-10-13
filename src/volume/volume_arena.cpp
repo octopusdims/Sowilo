@@ -202,13 +202,11 @@ void validate_medium(const Medium &m) {
 
 class Packer {
     HostVolumeTables out;
-    VolumeControlSettings settings;
     std::vector<runes::uint4> region_rows, material_rows, asset_rows, field_rows, emitter_rows;
     std::map<const FieldAsset *, std::uint32_t> assets;
     std::map<FieldKey, std::uint32_t> fields;
     std::map<std::array<std::uint32_t, 4>, std::uint32_t> constants;
     std::map<MaterialKey, std::uint32_t> materials;
-    std::map<const DensityGrid *, DensityHierarchy> hierarchies;
     std::map<CellKey, std::pair<std::uint32_t, std::uint32_t>> cells;
     std::vector<std::pair<std::uint32_t, VolumeEmissionProposal>> proposals;
     double total_bound{};
@@ -344,20 +342,11 @@ class Packer {
         materials.emplace(key, id);
         return id;
     }
-    const DensityHierarchy &hierarchy(const DensityGrid &grid) {
-        auto [found, inserted] = hierarchies.try_emplace(&grid);
-        if (inserted)
-            found->second = settings.resolution || settings.kind != VolumeControlKind::Constant ||
-                                    settings.grid != VolumeControlGrid::Bounds
-                                ? rebuild_density_hierarchy(grid.nano, settings)
-                                : grid.hierarchy;
-        return found->second;
-    }
     std::pair<std::uint32_t, std::uint32_t> add_cells(const Medium &m, const VolumeRegionPlan &v, double size) {
         const auto st = volume_extinction(v);
         const CellKey key{m.grid.get(), m.material.get(), {st.x, st.y, st.z, v.density_scale}, size};
         if (const auto found = cells.find(key); found != cells.end()) return found->second;
-        const auto &tree = hierarchy(*m.grid);
+        const auto &tree = m.grid->hierarchy;
         const auto begin = index(out.meta.size()), count = index(tree.majorants.size());
         out.meta.resize(out.meta.size() + count);
         std::vector<bool> visited(count);
@@ -376,7 +365,6 @@ class Packer {
             values[0][3] = n.maximum;
             values[1][3] = n.minimum;
             values[2][3] = n.average;
-            const bool trilinear = !tree.controls.empty();
             for (unsigned c = 0; c < 3; ++c) {
                 const auto low = v.extinction_varying ? lower(double(n.minimum) * v.density_scale * l[c])
                                                       : h[c] * (n.minimum * v.density_scale);
@@ -393,28 +381,10 @@ class Packer {
                     float(v.extinction_varying ? residual_control(low, mean, high, diagonal)
                                                : residual_control(n.minimum * coefficient, n.average * coefficient,
                                                                   n.maximum * coefficient, diagonal));
-                if (trilinear) {
-                    const auto &control = tree.controls.at(id);
-                    const auto [a, b] = std::minmax_element(control.corners.begin(), control.corners.end());
-                    const double cl = double(*a) * v.density_scale * p[c], ch = double(*b) * v.density_scale * p[c];
-                    const auto error = 64. * std::numeric_limits<float>::epsilon() *
-                                       std::max({double(high), std::abs(cl), std::abs(ch)});
-                    values[4][c] = v.extinction_varying ? std::nextafter(float(low - ch - error), -INFINITY)
-                                                        : h[c] * (control.residual_minimum * v.density_scale);
-                    values[5][c] = v.extinction_varying ? std::nextafter(float(high - cl + error), INFINITY)
-                                                        : h[c] * (control.residual_maximum * v.density_scale);
-                    for (unsigned j = 0; j < 4; ++j) {
-                        values[6][j] = control.corners[j];
-                        values[7][j] = control.corners[j + 4];
-                    }
-                } else {
-                    values[4][c] = low - values[3][c];
-                    values[5][c] = high - values[3][c];
-                }
             }
             const auto value = index(out.values.size());
             out.values.insert(out.values.end(), values.begin(), values.end());
-            out.meta[begin + id] = {n.children, value, trilinear ? 1u : 0u, 0};
+            out.meta[begin + id] = {n.children, value, 0u, 0};
             if (n.children)
                 for (unsigned c = 0; c < 8; ++c) self(self, n.children + c, diagonal * .5);
         };
@@ -458,7 +428,7 @@ class Packer {
             v.world_to_local =
                 rounded(multiply(inverse_double(m.grid->index_to_object), inverse_double(region.object_to_world)));
             v.local_to_material = m.grid->index_to_object;
-            v.control_bounds = hierarchy(*m.grid).bounds;
+            v.control_bounds = m.grid->hierarchy.bounds;
         }
         if (m.material) {
             v.extinction_lower = material_extinction_lower(*m.material);
@@ -504,9 +474,6 @@ class Packer {
             for (unsigned c = 0; c < 3; ++c) {
                 const auto control = float(residual_control(l[c], a[c], h[c], size));
                 values[3][c] = control;
-                const auto error = 64. * std::numeric_limits<float>::epsilon() * h[c];
-                values[4][c] = std::nextafter(float(double(l[c]) - control - error), -INFINITY);
-                values[5][c] = std::nextafter(float(double(h[c]) - control + error), INFINITY);
             }
             out.values.insert(out.values.end(), values.begin(), values.end());
             out.meta.push_back({0, cellvalue, 0, 0});
@@ -543,9 +510,7 @@ class Packer {
             (v.grid ? Grid : 0u) | (v.material ? Material : 0u) | (v.unbounded ? Unbounded : 0u) |
             (emissive ? Emissive : 0u) | (thermal ? Thermal : 0u) | (v.extinction_varying ? ExtinctionVarying : 0u) |
             (v.scattering_varying ? ScatteringVarying : 0u) | (v.emission_varying ? EmissionVarying : 0u) |
-            (v.temperature_varying ? TemperatureVarying : 0u) |
-            (v.grid && !hierarchy(*m.grid).controls.empty() ? TrilinearControl : 0u) |
-            (volume_has_scattering(v) ? ScatteringSupport : 0u);
+            (v.temperature_varying ? TemperatureVarying : 0u) | (volume_has_scattering(v) ? ScatteringSupport : 0u);
         region_rows.push_back({flags, v.medium_id, material, density});
         region_rows.push_back({cell.first, cell.second, value, temperature});
         region_rows.push_back({invalid, 0, 0, 0});
@@ -614,7 +579,7 @@ class Packer {
     }
 
   public:
-    explicit Packer(VolumeControlSettings control) : settings(control) { out.meta.resize(header_rows); }
+    Packer() { out.meta.resize(header_rows); }
     HostVolumeTables pack(std::span<const Medium> media, std::span<const Volume> regions) {
         for (const auto &r : regions) {
             if (r.medium_index >= media.size()) throw std::invalid_argument("volume arena medium index out of range");
@@ -665,7 +630,9 @@ class Packer {
 
 HostVolumeTables pack_volume_tables(std::span<const Medium> media, std::span<const Volume> regions,
                                     VolumeControlSettings control) {
-    return Packer(control).pack(media, regions);
+    if (control.kind != VolumeControlKind::Constant || control.grid != VolumeControlGrid::Bounds)
+        throw std::invalid_argument("volume upload only supports constant control with bounds cells");
+    return Packer().pack(media, regions);
 }
 
 void validate_volume_tables(const HostVolumeTables &t) {
@@ -761,8 +728,7 @@ void validate_volume_tables(const HostVolumeTables &t) {
                 const auto base = cell[1];
                 const auto hi = t.values[base][channel], lo = t.values[base + 1][channel],
                            mean = t.values[base + 2][channel], control = t.values[base + 3][channel];
-                if (lo < 0.f || mean < lo || mean > hi || control < lo || control > hi ||
-                    t.values[base + 4][channel] > t.values[base + 5][channel])
+                if (lo < 0.f || mean < lo || mean > hi || control < lo || control > hi)
                     throw std::invalid_argument("volume cell coefficient/control bounds invalid");
             }
         }
@@ -803,11 +769,10 @@ GpuVolumeTables upload_volume_tables(const runes::Device &device, const HostVolu
     recording.region_count = regions[1];
     recording.may_overflow_region_cache = regions[1] > 64u;
     recording.may_have_positive_heterogeneous_extinction = false;
-    constexpr unsigned known_region_flags = volume_table::Grid | volume_table::Material | volume_table::Unbounded |
-                                            volume_table::Emissive | volume_table::Thermal |
-                                            volume_table::ExtinctionVarying | volume_table::ScatteringVarying |
-                                            volume_table::EmissionVarying | volume_table::TemperatureVarying |
-                                            volume_table::TrilinearControl | volume_table::ScatteringSupport;
+    constexpr unsigned known_region_flags =
+        volume_table::Grid | volume_table::Material | volume_table::Unbounded | volume_table::Emissive |
+        volume_table::Thermal | volume_table::ExtinctionVarying | volume_table::ScatteringVarying |
+        volume_table::EmissionVarying | volume_table::TemperatureVarying | volume_table::ScatteringSupport;
     for (unsigned i = 0; i < regions[1]; ++i) {
         const auto region = regions[0] + i * volume_table::region_meta_stride;
         const auto flags = tables.meta[region][0];

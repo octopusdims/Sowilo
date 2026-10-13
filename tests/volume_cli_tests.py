@@ -154,7 +154,7 @@ try:
         phase = f"render {len(render_calls)}/{max_renders} {name}"
         scene.write_text(json.dumps(document), encoding="utf-8")
         render_begin = time.monotonic()
-        execute([binary, scene, "--backend", backend, "--volume-sampling", "functional", "--size", "24", "24", "--spp", "8", "--depth", "5",
+        execute([binary, scene, "--backend", backend, "--volume-sampling", "collision", "--size", "24", "24", "--spp", "8", "--depth", "5",
                  "--seed", "128", "--film", "exr", "--path", directory, "--out", name,
                  "--time", *extra], phase=phase, process_seconds=options.process_seconds)
         process_wall_ms = (time.monotonic() - render_begin) * 1000.0
@@ -162,7 +162,7 @@ try:
         assert record["spp"] == record["submitted_spp"] == record["requested_spp"] == 8
         assert record["numerics"]["failed_pixels"] == 0
         assert record["width"] == record["height"] == 24 and record["film"] == "exr"
-        assert record["volume_sampling"] == "functional" and record["transmittance"] == "rrt"
+        assert record["volume_sampling"] == "collision" and record["transmittance"] == "rrt"
         assert record["volume_direct_sampling"] == "collision"
         assert record["backend"] == backend and not record["cancelled"]
         counts = record["timing"]["startup"]["counts"]

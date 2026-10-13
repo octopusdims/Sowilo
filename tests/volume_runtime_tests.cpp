@@ -54,7 +54,6 @@ void near(float value, float expected, float tolerance, const char *message) {
 }
 VolumeControlSettings control_settings() {
     VolumeControlSettings value;
-    value.kind = VolumeControlKind::TrilinearContinuous;
     return value;
 }
 struct RuntimeScene {
@@ -154,21 +153,36 @@ void parity(Device &device) {
                 if_(side != 0u, [&] { medium.store(3u); });
                 const auto base = (id * 2u + side) * fields;
                 RuntimeWalker current(runtime.tables, runtime.aggregate, origin, direction, Float{8.f}, medium.load(),
-                                      true, nullptr, true, true);
+                                      true, nullptr, true);
                 reference::Walker old_walker(legacy, origin, direction, Float{8.f}, medium.load(), true);
                 if (group == 0) {
                     const auto a = current.interval(t, Float{8.f}), b = old_walker.interval(t, Float{8.f});
                     out.write(base, make_float4(a.end.load() - b.end.load(),
                                                 a.extinction_majorant.load() - b.extinction_majorant.load(),
                                                 a.candidate_rate.load() - b.candidate_rate.load(), 0.f));
-                    out.write(base + 7u, pack(a.polynomial.at(t) - b.polynomial.at(t), Float{0.f}));
-                    out.write(base + 8u, pack(a.residual_minimum.load() - b.residual_minimum.load(), Float{0.f}));
-                    out.write(base + 9u, pack(a.residual_maximum.load() - b.residual_maximum.load(), Float{0.f}));
+                    out.write(base + 7u, pack(a.heterogeneous_extinction_control.load() -
+                                                  b.heterogeneous_extinction_control.load(),
+                                              Float{0.f}));
+                    out.write(base + 8u, pack((a.heterogeneous_extinction_minimum.load() -
+                                               a.heterogeneous_extinction_control.load()) -
+                                                  (b.heterogeneous_extinction_minimum.load() -
+                                                   b.heterogeneous_extinction_control.load()),
+                                              Float{0.f}));
+                    out.write(
+                        base + 9u,
+                        pack((a.heterogeneous_extinction_bound.load() - a.heterogeneous_extinction_control.load()) -
+                                 (b.heterogeneous_extinction_bound.load() - b.heterogeneous_extinction_control.load()),
+                             Float{0.f}));
                     const auto midpoint = (t + a.end.load()) * .5f;
                     const auto truth = current.heterogeneous_extinction(midpoint);
-                    const auto residual = truth - a.polynomial.at(midpoint);
-                    out.write(base + 13u, pack(residual - a.residual_minimum.load(), Float{0.f}));
-                    out.write(base + 14u, pack(a.residual_maximum.load() - residual, Float{0.f}));
+                    const auto residual = truth - a.heterogeneous_extinction_control.load();
+                    out.write(base + 13u, pack(residual - (a.heterogeneous_extinction_minimum.load() -
+                                                           a.heterogeneous_extinction_control.load()),
+                                               Float{0.f}));
+                    out.write(base + 14u, pack((a.heterogeneous_extinction_bound.load() -
+                                                a.heterogeneous_extinction_control.load()) -
+                                                   residual,
+                                               Float{0.f}));
                 }
                 if (group == 1) {
                     const auto ca = current.coefficients(t), cb = old_walker.coefficients(t);
@@ -434,7 +448,7 @@ void prepared_event_ownership(Device &device, unsigned count) {
                                  failed_before.pdf.measure, failed_after.pdf.measure,
                                  cast<unsigned>(failed.geometry_failed())));
         out.write(8u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                 statistics.emission_queries.load(), statistics.direct_attempts.load()));
+                                 statistics.emission_queries.load(), 0u));
     };
     check(!kernel.build_error(), "prepared event ownership kernel recording failed");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
@@ -769,7 +783,7 @@ void query_cache_overflow(Device &device) {
 // variants are separate kernels; no scene-count or per-dispatch specialization
 // changes traversal, geometry checks, statistics or physical arithmetic.
 void capability_bit_parity(Device &device, const RuntimeScene &scene, const char *label, bool source_only = false) {
-    constexpr unsigned rows = 27, samples = 6;
+    constexpr unsigned rows = 20, samples = 6;
     const auto infinity = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
     const std::array<float4, samples * 2> rays{{
         {0, .5f, .5f, .5f},
@@ -802,7 +816,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const Float t = extract<3>(origin), limit = extract<3>(direction);
             TrackingStatistics statistics;
             RuntimeWalker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics,
-                                 true, true);
+                                 true);
             auto raw = [&](unsigned row, V4 value) {
                 out.write(base + row,
                           make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
@@ -816,36 +830,30 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             rgb(2u, interval.heterogeneous_extinction_minimum.load());
             rgb(3u, interval.heterogeneous_extinction_average.load());
             rgb(4u, interval.heterogeneous_extinction_control.load());
-            for (unsigned i = 0; i < 4; ++i) rgb(5u + i, interval.polynomial.c[i].load());
-            out.write(base + 9u, make_uint4(bitcast<unsigned>(interval.polynomial.begin.load()),
-                                            bitcast<unsigned>(interval.polynomial.length.load()),
-                                            interval.polynomial.varying ? 1u : 0u, 0u));
-            rgb(10u, interval.residual_minimum.load());
-            rgb(11u, interval.residual_maximum.load());
-            rgb(12u, interval.scattering_average.load());
-            rgb(13u, interval.homogeneous_extinction.load());
-            rgb(14u, interval.homogeneous_scattering.load());
-            rgb(15u, interval.homogeneous_emission.load());
-            out.write(base + 16u, make_uint4(cast<unsigned>(interval.heterogeneous.load()),
-                                             cast<unsigned>(interval.scattering_varying.load()),
-                                             cast<unsigned>(interval.emission_varying.load()),
-                                             cast<unsigned>(walker.state().geometry_failed())));
+            rgb(5u, interval.scattering_average.load());
+            rgb(6u, interval.homogeneous_extinction.load());
+            rgb(7u, interval.homogeneous_scattering.load());
+            rgb(8u, interval.homogeneous_emission.load());
+            out.write(base + 9u, make_uint4(cast<unsigned>(interval.heterogeneous.load()),
+                                            cast<unsigned>(interval.scattering_varying.load()),
+                                            cast<unsigned>(interval.emission_varying.load()),
+                                            cast<unsigned>(walker.state().geometry_failed())));
             const auto coefficients = walker.coefficients(t);
-            rgb(17u, coefficients.extinction.load());
-            rgb(18u, coefficients.scattering.load());
-            rgb(19u, coefficients.absorption.load());
-            rgb(20u, coefficients.emission.load());
-            rgb(21u, walker.scattering(t));
-            rgb(22u, walker.heterogeneous_extinction(t));
-            rgb(23u, walker.grid_emission(t));
-            out.write(base + 24u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                             statistics.emission_queries.load(), statistics.direct_attempts.load()));
-            out.write(base + 25u,
+            rgb(10u, coefficients.extinction.load());
+            rgb(11u, coefficients.scattering.load());
+            rgb(12u, coefficients.absorption.load());
+            rgb(13u, coefficients.emission.load());
+            rgb(14u, walker.scattering(t));
+            rgb(15u, walker.heterogeneous_extinction(t));
+            rgb(16u, walker.grid_emission(t));
+            out.write(base + 17u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
+                                             statistics.emission_queries.load(), 0u));
+            out.write(base + 18u,
                       make_uint4(statistics.direct_tracking_events.load(), statistics.direct_connections.load(),
                                  walker.state().cached_count(), cast<unsigned>(walker.state().cache_overflow())));
             Var<std::uint32_t> invalid = 0u;
             check_interval(t, interval.end.load(), invalid);
-            out.write(base + 26u, make_uint4(cast<unsigned>(walker.state().geometry_failed()), invalid.load(), 0u, 0u));
+            out.write(base + 19u, make_uint4(cast<unsigned>(walker.state().geometry_failed()), invalid.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "runtime capability bit-parity kernel recording failed");
         nodes[variant] = kernel.ir_function().nodes.size();
@@ -872,7 +880,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
                 // Float NaN payloads need not be identical between independently
                 // compiled kernels. Every finite value, integer flag and counter is
                 // compared by raw bits, including signed zero and subnormal results.
-                const bool floating = row < 16u || (row >= 17u && row <= 23u);
+                const bool floating = row < 9u || (row >= 10u && row <= 16u);
                 if (a != b && !(floating && std::isnan(std::bit_cast<float>(a)) && std::isnan(std::bit_cast<float>(b))))
                     throw std::runtime_error(std::string("runtime capability parity fixture=") + label +
                                              " sample=" + std::to_string(sample) + " row=" + std::to_string(row) +
@@ -882,19 +890,19 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
     for (unsigned sample = 0; sample < samples; ++sample) {
         const auto base = sample * rows;
         const auto &actual = values[1];
-        check(actual[base + 24u][0] == 3u && actual[base + 24u][1] == 1u && actual[base + 24u][2] == 1u &&
-                  actual[base + 24u][3] == 0u && actual[base + 25u][0] == 0u && actual[base + 25u][1] == 0u,
+        check(actual[base + 17u][0] == 3u && actual[base + 17u][1] == 1u && actual[base + 17u][2] == 1u &&
+                  actual[base + 17u][3] == 0u && actual[base + 18u][0] == 0u && actual[base + 18u][1] == 0u,
               "runtime capability query statistics changed");
         if (sample < 3u || !numerical_checks)
-            check(actual[base + 16u][3] == 0u && actual[base + 26u][0] == 0u && actual[base + 26u][1] == 0u,
+            check(actual[base + 9u][3] == 0u && actual[base + 19u][0] == 0u && actual[base + 19u][1] == 0u,
                   "valid or unchecked runtime query reported geometry failure");
         else {
-            check(actual[base + 16u][3] == 1u && actual[base + 26u][0] == 1u &&
-                      actual[base + 26u][1] == interval_failure,
+            check(actual[base + 9u][3] == 1u && actual[base + 19u][0] == 1u &&
+                      actual[base + 19u][1] == interval_failure,
                   "capability pruning hid a geometry/interval failure");
             check(std::isnan(std::bit_cast<float>(actual[base][0])),
                   "capability geometry failure retained a finite interval");
-            for (unsigned row = 17u; row <= 23u; ++row)
+            for (unsigned row = 10u; row <= 16u; ++row)
                 for (unsigned c = 0; c < 3; ++c)
                     check(std::isnan(std::bit_cast<float>(actual[base + row][c])),
                           "capability pruning returned vacuum from a failed physical/source query");
@@ -903,15 +911,15 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
     const auto &actual = values[1];
     if (source_only) {
         for (unsigned c = 0; c < 3; ++c) {
-            check(actual[17u][c] == std::bit_cast<unsigned>(0.f) && actual[18u][c] == std::bit_cast<unsigned>(0.f),
+            check(actual[10u][c] == std::bit_cast<unsigned>(0.f) && actual[11u][c] == std::bit_cast<unsigned>(0.f),
                   "independent source capability fixture has physical extinction/scattering");
-            check(std::bit_cast<float>(actual[20u][c]) > 0.f && std::bit_cast<float>(actual[23u][c]) > 0.f,
+            check(std::bit_cast<float>(actual[13u][c]) > 0.f && std::bit_cast<float>(actual[16u][c]) > 0.f,
                   "independent source capability fixture lost emission support");
         }
         check(actual[0u][1] == std::bit_cast<unsigned>(0.f) && std::bit_cast<float>(actual[0u][2]) > 0.f,
               "independent zero-extinction source lost its positive candidate fallback");
     } else
-        check(std::bit_cast<float>(actual[17u][0]) > 0.f && std::bit_cast<float>(actual[18u][0]) > 0.f,
+        check(std::bit_cast<float>(actual[10u][0]) > 0.f && std::bit_cast<float>(actual[11u][0]) > 0.f,
               "homogeneous capability fixture did not exercise physical contributions");
     std::cout << "runtime capability full interval/coefficient/source/statistics/error bit parity passed: " << label
               << '\n';
@@ -953,7 +961,7 @@ void constant_physical_coefficients(Device &device) {
     const std::array expected{.25f * .2f, .5f * .4f, .75f * .8f};
     for (unsigned c = 0; c < 3; ++c)
         check(values[0][c] == std::bit_cast<unsigned>(expected[c]) && values[1][c] == values[0][c],
-              "constant functional scattering used an inflated conservative bound as a physical coefficient");
+              "constant scattering used an inflated conservative bound as a physical coefficient");
     check(values[0][3] == 0u && values[1][3] == 0u, "constant material lost its analytic fast path");
 
     Medium legacy;
@@ -1358,7 +1366,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
             out.write(base + 3u, make_uint4(mixture.cached_regions(), cast<unsigned>(mixture.overflowed()),
                                             cast<unsigned>(mixture.geometry_failed()), evaluation.pdf.measure));
             out.write(base + 4u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                            statistics.emission_queries.load(), statistics.direct_attempts.load()));
+                                            statistics.emission_queries.load(), 0u));
             out.write(base + 5u, make_uint4(statistics.direct_tracking_events.load(),
                                             statistics.direct_connections.load(), 0u, 0u));
         };
@@ -1602,8 +1610,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                         out.write(base + 5u, make_uint4(bounds_tests.load(), leaf_visits.load(), fingerprint.load(),
                                                         statistics.extinction_queries.load()));
                         out.write(base + 6u, make_uint4(statistics.intervals.load(), statistics.emission_queries.load(),
-                                                        statistics.direct_attempts.load(),
-                                                        statistics.direct_tracking_events.load()));
+                                                        0u, statistics.direct_tracking_events.load()));
                         query_state.reset();
                         Var<std::uint32_t> repeated = 0u;
                         query_state.for_each_active(Float{0.f}, [&](const RuntimeRayRegionGeometry &) {
@@ -1636,7 +1643,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                                              cast<unsigned>(mixture.geometry_failed()), evaluation.pdf.measure));
                         out.write(base + 5u,
                                   make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                             statistics.emission_queries.load(), statistics.direct_attempts.load()));
+                                             statistics.emission_queries.load(), 0u));
                         out.write(base + 6u,
                                   make_uint4(statistics.direct_tracking_events.load(),
                                              statistics.direct_connections.load(), sampled_evaluation.pdf.measure, 0u));

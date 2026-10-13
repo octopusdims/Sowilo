@@ -128,83 +128,7 @@ void density_statistics() {
     visit(visit, 0, grid.hierarchy.bounds);
     check(positive_lower && interior_zero, "local lower bounds lost positive interiors or zero holes");
 }
-void voxel_aligned_statistics() {
-    using namespace sowilo;
-    nanovdb::tools::build::FloatGrid source(0.f);
-    auto writer = source.getAccessor();
-    for (int x = -16; x < 16; ++x)
-        for (int y = -8; y < 16; ++y)
-            for (int z = -8; z < 8; ++z) writer.setValue({x, y, z}, 2.f + .01f * x);
-    const auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    const auto tree = build_density_hierarchy(handle, {.grid = VolumeControlGrid::Voxel8});
-    auto reader = handle.grid<float>()->getAccessor();
-    bool zero_mean_with_halo = false, mean_differs_from_stencil = false;
-    auto visit = [&](auto &self, unsigned index, Vec3 low, Vec3 high) -> void {
-        const auto &node = tree.majorants[index];
-        if (node.children) {
-            const auto mid = (low + high) * .5f;
-            for (unsigned c = 0; c < 8; ++c)
-                self(self, node.children + c, {c & 4 ? mid.x : low.x, c & 2 ? mid.y : low.y, c & 1 ? mid.z : low.z},
-                     {c & 4 ? high.x : mid.x, c & 2 ? high.y : mid.y, c & 1 ? high.z : mid.z});
-            return;
-        }
-        check(std::fmod(low.x, 8.f) == 0.f && std::fmod(low.y, 8.f) == 0.f && std::fmod(low.z, 8.f) == 0.f,
-              "control cell is not source-voxel aligned");
-        check(high.x - low.x >= 8 && high.y - low.y == high.x - low.x && high.z - low.z == high.x - low.x,
-              "voxel control cell has incorrect dimensions");
-        double sum = 0., stencil_sum = 0.;
-        unsigned count = 0, stencil_count = 0;
-        for (int x = int(low.x) - 1; x <= int(high.x) + 1; ++x)
-            for (int y = int(low.y) - 1; y <= int(high.y) + 1; ++y)
-                for (int z = int(low.z) - 1; z <= int(high.z) + 1; ++z) {
-                    const auto v = reader.getValue({x, y, z});
-                    check(v >= node.minimum && v <= node.maximum, "aligned bound misses interpolation halo");
-                    stencil_sum += v;
-                    ++stencil_count;
-                    if (x >= low.x && x < high.x && y >= low.y && y < high.y && z >= low.z && z < high.z) {
-                        sum += v;
-                        ++count;
-                    }
-                }
-        check(std::abs(node.average - sum / count) < 2e-7, "owned 8^3 mean contains halo or excludes zero voxels");
-        zero_mean_with_halo |= node.average == 0.f && node.maximum > 0.f;
-        mean_differs_from_stencil |= std::abs(node.average - stencil_sum / stencil_count) > .01;
-    };
-    visit(visit, 0, tree.bounds.min, tree.bounds.max);
-    check(zero_mean_with_halo && mean_differs_from_stencil, "aligned fixture misses boundary-mean cases");
-    bool rejected = false;
-    try {
-        (void)build_density_hierarchy(handle, {.resolution = 4, .grid = VolumeControlGrid::Voxel8});
-    } catch (const std::invalid_argument &) {
-        rejected = true;
-    }
-    check(rejected, "voxel8 silently accepted a conflicting cell resolution");
-}
-void sparse_voxel_statistics() {
-    using namespace sowilo;
-    nanovdb::tools::build::FloatGrid source(0.f);
-    auto writer = source.getAccessor();
-    writer.setValue({0, 0, 0}, 1.f);
-    writer.setValue({4096, 0, 0}, 2.f);
-    const auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    for (auto kind : {VolumeControlKind::Constant, VolumeControlKind::TrilinearContinuous,
-                      VolumeControlKind::TrilinearDiscontinuous}) {
-        const auto tree = build_density_hierarchy(handle, {.kind = kind, .grid = VolumeControlGrid::Voxel8});
-        check(tree.majorants.size() < 1024, "sparse voxel control tree expanded empty space");
-        const auto &root = tree.majorants.front();
-        const double extent = tree.bounds.max.x - tree.bounds.min.x;
-        check(std::abs(double(root.average) * extent * extent * extent - 3.) < 1e-6,
-              "sparse voxel mean lost owned density");
-        check(root.minimum == 0.f && root.maximum >= 2.f, "sparse voxel bounds lost empty space or density");
-    }
-    nanovdb::tools::build::FloatGrid tiled(0.f);
-    tiled.tree().root().addTile<2>({0, 0, 0}, 2.f, false);
-    const auto tile = nanovdb::tools::createNanoGrid(tiled, nanovdb::tools::StatsMode::Disable);
-    const auto tree = build_density_hierarchy(tile, {.grid = VolumeControlGrid::Voxel8});
-    const double extent = tree.bounds.max.x - tree.bounds.min.x;
-    check(std::abs(double(tree.majorants.front().average) * extent * extent * extent - 2. * 128 * 128 * 128) < 1e-6,
-          "sparse voxel tree lost an inactive constant tile");
-}
+
 void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGrid &b) {
     check(a.index_to_object.values == b.index_to_object.values && a.object_to_index.values == b.object_to_index.values,
           "density affine maps differ");
@@ -498,55 +422,7 @@ void file_roundtrip(Device &device) {
 }
 #endif
 } // namespace
-void trilinear_control_bounds() {
-    using namespace sowilo;
-    nanovdb::tools::build::FloatGrid source(0.f);
-    auto accessor = source.getAccessor();
-    for (int x = -9; x < 8; ++x)
-        for (int y = -4; y < 7; ++y)
-            for (int z = -2; z < 6; ++z)
-                if ((x * x + 3 * y * y + 5 * z * z) % 7)
-                    accessor.setValue({x, y, z}, float(.1 + .007 * (x + 10) * (y + 5) + .002 * z * z));
-    auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    const auto grid = prepare_density_grid(handle, {});
-    auto native = handle.grid<float>()->getAccessor();
-    auto sampler = nanovdb::math::createSampler<1>(native);
-    for (auto kind : {VolumeControlKind::TrilinearContinuous, VolumeControlKind::TrilinearDiscontinuous}) {
-        const auto prepared = rebuild_density_hierarchy(grid.nano, {kind, 4});
-        auto visit = [&](auto &self, unsigned index, Vec3 low, Vec3 high) -> void {
-            const auto &node = prepared.majorants[index];
-            if (node.children) {
-                const auto mid = (low + high) * .5f;
-                for (unsigned c = 0; c < 8; ++c)
-                    self(self, node.children + c,
-                         {(c & 4) ? mid.x : low.x, (c & 2) ? mid.y : low.y, (c & 1) ? mid.z : low.z},
-                         {(c & 4) ? high.x : mid.x, (c & 2) ? high.y : mid.y, (c & 1) ? high.z : mid.z});
-                return;
-            }
-            const auto &control = prepared.controls[index];
-            for (unsigned x = 0; x <= 4; ++x)
-                for (unsigned y = 0; y <= 4; ++y)
-                    for (unsigned z = 0; z <= 4; ++z) {
-                        const double u[]{x * .25, y * .25, z * .25};
-                        double value = 0.;
-                        for (unsigned c = 0; c < 8; ++c)
-                            value += control.corners[c] * ((c & 4) ? u[0] : 1 - u[0]) * ((c & 2) ? u[1] : 1 - u[1]) *
-                                     ((c & 1) ? u[2] : 1 - u[2]);
-                        const nanovdb::Vec3d p{low.x + (high.x - low.x) * u[0], low.y + (high.y - low.y) * u[1],
-                                               low.z + (high.z - low.z) * u[2]};
-                        const double actual = sampler(p), residual = actual - value;
-                        check(residual >= control.residual_minimum && residual <= control.residual_maximum,
-                              "trilinear residual escaped signed bound");
-                        if (kind == VolumeControlKind::TrilinearContinuous && (x == 0 || x == 4) &&
-                            (y == 0 || y == 4) && (z == 0 || z == 4))
-                            check(std::abs(value - actual) < 2e-7,
-                                  "shared corner does not match native density interpolation");
-                    }
-        };
-        visit(visit, 0, grid.hierarchy.bounds.min, grid.hierarchy.bounds.max);
-    }
-    std::cout << "trilinear signed bounds and shared corners passed\n";
-}
+
 int main(int argc, char **argv) {
 #if defined(_WIN32)
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
@@ -563,9 +439,6 @@ int main(int argc, char **argv) {
         addressing_and_tiles(device);
         density_contract();
         density_statistics();
-        voxel_aligned_statistics();
-        sparse_voxel_statistics();
-        trilinear_control_bounds();
         nano_file_roundtrip(device);
 #if SOWILO_HAS_OPENVDB
         file_roundtrip(device);

@@ -74,7 +74,6 @@ struct Fixture {
 };
 VolumeControlSettings controls() {
     VolumeControlSettings result;
-    result.kind = VolumeControlKind::TrilinearContinuous;
     return result;
 }
 void packing_and_validation(Fixture &fixture) {
@@ -252,8 +251,7 @@ void recording_capabilities(Device &device, Fixture &fixture) {
                                   opcode(VolumeFieldOp::Rgb);
     check(variable_tables.recording.region_flags ==
                   (volume_table::Grid | volume_table::Material | volume_table::ExtinctionVarying |
-                   volume_table::ScatteringVarying | volume_table::TrilinearControl |
-                   volume_table::ScatteringSupport) &&
+                   volume_table::ScatteringVarying | volume_table::ScatteringSupport) &&
               variable_tables.recording.nonconstant_fields &&
               variable_tables.recording.field_opcode_mask == expected_opcodes &&
               variable_tables.recording.nonconstant_material_fields == std::array{true, true, true, false, true},
