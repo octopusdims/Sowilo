@@ -529,6 +529,29 @@ void weighted_sources(Device &device) {
             "power preparation accepted invalid weights");
 }
 
+void invalid_environment_identity(Device &device) {
+    auto lights = make_light_set(fixture(), {});
+    lights.environment_id = 0u;
+    rejects([&] { (void)prepare_light_sampler(device, lights, LightSamplerKind::Bvh); },
+            "BVH preparation accepted an area light as the environment");
+    lights.environment_id = static_cast<std::uint32_t>(lights.lights.size());
+    rejects([&] { (void)prepare_light_sampler(device, lights, LightSamplerKind::Bvh); },
+            "BVH preparation accepted an out-of-range environment ID");
+    lights.lights.clear();
+    lights.environment_id = 0u;
+    rejects([&] { (void)prepare_light_sampler(device, lights, LightSamplerKind::Bvh); },
+            "empty light set accepted an environment ID");
+}
+
+void invalid_sampler_modes(Device &device) {
+    for (const bool empty : {false, true}) {
+        const auto lights = empty ? HostLightSet{} : make_light_set(fixture(), {});
+        for (const auto value : {-1, 99})
+            rejects([&] { (void)prepare_light_sampler(device, lights, static_cast<LightSamplerKind>(value)); },
+                    "light sampler preparation accepted an unknown mode");
+    }
+}
+
 void reordered_light_dispatch(Device &device) {
     auto host = fixture();
     for (auto &emitter : host.emitters) emitter.double_sided = true;
@@ -817,6 +840,8 @@ int main(int argc, char **argv) {
         sampled_values(device, native);
         source_selection(device);
         weighted_sources(device);
+        invalid_environment_identity(device);
+        invalid_sampler_modes(device);
         reordered_light_dispatch(device);
         if (native) shadow_segments(device);
         std::cout << checks << " area-light sampling and visibility checks passed\n";

@@ -1,5 +1,6 @@
 #include "scene/scene.hpp"
 #include "core/math.hpp"
+#include "core/path.hpp"
 #include "geometry/obj_loader.hpp"
 #include "texture/pfm_loader.hpp"
 #include "texture/image_loader.hpp"
@@ -215,7 +216,13 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     bad(document, "shutter");
     document["camera"]["shutter_open"] = 0;
     document["film"]["filter"]["radius"] = 0;
-    bad(document, "filter");
+    bad(document, "/film/filter: filter radius");
+    document["film"]["filter"] = {{"type", "mitchell"}};
+    for (const auto key : {"radius", "alpha", "b", "c"}) {
+        document["film"]["filter"][key] = "invalid";
+        bad(document, std::string{"/film/filter/"} + key + ": expected finite number");
+        document["film"]["filter"].erase(key);
+    }
     document = clean;
     document["format"] = "invalid.scene";
     bad(document, "expected sowilo.scene");
@@ -354,6 +361,64 @@ void test_weighted_normals(const std::filesystem::path &source, const std::files
     write_text(obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn nan 0 0\nf 1//1 2//1 3//1\n");
     rejects([&] { (void)load_obj(obj, true); }, "finite OBJ vector");
 }
+void test_uv_mapping(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    write_pfm(temp / "uv.pfm", true, .1f);
+    const auto path = temp / "uv.json";
+    const Json constant = {{"type", "constant"}, {"value_type", "color"}, {"value", {.2, .3, .4}}};
+    for (const auto type : {"image", "checker"}) {
+        Json texture = {{"id", "mapped"}, {"type", type}, {"coordinates", {{"type", "uv_mapping"}}}};
+        if (std::string_view(type) == "image")
+            texture["filename"] = "uv.pfm";
+        else {
+            texture["even"] = constant;
+            texture["odd"] = constant;
+        }
+        const auto clean = texture;
+        auto load = [&] {
+            document["textures"] = Json::array({texture});
+            write_text(path, document.dump());
+            return load_scene(path);
+        };
+        auto mapping_is = [&](Vec2 scale, Vec2 offset) {
+            const auto scene = load();
+            const auto actual_scale = scene.images.empty() ? scene.checkers[0].uv_scale : scene.images[0].uv_scale;
+            const auto actual_offset = scene.images.empty() ? scene.checkers[0].uv_offset : scene.images[0].uv_offset;
+            check(near(actual_scale.x, scale.x) && near(actual_scale.y, scale.y) && near(actual_offset.x, offset.x) &&
+                      near(actual_offset.y, offset.y),
+                  std::string(type) + " UV mapping values");
+        };
+        auto rejects_at = [&](const std::string &diagnostic) {
+            try {
+                (void)load();
+            } catch (const SceneError &error) {
+                const auto expected = utf8_path(path) + "/textures/mapped/coordinates" + diagnostic;
+                check(error.what() == expected, "expected exact diagnostic '" + expected + "', got: " + error.what());
+                texture = clean;
+                return;
+            }
+            throw std::runtime_error("expected UV mapping rejection");
+        };
+        mapping_is({1, 1}, {});
+        texture["coordinates"]["scale"] = {2, -3};
+        texture["coordinates"]["offset"] = {.1, -.2};
+        mapping_is({2, -3}, {.1f, -.2f});
+        texture = clean;
+        for (const auto key : {"scale", "offset"}) {
+            texture["coordinates"][key] = {1, "invalid"};
+            rejects_at(std::string{"/"} + key + "/1: expected finite number");
+            texture["coordinates"][key] = {1};
+            rejects_at(std::string{"/"} + key + ": expected array of 2 numbers");
+        }
+        texture["coordinates"].erase("type");
+        rejects_at("/type: required property is missing");
+        texture["coordinates"]["type"] = "invalid";
+        rejects_at("/type: only UV mapping is supported");
+        texture.erase("coordinates");
+        rejects_at(": required property is missing");
+    }
+}
+
 void test_image_texture(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     write_pfm(temp / "reflectance.pfm", true, .1f);
@@ -800,6 +865,21 @@ void test_volume_materials(const std::filesystem::path &temp) {
               parsed.volume_materials[1]->anisotropy->constant_value().x == 0.f,
           "new material defaults white albedo and isotropic phase");
     const Json clean = document;
+    auto rejects_at = [&](std::string_view diagnostic) {
+        try {
+            (void)load();
+        } catch (const SceneError &error) {
+            const auto expected = utf8_path(path) + std::string(diagnostic);
+            check(error.what() == expected, "expected exact diagnostic '" + expected + "', got: " + error.what());
+            return;
+        }
+        throw std::runtime_error("expected scene field rejection");
+    };
+    for (const auto key : {"scale", "offset"}) {
+        document["volume_fields"][1][key] = "invalid";
+        rejects_at(std::string{"/volume_fields/mapped/"} + key + ": expected finite number");
+        document = clean;
+    }
     auto bad = [&](std::string_view expected) {
         rejects([&] { (void)load(); }, expected);
         document = clean;
@@ -915,6 +995,8 @@ void test_volume_materials(const std::filesystem::path &temp) {
     document["volume_materials"][0]["albedo"] = "property";
     rejects([&] { (void)load(); }, "RGB");
     document["volume_materials"][0]["albedo"] = "color";
+    document["volume_fields"][0]["scale"] = "invalid";
+    rejects_at("/volume_fields/property/scale: expected array of 3 numbers");
     document["volume_fields"][0]["scale"] = {0, 1, 1};
     rejects([&] { (void)load(); }, "invertible");
     document["volume_fields"][0]["scale"] = {2, 3, 4};
@@ -1006,6 +1088,40 @@ void test_volume_materials(const std::filesystem::path &temp) {
     rejects([&] { (void)load(); }, "cannot combine");
 }
 
+void test_geometry_diagnostics(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    const auto path = temp / "geometry-diagnostics.json";
+    auto &geometry = document["geometry"][0];
+    const auto id = geometry["id"];
+    const Json quad = {{"id", id},        {"type", "quad"},  {"p0", {0, 0, 0}},
+                       {"p1", {1, 0, 0}}, {"p2", {1, 1, 0}}, {"p3", {0, 1, 0}}};
+    const Json box = {{"id", id}, {"type", "box"}, {"min", {0, 0, 0}}, {"max", {1, 1, 1}}};
+    auto rejects_at = [&](const std::string &diagnostic) {
+        write_text(path, document.dump());
+        try {
+            (void)load_scene(path);
+        } catch (const SceneError &error) {
+            const auto expected = utf8_path(path) + "/geometry" + diagnostic;
+            check(error.what() == expected, "expected exact diagnostic '" + expected + "', got: " + error.what());
+            return;
+        }
+        throw std::runtime_error("expected geometry rejection");
+    };
+    for (const auto key : {"p0", "p1", "p2", "p3", "min", "max"}) {
+        geometry = key[0] == 'p' ? quad : box;
+        geometry[key][1] = "invalid";
+        rejects_at(std::string{"/"} + key + "/1: expected finite number");
+        geometry.erase(key);
+        rejects_at(std::string{"/"} + key + ": required property is missing");
+    }
+    geometry = quad;
+    geometry["p1"] = geometry["p0"];
+    rejects_at(": quad: quad is degenerate or exceeds finite geometry range");
+    geometry = box;
+    geometry["max"] = geometry["min"];
+    rejects_at(": box: box min must be smaller than max on every axis");
+}
+
 void test_medium_boundaries(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     document.erase("environment_medium");
@@ -1054,10 +1170,12 @@ int main() {
         test_scene_render(temp.path);
         test_volumes(temp.path);
         test_volume_materials(temp.path);
+        test_geometry_diagnostics(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_medium_boundaries(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_assets(temp.path);
         test_weighted_normals(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_image_texture(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_uv_mapping(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_reflectance_formats(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_diffuse_transmission(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

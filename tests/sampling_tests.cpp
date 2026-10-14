@@ -11,6 +11,17 @@ namespace {
 void check(bool pass, const char *message) {
     if (!pass) throw std::runtime_error(message);
 }
+void invalid_modes(Device &device) {
+    for (const auto value : {-1, 99}) {
+        bool rejected = false;
+        try {
+            (void)sowilo::prepare_sampler(device, static_cast<sowilo::SamplerKind>(value), 0u);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        check(rejected, "sampler preparation accepted an unknown mode");
+    }
+}
 void vectors() {
     using namespace sowilo::path_sampling;
     static_assert(sowilo::sampling::unit_float(0u) == 0.f);
@@ -223,6 +234,7 @@ int main(int argc, char **argv) {
     try {
         vectors();
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        invalid_modes(device);
         gpu_sequence(device, sowilo::SamplerKind::Independent, 0xdeadbeefull);
         gpu_sequence(device, sowilo::SamplerKind::Independent, 0x12345678deadbeefull);
         gpu_sequence(device, sowilo::SamplerKind::Sobol, 0x12345678deadbeefull);

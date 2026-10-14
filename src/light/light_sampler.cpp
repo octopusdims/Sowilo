@@ -2,6 +2,8 @@
 #include "core/runes.hpp"
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
+#include <utility>
 
 namespace sowilo {
 namespace {
@@ -67,8 +69,11 @@ GpuPowerLightSampler prepare_power(const runes::Device &device, const HostLightS
 
 GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &lights) {
     GpuBvhLightSampler result;
-    if (lights.lights.empty()) return result;
     result.environment = lights.environment_id != invalid_light_id;
+    if (result.environment && (lights.environment_id >= lights.lights.size() ||
+                               lights.lights[lights.environment_id].kind != LightKind::Environment))
+        throw std::invalid_argument("BVH environment ID must identify an environment light");
+    if (lights.lights.empty()) return result;
     const auto lo = lights.scene_lower, hi = lights.scene_upper;
     result.coordinate_scale = std::max(
         {std::abs(lo.x), std::abs(lo.y), std::abs(lo.z), std::abs(hi.x), std::abs(hi.y), std::abs(hi.z), 1e-10f});
@@ -87,13 +92,9 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &
         items.push_back({light.lower / result.coordinate_scale, light.upper / result.coordinate_scale, power[i],
                          static_cast<std::uint32_t>(i)});
     }
-    // Partition by identity, so the environment's position in the light set is
-    // not an ordering contract between selection and light-type dispatch.
-    if (result.environment) {
-        const auto environment = std::find_if(items.begin(), items.end(),
-                                              [&](const Item &item) { return item.id == lights.environment_id; });
-        std::iter_swap(environment, items.end() - 1);
-    }
+    // Items still follow canonical light IDs here. Move the environment last
+    // for the root split without changing the IDs used by light-type dispatch.
+    if (result.environment) std::swap(items[lights.environment_id], items.back());
     std::vector<runes::float4> lower_power, upper_bounds;
     std::vector<runes::uint4> links;
     std::vector<std::uint32_t> leaves(items.size());
@@ -147,19 +148,15 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &
 } // namespace
 
 GpuLightSampler prepare_light_sampler(const runes::Device &device, const HostLightSet &lights, LightSamplerKind kind) {
-    GpuLightSampler result;
-    result.count = static_cast<std::uint32_t>(lights.lights.size());
+    const auto count = static_cast<std::uint32_t>(lights.lights.size());
     switch (kind) {
     case LightSamplerKind::Uniform:
-        result.distribution = GpuUniformLightSampler{};
-        break;
+        return {count, GpuUniformLightSampler{}};
     case LightSamplerKind::Power:
-        result.distribution = prepare_power(device, lights);
-        break;
+        return {count, prepare_power(device, lights)};
     case LightSamplerKind::Bvh:
-        result.distribution = prepare_bvh(device, lights);
-        break;
+        return {count, prepare_bvh(device, lights)};
     }
-    return result;
+    throw std::invalid_argument("unsupported light sampler kind");
 }
 } // namespace sowilo

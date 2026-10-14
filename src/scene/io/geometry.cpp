@@ -49,22 +49,16 @@ void SceneParser::parse_geometry() {
             mesh.triangle_uvs = uv == "triangle";
         } else if (type == "quad") {
             fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
-            guarded<SceneError>(
-                [&] {
-                    mesh = make_quad_mesh(vec3(required(geometry, "p0", where), where + "/p0"),
-                                          vec3(required(geometry, "p1", where), where + "/p1"),
-                                          vec3(required(geometry, "p2", where), where + "/p2"),
-                                          vec3(required(geometry, "p3", where), where + "/p3"));
-                },
-                where);
+            const auto p0 = vec3(required(geometry, "p0", where), where + "/p0");
+            const auto p1 = vec3(required(geometry, "p1", where), where + "/p1");
+            const auto p2 = vec3(required(geometry, "p2", where), where + "/p2");
+            const auto p3 = vec3(required(geometry, "p3", where), where + "/p3");
+            mesh = guarded<SceneError>([&] { return make_quad_mesh(p0, p1, p2, p3); }, where);
         } else if (type == "box") {
             fields(geometry, {"id", "type", "min", "max"}, where);
-            guarded<SceneError>(
-                [&] {
-                    mesh = make_box_mesh(vec3(required(geometry, "min", where), where + "/min"),
-                                         vec3(required(geometry, "max", where), where + "/max"));
-                },
-                where);
+            const auto minimum = vec3(required(geometry, "min", where), where + "/min");
+            const auto maximum = vec3(required(geometry, "max", where), where + "/max");
+            mesh = guarded<SceneError>([&] { return make_box_mesh(minimum, maximum); }, where);
         } else
             fail(where, "unsupported geometry type '" + type + "'");
         mesh.name = word(geometry, "id", where);

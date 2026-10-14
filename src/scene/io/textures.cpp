@@ -4,6 +4,22 @@
 #include <cctype>
 
 namespace sowilo::scene_io {
+namespace {
+struct UvMapping {
+    Vec2 scale{1, 1};
+    Vec2 offset{};
+};
+
+UvMapping parse_uv_mapping(const Json &coordinates, const std::string &where) {
+    fields(coordinates, {"type", "scale", "offset"}, where);
+    if (word(coordinates, "type", where) != "uv_mapping") fail(where + "/type", "only UV mapping is supported");
+    UvMapping result;
+    if (coordinates.contains("scale")) result.scale = vec2(coordinates.at("scale"), where + "/scale");
+    if (coordinates.contains("offset")) result.offset = vec2(coordinates.at("offset"), where + "/offset");
+    return result;
+}
+}
+
 void SceneParser::validate_root(std::uint32_t i, const std::string &where, bool bounded) {
     const auto b = texture_bounds[i].upper;
     if (bounded && (b.x > 1.f || b.y > 1.f || b.z > 1.f)) fail(where, "texture root must stay in [0,1]");
@@ -98,11 +114,9 @@ void SceneParser::parse_textures() {
                 else
                     fail(where, "channel must be r, g, b, luminance, alpha or average");
             }
-            const auto &coordinates = required(texture, "coordinates", where);
-            fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
-            if (word(coordinates, "type", where) != "uv_mapping") fail(where, "only UV mapping is supported");
-            if (coordinates.contains("scale")) image.uv_scale = vec2(coordinates.at("scale"), where);
-            if (coordinates.contains("offset")) image.uv_offset = vec2(coordinates.at("offset"), where);
+            const auto mapping = parse_uv_mapping(required(texture, "coordinates", where), where + "/coordinates");
+            image.uv_scale = mapping.scale;
+            image.uv_offset = mapping.offset;
             node.operation = TextureOperation::Image;
             node.first = index(scene.images.size(), where);
             insert(image_names, image.name, scene.images.size(), where);
@@ -125,14 +139,9 @@ void SceneParser::parse_textures() {
             };
             checker.even = constant("even");
             checker.odd = constant("odd");
-            const auto &coordinates = required(texture, "coordinates", where);
-            fields(coordinates, {"type", "scale", "offset"}, where + "/coordinates");
-            if (word(coordinates, "type", where) != "uv_mapping")
-                fail(where + "/coordinates", "only UV mapping is supported");
-            if (coordinates.contains("scale"))
-                checker.uv_scale = vec2(coordinates.at("scale"), where + "/coordinates/scale");
-            if (coordinates.contains("offset"))
-                checker.uv_offset = vec2(coordinates.at("offset"), where + "/coordinates/offset");
+            const auto mapping = parse_uv_mapping(required(texture, "coordinates", where), where + "/coordinates");
+            checker.uv_scale = mapping.scale;
+            checker.uv_offset = mapping.offset;
             node.operation = TextureOperation::Checker;
             node.first = index(scene.checkers.size(), where);
             insert(checker_names, checker.name, scene.checkers.size(), where);

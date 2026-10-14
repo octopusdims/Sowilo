@@ -81,23 +81,19 @@ VolumeFieldRef SceneParser::volume_field_definition(std::uint32_t index) {
         const bool nano = nano_vdb_grid(path, where);
         const auto name = definition.contains("grid") ? word(definition, "grid", where) : "density";
         auto &asset = field_assets[{path, name}];
-        guarded<std::exception>(
-            [&] {
-                if (!asset) asset = nano ? load_nvdb_field(path, name) : load_vdb_field(path, name);
-                // The field transform is in region-local source units. The
-                // region, including meters_per_unit, supplies world placement.
-                result = field_grid({asset, transform(definition, where)});
-            },
-            where);
+        if (!asset)
+            asset = guarded<std::exception>(
+                [&] { return nano ? load_nvdb_field(path, name) : load_vdb_field(path, name); }, where);
+        // The field transform is in region-local source units. The
+        // region, including meters_per_unit, supplies world placement.
+        const auto matrix = transform(definition, where);
+        result = guarded<std::exception>([&] { return field_grid({asset, matrix}); }, where);
     } else if (type == "remap") {
         fields(definition, {"id", "type", "input", "scale", "offset"}, where);
         const auto input = volume_field(required(definition, "input", where), where + "/input");
-        guarded<std::exception>(
-            [&] {
-                result = field_remap(input, scalar(definition, "scale", 1.f, where),
-                                     scalar(definition, "offset", 0.f, where));
-            },
-            where);
+        const auto scale = scalar(definition, "scale", 1.f, where);
+        const auto offset = scalar(definition, "offset", 0.f, where);
+        result = guarded<std::exception>([&] { return field_remap(input, scale, offset); }, where);
     } else if (type == "scalar_ramp" || type == "color_ramp") {
         fields(definition, {"id", "type", "input", "points"}, where);
         const auto input = volume_field(required(definition, "input", where), where + "/input");
@@ -111,7 +107,7 @@ VolumeFieldRef SceneParser::volume_field_definition(std::uint32_t index) {
                 ramp.push_back({number(required(points[i], "position", at), at + "/position"),
                                 number(required(points[i], "value", at), at + "/value")});
             }
-            guarded<std::exception>([&] { result = field_scalar_ramp(input, std::move(ramp)); }, where);
+            result = guarded<std::exception>([&] { return field_scalar_ramp(input, std::move(ramp)); }, where);
         } else {
             std::vector<ColorRampPoint> ramp;
             for (std::size_t i = 0; i != points.size(); ++i) {
@@ -120,14 +116,14 @@ VolumeFieldRef SceneParser::volume_field_definition(std::uint32_t index) {
                 ramp.push_back({number(required(points[i], "position", at), at + "/position"),
                                 vec3(required(points[i], "value", at), at + "/value")});
             }
-            guarded<std::exception>([&] { result = field_color_ramp(input, std::move(ramp)); }, where);
+            result = guarded<std::exception>([&] { return field_color_ramp(input, std::move(ramp)); }, where);
         }
     } else if (type == "rgb") {
         fields(definition, {"id", "type", "r", "g", "b"}, where);
         const auto r = volume_field(required(definition, "r", where), where + "/r");
         const auto g = volume_field(required(definition, "g", where), where + "/g");
         const auto b = volume_field(required(definition, "b", where), where + "/b");
-        guarded<std::exception>([&] { result = field_rgb(r, g, b); }, where);
+        result = guarded<std::exception>([&] { return field_rgb(r, g, b); }, where);
     } else
         fail(where + "/type", "unsupported volume field type '" + type + "'");
     volume_field_states[index] = 2;
