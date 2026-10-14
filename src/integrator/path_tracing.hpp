@@ -50,7 +50,9 @@ struct PathStateRefs {
 };
 
 struct PathRecordRefs {
-    volume::TrackingStatistics *const &stats;
+    volume::QueryStatistics *const &queries;
+    volume::TrackingEventStatistics *const &events;
+    volume::ConnectionStatistics *const &connections;
     const volume::TransmittanceMethod &method;
     const volume::TransmittanceOptions &options;
     std::array<FilmSum, 4> &diagnostic_sums;

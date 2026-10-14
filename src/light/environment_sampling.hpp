@@ -2,7 +2,7 @@
 
 #include "light/environment_distribution.hpp"
 #include "light/equal_area.hpp"
-#include "sampling/pdf.hpp"
+#include "core/pdf.hpp"
 
 namespace sowilo::gpu {
 namespace environment_detail {

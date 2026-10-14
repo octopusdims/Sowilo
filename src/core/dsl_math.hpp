@@ -2,7 +2,7 @@
 #include "core/constants.hpp"
 #include "core/numerical_checks.hpp"
 
-#include "sampling/pcg.hpp"
+#include "core/pcg.hpp"
 #include <runes/dsl.hpp>
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>

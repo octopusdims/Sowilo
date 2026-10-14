@@ -2,7 +2,7 @@
 #include "volume/gpu_volume_tables.hpp"
 #include "volume/aggregate.hpp"
 #include "volume/medium.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include <span>
 #include <vector>
 

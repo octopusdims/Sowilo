@@ -98,7 +98,7 @@ void homogeneous_test(Device &device) {
         const auto t = in.read(id);
         const Float3 origin = float3{0, 0, 0}, direction = float3{1, 0, 0};
         const volume::reference::MediumRayQuery query(volumes, origin, direction, Float{8.f}, UInt{0u}, true);
-        volume::TrackingStatistics stats;
+        volume::QueryStatistics stats;
         volume::reference::MediumTraversalCursor cursor(query, &stats);
         volume::reference::Walker legacy(volumes, origin, direction, Float{8.f}, UInt{0u}, true);
         const auto interval = cursor.interval(t, Float{8.f});
@@ -181,7 +181,7 @@ void independent_cursor_test(Device &device) {
         const auto t = .25f + cast<float>(id) * .875f, other = 14.5f - t;
         const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
         const volume::reference::MediumRayQuery query(volumes, origin, direction, Float{15.f}, UInt{0u}, true);
-        volume::TrackingStatistics stats;
+        volume::QueryStatistics stats;
         volume::reference::MediumTraversalCursor a(query, &stats), b(query);
         volume::reference::Walker legacy(volumes, origin, direction, Float{15.f}, UInt{0u}, true);
         const auto initial = a.interval(t, Float{15.f});

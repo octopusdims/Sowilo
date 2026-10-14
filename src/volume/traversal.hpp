@@ -12,7 +12,7 @@ class Walker {
 
   public:
     Walker(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u}, bool emission = false,
-           TrackingStatistics *statistics = nullptr, bool control = true, QueryRole role = QueryRole::Transport)
+           QueryStatistics *statistics = nullptr, bool control = true, QueryRole role = QueryRole::Transport)
         : query_(volumes, origin, direction, limit, medium, emission), cursor_(query_, statistics, control, role) {}
     Walker(const Walker &) = delete;
     Walker &operator=(const Walker &) = delete;

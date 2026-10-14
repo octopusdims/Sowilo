@@ -1,6 +1,7 @@
 #include "scene/io/scene_parser.hpp"
 #include "core/path.hpp"
 #include "texture/image_loader.hpp"
+#include <stdexcept>
 
 namespace sowilo::scene_io {
 namespace {
@@ -88,9 +89,15 @@ void SceneParser::parse_textures() {
             if (image_resources.contains(resource_key))
                 image.shared_pixels = image_resources.at(resource_key);
             else {
-                auto decoded = load_texture_image(filename, encoding == "srgb", metrics);
-                decoded.name = std::move(image.name);
-                image = std::move(decoded);
+                auto file = load_image_file(filename, metrics);
+                try {
+                    auto decoded = adopt_reflectance_image(std::move(file), extension == ".png" && encoding == "srgb",
+                                                          metrics);
+                    decoded.name = std::move(image.name);
+                    image = std::move(decoded);
+                } catch (const std::invalid_argument &error) {
+                    fail(utf8_path(filename), error.what());
+                }
                 image_resources.emplace(resource_key, index(scene.images.size(), where));
             }
             if (texture.contains("channel")) {

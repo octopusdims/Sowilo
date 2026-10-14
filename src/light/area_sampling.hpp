@@ -2,7 +2,7 @@
 #include "light/area.hpp"
 #include "geometry/ray_offset.hpp"
 #include "scene/gpu_scene.hpp"
-#include "sampling/pdf.hpp"
+#include "core/pdf.hpp"
 #include "geometry/interaction.hpp"
 
 namespace sowilo::gpu {

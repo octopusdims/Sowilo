@@ -100,14 +100,14 @@ VolumeStatistics MegaPathIntegrator::volume_statistics() const {
     VolumeStatistics result;
     if (!impl_->volume_counts.empty())
         for (const auto value : check_gpu(impl_->volume_counts.download())) {
-            result.coefficient_queries += value[0];
-            result.emission_queries += value[1];
-            result.intervals += value[2];
+            result.queries.coefficient_queries += value[0];
+            result.queries.emission_queries += value[1];
+            result.queries.intervals += value[2];
         }
     if (!impl_->direct_counts.empty())
         for (const auto value : check_gpu(impl_->direct_counts.download())) {
-            result.direct_tracking_events += value[0];
-            result.direct_connections += value[1];
+            result.tracking.direct_tracking_events += value[0];
+            result.connections.direct_connections += value[1];
         }
     return result;
 }

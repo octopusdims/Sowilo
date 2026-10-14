@@ -1,6 +1,7 @@
 #include "surface/gpu_materials.hpp"
 #include "mip_reference.hpp"
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include "test_device.hpp"
 
 #include <array>

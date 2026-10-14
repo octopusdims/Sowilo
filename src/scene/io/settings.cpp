@@ -1,5 +1,5 @@
 #include "scene/io/scene_parser.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include <limits>
 #include <string>
 

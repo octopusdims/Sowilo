@@ -1,5 +1,6 @@
 #pragma once
 #include "volume/tracking_common.hpp"
+#include "volume/tracking_options.hpp"
 #include "volume/traversal.hpp"
 #include <cmath>
 #include <stdexcept>

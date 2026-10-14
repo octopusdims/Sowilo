@@ -22,7 +22,8 @@ std::shared_ptr<const DensityGrid> SceneParser::density_asset(const std::filesys
     auto &asset = density_grids[{path, name}];
     guarded<std::exception>(
         [&] {
-            if (!asset) asset = nano ? load_nvdb_density(path, name) : load_vdb_density(path, name);
+            if (!asset)
+                asset = make_density_grid(nano ? load_nvdb_grid(path, name) : load_vdb_grid(path, name));
         },
         where);
     field_assets[{path, name}] = std::static_pointer_cast<const FieldAsset>(asset);

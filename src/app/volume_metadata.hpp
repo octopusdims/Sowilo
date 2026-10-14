@@ -1,5 +1,5 @@
 #pragma once
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include <optional>
 #include <stdexcept>
 #include <string_view>

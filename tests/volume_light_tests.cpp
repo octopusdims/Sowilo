@@ -6,7 +6,7 @@
 #include "renderer/resources.hpp"
 #include "reference/emitter_distribution.hpp"
 #include "volume/blackbody.hpp"
-#include "sampling/warp.hpp"
+#include "core/warp.hpp"
 #include "test_device.hpp"
 #include "volume_test_upload.hpp"
 #include "reference/volume_emitter.hpp"

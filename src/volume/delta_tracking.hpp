@@ -1,6 +1,7 @@
 #pragma once
 #include "volume/tracking_common.hpp"
 #include "volume/traversal.hpp"
+#include "transport/statistics.hpp"
 #include <memory>
 
 namespace sowilo::gpu::volume {
@@ -16,9 +17,9 @@ struct Collision {
 };
 inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
                         UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
-                        Var<runes::float3> *radiance = nullptr, TrackingStatistics *statistics = nullptr,
-                        bool stratified_first = false) {
-    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive, statistics, false);
+                        Var<runes::float3> *radiance = nullptr, QueryStatistics *queries = nullptr,
+                        TrackingEventStatistics *events = nullptr, bool stratified_first = false) {
+    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive, queries, false);
     Collision result;
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -70,8 +71,8 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
                            break_();
                        });
                        t.store(candidate);
-                       if (statistics)
-                           statistics->direct_tracking_events.store(statistics->direct_tracking_events.load() + (1u));
+                       if (events)
+                           events->direct_tracking_events.store(events->direct_tracking_events.load() + (1u));
                        const auto c = walker.coefficients(t.load());
                        check_majorant(c, segment.extinction_majorant.load(), invalid);
                        if_(invalid.load() != 0u, [&] { break_(); });

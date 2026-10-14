@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/preparation.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include "film/response.hpp"
 #include "film/filter_sampling.hpp"
 #include "light/light_set.hpp"

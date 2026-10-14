@@ -2,7 +2,7 @@
 
 #include "surface/fresnel.hpp"
 #include "surface/microfacet.hpp"
-#include "sampling/warp.hpp"
+#include "core/warp.hpp"
 
 namespace sowilo::gpu {
 

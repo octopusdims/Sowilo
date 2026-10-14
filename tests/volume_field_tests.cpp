@@ -232,7 +232,8 @@ void attributes_and_expressions(Device &device) {
     const auto imported = load_nvdb_field(path, "attribute");
     check(imported->background == -.2f && imported->range_min == -.8f && imported->range_max == 2.f,
           "general attribute file import loses signed range");
-    rejects([&] { load_nvdb_density(path, "attribute"); }, "signed attribute file accepted as density");
+    rejects([&] { (void)make_density_grid(load_nvdb_grid(path, "attribute")); },
+            "signed attribute file accepted as density");
 #if SOWILO_HAS_OPENVDB
     const auto vdb_path = std::filesystem::path(path).replace_extension(".vdb");
     Cleanup vdb_cleanup{vdb_path};
@@ -255,7 +256,8 @@ void attributes_and_expressions(Device &device) {
     const auto vdb_values = evaluate(device, vdb_prepared, {{4, 0, -3}, {36, 0, -3}, {2004, 500, 997}});
     check(vdb_values[0][0] == 1.f && vdb_values[1][0] == -.8f && vdb_values[2][0] == -.2f,
           "OpenVDB imported attribute differs from its source values");
-    rejects([&] { load_vdb_density(vdb_path, "attribute"); }, "signed VDB attribute accepted as density");
+    rejects([&] { (void)make_density_grid(load_vdb_grid(vdb_path, "attribute")); },
+            "signed VDB attribute accepted as density");
 #endif
     std::cout << "signed attribute, background, inactive tile, transforms, bounded DAG and asset sharing passed\n";
 }

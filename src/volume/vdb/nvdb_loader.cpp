@@ -1,6 +1,6 @@
 #include "volume/vdb/loaders.hpp"
+#include "volume/vdb/loaded_grid_source.hpp"
 #include "volume/vdb/nano_layout.hpp"
-#include "volume/density_grid.hpp"
 #include <nanovdb/io/IO.h>
 #include <nanovdb/tools/GridValidator.h>
 #include <stdexcept>
@@ -25,7 +25,7 @@ template <class Node> void check_children(const Node &node, const void *buffer, 
 } // namespace
 
 namespace {
-template <bool Density> auto load_nvdb(const std::filesystem::path &path, const std::string &name) {
+LoadedScalarGrid load_nvdb(const std::filesystem::path &path, const std::string &name) {
     auto handle = nanovdb::io::readGrid(path.string(), name);
     const auto bytes = handle.bufferSize();
     const auto *grid = handle.grid<float>();
@@ -53,16 +53,16 @@ template <bool Density> auto load_nvdb(const std::filesystem::path &path, const 
         for (unsigned c = 0; c < 3; ++c) index_to_object(r, c) = float(map.mMatD[3 * r + c]);
         index_to_object(r, 3) = float(map.mVecD[r]);
     }
-    if constexpr (Density)
-        return std::make_shared<DensityGrid>(prepare_density_grid(handle, index_to_object));
-    else
-        return std::make_shared<FieldAsset>(prepare_field_asset(handle, index_to_object));
+    auto source = std::make_shared<LoadedScalarGrid::Source>();
+    source->index_to_object = index_to_object;
+    source->handle = std::move(handle);
+    return LoadedScalarGrid{std::move(source)};
 }
 } // namespace
-std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path &path, const std::string &name) {
-    return load_nvdb<true>(path, name);
+LoadedScalarGrid load_nvdb_grid(const std::filesystem::path &path, const std::string &name) {
+    return load_nvdb(path, name);
 }
 std::shared_ptr<const FieldAsset> load_nvdb_field(const std::filesystem::path &path, const std::string &name) {
-    return load_nvdb<false>(path, name);
+    return load_nvdb_grid(path, name).asset();
 }
 } // namespace sowilo

@@ -3,7 +3,7 @@
 #include "volume/query/control_cell.hpp"
 #include "volume/runtime_material.hpp"
 #include "volume/interval.hpp"
-#include "volume/tracking_options.hpp"
+#include "scene/query_statistics.hpp"
 #include <utility>
 #include <stdexcept>
 
@@ -54,7 +54,7 @@ class RuntimeTraversalCursor {
         if (role_ != QueryRole::Transport)
             throw std::logic_error("transport coefficients requested from an extinction-only cursor");
     }
-    TrackingStatistics *statistics;
+    QueryStatistics *statistics;
     void accumulate_grid_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         const auto &v = ray.region;
         result.heterogeneous.store(true);
@@ -185,12 +185,12 @@ class RuntimeTraversalCursor {
     }
 
   public:
-    explicit RuntimeTraversalCursor(const RuntimeMediumRayQuery &q, TrackingStatistics *stats = nullptr,
+    explicit RuntimeTraversalCursor(const RuntimeMediumRayQuery &q, QueryStatistics *stats = nullptr,
                                     bool control = true, QueryRole role = QueryRole::Transport)
         : query(q), state_(q, role, true), role_(role), statistics(stats) {}
-    RuntimeTraversalCursor(RuntimeMediumRayQuery &&, TrackingStatistics * = nullptr, bool = true,
+    RuntimeTraversalCursor(RuntimeMediumRayQuery &&, QueryStatistics * = nullptr, bool = true,
                            QueryRole = QueryRole::Transport) = delete;
-    RuntimeTraversalCursor(const RuntimeMediumRayQuery &&, TrackingStatistics * = nullptr, bool = true,
+    RuntimeTraversalCursor(const RuntimeMediumRayQuery &&, QueryStatistics * = nullptr, bool = true,
                            QueryRole = QueryRole::Transport) = delete;
     RuntimeTraversalCursor(const RuntimeTraversalCursor &) = delete;
     RuntimeTraversalCursor &operator=(const RuntimeTraversalCursor &) = delete;
@@ -277,7 +277,7 @@ class RuntimeWalker {
 
   public:
     RuntimeWalker(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
-                  U medium = UInt{0u}, bool emission = false, TrackingStatistics *statistics = nullptr,
+                  U medium = UInt{0u}, bool emission = false, QueryStatistics *statistics = nullptr,
                   bool control = true, QueryRole role = QueryRole::Transport)
         : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, control, role) {}
     const RuntimeMediumRayQuery &query() const { return query_; }

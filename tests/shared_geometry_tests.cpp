@@ -1,4 +1,5 @@
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include "geometry/boundary.hpp"
 #include "light/light_sampling.hpp"
 #include "test_device.hpp"

@@ -1,6 +1,6 @@
 #pragma once
 #include "volume/tracking_segment.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 
 namespace sowilo::gpu::volume::detail {
 inline Float3 tracking_transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,

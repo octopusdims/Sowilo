@@ -43,19 +43,21 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
 
     Var<std::uint32_t> numerical_status = 0u;
     if constexpr (numerical_checks) numerical_status.store(invalid_pixels->read(pixel));
-    volume::TrackingStatistics statistics;
-    auto *stats = counts.empty() ? nullptr : &statistics;
+    volume::VolumeRecords statistics;
+    auto *queries = counts.empty() ? nullptr : &statistics.query;
+    auto *events = counts.empty() ? nullptr : &statistics.events;
+    auto *connections = counts.empty() ? nullptr : &statistics.connections;
     const volume::TransmittanceMethod method{estimator};
-    const volume::TransmittanceOptions options{.statistics = stats};
-    if (stats) {
+    const volume::TransmittanceOptions options{.statistics = queries};
+    if (queries) {
         const auto prior = counts->read(pixel);
-        stats->extinction_queries.store(extract<0>(prior));
-        stats->emission_queries.store(extract<1>(prior));
-        stats->intervals.store(extract<2>(prior));
+        queries->extinction_queries.store(extract<0>(prior));
+        queries->emission_queries.store(extract<1>(prior));
+        queries->intervals.store(extract<2>(prior));
         if (!context.direct_counts.empty()) {
             const auto prior_direct = context.direct_counts->read(pixel);
-            stats->direct_tracking_events.store(extract<0>(prior_direct));
-            stats->direct_connections.store(extract<1>(prior_direct));
+            events->direct_tracking_events.store(extract<0>(prior_direct));
+            connections->direct_connections.store(extract<1>(prior_direct));
         }
     }
     std::array<FilmSum, 4> diagnostic_sums;
@@ -68,12 +70,12 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
         sums.write(pixel, sum.sum.load());
         context.residuals->write(pixel, sum.residual.load());
         if constexpr (numerical_checks) invalid_pixels->write(pixel, numerical_status.load());
-        if (stats)
-            counts->write(pixel, make_uint3(stats->extinction_queries.load(), stats->emission_queries.load(),
-                                            stats->intervals.load()));
+        if (queries)
+            counts->write(pixel, make_uint3(queries->extinction_queries.load(), queries->emission_queries.load(),
+                                            queries->intervals.load()));
         if (!direct_counts.empty())
-            direct_counts->write(pixel,
-                                 make_uint2(stats->direct_tracking_events.load(), stats->direct_connections.load()));
+            direct_counts->write(pixel, make_uint2(events->direct_tracking_events.load(),
+                                                   connections->direct_connections.load()));
         for (unsigned i = 0; i < 4; ++i)
             if (mask & (1u << i)) {
                 aovs[i]->write(pixel, diagnostic_sums[i].sum.load());
@@ -81,7 +83,7 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
             }
     };
 
-    const PathRecordRefs record{stats, method, options, diagnostic_sums};
+    const PathRecordRefs record{queries, events, connections, method, options, diagnostic_sums};
     for_(0u, sample_count, 1u, [&](UInt offset) {
         Var<std::uint32_t> invalid = 0u;
         auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});

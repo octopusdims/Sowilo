@@ -3,6 +3,7 @@
 #include "volume/runtime_traversal.hpp"
 #include "reference/volume_traversal.hpp"
 #include "volume/prepared_scattering_event.hpp"
+#include "integrator/statistics.hpp"
 #include "volume/runtime_emitter_sampling.hpp"
 #include "volume/phase.hpp"
 #include "reference/volume_phase.hpp"
@@ -410,9 +411,9 @@ void prepared_event_ownership(Device &device, unsigned count) {
         using namespace sowilo::gpu::volume;
         Var<runes::float3> origin = float3{0, .5f, .5f};
         const Float3 incoming = float3{1, 0, 0}, outgoing = float3{0, 1, 0};
-        TrackingStatistics statistics;
+        VolumeRecords statistics;
         RuntimePhaseMixture first(scene.tables, scene.aggregate,
-                                  RayPoint{origin.load(), incoming, Float{.5f}, Float{2.f}}, UInt{0u}, &statistics);
+                                  RayPoint{origin.load(), incoming, Float{.5f}, Float{2.f}}, UInt{0u}, &statistics.query);
         const auto before = first.evaluate(incoming, outgoing);
         const auto sampled_before = first.sample(incoming, Float{.37f}, Float{.43f}, Float{.61f});
         auto bits = [&](V3 value, F fourth) {
@@ -447,8 +448,8 @@ void prepared_event_ownership(Device &device, unsigned count) {
                                                 !finite3(failed_sample) & !finite3(failed.scattering_coefficient())),
                                  failed_before.pdf.measure, failed_after.pdf.measure,
                                  cast<unsigned>(failed.geometry_failed())));
-        out.write(8u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                 statistics.emission_queries.load(), 0u));
+        out.write(8u, make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
+                                 statistics.query.emission_queries.load(), 0u));
     };
     check(!kernel.build_error(), "prepared event ownership kernel recording failed");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
@@ -814,8 +815,8 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const auto base = id * rows;
             const auto origin = ray_data.read(id * 2u), direction = ray_data.read(id * 2u + 1u);
             const Float t = extract<3>(origin), limit = extract<3>(direction);
-            TrackingStatistics statistics;
-            RuntimeWalker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics,
+            VolumeRecords statistics;
+            RuntimeWalker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query,
                                  true);
             auto raw = [&](unsigned row, V4 value) {
                 out.write(base + row,
@@ -846,10 +847,10 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             rgb(14u, walker.scattering(t));
             rgb(15u, walker.heterogeneous_extinction(t));
             rgb(16u, walker.grid_emission(t));
-            out.write(base + 17u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                             statistics.emission_queries.load(), 0u));
+            out.write(base + 17u, make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
+                                             statistics.query.emission_queries.load(), 0u));
             out.write(base + 18u,
-                      make_uint4(statistics.direct_tracking_events.load(), statistics.direct_connections.load(),
+                      make_uint4(statistics.events.direct_tracking_events.load(), statistics.connections.direct_connections.load(),
                                  walker.state().cached_count(), cast<unsigned>(walker.state().cache_overflow())));
             Var<std::uint32_t> invalid = 0u;
             check_interval(t, interval.end.load(), invalid);
@@ -1350,9 +1351,9 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
             Var<std::uint32_t> active_medium = 2u;
             if_(id == 1u, [&] { active_medium.store(0u); });
             if_(id == 2u, [&] { origin.store(float3{std::numeric_limits<float>::quiet_NaN(), .5f, .5f}); });
-            TrackingStatistics statistics;
+            VolumeRecords statistics;
             RuntimePhaseMixture mixture(tables, aggregate, RayPoint{origin.load(), direction, Float{.5f}, Float{2.f}},
-                                        active_medium.load(), &statistics);
+                                        active_medium.load(), &statistics.query);
             const auto evaluation = mixture.evaluate(direction, Float3{float3{0.f, 1.f, 0.f}});
             const auto sampled = mixture.sample(direction, Float{.37f}, Float{.43f}, Float{.61f});
             auto bits = [&](V3 value, F w) {
@@ -1365,10 +1366,10 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
             out.write(base + 2u, bits(mixture.scattering_coefficient(), Float{0.f}));
             out.write(base + 3u, make_uint4(mixture.cached_regions(), cast<unsigned>(mixture.overflowed()),
                                             cast<unsigned>(mixture.geometry_failed()), evaluation.pdf.measure));
-            out.write(base + 4u, make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                            statistics.emission_queries.load(), 0u));
-            out.write(base + 5u, make_uint4(statistics.direct_tracking_events.load(),
-                                            statistics.direct_connections.load(), 0u, 0u));
+            out.write(base + 4u, make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
+                                            statistics.query.emission_queries.load(), 0u));
+            out.write(base + 5u, make_uint4(statistics.events.direct_tracking_events.load(),
+                                            statistics.connections.direct_connections.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "phase kind capability kernel recording failed");
         nodes[variant] = kernel.ir_function().nodes.size();
@@ -1584,10 +1585,10 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                     return make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                                       bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(w));
                 };
-                TrackingStatistics statistics;
+                VolumeRecords statistics;
                 if (family == 0u) {
                     auto evaluate = [&](const RuntimeMediumRayQuery &query) {
-                        RuntimeTraversalCursor cursor(query, &statistics);
+                        RuntimeTraversalCursor cursor(query, &statistics.query);
                         auto &query_state = cursor.state();
                         Var<std::uint32_t> visits = 0u, fingerprint = 0u, bounds_tests = 0u, leaf_visits = 0u;
                         query_state.for_each_active(
@@ -1608,9 +1609,9 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                                                         cast<unsigned>(query_state.cache_overflow()),
                                                         cast<unsigned>(query_state.geometry_failed())));
                         out.write(base + 5u, make_uint4(bounds_tests.load(), leaf_visits.load(), fingerprint.load(),
-                                                        statistics.extinction_queries.load()));
-                        out.write(base + 6u, make_uint4(statistics.intervals.load(), statistics.emission_queries.load(),
-                                                        0u, statistics.direct_tracking_events.load()));
+                                                        statistics.query.extinction_queries.load()));
+                        out.write(base + 6u, make_uint4(statistics.query.intervals.load(), statistics.query.emission_queries.load(),
+                                                        0u, statistics.events.direct_tracking_events.load()));
                         query_state.reset();
                         Var<std::uint32_t> repeated = 0u;
                         query_state.for_each_active(Float{0.f}, [&](const RuntimeRayRegionGeometry &) {
@@ -1618,7 +1619,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                         });
                         out.write(base + 7u, make_uint4(repeated.load(), query_state.cached_count(),
                                                         cast<unsigned>(query_state.geometry_failed()),
-                                                        statistics.direct_connections.load()));
+                                                        statistics.connections.direct_connections.load()));
                     };
                     if (point_query) {
                         RuntimeMediumRayQuery query(tables, aggregate, origin.load(), active_medium.load(), true);
@@ -1642,21 +1643,21 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                                   make_uint4(mixture.cached_regions(), cast<unsigned>(mixture.overflowed()),
                                              cast<unsigned>(mixture.geometry_failed()), evaluation.pdf.measure));
                         out.write(base + 5u,
-                                  make_uint4(statistics.extinction_queries.load(), statistics.intervals.load(),
-                                             statistics.emission_queries.load(), 0u));
+                                  make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
+                                             statistics.query.emission_queries.load(), 0u));
                         out.write(base + 6u,
-                                  make_uint4(statistics.direct_tracking_events.load(),
-                                             statistics.direct_connections.load(), sampled_evaluation.pdf.measure, 0u));
+                                  make_uint4(statistics.events.direct_tracking_events.load(),
+                                             statistics.connections.direct_connections.load(), sampled_evaluation.pdf.measure, 0u));
                         out.write(base + 7u, make_uint4(0u, 0u, 0u, 0u));
                     };
                     if (point_query) {
                         RuntimePhaseMixture mixture(tables, aggregate, origin.load(), active_medium.load(),
-                                                    &statistics);
+                                                    &statistics.query);
                         evaluate(mixture);
                     } else {
                         RuntimePhaseMixture mixture(tables, aggregate,
                                                     RayPoint{origin.load(), direction, Float{0.f}, Float{2.f}},
-                                                    active_medium.load(), &statistics);
+                                                    active_medium.load(), &statistics.query);
                         evaluate(mixture);
                     }
                 }

@@ -4,7 +4,7 @@
 #include "volume/runtime_emitter_sampling.hpp"
 #include "volume/runtime_volumes.hpp"
 #include "volume/tracking_common.hpp"
-#include "sampling/pdf.hpp"
+#include "core/pdf.hpp"
 
 namespace sowilo::gpu::volume::reference {
 

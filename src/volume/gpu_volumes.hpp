@@ -1,7 +1,7 @@
 #pragma once
 #include "volume/runtime_volumes.hpp"
 #include "volume/medium.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include <runes/runtime.hpp>
 #include <cstddef>
 #include <memory>

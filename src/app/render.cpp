@@ -280,11 +280,11 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
 
         if (o.volume_statistics) {
             const auto counts = renderer->volume_statistics();
-            metadata["volume_statistics"] = {{"coefficient_queries", counts.coefficient_queries},
-                                             {"emission_queries", counts.emission_queries},
-                                             {"intervals", counts.intervals},
-                                             {"direct_tracking_events", counts.direct_tracking_events},
-                                             {"direct_connections", counts.direct_connections}};
+            metadata["volume_statistics"] = {{"coefficient_queries", counts.queries.coefficient_queries},
+                                             {"emission_queries", counts.queries.emission_queries},
+                                             {"intervals", counts.queries.intervals},
+                                             {"direct_tracking_events", counts.tracking.direct_tracking_events},
+                                             {"direct_connections", counts.connections.direct_connections}};
         }
         metadata.update(
             {{"format", "sowilo.render"},

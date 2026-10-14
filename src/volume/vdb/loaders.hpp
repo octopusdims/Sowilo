@@ -1,22 +1,21 @@
 #pragma once
+#include "volume/vdb/loaded_grid.hpp"
 #include <filesystem>
 #include <memory>
 #include <string>
 
 namespace sowilo {
-struct DensityGrid;
 struct FieldAsset;
 
-// General attributes preserve signed values, inactive tiles and background.
-std::shared_ptr<const FieldAsset> load_vdb_field(const std::filesystem::path &path,
-                                                 const std::string &grid_name = "density");
-std::shared_ptr<const FieldAsset> load_nvdb_field(const std::filesystem::path &path,
-                                                  const std::string &grid_name = "density");
-
-// Import and prepare a named scalar field without loading a scene document.
-std::shared_ptr<const DensityGrid> load_vdb_density(const std::filesystem::path &path,
-                                                    const std::string &grid_name = "density");
-std::shared_ptr<const DensityGrid> load_nvdb_density(const std::filesystem::path &path,
-                                                     const std::string &grid_name = "density");
+// File readers return the scalar grid. Density constraints and the hierarchy
+// are applied by make_density_grid.
+[[nodiscard]] LoadedScalarGrid load_vdb_grid(const std::filesystem::path &path,
+                                             const std::string &grid_name = "density");
+[[nodiscard]] LoadedScalarGrid load_nvdb_grid(const std::filesystem::path &path,
+                                              const std::string &grid_name = "density");
+[[nodiscard]] std::shared_ptr<const FieldAsset> load_vdb_field(const std::filesystem::path &path,
+                                                               const std::string &grid_name = "density");
+[[nodiscard]] std::shared_ptr<const FieldAsset> load_nvdb_field(const std::filesystem::path &path,
+                                                                const std::string &grid_name = "density");
 bool openvdb_enabled();
 } // namespace sowilo

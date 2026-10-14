@@ -1,10 +1,11 @@
 #pragma once
 
 #include "film/gpu_film.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include "core/preparation.hpp"
 #include "scene/gpu_scene.hpp"
-#include "core/render_statistics.hpp"
+#include "integrator/statistics.hpp"
+#include "renderer/batch_statistics.hpp"
 #include <memory>
 #include <optional>
 #include <chrono>

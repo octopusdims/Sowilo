@@ -27,7 +27,7 @@ add_executable(sowilo_shared_geometry_tests shared_geometry_tests.cpp)
 target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_lights sowilo_device Runes::Interpreter)
 if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     add_executable(sowilo_aov_tests aov_tests.cpp)
-    target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film Runes::Interpreter
+    target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film_io Runes::Interpreter
         sowilo_device)
     target_compile_definitions(sowilo_aov_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     foreach(suite IN ITEMS mega_path alpha_visibility)

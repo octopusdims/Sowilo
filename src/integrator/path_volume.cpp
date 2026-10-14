@@ -27,7 +27,9 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
     auto &cone_spread = state.cone_spread;
     auto &emission_mis_weight = state.emission_mis_weight;
     auto &previous_pdf = state.previous_pdf;
-    auto &stats = record.stats;
+    auto &queries = record.queries;
+    auto &events = record.events;
+    auto &connections = record.connections;
     auto &method = record.method;
     auto &options = record.options;
 
@@ -45,7 +47,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
         else {
             const auto segment = volume::sample_collision_segment(
                 volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed, invalid,
-                medium.load(), stats, context.settings.sampler == SamplerKind::Sobol);
+                medium.load(), queries, events, context.settings.sampler == SamplerKind::Sobol);
             throughput.store(segment.continuation.throughput.load());
             collision.store(segment.continuation.collision);
             segment_emission.store(segment.source_radiance.load());
@@ -66,7 +68,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                     volumes,
                     volume::RayPoint{origin.load(), direction.load(), collision.distance.load(), distance.load()},
                     medium.load());
-                if (stats) stats->extinction_queries.store(stats->extinction_queries.load() + (1u));
+                if (queries) queries->extinction_queries.store(queries->extinction_queries.load() + (1u));
                 if (lights.count) {
                     const auto light = sample_volume_light(lights, light_sampler, scene, position, random.selection_raw,
                                                            random[dimension(Dimension::light_index)],
@@ -85,9 +87,10 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                                               cutout_coverage(scene, materials, light.endpoint.load(),
                                                               cone_width.load(), cone_spread.load(), connection)));
                                 });
-                            if (stats)
-                                if_(light.finite.load(),
-                                    [&] { stats->direct_connections.store(stats->direct_connections.load() + (1u)); });
+                            if (connections)
+                                if_(light.finite.load(), [&] {
+                                    connections->direct_connections.store(connections->direct_connections.load() + (1u));
+                                });
                             const auto tr = connection_transmittance(
                                 scene, materials, volumes, light.shadow.load(), cone_width.load(), cone_spread.load(),
                                 random.shadow_cutout_raw.load(), volume_shadow_seed.load(), medium.load(), invalid,

@@ -1,9 +1,9 @@
 #pragma once
 #include "volume/query/ray_query_state.hpp"
 #include "volume/runtime_material.hpp"
-#include "volume/tracking_options.hpp"
+#include "scene/query_statistics.hpp"
 #include "volume/phase_closure.hpp"
-#include "sampling/pdf.hpp"
+#include "core/pdf.hpp"
 
 namespace sowilo::gpu::volume {
 // Prepared only at a real scattering point. Physical RGB weights and scalar
@@ -17,7 +17,7 @@ class PreparedScatteringEvent {
     RuntimeRayQueryState state_;
     RayPoint point_;
     UInt medium_;
-    TrackingStatistics *statistics_;
+    QueryStatistics *statistics_;
     bool dual_hg_, rayleigh_, may_overflow_, prepare_moment_;
     RuntimePrivateArray<runes::float3> scattering_;
     RuntimePrivateArray<float> g_, lobe_weight_, mass_;
@@ -137,7 +137,7 @@ class PreparedScatteringEvent {
             cached();
     }
     PreparedScatteringEvent(const GpuVolumeTables &tables, RuntimeMediumRayQuery query, RayPoint point, U medium,
-                            TrackingStatistics *statistics, bool moment)
+                            QueryStatistics *statistics, bool moment)
         : query_(std::move(query)), state_(query_, QueryRole::Transport, false), point_(point), medium_(medium),
           statistics_(statistics), dual_hg_(tables.recording.dual_hg), rayleigh_(tables.recording.rayleigh),
           may_overflow_(tables.recording.may_overflow_region_cache), prepare_moment_(moment),
@@ -159,12 +159,12 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent &operator=(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, const RayPoint &point,
-                            U medium = UInt{0u}, TrackingStatistics *statistics = nullptr, bool moment = false)
+                            U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(
               tables, RuntimeMediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
               point, medium, statistics, moment) {}
     PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
-                            U medium = UInt{0u}, TrackingStatistics *statistics = nullptr, bool moment = false)
+                            U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(tables, RuntimeMediumRayQuery{tables, aggregate, position, medium},
                                   RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium,
                                   statistics, moment) {}

@@ -6,6 +6,7 @@
 #include "core/runes.hpp"
 #include "camera/perspective.hpp"
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include "light/environment_sampling.hpp"
 #include "integrator/path_samples.hpp"
 #include "integrator/path_tracing.hpp"

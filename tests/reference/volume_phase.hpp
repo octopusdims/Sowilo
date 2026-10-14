@@ -1,7 +1,7 @@
 #pragma once
 #include "reference/density_sampling.hpp"
 #include "volume/phase_function.hpp"
-#include "sampling/pdf.hpp"
+#include "core/pdf.hpp"
 #include <algorithm>
 #include <memory>
 #include <vector>

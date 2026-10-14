@@ -168,7 +168,7 @@ void nano_file_roundtrip(Device &device) {
     const auto expected = sowilo::prepare_density_grid(handle, map);
     for (const auto codec : {nanovdb::io::Codec::NONE, nanovdb::io::Codec::ZIP}) {
         nanovdb::io::writeGrid(path.string(), handle, codec);
-        const auto loaded = sowilo::load_nvdb_density(path);
+        const auto loaded = sowilo::make_density_grid(sowilo::load_nvdb_grid(path));
         check(loaded->nano.words == expected.nano.words && loaded->nano.root_byte == expected.nano.root_byte,
               "NanoVDB file roundtrip changed density serialization");
         same_density_geometry(*loaded, expected);
@@ -180,7 +180,7 @@ void nano_file_roundtrip(Device &device) {
     auto rejects_file = [&](const char *message, const std::string &name = "density") {
         bool rejected = false;
         try {
-            (void)sowilo::load_nvdb_density(path, name);
+            (void)sowilo::make_density_grid(sowilo::load_nvdb_grid(path, name));
         } catch (const std::exception &) {
             rejected = true;
         }
@@ -195,11 +195,11 @@ void nano_file_roundtrip(Device &device) {
     handles.push_back(nanovdb::tools::createNanoGrid(source));
     // MSVC cannot deduce NanoVDB's variadic container-template parameter here.
     nanovdb::io::writeGrids<nanovdb::HostBuffer, std::vector>(path.string(), handles, nanovdb::io::Codec::ZIP);
-    const auto named = sowilo::load_nvdb_density(path);
+    const auto named = sowilo::make_density_grid(sowilo::load_nvdb_grid(path));
     same_density_geometry(*named, expected);
     check(probe(device, *named, {-1, 2, 3}) == .7f,
           "default NanoVDB grid name selected the first grid instead of density");
-    check(probe(device, *sowilo::load_nvdb_density(path, "auxiliary"), {-1, 2, 3}) == .4f,
+    check(probe(device, *sowilo::make_density_grid(sowilo::load_nvdb_grid(path, "auxiliary")), {-1, 2, 3}) == .4f,
           "explicit NanoVDB grid name was ignored");
     rejects_file("unknown NanoVDB grid accepted", "missing");
 
@@ -210,7 +210,7 @@ void nano_file_roundtrip(Device &device) {
         const auto native =
             nanovdb::tools::createNanoGrid(sparse, nanovdb::tools::StatsMode::All, nanovdb::CheckMode::Full);
         nanovdb::io::writeGrid(path.string(), native, nanovdb::io::Codec::ZIP);
-        const auto loaded = sowilo::load_nvdb_density(path);
+        const auto loaded = sowilo::make_density_grid(sowilo::load_nvdb_grid(path));
         const auto no_stats = nanovdb::tools::createNanoGrid(sparse, nanovdb::tools::StatsMode::Disable);
         same_density_geometry(*loaded, sowilo::prepare_density_grid(no_stats, {}));
         check(loaded->empty() == !tiled, "empty or tile-only NanoVDB support changed");
@@ -364,7 +364,7 @@ void file_roundtrip(Device &device) {
         }
     } cleanup{path};
     openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
-    const auto loaded = sowilo::load_vdb_density(path);
+    const auto loaded = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
     check(loaded->index_to_object(0, 0) == .125f, "OpenVDB affine transform lost");
     check(loaded->hierarchy.bounds.max.x > 256.f, "inactive nonzero tile lost");
     check(!loaded->empty(), "VDB density disappeared");
@@ -376,26 +376,26 @@ void file_roundtrip(Device &device) {
     source->setTransform(openvdb::math::Transform::createLinearTransform(.1));
     source->transform().postTranslate(openvdb::Vec3d(1e12, 0., 0.));
     openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
-    const auto translated = sowilo::load_vdb_density(path);
+    const auto translated = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
     check(translated->index_to_object(0, 0) == .1f && translated->index_to_object(0, 3) == float(1e12),
           "affine coefficient extraction lost voxel scale");
     source->transform().preScale(openvdb::Vec3d(.5, 2., 3.));
     source->transform().postRotate(.37, openvdb::math::Z_AXIS);
     openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
-    const auto affine_vdb = sowilo::load_vdb_density(path);
+    const auto affine_vdb = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
     const auto nano_path = std::filesystem::path(path).replace_extension(".nvdb");
     Cleanup nano_cleanup{nano_path};
     const auto nano = nanovdb::tools::createNanoGrid<openvdb::FloatGrid, float>(
         *source, nanovdb::tools::StatsMode::Disable, nanovdb::CheckMode::Full);
     nanovdb::io::writeGrid(nano_path.string(), nano, nanovdb::io::Codec::ZIP);
-    const auto affine_nano = sowilo::load_nvdb_density(nano_path);
+    const auto affine_nano = sowilo::make_density_grid(sowilo::load_nvdb_grid(nano_path));
     same_density_geometry(*affine_vdb, *affine_nano);
     for (const auto c : std::array<int3, 3>{{{-1, 2, 3}, {256, 0, 0}, {1000, 1000, 1000}}})
         check(probe(device, *affine_vdb, c) == probe(device, *affine_nano, c),
               "VDB and NanoVDB file imports disagree on device density");
     bool rejected = false;
     try {
-        (void)sowilo::load_vdb_density(path, "missing");
+        (void)sowilo::make_density_grid(sowilo::load_vdb_grid(path, "missing"));
     } catch (const std::exception &) {
         rejected = true;
     }
@@ -405,7 +405,7 @@ void file_roundtrip(Device &device) {
         openvdb::io::File(path.string()).write(openvdb::GridPtrVec{grid});
         bool failed = false;
         try {
-            (void)sowilo::load_vdb_density(path);
+            (void)sowilo::make_density_grid(sowilo::load_vdb_grid(path));
         } catch (const std::exception &) {
             failed = true;
         }

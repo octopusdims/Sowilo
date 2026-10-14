@@ -1,5 +1,5 @@
 #pragma once
-#include "core/render_statistics.hpp"
+#include "renderer/batch_statistics.hpp"
 #include <chrono>
 #include <functional>
 #include <optional>

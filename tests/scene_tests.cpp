@@ -3,6 +3,7 @@
 #include "core/path.hpp"
 #include "geometry/obj_loader.hpp"
 #include "texture/pfm_loader.hpp"
+#include "light/environment.hpp"
 #include "texture/image_loader.hpp"
 #include "volume/density_grid.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
@@ -451,7 +452,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const unsigned char png_bytes[] = {255, 0, 0};
     const auto png = temp / "red.png";
     check(stbi_write_png(png.string().c_str(), 1, 1, 3, png_bytes, 3) != 0, "write PNG fixture");
-    const auto png_image = load_texture_image(png);
+    const auto png_image = adopt_reflectance_image(load_image_file(png), true);
     check(png_image.image.width == 1 && png_image.image.height == 1 && near(png_image.pixel(0), {1, 0, 0}),
           "PNG sRGB 255 decodes to linear reflectance 1");
     check(!png_image.has_alpha(), "RGB PNG must not fabricate an alpha plane");
@@ -464,9 +465,9 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
         const auto truncated = temp / "truncated.exr";
         std::filesystem::copy_file(exr, truncated, std::filesystem::copy_options::overwrite_existing);
         std::filesystem::resize_file(truncated, retained_bytes);
-        rejects([&] { (void)load_texture_image(truncated); }, "truncated.exr");
+        rejects([&] { (void)load_image_file(truncated); }, "truncated.exr");
     }
-    const auto exr_image = load_texture_image(exr);
+    const auto exr_image = adopt_reflectance_image(load_image_file(exr), false);
     check(exr_image.image.width == 1 && exr_image.image.height == 1 && near(exr_image.pixel(0), {.25f, .5f, 1.f}),
           "EXR keeps linear reflectance");
     check(!exr_image.has_alpha(), "RGB EXR must not fabricate an alpha plane");
@@ -474,7 +475,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto alpha_exr = temp / "alpha.exr";
     check(SaveEXR(exr_rgba, 1, 1, 4, 0, alpha_exr.string().c_str(), &error) == TINYEXR_SUCCESS,
           "write RGBA EXR fixture");
-    const auto decoded_alpha = load_texture_image(alpha_exr);
+    const auto decoded_alpha = adopt_reflectance_image(load_image_file(alpha_exr), false);
     check(decoded_alpha.has_alpha() && decoded_alpha.alpha_pixels().size() == 1 &&
               near(decoded_alpha.coverage(0), .375f),
           "EXR alpha remains linear");
@@ -487,13 +488,21 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto scene = load_scene(path);
     check(scene.images.size() == 1 && near(scene.images[0].pixel(0), {1, 0, 0}), "scene image textures accept PNG");
     write_text(temp / "hdr.exr", "not-an-exr");
-    rejects([&] { (void)load_texture_image(temp / "hdr.exr"); }, "EXR");
+    rejects([&] { (void)load_image_file(temp / "hdr.exr"); }, "EXR");
     write_text(temp / "photo.jpg", "jpeg");
-    rejects([&] { (void)load_texture_image(temp / "photo.jpg"); }, "only PFM, PNG and EXR");
+    rejects([&] { (void)load_image_file(temp / "photo.jpg"); }, "only PFM, PNG and EXR");
     const float bright[] = {2.f, 0.f, 0.f};
     check(SaveEXR(bright, 1, 1, 3, 0, (temp / "bright.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
           "write HDR EXR fixture");
-    rejects([&] { (void)load_texture_image(temp / "bright.exr"); }, "image reflectance");
+    const auto bright_file = load_image_file(temp / "bright.exr");
+    check(near(bright_file.pixels[0], {2, 0, 0}), "reflectance loader retains values above one");
+    try {
+        (void)adopt_reflectance_image(bright_file, false);
+        throw std::runtime_error("expected reflectance rejection");
+    } catch (const std::invalid_argument &error) {
+        check(std::string_view(error.what()).find("image reflectance") != std::string_view::npos,
+              "reflectance adoption rejected an out-of-range image");
+    }
     check(near(load_radiance_image(temp / "bright.exr").pixels[0], {2, 0, 0}), "radiance EXR retains values above one");
     document["environment"] = {{"type", "image"}, {"filename", "bright.exr"}, {"projection", "equal_area"}};
     write_text(path, document.dump());
@@ -506,7 +515,18 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const float negative[] = {-1, 0, 0};
     check(SaveEXR(negative, 1, 1, 3, 0, (temp / "negative.exr").string().c_str(), &error) == TINYEXR_SUCCESS,
           "write negative EXR");
-    rejects([&] { (void)load_radiance_image(temp / "negative.exr"); }, "radiance must be finite and nonnegative");
+    const auto negative_image = load_radiance_image(temp / "negative.exr");
+    check(near(negative_image.pixels[0], {-1, 0, 0}), "radiance loader retains negative pixels");
+    try {
+        validate_environment_radiance(negative_image);
+        throw std::runtime_error("expected radiance rejection");
+    } catch (const std::invalid_argument &error) {
+        check(std::string_view(error.what()).find("radiance must be finite and nonnegative") != std::string_view::npos,
+              "environment radiance rejection kept its message");
+    }
+    document["environment"] = {{"type", "image"}, {"filename", "negative.exr"}};
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "radiance must be finite and nonnegative");
 }
 void test_delta_surfaces(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");

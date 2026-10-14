@@ -1,7 +1,7 @@
 #pragma once
 
 #include "geometry/interaction.hpp"
-#include "sampling/pcg.hpp"
+#include "core/pcg.hpp"
 #include "surface/gpu_materials.hpp"
 
 namespace sowilo::gpu {

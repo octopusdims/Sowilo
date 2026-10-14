@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include "light/light_set.hpp"
 #include <variant>
 

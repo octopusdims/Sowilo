@@ -241,10 +241,10 @@ class RegionRay : public RegionTraversalCursor {
 class MediumTraversalCursor {
     std::vector<std::unique_ptr<RegionTraversalCursor>> rays;
     bool include_emission;
-    TrackingStatistics *statistics;
+    QueryStatistics *statistics;
 
   public:
-    explicit MediumTraversalCursor(const MediumRayQuery &query, TrackingStatistics *stats = nullptr,
+    explicit MediumTraversalCursor(const MediumRayQuery &query, QueryStatistics *stats = nullptr,
                                    bool control = true)
         : include_emission(query.includes_emission()), statistics(stats) {
         for (const auto &ray : query.regions()) rays.push_back(std::make_unique<RegionTraversalCursor>(*ray));
@@ -322,7 +322,7 @@ class Walker {
 
   public:
     Walker(const LegacyGpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
-           TrackingStatistics *stats = nullptr, bool control = true)
+           QueryStatistics *stats = nullptr, bool control = true)
         : query_(volumes, o, d, limit, medium, emission), cursor_(query_, stats, control) {}
     Walker(const Walker &) = delete;
     Walker &operator=(const Walker &) = delete;

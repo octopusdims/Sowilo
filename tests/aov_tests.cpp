@@ -3,6 +3,7 @@
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include "film/film.hpp"
 #include "test_device.hpp"
 #include <algorithm>

@@ -101,25 +101,10 @@ DecodedImage load_exr(const std::vector<unsigned char> &bytes, const std::string
 }
 } // namespace
 
-ImageRgb load_radiance_image(const std::filesystem::path &path) {
-    const auto where = utf8_path(path), ext = extension(path);
-    ImageRgb image;
-    if (ext == ".pfm")
-        image = load_pfm(path);
-    else if (ext == ".exr")
-        image = load_exr(read_bytes(path, where), where).image;
-    else
-        fail(where, "only PFM and EXR radiance images are supported");
-    for (const auto pixel : image.pixels)
-        if (!finite(pixel) || pixel.x < 0.f || pixel.y < 0.f || pixel.z < 0.f)
-            fail(where, "environment radiance must be finite and nonnegative");
-    return image;
-}
-
-ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb, StartupMetrics *metrics) {
-    ImageTexture result;
+ImageFile load_image_file(const std::filesystem::path &path, StartupMetrics *metrics) {
     const auto where = utf8_path(path);
     const auto ext = extension(path);
+    ImageFile result;
     if (ext == ".png") {
         StartupTimer read{metrics, "texture_file_read"};
         const auto bytes = read_bytes(path, where);
@@ -128,13 +113,11 @@ ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_s
         StartupTimer decode{metrics, "png_decode"};
         const auto png = read_png(bytes, where);
         decode.finish();
-        StartupTimer pack{metrics, "texture_pack_and_range"};
-        result.image.width = static_cast<std::uint32_t>(png.width);
-        result.image.height = static_cast<std::uint32_t>(png.height);
-        result.srgb = decode_srgb;
-        result.packed_alpha = png.channels == 2 || png.channels == 4;
-        result.asset = ImageAsset::png(result.image.width, result.image.height,
-                                       {png.data.get(), std::size_t(png.width) * png.height * 4});
+        result.width = static_cast<std::uint32_t>(png.width);
+        result.height = static_cast<std::uint32_t>(png.height);
+        result.source_has_alpha = png.channels == 2 || png.channels == 4;
+        const auto count = std::size_t(png.width) * png.height * 4;
+        result.rgba8.assign(png.data.get(), png.data.get() + count);
     } else {
         StartupTimer decode{metrics, "float_texture_read_decode"};
         DecodedImage decoded;
@@ -145,20 +128,43 @@ ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_s
         else
             fail(where, "only PFM, PNG and EXR reflectance images are supported");
         decode.finish();
-        result.image.width = decoded.image.width;
-        result.image.height = decoded.image.height;
-        StartupTimer range{metrics, "texture_pack_and_range"};
-        try {
-            result.asset = ImageAsset::linear(std::move(decoded.image), std::move(decoded.alpha));
-        } catch (const std::invalid_argument &e) {
-            fail(where, e.what());
-        }
+        result.width = decoded.image.width;
+        result.height = decoded.image.height;
+        result.pixels = std::move(decoded.image.pixels);
+        result.alpha = std::move(decoded.alpha);
+        result.source_has_alpha = !result.alpha.empty();
     }
+    return result;
+}
+
+ImageTexture adopt_reflectance_image(ImageFile file, bool srgb, StartupMetrics *metrics) {
+    ImageTexture result;
+    result.image.width = file.width;
+    result.image.height = file.height;
+    StartupTimer range{metrics, "texture_pack_and_range"};
+    if (!file.rgba8.empty()) {
+        if (!file.pixels.empty() || !file.alpha.empty())
+            throw std::invalid_argument("image has both packed and floating-point pixels");
+        result.srgb = srgb;
+        result.packed_alpha = file.source_has_alpha;
+        result.asset = ImageAsset::png(file.width, file.height, file.rgba8);
+    } else {
+        ImageRgb image{file.width, file.height, std::move(file.pixels)};
+        result.asset = ImageAsset::linear(std::move(image), std::move(file.alpha));
+    }
+    range.finish();
     if (metrics) {
         metrics->count("decoded_images");
         metrics->count("decoded_image_pixels", result.pixel_count());
     }
     return result;
+}
+
+ImageRgb load_radiance_image(const std::filesystem::path &path) {
+    const auto where = utf8_path(path), ext = extension(path);
+    if (ext != ".pfm" && ext != ".exr") fail(where, "only PFM and EXR radiance images are supported");
+    auto file = load_image_file(path);
+    return ImageRgb{file.width, file.height, std::move(file.pixels)};
 }
 
 } // namespace sowilo

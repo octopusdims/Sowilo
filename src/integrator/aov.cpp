@@ -2,6 +2,7 @@
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include <runes/raytracing/trace.hpp>
 #include <limits>
 

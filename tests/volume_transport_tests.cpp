@@ -167,7 +167,7 @@ void stratified_distance(Device &device) {
         Var<std::uint32_t> invalid = 0u;
         Var<runes::float3> beta = float3{1, 1, 1};
         const auto event = volume::sample(volumes, Float3{float3{0, 0, .5f}}, Float3{float3{0, 0, 1}}, Float{1.f}, beta,
-                                          raw.read(id), invalid, UInt{0u}, nullptr, nullptr, true);
+                                          raw.read(id), invalid, UInt{0u}, nullptr, nullptr, nullptr, true);
         out.write(id, make_float4(cast<float>(event.scattered.load()), event.distance.load(), extract<0>(beta.load()),
                                   cast<float>(invalid.load())));
     };
@@ -426,7 +426,7 @@ void paper_control(Device &device, unsigned count) {
             const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 34819u);
             {
                 Var<std::uint32_t> invalid = 0u;
-                volume::TrackingStatistics queries;
+                volume::QueryStatistics queries;
                 volume::TransmittanceOptions options{.control = method == 1   ? volume::ResidualControl::Minimum
                                                                 : method == 2 ? volume::ResidualControl::Average
                                                                               : volume::ResidualControl::Paper,

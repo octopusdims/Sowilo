@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sampling/pcg.hpp"
+#include "core/pcg.hpp"
 #include "core/dsl_math.hpp"
 
 namespace sowilo::gpu {

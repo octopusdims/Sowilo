@@ -3,7 +3,7 @@
 #include "volume/medium.hpp"
 #include "reference/field_sampling.hpp"
 #include "reference/gpu_phase.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include <runes/runtime.hpp>
 #include <algorithm>
 #include <span>

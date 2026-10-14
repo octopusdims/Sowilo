@@ -107,8 +107,9 @@ void run(Device &device) {
     check(stbi_write_png(png_path.string().c_str(), 1, 1, 3, gray, 3) != 0, "write scalar PNG fixture");
     const unsigned char rgba[] = {64, 128, 192, 96};
     check(stbi_write_png((temp.path / "rgb.png").string().c_str(), 1, 1, 4, rgba, 4) != 0, "write RGB average fixture");
-    near(load_texture_image(png_path, false).pixel(0).x, 128.f / 255.f, "linear PNG keeps data values");
-    near(load_texture_image(png_path).pixel(0).x, .2158605f, "color PNG decodes sRGB");
+    near(adopt_reflectance_image(load_image_file(png_path), false).pixel(0).x, 128.f / 255.f,
+         "linear PNG keeps data values");
+    near(adopt_reflectance_image(load_image_file(png_path), true).pixel(0).x, .2158605f, "color PNG decodes sRGB");
     write_scene(path, original);
     auto scene = load_scene(path);
     check(scene.textures.size() == 15, "all typed graph nodes loaded");
@@ -330,10 +331,14 @@ void packed_images(Device &device) {
     const auto png_path = temp.path / "rgba.png";
     const unsigned char rgba[]{10, 20, 30, 40, 128, 64, 255, 190};
     check(stbi_write_png(png_path.string().c_str(), 2, 1, 4, rgba, 8) != 0, "write packed PNG fixture");
-    const auto decoded = load_texture_image(png_path);
+    const auto packed_file = load_image_file(png_path);
+    check(packed_file.pixels.empty() && packed_file.alpha.empty() && packed_file.rgba8.size() == 8 &&
+              packed_file.source_has_alpha,
+          "asset loader keeps PNG channels packed, including alpha");
+    const auto decoded = adopt_reflectance_image(packed_file, true);
     check(decoded.float_pixels().empty() && decoded.alpha_pixels().empty() && decoded.packed_pixels().size() == 2 &&
               decoded.has_alpha(),
-          "asset loader keeps PNG channels packed, including alpha");
+          "reflectance image keeps the packed PNG asset");
     for (unsigned i = 0; i < 2; ++i)
         check(decoded.packed_pixels()[i] == (unsigned(rgba[i * 4]) | unsigned(rgba[i * 4 + 1]) << 8u |
                                              unsigned(rgba[i * 4 + 2]) << 16u | unsigned(rgba[i * 4 + 3]) << 24u),

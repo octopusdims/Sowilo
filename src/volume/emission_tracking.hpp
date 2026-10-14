@@ -8,7 +8,7 @@ namespace sowilo::gpu::volume {
 // beta is retained across null mesh interfaces by the integrator.
 inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
                                 UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
-                                TrackingStatistics *statistics = nullptr) {
+                                QueryStatistics *statistics = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, true, statistics, false);
     Var<runes::float3> emitted = runes::float3{};
     Var<std::uint32_t> state = seed;

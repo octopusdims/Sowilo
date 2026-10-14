@@ -1,5 +1,5 @@
 #include "light/environment_sampling.hpp"
-#include "sampling/pcg.hpp"
+#include "core/pcg.hpp"
 #include "test_device.hpp"
 
 #include <array>

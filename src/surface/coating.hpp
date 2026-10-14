@@ -3,8 +3,8 @@
 
 #include "surface/fresnel.hpp"
 #include "surface/microfacet.hpp"
-#include "sampling/pcg.hpp"
-#include "sampling/warp.hpp"
+#include "core/pcg.hpp"
+#include "core/warp.hpp"
 #include "surface/conductor.hpp"
 #include "surface/matte.hpp"
 

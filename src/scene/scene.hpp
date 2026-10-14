@@ -2,7 +2,7 @@
 
 #include "camera/camera.hpp"
 #include "core/error.hpp"
-#include "core/render_settings.hpp"
+#include "scene/render_settings.hpp"
 #include "core/startup_metrics.hpp"
 #include "film/response.hpp"
 #include "film/tone_settings.hpp"

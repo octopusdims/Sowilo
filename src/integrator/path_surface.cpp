@@ -1,5 +1,6 @@
 #include "integrator/path_tracing.hpp"
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include "geometry/ray_offset.hpp"
 #include "integrator/medium_boundary.hpp"
 #include "integrator/ray_cone.hpp"

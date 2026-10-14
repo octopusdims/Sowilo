@@ -1,6 +1,9 @@
 #include "scene/io/scene_parser.hpp"
+#include "core/path.hpp"
+#include "light/environment.hpp"
 #include "texture/image_loader.hpp"
 #include <cmath>
+#include <stdexcept>
 
 namespace sowilo::scene_io {
 void SceneParser::parse_lights() {
@@ -57,6 +60,11 @@ void SceneParser::parse_environment() {
         Environment value;
         value.source_path = asset_path(source, required(environment, "filename", where), where + "/filename");
         value.image = load_radiance_image(value.source_path);
+        try {
+            validate_environment_radiance(value.image);
+        } catch (const std::invalid_argument &error) {
+            fail(utf8_path(value.source_path), error.what());
+        }
         const auto projection = environment.contains("projection") ? word(environment, "projection", where) : "latlong";
         if (projection != "latlong" && projection != "equal_area")
             fail(where, "projection must be latlong or equal_area");

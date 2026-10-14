@@ -1,5 +1,5 @@
 #include "camera/perspective.hpp"
-#include "sampling/pcg.hpp"
+#include "core/pcg.hpp"
 #include "film/filter_sampling.hpp"
 #include "test_device.hpp"
 #include <iostream>

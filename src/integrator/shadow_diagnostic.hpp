@@ -1,5 +1,6 @@
 #pragma once
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 
 namespace sowilo::gpu {
 inline Float3 shadow_diagnostic_color(runes::Value<bool> normal_mismatch, runes::Value<bool> blocked,

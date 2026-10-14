@@ -38,7 +38,7 @@ target_link_libraries(sowilo_render_record PUBLIC sowilo_core nlohmann_json::nlo
 add_library(sowilo_render STATIC render.cpp)
 target_link_libraries(sowilo_render PUBLIC sowilo_core
     PRIVATE sowilo_app_support sowilo_device sowilo_render_session sowilo_render_record
-    sowilo_film_output sowilo_scene sowilo_integrator sowilo_preview)
+    sowilo_film_output sowilo_film_io sowilo_scene sowilo_integrator sowilo_preview)
 
 set(sowilo_version_header "${PROJECT_BINARY_DIR}/generated/sowilo_version.hpp")
 add_custom_target(sowilo_version

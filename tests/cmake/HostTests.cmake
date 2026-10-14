@@ -52,5 +52,5 @@ target_link_libraries(sowilo_ply_tests PRIVATE sowilo_scene nlohmann_json::nlohm
 target_compile_definitions(sowilo_ply_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME sowilo.ply COMMAND sowilo_ply_tests)
 add_executable(sowilo_film_tests film_tests.cpp image_decode.cpp)
-target_link_libraries(sowilo_film_tests PRIVATE sowilo_film sowilo_exr sowilo_stb)
+target_link_libraries(sowilo_film_tests PRIVATE sowilo_film_io sowilo_exr sowilo_stb)
 add_test(NAME sowilo.film COMMAND sowilo_film_tests)

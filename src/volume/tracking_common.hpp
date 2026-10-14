@@ -1,8 +1,8 @@
 #pragma once
 #include <numbers>
 #include "volume/ray_query_types.hpp"
-#include "core/render_settings.hpp"
-#include "sampling/pcg.hpp"
+#include "scene/render_settings.hpp"
+#include "core/pcg.hpp"
 #include "core/numerical_diagnostics.hpp"
 
 namespace sowilo::gpu::volume {

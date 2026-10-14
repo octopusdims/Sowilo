@@ -2,7 +2,7 @@
 
 ## Ownership and interfaces
 
-`sampling/` contains reusable PCG, PDF/MIS and warp
+Flat `core/` headers contain the reusable PCG, PDF/MIS and warp
 utilities. `sampler/` implements Independent and Sobol sample generators behind
 `next_raw()`, `next_1d()` and `next_2d()`. `prepare_sampler()` owns algorithm
 resource uploads. The path integrator's camera/bounce dimension arrangement

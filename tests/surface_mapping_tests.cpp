@@ -1,5 +1,6 @@
 #include "surface/mapping.hpp"
 #include "geometry/interaction.hpp"
+#include "surface/surface_interaction.hpp"
 #include "bsdf_test_support.hpp"
 
 namespace {
