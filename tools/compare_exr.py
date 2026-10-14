@@ -50,11 +50,25 @@ def image_statistics(image):
 
 
 def difference_statistics(reference, candidate):
+    """RMSE, means, NRMSE, and peak-normalized absolute error for one region.
+
+    NRMSE is sqrt(mean((candidate-reference)^2)) / sqrt(mean(reference^2))
+    over every linear RGB component. A zero reference RMS has an undefined
+    ratio: the value is 0 only when the candidate is exactly zero, otherwise
+    null. The peak denominator is max(1, max(abs(reference))).
+    """
     delta = candidate - reference
     ref_rms = float(np.sqrt(np.mean(reference * reference)))
     rmse = float(np.sqrt(np.mean(delta * delta)))
     mean_reference_luminance = float((reference @ LUMINANCE).mean())
     signed_luminance = float((delta @ LUMINANCE).mean())
+    peak = float(np.max(np.abs(reference)))
+    if ref_rms > 0.0:
+        nrmse = rmse / ref_rms
+    elif rmse == 0.0:
+        nrmse = 0.0
+    else:
+        nrmse = None
     return {
         "linear_rgb_rmse": rmse,
         "linear_rgb_mae": float(np.mean(np.abs(delta))),
@@ -63,6 +77,8 @@ def difference_statistics(reference, candidate):
         "signed_mean_luminance_candidate_minus_reference": signed_luminance,
         "reference_rgb_rms_normalizer": ref_rms,
         "linear_rgb_nrmse_ref_rms": rmse / ref_rms if ref_rms else None,
+        "linear_rgb_nrmse": nrmse,
+        "linear_rgb_max_normalized_abs": float(np.max(np.abs(delta))) / max(1.0, peak),
         "relative_signed_mean_luminance": signed_luminance / mean_reference_luminance
         if mean_reference_luminance else None,
     }
@@ -143,8 +159,22 @@ def evaluate_criteria(result, criteria):
             checks.append({"scope": scope, "metric": metric, "observed": observed,
                            "limit": limit, "passed": observed <= limit})
 
+        def check_nrmse(scope, observed, limit):
+            if isinstance(limit, bool) or not isinstance(limit, (float, int)) or not math.isfinite(limit) or limit < 0:
+                raise ValueError(f"invalid frozen limit for {scope}.linear_rgb_nrmse")
+            # A zero reference RMS leaves NRMSE undefined unless the candidate
+            # is exactly zero. That mismatch is a failed acceptance check.
+            if observed is None:
+                checks.append({"scope": scope, "metric": "linear_rgb_nrmse", "observed": None,
+                               "limit": float(limit), "passed": False})
+                return
+            check(scope, "linear_rgb_nrmse", observed, limit)
+
         def check_region(scope, statistics, limits):
             check(scope, "linear_rgb_rmse", statistics["linear_rgb_rmse"], limits["linear_rgb_rmse"])
+            check_nrmse(scope, statistics["linear_rgb_nrmse"], limits["linear_rgb_nrmse"])
+            check(scope, "linear_rgb_max_normalized_abs", statistics["linear_rgb_max_normalized_abs"],
+                  limits["linear_rgb_max_normalized_abs"])
             if len(limits["abs_mean_rgb"]) != 3:
                 raise ValueError(f"frozen RGB mean limits must have three components: {scope}")
             for channel in range(3):
