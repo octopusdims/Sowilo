@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <bit>
 #include <fstream>
 #include <limits>
+#include <locale>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -118,9 +120,10 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
     unsigned char *encoded = nullptr;
     const auto size = SaveEXRImageToMemory(&image, &header, &encoded, &error);
     const std::unique_ptr<unsigned char, decltype(&std::free)> memory(encoded, std::free);
-    std::string message = error ? error : "unknown encoder error";
-    if (error) FreeEXRErrorMessage(error);
-    if (!size) throw std::runtime_error("failed to encode EXR: " + path.string() + ": " + message);
+    const std::unique_ptr<const char, decltype(&FreeEXRErrorMessage)> error_message{error, FreeEXRErrorMessage};
+    if (!size)
+        throw std::runtime_error("failed to encode EXR: " + path.string() + ": " +
+                                 (error ? error : "unknown encoder error"));
     std::ofstream file(path, std::ios::binary);
     file.write(reinterpret_cast<const char *>(encoded), static_cast<std::streamsize>(size));
     file.close();
@@ -130,6 +133,7 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
 void write_ppm(const std::filesystem::path &path, const Film &film, ToneSettings settings, bool diagnostic) {
     const auto pixels = diagnostic ? diagnostic_pixels(film) : display_pixels(film, settings);
     std::ofstream file;
+    file.imbue(std::locale::classic());
     file.exceptions(std::ios::badbit | std::ios::failbit);
     file.open(path, std::ios::binary);
     file << "P6\n" << film.width() << ' ' << film.height() << "\n255\n";
@@ -138,6 +142,7 @@ void write_ppm(const std::filesystem::path &path, const Film &film, ToneSettings
 }
 void write_pfm(const std::filesystem::path &path, const Film &film) {
     std::ofstream file;
+    file.imbue(std::locale::classic());
     file.exceptions(std::ios::badbit | std::ios::failbit);
     file.open(path, std::ios::binary);
     file << "PF\n"

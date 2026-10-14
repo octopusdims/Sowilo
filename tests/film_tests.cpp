@@ -9,6 +9,7 @@
 #include <array>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <stdexcept>
 
 namespace {
@@ -33,6 +34,14 @@ struct TemporaryDirectory {
         std::error_code ec;
         std::filesystem::remove_all(path, ec);
     }
+};
+struct GroupedNumbers : std::numpunct<char> {
+    char do_thousands_sep() const override { return ','; }
+    std::string do_grouping() const override { return "\3"; }
+};
+struct GroupedLocale {
+    std::locale previous = std::locale::global(std::locale{std::locale::classic(), new GroupedNumbers});
+    ~GroupedLocale() { std::locale::global(previous); }
 };
 } // namespace
 int main() {
@@ -138,6 +147,21 @@ int main() {
             }
         ppm_file.close();
         pfm_file.close();
+        {
+            const GroupedLocale grouped;
+            for (const bool wide : {true, false}) {
+                const Film sized{wide ? 1234u : 1u, wide ? 1u : 1234u, std::vector<Vec3>(1234), 1};
+                write_ppm(ppm, sized);
+                write_pfm(pfm, sized);
+                for (const auto &path : {ppm, pfm}) {
+                    std::ifstream input(path, std::ios::binary);
+                    std::getline(input, line);
+                    std::getline(input, line);
+                    check(line == (wide ? "1234 1" : "1 1234"),
+                          "image dimensions must not use locale digit grouping");
+                }
+            }
+        }
         // Known middle-gray/half/white codes independently lock both file views.
         const Film patches{1, 1, {{.36f, 1.f, 2.f}}, 2};
         for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {

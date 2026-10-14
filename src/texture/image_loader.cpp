@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -16,6 +17,15 @@
 
 namespace sowilo {
 namespace {
+// Owns only headers populated by the decoder, including partial parse results.
+struct DecodedExrHeader {
+    EXRHeader value;
+    DecodedExrHeader() { InitEXRHeader(&value); }
+    ~DecodedExrHeader() { FreeEXRHeader(&value); }
+    DecodedExrHeader(const DecodedExrHeader &) = delete;
+    DecodedExrHeader &operator=(const DecodedExrHeader &) = delete;
+};
+
 struct DecodedImage {
     ImageRgb image;
     std::vector<float> alpha; // Empty when the source has no alpha channel.
@@ -66,19 +76,14 @@ bool exr_has_alpha(const std::vector<unsigned char> &bytes, const std::string &w
     const char *error = nullptr;
     EXRVersion version;
     if (ParseEXRVersionFromMemory(&version, bytes.data(), bytes.size()) != TINYEXR_SUCCESS) fail(where, "invalid EXR");
-    EXRHeader header;
-    InitEXRHeader(&header);
+    DecodedExrHeader owned_header;
+    auto &header = owned_header.value;
     const int status = ParseEXRHeaderFromMemory(&header, &version, bytes.data(), bytes.size(), &error);
-    if (status != TINYEXR_SUCCESS) {
-        const std::string message = error ? error : "invalid EXR";
-        if (error) FreeEXRErrorMessage(error);
-        FreeEXRHeader(&header);
-        fail(where, message);
-    }
+    const std::unique_ptr<const char, decltype(&FreeEXRErrorMessage)> error_message{error, FreeEXRErrorMessage};
+    if (status != TINYEXR_SUCCESS) fail(where, error ? error : "invalid EXR");
     bool found = false;
     for (int i = 0; i < header.num_channels; ++i)
         if (std::string{header.channels[i].name} == "A") found = true;
-    FreeEXRHeader(&header);
     return found;
 }
 DecodedImage load_exr(const std::vector<unsigned char> &bytes, const std::string &where) {
@@ -87,12 +92,9 @@ DecodedImage load_exr(const std::vector<unsigned char> &bytes, const std::string
     int width = 0, height = 0;
     const char *error = nullptr;
     const auto status = LoadEXRFromMemory(&rgba, &width, &height, bytes.data(), bytes.size(), &error);
-    if (status != TINYEXR_SUCCESS) {
-        const std::string message = error ? error : "invalid EXR";
-        if (error) FreeEXRErrorMessage(error);
-        fail(where, message);
-    }
-    const std::unique_ptr<float, decltype(&free)> pixels{rgba, free};
+    const std::unique_ptr<const char, decltype(&FreeEXRErrorMessage)> error_message{error, FreeEXRErrorMessage};
+    const std::unique_ptr<float, decltype(&std::free)> pixels{rgba, std::free};
+    if (status != TINYEXR_SUCCESS) fail(where, error ? error : "invalid EXR");
     if (width <= 0 || height <= 0) fail(where, "invalid EXR dimensions");
     DecodedImage result{ImageRgb{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}}, {}};
     result.image.pixels.resize(result.image.width * static_cast<std::size_t>(result.image.height));

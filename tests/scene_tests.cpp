@@ -390,6 +390,13 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto exr = temp / "linear.exr";
     const char *error = nullptr;
     check(SaveEXR(exr_rgb, 1, 1, 3, 0, exr.string().c_str(), &error) == TINYEXR_SUCCESS, "write EXR fixture");
+    // Exercise header parsing and pixel decoding failures after a valid EXR version.
+    for (const auto retained_bytes : {std::uintmax_t{8}, std::filesystem::file_size(exr) - 1}) {
+        const auto truncated = temp / "truncated.exr";
+        std::filesystem::copy_file(exr, truncated, std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::resize_file(truncated, retained_bytes);
+        rejects([&] { (void)load_texture_image(truncated); }, "truncated.exr");
+    }
     const auto exr_image = load_texture_image(exr);
     check(exr_image.image.width == 1 && exr_image.image.height == 1 && near(exr_image.pixel(0), {.25f, .5f, 1.f}),
           "EXR keeps linear reflectance");
