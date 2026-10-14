@@ -106,6 +106,8 @@ class TextureUploadBatch {
     }
     TextureUploadBatch(const TextureUploadBatch &) = delete;
     TextureUploadBatch &operator=(const TextureUploadBatch &) = delete;
+    TextureUploadBatch(TextureUploadBatch &&) = delete;
+    TextureUploadBatch &operator=(TextureUploadBatch &&) = delete;
     ~TextureUploadBatch() {
         // Unsubmitted commands can be discarded. Submitted resources must stay
         // alive even when preparation fails; finish() is the error-reporting join.

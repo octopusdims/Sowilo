@@ -2,9 +2,40 @@
 #include "camera/perspective.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/bounds.hpp"
+#include "volume/region.hpp"
+#include <algorithm>
 #include <set>
 
 namespace sowilo {
+namespace {
+Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
+    if (id >= host.media.size()) throw std::invalid_argument("boundary/camera medium index out of range");
+    Volume region{.name = host.media[id].name,
+                  .medium_index = id,
+                  .object_to_world = host.media[id].object_to_world,
+                  .boundary_medium = true};
+    const auto &medium = host.media[id];
+    const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && medium_absorbs(medium);
+    if (medium.kind == MediumKind::Homogeneous &&
+        (std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f || thermal_source)) {
+        Bounds proposal;
+        bool bounded = false;
+        const auto world_to_local = inverse_affine(region.object_to_world);
+        for (const auto &instance : host.instances)
+            if (instance.medium_interface &&
+                (instance.medium_interface->interior == id || instance.medium_interface->exterior == id)) {
+                const auto &mesh = host.meshes.at(instance.mesh_index);
+                if (mesh.vertices.empty()) continue;
+                const auto bounds = mesh_bounds(mesh).transformed(world_to_local * instance.object_to_world);
+                proposal.extend(bounds.lower);
+                proposal.extend(bounds.upper);
+                bounded = true;
+            }
+        if (bounded) region.bounds = {proposal.lower, proposal.upper};
+    }
+    return region;
+}
+}
 
 RenderResources prepare_render_resources(const runes::Device &device, const HostScene &host,
                                          const RenderSettings &settings, const PreparationObserver &observer,
@@ -33,43 +64,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
             boundary_media.insert(instance.medium_interface->exterior);
         }
     boundary_media.erase(~0u);
-    for (auto id : boundary_media) {
-        if (id >= host.media.size()) throw std::invalid_argument("boundary/camera medium index out of range");
-        Volume region{.name = host.media[id].name,
-                      .medium_index = id,
-                      .object_to_world = host.media[id].object_to_world,
-                      .boundary_medium = true};
-        const auto &medium = host.media[id];
-        bool absorbing = std::max({medium.sigma_a.x, medium.sigma_a.y, medium.sigma_a.z}) > 0.f;
-        if (medium.material) {
-            absorbing = false;
-            if (medium.material->albedo) {
-                const auto st = material_extinction_upper(*medium.material), a = medium.material->albedo->lower;
-                // Determine support before multiplying coefficients. A tiny
-                // per-unit absorption can remain nonzero after density scaling.
-                absorbing = (st.x > 0.f && a.x < 1.f) || (st.y > 0.f && a.y < 1.f) || (st.z > 0.f && a.z < 1.f);
-            }
-        }
-        const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && absorbing;
-        if (medium.kind == MediumKind::Homogeneous &&
-            (std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f || thermal_source)) {
-            Bounds proposal;
-            bool bounded = false;
-            const auto world_to_local = inverse_affine(region.object_to_world);
-            for (const auto &instance : host.instances)
-                if (instance.medium_interface &&
-                    (instance.medium_interface->interior == id || instance.medium_interface->exterior == id)) {
-                    const auto &mesh = host.meshes.at(instance.mesh_index);
-                    if (mesh.vertices.empty()) continue;
-                    const auto bounds = mesh_bounds(mesh).transformed(world_to_local * instance.object_to_world);
-                    proposal.extend(bounds.lower);
-                    proposal.extend(bounds.upper);
-                    bounded = true;
-                }
-            if (bounded) region.bounds = {proposal.lower, proposal.upper};
-        }
-        regions.push_back(region);
-    }
+    for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id));
     if (!regions.empty())
         result.volumes = upload_compact_volumes(device, host.media, regions, metrics, settings.volume_control);
     StartupTimer lighting{metrics, "lighting_and_sampler_prepare"};

@@ -1,4 +1,5 @@
 #include "app/run_log.hpp"
+#include "core/path.hpp"
 #include <chrono>
 #include <ctime>
 #include <iomanip>
@@ -42,7 +43,7 @@ void RunLog::open(const std::filesystem::path &path) {
     path_ = path;
     failed_ = false;
     file_.open(path, std::ios::binary | std::ios::trunc);
-    if (!file_) throw std::runtime_error("cannot open log: " + path.string());
+    if (!file_) throw std::runtime_error("cannot open log: " + utf8_path(path));
     sink_ = &file_;
 }
 void RunLog::record(std::string_view level, std::string_view category, std::string_view message) {
@@ -55,7 +56,7 @@ void RunLog::record(std::string_view level, std::string_view category, std::stri
     }
     if (failed_ || !*sink_) {
         failed_ = true;
-        errors_ << "\n[ERROR] [log] failed to write " << path_.string() << "; continuing without file logging\n"
+        errors_ << "\n[ERROR] [log] failed to write " << utf8_path(path_) << "; continuing without file logging\n"
                 << std::flush;
         if (file_.is_open()) file_.close();
     }

@@ -9,7 +9,7 @@ namespace sowilo::gpu::volume {
 // Prepared only at a real scattering point. Physical RGB weights and scalar
 // proposal masses use the same complete region set and local phase closures.
 class PreparedScatteringEvent {
-    static constexpr unsigned region_capacity = 64;
+    static constexpr unsigned region_capacity = volume_table::logical_region_limit;
     RuntimeMediumRayQuery query_;
     // This event alone owns traversal scratch for its immutable RayPoint.
     // Repeated overflow visits reuse the active-set state, never another

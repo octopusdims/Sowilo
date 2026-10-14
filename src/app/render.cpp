@@ -34,6 +34,74 @@ void cancel(int) { cancelled = 1; }
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
+struct SubmissionTotals {
+    double cpu = 0.;
+    double gpu = 0.;
+    bool gpu_available = false;
+};
+SubmissionTotals completed_submissions(const Json &submissions) {
+    SubmissionTotals totals;
+    totals.gpu_available = !submissions.empty();
+    for (const auto &batch : submissions) {
+        totals.cpu += batch["cpu_ms"].get<double>();
+        if (batch["gpu_ms"].is_null())
+            totals.gpu_available = false;
+        else
+            totals.gpu += batch["gpu_ms"].get<double>();
+    }
+    return totals;
+}
+void print_timing_summary(const RenderOptions &options, Clock::time_point start, const Json &stages,
+                          const Json &preparation_phases, const StartupMetrics &startup, const Json &submissions,
+                          double first_image_ms) {
+    if (!options.show_timing) return;
+    std::cout << "Stage timings (CPU wall time, ms):\n";
+    for (const auto &[name, value] : stages.items()) std::cout << "  " << name << ": " << value << '\n';
+    std::cout << "  total: " << elapsed(start) << '\n';
+    std::cout << "Preparation phases (nested, ms): " << preparation_phases.dump() << '\n';
+    std::cout << "Startup operations: " << startup_diagnostics(startup).dump() << '\n';
+    const auto totals = completed_submissions(submissions);
+    std::cout << "Completed submission CPU: " << totals.cpu << " ms; GPU: ";
+    if (totals.gpu_available)
+        std::cout << totals.gpu << " ms\n";
+    else
+        std::cout << "unavailable\n";
+    std::cout << "First completed submission from start: ";
+    if (!submissions.empty())
+        std::cout << first_image_ms << " ms\n";
+    else
+        std::cout << "unavailable\n";
+}
+// output_target names the file in progress so a thrown write can report it.
+// written collects files that finished.
+void write_render_images(const RenderOptions &options, const OutputPlan &outputs, const Film &film,
+                         const MegaPathIntegrator &renderer, RunLog &log, std::string &output_target,
+                         std::vector<std::string> &written) {
+    output_target = utf8_path(outputs.beauty);
+    if (outputs.beauty.has_parent_path()) std::filesystem::create_directories(outputs.beauty.parent_path());
+    const auto write_image = [&](const std::filesystem::path &path, const Film &image, bool diagnostic) {
+        output_target = utf8_path(path);
+        switch (options.film) {
+        case FilmFormat::Ppm:
+            write_ppm(path, image, options.tone, diagnostic);
+            break;
+        case FilmFormat::Pfm:
+            write_pfm(path, image);
+            break;
+        case FilmFormat::Exr:
+            write_exr(path, image);
+            break;
+        case FilmFormat::Png:
+            write_png(path, image, options.tone, diagnostic);
+            break;
+        }
+        written.push_back(output_target);
+        log.record("INFO", "output", "wrote " + written.back());
+    };
+    write_image(outputs.beauty, film, false);
+    for (const auto &aov : outputs.aovs) write_image(aov.path, renderer.aov(aov.kind), true);
+    output_target.clear();
+}
 } // namespace
 
 int run_render(const runes::Context &context, RenderOptions o, const std::filesystem::path &default_log,
@@ -49,46 +117,13 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
     Json stages = {{"validate_plan", validation_ms}}, submissions = Json::array();
     Json preparation_phases = Json::object(), preview_updates = Json::array();
     StartupMetrics startup;
-    auto startup_details = [&] {
-        const auto metrics = startup.snapshot();
-        return Json{{"cpu_operation_ms", metrics.cpu_ms},
-                    {"gpu_submission_ms", metrics.gpu_ms},
-                    {"counts", metrics.counts},
-                    {"scope",
-                     "aggregated operations overlap with parent stages and GPU work; do not sum into total wall time"}};
-    };
     std::string current = "open log";
     std::string output_target;
     std::uint32_t completed = 0;
     double first_image_ms = 0.;
     std::vector<std::string> written;
-    auto timing_summary = [&] {
-        if (o.show_timing) {
-            std::cout << "Stage timings (CPU wall time, ms):\n";
-            for (auto &[name, value] : stages.items()) std::cout << "  " << name << ": " << value << '\n';
-            std::cout << "  total: " << elapsed(start) << '\n';
-            std::cout << "Preparation phases (nested, ms): " << preparation_phases.dump() << '\n';
-            std::cout << "Startup operations: " << startup_details().dump() << '\n';
-            double cpu = 0., gpu = 0.;
-            bool gpu_available = !submissions.empty();
-            for (const auto &batch : submissions) {
-                cpu += batch["cpu_ms"].get<double>();
-                if (batch["gpu_ms"].is_null())
-                    gpu_available = false;
-                else
-                    gpu += batch["gpu_ms"].get<double>();
-            }
-            std::cout << "Completed submission CPU: " << cpu << " ms; GPU: ";
-            if (gpu_available)
-                std::cout << gpu << " ms\n";
-            else
-                std::cout << "unavailable\n";
-            std::cout << "First completed submission from start: ";
-            if (!submissions.empty())
-                std::cout << first_image_ms << " ms\n";
-            else
-                std::cout << "unavailable\n";
-        }
+    const auto timing_summary = [&] {
+        print_timing_summary(o, start, stages, preparation_phases, startup, submissions, first_image_ms);
     };
     auto stage = [&](const char *name, auto &&work) {
         current = name;
@@ -183,7 +218,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             } else
                 prepare();
         });
-        log.record("INFO", "startup", startup_details().dump());
+        log.record("INFO", "startup", startup_diagnostics(startup).dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
         const Json preparation{{"scene_upload_build_cpu_ms", gpu_scene.upload_build_ms},
                                {"as_build_cpu_ms", gpu_scene.as_build_ms},
@@ -201,13 +236,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                            [&](const BatchStatistics &batch) {
                                                completed = batch.completed_spp;
                                                if (submissions.empty()) first_image_ms = elapsed(start);
-                                               Json record{{"first_sample", batch.first_sample},
-                                                           {"sample_count", batch.sample_count},
-                                                           {"completed_spp", completed},
-                                                           {"cpu_ms", batch.cpu_ms},
-                                                           {"gpu_ms", nullptr},
-                                                           {"elapsed_ms", batch.elapsed_ms}};
-                                               if (batch.gpu_ms) record["gpu_ms"] = *batch.gpu_ms;
+                                               auto record = render_submission_record(batch);
                                                log.record("INFO", "submission", record.dump());
                                                submissions.push_back(std::move(record));
                                            },
@@ -245,32 +274,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         }
         if constexpr (numerical_checks) stage("validate_result", [&] { renderer->validate(); });
         const auto film = renderer->film();
-        stage("write_images", [&] {
-            output_target = utf8_path(outputs.beauty);
-            if (outputs.beauty.has_parent_path()) std::filesystem::create_directories(outputs.beauty.parent_path());
-            auto write_image = [&](const std::filesystem::path &path, const Film &image, bool diagnostic) {
-                output_target = utf8_path(path);
-                switch (o.film) {
-                case FilmFormat::Ppm:
-                    write_ppm(path, image, o.tone, diagnostic);
-                    break;
-                case FilmFormat::Pfm:
-                    write_pfm(path, image);
-                    break;
-                case FilmFormat::Exr:
-                    write_exr(path, image);
-                    break;
-                case FilmFormat::Png:
-                    write_png(path, image, o.tone, diagnostic);
-                    break;
-                }
-                written.push_back(output_target);
-                log.record("INFO", "output", "wrote " + written.back());
-            };
-            write_image(outputs.beauty, film, false);
-            for (const auto &aov : outputs.aovs) write_image(aov.path, renderer->aov(aov.kind), true);
-            output_target.clear();
-        });
+        stage("write_images", [&] { write_render_images(o, outputs, film, *renderer, log, output_target, written); });
         Json metadata = configuration;
         metadata["numerics"] = {{"enabled", numerical_checks}, {"failed_pixels", 0}};
 
@@ -297,7 +301,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             {{"scene_load_cpu_ms", stages["load_scene"]},
              {"first_completed_submission_cpu_ms", first_image_ms},
              {"preparation_phases_cpu_ms", preparation_phases},
-             {"startup", startup_details()},
+             {"startup", startup_diagnostics(startup)},
              {"total_through_image_output_cpu_ms", elapsed(start)},
              {"stages_cpu_ms", stages},
              {"submissions", submissions},
@@ -330,8 +334,8 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         progress.finish(completed);
         log.record("ERROR", "stage", current + " failed: " + e.what());
         log.record("ERROR", "run",
-                   "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump() +
-                       "; preparation=" + preparation_phases.dump() + "; startup=" + startup_details().dump());
+                   "total " + std::to_string(elapsed(start)) + " ms; stages=" + stages.dump() + "; preparation=" +
+                       preparation_phases.dump() + "; startup=" + startup_diagnostics(startup).dump());
         std::cerr << "Sowilo: " << current << " failed: " << e.what() << '\n';
         if (!output_target.empty()) {
             std::cerr << "Failed output: " << output_target << '\n';

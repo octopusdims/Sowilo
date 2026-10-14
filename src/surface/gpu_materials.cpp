@@ -139,9 +139,7 @@ struct MaterialPreparation {
             const auto where = "checker '" + checker.name + "'";
             valid(reflectance(checker.even) && reflectance(checker.odd), where,
                   "colors must be finite reflectances in [0,1]");
-            valid(std::isfinite(checker.uv_scale.x) && std::isfinite(checker.uv_scale.y) &&
-                      std::isfinite(checker.uv_offset.x) && std::isfinite(checker.uv_offset.y),
-                  where, "UV scale and offset must be finite");
+            valid(finite(checker.uv_scale) && finite(checker.uv_offset), where, "UV scale and offset must be finite");
         }
     }
     std::pair<std::uint32_t, std::uint32_t> compile_texture(std::uint32_t root, TextureValue type,

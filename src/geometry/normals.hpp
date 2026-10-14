@@ -17,7 +17,7 @@ inline TriangleNormals triangle_normals(const GpuScene &scene, U instance, const
     auto normal = [&](U index) {
         const auto source = scene.normals->read(index);
         Var<runes::float3> n = ng.load();
-        if_((cast<unsigned>(extract<3>(source)) & 1u) != 0u, [&] {
+        if_((cast<unsigned>(extract<3>(source)) & authored_normal_bit) != 0u, [&] {
             n.store(inverse.transpose_vector(xyz(source)));
             if_((flags & WeightedNormals) == 0u, [&] {
                 const auto magnitude = absolute_max(n.load());

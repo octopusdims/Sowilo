@@ -36,7 +36,8 @@ FieldAsset prepare_field_asset(const nanovdb::GridHandle<nanovdb::HostBuffer> &h
     const auto *source = handle.grid<float>();
     if (!source || handle.gridCount() != 1) bad("expected one FP32 grid");
     const auto size = handle.bufferSize();
-    if (size > 0xffffffe0ull || size % sizeof(std::uint32_t)) bad("buffer exceeds 32-bit device addressing");
+    if (size > nano_layout::max_grid_bytes || size % sizeof(std::uint32_t))
+        bad("buffer exceeds 32-bit device addressing");
     FieldAsset result;
     result.index_to_object = index_to_object;
     result.object_to_index = inverse_affine(index_to_object);

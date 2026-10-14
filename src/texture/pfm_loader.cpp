@@ -1,4 +1,5 @@
 #include "texture/pfm_loader.hpp"
+#include "core/path.hpp"
 
 #include <bit>
 #include <fstream>
@@ -9,10 +10,6 @@ namespace sowilo {
 namespace {
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
-}
-std::string location(const std::filesystem::path &path) {
-    const auto utf8 = path.generic_u8string();
-    return {utf8.begin(), utf8.end()};
 }
 std::string trim(std::string line) {
     if (const auto comment = line.find('#'); comment != std::string::npos) line.resize(comment);
@@ -27,7 +24,7 @@ void no_extra(std::istringstream &stream, const std::string &where) {
 } // namespace
 
 ImageRgb load_pfm(const std::filesystem::path &path) {
-    const auto where = location(path);
+    const auto where = utf8_path(path);
     std::ifstream input(path, std::ios::binary);
     if (!input) fail(where, "cannot open PFM");
     auto header_line = [&] {
@@ -65,9 +62,7 @@ ImageRgb load_pfm(const std::filesystem::path &path) {
             const auto source = (static_cast<std::size_t>(result.height - y - 1) * result.width + x) * 3;
             auto component = [&](unsigned c) {
                 std::uint32_t bits = data[source + c];
-                if (swap)
-                    bits = ((bits & 0xffu) << 24u) | ((bits & 0xff00u) << 8u) | ((bits >> 8u) & 0xff00u) |
-                           ((bits >> 24u) & 0xffu);
+                if (swap) bits = std::byteswap(bits);
                 const float value = std::bit_cast<float>(bits) * std::abs(scale);
                 if (!std::isfinite(value) || value < 0.f) fail(where, "PFM radiance must be finite and nonnegative");
                 return value;

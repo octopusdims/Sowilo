@@ -34,6 +34,11 @@ struct GpuVolumeAggregate {
 };
 [[nodiscard]] HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion>, std::uint32_t medium_count);
 [[nodiscard]] GpuVolumeAggregate upload_volume_aggregate(const runes::Device &, const HostVolumeAggregate &);
+// Branch nodes store this sentinel instead of a region id. It is also the uint32 index limit.
+inline constexpr std::uint32_t aggregate_branch = ~std::uint32_t{0};
+// Near-first traversal keeps one pending far child per level. Upload rejects deeper trees.
+inline constexpr unsigned aggregate_pending_limit = 64;
+inline constexpr float uncullable_ray_bias = std::numeric_limits<float>::max();
 } // namespace sowilo
 
 namespace sowilo::gpu::volume {
@@ -41,6 +46,134 @@ struct AggregateInterval {
     Var<float> begin = 0.f, end = 0.f;
     Var<bool> hit = false;
 };
+namespace detail {
+inline void clip_closed_slab(AggregateInterval &result, F o, F d, F lo, F hi) {
+    if_else(
+        d == 0.f, [&] { result.hit.store(result.hit.load() & (o >= lo) & (o <= hi)); },
+        [&] {
+            const auto a = (lo - o) / d, b = (hi - o) / d;
+            result.begin.store(maximum(result.begin.load(), minimum(a, b)));
+            result.end.store(minimum(result.end.load(), maximum(a, b)));
+        });
+}
+inline void clip_closed_aabb(AggregateInterval &result, V3 origin, V3 direction, V3 lower, V3 upper) {
+    // Preserve the generic AABB-only API's arithmetic and closed support.
+    clip_closed_slab(result, extract<0>(origin), extract<0>(direction), extract<0>(lower), extract<0>(upper));
+    clip_closed_slab(result, extract<1>(origin), extract<1>(direction), extract<1>(lower), extract<1>(upper));
+    clip_closed_slab(result, extract<2>(origin), extract<2>(direction), extract<2>(lower), extract<2>(upper));
+    result.hit.store(result.hit.load() & (result.begin.load() <= result.end.load()));
+}
+inline Float component_abs_max(V3 v) {
+    return maximum_component(make_float3(absolute(extract<0>(v)), absolute(extract<1>(v)), absolute(extract<2>(v))));
+}
+// Directed rounding remains conservative when native arithmetic flushes a
+// subnormal endpoint: round towards a normal value or zero instead.
+inline Float round_flushed_outward(F value, bool up) {
+    Var<float> rounded = up ? next_float_up(value) : next_float_down(value);
+    constexpr std::uint32_t magnitude_mask = 0x7fffffffu;
+    constexpr std::uint32_t sign_mask = 0x80000000u;
+    constexpr std::uint32_t smallest_normal = 0x00800000u;
+    const auto bits = bitcast<std::uint32_t>(rounded.load());
+    if_((bits & magnitude_mask) < smallest_normal, [&] {
+        if (up)
+            if_else((bits & sign_mask) == 0u, [&] { rounded.store(std::numeric_limits<float>::min()); },
+                    [&] { rounded.store(0.f); });
+        else
+            if_else((bits & sign_mask) != 0u, [&] { rounded.store(-std::numeric_limits<float>::min()); },
+                    [&] { rounded.store(0.f); });
+    });
+    return rounded.load();
+}
+inline void clip_cone_halfspace(AggregateInterval &result, Var<bool> &uncertain, bool lower_side, F d, F boundary, F o,
+                                F e_origin, F e_direction) {
+    const auto slope =
+        lower_side ? round_flushed_outward(d + e_direction, true) : round_flushed_outward(d - e_direction, false);
+    const auto offset = lower_side ? round_flushed_outward(round_flushed_outward(boundary - o, false) - e_origin, false)
+                                   : round_flushed_outward(round_flushed_outward(boundary - o, true) + e_origin, true);
+    if_else(
+        !isfinite(slope) | !isfinite(offset), [&] { uncertain.store(true); },
+        [&] {
+            if_else(
+                slope == 0.f,
+                [&] { result.hit.store(result.hit.load() & (lower_side ? (offset <= 0.f) : (offset >= 0.f))); },
+                [&] {
+                    const auto quotient = offset / slope;
+                    if_else(
+                        !isfinite(quotient), [&] { uncertain.store(true); },
+                        [&] {
+                            const auto entering = lower_side ? (slope > 0.f) : (slope < 0.f);
+                            const auto enter = round_flushed_outward(quotient, false),
+                                       exit = round_flushed_outward(quotient, true);
+                            if_else(
+                                !isfinite(enter) | !isfinite(exit), [&] { uncertain.store(true); },
+                                [&] {
+                                    if_else(
+                                        entering, [&] { result.begin.store(maximum(result.begin.load(), enter)); },
+                                        [&] { result.end.store(minimum(result.end.load(), exit)); });
+                                });
+                        });
+                });
+        });
+}
+inline void clip_cone_axis(AggregateInterval &result, Var<bool> &uncertain, F o, F d, F lo, F hi, F e_origin,
+                           F e_direction, F direction_norm) {
+    if_(!uncertain.load(), [&] {
+        if_else(
+            direction_norm == 0.f,
+            [&] {
+                const auto a = round_flushed_outward(lo - e_origin, false);
+                const auto b = round_flushed_outward(hi + e_origin, true);
+                if_else(
+                    !isfinite(a) | !isfinite(b), [&] { uncertain.store(true); },
+                    [&] { result.hit.store(result.hit.load() & (o >= a) & (o <= b)); });
+            },
+            [&] {
+                // Solve the widening cone's two signed halfspaces, rather than
+                // expanding by limit (which may be FLT_MAX).
+                clip_cone_halfspace(result, uncertain, true, d, lo, o, e_origin, e_direction);
+                if_(!uncertain.load(),
+                    [&] { clip_cone_halfspace(result, uncertain, false, d, hi, o, e_origin, e_direction); });
+            });
+    });
+}
+inline void clip_widening_cone(AggregateInterval &result, V3 origin, V3 direction, V3 lower, V3 upper, F begin, F limit,
+                               F k, F bias) {
+    const Bool valid = result.hit.load();
+    Var<bool> uncertain = (bias == uncullable_ray_bias) | !isfinite(k) | !isfinite(bias);
+    const auto origin_norm = component_abs_max(origin), direction_norm = component_abs_max(direction);
+    const auto e_origin = round_flushed_outward(round_flushed_outward(k * origin_norm, true) + bias, true);
+    Var<float> e_direction = 0.f;
+    if_(k > 0.f, [&] { e_direction.store(round_flushed_outward(k * direction_norm, true)); });
+    uncertain.store(uncertain.load() | !isfinite(e_origin) | !isfinite(e_direction.load()));
+    // Record the conservative clip once; each axis retains its original
+    // arithmetic and x/y/z order, including the sticky uncertain state.
+    for_(3u, [&](UInt axis_index) {
+        Var<float> o = extract<0>(origin), d = extract<0>(direction), lo = extract<0>(lower), hi = extract<0>(upper);
+        if_(axis_index == 1u, [&] {
+            o.store(extract<1>(origin));
+            d.store(extract<1>(direction));
+            lo.store(extract<1>(lower));
+            hi.store(extract<1>(upper));
+        });
+        if_(axis_index == 2u, [&] {
+            o.store(extract<2>(origin));
+            d.store(extract<2>(direction));
+            lo.store(extract<2>(lower));
+            hi.store(extract<2>(upper));
+        });
+        clip_cone_axis(result, uncertain, o.load(), d.load(), lo.load(), hi.load(), e_origin, e_direction.load(),
+                       direction_norm);
+    });
+    if_else(
+        uncertain.load(),
+        [&] {
+            result.begin.store(begin);
+            result.end.store(limit);
+            result.hit.store(valid);
+        },
+        [&] { result.hit.store(result.hit.load() & (result.begin.load() <= result.end.load())); });
+}
+}
 inline AggregateInterval aggregate_interval(V3 origin, V3 direction, F limit, V3 lower, V3 upper, F begin = Float{0.f},
                                             F k = Float{0.f}, F bias = Float{0.f}) {
     AggregateInterval result;
@@ -48,138 +181,8 @@ inline AggregateInterval aggregate_interval(V3 origin, V3 direction, F limit, V3
     result.end.store(limit);
     result.hit.store(finite3(origin) & finite3(direction) & isfinite(limit) & isfinite(begin) & (begin >= 0.f) &
                      (limit >= begin));
-    auto axis = [&](F o, F d, F lo, F hi) {
-        if_else(
-            d == 0.f, [&] { result.hit.store(result.hit.load() & (o >= lo) & (o <= hi)); },
-            [&] {
-                const auto a = (lo - o) / d, b = (hi - o) / d;
-                result.begin.store(maximum(result.begin.load(), minimum(a, b)));
-                result.end.store(minimum(result.end.load(), maximum(a, b)));
-            });
-    };
-    if_else(
-        (k == 0.f) & (bias == 0.f),
-        [&] {
-            // Preserve the generic AABB-only API's arithmetic and closed support.
-            axis(extract<0>(origin), extract<0>(direction), extract<0>(lower), extract<0>(upper));
-            axis(extract<1>(origin), extract<1>(direction), extract<1>(lower), extract<1>(upper));
-            axis(extract<2>(origin), extract<2>(direction), extract<2>(lower), extract<2>(upper));
-            result.hit.store(result.hit.load() & (result.begin.load() <= result.end.load()));
-        },
-        [&] {
-            const Bool valid = result.hit.load();
-            Var<bool> uncertain = (bias == std::numeric_limits<float>::max()) | !isfinite(k) | !isfinite(bias);
-            auto norm = [](V3 v) {
-                return maximum_component(
-                    make_float3(absolute(extract<0>(v)), absolute(extract<1>(v)), absolute(extract<2>(v))));
-            };
-            // Directed rounding remains conservative when native arithmetic flushes
-            // a subnormal endpoint: round towards a normal value or zero instead.
-            auto outward = [](F value, bool up) {
-                Var<float> rounded = up ? next_float_up(value) : next_float_down(value);
-                const auto bits = bitcast<std::uint32_t>(rounded.load());
-                if_((bits & 0x7fffffffu) < 0x00800000u, [&] {
-                    if (up)
-                        if_else((bits & 0x80000000u) == 0u, [&] { rounded.store(std::numeric_limits<float>::min()); },
-                                [&] { rounded.store(0.f); });
-                    else
-                        if_else((bits & 0x80000000u) != 0u, [&] { rounded.store(-std::numeric_limits<float>::min()); },
-                                [&] { rounded.store(0.f); });
-                });
-                return rounded.load();
-            };
-            const auto origin_norm = norm(origin), direction_norm = norm(direction);
-            const auto e_origin = outward(outward(k * origin_norm, true) + bias, true);
-            Var<float> e_direction = 0.f;
-            if_(k > 0.f, [&] { e_direction.store(outward(k * direction_norm, true)); });
-            uncertain.store(uncertain.load() | !isfinite(e_origin) | !isfinite(e_direction.load()));
-            auto cone_axis = [&](F o, F d, F lo, F hi) {
-                if_(!uncertain.load(), [&] {
-                    if_else(
-                        direction_norm == 0.f,
-                        [&] {
-                            const auto a = outward(lo - e_origin, false), b = outward(hi + e_origin, true);
-                            if_else(
-                                !isfinite(a) | !isfinite(b), [&] { uncertain.store(true); },
-                                [&] { result.hit.store(result.hit.load() & (o >= a) & (o <= b)); });
-                        },
-                        [&] {
-                            // Solve the widening cone's two signed halfspaces, rather
-                            // than expanding by limit (which may be FLT_MAX).
-                            auto halfspace = [&](bool lower_side) {
-                                const auto a = lower_side ? outward(d + e_direction.load(), true)
-                                                          : outward(d - e_direction.load(), false);
-                                const auto b = lower_side ? outward(outward(lo - o, false) - e_origin, false)
-                                                          : outward(outward(hi - o, true) + e_origin, true);
-                                if_else(
-                                    !isfinite(a) | !isfinite(b), [&] { uncertain.store(true); },
-                                    [&] {
-                                        if_else(
-                                            a == 0.f,
-                                            [&] {
-                                                result.hit.store(result.hit.load() &
-                                                                 (lower_side ? (b <= 0.f) : (b >= 0.f)));
-                                            },
-                                            [&] {
-                                                const auto quotient = b / a;
-                                                if_else(
-                                                    !isfinite(quotient), [&] { uncertain.store(true); },
-                                                    [&] {
-                                                        const auto entering = lower_side ? (a > 0.f) : (a < 0.f);
-                                                        const auto enter = outward(quotient, false),
-                                                                   exit = outward(quotient, true);
-                                                        if_else(
-                                                            !isfinite(enter) | !isfinite(exit),
-                                                            [&] { uncertain.store(true); },
-                                                            [&] {
-                                                                if_else(
-                                                                    entering,
-                                                                    [&] {
-                                                                        result.begin.store(
-                                                                            maximum(result.begin.load(), enter));
-                                                                    },
-                                                                    [&] {
-                                                                        result.end.store(
-                                                                            minimum(result.end.load(), exit));
-                                                                    });
-                                                            });
-                                                    });
-                                            });
-                                    });
-                            };
-                            halfspace(true);
-                            if_(!uncertain.load(), [&] { halfspace(false); });
-                        });
-                });
-            };
-            // Record the conservative clip once; each axis retains its original
-            // arithmetic and x/y/z order, including the sticky uncertain state.
-            for_(3u, [&](UInt axis_index) {
-                Var<float> o = extract<0>(origin), d = extract<0>(direction), lo = extract<0>(lower),
-                           hi = extract<0>(upper);
-                if_(axis_index == 1u, [&] {
-                    o.store(extract<1>(origin));
-                    d.store(extract<1>(direction));
-                    lo.store(extract<1>(lower));
-                    hi.store(extract<1>(upper));
-                });
-                if_(axis_index == 2u, [&] {
-                    o.store(extract<2>(origin));
-                    d.store(extract<2>(direction));
-                    lo.store(extract<2>(lower));
-                    hi.store(extract<2>(upper));
-                });
-                cone_axis(o.load(), d.load(), lo.load(), hi.load());
-            });
-            if_else(
-                uncertain.load(),
-                [&] {
-                    result.begin.store(begin);
-                    result.end.store(limit);
-                    result.hit.store(valid);
-                },
-                [&] { result.hit.store(result.hit.load() & (result.begin.load() <= result.end.load())); });
-        });
+    if_else((k == 0.f) & (bias == 0.f), [&] { detail::clip_closed_aabb(result, origin, direction, lower, upper); },
+            [&] { detail::clip_widening_cone(result, origin, direction, lower, upper, begin, limit, k, bias); });
     return result;
 }
 // Stackless preorder traversal has no compile-time loop over scene instances.
@@ -200,7 +203,7 @@ void visit_aggregate_ray(const GpuVolumeAggregate &aggregate, V3 origin, V3 dire
         // The median host builder's uint32-sized tree has at most 33 levels;
         // upload validation also bounds depth before this private stack is used.
         if (nearest) {
-            Array<std::uint32_t, 64> pending;
+            Array<std::uint32_t, aggregate_pending_limit> pending;
             Var<std::uint32_t> pending_count = 0u;
             Var<bool> remaining = node.load() < extract<1>(root);
             auto hit_node = [&](U index) {
@@ -217,7 +220,7 @@ void visit_aggregate_ray(const GpuVolumeAggregate &aggregate, V3 origin, V3 dire
                        Var<bool> moved = false;
                        if_(interval.hit.load(), [&] {
                            if_else(
-                               extract<0>(entry) == ~0u,
+                               extract<0>(entry) == aggregate_branch,
                                [&] {
                                    const auto left = node.load() + 1u;
                                    const auto right = extract<1>(aggregate.meta->read(left));
@@ -275,7 +278,7 @@ void visit_aggregate_ray(const GpuVolumeAggregate &aggregate, V3 origin, V3 dire
                            interval.hit.load(),
                            [&] {
                                if_else(
-                                   extract<0>(entry) == ~0u, [&] { node.store(node.load() + (1u)); },
+                                   extract<0>(entry) == aggregate_branch, [&] { node.store(node.load() + (1u)); },
                                    [&] {
                                        if (leaf_visits) leaf_visits->store(leaf_visits->load() + 1u);
                                        visitor(UInt{extract<0>(entry)}, interval.begin.load(), interval.end.load());

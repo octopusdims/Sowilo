@@ -7,16 +7,18 @@
 
 namespace sowilo {
 namespace {
-double determinant(const Mat4 &m) {
-    const double a = m(0, 0), b = m(0, 1), c = m(0, 2), d = m(1, 0), e = m(1, 1), f = m(1, 2);
-    const double g = m(2, 0), h = m(2, 1), i = m(2, 2);
-    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+double absorption_luminance(Vec3 extinction, Vec3 albedo, Vec3 rgb) {
+    // Same weights as luminance(), kept in FP64 until density is applied.
+    return .2126 * double(extinction.x) * (1. - double(albedo.x)) * rgb.x +
+           .7152 * double(extinction.y) * (1. - double(albedo.y)) * rgb.y +
+           .0722 * double(extinction.z) * (1. - double(albedo.z)) * rgb.z;
 }
 VolumeBounds child_bounds(VolumeBounds b, unsigned child) {
     const auto mid = b.min * .5f + b.max * .5f;
     return {{child & 4 ? mid.x : b.min.x, child & 2 ? mid.y : b.min.y, child & 1 ? mid.z : b.min.z},
             {child & 4 ? b.max.x : mid.x, child & 2 ? b.max.y : mid.y, child & 1 ? b.max.z : mid.z}};
 }
+constexpr unsigned proposal_blackbody_resolution = 1024;
 // A conservative temperature proxy over a density cell, including independently
 // transformed temperature fields. No density or temperature voxels are expanded.
 float temperature_max(const DensityGrid &grid, VolumeBounds query) {
@@ -31,7 +33,7 @@ float temperature_max(const DensityGrid &grid, VolumeBounds query) {
              query.max.x >= bounds.max.x && query.max.y >= bounds.max.y && query.max.z >= bounds.max.z))
             return node.maximum;
         float result = 0.f;
-        for (unsigned c = 0; c < 8; ++c)
+        for (unsigned c = 0; c < octree_child_count; ++c)
             result = std::max(result, self(self, node.children + c, child_bounds(bounds, c)));
         return result;
     };
@@ -55,22 +57,23 @@ VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &v, 
     unit_to_local(2, 3) = v.bounds.min.z;
     result.unit_to_world = inverse_affine(v.world_to_local) * unit_to_local;
     (void)inverse_affine(result.unit_to_world);
-    const auto volume = std::abs(determinant(result.unit_to_world));
+    const auto volume = std::abs(linear_determinant(result.unit_to_world));
     result.topology = v.grid ? medium.grid->hierarchy.majorants : std::vector<MajorantNode>{{1.f, 0u}};
     result.mass.resize(result.topology.size());
     // Tabulate the same relative blackbody spectrum used at runtime. The bound
     // is only a proposal: its accuracy cannot change the rendered expectation.
     std::vector<Vec3> thermal_table;
     if (v.thermal) {
-        thermal_table.reserve(1025);
-        for (unsigned i = 0; i <= 1024; ++i) thermal_table.push_back(blackbody_rgb(50000. * i / 1024.));
+        thermal_table.reserve(proposal_blackbody_resolution + 1u);
+        for (unsigned i = 0; i <= proposal_blackbody_resolution; ++i)
+            thermal_table.push_back(blackbody_rgb(maximum_blackbody_temperature * i / proposal_blackbody_resolution));
     }
     auto visit = [&](auto &&self, unsigned index, VolumeBounds bounds, double fraction) -> double {
         const auto &node = result.topology[index];
         double mass = 0.;
         if (node.children) {
-            for (unsigned c = 0; c < 8; ++c)
-                mass += self(self, node.children + c, child_bounds(bounds, c), fraction / 8.);
+            for (unsigned c = 0; c < octree_child_count; ++c)
+                mass += self(self, node.children + c, child_bounds(bounds, c), fraction / double(octree_child_count));
         } else if (node.maximum > 0.f) {
             double source = luminance(v.emission);
             if (v.thermal) {
@@ -78,26 +81,23 @@ VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &v, 
                 VolumeBounds query{{inf, inf, inf}, {-inf, -inf, -inf}};
                 for (unsigned c = 0; c < 8; ++c) {
                     const auto p = transform_point(v.local_to_temperature, volume_corner(bounds, c));
-                    query.min = {std::min(query.min.x, p.x), std::min(query.min.y, p.y), std::min(query.min.z, p.z)};
-                    query.max = {std::max(query.max.x, p.x), std::max(query.max.y, p.y), std::max(query.max.z, p.z)};
+                    query.min = min(query.min, p);
+                    query.max = max(query.max, p);
                 }
                 const double kelvin =
                     std::clamp((double(temperature_max(*medium.temperature_grid, query)) - v.temperature_offset) *
                                    v.temperature_scale,
-                               0., 50000.);
-                if (kelvin > 100.) {
-                    const double x = kelvin * (1024. / 50000.);
-                    const auto i = std::min(unsigned(x), 1023u);
+                               0., maximum_blackbody_temperature);
+                if (kelvin > minimum_blackbody_temperature) {
+                    const double x = kelvin * (double(proposal_blackbody_resolution) / maximum_blackbody_temperature);
+                    const auto i = std::min(unsigned(x), proposal_blackbody_resolution - 1u);
                     const auto rgb = thermal_table[i] * float(1. - (x - i)) + thermal_table[i + 1] * float(x - i);
                     // Keep all coefficient factors in FP64 until density is
                     // included below. A per-unit FP32 absorption bound can
                     // round to zero while the physical grid source is nonzero.
                     const auto st = v.material ? v.sigma_t : v.sigma_a;
                     const auto a = v.material ? v.albedo.lower : Vec3{};
-                    source += (.2126 * double(st.x) * (1. - double(a.x)) * rgb.x +
-                               .7152 * double(st.y) * (1. - double(a.y)) * rgb.y +
-                               .0722 * double(st.z) * (1. - double(a.z)) * rgb.z) *
-                              v.emission_scale;
+                    source += absorption_luminance(st, a, rgb) * v.emission_scale;
                 }
             }
             mass = source * node.maximum * (v.grid ? v.density_scale : 1.f) * volume * fraction;

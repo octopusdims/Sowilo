@@ -220,9 +220,10 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
             v.emission_varying = v.temperature_varying || v.scattering_varying;
             if (!blackbody_uploaded) {
                 std::vector<runes::float3> samples;
-                samples.reserve(8193);
-                for (unsigned i = 0; i <= 8192; ++i)
-                    samples.push_back(to_runes(blackbody_rgb(maximum_blackbody_temperature * i / 8192.)));
+                samples.reserve(volume_table::blackbody_lut_resolution + 1u);
+                for (unsigned i = 0; i <= volume_table::blackbody_lut_resolution; ++i)
+                    samples.push_back(to_runes(
+                        blackbody_rgb(maximum_blackbody_temperature * i / volume_table::blackbody_lut_resolution)));
                 blackbody = check_gpu(device.create_buffer<runes::float3>(samples));
                 blackbody_uploaded = true;
             }

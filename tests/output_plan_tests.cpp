@@ -40,6 +40,10 @@ int main() {
         check(unicode.beauty == std::filesystem::path{u8"results/图像/结果.exr"} &&
                   unicode.record == std::filesystem::path{u8"results/图像/结果.json"},
               "native Unicode paths must survive output planning");
+        options.log = unicode.beauty;
+        const auto unicode_bytes = unicode.beauty.generic_u8string();
+        rejects(options, std::string{unicode_bytes.begin(), unicode_bytes.end()});
+        options.log = "render.log";
 
         options.output_directory = "results/demo";
         options.output_name = "image";

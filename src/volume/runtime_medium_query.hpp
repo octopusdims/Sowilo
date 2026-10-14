@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace sowilo::gpu::volume {
-inline constexpr unsigned runtime_active_capacity = 64;
+inline constexpr unsigned runtime_active_capacity = volume_table::logical_region_limit;
 inline Float runtime_geometry_nan() { return Float{std::numeric_limits<float>::quiet_NaN()}; }
 inline Float3 runtime_geometry_nan3() { return splat(runtime_geometry_nan()); }
 struct RuntimeRayRegionGeometry {
@@ -23,7 +23,7 @@ struct RuntimeRayRegionGeometry {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, !finite3(origin) | !finite3(direction) | !isfinite(limit));
         intersects.store(((region.medium_id == 0u) | (region.medium_id == medium)) & !geometry_failed.load());
         if_(!geometry_failed.load() & !region.has(volume_table::Unbounded), [&] {
-            const auto lo = xyz(region.value(3)), hi = xyz(region.value(4));
+            const auto lo = xyz(region.support_min()), hi = xyz(region.support_max());
             if (point_query)
                 intersects.store(intersects.load() & table_contains(lo, hi, origin));
             else {
@@ -243,6 +243,35 @@ class RuntimeRayQueryState {
                 bounds_tests, leaf_visits);
         });
     }
+    void insert_cached_ray(const RuntimeRayRegionGeometry &ray) {
+        if_else(
+            count.load() < runtime_active_capacity,
+            [&] {
+                // Stable ID insertion order preserves overlapping sums
+                // independent of tree leaf order for the cached route.
+                Var<std::uint32_t> slot = count.load();
+                while_([&] { return slot.load() > 0u; },
+                       [&] {
+                           const auto previous = slot.load() - 1u;
+                           if_else(
+                               cached_ids.read(previous) > ray.region.id,
+                               [&] {
+                                   cached_ids.write(slot.load(), cached_ids.read(previous));
+                                   cached_origins.write(slot.load(), cached_origins.read(previous));
+                                   cached_directions.write(slot.load(), cached_directions.read(previous));
+                                   cached_ranges.write(slot.load(), cached_ranges.read(previous));
+                                   slot.store(slot.load() - (1u));
+                               },
+                               [&] { break_(); });
+                       });
+                cached_ids.write(slot.load(), ray.region.id);
+                cached_origins.write(slot.load(), ray.origin);
+                cached_directions.write(slot.load(), ray.direction);
+                cached_ranges.write(slot.load(), make_float2(ray.enter.load(), ray.exit.load()));
+                count.store(count.load() + (1u));
+            },
+            [&] { overflow.store(true); });
+    }
     void refresh(F t, Var<std::uint32_t> *bounds_tests, Var<std::uint32_t> *leaf_visits) {
         const auto in_window = !overflow.load() & (t >= cached_distance.load()) & (t < cached_end.load());
         if_(!ready.load() | ((t != cached_distance.load()) & !in_window), [&] {
@@ -252,37 +281,8 @@ class RuntimeRayQueryState {
             cached_end.store(t);
             cached_window_safe.store(true);
             stream_active(
-                t,
-                [&](const RuntimeRayRegionGeometry &ray) {
-                    if_else(
-                        count.load() < runtime_active_capacity,
-                        [&] {
-                            // Stable ID insertion order preserves overlapping sums
-                            // independent of tree leaf order for the cached route.
-                            Var<std::uint32_t> slot = count.load();
-                            while_([&] { return slot.load() > 0u; },
-                                   [&] {
-                                       const auto previous = slot.load() - 1u;
-                                       if_else(
-                                           cached_ids.read(previous) > ray.region.id,
-                                           [&] {
-                                               cached_ids.write(slot.load(), cached_ids.read(previous));
-                                               cached_origins.write(slot.load(), cached_origins.read(previous));
-                                               cached_directions.write(slot.load(), cached_directions.read(previous));
-                                               cached_ranges.write(slot.load(), cached_ranges.read(previous));
-                                               slot.store(slot.load() - (1u));
-                                           },
-                                           [&] { break_(); });
-                                   });
-                            cached_ids.write(slot.load(), ray.region.id);
-                            cached_origins.write(slot.load(), ray.origin);
-                            cached_directions.write(slot.load(), ray.direction);
-                            cached_ranges.write(slot.load(), make_float2(ray.enter.load(), ray.exit.load()));
-                            count.store(count.load() + (1u));
-                        },
-                        [&] { overflow.store(true); });
-                },
-                bounds_tests, leaf_visits, &cached_window_safe);
+                t, [&](const RuntimeRayRegionGeometry &ray) { insert_cached_ray(ray); }, bounds_tests, leaf_visits,
+                &cached_window_safe);
             if (density_levels[0])
                 for_(count.load(), [&](UInt i) {
                     for (unsigned level = 0; level < 3; ++level) density_levels[level]->write(i, runes::uint4{});

@@ -1,4 +1,5 @@
 #include "volume/vdb/loaders.hpp"
+#include "volume/vdb/nano_layout.hpp"
 #include "volume/density_grid.hpp"
 #include <nanovdb/io/IO.h>
 #include <nanovdb/tools/GridValidator.h>
@@ -29,8 +30,8 @@ template <bool Density> auto load_nvdb(const std::filesystem::path &path, const 
     const auto bytes = handle.bufferSize();
     const auto *grid = handle.grid<float>();
     constexpr auto minimum = sizeof(nanovdb::GridData) + sizeof(nanovdb::TreeData) + sizeof(nanovdb::NanoRoot<float>);
-    if (!grid || handle.gridCount() != 1 || bytes < minimum || bytes > 0xffffffe0ull || grid->gridSize() != bytes ||
-        !grid->isValid())
+    if (!grid || handle.gridCount() != 1 || bytes < minimum || bytes > nano_layout::max_grid_bytes ||
+        grid->gridSize() != bytes || !grid->isValid())
         throw std::runtime_error("NanoVDB input must contain a compatible FP32 grid below 4 GiB");
     const auto *root = static_cast<const nanovdb::NanoRoot<float> *>(grid->tree().getRoot());
     contains(root, sizeof(*root), handle.data(), bytes);

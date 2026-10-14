@@ -72,8 +72,8 @@ Vec3 abs_product(const Mat4 &m, Vec3 p) {
 }
 double frobenius(const Mat4 &m) {
     double sum = 0;
-    for (unsigned r = 0; r < 3; ++r)
-        for (unsigned c = 0; c < 3; ++c) sum += double(m(r, c)) * m(r, c);
+    for (unsigned r = 0; r < affine_rows; ++r)
+        for (unsigned c = 0; c < affine_rows; ++c) sum += double(m(r, c)) * m(r, c);
     return std::sqrt(sum);
 }
 struct MeshRange {
@@ -98,7 +98,7 @@ MeshRange validate_mesh(const Mesh &mesh) {
             check(finite(v.normal) && (mesh.preserve_normal_magnitude || length > 0), " contains an invalid normal");
             range.max_normal = std::max(range.max_normal, length);
         }
-        check(!v.has_uv || (std::isfinite(v.uv.x) && std::isfinite(v.uv.y)), " contains a non-finite UV");
+        check(!v.has_uv || finite(v.uv), " contains a non-finite UV");
     }
     for (const auto &t : mesh.triangles) {
         for (const auto i : t) check(i < mesh.vertices.size(), " triangle index is out of range");
@@ -115,7 +115,25 @@ MeshRange validate_mesh(const Mesh &mesh) {
     return range;
 }
 void append_rows(std::vector<runes::float4> &rows, const Mat4 &m) {
-    for (unsigned r = 0; r < 3; ++r) rows.push_back({m(r, 0), m(r, 1), m(r, 2), m(r, 3)});
+    for (unsigned r = 0; r < affine_rows; ++r) rows.push_back({m(r, 0), m(r, 1), m(r, 2), m(r, 3)});
+}
+float packed_vertex_attributes(const Vertex &vertex) {
+    unsigned mask = 0;
+    if (vertex.has_normal) mask |= authored_normal_bit;
+    if (vertex.has_uv) mask |= authored_uv_bit;
+    return float(mask);
+}
+template <typename T, typename Project>
+runes::Buffer<T> upload_vertex_attribute(const runes::Device &device, const HostScene &scene,
+                                         std::uint64_t vertex_count, StartupMetrics *metrics, const char *name,
+                                         Project project) {
+    StartupTimer pack{metrics, "geometry_attribute_pack"};
+    std::vector<T> values;
+    values.reserve(vertex_count);
+    for (const auto &mesh : scene.meshes)
+        for (const auto &vertex : mesh.vertices) values.push_back(project(vertex));
+    pack.finish();
+    return upload(device, values, name, metrics);
 }
 } // namespace
 
@@ -123,7 +141,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
     StartupTimer validation{metrics, "geometry_validation"};
     valid(!scene.meshes.empty() && !scene.instances.empty(), "meshes and instances must be nonempty");
-    valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max() / 3, "too many instances");
+    valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max() / affine_rows, "too many instances");
     std::uint64_t vertex_count = 0, triangle_count = 0;
     std::vector<MeshRange> ranges;
     std::vector<std::uint32_t> mesh_offsets;
@@ -197,9 +215,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         offsets.push_back(mesh_offsets[instance.mesh_index]);
         materials.push_back(instance.material_index);
         const auto &mesh = scene.meshes[instance.mesh_index];
-        const double determinant = double(m(0, 0)) * (double(m(1, 1)) * m(2, 2) - double(m(1, 2)) * m(2, 1)) -
-                                   double(m(0, 1)) * (double(m(1, 0)) * m(2, 2) - double(m(1, 2)) * m(2, 0)) +
-                                   double(m(0, 2)) * (double(m(1, 0)) * m(2, 1) - double(m(1, 1)) * m(2, 0));
+        const double determinant = linear_determinant(m);
         flags.push_back(
             (mesh.preserve_normal_magnitude ? WeightedNormals : 0u) | (mesh.triangle_uvs ? TriangleUVs : 0u) |
             (instance.source_orientation ? SourceOrientation : 0u) |
@@ -240,37 +256,18 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     result.inverses = upload(device, inverses, "instance inverses", metrics);
     result.traversal_error = upload(device, traversal, "instance traversal errors", metrics);
     // Upload one attribute at a time to avoid another full host-side mesh copy.
-    {
-        StartupTimer pack{metrics, "geometry_attribute_pack"};
-        std::vector<runes::float3> positions;
-        positions.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes)
-            for (const auto &v : mesh.vertices) positions.push_back(pack_vector(v.position));
-        pack.finish();
-        result.positions = upload(device, positions, "positions", metrics);
-    }
-    {
-        StartupTimer pack{metrics, "geometry_attribute_pack"};
-        std::vector<runes::float4> normals;
-        normals.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes)
-            for (const auto &v : mesh.vertices) {
-                const auto n = v.has_normal ? v.normal : Vec3{};
-                normals.push_back({n.x, n.y, n.z, float(unsigned(v.has_normal) | (unsigned(v.has_uv) << 1))});
-            }
-        pack.finish();
-        result.normals = upload(device, normals, "normals", metrics);
-    }
-    {
-        StartupTimer pack{metrics, "geometry_attribute_pack"};
-        std::vector<runes::float2> uvs;
-        uvs.reserve(vertex_count);
-        for (const auto &mesh : scene.meshes)
-            for (const auto &v : mesh.vertices)
-                uvs.push_back(v.has_uv ? runes::float2{v.uv.x, v.uv.y} : runes::float2{});
-        pack.finish();
-        result.uvs = upload(device, uvs, "UVs", metrics);
-    }
+    result.positions =
+        upload_vertex_attribute<runes::float3>(device, scene, vertex_count, metrics, "positions",
+                                               [](const Vertex &vertex) { return pack_vector(vertex.position); });
+    result.normals = upload_vertex_attribute<runes::float4>(
+        device, scene, vertex_count, metrics, "normals", [](const Vertex &vertex) {
+            const auto n = vertex.has_normal ? vertex.normal : Vec3{};
+            return runes::float4{n.x, n.y, n.z, packed_vertex_attributes(vertex)};
+        });
+    result.uvs =
+        upload_vertex_attribute<runes::float2>(device, scene, vertex_count, metrics, "UVs", [](const Vertex &vertex) {
+            return vertex.has_uv ? runes::float2{vertex.uv.x, vertex.uv.y} : runes::float2{};
+        });
     {
         StartupTimer pack{metrics, "geometry_attribute_pack"};
         std::vector<runes::uint3> triangles;

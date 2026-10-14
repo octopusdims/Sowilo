@@ -67,5 +67,7 @@ class StartupTimer {
     }
     StartupTimer(const StartupTimer &) = delete;
     StartupTimer &operator=(const StartupTimer &) = delete;
+    StartupTimer(StartupTimer &&) = delete;
+    StartupTimer &operator=(StartupTimer &&) = delete;
 };
 } // namespace sowilo

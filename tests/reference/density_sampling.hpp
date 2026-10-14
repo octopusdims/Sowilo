@@ -1,6 +1,7 @@
 #pragma once
 #include "core/runes.hpp"
 #include "reference/gpu_volumes.hpp"
+#include "volume/blackbody.hpp"
 #include "volume/ray_query_types.hpp"
 #include "volume/vdb/nano_reader.hpp"
 #include <memory>
@@ -107,9 +108,10 @@ inline Float3 emission_from_absorption(const GpuVolume &region, V3 local, F dens
         if (region.temperature_varying)
             if_(contains(region.temperature_bounds, p), [&] { value.store(temperature.trilinear(p)); });
         const auto kelvin = (value.load() - region.temperature_offset) * region.temperature_scale;
-        if_(kelvin > 100.f, [&] {
-            const auto coordinate = clamp(kelvin * (8192.f / 50000.f), 0.f, 8192.f);
-            const auto index = cast<unsigned>(minimum(coordinate, 8191.f));
+        if_(kelvin > float(minimum_blackbody_temperature), [&] {
+            const auto coordinate =
+                clamp(kelvin * volume_table::blackbody_lut_scale, 0.f, volume_table::blackbody_lut_last);
+            const auto index = cast<unsigned>(minimum(coordinate, volume_table::blackbody_lut_last - 1.f));
             const auto fraction = coordinate - cast<float>(index);
             const auto rgb = scale(region.blackbody->read(index), 1.f - fraction) +
                              scale(region.blackbody->read(index + 1u), fraction);

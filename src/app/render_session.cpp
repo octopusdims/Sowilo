@@ -6,18 +6,19 @@
 namespace sowilo {
 void AutoBatchPolicy::observe(const BatchStatistics &batch) {
     previous_ = std::clamp(batch.sample_count, 1u, max_samples);
-    const auto value = batch.sample_count ? batch.elapsed_ms / batch.sample_count : 0.;
-    if (!batch.sample_count || !std::isfinite(value) || value <= 0.) {
+    const auto milliseconds_per_sample = batch.sample_count ? batch.elapsed_ms / batch.sample_count : 0.;
+    if (!batch.sample_count || !std::isfinite(milliseconds_per_sample) || milliseconds_per_sample <= 0.) {
         sample_ms_.reset();
         return;
     }
-    sample_ms_ = sample_ms_ ? (1. - smoothing) * *sample_ms_ + smoothing * value : value;
+    sample_ms_ = sample_ms_ ? (1. - smoothing) * *sample_ms_ + smoothing * milliseconds_per_sample
+                            : milliseconds_per_sample;
 }
 std::uint32_t AutoBatchPolicy::next(std::uint32_t remaining) const {
     if (!remaining) return 0;
     if (!sample_ms_) return 1;
     const auto estimate =
-        static_cast<std::uint32_t>(std::clamp(std::floor(budget_ms_ / *sample_ms_), 1., double(max_samples)));
+        static_cast<std::uint32_t>(std::clamp(std::floor(budget_ms_ / *sample_ms_), 1., static_cast<double>(max_samples)));
     return std::min({estimate, remaining, previous_ * 2u});
 }
 RenderSession::RenderSession(std::uint32_t target, bool preview, SessionCallbacks callbacks, Now now)
@@ -36,6 +37,16 @@ SessionResult RenderSession::run() {
     const auto check_stop = [&] {
         if (callbacks_.poll_events && !callbacks_.poll_events()) result.cancelled = true;
         if (callbacks_.cancelled && callbacks_.cancelled()) result.cancelled = true;
+    };
+    const auto present_completed = [&] {
+        if (!callbacks_.present()) return false;
+        result.displayed_spp = result.completed_spp;
+        const auto presented = now_();
+        next_present = presented + present_interval;
+        if (callbacks_.presented)
+            callbacks_.presented(result.displayed_spp,
+                                 std::chrono::duration<double, std::milli>(presented - start).count());
+        return true;
     };
     if (callbacks_.progress) callbacks_.progress(0, true);
     while (result.completed_spp < target_) {
@@ -67,16 +78,8 @@ SessionResult RenderSession::run() {
             progress_time = now_();
         }
         if (preview_ && !result.cancelled &&
-            (!result.displayed_spp || result.completed_spp == target_ || now_() >= next_present)) {
-            if (callbacks_.present()) {
-                result.displayed_spp = result.completed_spp;
-                const auto presented = now_();
-                next_present = presented + present_interval;
-                if (callbacks_.presented)
-                    callbacks_.presented(result.displayed_spp,
-                                         std::chrono::duration<double, std::milli>(presented - start).count());
-            }
-        }
+            (!result.displayed_spp || result.completed_spp == target_ || now_() >= next_present))
+            present_completed();
         if (result.cancelled) break;
     }
     // A transient missing drawable at the final completion otherwise has no
@@ -91,13 +94,7 @@ SessionResult RenderSession::run() {
             callbacks_.idle(poll_interval);
             check_stop();
             if (result.cancelled || !callbacks_.presentation_visible() || now_() >= deadline) break;
-            if (callbacks_.present()) {
-                result.displayed_spp = result.completed_spp;
-                if (callbacks_.presented)
-                    callbacks_.presented(result.displayed_spp,
-                                         std::chrono::duration<double, std::milli>(now_() - start).count());
-                break;
-            }
+            if (present_completed()) break;
         }
     }
     if (callbacks_.progress) callbacks_.progress(result.completed_spp, true);

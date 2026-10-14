@@ -1,80 +1,75 @@
 #include "scene/io/scene_parser.hpp"
 
 namespace sowilo::scene_io {
+namespace {
+MaterialKind parse_material_kind(const Json &surface, const std::string &where) {
+    const auto type = word(surface, "type", where);
+    if (type == "matte") {
+        fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::Matte;
+    } else if (type == "diffusetransmission") {
+        fields(surface,
+               {"id", "type", "color", "color_texture", "transmittance", "transmittance_texture", "scale",
+                "alpha_texture", "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::DiffuseTransmission;
+    } else if (type == "coateddiffuse") {
+        fields(surface,
+               {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness",
+                "thickness", "albedo", "g", "alpha_texture", "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::CoatedDiffuse;
+    } else if (type == "coatedconductor") {
+        fields(surface,
+               {"id", "type", "eta", "k", "reflectance", "reflectance_texture", "roughness", "roughness_texture",
+                "substrate_roughness", "ior", "remap_roughness", "thickness", "albedo", "g", "alpha_texture",
+                "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::CoatedConductor;
+    } else if (type == "plastic") {
+        fields(surface,
+               {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "u_roughness", "v_roughness",
+                "u_roughness_texture", "v_roughness_texture", "ior", "remap_roughness", "absorption", "thickness",
+                "alpha_texture", "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::Plastic;
+    } else if (type == "conductor") {
+        fields(surface,
+               {"id", "type", "eta", "k", "roughness", "roughness_texture", "u_roughness", "v_roughness",
+                "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
+                "bump_texture"},
+               where);
+        return MaterialKind::Conductor;
+    } else if (type == "dielectric") {
+        fields(surface,
+               {"id", "type", "ior", "roughness", "roughness_texture", "u_roughness", "v_roughness",
+                "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
+                "bump_texture"},
+               where);
+        return MaterialKind::Dielectric;
+    } else if (type == "thindielectric") {
+        fields(surface, {"id", "type", "ior", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        return MaterialKind::ThinDielectric;
+    } else if (type == "mix") {
+        fields(surface, {"id", "type", "first", "second", "amount", "amount_texture", "alpha_texture"}, where);
+        return MaterialKind::Mix;
+    } else if (type == "interface") {
+        fields(surface, {"id", "type"}, where);
+        return MaterialKind::Interface;
+    } else
+        fail(where, "unsupported surface type '" + type + "'");
+}
+}
 void SceneParser::parse_materials() {
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
-        const auto type = word(surface, "type", where);
-        if (type == "matte")
-            fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture"},
-                   where);
-        else if (type == "diffusetransmission")
-            fields(surface,
-                   {"id", "type", "color", "color_texture", "transmittance", "transmittance_texture", "scale",
-                    "alpha_texture", "normal_texture", "bump_texture"},
-                   where);
-        else if (type == "coateddiffuse")
-            fields(surface,
-                   {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness",
-                    "thickness", "albedo", "g", "alpha_texture", "normal_texture", "bump_texture"},
-                   where);
-        else if (type == "coatedconductor")
-            fields(surface,
-                   {"id", "type", "eta", "k", "reflectance", "reflectance_texture", "roughness", "roughness_texture",
-                    "substrate_roughness", "ior", "remap_roughness", "thickness", "albedo", "g", "alpha_texture",
-                    "normal_texture", "bump_texture"},
-                   where);
-        else if (type == "plastic")
-            fields(surface,
-                   {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "u_roughness",
-                    "v_roughness", "u_roughness_texture", "v_roughness_texture", "ior", "remap_roughness", "absorption",
-                    "thickness", "alpha_texture", "normal_texture", "bump_texture"},
-                   where);
-        else if (type == "conductor")
-            fields(surface,
-                   {"id", "type", "eta", "k", "roughness", "roughness_texture", "u_roughness", "v_roughness",
-                    "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
-                    "bump_texture"},
-                   where);
-        else if (type == "dielectric")
-            fields(surface,
-                   {"id", "type", "ior", "roughness", "roughness_texture", "u_roughness", "v_roughness",
-                    "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
-                    "bump_texture"},
-                   where);
-        else if (type == "thindielectric")
-            fields(surface, {"id", "type", "ior", "alpha_texture", "normal_texture", "bump_texture"}, where);
-        else if (type == "mix")
-            fields(surface, {"id", "type", "first", "second", "amount", "amount_texture", "alpha_texture"}, where);
-        else if (type == "interface")
-            fields(surface, {"id", "type"}, where);
-        else
-            fail(where, "unsupported surface type '" + type + "'");
         Material material;
+        material.kind = parse_material_kind(surface, where);
         material.name = word(surface, "id", where);
-        if (type == "matte")
-            material.kind = MaterialKind::Matte;
-        else if (type == "diffusetransmission") {
-            material.kind = MaterialKind::DiffuseTransmission;
-            material.color = {.25f, .25f, .25f};
-        } else if (type == "plastic")
-            material.kind = MaterialKind::Plastic;
-        else if (type == "coateddiffuse")
-            material.kind = MaterialKind::CoatedDiffuse;
-        else if (type == "coatedconductor")
-            material.kind = MaterialKind::CoatedConductor;
-        else if (type == "conductor")
-            material.kind = MaterialKind::Conductor;
-        else if (type == "thindielectric")
-            material.kind = MaterialKind::ThinDielectric;
-        else if (type == "mix")
-            material.kind = MaterialKind::Mix;
-        else if (type == "interface")
-            material.kind = MaterialKind::Interface;
-        else
-            material.kind = MaterialKind::Dielectric;
+        if (material.kind == MaterialKind::DiffuseTransmission) material.color = {.25f, .25f, .25f};
         if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
-        if (type == "diffusetransmission") {
+        if (material.kind == MaterialKind::DiffuseTransmission) {
             if (surface.contains("transmittance"))
                 material.transmittance = color(surface.at("transmittance"), where + "/transmittance", true);
             material.diffuse_scale = scalar(surface, "scale", 1.f, where);
@@ -103,12 +98,13 @@ void SceneParser::parse_materials() {
             fail(where, "choose either normal_texture or bump_texture");
         if (surface.contains("absorption"))
             material.absorption = color(surface.at("absorption"), where + "/absorption", false);
-        const bool coated = type == "coateddiffuse" || type == "coatedconductor";
-        const bool metal = type == "conductor" || type == "coatedconductor";
+        const bool coated =
+            material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::CoatedConductor;
+        const bool metal = material.kind == MaterialKind::Conductor || material.kind == MaterialKind::CoatedConductor;
         material.roughness = scalar(surface, "roughness",
-                                    metal || type == "dielectric" ? 0.f
-                                    : coated                      ? .1f
-                                                                  : .5f,
+                                    metal || material.kind == MaterialKind::Dielectric ? 0.f
+                                    : coated                                           ? .1f
+                                                                                       : .5f,
                                     where);
         material.ior = scalar(surface, "ior", 1.5f, where);
         material.thickness = scalar(surface, "thickness", coated ? .01f : 1.f, where);
@@ -126,7 +122,7 @@ void SceneParser::parse_materials() {
         if (material.roughness < 0.f || material.roughness > 1.f) fail(where, "invalid roughness");
         if (material.ior <= 0.f) fail(where, "invalid index of refraction");
         if (material.thickness < 0.f) fail(where, "invalid thickness");
-        if (type == "coatedconductor") {
+        if (material.kind == MaterialKind::CoatedConductor) {
             material.substrate_roughness = scalar(surface, "substrate_roughness", 0.f, where);
             if (material.substrate_roughness <= 0.f || material.substrate_roughness > 1.f)
                 fail(where, "coated conductor requires a rough substrate in (0,1]");

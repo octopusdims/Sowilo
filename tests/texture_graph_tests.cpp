@@ -4,6 +4,7 @@
 #include "mip_reference.hpp"
 #include <nlohmann/json.hpp>
 #include <stb_image_write.h>
+#include <barrier>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -499,12 +500,36 @@ void preparation_queue() {
           "workspace admission must serialize jobs that cannot coexist");
     check(counts.at("texture_mip_working_peak_bytes") == 16, "workspace reservation exceeded");
     check(counts.at("texture_preparation_queue_peak_bytes") == 4, "consumer-held chunk escaped queue accounting");
+    StartupMetrics parallel_metrics;
+    ImagePreparationQueue parallel(32, 4);
+    std::barrier admitted(2);
+    output.fill(0);
+    parallel.run(
+        jobs, 2,
+        [&](const ImagePreparationJob &job, auto emit) {
+            admitted.arrive_and_wait();
+            prepare(job, emit);
+        },
+        [&](const ImageUploadChunk &chunk) { output[chunk.offset] = chunk.packed[0]; }, &parallel_metrics);
+    for (unsigned i = 0; i < output.size(); ++i) check(output[i] == i, "concurrent producers lost chunk data");
+    const auto parallel_counts = parallel_metrics.snapshot().counts;
+    check(parallel_counts.at("texture_preparation_tasks_peak") == 2,
+          "workspace budget must admit both producers when they fit");
+    check(parallel_counts.at("texture_mip_working_peak_bytes") == 32, "concurrent workspace accounting changed");
+    check(parallel_counts.at("texture_preparation_queue_peak_bytes") == 4,
+          "concurrent producers exceeded queue budget");
     rejects(
         [&] {
             ImagePreparationQueue too_small(15, 4);
             too_small.run(jobs, 2, prepare, [](const auto &) {}, nullptr);
         },
         "workspace");
+    rejects(
+        [&] {
+            ImagePreparationQueue too_small(16, 3);
+            too_small.run(jobs, 2, prepare, [](const auto &) {}, nullptr);
+        },
+        "chunk exceeds queue budget");
     rejects(
         [&] {
             ImagePreparationQueue failed(16, 4);

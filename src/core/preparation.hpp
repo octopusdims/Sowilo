@@ -37,5 +37,7 @@ class PreparationPhase {
     }
     PreparationPhase(const PreparationPhase &) = delete;
     PreparationPhase &operator=(const PreparationPhase &) = delete;
+    PreparationPhase(PreparationPhase &&) = delete;
+    PreparationPhase &operator=(PreparationPhase &&) = delete;
 };
 } // namespace sowilo

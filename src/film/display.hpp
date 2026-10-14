@@ -19,6 +19,8 @@ class Display {
     ~Display();
     Display(const Display &) = delete;
     Display &operator=(const Display &) = delete;
+    Display(Display &&) = delete;
+    Display &operator=(Display &&) = delete;
     // Submit these commands before updating the film; wait or order subsequent
     // reads/writes in the same stream. Discarding the encoder is also safe.
     [[nodiscard]] const runes::Texture2D<runes::float4> &record(runes::CommandEncoder &, const GpuFilmView &,

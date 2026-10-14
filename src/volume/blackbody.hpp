@@ -6,8 +6,16 @@
 #include <stdexcept>
 
 namespace sowilo {
-// Shared by scene parsing and GPU upload: this bound matches the thermal LUT.
 inline constexpr double maximum_blackbody_temperature = 50000.;
+inline constexpr double minimum_blackbody_temperature = 100.;
+
+namespace volume_table {
+// The transport LUT includes both temperature endpoints.
+inline constexpr unsigned blackbody_lut_resolution = 8192;
+inline constexpr float blackbody_lut_last = static_cast<float>(blackbody_lut_resolution);
+inline constexpr float blackbody_lut_scale = blackbody_lut_last / static_cast<float>(maximum_blackbody_temperature);
+}
+
 inline void validate_temperature_range(double field_maximum, float offset, float scale) {
     if ((field_maximum - offset) * scale > maximum_blackbody_temperature)
         throw std::invalid_argument("temperature exceeds supported 50000 kelvin");
@@ -20,7 +28,7 @@ inline void validate_temperature_range(double field_maximum, float offset, float
 // Do not divide an emission integral by the CIE Y reflectance normalization.
 // Out-of-gamut negatives are clipped for nonnegative RGB transport.
 inline Vec3 blackbody_rgb(double kelvin) {
-    if (!(kelvin > 100.) || !std::isfinite(kelvin)) return {};
+    if (!(kelvin > minimum_blackbody_temperature) || !std::isfinite(kelvin)) return {};
     constexpr double c2 = 6.62606957e-34 * 299792458. / 1.3806488e-23;
     const double peak = 2.8977721e-3 / kelvin;
     const double peak_exponent = c2 / (peak * kelvin);

@@ -80,6 +80,20 @@ int main() {
             rejected = true;
         }
         check(rejected, "log directory accepted as file");
+        const auto unicode_directory = path / std::filesystem::path{u8"日志🌟"};
+        std::filesystem::create_directories(unicode_directory);
+        std::string open_error;
+        try {
+            RunLog log{output};
+            log.open(unicode_directory);
+        } catch (const std::exception &error) {
+            open_error = error.what();
+        }
+        std::filesystem::remove(unicode_directory);
+        std::filesystem::remove(path);
+        const auto path_bytes = unicode_directory.generic_u8string();
+        check(open_error == "cannot open log: " + std::string{path_bytes.begin(), path_bytes.end()},
+              "log open diagnostic must retain the UTF-8 path");
         struct FailingBuffer : std::streambuf {
             int_type overflow(int_type) override { return traits_type::eof(); }
         };

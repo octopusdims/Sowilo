@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <utility>
 
 namespace sowilo {
 struct ImageStatistics {
@@ -21,9 +22,18 @@ class ImageAsset {
     std::vector<std::uint32_t> rgba8_;
     ImageStatistics statistics_;
     std::array<std::uint32_t, 3> byte_low_{255, 255, 255}, byte_high_{};
-    ImageAsset() = default;
 
   public:
+    class Passkey {
+        friend class ImageAsset;
+        Passkey() = default;
+    };
+    // Factories validate their inputs, then this constructor publishes one immutable asset.
+    ImageAsset(Passkey, ImageRgb image, std::vector<float> alpha, std::vector<std::uint32_t> rgba8,
+               ImageStatistics statistics, std::array<std::uint32_t, 3> byte_low,
+               std::array<std::uint32_t, 3> byte_high)
+        : image_(std::move(image)), alpha_(std::move(alpha)), rgba8_(std::move(rgba8)), statistics_(statistics),
+          byte_low_(byte_low), byte_high_(byte_high) {}
     [[nodiscard]] const ImageRgb &image() const { return image_; }
     [[nodiscard]] std::span<const float> alpha() const { return alpha_; }
     [[nodiscard]] std::span<const std::uint32_t> packed() const { return rgba8_; }
@@ -42,50 +52,52 @@ class ImageAsset {
                                                  std::span<const unsigned char> bytes) {
         if (!width || !height || bytes.size() % 4 || std::uint64_t(width) * height != bytes.size() / 4)
             throw std::invalid_argument("invalid PNG dimensions");
-        auto result = std::shared_ptr<ImageAsset>(new ImageAsset);
-        result->image_.width = width;
-        result->image_.height = height;
-        result->rgba8_.resize(bytes.size() / 4);
+        std::vector<std::uint32_t> rgba8(bytes.size() / 4);
+        std::array<std::uint32_t, 3> byte_low{255, 255, 255}, byte_high{};
         unsigned alpha_low = 255, alpha_high = 0;
-        for (std::size_t i = 0; i < result->rgba8_.size(); ++i) {
+        for (std::size_t i = 0; i < rgba8.size(); ++i) {
             const auto *p = bytes.data() + i * 4;
-            result->rgba8_[i] = std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8u) | (std::uint32_t(p[2]) << 16u) |
-                                (std::uint32_t(p[3]) << 24u);
+            rgba8[i] = std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8u) | (std::uint32_t(p[2]) << 16u) |
+                       (std::uint32_t(p[3]) << 24u);
             for (unsigned c = 0; c < 3; ++c) {
-                result->byte_low_[c] = std::min(result->byte_low_[c], unsigned(p[c]));
-                result->byte_high_[c] = std::max(result->byte_high_[c], unsigned(p[c]));
+                byte_low[c] = std::min(byte_low[c], unsigned(p[c]));
+                byte_high[c] = std::max(byte_high[c], unsigned(p[c]));
             }
             alpha_low = std::min(alpha_low, unsigned(p[3]));
             alpha_high = std::max(alpha_high, unsigned(p[3]));
         }
-        result->statistics_.alpha_lower = alpha_low / 255.f;
-        result->statistics_.alpha_upper = alpha_high / 255.f;
-        return result;
+        ImageRgb image;
+        image.width = width;
+        image.height = height;
+        ImageStatistics statistics;
+        statistics.alpha_lower = alpha_low / 255.f;
+        statistics.alpha_upper = alpha_high / 255.f;
+        return std::make_shared<ImageAsset>(Passkey{}, std::move(image), std::vector<float>{}, std::move(rgba8),
+                                            statistics, byte_low, byte_high);
     }
     static std::shared_ptr<const ImageAsset> linear(ImageRgb image, std::vector<float> alpha) {
         if (!image.width || !image.height || image.pixels.size() != std::uint64_t(image.width) * image.height)
             throw std::invalid_argument("invalid image dimensions");
         if (!alpha.empty() && alpha.size() != image.pixels.size())
             throw std::invalid_argument("image alpha dimensions do not match");
-        auto result = std::shared_ptr<ImageAsset>(new ImageAsset);
-        result->image_ = std::move(image);
-        result->alpha_ = std::move(alpha);
-        auto &s = result->statistics_;
-        if (!result->alpha_.empty()) s.alpha_upper = 0;
-        for (std::size_t i = 0; i < result->image_.pixels.size(); ++i) {
-            const auto v = result->image_.pixels[i];
+        ImageStatistics statistics;
+        if (!alpha.empty()) statistics.alpha_upper = 0;
+        for (std::size_t i = 0; i < image.pixels.size(); ++i) {
+            const auto v = image.pixels[i];
             if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0 || v.x > 1 || v.y > 1 || v.z > 1)
                 throw std::invalid_argument("image reflectance must be in [0,1]");
-            s.lower = {std::min(s.lower.x, v.x), std::min(s.lower.y, v.y), std::min(s.lower.z, v.z)};
-            s.upper = {std::max(s.upper.x, v.x), std::max(s.upper.y, v.y), std::max(s.upper.z, v.z)};
-            if (!result->alpha_.empty()) {
-                const auto a = result->alpha_[i];
+            statistics.lower = min(statistics.lower, v);
+            statistics.upper = max(statistics.upper, v);
+            if (!alpha.empty()) {
+                const auto a = alpha[i];
                 if (!std::isfinite(a) || a < 0 || a > 1) throw std::invalid_argument("image alpha must be in [0,1]");
-                s.alpha_lower = std::min(s.alpha_lower, a);
-                s.alpha_upper = std::max(s.alpha_upper, a);
+                statistics.alpha_lower = std::min(statistics.alpha_lower, a);
+                statistics.alpha_upper = std::max(statistics.alpha_upper, a);
             }
         }
-        return result;
+        return std::make_shared<ImageAsset>(Passkey{}, std::move(image), std::move(alpha), std::vector<std::uint32_t>{},
+                                            statistics, std::array<std::uint32_t, 3>{255, 255, 255},
+                                            std::array<std::uint32_t, 3>{});
     }
 };
 } // namespace sowilo

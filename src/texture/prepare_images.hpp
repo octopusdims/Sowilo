@@ -8,6 +8,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace sowilo::detail {
@@ -147,10 +148,37 @@ class ImagePreparationQueue {
         cancelled_ = true;
         changed_.notify_all();
     }
+    std::optional<ImagePreparationJob> take_job(std::span<const ImagePreparationJob> jobs) {
+        std::unique_lock lock(mutex_);
+        if (cancelled_ || next_ == jobs.size()) return std::nullopt;
+        const auto job = jobs[next_++];
+        const auto start = std::chrono::steady_clock::now();
+        changed_.wait(lock, [&] { return cancelled_ || job.workspace <= workspace_limit_ - workspace_; });
+        admission_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (cancelled_) return std::nullopt;
+        workspace_ += job.workspace;
+        ++active_;
+        workspace_peak_ = std::max(workspace_peak_, workspace_);
+        active_peak_ = std::max(active_peak_, active_);
+        return job;
+    }
+    std::optional<ImageUploadChunk> pop() {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [&] { return error_ || !queue_.empty() || !alive_; });
+        if (error_) std::rethrow_exception(error_);
+        if (queue_.empty()) return std::nullopt;
+        auto chunk = std::move(queue_.front());
+        queue_.pop_front();
+        return chunk;
+    }
 
   public:
     ImagePreparationQueue(std::size_t workspace_limit, std::size_t queue_limit)
         : workspace_limit_(workspace_limit), queue_limit_(queue_limit) {}
+    ImagePreparationQueue(const ImagePreparationQueue &) = delete;
+    ImagePreparationQueue &operator=(const ImagePreparationQueue &) = delete;
+    ImagePreparationQueue(ImagePreparationQueue &&) = delete;
+    ImagePreparationQueue &operator=(ImagePreparationQueue &&) = delete;
     ~ImagePreparationQueue() { cancel(); }
     void cancel() {
         {
@@ -187,25 +215,10 @@ class ImagePreparationQueue {
             for (std::size_t t = 0; t < std::min(tasks, jobs.size()); ++t)
                 threads_[t] = std::jthread([&] {
                     try {
-                        for (;;) {
-                            std::unique_lock lock(mutex_);
-                            if (cancelled_ || next_ == jobs.size()) break;
-                            const auto job = jobs[next_++];
-                            const auto start = std::chrono::steady_clock::now();
-                            changed_.wait(lock,
-                                          [&] { return cancelled_ || job.workspace <= workspace_limit_ - workspace_; });
-                            admission_ms_ +=
-                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-                                    .count();
-                            if (cancelled_) break;
-                            workspace_ += job.workspace;
-                            ++active_;
-                            workspace_peak_ = std::max(workspace_peak_, workspace_);
-                            active_peak_ = std::max(active_peak_, active_);
-                            lock.unlock();
-                            prepare(job, [&](ImageUploadChunk chunk) { push(std::move(chunk)); });
-                            lock.lock();
-                            workspace_ -= job.workspace;
+                        while (const auto job = take_job(jobs)) {
+                            prepare(*job, [&](ImageUploadChunk chunk) { push(std::move(chunk)); });
+                            std::lock_guard lock(mutex_);
+                            workspace_ -= job->workspace;
                             --active_;
                             changed_.notify_all();
                         }
@@ -216,18 +229,11 @@ class ImagePreparationQueue {
                     --alive_;
                     changed_.notify_all();
                 });
-            for (;;) {
-                std::unique_lock lock(mutex_);
-                changed_.wait(lock, [&] { return error_ || !queue_.empty() || !alive_; });
-                if (error_) std::rethrow_exception(error_);
-                if (queue_.empty()) break;
-                auto chunk = std::move(queue_.front());
-                queue_.pop_front();
-                const auto bytes = chunk.bytes();
-                lock.unlock();
-                consume(chunk);
-                chunk = {}; // Free before releasing the consumer-held reservation.
-                lock.lock();
+            while (auto chunk = pop()) {
+                const auto bytes = chunk->bytes();
+                consume(*chunk);
+                chunk.reset(); // Free before releasing the consumer-held reservation.
+                std::lock_guard lock(mutex_);
                 queued_ -= bytes;
                 changed_.notify_all();
             }

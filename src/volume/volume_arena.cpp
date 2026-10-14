@@ -17,6 +17,9 @@ using DMatrix = std::array<double, 16>;
 using FieldKey = std::pair<const VolumeField *, std::array<float, 16>>;
 using MaterialKey = std::pair<const MediumMaterial *, std::array<float, 16>>;
 using CellKey = std::tuple<const DensityGrid *, const MediumMaterial *, std::array<float, 4>, double>;
+// Extinction rounding and the density precheck share this headroom. A wider
+// uploaded bound without the same precheck would overflow FP32.
+constexpr double coefficient_ulp_margin = 32. * std::numeric_limits<float>::epsilon();
 std::uint32_t index(std::size_t size) {
     if (size >= invalid) throw std::invalid_argument("volume table exceeds 32-bit index capacity");
     return std::uint32_t(size);
@@ -36,7 +39,7 @@ DMatrix inverse_double(const Mat4 &m) {
     (void)inverse_affine(m);
     const double a = m(0, 0), b = m(0, 1), c = m(0, 2), d = m(1, 0), e = m(1, 1), f = m(1, 2), g = m(2, 0), h = m(2, 1),
                  i = m(2, 2);
-    const double determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    const double determinant = linear_determinant(m);
     DMatrix result{(e * i - f * h) / determinant,
                    (c * h - b * i) / determinant,
                    (b * f - c * e) / determinant,
@@ -76,13 +79,12 @@ Mat4 field_matrix(const FieldBinding &b, const Mat4 &query) {
 }
 float upper(double x) {
     if (x == 0.) return 0.f;
-    const auto v = std::nextafter(float(x * (1. + 32. * std::numeric_limits<float>::epsilon())), INFINITY);
+    const auto v = std::nextafter(float(x * (1. + coefficient_ulp_margin)), INFINITY);
     if (!std::isfinite(v) || x < 0.) throw std::invalid_argument("volume table extinction bound exceeds FP32 headroom");
     return std::max(v, std::numeric_limits<float>::min());
 }
 float lower(double x) {
-    return x <= 0. ? 0.f
-                   : std::max(0.f, std::nextafter(float(x * (1. - 32. * std::numeric_limits<float>::epsilon())), 0.f));
+    return x <= 0. ? 0.f : std::max(0.f, std::nextafter(float(x * (1. - coefficient_ulp_margin)), 0.f));
 }
 VolumeBounds world_bounds(const DMatrix &local_to_world, VolumeBounds local) {
     std::array<double, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
@@ -106,7 +108,8 @@ VolumeBounds world_bounds(const DMatrix &local_to_world, VolumeBounds local) {
         // by one ULP alone is insufficient around translated thin instances.
         // Include an affine-operation envelope before endpoint rounding. Using
         // absolute terms also covers cancellation in rotated/sheared corners.
-        const auto margin = 8. * std::numeric_limits<float>::epsilon() * magnitude[r];
+        constexpr double world_bound_ulps = 8.;
+        const auto margin = world_bound_ulps * std::numeric_limits<float>::epsilon() * magnitude[r];
         const double largest = std::numeric_limits<float>::max();
         if (!std::isfinite(lo[r]) || !std::isfinite(hi[r]) || lo[r] < -largest || hi[r] > largest)
             throw std::invalid_argument("volume world bounds exceed FP32");
@@ -134,16 +137,17 @@ std::pair<float, float> ray_error(const Mat4 &world_to_local) {
     // The error of the two affine/vector dot products and local origin+d*t
     // is bounded before applying |A^-1|. Include absolute FP32 flush error,
     // then round both coefficients upwards for native buffer evaluation.
-    const double gamma = 32. * std::numeric_limits<float>::epsilon();
+    constexpr double ray_gamma_ulps = 32.;
+    constexpr double ray_flush_steps = 32.;
+    const double gamma = ray_gamma_ulps * std::numeric_limits<float>::epsilon();
     const double k = gamma * inverse_norm * linear_norm;
     const double bias =
-        gamma * inverse_norm * translation_norm + 32. * std::numeric_limits<float>::min() * inverse_norm;
+        gamma * inverse_norm * translation_norm + ray_flush_steps * std::numeric_limits<float>::min() * inverse_norm;
     auto ceiling = [](double x) {
         return std::max(std::numeric_limits<float>::min(), std::nextafter(float(x), INFINITY));
     };
     const auto a = ceiling(k), b = ceiling(bias);
-    if (!std::isfinite(a) || !std::isfinite(b))
-        return {0.f, std::numeric_limits<float>::max()}; // Uncullable numerical enclosure.
+    if (!std::isfinite(a) || !std::isfinite(b)) return {0.f, uncullable_ray_bias}; // Uncullable numerical enclosure.
     return {a, b};
 }
 double diameter(const Mat4 &local_to_world, VolumeBounds bounds) {
@@ -173,16 +177,27 @@ double source_proposal_extent(const Mat4 &local_to_world, VolumeBounds bounds) {
                        double(local_to_world(2, axis)) * extent[axis]);
     return result;
 }
+bool finite_nonnegative(float value) { return std::isfinite(value) && value >= 0.f; }
+bool medium_coefficients_valid(const Medium &m) {
+    return nonnegative(m.sigma_a) && nonnegative(m.sigma_s) && nonnegative(m.emission) && finite_extinction(m) &&
+           valid_phase_asymmetry(m.g) && finite_nonnegative(m.density_scale) &&
+           finite_nonnegative(m.temperature_scale) && std::isfinite(m.temperature_offset) &&
+           finite_nonnegative(m.emission_scale);
+}
+bool material_ranges_valid(const MediumMaterial &v) {
+    return nonnegative(material_extinction_lower(v)) && nonnegative(material_extinction_upper(v)) &&
+           (!v.extinction_field || v.extinction_field->type == VolumeFieldType::Color) &&
+           v.albedo->type == VolumeFieldType::Color && nonnegative(v.albedo->lower) && v.albedo->upper.x <= 1.f &&
+           v.albedo->upper.y <= 1.f && v.albedo->upper.z <= 1.f && v.anisotropy->type == VolumeFieldType::Scalar &&
+           valid_phase_asymmetry(v.anisotropy->lower.x) && valid_phase_asymmetry(v.anisotropy->upper.x);
+}
 void validate_medium(const Medium &m) {
-    if (!nonnegative(m.sigma_a) || !nonnegative(m.sigma_s) || !nonnegative(m.emission) || !finite_extinction(m) ||
-        !valid_phase_asymmetry(m.g) || !std::isfinite(m.density_scale) || m.density_scale < 0.f ||
-        !std::isfinite(m.temperature_scale) || m.temperature_scale < 0.f || !std::isfinite(m.temperature_offset) ||
-        !std::isfinite(m.emission_scale) || m.emission_scale < 0.f)
+    if (!medium_coefficients_valid(m))
         throw std::invalid_argument("volume arena medium has invalid coefficients or scales");
     if (m.kind == MediumKind::Grid && !m.grid)
         throw std::invalid_argument("volume arena grid medium has no density asset");
     if (m.grid && double(m.grid->maximum()) * m.density_scale >
-                      double(std::numeric_limits<float>::max()) / (1. + 32. * std::numeric_limits<float>::epsilon()))
+                      double(std::numeric_limits<float>::max()) / (1. + coefficient_ulp_margin))
         throw std::invalid_argument("scaled volume density exceeds FP32 headroom");
     if (m.temperature_grid)
         validate_temperature_range(m.temperature_grid->maximum(), m.temperature_offset, m.temperature_scale);
@@ -191,13 +206,45 @@ void validate_medium(const Medium &m) {
     validate_volume_field(v.albedo);
     validate_volume_field(v.anisotropy);
     if (v.extinction_field) validate_volume_field(v.extinction_field);
-    if (!nonnegative(material_extinction_lower(v)) || !nonnegative(material_extinction_upper(v)) ||
-        (v.extinction_field && v.extinction_field->type != VolumeFieldType::Color) ||
-        v.albedo->type != VolumeFieldType::Color || !nonnegative(v.albedo->lower) || v.albedo->upper.x > 1.f ||
-        v.albedo->upper.y > 1.f || v.albedo->upper.z > 1.f || v.anisotropy->type != VolumeFieldType::Scalar ||
-        !valid_phase_asymmetry(v.anisotropy->lower.x) || !valid_phase_asymmetry(v.anisotropy->upper.x))
-        throw std::invalid_argument("volume arena material has invalid parameter ranges");
+    if (!material_ranges_valid(v)) throw std::invalid_argument("volume arena material has invalid parameter ranges");
     if (v.phase) validate_phase_descriptor(*v.phase);
+}
+
+VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 extinction, bool emissive, bool thermal) {
+    VolumeRegionPlan v;
+    v.world_to_local = inverse_affine(region.object_to_world);
+    v.local_to_material = Mat4{};
+    v.grid = m.kind == MediumKind::Grid;
+    v.material = bool(m.material);
+    v.unbounded = region.boundary_medium && !v.grid;
+    v.medium_id = region.boundary_medium ? region.medium_index + 1u : 0u;
+    v.bounds = volume_local_bounds(region, m);
+    v.sigma_a = m.sigma_a;
+    v.sigma_s = m.sigma_s;
+    v.sigma_t = extinction;
+    v.g = m.g;
+    v.emission = m.emission;
+    v.emissive = emissive;
+    v.thermal = thermal;
+    v.density_scale = v.grid ? m.density_scale : 1.f;
+    if (v.grid) {
+        v.world_to_local =
+            rounded(multiply(inverse_double(m.grid->index_to_object), inverse_double(region.object_to_world)));
+        v.local_to_material = m.grid->index_to_object;
+        v.control_bounds = m.grid->hierarchy.bounds;
+    }
+    if (m.material) {
+        v.extinction_lower = material_extinction_lower(*m.material);
+        v.extinction_average = midpoint(v.extinction_lower, extinction);
+        v.extinction_varying = material_extinction_varying(*m.material);
+        v.scattering_varying = v.extinction_varying || !m.material->albedo->constant();
+        v.albedo.lower = m.material->albedo->lower;
+        v.albedo.upper = m.material->albedo->upper;
+    }
+    if (!v.unbounded && (!finite(v.bounds.min) || !finite(v.bounds.max) || v.bounds.max.x <= v.bounds.min.x ||
+                         v.bounds.max.y <= v.bounds.min.y || v.bounds.max.z <= v.bounds.min.z))
+        throw std::invalid_argument("volume arena region bounds require finite bounds with positive extent");
+    return v;
 }
 
 class Packer {
@@ -300,9 +347,9 @@ class Packer {
             if (!f.constant())
                 for (unsigned j = 0; j < 3; ++j)
                     if (f.inputs[j]) input[j] = nodes.at(f.inputs[j].get());
-            out.meta[begin + i * 2] = {unsigned(f.constant() ? VolumeFieldOp::Constant : f.op), input[0], input[1],
-                                       input[2]};
-            out.meta[begin + i * 2 + 1] = {value, asset, ramp, count};
+            const auto meta = begin + i * field_node_meta_stride;
+            out.meta[meta] = {unsigned(f.constant() ? VolumeFieldOp::Constant : f.op), input[0], input[1], input[2]};
+            out.meta[meta + 1] = {value, asset, ramp, count};
         }
         const auto id = index(field_rows.size()), value = index(out.values.size());
         out.values.push_back(row(field->lower));
@@ -313,7 +360,7 @@ class Packer {
         std::uint64_t ramp_rows = 0;
         for (const auto &node : ordered)
             if (!node->constant()) ramp_rows += node->scalar_points.size() + node->color_points.size();
-        out.field_bytes += sizeof(runes::uint4) + ordered.size() * 2 * sizeof(runes::uint4) +
+        out.field_bytes += sizeof(runes::uint4) + ordered.size() * field_node_meta_stride * sizeof(runes::uint4) +
                            (ordered.size() * field_node_value_stride + 2 + ramp_rows) * sizeof(runes::float4);
         return id;
     }
@@ -356,15 +403,15 @@ class Packer {
             const auto &n = tree.majorants[id];
             if (!std::isfinite(n.minimum) || !std::isfinite(n.maximum) || !std::isfinite(n.average) ||
                 n.minimum < 0.f || n.average < n.minimum || n.average > n.maximum ||
-                (n.children && (n.children <= id || std::uint64_t(n.children) + 8 > count)))
+                (n.children && (n.children <= id || std::uint64_t(n.children) + octree_child_count > count)))
                 throw std::invalid_argument("volume arena density hierarchy is invalid");
             const auto lo = v.material ? v.extinction_lower : st, hi = st,
                        proxy = v.material ? v.extinction_average : st;
             const float l[]{lo.x, lo.y, lo.z}, h[]{hi.x, hi.y, hi.z}, p[]{proxy.x, proxy.y, proxy.z};
             std::array<runes::float4, cell_value_stride> values{};
-            values[0][3] = n.maximum;
-            values[1][3] = n.minimum;
-            values[2][3] = n.average;
+            values[cell_extinction_upper][3] = n.maximum;
+            values[cell_extinction_lower][3] = n.minimum;
+            values[cell_extinction_mean][3] = n.average;
             for (unsigned c = 0; c < 3; ++c) {
                 const auto low = v.extinction_varying ? lower(double(n.minimum) * v.density_scale * l[c])
                                                       : h[c] * (n.minimum * v.density_scale);
@@ -373,11 +420,11 @@ class Packer {
                 const auto mean = v.extinction_varying
                                       ? std::clamp(float(double(n.average) * v.density_scale * p[c]), low, high)
                                       : h[c] * (n.average * v.density_scale);
-                values[0][c] = high;
-                values[1][c] = low;
-                values[2][c] = mean;
+                values[cell_extinction_upper][c] = high;
+                values[cell_extinction_lower][c] = low;
+                values[cell_extinction_mean][c] = mean;
                 const double coefficient = double(h[c]) * v.density_scale;
-                values[3][c] =
+                values[cell_residual_control][c] =
                     float(v.extinction_varying ? residual_control(low, mean, high, diagonal)
                                                : residual_control(n.minimum * coefficient, n.average * coefficient,
                                                                   n.maximum * coefficient, diagonal));
@@ -386,7 +433,7 @@ class Packer {
             out.values.insert(out.values.end(), values.begin(), values.end());
             out.meta[begin + id] = {n.children, value, 0u, 0};
             if (n.children)
-                for (unsigned c = 0; c < 8; ++c) self(self, n.children + c, diagonal * .5);
+                for (unsigned c = 0; c < octree_child_count; ++c) self(self, n.children + c, diagonal * .5);
         };
         if (count) visit(visit, 0, size);
         if (std::find(visited.begin(), visited.end(), false) != visited.end())
@@ -396,51 +443,52 @@ class Packer {
         out.cell_bytes += count * (sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4));
         return packed;
     }
+    std::pair<std::uint32_t, std::uint32_t> pack_homogeneous_cell(const VolumeRegionPlan &v, const Mat4 &local_to_world,
+                                                                  Vec3 extinction) {
+        const auto cellbase = index(out.meta.size()), cellvalue = index(out.values.size());
+        const auto lo = v.material ? v.extinction_lower : extinction;
+        const auto mean = v.material ? v.extinction_average : extinction;
+        std::array<runes::float4, cell_value_stride> values{};
+        values[cell_extinction_upper] = row(extinction, 1.f);
+        values[cell_extinction_lower] = row(lo, 1.f);
+        values[cell_extinction_mean] = row(mean, 1.f);
+        const float lower_channel[]{lo.x, lo.y, lo.z}, upper_channel[]{extinction.x, extinction.y, extinction.z},
+            mean_channel[]{mean.x, mean.y, mean.z};
+        const double size = v.unbounded ? 1. : diameter(local_to_world, v.bounds);
+        for (unsigned channel = 0; channel < 3; ++channel)
+            values[cell_residual_control][channel] =
+                float(residual_control(lower_channel[channel], mean_channel[channel], upper_channel[channel], size));
+        out.values.insert(out.values.end(), values.begin(), values.end());
+        out.meta.push_back({0, cellvalue, 0, 0});
+        out.cell_bytes += sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4);
+        return {cellbase, 1};
+    }
+    std::uint32_t append_region_values(const VolumeRegionPlan &v, const Mat4 &local_to_world, VolumeBounds world) {
+        const auto value = index(out.values.size());
+        add_matrix(v.world_to_local);
+        out.values.push_back(row(v.bounds.min, v.density_scale));
+        out.values.push_back(row(v.bounds.max, v.emission_sampling_rate));
+        add_matrix(local_to_world);
+        out.values.push_back(row(v.control_bounds.min));
+        out.values.push_back(row(v.control_bounds.max));
+        out.values.push_back(row(v.sigma_a));
+        out.values.push_back(row(v.sigma_s));
+        out.values.push_back(row(v.emission, v.g));
+        add_matrix(v.local_to_temperature);
+        out.values.push_back({v.temperature_scale, v.temperature_offset, v.emission_scale, 0});
+        out.values.push_back(row(world.min));
+        out.values.push_back(row(world.max));
+        return value;
+    }
     void add_region(const Volume &region, const Medium &m) {
         if (m.kind == MediumKind::Vacuum) return;
         validate_medium(m);
-        const auto st = m.material ? material_extinction_upper(*m.material) : m.sigma_a + m.sigma_s;
-        const auto al = m.material ? m.material->albedo->lower : Vec3{};
-        const bool absorption =
-            m.material ? ((st.x > 0.f && al.x < 1.f) || (st.y > 0.f && al.y < 1.f) || (st.z > 0.f && al.z < 1.f))
-                       : positive(m.sigma_a);
-        const bool thermal = m.temperature_grid && m.emission_scale > 0.f && absorption;
+        const auto extinction = m.material ? material_extinction_upper(*m.material) : m.sigma_a + m.sigma_s;
+        const bool thermal = m.temperature_grid && m.emission_scale > 0.f && medium_absorbs(m);
         const bool emissive = positive(m.emission) || thermal;
-        if (!positive(st) && !emissive) return;
+        if (!positive(extinction) && !emissive) return;
         if (!has_volume_density(m)) return;
-        VolumeRegionPlan v;
-        v.world_to_local = inverse_affine(region.object_to_world);
-        v.local_to_material = Mat4{};
-        v.grid = m.kind == MediumKind::Grid;
-        v.material = bool(m.material);
-        v.unbounded = region.boundary_medium && !v.grid;
-        v.medium_id = region.boundary_medium ? region.medium_index + 1u : 0u;
-        v.bounds = volume_local_bounds(region, m);
-        v.sigma_a = m.sigma_a;
-        v.sigma_s = m.sigma_s;
-        v.sigma_t = st;
-        v.g = m.g;
-        v.emission = m.emission;
-        v.emissive = emissive;
-        v.thermal = thermal;
-        v.density_scale = v.grid ? m.density_scale : 1.f;
-        if (v.grid) {
-            v.world_to_local =
-                rounded(multiply(inverse_double(m.grid->index_to_object), inverse_double(region.object_to_world)));
-            v.local_to_material = m.grid->index_to_object;
-            v.control_bounds = m.grid->hierarchy.bounds;
-        }
-        if (m.material) {
-            v.extinction_lower = material_extinction_lower(*m.material);
-            v.extinction_average = midpoint(v.extinction_lower, st);
-            v.extinction_varying = material_extinction_varying(*m.material);
-            v.scattering_varying = v.extinction_varying || !m.material->albedo->constant();
-            v.albedo.lower = m.material->albedo->lower;
-            v.albedo.upper = m.material->albedo->upper;
-        }
-        if (!v.unbounded && (!finite(v.bounds.min) || !finite(v.bounds.max) || v.bounds.max.x <= v.bounds.min.x ||
-                             v.bounds.max.y <= v.bounds.min.y || v.bounds.max.z <= v.bounds.min.z))
-            throw std::invalid_argument("volume arena region bounds require finite bounds with positive extent");
+        auto v = make_region_plan(region, m, extinction, emissive, thermal);
         const auto local_to_world = inverse_affine(v.world_to_local);
         const auto world = world_bounds(inverse_double(v.world_to_local), v.bounds);
         const auto [ray_k, ray_bias] = ray_error(v.world_to_local);
@@ -459,53 +507,24 @@ class Packer {
             v.emission_varying = v.temperature_varying || v.scattering_varying;
             blackbody = true;
         }
-        std::pair<std::uint32_t, std::uint32_t> cell{0, 0};
-        if (v.grid)
-            cell = add_cells(m, v, diameter(local_to_world, v.control_bounds));
-        else {
-            const auto cellbase = index(out.meta.size()), cellvalue = index(out.values.size());
-            const auto lo = v.material ? v.extinction_lower : st, mean = v.material ? v.extinction_average : st;
-            std::array<runes::float4, cell_value_stride> values{};
-            values[0] = row(st, 1.f);
-            values[1] = row(lo, 1.f);
-            values[2] = row(mean, 1.f);
-            const float l[]{lo.x, lo.y, lo.z}, h[]{st.x, st.y, st.z}, a[]{mean.x, mean.y, mean.z};
-            const double size = v.unbounded ? 1. : diameter(local_to_world, v.bounds);
-            for (unsigned c = 0; c < 3; ++c) {
-                const auto control = float(residual_control(l[c], a[c], h[c], size));
-                values[3][c] = control;
-            }
-            out.values.insert(out.values.end(), values.begin(), values.end());
-            out.meta.push_back({0, cellvalue, 0, 0});
-            cell = {cellbase, 1};
-            out.cell_bytes += sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4);
-        }
+        const auto cell = v.grid ? add_cells(m, v, diameter(local_to_world, v.control_bounds))
+                                 : pack_homogeneous_cell(v, local_to_world, extinction);
         double bound = maximum_extinction(m) * (v.grid ? double(m.grid->maximum()) * m.density_scale : 1.);
         if (v.grid && emissive) {
-            const auto d = source_proposal_extent(local_to_world, v.bounds);
-            v.emission_sampling_rate = float(4. / d);
+            const auto extent = source_proposal_extent(local_to_world, v.bounds);
+            constexpr double legacy_emission_proposal_numerator = 4.;
+            v.emission_sampling_rate = float(legacy_emission_proposal_numerator / extent);
             if (!(v.emission_sampling_rate >= std::numeric_limits<float>::min()) ||
                 !std::isfinite(v.emission_sampling_rate))
                 throw std::invalid_argument("volume arena emission rate exceeds FP32");
             bound = std::max(bound, double(v.emission_sampling_rate));
         }
         total_bound += bound;
-        if (!(total_bound < std::numeric_limits<float>::max() / 4.))
+        constexpr double majorant_sum_headroom = 4.;
+        if (!(total_bound < std::numeric_limits<float>::max() / majorant_sum_headroom))
             throw std::invalid_argument("volume arena majorant sum exceeds FP32");
-        const auto id = index(out.regions.size()), value = index(out.values.size());
-        add_matrix(v.world_to_local);
-        out.values.push_back(row(v.bounds.min, v.density_scale));
-        out.values.push_back(row(v.bounds.max, v.emission_sampling_rate));
-        add_matrix(local_to_world);
-        out.values.push_back(row(v.control_bounds.min));
-        out.values.push_back(row(v.control_bounds.max));
-        out.values.push_back(row(v.sigma_a));
-        out.values.push_back(row(v.sigma_s));
-        out.values.push_back(row(v.emission, v.g));
-        add_matrix(v.local_to_temperature);
-        out.values.push_back({v.temperature_scale, v.temperature_offset, v.emission_scale, 0});
-        out.values.push_back(row(world.min));
-        out.values.push_back(row(world.max));
+        const auto id = index(out.regions.size());
+        const auto value = append_region_values(v, local_to_world, world);
         std::uint32_t flags =
             (v.grid ? Grid : 0u) | (v.material ? Material : 0u) | (v.unbounded ? Unbounded : 0u) |
             (emissive ? Emissive : 0u) | (thermal ? Thermal : 0u) | (v.extinction_varying ? ExtinctionVarying : 0u) |
@@ -539,16 +558,17 @@ class Packer {
                 const auto child = p.topology[source].children;
                 if (child && hi > lo) {
                     const auto first = index(nodes.size());
-                    nodes.resize(nodes.size() + 8);
+                    nodes.resize(nodes.size() + octree_child_count);
                     nodes[output][3] = std::bit_cast<float>(first);
                     double sum = 0.;
                     float edge = lo;
-                    for (unsigned c = 0; c < 8; ++c) {
+                    for (unsigned c = 0; c < octree_child_count; ++c) {
                         sum += p.mass[child + c];
                         const auto next =
-                            c == 7 ? hi
-                                   : std::clamp(float(double(lo) + (double(hi) - lo) * sum / p.mass[source]), edge, hi);
-                        self(self, child + c, first + c, edge, next, fraction / 8.);
+                            c + 1u == octree_child_count
+                                ? hi
+                                : std::clamp(float(double(lo) + (double(hi) - lo) * sum / p.mass[source]), edge, hi);
+                        self(self, child + c, first + c, edge, next, fraction / double(octree_child_count));
                         edge = next;
                     }
                 }
@@ -563,9 +583,7 @@ class Packer {
             // Determinant in double keeps emitter scaling independent of a
             // potentially overflowing FP32 product of transform axes.
             const auto &m = p.unit_to_world;
-            const double d = double(m(0, 0)) * (double(m(1, 1)) * m(2, 2) - double(m(1, 2)) * m(2, 1)) -
-                             double(m(0, 1)) * (double(m(1, 0)) * m(2, 2) - double(m(1, 2)) * m(2, 0)) +
-                             double(m(0, 2)) * (double(m(1, 0)) * m(2, 1) - double(m(1, 1)) * m(2, 0));
+            const double d = linear_determinant(m);
             out.values.push_back({begin, end, float(std::cbrt(std::abs(d))), 0});
             const auto emitter = index(emitter_rows.size());
             emitter_rows.push_back({nodebase, index(nodes.size()), value, id});
@@ -614,8 +632,8 @@ class Packer {
         std::uint32_t bb = invalid;
         if (blackbody) {
             bb = index(out.values.size());
-            for (unsigned i = 0; i <= 8192; ++i)
-                out.values.push_back(row(blackbody_rgb(maximum_blackbody_temperature * i / 8192.)));
+            for (unsigned i = 0; i <= blackbody_lut_resolution; ++i)
+                out.values.push_back(row(blackbody_rgb(maximum_blackbody_temperature * i / blackbody_lut_resolution)));
         }
         out.meta[0] = {rb, index(region_rows.size() / region_meta_stride), mb,
                        index(material_rows.size() / material_meta_stride)};
@@ -678,7 +696,8 @@ void validate_volume_tables(const HostVolumeTables &t) {
                 throw std::invalid_argument("volume field verified range invalid");
         meta_span(f[0], std::uint64_t(f[1]) * field_node_meta_stride);
         for (unsigned j = 0; j < f[1]; ++j) {
-            const auto &a = t.meta[f[0] + j * 2], &b = t.meta[f[0] + j * 2 + 1];
+            const auto node = f[0] + j * field_node_meta_stride;
+            const auto &a = t.meta[node], &b = t.meta[node + 1];
             value_span(b[0], field_node_value_stride);
             for (unsigned c = 0; c < 3; ++c)
                 if (t.values[b[0]][c] > t.values[b[0] + 1][c])
@@ -704,7 +723,8 @@ void validate_volume_tables(const HostVolumeTables &t) {
         }
     }
     for (unsigned i = 0; i < h0[3]; ++i) {
-        const auto &a = t.meta[h0[2] + i * 2], &b = t.meta[h0[2] + i * 2 + 1];
+        const auto material = h0[2] + i * material_meta_stride;
+        const auto &a = t.meta[material], &b = t.meta[material + 1];
         value_span(b[3], material_value_stride);
         if (a[0] >= h1[3] || a[1] >= h1[3] || a[2] >= h1[3] || b[0] >= h1[3] || b[1] > unsigned(PhaseKind::Rayleigh) ||
             (b[1] == unsigned(PhaseKind::DualHg) && a[3] >= h1[3]))
@@ -712,7 +732,8 @@ void validate_volume_tables(const HostVolumeTables &t) {
     }
     if (t.regions.size() != h0[1]) throw std::invalid_argument("volume BVH metadata count differs from region table");
     for (unsigned i = 0; i < h0[1]; ++i) {
-        const auto &a = t.meta[h0[0] + i * 3], &b = t.meta[h0[0] + i * 3 + 1], &c = t.meta[h0[0] + i * 3 + 2];
+        const auto region = h0[0] + i * region_meta_stride;
+        const auto &a = t.meta[region], &b = t.meta[region + 1], &c = t.meta[region + 2];
         value_span(b[2], region_value_stride);
         meta_span(b[0], b[1]);
         if (!b[1]) throw std::invalid_argument("volume region lacks a tracking control cell");
@@ -722,12 +743,14 @@ void validate_volume_tables(const HostVolumeTables &t) {
         for (unsigned j = 0; j < b[1]; ++j) {
             const auto &cell = t.meta[b[0] + j];
             value_span(cell[1], cell_value_stride);
-            if (cell[0] && (std::uint64_t(cell[0]) + 8 > b[1] || cell[0] <= j))
+            if (cell[0] && (std::uint64_t(cell[0]) + octree_child_count > b[1] || cell[0] <= j))
                 throw std::invalid_argument("volume cell children invalid");
             for (unsigned channel = 0; channel < 3; ++channel) {
                 const auto base = cell[1];
-                const auto hi = t.values[base][channel], lo = t.values[base + 1][channel],
-                           mean = t.values[base + 2][channel], control = t.values[base + 3][channel];
+                const auto hi = t.values[base + cell_extinction_upper][channel];
+                const auto lo = t.values[base + cell_extinction_lower][channel];
+                const auto mean = t.values[base + cell_extinction_mean][channel];
+                const auto control = t.values[base + cell_residual_control][channel];
                 if (lo < 0.f || mean < lo || mean > hi || control < lo || control > hi)
                     throw std::invalid_argument("volume cell coefficient/control bounds invalid");
             }
@@ -744,7 +767,7 @@ void validate_volume_tables(const HostVolumeTables &t) {
             const auto &n = t.values[e[0] + j];
             const auto child = std::bit_cast<unsigned>(n[3]);
             if (n[0] < 0.f || n[1] < n[0] || n[1] > 1.f || n[2] < 0.f ||
-                (child && (std::uint64_t(child) + 8 > e[1] || child <= j)))
+                (child && (std::uint64_t(child) + octree_child_count > e[1] || child <= j)))
                 throw std::invalid_argument("volume emitter node invalid");
         }
     }
@@ -753,10 +776,10 @@ void validate_volume_tables(const HostVolumeTables &t) {
     for (unsigned i = 0; i < t.emitter_regions.size(); ++i)
         if (t.emitter_regions[i].id != i || t.emitter_regions[i].medium_id || t.emitter_regions[i].unbounded)
             throw std::invalid_argument("volume emitter BVH metadata is not a dense finite proposal set");
-    if (h2[2] != invalid) value_span(h2[2], 8193);
+    if (h2[2] != invalid) value_span(h2[2], blackbody_lut_resolution + 1u);
 }
-GpuVolumeTables upload_volume_tables(const runes::Device &device, const HostVolumeTables &tables) {
-    validate_volume_tables(tables);
+namespace {
+VolumeRecordingCapabilities recording_capabilities(const HostVolumeTables &tables) {
     VolumeRecordingCapabilities recording;
     recording.region_flags = 0u;
     recording.field_opcode_mask = 0u;
@@ -767,7 +790,7 @@ GpuVolumeTables upload_volume_tables(const runes::Device &device, const HostVolu
     recording.max_field_nodes = 0u;
     const auto &regions = tables.meta[0], &fields = tables.meta[1];
     recording.region_count = regions[1];
-    recording.may_overflow_region_cache = regions[1] > 64u;
+    recording.may_overflow_region_cache = regions[1] > volume_table::logical_region_limit;
     recording.may_have_positive_heterogeneous_extinction = false;
     constexpr unsigned known_region_flags =
         volume_table::Grid | volume_table::Material | volume_table::Unbounded | volume_table::Emissive |
@@ -786,8 +809,9 @@ GpuVolumeTables upload_volume_tables(const runes::Device &device, const HostVolu
                 // Validation established finite nonnegative upper bounds. Test
                 // exact signed zero bits so even positive subnormals retain the
                 // generic path, independently of host floating-point FTZ/DAZ.
+                constexpr std::uint32_t float_magnitude_mask = 0x7fffffffu;
                 for (unsigned c = 0; c < 3; ++c)
-                    if ((std::bit_cast<std::uint32_t>(upper[c]) & 0x7fffffffu) != 0u)
+                    if ((std::bit_cast<std::uint32_t>(upper[c]) & float_magnitude_mask) != 0u)
                         recording.may_have_positive_heterogeneous_extinction = true;
             }
         }
@@ -815,6 +839,12 @@ GpuVolumeTables upload_volume_tables(const runes::Device &device, const HostVolu
         if (b[1] == unsigned(PhaseKind::DualHg)) material_role(volume_table::MaterialFieldRole::G2, a[3]);
         material_role(volume_table::MaterialFieldRole::Weight, b[0]);
     }
+    return recording;
+}
+} // namespace
+GpuVolumeTables upload_volume_tables(const runes::Device &device, const HostVolumeTables &tables) {
+    validate_volume_tables(tables);
+    const auto recording = recording_capabilities(tables);
     return {check_gpu(device.create_buffer<std::uint32_t>(tables.words), "upload volume NanoVDB arena"),
             check_gpu(device.create_buffer<runes::uint4>(tables.meta), "upload volume index tables"),
             check_gpu(device.create_buffer<runes::float4>(tables.values), "upload volume value tables"), recording};

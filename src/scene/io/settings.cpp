@@ -1,14 +1,14 @@
 #include "scene/io/scene_parser.hpp"
 #include "core/render_settings.hpp"
 #include <limits>
+#include <string>
 
 namespace sowilo::scene_io {
 namespace {
 template <typename T, std::size_t N>
 T json_choice(const Json &object, const char *key, const std::array<Choice<T>, N> &choices, const std::string &where) {
     const auto name = word(object, key, where);
-    for (const auto &choice : choices)
-        if (choice.name == name) return choice.value;
+    if (const auto value = choice_from_name(name, choices)) return *value;
     fail(where + "/" + key, "unsupported value");
 }
 std::uint64_t json_uint(const Json &object, const char *key, const std::string &where, bool zero) {
@@ -59,7 +59,7 @@ void SceneParser::parse_integrator() {
     }
     if (integrator.contains("depth")) {
         const auto depth = json_uint(integrator, "depth", where, true);
-        if (depth > 1024) fail(where + "/depth", "must not exceed 1024");
+        if (depth > max_path_depth) fail(where + "/depth", "must not exceed " + std::to_string(max_path_depth));
         settings.depth = static_cast<std::uint32_t>(depth);
     }
     if (integrator.contains("seed")) settings.seed = json_uint(integrator, "seed", where, true);
@@ -157,13 +157,9 @@ void SceneParser::parse_film() {
             scene.output_file = std::filesystem::absolute(path).lexically_normal();
         }
         if (film.contains("tone")) {
-            const auto tone = word(film, "tone", where);
-            if (tone == "standard")
-                scene.display.mapping = ToneMapping::Standard;
-            else if (tone == "reinhard")
-                scene.display.mapping = ToneMapping::Reinhard;
-            else
-                fail(where + "/tone", "must be standard or reinhard");
+            const auto tone = tone_mapping_from_name(word(film, "tone", where));
+            if (!tone) fail(where + "/tone", "must be standard or reinhard");
+            scene.display.mapping = *tone;
         }
         if (film.contains("exposure")) scene.display.exposure_ev = scalar(film, "exposure", 0.f, where);
         if (film.contains("aovs")) {
@@ -171,13 +167,9 @@ void SceneParser::parse_film() {
             if (!aovs.is_array()) fail(where + "/aovs", "expected an array of aov names");
             for (const auto &name : aovs) {
                 const auto value = text(name, where + "/aovs");
-                bool found = false;
-                for (unsigned n = 0; n < aov_names.size(); ++n)
-                    if (value == aov_names[n]) {
-                        scene.aovs |= 1u << n;
-                        found = true;
-                    }
-                if (!found) fail(where + "/aovs", "accepts shadow, ng, ns, ns-raw");
+                const auto aov = aov_from_name(value);
+                if (!aov) fail(where + "/aovs", "accepts shadow, ng, ns, ns-raw");
+                scene.aovs |= aov_bit(*aov);
             }
         }
         guarded([&] { validate_film(scene.film); }, where);

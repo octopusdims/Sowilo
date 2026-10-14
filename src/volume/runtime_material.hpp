@@ -1,5 +1,6 @@
 #pragma once
 #include "volume/runtime_field.hpp"
+#include "volume/blackbody.hpp"
 #include "volume/phase_descriptor.hpp"
 
 namespace sowilo::gpu::volume {
@@ -13,7 +14,7 @@ inline Bool table_contains(V3 lower, V3 upper, V3 point) {
            (extract<2>(point) >= extract<2>(lower)) & (extract<2>(point) <= extract<2>(upper));
 }
 inline Float3 runtime_absorption(const TableRegion &region, V3 local, F density) {
-    Var<runes::float3> result = scale(xyz(region.value(10)), density);
+    Var<runes::float3> result = scale(xyz(region.sigma_a()), density);
     if (region.tables.recording.may_have_region(volume_table::Material))
         if_(region.has(volume_table::Material), [&] {
             result.store(
@@ -24,25 +25,26 @@ inline Float3 runtime_absorption(const TableRegion &region, V3 local, F density)
     return result.load();
 }
 inline Float3 runtime_emission_from_absorption(const TableRegion &region, V3 local, F density, V3 absorption) {
-    Var<runes::float3> result = scale(xyz(region.value(12)), density);
+    Var<runes::float3> result = scale(xyz(region.emission()), density);
     if (!region.tables.recording.may_have_region(volume_table::Thermal)) return result.load();
     if_(region.has(volume_table::Thermal), [&] {
         const auto asset = table_asset(region.tables, region.temperature_asset);
         const auto support = extract<3>(asset);
-        const auto point = table_transform(region.tables, region.value_base + 13u, local);
+        const auto point = region.to_temperature(local);
         Var<float> temperature = 0.f;
         if_(region.has(volume_table::TemperatureVarying) & runtime_nano_index_safe(point) &
-                table_contains(xyz(region.tables.values->read(support + 1u)),
-                               xyz(region.tables.values->read(support + 2u)), point),
+                table_contains(xyz(region.tables.values->read(support + volume_table::asset_support_min)),
+                               xyz(region.tables.values->read(support + volume_table::asset_support_max)), point),
             [&] {
                 ArenaNanoAccessor reader(region.tables.words, extract<0>(asset), extract<1>(asset));
                 temperature.store(reader.trilinear(point));
             });
-        const auto properties = region.value(16);
+        const auto properties = region.temperature_properties();
         const auto kelvin = (temperature.load() - extract<1>(properties)) * extract<0>(properties);
-        if_(kelvin > 100.f, [&] {
-            const auto coordinate = clamp(kelvin * (8192.f / 50000.f), 0.f, 8192.f);
-            const auto index = cast<std::uint32_t>(minimum(coordinate, 8191.f));
+        if_(kelvin > float(minimum_blackbody_temperature), [&] {
+            const auto coordinate =
+                clamp(kelvin * volume_table::blackbody_lut_scale, 0.f, volume_table::blackbody_lut_last);
+            const auto index = cast<std::uint32_t>(minimum(coordinate, volume_table::blackbody_lut_last - 1.f));
             const auto fraction = coordinate - cast<float>(index);
             const auto base = extract<2>(region.tables.meta->read(2u));
             const auto color = scale(xyz(region.tables.values->read(base + index)), 1.f - fraction) +
@@ -51,7 +53,7 @@ inline Float3 runtime_emission_from_absorption(const TableRegion &region, V3 loc
                 result.store(result.load() + (scale(absorption * color, extract<2>(properties))));
             };
             auto legacy_source = [&] {
-                result.store(result.load() + (scale(xyz(region.value(10)) * color, density * extract<2>(properties))));
+                result.store(result.load() + (scale(xyz(region.sigma_a()) * color, density * extract<2>(properties))));
             };
             if (region.tables.recording.may_have_region(volume_table::Material))
                 if_else(region.has(volume_table::Material), material_source, legacy_source);
@@ -64,8 +66,8 @@ inline Float3 runtime_emission_from_absorption(const TableRegion &region, V3 loc
 inline RuntimeCoefficients runtime_coefficients(const TableRegion &region, V3 local, F density, bool emission = true) {
     RuntimeCoefficients result;
     result.extinction.store(runtime_extinction(region, local, density));
-    result.scattering.store(scale(xyz(region.value(11)), density));
-    result.absorption.store(scale(xyz(region.value(10)), density));
+    result.scattering.store(scale(xyz(region.sigma_s()), density));
+    result.absorption.store(scale(xyz(region.sigma_a()), density));
     if (region.tables.recording.may_have_region(volume_table::Material))
         if_(region.has(volume_table::Material), [&] {
             const auto albedo = runtime_material_field_value(region.tables, extract<1>(region.material()), local,
@@ -85,7 +87,7 @@ struct RuntimePhase {
 };
 inline RuntimePhase runtime_phase(const TableRegion &region, V3 local) {
     Var<std::uint32_t> kind = unsigned(PhaseKind::Hg);
-    Var<float> g1 = extract<3>(region.value(12)), g2 = 0.f, weight = 1.f;
+    Var<float> g1 = extract<3>(region.emission()), g2 = 0.f, weight = 1.f;
     if (!region.tables.recording.may_have_region(volume_table::Material))
         return {kind.load(), g1.load(), g2.load(), weight.load()};
     if_(region.has(volume_table::Material), [&] {

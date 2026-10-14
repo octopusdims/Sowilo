@@ -1,7 +1,6 @@
 #include "scene/io/scene_parser.hpp"
+#include "core/path.hpp"
 #include "texture/image_loader.hpp"
-#include <algorithm>
-#include <cctype>
 
 namespace sowilo::scene_io {
 namespace {
@@ -81,9 +80,7 @@ void SceneParser::parse_textures() {
                                       ? word(texture, "encoding", where)
                                       : (node.value_type == TextureValue::Float ? "linear" : "srgb");
             if (encoding != "linear" && encoding != "srgb") fail(where, "encoding must be linear or srgb");
-            auto extension = filename.extension().string();
-            std::transform(extension.begin(), extension.end(), extension.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const auto extension = ascii_lowercase(filename.extension().string());
             if (texture.contains("encoding") && encoding == "srgb" && extension != ".png")
                 fail(where, "srgb encoding is only supported for PNG images");
             const auto resource_key = utf8_path(std::filesystem::weakly_canonical(filename)) +

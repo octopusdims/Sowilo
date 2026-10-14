@@ -43,17 +43,14 @@ inline constexpr std::uint32_t cli_aov = 1u << 21;
 inline constexpr std::uint32_t cli_film = 1u << 22;
 inline constexpr std::uint32_t cli_path = 1u << 23;
 inline constexpr std::uint32_t cli_out = 1u << 24;
+inline constexpr std::array film_format_choices{Choice{"ppm", FilmFormat::Ppm}, Choice{"pfm", FilmFormat::Pfm},
+                                                Choice{"exr", FilmFormat::Exr}, Choice{"png", FilmFormat::Png}};
 [[nodiscard]] inline std::string_view film_name(FilmFormat format) {
-    switch (format) {
-    case FilmFormat::Ppm:
-        return "ppm";
-    case FilmFormat::Pfm:
-        return "pfm";
-    case FilmFormat::Exr:
-        return "exr";
-    case FilmFormat::Png:
-        return "png";
-    }
-    throw std::invalid_argument("invalid film format");
+    const auto name = choice_name(format, film_format_choices, std::string_view{});
+    if (name.empty()) throw std::invalid_argument("invalid film format");
+    return name;
+}
+[[nodiscard]] inline std::optional<FilmFormat> film_format_from_name(std::string_view name) {
+    return choice_from_name(name, film_format_choices);
 }
 } // namespace sowilo

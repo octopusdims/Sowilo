@@ -2,6 +2,7 @@
 #include "app/render_session.hpp"
 #include "app/volume_metadata.hpp"
 #include "core/path.hpp"
+#include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
 #include "integrator/mega_path.hpp"
 #include <runes/ir/pipeline.hpp>
@@ -11,6 +12,22 @@
 
 namespace sowilo {
 using Json = nlohmann::json;
+Json startup_diagnostics(const StartupMetrics &startup) {
+    const auto metrics = startup.snapshot();
+    return Json{
+        {"cpu_operation_ms", metrics.cpu_ms},
+        {"gpu_submission_ms", metrics.gpu_ms},
+        {"counts", metrics.counts},
+        {"scope", "aggregated operations overlap with parent stages and GPU work; do not sum into total wall time"}};
+}
+Json render_submission_record(const BatchStatistics &batch) {
+    return Json{{"first_sample", batch.first_sample},
+                {"sample_count", batch.sample_count},
+                {"completed_spp", batch.completed_spp},
+                {"cpu_ms", batch.cpu_ms},
+                {"gpu_ms", batch.gpu_ms ? Json(*batch.gpu_ms) : Json(nullptr)},
+                {"elapsed_ms", batch.elapsed_ms}};
+}
 Json render_configuration(const RenderOptions &o, const HostScene &host, const OutputPlan &plan) {
     Json configuration{{"scene", utf8_path(std::filesystem::absolute(o.scene))},
                        {"width", o.width},
@@ -62,7 +79,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                                    {"progress_ms", RenderSession::progress_interval.count()}};
     configuration["aov"] = Json::array();
     for (const auto &aov : plan.aovs) {
-        const auto name = aov_names[static_cast<unsigned>(aov.kind)];
+        const auto name = aov_name(aov.kind);
         configuration["aov"].push_back(name);
     }
     return configuration;
@@ -71,7 +88,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
 Json render_output_manifest(const OutputPlan &plan) {
     Json output_manifest{{"beauty", utf8_path(plan.beauty)}, {"record", utf8_path(plan.record)}};
     for (const auto &aov : plan.aovs) {
-        const auto name = aov_names[static_cast<unsigned>(aov.kind)];
+        const auto name = aov_name(aov.kind);
         output_manifest[std::string(name)] = utf8_path(aov.path);
     }
     return output_manifest;

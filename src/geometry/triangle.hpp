@@ -24,7 +24,8 @@ struct Affine {
     }
 };
 inline Affine affine(const runes::Buffer<runes::float4> &rows, U instance) {
-    return {rows->read(instance * 3u), rows->read(instance * 3u + 1u), rows->read(instance * 3u + 2u)};
+    return {rows->read(instance * affine_rows), rows->read(instance * affine_rows + 1u),
+            rows->read(instance * affine_rows + 2u)};
 }
 inline UInt triangle_index(const GpuScene &scene, const Hit &hit) {
     return scene.instance_offsets->read(hit.instance_index) + hit.primitive_index;

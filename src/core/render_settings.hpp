@@ -1,7 +1,9 @@
 #pragma once
+#include "core/choice.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <array>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
@@ -20,18 +22,16 @@ struct VolumeControlSettings {
 };
 
 enum class Aov : unsigned { Shadow, Ng, Ns, NsRaw };
-inline constexpr std::array<std::string_view, 4> aov_names{"shadow", "ng", "ns", "ns-raw"};
+inline constexpr std::array aov_choices{Choice{"shadow", Aov::Shadow}, Choice{"ng", Aov::Ng}, Choice{"ns", Aov::Ns},
+                                        Choice{"ns-raw", Aov::NsRaw}};
 inline constexpr std::uint32_t aov_bit(Aov aov) { return 1u << static_cast<unsigned>(aov); }
-
-template <typename T> struct Choice {
-    std::string_view name;
-    T value;
-};
-template <typename T, std::size_t N>
-constexpr std::string_view choice_name(T value, const std::array<Choice<T>, N> &choices, std::string_view fallback) {
-    for (const auto &choice : choices)
-        if (choice.value == value) return choice.name;
-    return fallback;
+[[nodiscard]] inline std::string_view aov_name(Aov aov) {
+    const auto name = choice_name(aov, aov_choices, std::string_view{});
+    if (name.empty()) throw std::invalid_argument("invalid AOV");
+    return name;
+}
+[[nodiscard]] inline std::optional<Aov> aov_from_name(std::string_view name) {
+    return choice_from_name(name, aov_choices);
 }
 
 inline constexpr std::array sampler_choices{Choice{"independent", SamplerKind::Independent},
@@ -73,9 +73,13 @@ inline constexpr std::string_view volume_control_grid_name(VolumeControlGrid kin
     return choice_name(kind, volume_control_grid_choices, "bounds");
 }
 
+// Scene files and --depth share these bounds. The CLI help text states the same numbers.
+inline constexpr std::uint32_t default_path_depth = 4;
+inline constexpr std::uint32_t max_path_depth = 1024;
+
 struct RenderSettings {
     std::uint64_t seed{};
-    std::uint32_t depth{4};
+    std::uint32_t depth{default_path_depth};
     SamplerKind sampler{SamplerKind::Independent};
     LightSamplerKind light_sampler{LightSamplerKind::Power};
     std::uint32_t aovs{};

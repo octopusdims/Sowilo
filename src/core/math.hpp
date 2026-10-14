@@ -41,6 +41,7 @@ constexpr Vec3 operator/(Vec3 a, float b) { return a * (1.f / b); }
 constexpr float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 constexpr Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 inline float length(Vec3 a) { return std::sqrt(dot(a, a)); }
+inline bool finite(Vec2 a) { return std::isfinite(a.x) && std::isfinite(a.y); }
 inline bool finite(Vec3 a) { return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z); }
 inline Vec3 normalize(Vec3 a) {
     const float norm = length(a);
@@ -77,6 +78,14 @@ inline Vec3 transform_normal_unnormalized(const Mat4 &world_to_object, Vec3 n) {
 inline Vec3 transform_normal(const Mat4 &world_to_object, Vec3 n) {
     return normalize(transform_normal_unnormalized(world_to_object, n));
 }
+// Determinant of the linear 3x3, evaluated in FP64; translation is ignored.
+inline double linear_determinant(const Mat4 &m) {
+    const double a = m(0, 0), b = m(0, 1), c = m(0, 2);
+    const double d = m(1, 0), e = m(1, 1), f = m(1, 2);
+    const double g = m(2, 0), h = m(2, 1), i = m(2, 2);
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+}
+
 inline Mat4 inverse_affine(const Mat4 &m) {
     for (float value : m.values)
         if (!std::isfinite(value)) throw std::invalid_argument("transform must be finite");
@@ -85,7 +94,7 @@ inline Mat4 inverse_affine(const Mat4 &m) {
     const double a = m(0, 0), b = m(0, 1), c = m(0, 2);
     const double d = m(1, 0), e = m(1, 1), f = m(1, 2);
     const double g = m(2, 0), h = m(2, 1), i = m(2, 2);
-    const double det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    const double det = linear_determinant(m);
     if (det == 0. || !std::isfinite(det)) throw std::invalid_argument("transform must be invertible");
     Mat4 result;
     result(0, 0) = static_cast<float>((e * i - f * h) / det);

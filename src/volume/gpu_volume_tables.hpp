@@ -13,6 +13,9 @@
 namespace sowilo {
 namespace volume_table {
 enum class MaterialFieldRole : unsigned { Extinction, Albedo, G1, G2, Weight };
+// Logical active-set and phase-region limit. Private storage may use a smaller bucket.
+inline constexpr unsigned logical_region_limit = 64;
+inline constexpr unsigned logical_lobe_limit = logical_region_limit * 2u;
 }
 // Immutable upload metadata used only by C++ kernel recording. Defaults retain
 // every path for manually assembled resource sets. An uploaded summary can
@@ -23,8 +26,8 @@ struct VolumeRecordingCapabilities {
     // unused by current materials/regions. Manual resource sets keep64.
     std::uint32_t max_field_nodes = 64u;
     // Complete final region table cardinality, including independent sources.
-    // Manual resource sets keep the original 64-region physical allocation.
-    std::uint32_t region_count = 64u;
+    // Manual resource sets keep the original logical-region allocation.
+    std::uint32_t region_count = volume_table::logical_region_limit;
     // Manual tables retain both cached and complete overflow traversal.
     // A validated complete upload alone certifies at most 64 unique regions.
     // Phase keeps the same 64-region / 128-lobe logical thresholds.
@@ -58,6 +61,23 @@ inline constexpr unsigned header_rows = 3, region_meta_stride = 3, region_value_
 inline constexpr unsigned material_meta_stride = 2, material_value_stride = 3;
 inline constexpr unsigned field_node_meta_stride = 2, field_node_value_stride = 6;
 inline constexpr unsigned cell_value_stride = 4, emitter_value_stride = 7;
+// Region value rows. A named matrix index is the first of three rows.
+inline constexpr unsigned region_support_min = 3; // xyz bounds, w = density scale
+inline constexpr unsigned region_support_max = 4; // xyz bounds, w = emission proposal rate
+inline constexpr unsigned region_local_to_world = 5;
+inline constexpr unsigned region_control_min = 8;
+inline constexpr unsigned region_control_max = 9;
+inline constexpr unsigned region_sigma_a = 10;
+inline constexpr unsigned region_sigma_s = 11;
+inline constexpr unsigned region_emission = 12; // xyz emission, w = legacy anisotropy
+inline constexpr unsigned region_local_to_temperature = 13;
+inline constexpr unsigned region_temperature = 16; // scale, offset, emission scale
+inline constexpr unsigned cell_extinction_upper = 0;
+inline constexpr unsigned cell_extinction_lower = 1;
+inline constexpr unsigned cell_extinction_mean = 2;
+inline constexpr unsigned cell_residual_control = 3;
+inline constexpr unsigned asset_support_min = 1;
+inline constexpr unsigned asset_support_max = 2;
 enum RegionFlag : std::uint32_t {
     Grid = 1u,
     Material = 2u,
@@ -106,7 +126,7 @@ namespace sowilo::gpu::volume {
 // logical query/phase limits remain 64 regions / 128 lobes, including overflow.
 inline unsigned runtime_region_storage_capacity(std::uint32_t region_count) {
     unsigned capacity = 1u;
-    while (capacity < 64u && capacity < region_count) capacity *= 2u;
+    while (capacity < volume_table::logical_region_limit && capacity < region_count) capacity *= 2u;
     return capacity;
 }
 // Only the selected host alternative constructs a Runes Array. Monostate
@@ -118,7 +138,7 @@ template <typename T> class RuntimePrivateArray {
     Storage storage_;
 
   public:
-    explicit RuntimePrivateArray(unsigned capacity = 64u) {
+    explicit RuntimePrivateArray(unsigned capacity = volume_table::logical_region_limit) {
         switch (capacity) {
         case 1u:
             storage_.template emplace<Array<T, 1>>();
@@ -171,6 +191,8 @@ template <typename T> class RuntimePrivateArray {
             storage_);
     }
 };
+static_assert(volume_table::logical_region_limit == 64u, "private region buckets hard-code the logical limit");
+static_assert(volume_table::logical_lobe_limit == 128u, "the lobe bucket stores two closures per region");
 inline Float3 table_transform(const GpuVolumeTables &tables, U row, V3 p, bool point = true) {
     const auto x = tables.values->read(row), y = tables.values->read(row + 1u), z = tables.values->read(row + 2u);
     auto dot = [&](V4 r) {
@@ -210,7 +232,20 @@ struct TableRegion {
     Bool has(unsigned mask) const { return (flags & mask) != 0u; }
     Float4 value(unsigned row) const { return tables.values->read(value_base + row); }
     Float3 to_local(V3 p, bool point = true) const { return table_transform(tables, value_base, p, point); }
-    Float3 to_world(V3 p, bool point = true) const { return table_transform(tables, value_base + 5u, p, point); }
+    Float3 to_world(V3 p, bool point = true) const {
+        return table_transform(tables, value_base + volume_table::region_local_to_world, p, point);
+    }
+    Float4 support_min() const { return value(volume_table::region_support_min); }
+    Float4 support_max() const { return value(volume_table::region_support_max); }
+    Float4 control_min() const { return value(volume_table::region_control_min); }
+    Float4 control_max() const { return value(volume_table::region_control_max); }
+    Float4 sigma_a() const { return value(volume_table::region_sigma_a); }
+    Float4 sigma_s() const { return value(volume_table::region_sigma_s); }
+    Float4 emission() const { return value(volume_table::region_emission); }
+    Float4 temperature_properties() const { return value(volume_table::region_temperature); }
+    Float3 to_temperature(V3 p, bool point = true) const {
+        return table_transform(tables, value_base + volume_table::region_local_to_temperature, p, point);
+    }
     UInt4 material(unsigned row = 0) const {
         const auto header = tables.meta->read(0u);
         return tables.meta->read(extract<2>(header) + material_id * volume_table::material_meta_stride + row);
@@ -218,14 +253,14 @@ struct TableRegion {
     UInt4 cell(U index) const { return tables.meta->read(cells + index); }
     Float4 cell_value(U index, unsigned row) const { return tables.values->read(extract<1>(cell(index)) + row); }
     Float3 extinction_proxy() const {
-        Var<runes::float3> result = xyz(value(10)) + xyz(value(11));
+        Var<runes::float3> result = xyz(sigma_a()) + xyz(sigma_s());
         if (tables.recording.may_have_region(volume_table::Material))
             if_(has(volume_table::Material),
                 [&] { result.store(xyz(tables.values->read(extract<3>(material(1)) + 2u))); });
         return result.load();
     }
-    Float3 extinction_upper() const { return xyz(cell_value(UInt{0u}, 0)); }
-    Float3 extinction_lower() const { return xyz(cell_value(UInt{0u}, 1)); }
+    Float3 extinction_upper() const { return xyz(cell_value(UInt{0u}, volume_table::cell_extinction_upper)); }
+    Float3 extinction_lower() const { return xyz(cell_value(UInt{0u}, volume_table::cell_extinction_lower)); }
     Bool extinction_constant() const { return !has(volume_table::Grid | volume_table::ExtinctionVarying); }
     Bool scattering_constant() const {
         return !has(volume_table::Grid | volume_table::ExtinctionVarying | volume_table::ScatteringVarying);

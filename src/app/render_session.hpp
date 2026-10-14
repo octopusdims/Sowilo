@@ -2,6 +2,8 @@
 #include "core/render_statistics.hpp"
 #include <chrono>
 #include <functional>
+#include <optional>
+#include <cstdint>
 
 namespace sowilo {
 class AutoBatchPolicy {

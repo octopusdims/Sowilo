@@ -134,6 +134,20 @@ void thermal_support(Fixture &fixture) {
     medium.material = material;
     check((flags(medium) & (volume_table::Thermal | volume_table::Emissive)) == 0,
           "conservative material advertises absorption-driven thermal support");
+    material->extinction = {0.f, .4f, 0.f};
+    material->albedo = field_constant(Vec3{0.f, 1.f, 0.f});
+    check((flags(medium) & volume_table::Thermal) == 0,
+          "extinction and absorption support in different channels must not produce thermal emission");
+    material->albedo = field_constant(Vec3{1.f, .5f, 1.f});
+    check((flags(medium) & volume_table::Thermal) != 0, "green-channel absorption loses thermal support");
+    material->extinction = {0.f, 0.f, std::numeric_limits<float>::denorm_min()};
+    material->albedo = field_constant(Vec3{1.f, 1.f, .75f});
+    check((flags(medium) & volume_table::Thermal) != 0,
+          "per-unit absorption underflow must not remove conservative thermal support");
+    material->albedo.reset();
+    rejects([&] { (void)flags(medium); }, "missing material albedo must still be rejected by arena validation");
+    material->extinction = {.3f, .4f, .5f};
+    material->albedo = field_constant(Vec3{1, 1, 1});
     medium.emission = {.01f, 0, 0};
     check((flags(medium) & volume_table::Emissive) != 0 && (flags(medium) & volume_table::Thermal) == 0,
           "independent emission was removed with thermal support");

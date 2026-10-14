@@ -12,6 +12,8 @@
 namespace sowilo {
 namespace {
 [[noreturn]] void bad(const char *message) { throw std::runtime_error(std::string("NanoVDB density: ") + message); }
+// 2^23: an interpolation stencil past this index is not an exact FP32 coordinate.
+constexpr int fp32_exact_index_limit = 1 << 23;
 // Derive origins from root keys and child-table positions. NanoVDB statistics
 // can replace an inactive-only node's bbox with an empty box, so its bbox-based
 // iterator coordinates do not locate the nonzero inactive density stored there.
@@ -42,12 +44,10 @@ void visit_values(const Node &node, const Visit &visit, const nanovdb::Coord &or
 }
 
 MajorantNode bounded_node(float low, float high, double average) {
-    const float bound =
-        high == 0.f ? 0.f : std::nextafter(high * (1.f + 16.f * std::numeric_limits<float>::epsilon()), INFINITY);
+    constexpr float majorant_ulp_margin = 16.f * std::numeric_limits<float>::epsilon();
+    const float bound = high == 0.f ? 0.f : std::nextafter(high * (1.f + majorant_ulp_margin), INFINITY);
     if (!std::isfinite(bound)) bad("density leaves no finite majorant headroom");
-    const float minimum =
-        low == 0.f ? 0.f
-                   : std::max(0.f, std::nextafter(low * (1.f - 16.f * std::numeric_limits<float>::epsilon()), 0.f));
+    const float minimum = low == 0.f ? 0.f : std::max(0.f, std::nextafter(low * (1.f - majorant_ulp_margin), 0.f));
     return {bound, 0, minimum, float(average)};
 }
 
@@ -135,8 +135,8 @@ void build_bounds_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid
         if (size == 1 || uniform) return;
         const auto first = static_cast<unsigned>(hierarchy.majorants.size());
         hierarchy.majorants[index].children = first;
-        hierarchy.majorants.resize(first + 8);
-        for (unsigned c = 0; c < 8; ++c)
+        hierarchy.majorants.resize(first + octree_child_count);
+        for (unsigned c = 0; c < octree_child_count; ++c)
             self(self, first + c, x + ((c >> 2) & 1) * size / 2, y + ((c >> 1) & 1) * size / 2, z + (c & 1) * size / 2,
                  size / 2);
     };
@@ -149,7 +149,8 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
         if (!std::isfinite(v) || v < 0.f) bad("densities must be finite and nonnegative");
         if (v == 0.f) return;
         for (unsigned a = 0; a < 3; ++a)
-            if (p[a] <= -8388608 || p[a] >= 8388608 - dim) bad("index coordinates exceed FP32 interpolation capacity");
+            if (p[a] <= -fp32_exact_index_limit || p[a] >= fp32_exact_index_limit - dim)
+                bad("index coordinates exceed FP32 interpolation capacity");
         support.expand(p - nanovdb::Coord(1));
         support.expand(p + nanovdb::Coord(dim));
     });
@@ -160,8 +161,13 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
     auto lo = support.min(), hi = support.max();
     unsigned res = 1;
     const int extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    // About eight source voxels per cell balances tracking and traversal cost.
-    while (res < 128 && res < std::max(4u, (unsigned(extent) + 7u) / 8u)) res *= 2;
+    // About one coarse cell per eight source voxels, clamped to a power-of-two grid.
+    constexpr unsigned coarse_cell_voxels = 8;
+    constexpr unsigned coarse_resolution_floor = 4;
+    constexpr unsigned coarse_resolution_limit = 128;
+    const auto target =
+        std::max(coarse_resolution_floor, (unsigned(extent) + coarse_cell_voxels - 1u) / coarse_cell_voxels);
+    while (res < coarse_resolution_limit && res < target) res *= 2;
     hierarchy.bounds = {{float(lo[0]), float(lo[1]), float(lo[2])}, {float(hi[0]), float(hi[1]), float(hi[2])}};
     build_bounds_majorants(hierarchy, source, lo, hi, res);
 }

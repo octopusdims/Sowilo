@@ -201,6 +201,23 @@ int main() {
               "native Unicode image paths");
         rejects([&] { write_png(temp.path / "missing" / "test.png", film); });
         rejects([&] { write_exr(temp.path / "missing" / "test.exr", film); });
+        for (const bool png_output : {true, false}) {
+            const auto failed_path =
+                unicode / std::filesystem::path{u8"缺失🌟"} / (png_output ? "test.png" : "test.exr");
+            std::string diagnostic;
+            try {
+                if (png_output)
+                    write_png(failed_path, film);
+                else
+                    write_exr(failed_path, film);
+            } catch (const std::exception &error) {
+                diagnostic = error.what();
+            }
+            const auto bytes = failed_path.generic_u8string();
+            check(diagnostic == std::string{png_output ? "failed to write PNG: " : "failed to write EXR: "} +
+                                    std::string{bytes.begin(), bytes.end()},
+                  "image write diagnostic must retain the UTF-8 path");
+        }
         std::cout << "film tests passed\n";
         return 0;
     } catch (const std::exception &error) {

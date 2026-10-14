@@ -17,6 +17,18 @@ struct FilmSettings {
     FilterSettings filter;
 };
 
+// stb_image_write and tinyexr take signed width/height and a row stride of width * image_rgb_channels.
+inline constexpr unsigned image_rgb_channels = 3;
+
+[[nodiscard]] inline constexpr bool within_image_encoder_limits(std::uint32_t width, std::uint32_t height) noexcept {
+    constexpr auto signed_limit = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
+    return width <= signed_limit / image_rgb_channels && height <= signed_limit;
+}
+// Pixel indices and GPU buffer sizes are addressed with uint32.
+[[nodiscard]] inline constexpr bool within_pixel_index_limits(std::uint32_t width, std::uint32_t height) noexcept {
+    return std::uint64_t{width} * height <= std::numeric_limits<std::uint32_t>::max();
+}
+
 inline void validate_film(const FilmSettings &film) {
     validate_filter(film.filter);
     if (!std::isfinite(film.iso) || !(film.iso / 100.f > 0.f))
@@ -28,8 +40,7 @@ inline void validate_film(const FilmSettings &film) {
         throw std::invalid_argument("film max component must be nonnegative");
     if (film.resolution) {
         const auto [w, h] = *film.resolution;
-        if (!w || !h || w > std::numeric_limits<int>::max() / 3 || h > std::numeric_limits<int>::max() ||
-            std::uint64_t(w) * h > std::numeric_limits<std::uint32_t>::max())
+        if (!w || !h || !within_image_encoder_limits(w, h) || !within_pixel_index_limits(w, h))
             throw std::invalid_argument("film resolution must be positive and fit image/pixel addressing limits");
     }
 }

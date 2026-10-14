@@ -1,38 +1,20 @@
 #include "app/film_output.hpp"
 #include "core/path.hpp"
-#include <cctype>
-#include <cwctype>
+#include <optional>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 
 namespace sowilo {
 namespace {
-bool alias(const std::filesystem::path &a, const std::filesystem::path &b) {
-    auto normalize = [](const std::filesystem::path &path) {
-        std::error_code error;
-        auto result = std::filesystem::weakly_canonical(std::filesystem::absolute(path), error);
-        if (error) result = std::filesystem::absolute(path).lexically_normal();
-#ifdef _WIN32
-        auto text = result.native();
-        for (auto &c : text) c = static_cast<wchar_t>(std::towlower(c));
-        result = text;
-#endif
-        return result;
-    };
-    if (normalize(a) == normalize(b)) return true;
-    std::error_code ec;
-    return std::filesystem::equivalent(a, b, ec) && !ec;
-}
-bool file_is_parent(const std::filesystem::path &file, const std::filesystem::path &child) {
-    auto parent = std::filesystem::absolute(child).parent_path();
-    while (!parent.empty()) {
-        if (alias(file, parent)) return true;
-        const auto next = parent.parent_path();
-        if (next == parent) break;
-        parent = next;
+void validate_output_paths(const std::vector<std::filesystem::path> &files, const std::filesystem::path &scene) {
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (paths_alias(files[i], scene))
+            throw std::invalid_argument("output/log must not overwrite the scene: " + utf8_path(files[i]));
+        for (std::size_t j = 0; j < i; ++j)
+            if (paths_alias(files[i], files[j]) || file_is_parent(files[i], files[j]) ||
+                file_is_parent(files[j], files[i]))
+                throw std::invalid_argument("conflicting output/log paths: " + utf8_path(files[i]));
     }
-    return false;
 }
 OutputPlan resolve_output(const RenderOptions &o, const std::filesystem::path &default_log) {
     auto name = o.output_name.value_or(o.scene.stem());
@@ -46,7 +28,7 @@ OutputPlan resolve_output(const RenderOptions &o, const std::filesystem::path &d
         if (!o.output_name && is_file_name(tail)) name = tail;
     } else
         directory = std::filesystem::path("out") / name;
-    auto suffix = [&](std::string ext) {
+    const auto suffix = [&](const std::string &ext) {
         auto file = directory / name;
         file += ext;
         return file;
@@ -55,20 +37,19 @@ OutputPlan resolve_output(const RenderOptions &o, const std::filesystem::path &d
     if (plan.log.empty() || plan.log.filename().empty() || plan.log.filename() == "." || plan.log.filename() == "..")
         throw std::invalid_argument("--log must name a file");
     std::vector files{plan.beauty, plan.record, plan.log};
-    for (unsigned i = 0; i < aov_names.size(); ++i)
-        if (o.aovs & (1u << i)) {
-            auto file = suffix("_" + std::string(aov_names[i]) + "." + std::string(film_name(o.film)));
-            plan.aovs.push_back({static_cast<Aov>(i), file});
+    for (const auto &aov : aov_choices)
+        if (o.aovs & aov_bit(aov.value)) {
+            auto file = suffix("_" + std::string(aov.name) + "." + std::string(film_name(o.film)));
+            plan.aovs.push_back({aov.value, file});
             files.push_back(file);
         }
-    for (std::size_t i = 0; i < files.size(); ++i) {
-        if (alias(files[i], o.scene))
-            throw std::invalid_argument("output/log must not overwrite the scene: " + files[i].string());
-        for (std::size_t j = 0; j < i; ++j)
-            if (alias(files[i], files[j]) || file_is_parent(files[i], files[j]) || file_is_parent(files[j], files[i]))
-                throw std::invalid_argument("conflicting output/log paths: " + files[i].string());
-    }
+    validate_output_paths(files, o.scene);
     return plan;
+}
+[[nodiscard]] std::optional<FilmFormat> film_format_from_extension(const std::filesystem::path &path) {
+    auto extension = ascii_lowercase(path.extension().string());
+    if (!extension.empty() && extension.front() == '.') extension.erase(extension.begin());
+    return film_format_from_name(extension);
 }
 } // namespace
 void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
@@ -89,19 +70,9 @@ void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     if (keep(cli_tone)) o.tone.mapping = scene.display.mapping;
     if (keep(cli_aov)) o.aovs = scene.aovs;
     if (!scene.output_file || !keep(cli_film)) return;
-    auto extension = scene.output_file->extension().string();
-    for (auto &character : extension)
-        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-    if (extension == ".ppm")
-        o.film = FilmFormat::Ppm;
-    else if (extension == ".pfm")
-        o.film = FilmFormat::Pfm;
-    else if (extension == ".exr")
-        o.film = FilmFormat::Exr;
-    else if (extension == ".png")
-        o.film = FilmFormat::Png;
-    else
-        throw std::invalid_argument("film file must end in ppm, pfm, exr, or png");
+    const auto format = film_format_from_extension(*scene.output_file);
+    if (!format) throw std::invalid_argument("film file must end in ppm, pfm, exr, or png");
+    o.film = *format;
 }
 OutputPlan plan_render_output(const RenderOptions &options, const HostScene &scene,
                               const std::filesystem::path &default_log) {

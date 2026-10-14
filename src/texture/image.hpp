@@ -71,8 +71,8 @@ inline ImageStatistics image_statistics(const ImageTexture &texture) {
         if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0 || v.x > 1 || v.y > 1 || v.z > 1)
             throw std::invalid_argument("image reflectance must be in [0,1]");
         if (!std::isfinite(a) || a < 0 || a > 1) throw std::invalid_argument("image alpha must be in [0,1]");
-        s.lower = {std::min(s.lower.x, v.x), std::min(s.lower.y, v.y), std::min(s.lower.z, v.z)};
-        s.upper = {std::max(s.upper.x, v.x), std::max(s.upper.y, v.y), std::max(s.upper.z, v.z)};
+        s.lower = min(s.lower, v);
+        s.upper = max(s.upper, v);
         s.alpha_lower = std::min(s.alpha_lower, a);
         s.alpha_upper = std::max(s.alpha_upper, a);
     }

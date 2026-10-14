@@ -1,4 +1,5 @@
 #include "texture/image_loader.hpp"
+#include "core/path.hpp"
 #include "texture/pfm_loader.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -6,8 +7,6 @@
 #include <stb_image.h>
 #include <tinyexr.h>
 
-#include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -24,6 +23,8 @@ struct DecodedExrHeader {
     ~DecodedExrHeader() { FreeEXRHeader(&value); }
     DecodedExrHeader(const DecodedExrHeader &) = delete;
     DecodedExrHeader &operator=(const DecodedExrHeader &) = delete;
+    DecodedExrHeader(DecodedExrHeader &&) = delete;
+    DecodedExrHeader &operator=(DecodedExrHeader &&) = delete;
 };
 
 struct DecodedImage {
@@ -34,16 +35,9 @@ struct DecodedImage {
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
 }
-std::string location(const std::filesystem::path &path) {
-    const auto utf8 = path.generic_u8string();
-    return {utf8.begin(), utf8.end()};
-}
 std::string extension(const std::filesystem::path &path) {
     auto text = path.extension().u8string();
-    std::string result{text.begin(), text.end()};
-    std::transform(result.begin(), result.end(), result.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return result;
+    return ascii_lowercase(std::string{text.begin(), text.end()});
 }
 std::vector<unsigned char> read_bytes(const std::filesystem::path &path, const std::string &where) {
     std::ifstream input(path, std::ios::binary);
@@ -108,7 +102,7 @@ DecodedImage load_exr(const std::vector<unsigned char> &bytes, const std::string
 } // namespace
 
 ImageRgb load_radiance_image(const std::filesystem::path &path) {
-    const auto where = location(path), ext = extension(path);
+    const auto where = utf8_path(path), ext = extension(path);
     ImageRgb image;
     if (ext == ".pfm")
         image = load_pfm(path);
@@ -124,14 +118,15 @@ ImageRgb load_radiance_image(const std::filesystem::path &path) {
 
 ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_srgb, StartupMetrics *metrics) {
     ImageTexture result;
+    const auto where = utf8_path(path);
     const auto ext = extension(path);
     if (ext == ".png") {
         StartupTimer read{metrics, "texture_file_read"};
-        const auto bytes = read_bytes(path, location(path));
+        const auto bytes = read_bytes(path, where);
         if (metrics) metrics->count("texture_file_bytes", bytes.size());
         read.finish();
         StartupTimer decode{metrics, "png_decode"};
-        const auto png = read_png(bytes, location(path));
+        const auto png = read_png(bytes, where);
         decode.finish();
         StartupTimer pack{metrics, "texture_pack_and_range"};
         result.image.width = static_cast<std::uint32_t>(png.width);
@@ -146,9 +141,9 @@ ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_s
         if (ext == ".pfm")
             decoded.image = load_pfm(path);
         else if (ext == ".exr")
-            decoded = load_exr(read_bytes(path, location(path)), location(path));
+            decoded = load_exr(read_bytes(path, where), where);
         else
-            fail(location(path), "only PFM, PNG and EXR reflectance images are supported");
+            fail(where, "only PFM, PNG and EXR reflectance images are supported");
         decode.finish();
         result.image.width = decoded.image.width;
         result.image.height = decoded.image.height;
@@ -156,7 +151,7 @@ ImageTexture load_texture_image(const std::filesystem::path &path, bool decode_s
         try {
             result.asset = ImageAsset::linear(std::move(decoded.image), std::move(decoded.alpha));
         } catch (const std::invalid_argument &e) {
-            fail(location(path), e.what());
+            fail(where, e.what());
         }
     }
     if (metrics) {

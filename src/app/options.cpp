@@ -1,11 +1,11 @@
 #include "app/options.hpp"
 #include "core/path.hpp"
+#include "film/response.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
 #include <iomanip>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -13,8 +13,7 @@ namespace sowilo {
 namespace {
 template <typename T, std::size_t N>
 T parse_choice(std::string_view text, const std::array<Choice<T>, N> &choices, const char *error) {
-    for (const auto &choice : choices)
-        if (choice.name == text) return choice.value;
+    if (const auto value = choice_from_name(text, choices)) return *value;
     throw std::invalid_argument(error);
 }
 
@@ -29,7 +28,7 @@ constexpr std::array options{
     Option{"--cpu-cache", "DIR", "CPU native object cache (disabled by default)", 1, true},
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
-    Option{"--depth", "N", "Max scattering events (4; 0..1024)", 1},
+    Option{"--depth", "N", "Max scattering events", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
     Option{"--tone", "NAME", "standard (default) or reinhard", 1},
     Option{"--path", "DIR", "Output directory (out/NAME)", 1},
@@ -72,6 +71,94 @@ float exposure(std::string_view text) {
         throw std::invalid_argument("--exposure requires finite stops producing a finite positive scale");
     return value;
 }
+std::filesystem::path require_path(std::string_view option, std::string_view value) {
+    if (value.empty()) throw std::invalid_argument(std::string(option) + " requires a non-empty path/name");
+    return std::filesystem::path(value);
+}
+void apply_aov_list(RenderOptions &options, std::string_view values) {
+    for (;;) {
+        const auto comma = values.find(',');
+        const auto token = values.substr(0, comma);
+        const auto aov = aov_from_name(token);
+        if (!aov) throw std::invalid_argument("--aov accepts shadow, ng, ns, ns-raw separated by commas");
+        options.aovs |= aov_bit(*aov);
+        options.specified |= cli_aov;
+        if (comma == std::string_view::npos) break;
+        values.remove_prefix(comma + 1);
+    }
+}
+void apply_render_option(RenderOptions &o, std::string_view arg, std::span<const std::string_view> args,
+                         std::size_t &index) {
+    auto take = [&] { return args[++index]; };
+    if (arg == "--size") {
+        o.width = integer(take(), arg);
+        o.height = integer(take(), arg);
+        o.size_set = true;
+    } else if (arg == "--spp") {
+        o.spp = integer(take(), arg);
+        o.specified |= cli_spp;
+    } else if (arg == "--depth") {
+        o.depth = integer(take(), arg, true);
+        o.specified |= cli_depth;
+    } else if (arg == "--seed") {
+        o.seed = integer<std::uint64_t>(take(), arg, true);
+        o.specified |= cli_seed;
+    } else if (arg == "--transmittance") {
+        o.transmittance = parse_choice(take(), transmittance_choices, "--transmittance must be dt, rt or rrt");
+        o.specified |= cli_transmittance;
+    } else if (arg == "--volume-sampling") {
+        o.volume_sampling = parse_choice(take(), volume_sampling_choices, "--volume-sampling only supports collision");
+        o.specified |= cli_volume_sampling;
+    } else if (arg == "--volume-direct-sampling") {
+        o.volume_direct_sampling =
+            parse_choice(take(), volume_direct_sampling_choices, "--volume-direct-sampling only supports collision");
+        o.specified |= cli_volume_direct;
+    } else if (arg == "--volume-direction-guide") {
+        o.volume_direction_guide =
+            parse_choice(take(), volume_direction_guide_choices, "--volume-direction-guide only supports phase");
+        o.specified |= cli_volume_guide;
+    } else if (arg == "--volume-statistics") {
+        o.volume_statistics = true;
+        o.specified |= cli_volume_statistics;
+    } else if (arg == "--volume-control") {
+        o.volume_control.kind = parse_choice(take(), volume_control_choices, "--volume-control only supports constant");
+        o.specified |= cli_volume_control;
+    } else if (arg == "--volume-control-grid") {
+        o.volume_control.grid =
+            parse_choice(take(), volume_control_grid_choices, "--volume-control-grid only supports bounds");
+        o.specified |= cli_volume_control_grid;
+    } else if (arg == "--sampler") {
+        o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
+        o.specified |= cli_sampler;
+    } else if (arg == "--light-sampler") {
+        o.light_sampler = parse_choice(take(), light_sampler_choices, "--light-sampler must be power, uniform, or bvh");
+        o.specified |= cli_light_sampler;
+    } else if (arg == "--aov") {
+        apply_aov_list(o, take());
+    } else if (arg == "--out") {
+        o.output_name = require_path(arg, take());
+        o.specified |= cli_out;
+    } else if (arg == "--path") {
+        o.output_directory = require_path(arg, take());
+        o.specified |= cli_path;
+    } else if (arg == "--log")
+        o.log = require_path(arg, take());
+    else if (arg == "--exposure") {
+        o.tone.exposure_ev = exposure(take());
+        o.specified |= cli_exposure;
+    } else if (arg == "--tone") {
+        o.tone.mapping = parse_choice(take(), tone_mapping_choices, "--tone must be standard or reinhard");
+        o.specified |= cli_tone;
+    } else if (arg == "--preview")
+        o.preview = true;
+    else if (arg == "--time")
+        o.show_timing = true;
+    else if (arg == "--film") {
+        o.film = parse_choice(take(), film_format_choices, "--film must be ppm, pfm, exr, or png");
+        o.specified |= cli_film;
+    } else
+        throw std::logic_error("unhandled option " + std::string(arg));
+}
 } // namespace
 CliOptions parse_cli(std::span<const std::string_view> args) {
     CliOptions cli;
@@ -110,11 +197,6 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                 if (i + n >= args.size() || args[i + n].starts_with("--"))
                     throw std::invalid_argument("missing value for " + std::string(arg));
             auto take = [&]() { return args[++i]; };
-            auto path = [&]() {
-                const auto value = take();
-                if (value.empty()) throw std::invalid_argument(std::string(arg) + " requires a non-empty path/name");
-                return std::filesystem::path(value);
-            };
             if (arg == "--version")
                 command(Command::Version);
             else if (arg == "--validate")
@@ -128,111 +210,10 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             } else if (arg == "--cpu-threads") {
                 o.cpu_threads = integer(take(), arg, true);
             } else if (arg == "--cpu-cache") {
-                o.cpu_cache = path();
+                o.cpu_cache = require_path(arg, take());
             } else {
                 render_option = true;
-                if (arg == "--size") {
-                    o.width = integer(take(), arg);
-                    o.height = integer(take(), arg);
-                    o.size_set = true;
-                } else if (arg == "--spp") {
-                    o.spp = integer(take(), arg);
-                    o.specified |= cli_spp;
-                } else if (arg == "--depth") {
-                    o.depth = integer(take(), arg, true);
-                    o.specified |= cli_depth;
-                } else if (arg == "--seed") {
-                    o.seed = integer<std::uint64_t>(take(), arg, true);
-                    o.specified |= cli_seed;
-                } else if (arg == "--transmittance") {
-                    o.transmittance =
-                        parse_choice(take(), transmittance_choices, "--transmittance must be dt, rt or rrt");
-                    o.specified |= cli_transmittance;
-                } else if (arg == "--volume-sampling") {
-                    o.volume_sampling =
-                        parse_choice(take(), volume_sampling_choices, "--volume-sampling only supports collision");
-                    o.specified |= cli_volume_sampling;
-                } else if (arg == "--volume-direct-sampling") {
-                    o.volume_direct_sampling = parse_choice(take(), volume_direct_sampling_choices,
-                                                            "--volume-direct-sampling only supports collision");
-                    o.specified |= cli_volume_direct;
-                } else if (arg == "--volume-direction-guide") {
-                    o.volume_direction_guide = parse_choice(take(), volume_direction_guide_choices,
-                                                            "--volume-direction-guide only supports phase");
-                    o.specified |= cli_volume_guide;
-                } else if (arg == "--volume-statistics") {
-                    o.volume_statistics = true;
-                    o.specified |= cli_volume_statistics;
-                } else if (arg == "--volume-control") {
-                    o.volume_control.kind =
-                        parse_choice(take(), volume_control_choices, "--volume-control only supports constant");
-                    o.specified |= cli_volume_control;
-                } else if (arg == "--volume-control-grid") {
-                    o.volume_control.grid =
-                        parse_choice(take(), volume_control_grid_choices, "--volume-control-grid only supports bounds");
-                    o.specified |= cli_volume_control_grid;
-                } else if (arg == "--sampler") {
-                    o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
-                    o.specified |= cli_sampler;
-                } else if (arg == "--light-sampler") {
-                    o.light_sampler =
-                        parse_choice(take(), light_sampler_choices, "--light-sampler must be power, uniform, or bvh");
-                    o.specified |= cli_light_sampler;
-                } else if (arg == "--aov") {
-                    auto values = take();
-                    for (;;) {
-                        const auto comma = values.find(',');
-                        const auto value = values.substr(0, comma);
-                        bool found = false;
-                        for (unsigned n = 0; n < aov_names.size(); ++n)
-                            if (value == aov_names[n]) {
-                                o.aovs |= 1u << n;
-                                found = true;
-                            }
-                        if (!found)
-                            throw std::invalid_argument("--aov accepts shadow, ng, ns, ns-raw separated by commas");
-                        o.specified |= cli_aov;
-                        if (comma == std::string_view::npos) break;
-                        values.remove_prefix(comma + 1);
-                    }
-                } else if (arg == "--out") {
-                    o.output_name = path();
-                    o.specified |= cli_out;
-                } else if (arg == "--path") {
-                    o.output_directory = path();
-                    o.specified |= cli_path;
-                } else if (arg == "--log")
-                    o.log = path();
-                else if (arg == "--exposure") {
-                    o.tone.exposure_ev = exposure(take());
-                    o.specified |= cli_exposure;
-                } else if (arg == "--tone") {
-                    const auto value = take();
-                    if (value == "standard")
-                        o.tone.mapping = ToneMapping::Standard;
-                    else if (value == "reinhard")
-                        o.tone.mapping = ToneMapping::Reinhard;
-                    else
-                        throw std::invalid_argument("--tone must be standard or reinhard");
-                    o.specified |= cli_tone;
-                } else if (arg == "--preview")
-                    o.preview = true;
-                else if (arg == "--time")
-                    o.show_timing = true;
-                else if (arg == "--film") {
-                    const auto value = take();
-                    if (value == "ppm")
-                        o.film = FilmFormat::Ppm;
-                    else if (value == "pfm")
-                        o.film = FilmFormat::Pfm;
-                    else if (value == "exr")
-                        o.film = FilmFormat::Exr;
-                    else if (value == "png")
-                        o.film = FilmFormat::Png;
-                    else
-                        throw std::invalid_argument("--film must be ppm, pfm, exr, or png");
-                    o.specified |= cli_film;
-                }
+                apply_render_option(o, arg, args, i);
             }
         } else {
             if (scene || arg.empty()) throw std::invalid_argument("specify exactly one non-empty JSON scene");
@@ -246,11 +227,10 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         if (!scene) throw std::invalid_argument("a JSON scene is required");
     } else if (scene)
         throw std::invalid_argument("this diagnostic command does not accept a scene");
-    const auto pixels = static_cast<std::uint64_t>(o.width) * o.height;
-    if (pixels > std::numeric_limits<std::uint32_t>::max() || o.width > std::numeric_limits<int>::max() / 3 ||
-        o.height > std::numeric_limits<int>::max())
+    if (!within_pixel_index_limits(o.width, o.height) || !within_image_encoder_limits(o.width, o.height))
         throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
-    if (o.depth > 1024) throw std::invalid_argument("--depth must not exceed 1024");
+    if (o.depth > max_path_depth)
+        throw std::invalid_argument("--depth must not exceed " + std::to_string(max_path_depth));
 
     validate_volume_direct_sampling(o);
     if (o.output_name && !is_file_name(*o.output_name))
@@ -277,7 +257,9 @@ std::string render_usage(bool all) {
     for (const auto &o : options) width = std::max(width, label_of(o).size());
     const auto column = static_cast<int>(width + 2);
     const auto print = [&](const Option &o) {
-        out << "  " << std::left << std::setw(column) << label_of(o) << o.description << '\n';
+        out << "  " << std::left << std::setw(column) << label_of(o) << o.description;
+        if (o.name == "--depth") out << " (" << default_path_depth << "; 0.." << max_path_depth << ')';
+        out << '\n';
     };
     for (const auto &o : options)
         if (!o.advanced) print(o);

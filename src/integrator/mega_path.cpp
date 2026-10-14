@@ -1,6 +1,7 @@
 #include "integrator/mega_path.hpp"
 #include "integrator/path_tracing.hpp"
 #include "core/runes.hpp"
+#include "film/response.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -46,8 +47,7 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     validate_volume_direct_sampling(settings);
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
-    if (!width || !height || width > std::numeric_limits<int>::max() / 3 || height > std::numeric_limits<int>::max() ||
-        count > std::numeric_limits<std::uint32_t>::max())
+    if (!width || !height || !within_image_encoder_limits(width, height) || !within_pixel_index_limits(width, height))
         throw std::invalid_argument("path tracing dimensions must be positive and fit image/pixel addressing limits");
     if (max_depth == std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("path tracing scattering depth must leave room for the terminal ray");

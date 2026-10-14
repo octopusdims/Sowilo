@@ -8,7 +8,7 @@
 
 namespace sowilo {
 namespace {
-constexpr auto invalid = ~std::uint32_t{0};
+constexpr auto invalid = aggregate_branch;
 std::uint32_t row_index(std::size_t size) {
     if (size >= invalid) throw std::length_error("volume aggregate exceeds uint32 row addressing");
     return static_cast<std::uint32_t>(size);
@@ -114,8 +114,8 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
     result.meta[0] = {1u, root_count, nodes_base, result.node_count};
     return result;
 }
-GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const HostVolumeAggregate &host) {
-    if (host.meta.empty()) return {};
+namespace {
+void validate_volume_aggregate(const HostVolumeAggregate &host) {
     const auto header = host.meta.front();
     const auto roots_end = std::uint64_t(header[0]) + header[1];
     const auto nodes_end = std::uint64_t(header[2]) + header[3];
@@ -153,7 +153,8 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
         // Validate the exact two-child preorder structure used by near-first
         // traversal, rather than trusting an arbitrary uploaded escape index.
         auto subtree = [&](auto &self, std::uint32_t node, unsigned depth) -> std::uint32_t {
-            if (node >= root[1] || depth > 64u) throw std::invalid_argument("invalid volume aggregate tree depth");
+            if (node >= root[1] || depth > aggregate_pending_limit)
+                throw std::invalid_argument("invalid volume aggregate tree depth");
             const auto entry = host.meta[node];
             auto end = node + 1u;
             if (entry[0] == invalid) {
@@ -179,6 +180,11 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
     if (next_node != nodes_end || next_unbounded != host.meta.size() || region_ids.size() != host.region_count ||
         host.bounds.size() != std::uint64_t(host.node_count) * 2u)
         throw std::invalid_argument("incomplete volume aggregate tables");
+}
+} // namespace
+GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const HostVolumeAggregate &host) {
+    if (host.meta.empty()) return {};
+    validate_volume_aggregate(host);
     GpuVolumeAggregate result;
     result.meta = check_gpu(device.create_buffer<runes::uint4>(host.meta), "upload volume aggregate metadata");
     // The recorded traversal still captures bounds when every runtime root is

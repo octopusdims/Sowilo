@@ -15,16 +15,21 @@ enum GeometryFlag : std::uint32_t {
     SwapsHandedness = 8u,
     TriangleUVs = 16u
 };
+// Stored affine rows per instance. Row buffers and the instance-count limit use this stride.
+inline constexpr unsigned affine_rows = 3;
+// Integer stored in GpuScene::normals.w. Bit 0 is an authored normal; bit 1 is an authored UV.
+inline constexpr unsigned authored_normal_bit = 1u;
+inline constexpr unsigned authored_uv_bit = 2u;
 
 struct GpuScene {
     runes::raytracing::Accel accel;
     std::vector<runes::raytracing::TriangleMesh> meshes;
     // Each mesh contributes its local vertices and indices exactly once.
     runes::Buffer<runes::float3> positions;
-    runes::Buffer<runes::float4> normals; // XYZ normal; W bit 0 normal, bit 1 UV.
+    runes::Buffer<runes::float4> normals; // XYZ normal; W holds authored_normal_bit and authored_uv_bit.
     runes::Buffer<runes::float2> uvs;
     runes::Buffer<runes::uint3> triangles;
-    // Three affine rows per instance; inverses are recomputed on upload.
+    // affine_rows per instance; inverses are recomputed on upload.
     runes::Buffer<runes::float4> transforms, inverses;
     runes::Buffer<runes::float3> traversal_error;
     runes::Buffer<std::uint32_t> instance_offsets, instance_materials, instance_flags;

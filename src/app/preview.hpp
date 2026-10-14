@@ -18,6 +18,8 @@ class Preview {
     ~Preview();
     Preview(const Preview &) = delete;
     Preview &operator=(const Preview &) = delete;
+    Preview(Preview &&) = delete;
+    Preview &operator=(Preview &&) = delete;
     [[nodiscard]] bool open() const;
     [[nodiscard]] bool poll();
     // True only for an open window with a nonzero framebuffer; UI-thread calls.

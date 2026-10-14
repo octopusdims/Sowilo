@@ -1,5 +1,6 @@
 #include "app/render_record.hpp"
 #include "app/render_session.hpp"
+#include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
 #include "integrator/mega_path.hpp"
 #include <runes/ir/pipeline.hpp>
@@ -10,6 +11,30 @@
 namespace {
 void check(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
+}
+
+void runtime_record_tests() {
+    using namespace sowilo;
+    StartupMetrics metrics;
+    metrics.cpu("decode", 1.5);
+    metrics.cpu("decode", 2.5);
+    metrics.gpu("upload", 3.);
+    metrics.count("pixels", 12);
+    const auto startup = startup_diagnostics(metrics);
+    check(startup.at("cpu_operation_ms").at("decode") == 4. &&
+              startup.at("gpu_submission_ms").at("upload") == 3. && startup.at("counts").at("pixels") == 12,
+          "startup records must preserve accumulated timings and counts");
+    metrics.count("pixels", 2);
+    check(startup.at("counts").at("pixels") == 12 && startup_diagnostics(metrics).at("counts").at("pixels") == 14,
+          "startup records must be independent snapshots");
+    BatchStatistics batch{.first_sample = 4, .sample_count = 8, .completed_spp = 12, .cpu_ms = 1.5, .elapsed_ms = 7.};
+    const auto record = render_submission_record(batch);
+    check(record.at("first_sample") == 4 && record.at("sample_count") == 8 && record.at("completed_spp") == 12 &&
+              record.at("cpu_ms") == 1.5 && record.at("elapsed_ms") == 7.,
+          "submission records must preserve sample ranges and distinct timing scopes");
+    check(record.at("gpu_ms").is_null(), "unavailable GPU timing must remain null");
+    batch.gpu_ms = 0.;
+    check(render_submission_record(batch).at("gpu_ms") == 0., "measured zero GPU time must not become null");
 }
 
 void configuration_tests() {
@@ -129,6 +154,7 @@ void diagnostics_tests() {
 
 int main() {
     try {
+        runtime_record_tests();
         configuration_tests();
         diagnostics_tests();
         std::cout << "render record contracts passed\n";

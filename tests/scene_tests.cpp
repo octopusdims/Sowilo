@@ -300,6 +300,10 @@ void test_assets(const std::filesystem::path &temp) {
     rejects([&] { (void)load_obj(obj); }, "unexpected extra data");
     write_text(obj, prefix + "f 1/1/1 2/2/1 3\n");
     rejects([&] { (void)load_obj(obj); }, "consistently supply");
+    for (const auto token : {"1/", "1//", "1/1/", "1/1/1/1"}) {
+        write_text(obj, prefix + "f " + token + " 2/2/1 3/3/1\n");
+        rejects([&] { (void)load_obj(obj); }, "OBJ");
+    }
     write_text(obj, prefix + "usemtl silently-ignored-material\nf 1 2 3\n");
     rejects([&] { (void)load_obj(obj); }, "unsupported OBJ statement");
     write_text(obj, prefix + "f 1 1 3\n");

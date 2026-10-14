@@ -13,9 +13,10 @@ template <class BufferT> class GridHandle;
 namespace sowilo {
 struct NanoGridData;
 
+inline constexpr unsigned octree_child_count = 8;
 struct MajorantNode {
     float maximum{};
-    std::uint32_t children{};   // zero for a leaf, otherwise eight consecutive children
+    std::uint32_t children{};   // zero for a leaf, otherwise octree_child_count consecutive children
     float minimum{}, average{}; // conservative lower bound and control proxy
 };
 struct DensityHierarchy {

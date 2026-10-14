@@ -1,4 +1,5 @@
 #include "geometry/ply_loader.hpp"
+#include "core/path.hpp"
 #include "geometry/triangle_area.hpp"
 #include <algorithm>
 #include <bit>
@@ -13,10 +14,6 @@ namespace sowilo {
 namespace {
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
-}
-std::string location(const std::filesystem::path &path) {
-    const auto utf8 = path.generic_u8string();
-    return {utf8.begin(), utf8.end()};
 }
 struct Property {
     unsigned attribute{}, offset{}, bytes{};
@@ -35,9 +32,41 @@ std::uint32_t count(const std::string &text, const std::string &where) {
         fail(where, "expected positive uint32 element count");
     return value;
 }
+enum class HeaderElement { None, Vertex, Face };
+
+void parse_vertex_property(const std::vector<std::string> &words, const std::string &at, Header &result,
+                          std::array<bool, 8> &attributes) {
+    if (words.size() != 3) fail(at, "expected a scalar vertex property");
+    const auto size = words[1] == "float" || words[1] == "float32"    ? 4u
+                      : words[1] == "double" || words[1] == "float64" ? 8u
+                                                                      : 0u;
+    if (!size) fail(at, "vertex attributes must be float32 or float64");
+    auto name = words[2];
+    if (name == "s" || name == "texture_u" || name == "texture_s") name = "u";
+    if (name == "t" || name == "texture_v" || name == "texture_t") name = "v";
+    constexpr std::array names{"x", "y", "z", "nx", "ny", "nz", "u", "v"};
+    const auto found = std::find(names.begin(), names.end(), name);
+    if (found == names.end()) fail(at, "unsupported vertex property '" + name + "'");
+    const auto index = static_cast<unsigned>(found - names.begin());
+    if (attributes[index]) fail(at, "duplicate vertex property '" + name + "'");
+    attributes[index] = true;
+    result.properties.push_back({index, result.vertex_stride, size});
+    result.vertex_stride += size;
+}
+void parse_face_property(const std::vector<std::string> &words, const std::string &at, Header &result) {
+    if (result.count_bytes || words.size() != 5 || words[1] != "list" || words[4] != "vertex_indices")
+        fail(at, "expected one vertex_indices face list");
+    result.count_bytes = words[2] == "uchar" || words[2] == "uint8"   ? 1u
+                         : words[2] == "uint" || words[2] == "uint32" ? 4u
+                                                                      : 0u;
+    result.signed_indices = words[3] == "int" || words[3] == "int32";
+    if (!result.count_bytes || (!result.signed_indices && words[3] != "uint" && words[3] != "uint32"))
+        fail(at, "face lists require uint8/uint32 counts and int32/uint32 indices");
+}
 Header read_header(std::istream &input, const std::string &where) {
     Header result;
-    unsigned bytes = 0, line_number = 0, element = 0;
+    unsigned bytes = 0, line_number = 0;
+    auto element = HeaderElement::None;
     bool format = false;
     std::array<bool, 8> attributes{};
     for (;;) {
@@ -64,45 +93,24 @@ Header read_header(std::istream &input, const std::string &where) {
         const auto &op = words[0];
         if (op == "comment" || op == "obj_info") continue;
         if (op == "format") {
-            if (format || element || words != std::vector<std::string>{"format", "binary_little_endian", "1.0"})
+            if (format || element != HeaderElement::None ||
+                words != std::vector<std::string>{"format", "binary_little_endian", "1.0"})
                 fail(at, "expected binary_little_endian PLY 1.0");
             format = true;
         } else if (op == "element") {
             if (!format || words.size() != 3) fail(at, "invalid PLY element");
-            if (element == 0 && words[1] == "vertex") {
+            if (element == HeaderElement::None && words[1] == "vertex") {
                 result.vertices = count(words[2], at);
-                element = 1;
-            } else if (element == 1 && words[1] == "face") {
+                element = HeaderElement::Vertex;
+            } else if (element == HeaderElement::Vertex && words[1] == "face") {
                 result.faces = count(words[2], at);
-                element = 2;
+                element = HeaderElement::Face;
             } else
                 fail(at, "expected vertex then face elements");
-        } else if (op == "property" && element == 1) {
-            if (words.size() != 3) fail(at, "expected a scalar vertex property");
-            const auto size = words[1] == "float" || words[1] == "float32"    ? 4u
-                              : words[1] == "double" || words[1] == "float64" ? 8u
-                                                                              : 0u;
-            if (!size) fail(at, "vertex attributes must be float32 or float64");
-            auto name = words[2];
-            if (name == "s" || name == "texture_u" || name == "texture_s") name = "u";
-            if (name == "t" || name == "texture_v" || name == "texture_t") name = "v";
-            constexpr std::array names{"x", "y", "z", "nx", "ny", "nz", "u", "v"};
-            const auto found = std::find(names.begin(), names.end(), name);
-            if (found == names.end()) fail(at, "unsupported vertex property '" + name + "'");
-            const auto index = static_cast<unsigned>(found - names.begin());
-            if (attributes[index]) fail(at, "duplicate vertex property '" + name + "'");
-            attributes[index] = true;
-            result.properties.push_back({index, result.vertex_stride, size});
-            result.vertex_stride += size;
-        } else if (op == "property" && element == 2) {
-            if (result.count_bytes || words.size() != 5 || words[1] != "list" || words[4] != "vertex_indices")
-                fail(at, "expected one vertex_indices face list");
-            result.count_bytes = words[2] == "uchar" || words[2] == "uint8"   ? 1u
-                                 : words[2] == "uint" || words[2] == "uint32" ? 4u
-                                                                              : 0u;
-            result.signed_indices = words[3] == "int" || words[3] == "int32";
-            if (!result.count_bytes || (!result.signed_indices && words[3] != "uint" && words[3] != "uint32"))
-                fail(at, "face lists require uint8/uint32 counts and int32/uint32 indices");
+        } else if (op == "property" && element == HeaderElement::Vertex) {
+            parse_vertex_property(words, at, result, attributes);
+        } else if (op == "property" && element == HeaderElement::Face) {
+            parse_face_property(words, at, result);
         } else if (op == "end_header" && words.size() == 1)
             break;
         else
@@ -137,7 +145,7 @@ void records(std::istream &input, std::uint32_t count, unsigned stride, const st
 } // namespace
 
 Mesh load_ply(const std::filesystem::path &path, PlyOptions options) {
-    const auto where = location(path);
+    const auto where = utf8_path(path);
     std::ifstream input(path, std::ios::binary);
     if (!input) fail(where, "cannot open PLY");
     const auto h = read_header(input, where);
@@ -147,7 +155,7 @@ Mesh load_ply(const std::filesystem::path &path, PlyOptions options) {
     if (std::filesystem::file_size(path) != offset + payload)
         fail(where, "PLY size does not match declared triangle data");
     Mesh mesh;
-    mesh.name = location(path.stem());
+    mesh.name = utf8_path(path.stem());
     mesh.preserve_normal_magnitude = options.preserve_normal_magnitude;
     mesh.vertices.resize(h.vertices);
     mesh.triangles.reserve(h.faces);

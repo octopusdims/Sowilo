@@ -4,10 +4,11 @@
 #include "volume/field.hpp"
 
 namespace sowilo::gpu::volume {
+inline constexpr float nano_coordinate_limit = 2147483648.f;
 inline Bool runtime_nano_index_safe(V3 p) {
-    return finite3(p) & (extract<0>(p) >= -2147483648.f) & (extract<1>(p) >= -2147483648.f) &
-           (extract<2>(p) >= -2147483648.f) & (extract<0>(p) < 2147483648.f) & (extract<1>(p) < 2147483648.f) &
-           (extract<2>(p) < 2147483648.f);
+    return finite3(p) & (extract<0>(p) >= -nano_coordinate_limit) & (extract<1>(p) >= -nano_coordinate_limit) &
+           (extract<2>(p) >= -nano_coordinate_limit) & (extract<0>(p) < nano_coordinate_limit) &
+           (extract<1>(p) < nano_coordinate_limit) & (extract<2>(p) < nano_coordinate_limit);
 }
 inline Float3 table_clamp(V3 value, V3 lower, V3 upper) {
     return make_float3(minimum(maximum(extract<0>(value), extract<0>(lower)), extract<0>(upper)),
@@ -129,14 +130,14 @@ inline Float runtime_density(const TableRegion &region, V3 local, const RuntimeD
             const auto asset = table_asset(region.tables, region.density_asset);
             ArenaNanoAccessor reader(region.tables.words, extract<0>(asset), extract<1>(asset), root_searches);
             if (cache) reader.restore(cache->read());
-            result.store(reader.trilinear(local) * extract<3>(region.value(3)));
+            result.store(reader.trilinear(local) * extract<3>(region.support_min()));
             if (cache) cache->write(reader.state());
         });
     });
     return result.load();
 }
 inline Float3 runtime_extinction(const TableRegion &region, V3 local, F density) {
-    Var<runes::float3> result = xyz(region.value(10)) + xyz(region.value(11));
+    Var<runes::float3> result = xyz(region.sigma_a()) + xyz(region.sigma_s());
     if (region.tables.recording.may_have_region(volume_table::Material))
         if_(region.has(volume_table::Material), [&] {
             result.store(runtime_material_field_value(region.tables, extract<0>(region.material()), local,
@@ -145,7 +146,7 @@ inline Float3 runtime_extinction(const TableRegion &region, V3 local, F density)
     return scale(result.load(), density);
 }
 inline Float3 runtime_scattering(const TableRegion &region, V3 local, F density) {
-    Var<runes::float3> result = scale(xyz(region.value(11)), density);
+    Var<runes::float3> result = scale(xyz(region.sigma_s()), density);
     if (region.tables.recording.may_have_region(volume_table::Material))
         if_(region.has(volume_table::Material), [&] {
             result.store(runtime_extinction(region, local, density) *

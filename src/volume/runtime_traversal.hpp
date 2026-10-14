@@ -38,8 +38,8 @@ inline Float runtime_forward(F p, F d) {
 }
 inline RuntimeControlCell runtime_control_cell(const RuntimeRayRegionGeometry &ray, F t) {
     RuntimeControlCell result;
-    result.lower.store(xyz(ray.region.value(8)));
-    result.upper.store(xyz(ray.region.value(9)));
+    result.lower.store(xyz(ray.region.control_min()));
+    result.upper.store(xyz(ray.region.control_max()));
     const auto p = ray.local(t);
     const auto q = make_float3(runtime_forward(extract<0>(p), extract<0>(ray.direction)),
                                runtime_forward(extract<1>(p), extract<1>(ray.direction)),
@@ -114,134 +114,133 @@ class RuntimeTraversalCursor {
             throw std::logic_error("transport coefficients requested from an extinction-only cursor");
     }
     TrackingStatistics *statistics;
-    void interval_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
+    void accumulate_grid_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         const auto &v = ray.region;
-        result.end.store(minimum(result.end.load(), ray.exit.load()));
+        result.heterogeneous.store(true);
+        if (role_ == QueryRole::Transport)
+            runtime_if_region_capability(v, volume_table::ScatteringSupport,
+                                         [&] { result.scattering_varying.store(true); });
+        if (includes_emission())
+            runtime_if_region_capability(v, volume_table::Emissive, [&] { result.emission_varying.store(true); });
+        const auto cell = runtime_control_cell(ray, t);
+        auto axis = [&](F o, F d, F lo, F hi) {
+            const auto next = maximum(next_float_up(t), 0x1p-126f);
+            if_(d > 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (hi - o) / d))); });
+            if_(d < 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (lo - o) / d))); });
+        };
+        axis(extract<0>(ray.origin), extract<0>(ray.direction), extract<0>(cell.lower.load()),
+             extract<0>(cell.upper.load()));
+        axis(extract<1>(ray.origin), extract<1>(ray.direction), extract<1>(cell.lower.load()),
+             extract<1>(cell.upper.load()));
+        axis(extract<2>(ray.origin), extract<2>(ray.direction), extract<2>(cell.lower.load()),
+             extract<2>(cell.upper.load()));
+        const auto hi = v.cell_value(cell.index.load(), volume_table::cell_extinction_upper);
+        const auto lo = v.cell_value(cell.index.load(), volume_table::cell_extinction_lower);
+        const auto mean = v.cell_value(cell.index.load(), volume_table::cell_extinction_mean);
+        if (role_ == QueryRole::Transport) {
+            Var<runes::float3> guide = scale(xyz(v.sigma_s()), extract<3>(mean) * extract<3>(v.support_min()));
+            runtime_if_region_capability(v, volume_table::Material, [&] {
+                guide.store(xyz(hi) * runtime_field_upper(v.tables, extract<1>(v.material())));
+            });
+            result.scattering_average.store(result.scattering_average.load() + (guide.load()));
+        }
+        if (includes_emission())
+            runtime_if_region_capability(v, volume_table::Emissive, [&] {
+                result.grid_source_bound.store(result.grid_source_bound.load() +
+                                               (extract<3>(hi) * extract<3>(v.support_min())));
+            });
+        result.heterogeneous_extinction_bound.store(
+            runtime_add_upper(result.heterogeneous_extinction_bound.load(), xyz(hi)));
+        result.heterogeneous_extinction_minimum.store(
+            runtime_add_lower(result.heterogeneous_extinction_minimum.load(), xyz(lo)));
+        result.heterogeneous_extinction_average.store(result.heterogeneous_extinction_average.load() + (xyz(mean)));
+        result.heterogeneous_extinction_control.store(
+            result.heterogeneous_extinction_control.load() +
+            (xyz(v.cell_value(cell.index.load(), volume_table::cell_residual_control))));
+        Var<float> rate = maximum_component(xyz(hi));
+        if_(rate.load() > 0.f,
+            [&] { result.extinction_majorant.store(next_float_up(result.extinction_majorant.load() + rate.load())); });
+        if (includes_emission()) {
+            const auto emission_rate = extract<3>(v.support_max());
+            if_((emission_rate > 0.f) & (extract<3>(hi) > 0.f) & (rate.load() == 0.f),
+                [&] { rate.store(emission_rate); });
+        }
+        if_(rate.load() > 0.f,
+            [&] { result.candidate_rate.store(next_float_up(result.candidate_rate.load() + rate.load())); });
+    }
+    void accumulate_uniform_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
+        const auto &v = ray.region;
+        const auto upper = v.extinction_upper();
         runtime_region_capability_branch(
-            v, volume_table::Grid,
+            v, volume_table::ExtinctionVarying,
             [&] {
                 result.heterogeneous.store(true);
-                if (role_ == QueryRole::Transport)
-                    runtime_if_region_capability(v, volume_table::ScatteringSupport,
-                                                 [&] { result.scattering_varying.store(true); });
-                if (includes_emission())
-                    runtime_if_region_capability(v, volume_table::Emissive,
-                                                 [&] { result.emission_varying.store(true); });
-                const auto cell = runtime_control_cell(ray, t);
-                auto axis = [&](F o, F d, F lo, F hi) {
-                    const auto next = maximum(next_float_up(t), 0x1p-126f);
-                    if_(d > 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (hi - o) / d))); });
-                    if_(d < 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (lo - o) / d))); });
-                };
-                axis(extract<0>(ray.origin), extract<0>(ray.direction), extract<0>(cell.lower.load()),
-                     extract<0>(cell.upper.load()));
-                axis(extract<1>(ray.origin), extract<1>(ray.direction), extract<1>(cell.lower.load()),
-                     extract<1>(cell.upper.load()));
-                axis(extract<2>(ray.origin), extract<2>(ray.direction), extract<2>(cell.lower.load()),
-                     extract<2>(cell.upper.load()));
-                const auto hi = v.cell_value(cell.index.load(), 0), lo = v.cell_value(cell.index.load(), 1),
-                           mean = v.cell_value(cell.index.load(), 2);
-                if (role_ == QueryRole::Transport) {
-                    Var<runes::float3> guide = scale(xyz(v.value(11)), extract<3>(mean) * extract<3>(v.value(3)));
-                    runtime_if_region_capability(v, volume_table::Material, [&] {
-                        guide.store(xyz(hi) * runtime_field_upper(v.tables, extract<1>(v.material())));
-                    });
-                    result.scattering_average.store(result.scattering_average.load() + (guide.load()));
-                }
-                if (includes_emission())
-                    runtime_if_region_capability(v, volume_table::Emissive, [&] {
-                        result.grid_source_bound.store(result.grid_source_bound.load() +
-                                                       (extract<3>(hi) * extract<3>(v.value(3))));
-                    });
                 result.heterogeneous_extinction_bound.store(
-                    runtime_add_upper(result.heterogeneous_extinction_bound.load(), xyz(hi)));
+                    runtime_add_upper(result.heterogeneous_extinction_bound.load(), upper));
                 result.heterogeneous_extinction_minimum.store(
-                    runtime_add_lower(result.heterogeneous_extinction_minimum.load(), xyz(lo)));
-                result.heterogeneous_extinction_average.store(result.heterogeneous_extinction_average.load() +
-                                                              (xyz(mean)));
-                result.heterogeneous_extinction_control.store(result.heterogeneous_extinction_control.load() +
-                                                              (xyz(v.cell_value(cell.index.load(), 3))));
-                Var<float> rate = maximum_component(xyz(hi));
-                if_(rate.load() > 0.f, [&] {
-                    result.extinction_majorant.store(next_float_up(result.extinction_majorant.load() + rate.load()));
+                    runtime_add_lower(result.heterogeneous_extinction_minimum.load(), v.extinction_lower()));
+                result.heterogeneous_extinction_average.store(
+                    result.heterogeneous_extinction_average.load() +
+                    (xyz(v.cell_value(UInt{0u}, volume_table::cell_extinction_mean))));
+                result.heterogeneous_extinction_control.store(
+                    result.heterogeneous_extinction_control.load() +
+                    (xyz(v.cell_value(UInt{0u}, volume_table::cell_residual_control))));
+                const auto rate = maximum_component(upper);
+                if_(rate > 0.f, [&] {
+                    result.extinction_majorant.store(next_float_up(result.extinction_majorant.load() + rate));
+                    result.candidate_rate.store(next_float_up(result.candidate_rate.load() + rate));
                 });
-                if (includes_emission()) {
-                    const auto emission_rate = extract<3>(v.value(4));
-                    if_((emission_rate > 0.f) & (extract<3>(hi) > 0.f) & (rate.load() == 0.f),
-                        [&] { rate.store(emission_rate); });
-                }
-                if_(rate.load() > 0.f,
-                    [&] { result.candidate_rate.store(next_float_up(result.candidate_rate.load() + rate.load())); });
             },
             [&] {
-                const auto upper = v.extinction_upper();
-                runtime_region_capability_branch(
-                    v, volume_table::ExtinctionVarying,
-                    [&] {
-                        result.heterogeneous.store(true);
-                        result.heterogeneous_extinction_bound.store(
-                            runtime_add_upper(result.heterogeneous_extinction_bound.load(), upper));
-                        result.heterogeneous_extinction_minimum.store(
-                            runtime_add_lower(result.heterogeneous_extinction_minimum.load(), v.extinction_lower()));
-                        result.heterogeneous_extinction_average.store(result.heterogeneous_extinction_average.load() +
-                                                                      (xyz(v.cell_value(UInt{0u}, 2))));
-                        result.heterogeneous_extinction_control.store(result.heterogeneous_extinction_control.load() +
-                                                                      (xyz(v.cell_value(UInt{0u}, 3))));
-                        const auto rate = maximum_component(upper);
-                        if_(rate > 0.f, [&] {
-                            result.extinction_majorant.store(next_float_up(result.extinction_majorant.load() + rate));
-                            result.candidate_rate.store(next_float_up(result.candidate_rate.load() + rate));
-                        });
-                    },
-                    [&] {
-                        result.homogeneous_extinction.store(result.homogeneous_extinction.load() +
-                                                            (v.extinction_proxy()));
-                    });
-                if (role_ == QueryRole::Transport) {
-                    Var<runes::float3> scattering = xyz(v.value(11));
-                    runtime_if_region_capability(v, volume_table::Material, [&] {
-                        Var<runes::float3> extinction = v.extinction_proxy();
-                        runtime_if_region_capability(v, volume_table::ExtinctionVarying,
-                                                     [&] { extinction.store(upper); });
-                        // A conservative bound is a support proxy, not the physical
-                        // coefficient of a constant medium.
-                        scattering.store(extinction.load() * runtime_field_upper(v.tables, extract<1>(v.material())));
-                    });
-                    result.scattering_average.store(result.scattering_average.load() + (scattering.load()));
-                    runtime_region_capability_branch(
-                        v, volume_table::ScatteringVarying,
-                        [&] {
-                            result.scattering_varying.store(true);
-                            result.heterogeneous.store(true);
-                        },
-                        [&] {
-                            result.homogeneous_scattering.store(result.homogeneous_scattering.load() +
-                                                                (scattering.load()));
-                        });
-                }
-                if (includes_emission()) {
-                    runtime_region_capability_branch(
-                        v, volume_table::EmissionVarying,
-                        [&] {
-                            result.grid_source_bound.store(result.grid_source_bound.load() + (1.f));
-                            result.emission_varying.store(true);
-                            result.heterogeneous.store(true);
-                        },
-                        [&] {
-                            runtime_region_capability_branch(
-                                v, volume_table::Thermal,
-                                [&] {
-                                    result.homogeneous_emission.store(
-                                        result.homogeneous_emission.load() +
-                                        (runtime_coefficients(v, ray.local(t), Float{1.f}).emission.load()));
-                                },
-                                [&] {
-                                    result.homogeneous_emission.store(result.homogeneous_emission.load() +
-                                                                      (xyz(v.value(12))));
-                                });
-                        });
-                }
+                result.homogeneous_extinction.store(result.homogeneous_extinction.load() + (v.extinction_proxy()));
             });
+        if (role_ == QueryRole::Transport) {
+            Var<runes::float3> scattering = xyz(v.sigma_s());
+            runtime_if_region_capability(v, volume_table::Material, [&] {
+                Var<runes::float3> extinction = v.extinction_proxy();
+                runtime_if_region_capability(v, volume_table::ExtinctionVarying, [&] { extinction.store(upper); });
+                // A conservative bound is a support proxy, not the physical
+                // coefficient of a constant medium.
+                scattering.store(extinction.load() * runtime_field_upper(v.tables, extract<1>(v.material())));
+            });
+            result.scattering_average.store(result.scattering_average.load() + (scattering.load()));
+            runtime_region_capability_branch(
+                v, volume_table::ScatteringVarying,
+                [&] {
+                    result.scattering_varying.store(true);
+                    result.heterogeneous.store(true);
+                },
+                [&] {
+                    result.homogeneous_scattering.store(result.homogeneous_scattering.load() + (scattering.load()));
+                });
+        }
+        if (includes_emission()) {
+            runtime_region_capability_branch(
+                v, volume_table::EmissionVarying,
+                [&] {
+                    result.grid_source_bound.store(result.grid_source_bound.load() + (1.f));
+                    result.emission_varying.store(true);
+                    result.heterogeneous.store(true);
+                },
+                [&] {
+                    runtime_region_capability_branch(
+                        v, volume_table::Thermal,
+                        [&] {
+                            result.homogeneous_emission.store(
+                                result.homogeneous_emission.load() +
+                                (runtime_coefficients(v, ray.local(t), Float{1.f}).emission.load()));
+                        },
+                        [&] {
+                            result.homogeneous_emission.store(result.homogeneous_emission.load() + (xyz(v.emission())));
+                        });
+                });
+        }
+    }
+    void interval_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
+        result.end.store(minimum(result.end.load(), ray.exit.load()));
+        runtime_region_capability_branch(
+            ray.region, volume_table::Grid, [&] { accumulate_grid_interval(ray, t, result); },
+            [&] { accumulate_uniform_interval(ray, t, result); });
     }
 
   public:

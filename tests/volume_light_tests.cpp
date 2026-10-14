@@ -561,6 +561,21 @@ void boundary_thermal_material_proposal(Device &device) {
           "white-albedo runtime region is missing");
     check((conservative_metadata[conservative_metadata[0][0]][0] & volume_table::Thermal) == 0,
           "white albedo retained a thermal runtime source");
+
+    host.media[0].material.reset();
+    host.media[0].sigma_a = {.1f, 0.f, 0.f};
+    const auto legacy = prepare_render_resources(device, host, RenderSettings{});
+    check(legacy.volumes.emissive && test_volume_emitter_count(legacy.volumes) == 1,
+          "absorbing legacy coefficients must retain the boundary thermal proposal");
+    host.media[0].sigma_a = {};
+    const auto transparent = prepare_render_resources(device, host, RenderSettings{});
+    check(!transparent.volumes.emissive && test_volume_emitter_count(transparent.volumes) == 0,
+          "temperature alone must not make a nonabsorbing boundary medium emit");
+    host.media[0].temperature_grid.reset();
+    host.media[0].emission = {1.f, 2.f, 3.f};
+    const auto constant = prepare_render_resources(device, host, RenderSettings{});
+    check(constant.volumes.emissive && test_volume_emitter_count(constant.volumes) == 1,
+          "constant boundary emission must retain its proposal without absorption or temperature");
 }
 void grid_sources(Device &device, unsigned count) {
     HostScene host;

@@ -66,9 +66,7 @@ inline GpuImages upload_validated_images(const runes::Device &device, const std:
     }
     for (std::uint32_t i = 0; i < textures.size(); ++i) {
         const auto &texture = textures[i];
-        valid(std::isfinite(texture.uv_scale.x) && std::isfinite(texture.uv_scale.y) &&
-                  std::isfinite(texture.uv_offset.x) && std::isfinite(texture.uv_offset.y),
-              "invalid image UV transform");
+        valid(finite(texture.uv_scale) && finite(texture.uv_offset), "invalid image UV transform");
         info[i] = info[image_pixel_owner(textures, i)];
         transforms[i] = {texture.uv_scale.x, texture.uv_scale.y, texture.uv_offset.x, texture.uv_offset.y};
     }

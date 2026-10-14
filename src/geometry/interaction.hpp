@@ -29,7 +29,8 @@ inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, boo
     const auto triangle_uvs = (scene.instance_flags->read(hit.instance_index) & TriangleUVs) != 0u;
     auto corner_uv = [&](U index, runes::float2 fallback) {
         Var<runes::float2> uv = scene.uvs->read(index);
-        if_(triangle_uvs & (extract<3>(scene.normals->read(index)) < 2.f), [&] { uv.store(fallback); });
+        const auto attributes = cast<unsigned>(extract<3>(scene.normals->read(index)));
+        if_(triangle_uvs & ((attributes & authored_uv_bit) == 0u), [&] { uv.store(fallback); });
         return uv.load();
     };
     const auto uv0 = corner_uv(extract<0>(triangle.indices), {0, 0}),

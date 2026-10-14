@@ -84,6 +84,27 @@ void host_contracts() {
     const auto constant = prepare_field_asset(empty, {});
     check(constant.constant() && constant.background == -.25f, "signed constant background rejected");
     rejects([&] { prepare_density_grid(empty, {}); }, "attribute background accepted as density");
+    background.getAccessor().setValue({0, 0, 0}, -1.f);
+    background.getAccessor().setValue({1, 0, 0}, 1.f);
+    const auto range_grid = nanovdb::tools::createNanoGrid(background, nanovdb::tools::StatsMode::Disable);
+    const auto signal = field_grid({std::make_shared<const FieldAsset>(prepare_field_asset(range_grid, {})), {}});
+    const auto reversed = field_remap(signal, -2.f, 1.f);
+    check(reversed->lower == Vec3{-1, -1, -1} && reversed->upper == Vec3{3, 3, 3},
+          "negative remap must reverse and order input bounds");
+    const auto flat = field_remap(signal, 0.f, .5f);
+    check(flat->constant() && flat->constant_value() == Vec3{.5f, .5f, .5f},
+          "zero remap must collapse a varying input range");
+    const std::vector<ScalarRampPoint> points{{-2, 100}, {-1, 2}, {0, -4}, {1, 3}, {2, 200}};
+    const auto scalar_range = field_scalar_ramp(signal, points);
+    check(scalar_range->lower == Vec3{-4, -4, -4} && scalar_range->upper == Vec3{3, 3, 3},
+          "scalar ramp bounds must include interior extrema and exclude unreachable knots");
+    const auto clipped = field_scalar_ramp(field_remap(signal, .25f, 0.f), points);
+    check(clipped->lower == Vec3{-4, -4, -4} && clipped->upper == Vec3{-2.25f, -2.25f, -2.25f},
+          "ramp bounds must interpolate clipped interval endpoints");
+    const auto color_range = field_color_ramp(
+        signal, {{-2, {100, 100, 100}}, {-1, {2, 4, 6}}, {0, {-4, 8, 1}}, {1, {3, -2, 5}}, {2, {200, 200, 200}}});
+    check(color_range->lower == Vec3{-4, -2, 1} && color_range->upper == Vec3{3, 8, 6},
+          "color ramp bounds must track independent channel extrema");
     for (float invalid : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
         nanovdb::tools::build::FloatGrid source(0.f);
         source.tree().root().addTile<1>({0, 0, 0}, invalid, false);

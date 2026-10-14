@@ -1,4 +1,5 @@
 #include "geometry/obj_loader.hpp"
+#include "core/path.hpp"
 #include "geometry/triangle_area.hpp"
 
 #include <charconv>
@@ -13,10 +14,6 @@ namespace sowilo {
 namespace {
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
-}
-std::string location(const std::filesystem::path &path) {
-    const auto utf8 = path.generic_u8string();
-    return {utf8.begin(), utf8.end()};
 }
 std::uint32_t index(std::size_t size, const std::string &where) {
     if (size >= std::numeric_limits<std::uint32_t>::max()) fail(where, "too many records for uint32 indices");
@@ -54,15 +51,34 @@ int obj_index(std::string_view token, std::size_t count, const std::string &wher
         fail(where, "OBJ index is out of bounds");
     return static_cast<int>(resolved);
 }
+ObjCorner parse_obj_corner(std::string_view token, std::size_t position_count, std::size_t uv_count,
+                           std::size_t normal_count, const std::string &where) {
+    const auto slash = token.find('/');
+    ObjCorner key;
+    key.position = obj_index(token.substr(0, slash), position_count, where);
+    if (slash != std::string_view::npos) {
+        const auto second = token.find('/', slash + 1);
+        const std::string_view uv =
+            token.substr(slash + 1, second == std::string_view::npos ? second : second - slash - 1);
+        if (!uv.empty()) key.uv = obj_index(uv, uv_count, where);
+        if (second != std::string_view::npos) {
+            const auto normal = token.substr(second + 1);
+            if (normal.empty()) fail(where, "missing OBJ normal index after slash");
+            key.normal = obj_index(normal, normal_count, where);
+        } else if (uv.empty())
+            fail(where, "missing OBJ texture index after slash");
+    }
+    return key;
+}
 } // namespace
 
 Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude) {
-    const auto label = location(path);
+    const auto label = utf8_path(path);
     std::ifstream input(path);
     if (!input) fail(label, "cannot open OBJ");
     if (std::filesystem::file_size(path) > (512ull << 20u)) fail(label, "OBJ exceeds 512 MiB limit");
     Mesh mesh;
-    mesh.name = location(path.stem());
+    mesh.name = utf8_path(path.stem());
     mesh.preserve_normal_magnitude = preserve_normal_magnitude;
     std::vector<Vec3> positions, normals;
     std::vector<Vec2> uvs;
@@ -92,8 +108,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
                 positions.push_back(v);
         } else if (command == "vt") {
             Vec2 v;
-            if (!(stream >> v.x >> v.y) || !std::isfinite(v.x) || !std::isfinite(v.y))
-                fail(where, "expected finite OBJ UV");
+            if (!(stream >> v.x >> v.y) || !finite(v)) fail(where, "expected finite OBJ UV");
             no_extra(stream, where);
             uvs.push_back(v);
         } else if (command == "f") {
@@ -102,21 +117,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
             for (unsigned corner = 0; corner != 3; ++corner) {
                 std::string token;
                 if (!(stream >> token)) fail(where, "only triangular OBJ faces are supported");
-                const auto slash = token.find('/');
-                ObjCorner key;
-                key.position = obj_index(std::string_view(token).substr(0, slash), positions.size(), where);
-                if (slash != std::string::npos) {
-                    const auto second = token.find('/', slash + 1);
-                    const std::string_view uv = std::string_view(token).substr(
-                        slash + 1, second == std::string::npos ? second : second - slash - 1);
-                    if (!uv.empty()) key.uv = obj_index(uv, uvs.size(), where);
-                    if (second != std::string::npos) {
-                        const auto normal = std::string_view(token).substr(second + 1);
-                        if (normal.empty()) fail(where, "missing OBJ normal index after slash");
-                        key.normal = obj_index(normal, normals.size(), where);
-                    } else if (uv.empty())
-                        fail(where, "missing OBJ texture index after slash");
-                }
+                const auto key = parse_obj_corner(token, positions.size(), uvs.size(), normals.size(), where);
                 keys[corner] = key;
                 const auto [found, added] = corners.emplace(key, index(mesh.vertices.size(), where));
                 if (added)
