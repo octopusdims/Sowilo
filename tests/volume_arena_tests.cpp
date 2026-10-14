@@ -113,6 +113,44 @@ void packing_and_validation(Fixture &fixture) {
     rejects([&] { (void)pack_volume_tables(std::span<const Medium>{&overflow, 1}, regions); },
             "arena admitted overflowing density intermediate");
 }
+// Exercise malformed storage before descriptor dereferences, plus references
+// crossing each major table section. Keep the original exception diagnostics.
+void validation_boundaries(Fixture &fixture) {
+    const auto host = pack_volume_tables(std::array{fixture.medium}, std::array{Volume{}});
+    validate_volume_tables(host);
+    validate_volume_tables(pack_volume_tables({}, {}));
+    auto rejects_with = [&](auto corrupt, const char *expected) {
+        auto bad = host;
+        corrupt(bad);
+        try {
+            validate_volume_tables(bad);
+        } catch (const std::invalid_argument &error) {
+            check(std::string(error.what()) == expected, "volume validation diagnostic changed");
+            return;
+        }
+        throw std::runtime_error("volume validator admitted malformed tables");
+    };
+    rejects_with([](auto &t) { t.meta.resize(volume_table::header_rows - 1); },
+                 "volume tables have invalid header/storage");
+    rejects_with([](auto &t) { t.values.clear(); }, "volume tables have invalid header/storage");
+    rejects_with([](auto &t) { t.words.clear(); }, "volume tables have invalid header/storage");
+    rejects_with([](auto &t) { t.meta[0][1] = volume_table::invalid; }, "volume meta range out of bounds");
+    rejects_with([](auto &t) { t.values[0][0] = std::numeric_limits<float>::infinity(); },
+                 "volume table contains nonfinite value");
+    rejects_with([](auto &t) { t.meta[t.meta[1][0]][3] = volume_table::invalid; },
+                 "volume value range out of bounds");
+    rejects_with([](auto &t) { t.meta[t.meta[1][2]][2] = volume_table::invalid; },
+                 "volume value range out of bounds");
+    rejects_with([](auto &t) { t.meta[t.meta[0][2]][0] = t.meta[1][3]; },
+                 "volume material field reference invalid");
+    rejects_with([](auto &t) { t.regions.clear(); }, "volume BVH metadata count differs from region table");
+    rejects_with([](auto &t) { t.meta[t.meta[0][0] + 1][1] = 0; },
+                 "volume region lacks a tracking control cell");
+    rejects_with([](auto &t) { t.emitter_regions.push_back({}); },
+                 "volume emitter BVH metadata count differs from table");
+    rejects_with([](auto &t) { t.meta[2][2] = static_cast<unsigned>(t.values.size()); },
+                 "volume value range out of bounds");
+}
 void thermal_support(Fixture &fixture) {
     Medium medium;
     medium.kind = MediumKind::Homogeneous;
@@ -686,6 +724,7 @@ int main(int argc, char **argv) {
         if (selected == "all" || selected == "original") {
             matched = true;
             packing_and_validation(fixture);
+            validation_boundaries(fixture);
             thermal_support(fixture);
         }
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");

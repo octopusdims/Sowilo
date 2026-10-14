@@ -11,5 +11,5 @@ if(SOWILO_ENABLE_OPENVDB)
 endif()
 
 add_library(sowilo_gpu_volumes STATIC gpu_volumes.cpp emitter_distribution.cpp
-    aggregate.cpp volume_arena.cpp runtime_volumes.cpp)
+    aggregate.cpp volume_arena.cpp volume_table_validation.cpp runtime_volumes.cpp)
 target_link_libraries(sowilo_gpu_volumes PUBLIC sowilo_core Runes::Runtime PRIVATE sowilo_volume_data)

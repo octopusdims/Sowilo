@@ -1,5 +1,5 @@
 #pragma once
-#include "volume/runtime_medium_query.hpp"
+#include "volume/query/ray_query_state.hpp"
 #include "volume/runtime_material.hpp"
 #include "volume/tracking_options.hpp"
 #include "volume/phase_closure.hpp"

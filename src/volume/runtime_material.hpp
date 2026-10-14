@@ -8,11 +8,6 @@ struct RuntimeCoefficients {
     Var<runes::float3> extinction = runes::float3{}, scattering = runes::float3{};
     Var<runes::float3> absorption = runes::float3{}, emission = runes::float3{};
 };
-inline Bool table_contains(V3 lower, V3 upper, V3 point) {
-    return (extract<0>(point) >= extract<0>(lower)) & (extract<0>(point) <= extract<0>(upper)) &
-           (extract<1>(point) >= extract<1>(lower)) & (extract<1>(point) <= extract<1>(upper)) &
-           (extract<2>(point) >= extract<2>(lower)) & (extract<2>(point) <= extract<2>(upper));
-}
 inline Float3 runtime_absorption(const TableRegion &region, V3 local, F density) {
     Var<runes::float3> result = scale(xyz(region.sigma_a()), density);
     if (region.tables.recording.may_have_region(volume_table::Material))

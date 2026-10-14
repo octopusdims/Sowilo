@@ -15,6 +15,48 @@ changing their arithmetic. Its phase uploader still rejects Rayleigh explicitly.
 This describes the source boundary; build and Vulkan validation results are
 recorded separately in the validation evidence.
 
+## Source map and dependency direction
+
+The public renderer entry points remain `medium_ray_query.hpp`, `traversal.hpp`,
+`phase.hpp`, `transmittance.hpp` and `emitter_sampling.hpp`. Start there for a
+rendering operation; use these implementation boundaries for changes:
+
+| Responsibility | Implementation |
+| --- | --- |
+| Scene fields and CPU preparation | `field*`, `majorant_tree*`, `volume_arena*` |
+| Packed layout and device access | `gpu_volume_tables.hpp`, `arena_nano_reader.hpp` |
+| Pointwise fields and materials | `runtime_field.hpp`, `runtime_material.hpp` |
+| Region geometry and aggregate visitors | `query/region_geometry.hpp` |
+| Immutable ray description and query role | `runtime_medium_query.hpp` |
+| Active regions, interval certificates and density cache | `query/ray_query_state.hpp` |
+| Control-cell selection and directional boundary stepping | `query/control_cell.hpp` |
+| Interval construction and coefficient accumulation | `runtime_traversal.hpp` |
+| Scattering mixture prepared at an event | `prepared_scattering_event.hpp` |
+| Collision, transmission and source estimators | `*_tracking.hpp` |
+
+Geometry depends on field evaluation, not on material/phase evaluation. Query
+state depends on the immutable descriptor; the descriptor does not include or
+own state. Traversal and prepared events include state explicitly and retain
+separate lifetimes. Include the state header directly when constructing a
+`RuntimeRayQueryState`; including the descriptor alone no longer supplies it.
+Control-cell traversal is independent of interval accumulation and query caches.
+
+Keep cache reuse policy separate from a fresh next-entry search. The search
+updates both the nearest contributing entry and the geometric certificate: a
+source-only region can shorten the latter even when omitted by an extinction
+query. Preserve DSL statement ordering, conservative rounding, stable region
+ordering and sticky failures when refactoring these operations.
+
+These boundaries apply C++ Core Guidelines
+[F.2](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-logical)
+(single logical operation),
+[SF.10](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rs-implicit)
+(explicit header dependencies) and
+[SF.11](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rs-contained)
+(self-contained headers). Runes recording-time C++ branches and device-time
+`if_`/`if_else` branches have different semantics; do not replace one with the
+other as a style cleanup.
+
 ## Geometry, cursors and failures
 
 `RuntimeMediumRayQuery` is immutable ray geometry and resource identity.

@@ -4,6 +4,11 @@
 #include "volume/field.hpp"
 
 namespace sowilo::gpu::volume {
+inline Bool table_contains(V3 lower, V3 upper, V3 point) {
+    return (extract<0>(point) >= extract<0>(lower)) & (extract<0>(point) <= extract<0>(upper)) &
+           (extract<1>(point) >= extract<1>(lower)) & (extract<1>(point) <= extract<1>(upper)) &
+           (extract<2>(point) >= extract<2>(lower)) & (extract<2>(point) <= extract<2>(upper));
+}
 inline constexpr float nano_coordinate_limit = 2147483648.f;
 inline Bool runtime_nano_index_safe(V3 p) {
     return finite3(p) & (extract<0>(p) >= -nano_coordinate_limit) & (extract<1>(p) >= -nano_coordinate_limit) &
