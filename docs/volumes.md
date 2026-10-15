@@ -11,18 +11,20 @@ events share the path depth; null collisions and region boundaries do not consum
 
 ## Module boundaries
 
-`src/volume/` owns scalar field assets, majorant/control hierarchies, media and
-regions, GPU upload and transport. Its `vdb/` directory groups the concrete
-NanoVDB storage, layout and device reader with the `.vdb` and `.nvdb` importers.
-`vdb/loaders.hpp` is the shared import interface; `sowilo_volume_io` provides
-both loaders without depending on scene parsing. OpenVDB and file compression
-dependencies stay on that target. The scene loader only assembles volume assets.
+`assets/` owns immutable scalar storage and the `assets/vdb/` importers.
+`field/` owns expressions and field evaluation; `medium/` owns physical material
+properties, density/control hierarchies and local encoding. `scene/` owns world
+placement, final table validation, upload and spatial queries. `transport/`
+owns collision and transmission estimators; `phasefunction/` owns phase models.
+`assets/vdb/loaders.hpp` is the import interface. `sowilo_volume_io` provides
+both loaders without scene parsing; OpenVDB and compression stay private.
+The independent `tests/cpu_consumer` CMake entry point requires none of them.
 
 `field_asset.cpp` validates scalar storage, transforms, background and all stored
 values without constructing a density hierarchy. `FieldAsset` is immutable through
 shared const references; `FieldBinding` adds placement in material coordinates.
 `field.hpp` describes the bounded field expressions and their verified ranges;
-`volume_arena.cpp` packs shared field programs and `runtime_field.hpp` evaluates them.
+`field/field_table.hpp` encodes shared programs and `field/runtime_field.hpp` evaluates them.
 `density_grid.cpp` adds nonnegative, zero-background support and acceleration.
 `DensityGrid::bounds()` and `maximum()` expose
 field queries without requiring callers to know the hierarchy's root layout.
@@ -30,9 +32,9 @@ The hierarchy remains available to algorithms that traverse it. Rebuilding it
 uses `rebuild_density_hierarchy` directly and returns only `DensityHierarchy`,
 leaving the original voxel storage and default hierarchy unchanged.
 
-`gpu_volumes.hpp` exposes GPU resources
+`scene/gpu_volumes.hpp` exposes an immutable shared runtime owner
 and a span-based upload interface, with validation, shared asset uploads and
-metrics implemented in `sowilo_gpu_volumes`.
+metrics implemented in `sowilo_volume_assembly`.
 Renderer preparation uses `upload_compact_volumes`: `volume_arena.cpp` packs
 shared scalar assets, field/material programs and placed regions into three
 pooled buffers. `runtime_volumes.cpp` adds separate two-buffer physical and
@@ -48,8 +50,8 @@ The renderer passes only media and regions. Light bounds and upload share CPU
 region queries while retaining their existing validation policies and transform
 evaluation order.
 
-Device-side `runtime_medium_query.hpp` separates immutable local transforms
-from cursor-owned active sets, density caches and numerical failure state. `traversal.hpp` walks region and majorant intervals and sums
+Device-side `scene/query/medium_ray_query.hpp` separates immutable local transforms
+from cursor-owned active sets, density caches and numerical failure state. `transport/traversal.hpp` assembles estimator intervals over scene cursors and sums
 overlapping coefficients without drawing random numbers. `delta_tracking.hpp`
 samples collisions and updates path throughput; `residual_ratio_tracking.hpp`
 estimates segment transmittance, including exact homogeneous attenuation.
@@ -58,9 +60,8 @@ estimates segment transmittance, including exact homogeneous attenuation.
 evaluation in `tracking_segment.hpp`. Host policy selection
 still specializes the recorded kernel; it adds no per-ray estimator switch.
 `phase_descriptor.hpp` describes single/dual HG fields and Rayleigh; arena tables
-store their resources. `phase.hpp` exposes prepared events and `phase_closure.hpp`
-dispatches evaluation, sampling and PDF for the complete overlapping mixture. Integrators may continue
-including `transport.hpp`, which collects these entry points.
+store their resources. `transport/phase_mixture.hpp` exposes prepared events and `transport/phase_closure.hpp`
+dispatches evaluation, sampling and PDF for the complete overlapping mixture. Integrators include the estimator and event headers they use.
 
 Keep separate files for independent algorithms, shared data contracts or
 different dependency requirements. Single-use preparation steps stay with their

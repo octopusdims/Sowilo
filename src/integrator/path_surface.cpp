@@ -103,9 +103,11 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             });
         }
         Var<std::uint32_t> material_index = scene.instance_materials->read(hit.instance_index);
+        sampler.event("material-mix");
         if (materials.mix_depth)
             material_index.store(resolve_material(materials, material_index.load(), surface, sampler.next_1d()));
         map_surface(materials, material_index.load(), surface);
+        sampler.event("coating-evaluate");
         if (materials.features & coating_features) surface.scattering_seed.store(sampler.next_raw());
         if (mask)
             if_(bounce.load() == 0u, [&] {
@@ -197,6 +199,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         }
 
         if_(invalid.load() != 0u, [&] { break_(); });
+        sampler.event("coating-scatter");
         if (materials.features & coating_features) surface.scattering_seed.store(sampler.next_raw());
         const auto scattered =
             sample_bsdf(materials.features, material, surface, random[dimension(Dimension::bsdf_component)],

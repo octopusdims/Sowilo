@@ -1,38 +1,41 @@
 # Volume queries and prepared events
 
-Production upload returns `GpuVolumes`, which contains runtime tables and host
-capability summaries. Production query, traversal, phase and emitter interfaces
+Production upload returns `GpuVolumes`, which holds one shared immutable runtime
+resource. Capability summaries are read from that owner. Production query,
+traversal, phase and emitter interfaces
 use those tables directly. Descriptor-based GPU algorithms live in
 `tests/reference/` and receive `LegacyGpuVolumes`; they remain independent HG/
 dual-HG regression oracles and do not acquire new phase models.
 
 The descriptor structs, uploader, field evaluator and emitter uploader are
 compiled only by the `sowilo_volume_reference` test library. Production public
-headers do not include that library's headers. The arena and emission importance
-planner share CPU-only `VolumeRegionPlan` metadata; neither needs legacy GPU
-resources. The reference emitter adapter copies the relevant CPU fields without
+headers do not include that library's headers. The arena owns `VolumeRegionPlan`;
+domain encoders borrow `MediumLocalPlan` and their own table cursors, while the
+emission planner receives explicit placement. Neither needs legacy GPU resources.
+The reference emitter adapter copies the relevant CPU fields without
 changing their arithmetic. Its phase uploader still rejects Rayleigh explicitly.
 This describes the source boundary; build and Vulkan validation results are
 recorded separately in the validation evidence.
 
 ## Source map and dependency direction
 
-The public renderer entry points remain `medium_ray_query.hpp`, `traversal.hpp`,
-`phase.hpp`, `transmittance.hpp` and `emitter_sampling.hpp`. Start there for a
+The recording entry points are `scene/query/medium_ray_query.hpp`,
+`transport/traversal.hpp`, `transport/phase_mixture.hpp`,
+`transport/transmittance.hpp` and `light/emitter_sampling.hpp`. Start there for a
 rendering operation; use these implementation boundaries for changes:
 
 | Responsibility | Implementation |
 | --- | --- |
-| Scene fields and CPU preparation | `field*`, `majorant_tree*`, `volume_arena*` |
-| Packed layout and device access | `gpu_volume_tables.hpp`, `arena_nano_reader.hpp` |
-| Pointwise fields and materials | `runtime_field.hpp`, `runtime_material.hpp` |
-| Region geometry and aggregate visitors | `query/region_geometry.hpp` |
-| Immutable ray description and query role | `runtime_medium_query.hpp` |
-| Active regions, interval certificates and density cache | `query/ray_query_state.hpp` |
-| Control-cell selection and directional boundary stepping | `query/control_cell.hpp` |
-| Interval construction and coefficient accumulation | `runtime_traversal.hpp` |
-| Scattering mixture prepared at an event | `prepared_scattering_event.hpp` |
-| Collision, transmission and source estimators | `*_tracking.hpp` |
+| Scene fields and CPU preparation | `field/`, `medium/`, `scene/volume_arena*` |
+| Packed layout and device access | `scene/gpu_volume_tables.hpp`, `field/arena_nano_reader.hpp` |
+| Pointwise fields and materials | `field/runtime_field.hpp`, `medium/runtime_material.hpp` |
+| Region geometry and aggregate visitors | `scene/query/region_geometry.hpp` |
+| Immutable ray description and query role | `scene/query/medium_ray_query.hpp` |
+| Active regions, interval certificates and density cache | `scene/query/ray_query_state.hpp` |
+| Control-cell selection and directional boundary stepping | `medium/control_cell.hpp` |
+| Interval construction and coefficient accumulation | `transport/traversal.hpp` |
+| Scattering mixture prepared at an event | `transport/prepared_scattering_event.hpp` |
+| Collision, transmission and source estimators | `transport/*_tracking.hpp` |
 
 Geometry depends on field evaluation, not on material/phase evaluation. Query
 state depends on the immutable descriptor; the descriptor does not include or
@@ -59,10 +62,12 @@ other as a style cleanup.
 
 ## Geometry, cursors and failures
 
-`RuntimeMediumRayQuery` is immutable ray geometry and resource identity.
+`MediumRayQuery` is immutable ray geometry and resource identity.
 `RuntimeRayQueryState` owns one traversal's active set, interval certificates,
-density cache and sticky numerical failure. `RuntimeTraversalCursor` owns its
-state. Two cursors constructed from one query can advance or reset independently.
+density cache and sticky numerical failure. `MediumTraversalCursor` owns its
+state. `transport/TrackingCursor` adds estimator interval construction without
+exposing mutable scene query state. Two cursors constructed from one query can
+advance or reset independently.
 Reset invalidates cached answers but preserves an already detected failure; a
 new query/state starts a new lifetime. No mutable cache hides behind a const
 query reference.

@@ -1,4 +1,7 @@
 # Camera, material, light and integrator suites
+add_executable(sowilo_path_sample_trace_tests path_sample_trace_tests.cpp)
+target_link_libraries(sowilo_path_sample_trace_tests PRIVATE sowilo_path_renderer sowilo_scene sowilo_device Runes::Interpreter)
+add_test(NAME sowilo.path_sample_trace.interpreter COMMAND sowilo_path_sample_trace_tests interpreter)
 add_executable(sowilo_film_response_tests film_response_tests.cpp)
 target_link_libraries(sowilo_film_response_tests PRIVATE sowilo_film Runes::Interpreter sowilo_device)
 add_executable(sowilo_numerical_diagnostics_tests numerical_diagnostics_tests.cpp)

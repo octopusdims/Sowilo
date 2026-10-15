@@ -1,0 +1,150 @@
+"""Alternate rebuilt CPU baseline/candidate renders with separate cold/cache groups."""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import time
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def peak_memory(process):
+    if os.name != "nt":
+        return None
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_ulong), ("faults", ctypes.c_ulong)] + [
+            (name, ctypes.c_size_t) for name in
+            ("peak", "working", "peak_paged", "paged", "peak_nonpaged", "nonpaged", "pagefile", "peak_pagefile")]
+
+    counters = Counters()
+    counters.cb = ctypes.sizeof(counters)
+    success = ctypes.windll.psapi.GetProcessMemoryInfo(
+        ctypes.c_void_p(int(process._handle)), ctypes.byref(counters), counters.cb)
+    return counters.peak if success else None
+
+
+def summarize(values):
+    median = statistics.median(values)
+    return {"samples": values, "median": median,
+            "median_absolute_deviation": statistics.median(abs(value - median) for value in values),
+            "min": min(values), "max": max(values)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("cases", type=Path, help="same case manifest as check_render_parity.py")
+    parser.add_argument("output", type=Path, help="new evidence directory")
+    parser.add_argument("--samples", type=int, default=7)
+    parser.add_argument("--threads", type=int, default=4)
+    args = parser.parse_args()
+    if args.samples < 7:
+        parser.error("at least seven samples per binary are required")
+    if args.threads < 1:
+        parser.error("CPU thread count must be positive")
+    cases = json.loads(args.cases.read_text(encoding="utf-8"))
+    names = [case["name"] for case in cases]
+    if not names or len(names) != len(set(names)):
+        parser.error("render cases must have unique names")
+    if any(not name or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for c in name) for name in names):
+        parser.error("case names must contain only lowercase letters, digits, hyphens and underscores")
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=False)
+    binaries = {name: getattr(args, name).resolve() for name in ("reference", "candidate")}
+    report = {"format": "sowilo.render-pair-performance", "passed": False,
+              "binaries": {name: {"path": str(path), "sha256": digest(path)} for name, path in binaries.items()},
+              "settings": {"size": [128, 96], "spp": 64, "depth": 4, "seed": 20261013,
+                           "cpu_threads": args.threads, "groups": ["object-cache-disabled", "object-cache-hit"]},
+              "inputs": {str(Path(path).resolve()): digest(Path(path)) for case in cases
+                         for path in [case["scene"], *case.get("dependencies", [])]},
+              "runs": [], "comparisons": [], "investigate": []}
+    try:
+        for case in cases:
+            for cached in (False, True):
+                group = "cached" if cached else "cold"
+                rows = {name: [] for name in binaries}
+                # One warmup per binary/group, then seven alternating measured pairs.
+                for sample in range(-1, args.samples):
+                    order = list(binaries) if sample % 2 == 0 else list(reversed(binaries))
+                    for name in order:
+                        folder = args.output / f"{case['name']}-{group}-{sample + 1}-{name}"
+                        folder.mkdir()
+                        command = [str(binaries[name]), str(Path(case["scene"]).resolve()), "--backend", "cpu",
+                                   "--cpu-threads", str(args.threads), "--size", "128", "96", "--spp", "64",
+                                   "--depth", "4", "--seed", "20261013", *case.get("arguments", []),
+                                   "--film", "pfm", "--path", str(folder), "--out", "image"]
+                        if cached:
+                            command += ["--cpu-cache", str(args.output / f"cache-{case['name']}-{name}")]
+                        start, peak = time.perf_counter(), None
+                        with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
+                            process = subprocess.Popen(command, stdout=stdout, stderr=stderr)
+                            while process.poll() is None:
+                                value = peak_memory(process)
+                                if value is not None:
+                                    peak = max(peak or 0, value)
+                                if time.perf_counter() - start > 300:
+                                    process.kill()
+                                    process.wait()
+                                    raise TimeoutError(f"render timed out: {folder}")
+                                time.sleep(.02)
+                            if process.returncode:
+                                raise RuntimeError(f"render failed: {folder}")
+                        record = json.loads((folder / "image.json").read_text(encoding="utf-8"))
+                        if record["cancelled"] or record["spp"] != 64 or record["numerics"]["failed_pixels"]:
+                            raise RuntimeError(f"invalid render: {folder}")
+                        kernel, timing = record["kernel_preparation"], record["timing"]
+                        hit = kernel["backend_compile_stages"]["cpu_object_cache_hit"]
+                        if sample >= 0 and hit != cached:
+                            raise RuntimeError(f"unexpected object cache status: {folder}")
+                        row = {"case": case["name"], "group": group, "binary": name, "sample": sample,
+                               "command": command, "record": str(folder / "image.json"),
+                               "wall_ms": (time.perf_counter() - start) * 1000,
+                               "peak_working_set_bytes": peak,
+                               "render_ms": sum(value["elapsed_ms"] for value in timing["submissions"]),
+                               "backend_compile_ms": kernel["backend_lowering_and_compile_cpu_ms"],
+                               "first_completed_ms": timing["first_completed_submission_cpu_ms"],
+                               "recording_ms": kernel["recording_cpu_ms"], "cache_hit": hit,
+                               "source": {"sowilo": record["sowilo"], "runes": record["runes"]},
+                               "numerics": record["numerics"], "optimization_enabled": kernel["optimization_enabled"],
+                               "image_sha256": digest(folder / "image.pfm"),
+                               "recorded": kernel["recorded"], "expanded": kernel["expanded"],
+                               "optimized": kernel["optimized"], "startup_counts": timing["startup"]["counts"]}
+                        report["runs"].append(row)
+                        if sample >= 0:
+                            rows[name].append(row)
+                        print(case["name"], group, sample, name, f"{row['render_ms']:.2f} ms", flush=True)
+                if len({row["image_sha256"] for values in rows.values() for row in values}) != 1:
+                    raise RuntimeError(f"image parity failed: {case['name']} {group}")
+                comparison = {"case": case["name"], "group": group, "metrics": {}}
+                for metric in ("render_ms", "backend_compile_ms", "recording_ms", "wall_ms",
+                               "first_completed_ms", "peak_working_set_bytes"):
+                    if any(row[metric] is None for values in rows.values() for row in values):
+                        continue
+                    result = {name: summarize([row[metric] for row in values]) for name, values in rows.items()}
+                    old = result["reference"]["median"]
+                    result["candidate_change_percent"] = (result["candidate"]["median"] / old - 1) * 100 if old else None
+                    comparison["metrics"][metric] = result
+                    threshold = {"render_ms": 5, "backend_compile_ms": 10}.get(metric)
+                    if threshold and result["candidate_change_percent"] is not None and result["candidate_change_percent"] > threshold:
+                        report["investigate"].append({"case": case["name"], "group": group, "metric": metric,
+                                                      "change_percent": result["candidate_change_percent"]})
+                report["comparisons"].append(comparison)
+        report["passed"] = not report["investigate"]
+        return 0 if report["passed"] else 1
+    except Exception as error:
+        report["error"] = str(error)
+        raise
+    finally:
+        (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

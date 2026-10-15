@@ -258,15 +258,16 @@ reproducible where that commit is available locally.
 Retain source and license notices for imported assets.
 
 The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
-`sampling`, `sampler`, `surface`, `texture`, `light`, `scene`, `volume`,
+`assets`, `field`, `medium`, `phasefunction`, `sampler`, `surface`, `texture`, `light`, `scene`, `transport`,
 `renderer`, `integrator`, `film` and `app`. `HostScene` owns validated CPU data.
-`prepare_render_resources` uploads the camera, materials, volumes, lights and
-sampler, and `MegaPathIntegrator` records the mega-kernel. GPU resources are
+`prepare_scene_resources` assembles materials, volumes and physical lights;
+`prepare_render_resources` adds camera, film and sampling resources.
+`PathRenderer` owns execution of the recorded path kernel. GPU resources are
 created and used through Runes. Algorithmic helpers remain independent of the
 mega-kernel's path state and scheduling.
 
-Within `integrator/`, `mega_path.cpp` owns resources, the single `Kernel2D`
-construction, compilation, submission, replay and readback. `path_tracing.cpp`
+`renderer/path_renderer.cpp` owns resources, the single `Kernel2D` construction,
+compilation, submission, replay and readback. Within `integrator/`, `path_tracing.cpp`
 records the sample/bounce loop and accumulation; `path_volume.cpp` and
 `path_surface.cpp` record its medium and surface branches. Their private
 declarations stay in `path_tracing.hpp` beside the implementations. Borrowed

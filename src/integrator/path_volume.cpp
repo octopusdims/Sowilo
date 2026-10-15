@@ -35,6 +35,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
     auto &options = record.options;
 
     if (!volumes.empty()) {
+        sampler.event("volume");
         const auto volume_seed = sampler.next_raw();
         volume_shadow_seed.store(sampler.next_raw());
         Var<float> distance = ray_max;

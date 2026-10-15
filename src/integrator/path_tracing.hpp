@@ -27,6 +27,7 @@ struct PathContext {
     runes::Buffer<runes::uint3> counts;
     runes::Buffer<runes::uint2> direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels;
+    Sampler::DrawObserver sample_observer;
 };
 
 // These aggregates only borrow objects created by trace_paths. Constructing
@@ -93,6 +94,7 @@ inline void apply_path_roulette(const Var<std::uint32_t> &bounce, const path_sam
 template <typename Connect>
 void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sampler, Var<std::uint32_t> &invalid,
                              Connect connect) {
+    sampler.event("emission-connection");
     Var<std::uint32_t> source_state = sampler.next_raw();
     const auto light = volume::sample_emission_direction(volumes, position, source_state, invalid);
     if_(light.valid.load(), [&] { connect(borrow_light_sample(light), source_state); });

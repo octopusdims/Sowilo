@@ -30,6 +30,7 @@ struct BounceSamples {
 };
 
 [[nodiscard]] inline BounceSamples sample_bounce(gpu::Sampler &sampler, bool cutouts = false) {
+    sampler.event("bounce");
     // Source selection retains all 32 bits of the same first draw. Any rejection
     // retries belong to a separate substream and must not shift path dimensions.
     const auto raw = sampler.next_raw();
@@ -39,6 +40,7 @@ struct BounceSamples {
                          runes::UInt{0u},
                          runes::UInt{0u}};
     if (cutouts) {
+        sampler.event("cutout");
         result.cutout_raw.store(sampler.next_raw());
         result.shadow_cutout_raw.store(sampler.next_raw());
     }

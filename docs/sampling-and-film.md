@@ -10,16 +10,17 @@ lives separately in `integrator/path_samples.hpp`.
 
 `light/light_set.*` assigns light IDs once, including the mapping from scene
 triangles to lights and from light IDs to their type-specific data. Selection
-strategies consume this set; they never regenerate its IDs. `light/sampler/`
+strategies consume this set; they never regenerate its IDs. `sampler/light/`
 implements Uniform, Power and BVH selection behind matching sample/PMF queries.
 Uniform owns no distribution buffers. Power owns a scalar probability tree and
 a direct PMF lookup table. Only BVH owns spatial bounds and leaf-to-parent links.
 
-`light/light_sampling.hpp` dispatches light types and combines the selection PMF
+`integrator/light_sampling.hpp` dispatches light types and combines the selection PMF
 with the conditional solid-angle PDF, including the reverse query used when a
 BSDF ray reaches an emitter. Integrators retain visibility, BSDF evaluation and
-MIS weighting. `renderer/resources.*` prepares light data, selection resources,
-sample generators, camera and materials before the integrator records its kernel.
+MIS weighting. `scene/resources.*` assembles physical light, material and volume resources.
+`renderer/resources.*` adds selection resources, sample generators, film and camera
+before the integrator records its kernel.
 
 ## Sampling contracts
 
@@ -132,7 +133,7 @@ and headers may be supplied instead of fetching these revisions.
 
 ## GPU film and preview
 
-`Renderer::gpu_film()` and `MegaPathIntegrator::gpu_film()` return an owning,
+`Renderer::gpu_film()` and `PathRenderer::gpu_film()` return an owning,
 read-only view of both components of completed sums and their SPP. A view survives the
 producer's destruction, but the next sampling step invalidates existing views
 before writing the shared buffer. Empty, stale and failed-batch views cannot be
@@ -193,9 +194,11 @@ enqueue-to-completion time, independent of application polling delay.
 
 ## Automatic application scheduling
 
-`RenderSession` owns the sample count, event polling, progress, cancellation
-and preview clocks. The integrator executes explicit ranges; it has no progress
-or per-sample observer. `render_batch(count)` remains a synchronous convenience
+`renderer/RenderSessionState` owns sample counts, cancellation and adaptive batch
+policy without a device or window. `app/RenderLoop` owns event polling, progress
+and preview clocks. `PathRenderer` executes explicit ranges. The recording layer
+provides an optional random-draw observer for contract tests; ordinary rendering
+does not install one and records no trace instructions. `render_batch(count)` remains a synchronous convenience
 wrapper around submit/wait/poll and always uses one dispatch.
 
 The first submission is 1 SPP. Subsequent counts use backend

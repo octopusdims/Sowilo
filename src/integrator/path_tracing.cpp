@@ -88,6 +88,8 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
     for_(0u, sample_count, 1u, [&](UInt offset) {
         Var<std::uint32_t> invalid = 0u;
         auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
+        sampler.observe(context.sample_observer);
+        sampler.event("shutter");
         auto &scene = scene_template;
         Var<float> time = camera_settings.shutter_open;
         if (camera_settings.shutter_close > camera_settings.shutter_open)
@@ -99,12 +101,14 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
             shutter_value.emplace(time.load());
             shutter = &*shutter_value;
         }
+        sampler.event("jitter");
         const auto jitter = sampler.next_2d();
         const auto filter_x = sample_filter(filter, extract<0>(jitter)),
                    filter_y = sample_filter(filter, extract<1>(jitter));
         const auto jitter_x = filter_x.offset, jitter_y = filter_y.offset;
         const auto filter_weight = filter_x.weight * filter_y.weight;
         Var<runes::float2> lens = runes::float2{.5f, .5f};
+        sampler.event("lens");
         if (thin_lens) lens.store(sampler.next_2d());
         const auto primary = camera_ray(camera_settings.kind, camera, x, y, UInt{width}, UInt{height}, jitter_x,
                                         jitter_y, thin_lens, extract<0>(lens.load()), extract<1>(lens.load()));
