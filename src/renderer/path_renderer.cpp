@@ -3,13 +3,13 @@
 #include "renderer/resources.hpp"
 #include "core/runes.hpp"
 #include "film/response.hpp"
-#include "renderer/device_execution.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 namespace sowilo {
 
@@ -87,8 +87,8 @@ PathRenderer::PathRenderer(const runes::Device &device, const GpuScene &scene,
     impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = render_device::compile_recorded(
-        device, kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation});
+    impl_->pipeline = check_gpu(device.compile(
+        kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation}));
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
     compile.finish();
@@ -98,13 +98,13 @@ PathRenderer::~PathRenderer() = default;
 VolumeStatistics PathRenderer::volume_statistics() const {
     VolumeStatistics result;
     if (!impl_->volume_counts.empty())
-        for (const auto value : render_device::download_buffer(impl_->volume_counts)) {
+        for (const auto value : check_gpu(impl_->volume_counts.download())) {
             result.queries.coefficient_queries += value[0];
             result.queries.emission_queries += value[1];
             result.queries.intervals += value[2];
         }
     if (!impl_->direct_counts.empty())
-        for (const auto value : render_device::download_buffer(impl_->direct_counts)) {
+        for (const auto value : check_gpu(impl_->direct_counts.download())) {
             result.tracking.direct_tracking_events += value[0];
             result.connections.direct_connections += value[1];
         }
@@ -134,7 +134,7 @@ void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize grou
         check_gpu(commands.update(impl_->batch, runes::uint2{pending.first, pending.count}));
         check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
                                     runes::DispatchSize::two(impl_->width, impl_->height), group));
-        pending.submission = render_device::submit_commands(impl_->device, std::move(commands));
+        pending.submission = check_gpu(impl_->device.submit(std::move(commands)));
     } catch (...) {
         impl_->pending.reset();
         impl_->failed = true;
@@ -150,9 +150,11 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
     (void)active();
     if (!impl_->pending) throw std::logic_error("no path tracing batch is pending");
     auto &pending = *impl_->pending;
-    if (!render_device::completion_published(pending.submission, timeout)) return {};
+    // Readiness includes failure; check success before publishing the result.
+    if (!pending.submission.wait_for(timeout)) return {};
     try {
-        const auto profile = render_device::require_success(pending.submission);
+        check_gpu(pending.submission.wait());
+        const auto profile = check_gpu(pending.submission.profile());
         impl_->film_publication.publish_completed(impl_->completed + pending.count);
         impl_->completed += pending.count;
         const BatchStatistics result{
@@ -210,7 +212,7 @@ std::uint32_t PathRenderer::numerical_failure_pixels() const {
     if (active().pending || !impl_->completed)
         throw std::logic_error("numerical diagnostics require a completed batch");
     if constexpr (!numerical_checks) return 0;
-    const auto status = render_device::download_buffer(impl_->invalid);
+    const auto status = check_gpu(impl_->invalid.download());
     return static_cast<std::uint32_t>(
         std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
 }
@@ -222,8 +224,8 @@ GpuFilmView PathRenderer::gpu_film() const {
 Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
                                        const runes::Buffer<runes::float3> &residuals) const {
     validate();
-    const auto sum = render_device::download_buffer(buffer);
-    const auto residual = render_device::download_buffer(residuals);
+    const auto sum = check_gpu(buffer.download());
+    const auto residual = check_gpu(residuals.download());
     std::vector<Vec3> pixels;
     std::vector<Vec3> low;
     pixels.reserve(sum.size());

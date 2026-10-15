@@ -1,6 +1,7 @@
 #include "renderer/aov.hpp"
 #include "integrator/aov.hpp"
-#include "renderer/device_execution.hpp"
+#include "core/runes.hpp"
+#include <utility>
 namespace sowilo {
 AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const Camera &camera, std::uint32_t width,
                      std::uint32_t height) {
@@ -15,7 +16,7 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
     auto texcoords = device.create_buffer<runes::float2>(count);
     auto identifiers = device.create_buffer<runes::uint2>(count);
     const auto kernel = record_primary_aov_kernel(scene, camera_buffer, camera, width, height);
-    const auto shader = render_device::compile_recorded(device, kernel);
+    const auto shader = check_gpu(device.compile(kernel));
     runes::CommandEncoder commands;
     check_gpu(commands.dispatch(shader(positions, geometric_normals, shading_normals, texcoords, identifiers),
                                 static_cast<std::uint32_t>(count), 64u));
@@ -24,7 +25,11 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
     const auto ns_readback = check_gpu(commands.download(shading_normals));
     const auto uv_readback = check_gpu(commands.download(texcoords));
     const auto id_readback = check_gpu(commands.download(identifiers));
-    render_device::require_success(render_device::submit_commands(device, std::move(commands)));
+    {
+        const auto submission = check_gpu(device.submit(std::move(commands)));
+        check_gpu(submission.wait());
+        check_gpu(submission.profile());
+    }
     const auto p = check_gpu(p_readback.wait());
     const auto ng = check_gpu(ng_readback.wait());
     const auto ns = check_gpu(ns_readback.wait());
