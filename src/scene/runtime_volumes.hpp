@@ -2,7 +2,7 @@
 #include "scene/gpu_volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/placed_volume.hpp"
-#include "scene/render_settings.hpp"
+#include "medium/control_settings.hpp"
 #include <span>
 
 namespace sowilo {

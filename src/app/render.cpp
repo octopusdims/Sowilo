@@ -1,3 +1,4 @@
+#include "scene/scene.hpp"
 #include "app/render.hpp"
 #include "app/device.hpp"
 #include "app/film_output.hpp"

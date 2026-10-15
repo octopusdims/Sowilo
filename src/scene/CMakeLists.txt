@@ -8,8 +8,8 @@ add_library(sowilo_scene STATIC
     io/volumes.cpp
     io/lighting.cpp)
 target_link_libraries(sowilo_scene
-    PUBLIC sowilo_core sowilo_geometry sowilo_images sowilo_volume_data
-    PRIVATE nlohmann_json::nlohmann_json Threads::Threads sowilo_volume_io)
+    PUBLIC sowilo_core sowilo_geometry sowilo_images sowilo_volume_data sowilo_medium
+    PRIVATE sowilo_mesh_io nlohmann_json::nlohmann_json Threads::Threads sowilo_volume_io)
 
 add_library(sowilo_gpu_scene STATIC gpu_scene.cpp)
 target_link_libraries(sowilo_gpu_scene PUBLIC sowilo_core Runes::Runtime Runes::RayTracing)
@@ -22,4 +22,7 @@ add_library(sowilo_volume_assembly STATIC
     gpu_volumes.cpp
     volume_arena.cpp
     runtime_volumes.cpp)
-target_link_libraries(sowilo_volume_assembly PUBLIC sowilo_core sowilo_volume_data Runes::Runtime)
+target_link_libraries(sowilo_volume_assembly PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium Runes::Runtime)
+
+add_library(sowilo_scene_resources STATIC resources.cpp)
+target_link_libraries(sowilo_scene_resources PUBLIC sowilo_lights sowilo_volume_assembly sowilo_gpu_materials)

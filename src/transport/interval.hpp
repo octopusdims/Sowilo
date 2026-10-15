@@ -3,7 +3,7 @@
 #include "transport/proposal_interval.hpp"
 
 namespace sowilo::gpu::volume {
-// Query result. The end is the traversal cursor's; extinction and proposal
+// Transport interval. The end is the traversal cursor's; extinction and proposal
 // pieces stay with their owners and keep the original initialization order.
 struct IntervalEnd {
     Var<float> end;

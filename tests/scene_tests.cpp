@@ -1,10 +1,11 @@
+#include "texture/adopt_image.hpp"
 #include "scene/scene.hpp"
 #include "core/math.hpp"
 #include "core/path.hpp"
-#include "geometry/obj_loader.hpp"
-#include "texture/pfm_loader.hpp"
+#include "assets/obj_loader.hpp"
+#include "assets/pfm_loader.hpp"
 #include "light/environment.hpp"
-#include "texture/image_loader.hpp"
+#include "assets/image_loader.hpp"
 #include "medium/density_grid.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/io/IO.h>
@@ -889,6 +890,19 @@ void test_volume_materials(const std::filesystem::path &temp) {
               parsed.volume_materials[1]->anisotropy->constant_value().x == 0.f,
           "new material defaults white albedo and isotropic phase");
     const Json clean = document;
+    document["meters_per_unit"] = .01;
+    document["media"][0]["translate"] = {100, 200, 300};
+    document["volumes"][0]["translate"] = {400, 500, 600};
+    const auto placed = load();
+    check(placed.boundary_regions.size() == 2 && placed.boundary_regions[0].medium_index == 0 &&
+              placed.boundary_regions[0].boundary_medium &&
+              near(placed.boundary_regions[0].object_to_world(0, 3), 1.f) &&
+              near(placed.volumes[0].object_to_world(0, 3), 4.f),
+          "boundary medium placement and additive volume placement must remain independent");
+    check(placed.media[0].material == placed.media[1].material,
+          "placement must not duplicate a shared local medium material");
+    document = clean;
+
     auto rejects_at = [&](std::string_view diagnostic) {
         try {
             (void)load();

@@ -1,3 +1,5 @@
+#include "scene/gpu_scene.hpp"
+#include "scene/scene.hpp"
 #include "transport/phase_mixture.hpp"
 #include "transport/delta_tracking.hpp"
 #include "reference/gpu_volumes.hpp"
@@ -504,7 +506,7 @@ void boundary_thermal_material_proposal(Device &device) {
     placement(0, 3) = 10.f;
     placement(1, 3) = -2.f;
     placement(2, 3) = 1.f;
-    medium.object_to_world = placement;
+    host.boundary_regions.push_back({.medium_index = 0, .object_to_world = placement, .boundary_medium = true});
     host.media.push_back(std::move(medium));
     host.materials.push_back({.name = "interface", .kind = MaterialKind::Interface});
     host.meshes.push_back(make_box_mesh({0, 0, 0}, {3, 3, 3}));
@@ -518,7 +520,7 @@ void boundary_thermal_material_proposal(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive,
+    check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive(),
           "thermal-only homogeneous boundary material must retain its physical source");
     const auto metadata = require(resources.volumes.runtime->tables.meta.download());
     check(metadata.size() >= volume_table::header_rows && metadata[0][0] < metadata.size(),
@@ -552,7 +554,7 @@ void boundary_thermal_material_proposal(Device &device) {
     check(bool(conservative.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    check(!conservative.volumes.emissive && test_volume_emitter_count(conservative.volumes) == 0 &&
+    check(!conservative.volumes.emissive() && test_volume_emitter_count(conservative.volumes) == 0 &&
               test_volume_region_count(conservative.volumes) == 1,
           "white albedo must suppress both thermal source and emitter proposal");
     const auto conservative_metadata = require(conservative.volumes.runtime->tables.meta.download());
@@ -565,16 +567,16 @@ void boundary_thermal_material_proposal(Device &device) {
     host.media[0].material.reset();
     host.media[0].sigma_a = {.1f, 0.f, 0.f};
     const auto legacy = prepare_render_resources(device, host, RenderSettings{});
-    check(legacy.volumes.emissive && test_volume_emitter_count(legacy.volumes) == 1,
+    check(legacy.volumes.emissive() && test_volume_emitter_count(legacy.volumes) == 1,
           "absorbing legacy coefficients must retain the boundary thermal proposal");
     host.media[0].sigma_a = {};
     const auto transparent = prepare_render_resources(device, host, RenderSettings{});
-    check(!transparent.volumes.emissive && test_volume_emitter_count(transparent.volumes) == 0,
+    check(!transparent.volumes.emissive() && test_volume_emitter_count(transparent.volumes) == 0,
           "temperature alone must not make a nonabsorbing boundary medium emit");
     host.media[0].temperature_grid.reset();
     host.media[0].emission = {1.f, 2.f, 3.f};
     const auto constant = prepare_render_resources(device, host, RenderSettings{});
-    check(constant.volumes.emissive && test_volume_emitter_count(constant.volumes) == 1,
+    check(constant.volumes.emissive() && test_volume_emitter_count(constant.volumes) == 1,
           "constant boundary emission must retain its proposal without absorption or temperature");
 }
 void grid_sources(Device &device, unsigned count) {

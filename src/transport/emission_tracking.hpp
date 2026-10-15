@@ -1,6 +1,6 @@
 #pragma once
 #include "transport/tracking_common.hpp"
-#include "scene/query/traversal.hpp"
+#include "transport/traversal.hpp"
 
 namespace sowilo::gpu::volume {
 // Unbiased source integral on a fixed direction, with extinction (including

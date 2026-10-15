@@ -1,6 +1,6 @@
 #pragma once
 #include "transport/tracking_common.hpp"
-#include "scene/query/traversal.hpp"
+#include "transport/traversal.hpp"
 #include "transport/statistics.hpp"
 #include <memory>
 
@@ -19,7 +19,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
                         UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
                         Var<runes::float3> *radiance = nullptr, QueryStatistics *queries = nullptr,
                         TrackingEventStatistics *events = nullptr, bool stratified_first = false) {
-    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive, queries, false);
+    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive(), queries, false);
     Collision result;
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -36,7 +36,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
             check_tracking_rate(segment.candidate_rate.load(), invalid);
             if_(invalid.load() != 0u, [&] { break_(); });
             if_(!segment.heterogeneous.load() & (maximum_component(segment.homogeneous_scattering.load()) == 0.f), [&] {
-                if (radiance && volumes.emissive)
+                if (radiance && volumes.emissive())
                     radiance->store(radiance->load() + beta.load() * segment.homogeneous_emission.load() *
                                                            attenuation_integral(segment.homogeneous_extinction.load(),
                                                                                 segment.end.load() - t.load()));
@@ -46,7 +46,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
                 continue_();
             });
             if_(segment.candidate_rate.load() == 0.f, [&] {
-                if (radiance && volumes.emissive)
+                if (radiance && volumes.emissive())
                     radiance->store(radiance->load() + scale(beta.load() * segment.homogeneous_emission.load(),
                                                              segment.end.load() - t.load()));
                 t.store(segment.end.load());
@@ -78,7 +78,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
                        if_(invalid.load() != 0u, [&] { break_(); });
                        // A Poisson candidate estimates the source integral before choosing
                        // scattering/null continuation, including absorption-only sources.
-                       if (radiance && volumes.emissive)
+                       if (radiance && volumes.emissive())
                            radiance->store(radiance->load() +
                                            scale(beta.load() * c.emission.load(), 1.f / segment.candidate_rate.load()));
                        const auto null = splat(segment.candidate_rate.load()) - c.extinction.load();
@@ -104,7 +104,7 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
                    });
         });
     check_tracking_weight(beta.load(), invalid);
-    if (radiance && volumes.emissive) check_tracking_weight(radiance->load(), invalid);
+    if (radiance && volumes.emissive()) check_tracking_weight(radiance->load(), invalid);
     return result;
 }
 } // namespace sowilo::gpu::volume

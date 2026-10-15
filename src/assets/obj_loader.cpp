@@ -1,4 +1,4 @@
-#include "geometry/obj_loader.hpp"
+#include "assets/obj_loader.hpp"
 #include "core/path.hpp"
 #include "geometry/triangle_area.hpp"
 

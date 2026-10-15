@@ -1,5 +1,5 @@
 #pragma once
-#include "field/runtime_field.hpp"
+#include "medium/runtime_density.hpp"
 #include "medium/blackbody.hpp"
 #include "medium/phase_descriptor.hpp"
 
@@ -8,7 +8,7 @@ struct RuntimeCoefficients {
     Var<runes::float3> extinction = runes::float3{}, scattering = runes::float3{};
     Var<runes::float3> absorption = runes::float3{}, emission = runes::float3{};
 };
-inline Float3 runtime_absorption(const TableRegion &region, V3 local, F density) {
+inline Float3 runtime_absorption(const MediumDataView &region, V3 local, F density) {
     Var<runes::float3> result = scale(xyz(region.sigma_a()), density);
     if (region.tables.recording.may_have_region(volume_table::Material))
         if_(region.has(volume_table::Material), [&] {
@@ -19,7 +19,7 @@ inline Float3 runtime_absorption(const TableRegion &region, V3 local, F density)
         });
     return result.load();
 }
-inline Float3 runtime_emission_from_absorption(const TableRegion &region, V3 local, F density, V3 absorption) {
+inline Float3 runtime_emission_from_absorption(const MediumDataView &region, V3 local, F density, V3 absorption) {
     Var<runes::float3> result = scale(xyz(region.emission()), density);
     if (!region.tables.recording.may_have_region(volume_table::Thermal)) return result.load();
     if_(region.has(volume_table::Thermal), [&] {
@@ -58,7 +58,7 @@ inline Float3 runtime_emission_from_absorption(const TableRegion &region, V3 loc
     });
     return result.load();
 }
-inline RuntimeCoefficients runtime_coefficients(const TableRegion &region, V3 local, F density, bool emission = true) {
+inline RuntimeCoefficients runtime_coefficients(const MediumDataView &region, V3 local, F density, bool emission = true) {
     RuntimeCoefficients result;
     result.extinction.store(runtime_extinction(region, local, density));
     result.scattering.store(scale(xyz(region.sigma_s()), density));
@@ -80,7 +80,7 @@ struct RuntimePhase {
     UInt kind;
     Float g1, g2, weight;
 };
-inline RuntimePhase runtime_phase(const TableRegion &region, V3 local) {
+inline RuntimePhase runtime_phase(const MediumDataView &region, V3 local) {
     Var<std::uint32_t> kind = unsigned(PhaseKind::Hg);
     Var<float> g1 = extract<3>(region.emission()), g2 = 0.f, weight = 1.f;
     if (!region.tables.recording.may_have_region(volume_table::Material))

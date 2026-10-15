@@ -1,6 +1,6 @@
 #pragma once
 #include "core/runes.hpp"
-#include "scene/scene.hpp"
+#include "surface/material.hpp"
 #include "surface/scene_feature.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/checker_sampling.hpp"
@@ -8,6 +8,8 @@
 #include <limits>
 
 namespace sowilo {
+struct HostScene;
+class StartupMetrics;
 
 struct GpuMaterials {
     runes::Buffer<runes::float3> colors, checker_even, checker_odd;

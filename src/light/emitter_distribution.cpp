@@ -41,7 +41,7 @@ float temperature_max(const DensityGrid &grid, VolumeBounds query) {
 }
 } // namespace
 
-VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &v, const Medium &medium) {
+VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, const Medium &medium, const Mat4 &world_to_local) {
     VolumeEmissionProposal result;
     if (luminance(v.emission) == 0. && !v.thermal) return result;
     const auto extent = v.bounds.max - v.bounds.min;
@@ -55,7 +55,7 @@ VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &v, 
     unit_to_local(0, 3) = v.bounds.min.x;
     unit_to_local(1, 3) = v.bounds.min.y;
     unit_to_local(2, 3) = v.bounds.min.z;
-    result.unit_to_world = inverse_affine(v.world_to_local) * unit_to_local;
+    result.unit_to_world = inverse_affine(world_to_local) * unit_to_local;
     (void)inverse_affine(result.unit_to_world);
     const auto volume = std::abs(linear_determinant(result.unit_to_world));
     result.topology = v.grid ? medium.grid->hierarchy.majorants : std::vector<MajorantNode>{{1.f, 0u}};

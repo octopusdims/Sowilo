@@ -7,8 +7,6 @@ GpuVolumes upload_compact_volumes(const runes::Device &device, std::span<const M
     GpuVolumes result;
     result.runtime =
         std::make_shared<RuntimeVolumes>(upload_runtime_volumes(device, media, regions, settings, metrics));
-    result.scattering = result.runtime->scattering;
-    result.emissive = result.runtime->emissive;
     return result;
 }
 } // namespace sowilo

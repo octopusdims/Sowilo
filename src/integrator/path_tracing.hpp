@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene/gpu_scene.hpp"
+#include "geometry/gpu_geometry.hpp"
 #include "integrator/statistics.hpp"
 #include "integrator/path_samples.hpp"
 #include "integrator/volume_lighting.hpp"
@@ -104,13 +104,13 @@ template <class Add>
 void connect_emission_radiance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                                V3 origin, V3 wi, F cone_width, F cone_spread, UInt medium,
                                Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
-                               volume::TransmittanceMethod method, const volume::TransmittanceOptions &options,
+                               volume::QueryStatistics *statistics,
                                const runes::Float *shutter, Add &&add) {
     const auto cutout_seed = sampling::pcg_step(source_state);
     const auto source_seed = sampling::pcg_step(source_state);
     const auto emitted =
         volume_light_radiance(scene, materials, volumes, origin, wi, cone_width, cone_spread, cutout_seed, source_seed,
-                              medium, invalid, method, options, shutter);
+                              medium, invalid, statistics, shutter);
     add(emitted);
 }
 

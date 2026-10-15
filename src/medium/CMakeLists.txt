@@ -1,2 +1,2 @@
 add_library(sowilo_medium STATIC majorant_tree.cpp density_grid.cpp)
-target_link_libraries(sowilo_medium PUBLIC sowilo_core sowilo_field PRIVATE sowilo_nanovdb)
+target_link_libraries(sowilo_medium PUBLIC sowilo_core sowilo_field sowilo_volume_data PRIVATE sowilo_nanovdb)

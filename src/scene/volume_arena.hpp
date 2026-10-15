@@ -1,18 +1,16 @@
 #pragma once
+#include "core/table_encoding.hpp"
 #include "scene/gpu_volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/placed_volume.hpp"
-#include "scene/render_settings.hpp"
+#include "medium/control_settings.hpp"
 #include <span>
 #include <utility>
 #include <vector>
 
 namespace sowilo {
 using PackedVolumeRegion = AggregateRegion;
-struct HostVolumeTables {
-    std::vector<std::uint32_t> words;
-    std::vector<runes::uint4> meta;
-    std::vector<runes::float4> values;
+struct HostVolumeTables : PackedTableStorage {
     std::vector<PackedVolumeRegion> regions;
     std::vector<AggregateRegion> emitter_regions; // Finite proposals, dense emitter IDs.
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};

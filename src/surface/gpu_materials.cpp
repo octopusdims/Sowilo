@@ -1,3 +1,5 @@
+#include "texture/upload_images.hpp"
+#include "scene/scene.hpp"
 #include "surface/gpu_materials.hpp"
 #include "texture/ranges.hpp"
 #include <limits>

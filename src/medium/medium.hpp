@@ -40,9 +40,6 @@ struct Medium {
     float g{}, density_scale = 1.f;
     std::shared_ptr<const DensityGrid> grid;
     float ior = 1.f;
-    // Boundary-bound grid fields have a scene-space transform, independent of
-    // the mesh delimiting the medium. Independent volumes retain their own TRS.
-    Mat4 object_to_world{};
     Vec3 emission{}; // Emission coefficient per world metre (per unit density for grids).
     std::shared_ptr<const DensityGrid> emission_grid; // Optional independent scalar modulation.
     std::shared_ptr<const DensityGrid> temperature_grid;

@@ -47,12 +47,12 @@ set_tests_properties(sowilo.preview PROPERTIES TIMEOUT 15
     FAIL_REGULAR_EXPRESSION "Vulkan validation error:|SYNC-HAZARD")
 add_test(NAME sowilo.geometry.obj_repair COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/obj_repair_tests.py)
 add_executable(sowilo_scene_tests scene_tests.cpp)
-target_link_libraries(sowilo_scene_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json sowilo_stb sowilo_exr
+target_link_libraries(sowilo_scene_tests PRIVATE sowilo_mesh_io sowilo_scene nlohmann_json::nlohmann_json sowilo_stb sowilo_exr
     sowilo_nanovdb ZLIB::ZLIB)
 target_compile_definitions(sowilo_scene_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME sowilo.scene COMMAND sowilo_scene_tests)
 add_executable(sowilo_ply_tests ply_tests.cpp)
-target_link_libraries(sowilo_ply_tests PRIVATE sowilo_scene nlohmann_json::nlohmann_json)
+target_link_libraries(sowilo_ply_tests PRIVATE sowilo_mesh_io sowilo_scene nlohmann_json::nlohmann_json)
 target_compile_definitions(sowilo_ply_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME sowilo.ply COMMAND sowilo_ply_tests)
 add_executable(sowilo_film_tests film_tests.cpp image_decode.cpp)

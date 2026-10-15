@@ -1,3 +1,5 @@
+#include "scene/gpu_scene.hpp"
+#include "scene/scene.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
 #include "renderer/aov.hpp"

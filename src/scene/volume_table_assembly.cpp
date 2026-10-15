@@ -5,6 +5,8 @@
 #include "medium/cell_table.hpp"
 #include "light/emitter_table.hpp"
 #include "medium/blackbody.hpp"
+#include "medium/validation.hpp"
+#include "transport/residual_control.hpp"
 #include <limits>
 #include <map>
 #include <tuple>
@@ -12,39 +14,6 @@
 namespace sowilo {
 namespace {
 using namespace volume_table;
-
-bool finite_nonnegative(float value) { return std::isfinite(value) && value >= 0.f; }
-bool medium_coefficients_valid(const Medium &m) {
-    return nonnegative(m.sigma_a) && nonnegative(m.sigma_s) && nonnegative(m.emission) && finite_extinction(m) &&
-           valid_phase_asymmetry(m.g) && finite_nonnegative(m.density_scale) &&
-           finite_nonnegative(m.temperature_scale) && std::isfinite(m.temperature_offset) &&
-           finite_nonnegative(m.emission_scale);
-}
-bool material_ranges_valid(const MediumMaterial &v) {
-    return nonnegative(material_extinction_lower(v)) && nonnegative(material_extinction_upper(v)) &&
-           (!v.extinction_field || v.extinction_field->type == VolumeFieldType::Color) &&
-           v.albedo->type == VolumeFieldType::Color && nonnegative(v.albedo->lower) && v.albedo->upper.x <= 1.f &&
-           v.albedo->upper.y <= 1.f && v.albedo->upper.z <= 1.f && v.anisotropy->type == VolumeFieldType::Scalar &&
-           valid_phase_asymmetry(v.anisotropy->lower.x) && valid_phase_asymmetry(v.anisotropy->upper.x);
-}
-void validate_medium(const Medium &m) {
-    if (!medium_coefficients_valid(m))
-        throw std::invalid_argument("volume arena medium has invalid coefficients or scales");
-    if (m.kind == MediumKind::Grid && !m.grid)
-        throw std::invalid_argument("volume arena grid medium has no density asset");
-    if (m.grid && double(m.grid->maximum()) * m.density_scale >
-                      double(std::numeric_limits<float>::max()) / (1. + coefficient_ulp_margin))
-        throw std::invalid_argument("scaled volume density exceeds FP32 headroom");
-    if (m.temperature_grid)
-        validate_temperature_range(m.temperature_grid->maximum(), m.temperature_offset, m.temperature_scale);
-    if (!m.material) return;
-    const auto &v = *m.material;
-    validate_volume_field(v.albedo);
-    validate_volume_field(v.anisotropy);
-    if (v.extinction_field) validate_volume_field(v.extinction_field);
-    if (!material_ranges_valid(v)) throw std::invalid_argument("volume arena material has invalid parameter ranges");
-    if (v.phase) validate_phase_descriptor(*v.phase);
-}
 
 VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 extinction, bool emissive, bool thermal) {
     VolumeRegionPlan v;
@@ -87,16 +56,16 @@ std::uint32_t append_region_values(VolumeTableCursor &cursor, const VolumeRegion
     using namespace volume_table;
     auto &out = cursor.out;
     const auto value = index(out.values.size());
-    add_matrix(cursor, v.world_to_local);
+    add_matrix(cursor.out, v.world_to_local);
     out.values.push_back(row(v.bounds.min, v.density_scale));
     out.values.push_back(row(v.bounds.max, v.emission_sampling_rate));
-    add_matrix(cursor, local_to_world);
+    add_matrix(cursor.out, local_to_world);
     out.values.push_back(row(v.control_bounds.min));
     out.values.push_back(row(v.control_bounds.max));
     out.values.push_back(row(v.sigma_a));
     out.values.push_back(row(v.sigma_s));
     out.values.push_back(row(v.emission, v.g));
-    add_matrix(cursor, v.local_to_temperature);
+    add_matrix(cursor.out, v.local_to_temperature);
     out.values.push_back({v.temperature_scale, v.temperature_offset, v.emission_scale, 0});
     out.values.push_back(row(world.min));
     out.values.push_back(row(world.max));
@@ -121,11 +90,11 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     const auto local_to_world = inverse_affine(v.world_to_local);
     const auto world = world_bounds(inverse_double(v.world_to_local), v.bounds);
     const auto [ray_k, ray_bias] = ray_error(v.world_to_local);
-    const auto density = v.grid ? encode_asset(cursor, *m.grid, m.grid.get()) : invalid;
+    const auto density = v.grid ? encode_asset(cursor, *m.grid, std::array{m.grid->bounds().min, m.grid->bounds().max}) : invalid;
     const auto material = m.material ? encode_material(cursor, *m.material, v.local_to_material) : invalid;
     std::uint32_t temperature = invalid;
     if (thermal) {
-        temperature = encode_asset(cursor, *m.temperature_grid, m.temperature_grid.get());
+        temperature = encode_asset(cursor, *m.temperature_grid, std::array{m.temperature_grid->bounds().min, m.temperature_grid->bounds().max});
         v.local_to_temperature = rounded(
             multiply(inverse_double(m.temperature_grid->index_to_object), double_matrix(v.local_to_material)));
         v.temperature_scale = m.temperature_scale;
@@ -136,8 +105,8 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
         v.emission_varying = v.temperature_varying || v.scattering_varying;
         blackbody = true;
     }
-    const auto cell = v.grid ? encode_density_cells(cursor, m, v, diameter(local_to_world, v.control_bounds))
-                             : encode_homogeneous_cell(cursor, v, local_to_world, extinction);
+    const auto cell = v.grid ? encode_density_cells(cursor, m, v, diameter(local_to_world, v.control_bounds), residual_control)
+                             : encode_homogeneous_cell(cursor, v, extinction, v.unbounded ? 1. : diameter(local_to_world, v.bounds), residual_control);
     double bound = maximum_extinction(m) * (v.grid ? double(m.grid->maximum()) * m.density_scale : 1.);
     if (v.grid && emissive) {
         const auto extent = source_proposal_extent(local_to_world, v.bounds);
@@ -163,7 +132,7 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     region_rows.push_back({cell.first, cell.second, value, temperature});
     region_rows.push_back({invalid, 0, 0, 0});
     out.regions.push_back({world, v.medium_id, v.unbounded, id, ray_k, ray_bias});
-    if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m));
+    if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m, v.world_to_local));
 }
 
 HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<const Medium> media,
@@ -195,7 +164,12 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
             add_region(cursor, r, source);
         }
     }
-    encode_emitters(cursor);
+    encode_emitters(static_cast<EmitterTableCursor>(cursor), [&](unsigned id, unsigned emitter, const Mat4 &world_to_unit) {
+        const auto [ray_k, ray_bias] = ray_error(world_to_unit);
+        out.emitter_regions.push_back({world_bounds(inverse_double(world_to_unit), {{0, 0, 0}, {1, 1, 1}}), 0u,
+                                       false, emitter, ray_k, ray_bias});
+        region_rows[id * region_meta_stride + 2][0] = emitter;
+    });
     const auto rb = index(out.meta.size());
     out.meta.insert(out.meta.end(), region_rows.begin(), region_rows.end());
     const auto mb = index(out.meta.size());

@@ -95,7 +95,7 @@ struct Fixture {
 void sampling_contract(Device &device, unsigned count) {
     Fixture fixture;
     const auto volumes = fixture.upload(device);
-    check(volumes.scattering && volumes.emissive, "spatial material support must be conservative");
+    check(volumes.scattering() && volumes.emissive(), "spatial material support must be conservative");
     const auto legacy = fixture.upload_legacy(device);
     check(volumes.region_count() == 1, "attributes must not create scattering regions");
     check(volumes.runtime->asset_bytes ==
@@ -331,7 +331,7 @@ void scaled_material_support(Device &device) {
     const auto scattering = test_upload_volumes(device, std::array{medium}, regions);
     check(material->extinction.x * material->albedo->upper.x == 0.f,
           "scattering support fixture does not underflow before density scaling");
-    check(scattering.scattering && volume_has_scattering(scattering_legacy.regions[0]),
+    check(scattering.scattering() && volume_has_scattering(scattering_legacy.regions[0]),
           "positive material scattering factors lost their support during upload");
 
     auto thermal_material = std::make_shared<MediumMaterial>();
@@ -355,7 +355,7 @@ void scaled_material_support(Device &device) {
         using namespace sowilo::gpu;
         const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0}, point = float3{4, 3, 3};
         const volume::MediumRayQuery query(scattering, origin, direction, Float{8.f});
-        volume::MediumTraversalCursor cursor(query);
+        volume::TrackingCursor cursor(query);
         const auto interval = cursor.interval(Float{4.f}, Float{8.f});
         const auto support = query.scattering_support();
         volume::PhaseMixture phase(scattering, volume::RayPoint{origin, direction, Float{4.f}, Float{8.f}});

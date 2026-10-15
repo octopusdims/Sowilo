@@ -1,4 +1,5 @@
 #include "reference/emitter_distribution.hpp"
+#include "scene/region_plan.hpp"
 #include "core/runes.hpp"
 #include <algorithm>
 #include <bit>
@@ -30,7 +31,7 @@ VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v, const M
     plan.emission_scale = v.emission_scale;
     plan.thermal = v.thermal;
     plan.albedo.lower = v.albedo.lower;
-    return make_volume_emission_proposal(plan, medium);
+    return make_volume_emission_proposal(plan, medium, plan.world_to_local);
 }
 
 void upload_volume_emitters(const runes::Device &device, std::span<const VolumeEmissionProposal> proposals,

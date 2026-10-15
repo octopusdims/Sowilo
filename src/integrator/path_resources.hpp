@@ -1,29 +1,25 @@
 #pragma once
 
 #include "core/preparation.hpp"
+#include "camera/camera.hpp"
 #include "scene/render_settings.hpp"
 #include "film/response.hpp"
 #include "sampler/filter_sampling.hpp"
 #include "light/light_set.hpp"
 #include "sampler/light_sampler.hpp"
 #include "sampler/sampler.hpp"
-#include "surface/gpu_materials.hpp"
-#include "scene/gpu_volumes.hpp"
+#include "scene/resources.hpp"
 
 namespace sowilo {
 
 // Prepared once by the renderer. Integrators only consume these resources;
 // neither light identities nor sampler tables belong to a transport algorithm.
-struct PathResources {
+struct PathResources : SceneResources {
     runes::Buffer<runes::float4> camera;
     bool thin_lens{};
     FilmResponse film;
-    GpuMaterials materials;
-    GpuLightSet lights;
     GpuLightSampler light_sampler;
     PreparedSampler sampler;
-    runes::Buffer<std::uint32_t> boundaries;
-    GpuVolumes volumes;
     std::uint32_t camera_medium{};
     GpuFilter filter;
     Camera camera_settings;

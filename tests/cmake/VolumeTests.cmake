@@ -8,6 +8,16 @@ target_link_libraries(sowilo_volume_reference PUBLIC sowilo_volume_assembly PRIV
 # Keep the migrated table and query headers self-contained without inheriting
 # NanoVDB/OpenVDB include directories from scene assembly or test consumers.
 set(volume_headers
+    geometry/gpu_geometry.hpp
+    surface/gpu_materials.hpp
+    surface/emission_resources.hpp
+    light/light_sample_reference.hpp
+    light/light_set.hpp
+    texture/gpu_images.hpp
+    texture/upload_images.hpp
+    renderer/resources.hpp
+    renderer/path_renderer.hpp
+    renderer/session.hpp
     scene/aggregate.hpp
     scene/gpu_volume_tables.hpp
     scene/gpu_volumes.hpp
@@ -19,6 +29,22 @@ set(volume_headers
     scene/volume_arena.hpp
     scene/volume_package_layout.hpp
     scene/volume_table_cursor.hpp
+    assets/asset_table.hpp
+    field/field_table.hpp
+    medium/material_table.hpp
+    medium/cell_table.hpp
+    medium/local_plan.hpp
+    medium/support.hpp
+    medium/validation.hpp
+    light/emitter_table.hpp
+    field/table_view.hpp
+    field/runtime_field.hpp
+    medium/control_cell.hpp
+    transport/interval.hpp
+    transport/traversal.hpp
+    medium/data_view.hpp
+    medium/local_record.hpp
+    medium/runtime_density.hpp
     medium/medium.hpp
     medium/runtime_material.hpp
     medium/extinction_interval.hpp
@@ -37,7 +63,7 @@ endforeach()
 
 # Volume suites
 add_executable(sowilo_volume_data_tests volume_data_tests.cpp)
-target_link_libraries(sowilo_volume_data_tests PRIVATE sowilo_volume_io sowilo_nanovdb sowilo_device
+target_link_libraries(sowilo_volume_data_tests PRIVATE sowilo_medium sowilo_volume_io sowilo_nanovdb sowilo_device
     Runes::Interpreter ZLIB::ZLIB)
 target_compile_definitions(sowilo_volume_data_tests PRIVATE
     NANOVDB_USE_ZIP SOWILO_HAS_OPENVDB=$<BOOL:${SOWILO_ENABLE_OPENVDB}>)

@@ -1,6 +1,11 @@
+#include "texture/upload_images.hpp"
+#include "texture/upload_batch.hpp"
+#include "texture/prepare_images.hpp"
+#include "texture/adopt_image.hpp"
+#include "scene/scene.hpp"
 #include "surface/gpu_materials.hpp"
 #include "test_device.hpp"
-#include "texture/image_loader.hpp"
+#include "assets/image_loader.hpp"
 #include "mip_reference.hpp"
 #include <nlohmann/json.hpp>
 #include <stb_image_write.h>

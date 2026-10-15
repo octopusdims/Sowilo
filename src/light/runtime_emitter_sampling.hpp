@@ -3,7 +3,7 @@
 #include "scene/gpu_volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "light/emitter_query_types.hpp"
-#include "transport/tracking_common.hpp"
+#include "core/numerical_diagnostics.hpp"
 
 namespace sowilo::gpu::volume {
 struct TableEmitter {
@@ -106,7 +106,7 @@ inline Pdf runtime_emission_direction_pdf(const GpuVolumeTables &tables, const G
                             });
                     });
                 },
-                [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
+                [&] { if constexpr (numerical_checks) invalid.store(invalid.load() | volume_failure_flag | failure_bit(NumericalFailure::VolumeProposal)); });
         });
     });
     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal, !isfinite(pdf.load()));

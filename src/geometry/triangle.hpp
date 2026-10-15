@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/gpu_scene.hpp"
+#include "geometry/gpu_geometry.hpp"
 #include "core/dsl_math.hpp"
 
 namespace sowilo::gpu {

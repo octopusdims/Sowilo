@@ -1,6 +1,6 @@
 #pragma once
 
-#include "texture/image_rgb.hpp"
+#include "assets/image_rgb.hpp"
 #include "core/error.hpp"
 
 #include <filesystem>

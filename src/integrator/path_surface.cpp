@@ -4,7 +4,7 @@
 #include "geometry/ray_offset.hpp"
 #include "integrator/medium_boundary.hpp"
 #include "integrator/ray_cone.hpp"
-#include "integrator/visibility.hpp"
+#include "integrator/direct_lighting.hpp"
 #include "surface/mapping.hpp"
 
 namespace sowilo::path_tracing {
@@ -37,9 +37,8 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
             has_measure(light_pdf, PdfMeasure::SolidAngle) | has_measure(light_pdf, PdfMeasure::Discrete);
         if_(supported & (maximum_component(emitted) > 0.f), [&] { record_shadow(scene, surface, shadow, debug, shutter); });
         if_(supported & (maximum_component(bsdf.f.load()) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
-            const auto tr = connection_transmittance(scene, materials, volumes, shadow, cone_width, cone_spread,
-                                                     cutout_seed, volume_seed, medium, invalid, method, options, shutter);
-            if_(volume::absolute_max_component(tr) > 0.f, [&] {
+            connect_direct_radiance(scene, materials, volumes, shadow, cone_width, cone_spread,
+                                    cutout_seed, volume_seed, medium, invalid, method, options, shutter, [&](V3 tr) {
                 const auto weight = power_heuristic(light_pdf, bsdf.pdf.load());
                 const auto cosine = absolute(dot3(surface.ns.load(), wi));
                 Float3 connection = throughput * tr;
@@ -185,7 +184,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                                 connect_emission_radiance(
                                     scene, materials, volumes, shadow_origin, light.wi.load(), cone_width.load(),
                                     shadow_spread, outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()),
-                                    source_state, invalid, method, options, shutter, [&](const auto &emitted) {
+                                    source_state, invalid, options.statistics, shutter, [&](const auto &emitted) {
                                         radiance.store(radiance.load() +
                                                        scale(throughput.load() * bsdf.f.load() * emitted,
                                                              absolute(dot3(surface.ns.load(), light.wi.load())) *

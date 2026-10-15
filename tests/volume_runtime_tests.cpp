@@ -1,6 +1,6 @@
 #include "reference/gpu_volumes.hpp"
 #include "scene/volume_arena.hpp"
-#include "scene/query/traversal_cursor.hpp"
+#include "transport/traversal.hpp"
 #include "reference/volume_traversal.hpp"
 #include "transport/prepared_scattering_event.hpp"
 #include "integrator/statistics.hpp"
@@ -31,9 +31,9 @@ namespace sowilo::gpu::volume {
 using RuntimePhaseMixture = PreparedScatteringEvent;
 }
 namespace {
-using Query = gpu::volume::RuntimeMediumRayQuery;
+using Query = gpu::volume::MediumRayQuery;
 using QueryState = gpu::volume::RuntimeRayQueryState;
-using QueryCursor = gpu::volume::RuntimeTraversalCursor;
+using QueryCursor = gpu::volume::TrackingCursor;
 static_assert(std::is_constructible_v<QueryState, const Query &>);
 static_assert(std::is_constructible_v<QueryCursor, const Query &>);
 static_assert(!std::is_constructible_v<QueryState, Query &&>);
@@ -153,7 +153,7 @@ void parity(Device &device) {
                 Var<std::uint32_t> medium = 0u;
                 if_(side != 0u, [&] { medium.store(3u); });
                 const auto base = (id * 2u + side) * fields;
-                RuntimeWalker current(runtime.tables, runtime.aggregate, origin, direction, Float{8.f}, medium.load(),
+                Walker current(runtime.tables, runtime.aggregate, origin, direction, Float{8.f}, medium.load(),
                                       true, nullptr, true);
                 reference::Walker old_walker(legacy, origin, direction, Float{8.f}, medium.load(), true);
                 if (group == 0) {
@@ -274,9 +274,9 @@ void overflow(Device &device) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
         const Float3 origin = float3{0, .5f, .5f}, direction = float3{1, 0, 0};
-        RuntimeMediumRayQuery query(scene.tables, scene.aggregate, origin, direction, Float{2.f});
-        RuntimeTraversalCursor cursor(query);
-        auto &query_state = cursor.state();
+        MediumRayQuery query(scene.tables, scene.aggregate, origin, direction, Float{2.f});
+        TrackingCursor cursor(query);
+        auto &query_state = cursor;
         Var<std::uint32_t> count = 0u;
         query_state.for_each_active(Float{.5f},
                                     [&](const RuntimeRayRegionGeometry &) { count.store(count.load() + (1u)); });
@@ -339,10 +339,10 @@ void query_cache_geometry(Device &device) {
             const auto id = dispatch_id().x;
             Var<std::uint32_t> medium = 0u;
             if_(id == 1u, [&] { medium.store(2u); });
-            RuntimeMediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
+            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                         Float3{float3{1, 0, 0}}, Float{4.f}, medium.load());
-            RuntimeTraversalCursor cursor(query);
-            auto &query_state = cursor.state();
+            TrackingCursor cursor(query);
+            auto &query_state = cursor;
             for_(unsigned(times.size()), [&](UInt index) {
                 if (variant == 0u) query_state.reset();
                 const auto t = positions.read(index);
@@ -486,26 +486,26 @@ void cursor_ownership(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
-        const RuntimeMediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
+        const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                           Float3{float3{1, 0, 0}}, Float{2.f});
-        RuntimeTraversalCursor a(query), b(query);
+        TrackingCursor a(query), b(query);
         (void)a.interval(Float{.25f}, Float{2.f});
         const auto first = a.coefficients(Float{.25f});
         (void)b.interval(Float{1.5f}, Float{2.f});
         (void)b.coefficients(Float{1.5f});
         b.reset();
         Var<std::uint32_t> bounds = 0u, leaves = 0u;
-        a.state().for_each_active(Float{.5f}, [&](const RuntimeRayRegionGeometry &) {}, &bounds, &leaves);
+        a.for_each_active(Float{.5f}, [&](const RuntimeRayRegionGeometry &) {}, &bounds, &leaves);
         out.write(0u, pack(first.scattering.load(), cast<float>(bounds.load())));
         out.write(1u, pack(b.coefficients(Float{.125f}).scattering.load(), cast<float>(leaves.load())));
         // A failed cursor must retain its error after reset, without poisoning
         // another cursor or the immutable geometric descriptor they share.
-        (void)a.state().next_entry(runtime_geometry_nan(), Float{2.f});
+        (void)a.next_entry(runtime_geometry_nan(), Float{2.f});
         a.reset();
-        out.write(2u, pack(a.coefficients(Float{.5f}).scattering.load(), cast<float>(a.state().geometry_failed())));
-        out.write(3u, pack(b.coefficients(Float{.5f}).scattering.load(), cast<float>(b.state().geometry_failed())));
-        out.write(4u, make_float4(cast<float>(query.geometry_failed()), cast<float>(a.state().cached_count()),
-                                  cast<float>(b.state().cached_count()), 0.f));
+        out.write(2u, pack(a.coefficients(Float{.5f}).scattering.load(), cast<float>(a.geometry_failed())));
+        out.write(3u, pack(b.coefficients(Float{.5f}).scattering.load(), cast<float>(b.geometry_failed())));
+        out.write(4u, make_float4(cast<float>(query.geometry_failed()), cast<float>(a.cached_count()),
+                                  cast<float>(b.cached_count()), 0.f));
     };
     check(!kernel.build_error(), "independent cursor kernel recording failed");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
@@ -552,9 +552,9 @@ void query_roles(Device &device) {
             using namespace sowilo::gpu::volume;
             // Even an emission-enabled shared query must not make a shadow
             // cursor prepare source/scattering metadata or vary its fast path.
-            const RuntimeMediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
+            const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                               Float3{float3{1, 0, 0}}, Float{2.f}, UInt{0u}, true);
-            RuntimeTraversalCursor cursor(query, nullptr, true, role ? QueryRole::Transport : QueryRole::Extinction);
+            TrackingCursor cursor(query, nullptr, true, role ? QueryRole::Transport : QueryRole::Extinction);
             const auto interval = cursor.interval(Float{.25f}, Float{2.f});
             const auto base = role * 4u;
             out.write(base, pack(interval.homogeneous_extinction.load(), interval.end.load()));
@@ -629,7 +629,7 @@ void query_cache(Device &device) {
             const auto id = dispatch_id().x;
             Var<std::uint32_t> medium = 0u;
             if_(id == 1u, [&] { medium.store(2u); });
-            RuntimeMediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
+            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                         Float3{float3{1, 0, 0}}, Float{14.f}, medium.load());
             RuntimeRayQueryState query_state(query, QueryRole::Transport, true);
             for_(unsigned(times.size()), [&](UInt index) {
@@ -752,10 +752,10 @@ void query_cache_overflow(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
-        RuntimeMediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
+        MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
                                     Float{2.f});
-        RuntimeTraversalCursor cursor(query);
-        auto &query_state = cursor.state();
+        TrackingCursor cursor(query);
+        auto &query_state = cursor;
         for_(2u, [&](UInt index) {
             const auto t = .25f + .5f * cast<float>(index);
             (void)query_state.next_entry(t, Float{2.f});
@@ -816,7 +816,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const auto origin = ray_data.read(id * 2u), direction = ray_data.read(id * 2u + 1u);
             const Float t = extract<3>(origin), limit = extract<3>(direction);
             VolumeRecords statistics;
-            RuntimeWalker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query,
+            Walker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query,
                                  true);
             auto raw = [&](unsigned row, V4 value) {
                 out.write(base + row,
@@ -838,7 +838,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             out.write(base + 9u, make_uint4(cast<unsigned>(interval.heterogeneous.load()),
                                             cast<unsigned>(interval.scattering_varying.load()),
                                             cast<unsigned>(interval.emission_varying.load()),
-                                            cast<unsigned>(walker.state().geometry_failed())));
+                                            cast<unsigned>(walker.geometry_failed())));
             const auto coefficients = walker.coefficients(t);
             rgb(10u, coefficients.extinction.load());
             rgb(11u, coefficients.scattering.load());
@@ -851,10 +851,10 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
                                              statistics.query.emission_queries.load(), 0u));
             out.write(base + 18u,
                       make_uint4(statistics.events.direct_tracking_events.load(), statistics.connections.direct_connections.load(),
-                                 walker.state().cached_count(), cast<unsigned>(walker.state().cache_overflow())));
+                                 walker.cached_count(), cast<unsigned>(walker.cache_overflow())));
             Var<std::uint32_t> invalid = 0u;
             check_interval(t, interval.end.load(), invalid);
-            out.write(base + 19u, make_uint4(cast<unsigned>(walker.state().geometry_failed()), invalid.load(), 0u, 0u));
+            out.write(base + 19u, make_uint4(cast<unsigned>(walker.geometry_failed()), invalid.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "runtime capability bit-parity kernel recording failed");
         nodes[variant] = kernel.ir_function().nodes.size();
@@ -940,7 +940,7 @@ void constant_physical_coefficients(Device &device) {
     Kernel1D kernel = [=](BufferWrite<uint4> out) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
-        RuntimeWalker walker(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
+        Walker walker(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
                              Float{1.f});
         const auto interval = walker.interval(Float{0.f}, Float{1.f});
         const auto coefficients = walker.coefficients(Float{.5f});
@@ -1014,10 +1014,10 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             using namespace sowilo::gpu;
             using namespace sowilo::gpu::volume;
-            RuntimeMediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
+            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                         Float3{float3{1, 0, 0}}, Float{2.f});
-            RuntimeTraversalCursor cursor(query);
-            auto &query_state = cursor.state();
+            TrackingCursor cursor(query);
+            auto &query_state = cursor;
             Var<std::uint32_t> bounds = 0u, leaves = 0u, active = 0u;
             query_state.for_each_active(
                 Float{.5f}, [&](const RuntimeRayRegionGeometry &) { active.store(active.load() + (1u)); }, &bounds,
@@ -1089,13 +1089,13 @@ void large_thin_geometry(Device &device) {
         using namespace sowilo::gpu;
         using namespace sowilo::gpu::volume;
         const Float3 o = float3{1000000, 2000000, 3000000}, d = float3{0, 1, 0};
-        RuntimeWalker a(scene.tables, scene.aggregate, o, d, Float{1.f / 1024});
+        Walker a(scene.tables, scene.aggregate, o, d, Float{1.f / 1024});
         reference::Walker b(legacy, o, d, Float{1.f / 1024});
         const auto aa = a.coefficients(Float{1.f / 8192}), bb = b.coefficients(Float{1.f / 8192});
         out.write(0u, pack(aa.extinction.load() - bb.extinction.load(), extract<0>(aa.extinction.load())));
         out.write(1u, pack(a.coefficients(Float{1.f / 4096}).extinction.load(), Float{0.f}));
-        RuntimeMediumRayQuery point(scene.tables, scene.aggregate, o);
-        RuntimeTraversalCursor p(point);
+        MediumRayQuery point(scene.tables, scene.aggregate, o);
+        TrackingCursor p(point);
         out.write(2u, pack(p.coefficients(Float{0.f}).extinction.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
@@ -1457,14 +1457,14 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
     if (overflow_capability)
         check(region_count == 7u || region_count == 64u || region_count == 96u,
               "unknown overflow recording capability fixture");
-    using sowilo::gpu::volume::runtime_region_storage_capacity;
+    using sowilo::gpu::volume::runtime_storage_capacity;
     for (unsigned input = 0; input <= 130u; ++input) {
         unsigned expected = 1u;
         while (expected < 64u && expected < input) expected *= 2u;
-        check(runtime_region_storage_capacity(input) == expected,
+        check(runtime_storage_capacity(input) == expected,
               "region storage bucket is not a conservative power of two");
     }
-    check(runtime_region_storage_capacity(std::numeric_limits<unsigned>::max()) == 64u,
+    check(runtime_storage_capacity(std::numeric_limits<unsigned>::max()) == 64u,
           "large global region count changed the logical cache limit");
     Medium legacy;
     legacy.kind = MediumKind::Homogeneous;
@@ -1552,7 +1552,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
         rejected = true;
     }
     check(rejected, "region count summary accepted a mismatched dense region identity");
-    const auto bucket = runtime_region_storage_capacity(region_count);
+    const auto bucket = runtime_storage_capacity(region_count);
     constexpr unsigned points = 3, query_rows = 8, phase_rows = 8;
     std::array<std::array<std::vector<uint4>, 2>, 2> results;
     const bool point_query = region_count == 7u;
@@ -1587,9 +1587,9 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                 };
                 VolumeRecords statistics;
                 if (family == 0u) {
-                    auto evaluate = [&](const RuntimeMediumRayQuery &query) {
-                        RuntimeTraversalCursor cursor(query, &statistics.query);
-                        auto &query_state = cursor.state();
+                    auto evaluate = [&](const MediumRayQuery &query) {
+                        TrackingCursor cursor(query, &statistics.query);
+                        auto &query_state = cursor;
                         Var<std::uint32_t> visits = 0u, fingerprint = 0u, bounds_tests = 0u, leaf_visits = 0u;
                         query_state.for_each_active(
                             Float{0.f},
@@ -1622,10 +1622,10 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                                                         statistics.connections.direct_connections.load()));
                     };
                     if (point_query) {
-                        RuntimeMediumRayQuery query(tables, aggregate, origin.load(), active_medium.load(), true);
+                        MediumRayQuery query(tables, aggregate, origin.load(), active_medium.load(), true);
                         evaluate(query);
                     } else {
-                        RuntimeMediumRayQuery query(tables, aggregate, origin.load(), direction, Float{2.f},
+                        MediumRayQuery query(tables, aggregate, origin.load(), direction, Float{2.f},
                                                     active_medium.load(), true);
                         evaluate(query);
                     }
@@ -1897,12 +1897,12 @@ void geometry_failures(Device &device) {
             const Float3 origin = float3{1e33f, 0, 0}, direction = float3{-1, 0, 0};
             const Float limit = 1e33f;
             if (group == 0) {
-                RuntimeWalker runtime(tiny_scene.tables, tiny_scene.aggregate, origin, direction, limit, UInt{0u},
+                Walker runtime(tiny_scene.tables, tiny_scene.aggregate, origin, direction, limit, UInt{0u},
                                       true);
                 const auto interval = runtime.interval(Float{0.f}, limit);
                 Var<std::uint32_t> invalid = 0u;
                 check_interval(Float{0.f}, interval.end.load(), invalid);
-                out.write(0u, make_float4(interval.end.load(), cast<float>(runtime.state().geometry_failed()),
+                out.write(0u, make_float4(interval.end.load(), cast<float>(runtime.geometry_failed()),
                                           cast<float>(invalid.load()), 0.f));
                 const auto coefficients = runtime.coefficients(Float{0.f});
                 out.write(1u,
@@ -1922,11 +1922,11 @@ void geometry_failures(Device &device) {
             if (group == 1) {
                 const float infinity = std::numeric_limits<float>::infinity();
                 const Float3 invalid_position = float3{infinity, 0, 0};
-                RuntimeWalker invalid_input(tiny_scene.tables, tiny_scene.aggregate, invalid_position, direction,
+                Walker invalid_input(tiny_scene.tables, tiny_scene.aggregate, invalid_position, direction,
                                             Float{1.f});
                 const auto invalid_interval = invalid_input.interval(Float{0.f}, Float{1.f});
                 out.write(4u,
-                          make_float4(cast<float>(invalid_input.state().geometry_failed()), invalid_interval.end.load(),
+                          make_float4(cast<float>(invalid_input.geometry_failed()), invalid_interval.end.load(),
                                       extract<0>(invalid_input.coefficients(Float{0.f}).extinction.load()), 0.f));
                 RuntimePhaseMixture invalid_point(tiny_scene.tables, tiny_scene.aggregate, invalid_position);
                 const auto invalid_phase = invalid_point.evaluate(direction, direction);
@@ -1941,13 +1941,13 @@ void geometry_failures(Device &device) {
             if (group == 2) {
                 const Float3 zero = float3{}, huge_direction = float3{1e20f, 0, 0};
                 const Float huge_limit = 1e30f;
-                RuntimeWalker local_overflow(unbounded.tables, unbounded.aggregate, zero, huge_direction, huge_limit,
+                Walker local_overflow(unbounded.tables, unbounded.aggregate, zero, huge_direction, huge_limit,
                                              UInt{1u}, true);
                 const auto overflow_coefficients = local_overflow.coefficients(Float{1e29f});
                 const auto overflow_source = local_overflow.grid_emission(Float{1e29f});
                 const auto overflow_extinction = local_overflow.heterogeneous_extinction(Float{1e29f});
                 out.write(7u, pack(overflow_coefficients.extinction.load(),
-                                   cast<float>(local_overflow.state().geometry_failed() &
+                                   cast<float>(local_overflow.geometry_failed() &
                                                !finite3(overflow_coefficients.emission.load()) &
                                                !finite3(overflow_source) & !finite3(overflow_extinction))));
                 RuntimePhaseMixture overflow_phase(unbounded.tables, unbounded.aggregate,
@@ -1960,27 +1960,27 @@ void geometry_failures(Device &device) {
             }
             if (group == 3) {
                 const Float3 zero = float3{};
-                RuntimeWalker direction_overflow(tiny_scene.tables, tiny_scene.aggregate, zero,
+                Walker direction_overflow(tiny_scene.tables, tiny_scene.aggregate, zero,
                                                  Float3{float3{1e33f, 0, 0}}, Float{1.f});
                 const auto direction_interval = direction_overflow.interval(Float{0.f}, Float{1.f});
                 out.write(9u, make_float4(direction_interval.end.load(),
-                                          cast<float>(direction_overflow.state().geometry_failed()), 0.f, 0.f));
-                RuntimeMediumRayQuery background_query(background_scene.tables, background_scene.aggregate,
+                                          cast<float>(direction_overflow.geometry_failed()), 0.f, 0.f));
+                MediumRayQuery background_query(background_scene.tables, background_scene.aggregate,
                                                        Float3{float3{.5f, .5f, .5f}});
-                RuntimeTraversalCursor background_cursor(background_query);
+                TrackingCursor background_cursor(background_query);
                 out.write(10u, pack(background_cursor.coefficients(Float{0.f}).scattering.load(),
-                                    cast<float>(background_cursor.state().geometry_failed())));
-                RuntimeWalker off_ray(tiny_scene.tables, tiny_scene.aggregate, origin, Float3{float3{1, 0, 0}},
+                                    cast<float>(background_cursor.geometry_failed())));
+                Walker off_ray(tiny_scene.tables, tiny_scene.aggregate, origin, Float3{float3{1, 0, 0}},
                                       Float{1.f});
                 const auto off_interval = off_ray.interval(Float{0.f}, Float{1.f});
-                out.write(11u, make_float4(off_interval.end.load(), cast<float>(off_ray.state().geometry_failed()),
+                out.write(11u, make_float4(off_interval.end.load(), cast<float>(off_ray.geometry_failed()),
                                            extract<0>(off_ray.coefficients(Float{0.f}).extinction.load()), 0.f));
-                RuntimeWalker slab_overflow(wide_scene.tables, wide_scene.aggregate, Float3{float3{-2, .5f, .5f}},
+                Walker slab_overflow(wide_scene.tables, wide_scene.aggregate, Float3{float3{-2, .5f, .5f}},
                                             Float3{float3{1, 0, 0}}, Float{10.f});
                 const auto slab = slab_overflow.interval(Float{0.f}, Float{10.f});
                 Var<std::uint32_t> slab_invalid = 0u;
                 check_interval(Float{0.f}, slab.end.load(), slab_invalid);
-                out.write(13u, make_float4(slab.end.load(), cast<float>(slab_overflow.state().geometry_failed()),
+                out.write(13u, make_float4(slab.end.load(), cast<float>(slab_overflow.geometry_failed()),
                                            cast<float>(slab_invalid.load()), 0.f));
             }
         };

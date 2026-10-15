@@ -1,6 +1,6 @@
 #pragma once
 #include "camera/camera.hpp"
-#include "scene/gpu_scene.hpp"
+#include "geometry/gpu_geometry.hpp"
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"

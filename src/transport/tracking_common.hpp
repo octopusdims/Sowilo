@@ -1,7 +1,7 @@
 #pragma once
 #include <numbers>
 #include "scene/query/ray_query_types.hpp"
-#include "scene/render_settings.hpp"
+#include "transport/settings.hpp"
 #include "core/pcg.hpp"
 #include "core/numerical_diagnostics.hpp"
 

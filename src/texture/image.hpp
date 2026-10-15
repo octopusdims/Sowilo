@@ -1,5 +1,5 @@
 #pragma once
-#include "texture/image_rgb.hpp"
+#include "assets/image_rgb.hpp"
 #include "texture/encoding.hpp"
 #include "texture/image_asset.hpp"
 #include <string>

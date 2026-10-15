@@ -1,20 +1,13 @@
 #pragma once
 
 #include "core/runes.hpp"
+#include "texture/upload_options.hpp"
 #include "core/startup_metrics.hpp"
 #include <algorithm>
 #include <deque>
 #include <limits>
 
 namespace sowilo {
-
-struct UploadBatchOptions {
-    std::size_t batch_bytes{32u << 20};
-    std::size_t max_in_flight{2};
-    std::size_t transient_bytes{256u << 20};
-    std::size_t max_commands{256};
-    std::size_t preparation_tasks{2};
-};
 
 // Uses only the public Runes transfer API. CommandEncoder owns one copy and the
 // native backend needs a staging copy. Reserve both before recording a batch.

@@ -1,6 +1,6 @@
 #pragma once
 #include "scene/query_statistics.hpp"
-#include "scene/render_settings.hpp"
+#include "transport/settings.hpp"
 #include <stdexcept>
 
 namespace sowilo::gpu::volume {

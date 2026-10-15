@@ -1,4 +1,4 @@
-#include "texture/pfm_loader.hpp"
+#include "assets/pfm_loader.hpp"
 #include "core/path.hpp"
 
 #include <bit>

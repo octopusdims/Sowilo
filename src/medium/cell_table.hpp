@@ -1,9 +1,36 @@
 #pragma once
-#include "scene/volume_table_cursor.hpp"
-#include "transport/residual_control.hpp"
+#include "core/table_encoding.hpp"
+#include "medium/density_grid.hpp"
+#include "medium/medium.hpp"
+#include "medium/local_plan.hpp"
+#include "medium/cell_record.hpp"
+#include <map>
+#include <tuple>
 
 namespace sowilo {
-inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(VolumeTableCursor &cursor, const Medium &m, const VolumeRegionPlan &v, double size) {
+using CellKey = std::tuple<const DensityGrid *, const MediumMaterial *, std::array<float, 4>, double>;
+struct CellTableCursor {
+    PackedTableStorage &out;
+    std::map<CellKey, std::pair<std::uint32_t, std::uint32_t>> &cells;
+    std::uint64_t &cell_bytes;
+};
+// The scene builder supplies its selected estimator-control policy.
+using ResidualControlFunction = double (*)(double, double, double, double);
+// Extinction rounding and the density precheck share this headroom. A wider
+// uploaded bound without the same precheck would overflow FP32.
+inline constexpr double coefficient_ulp_margin = 32. * std::numeric_limits<float>::epsilon();
+inline float upper(double x) {
+    if (x == 0.) return 0.f;
+    const auto v = std::nextafter(float(x * (1. + coefficient_ulp_margin)), INFINITY);
+    if (!std::isfinite(v) || x < 0.) throw std::invalid_argument("volume table extinction bound exceeds FP32 headroom");
+    return std::max(v, std::numeric_limits<float>::min());
+}
+inline float lower(double x) {
+    return x <= 0. ? 0.f : std::max(0.f, std::nextafter(float(x * (1. - coefficient_ulp_margin)), 0.f));
+}
+
+inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCursor cursor, const Medium &m, const MediumLocalPlan &v, double size, ResidualControlFunction residual_control) {
+    if (!residual_control) throw std::invalid_argument("medium cell encoding requires a control policy");
     using namespace volume_table;
     auto &out = cursor.out;
     auto &cells = cursor.cells;
@@ -57,11 +84,12 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(VolumeTableC
         throw std::invalid_argument("volume arena density hierarchy contains unreachable nodes");
     const std::pair packed{begin, count};
     cells.emplace(key, packed);
-    out.cell_bytes += count * (sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4));
+    cursor.cell_bytes += count * (sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4));
     return packed;
 }
 
-inline std::pair<std::uint32_t, std::uint32_t> encode_homogeneous_cell(VolumeTableCursor &cursor, const VolumeRegionPlan &v, const Mat4 &local_to_world, Vec3 extinction) {
+inline std::pair<std::uint32_t, std::uint32_t> encode_homogeneous_cell(CellTableCursor cursor, const MediumLocalPlan &v, Vec3 extinction, double size, ResidualControlFunction residual_control) {
+    if (!residual_control) throw std::invalid_argument("medium cell encoding requires a control policy");
     using namespace volume_table;
     auto &out = cursor.out;
     const auto cellbase = index(out.meta.size()), cellvalue = index(out.values.size());
@@ -73,13 +101,12 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_homogeneous_cell(VolumeTab
     values[cell_extinction_mean] = row(mean, 1.f);
     const float lower_channel[]{lo.x, lo.y, lo.z}, upper_channel[]{extinction.x, extinction.y, extinction.z},
         mean_channel[]{mean.x, mean.y, mean.z};
-    const double size = v.unbounded ? 1. : diameter(local_to_world, v.bounds);
     for (unsigned channel = 0; channel < 3; ++channel)
         values[cell_residual_control][channel] =
             float(residual_control(lower_channel[channel], mean_channel[channel], upper_channel[channel], size));
     out.values.insert(out.values.end(), values.begin(), values.end());
     out.meta.push_back({0, cellvalue, 0, 0});
-    out.cell_bytes += sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4);
+    cursor.cell_bytes += sizeof(runes::uint4) + cell_value_stride * sizeof(runes::float4);
     return {cellbase, 1};
 }
 } // namespace sowilo

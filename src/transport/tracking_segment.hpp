@@ -1,7 +1,7 @@
 #pragma once
 #include "transport/tracking_common.hpp"
 #include "transport/tracking_options.hpp"
-#include "scene/query/traversal.hpp"
+#include "transport/traversal.hpp"
 #include <cmath>
 #include <stdexcept>
 

@@ -200,6 +200,7 @@ void SceneParser::parse_media() {
     for (const auto &medium : list(document, "media", root)) {
         const auto where = root + "/media";
         Medium value;
+        Mat4 boundary_transform;
         value.name = word(medium, "id", where);
         const auto type = word(medium, "type", where);
         if (type == "vacuum")
@@ -310,11 +311,13 @@ void SceneParser::parse_media() {
                  medium.contains("emission_scale")))
                 fail(where, "temperature controls require temperature_grid");
             if (type == "grid" || material_defined)
-                value.object_to_world = unit_scaled_transform(medium, scene.source_meters_per_unit, where).forward;
+                boundary_transform = unit_scaled_transform(medium, scene.source_meters_per_unit, where).forward;
         }
         value.ior = scalar(medium, "ior", 1.f, where);
         if (value.ior <= 0.f) fail(where, "medium IOR must be positive");
         insert(medium_names, value.name, scene.media.size(), where);
+        scene.boundary_regions.push_back({.name = value.name, .medium_index = std::uint32_t(scene.media.size()),
+                                          .object_to_world = boundary_transform, .boundary_medium = true});
         scene.media.push_back(std::move(value));
     }
     if (camera.contains("medium")) {

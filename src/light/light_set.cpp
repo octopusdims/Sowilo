@@ -1,3 +1,4 @@
+#include "scene/scene.hpp"
 #include "light/light_set.hpp"
 #include "core/runes.hpp"
 #include "geometry/bounds.hpp"

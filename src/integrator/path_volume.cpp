@@ -1,5 +1,5 @@
 #include "integrator/path_tracing.hpp"
-#include "integrator/visibility.hpp"
+#include "integrator/direct_lighting.hpp"
 #include "transport/phase_mixture.hpp"
 
 namespace sowilo::path_tracing {
@@ -41,7 +41,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
         if_(hit.hit, [&] { distance.store(hit.t); });
         Var<runes::float3> segment_emission = runes::float3{};
         volume::Collision collision;
-        if (!volumes.scattering && !volumes.emissive)
+        if (!volumes.scattering() && !volumes.emissive())
             throughput.store(throughput.load() * volume::transmittance(volumes, origin.load(), direction.load(),
                                                                        distance.load(), volume_seed, invalid,
                                                                        medium.load(), method, options));
@@ -59,7 +59,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
         if_((invalid.load() != 0u) | (volume::absolute_max_component(throughput.load()) == 0.f), [&] { break_(); });
         // The upload summary is conservative physical support. A
         // purely absorbing scene cannot reach this continuation.
-        if (volumes.scattering)
+        if (volumes.scattering())
             if_(collision.scattered.load(), [&] {
                 if_(bounce.load() == max_depth, [&] { break_(); });
                 const auto position = origin.load() + scale(direction.load(), collision.distance.load());
@@ -93,11 +93,10 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                                 if_(light.finite.load(), [&] {
                                     connections->direct_connections.store(connections->direct_connections.load() + (1u));
                                 });
-                            const auto tr = connection_transmittance(
+                            connect_direct_radiance(
                                 scene, materials, volumes, light.shadow.load(), cone_width.load(), cone_spread.load(),
                                 random.shadow_cutout_raw.load(), volume_shadow_seed.load(), medium.load(), invalid,
-                                method, options, shutter);
-                            if_(volume::absolute_max_component(tr) > 0.f, [&] {
+                                method, options, shutter, [&](V3 tr) {
                                 radiance.store(
                                     radiance.load() +
                                     scale(throughput.load() * evaluation.value * emitted.load() * tr,
@@ -111,7 +110,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                             const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
                             connect_emission_radiance(
                                 scene, materials, volumes, position, light.wi.load(), cone_width.load(),
-                                cone_spread.load(), medium.load(), source_state, invalid, method, options, shutter,
+                                cone_spread.load(), medium.load(), source_state, invalid, options.statistics, shutter,
                                 [&](const auto &emitted) {
                                     radiance.store(radiance.load() +
                                                    scale(throughput.load() * evaluation.value * emitted,

@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/query/region_geometry.hpp"
+#include "medium/data_view.hpp"
 
 namespace sowilo::gpu::volume {
 struct RuntimeControlCell {
@@ -18,15 +18,15 @@ inline Float runtime_forward(F p, F d) {
     });
     return q.load();
 }
-inline RuntimeControlCell runtime_control_cell(const RuntimeRayRegionGeometry &ray, F t) {
+inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, V3 origin, V3 direction, F t) {
     RuntimeControlCell result;
-    result.lower.store(xyz(ray.region.control_min()));
-    result.upper.store(xyz(ray.region.control_max()));
-    const auto p = ray.local(t);
-    const auto q = make_float3(runtime_forward(extract<0>(p), extract<0>(ray.direction)),
-                               runtime_forward(extract<1>(p), extract<1>(ray.direction)),
-                               runtime_forward(extract<2>(p), extract<2>(ray.direction)));
-    Var<runes::uint4> node = ray.region.cell(result.index.load());
+    result.lower.store(xyz(region.control_min()));
+    result.upper.store(xyz(region.control_max()));
+    const auto p = origin + scale(direction, t);
+    const auto q = make_float3(runtime_forward(extract<0>(p), extract<0>(direction)),
+                               runtime_forward(extract<1>(p), extract<1>(direction)),
+                               runtime_forward(extract<2>(p), extract<2>(direction)));
+    Var<runes::uint4> node = region.cell(result.index.load());
     while_([&] { return extract<0>(node.load()) != 0u; },
            [&] {
                const auto mid = scale(result.lower.load() + result.upper.load(), .5f);
@@ -59,7 +59,7 @@ inline RuntimeControlCell runtime_control_cell(const RuntimeRayRegionGeometry &r
                result.lower.store(make_float3(lx.load(), ly.load(), lz.load()));
                result.upper.store(make_float3(hx.load(), hy.load(), hz.load()));
                result.index.store(extract<0>(node.load()) + child.load());
-               node.store(ray.region.cell(result.index.load()));
+               node.store(region.cell(result.index.load()));
            });
     return result;
 }

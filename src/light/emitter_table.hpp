@@ -1,13 +1,22 @@
 #pragma once
-#include "scene/volume_table_cursor.hpp"
+#include "core/table_encoding.hpp"
+#include "light/emitter_distribution.hpp"
+#include "light/emitter_record.hpp"
+#include <bit>
 
 namespace sowilo {
-inline void encode_emitters(VolumeTableCursor &cursor) {
+struct EmitterTableCursor {
+    PackedTableStorage &out;
+    std::vector<std::pair<std::uint32_t, VolumeEmissionProposal>> &proposals;
+    std::vector<runes::uint4> &emitter_rows;
+    std::uint64_t &emitter_bytes;
+};
+template<class Bind>
+inline void encode_emitters(EmitterTableCursor cursor, Bind &&bind) {
     using namespace volume_table;
     auto &out = cursor.out;
     auto &proposals = cursor.proposals;
     auto &emitter_rows = cursor.emitter_rows;
-    auto &region_rows = cursor.region_rows;
     double total = 0.;
     for (const auto &[id, p] : proposals)
         if (!p.mass.empty()) total += p.mass[0];
@@ -48,9 +57,9 @@ inline void encode_emitters(VolumeTableCursor &cursor) {
         const auto nodebase = index(out.values.size());
         out.values.insert(out.values.end(), nodes.begin(), nodes.end());
         const auto value = index(out.values.size());
-        add_matrix(cursor, p.unit_to_world);
+        add_matrix(out, p.unit_to_world);
         const auto world_to_unit = inverse_affine(p.unit_to_world);
-        add_matrix(cursor, world_to_unit);
+        add_matrix(out, world_to_unit);
         // Determinant in double keeps emitter scaling independent of a
         // potentially overflowing FP32 product of transform axes.
         const auto &m = p.unit_to_world;
@@ -58,11 +67,8 @@ inline void encode_emitters(VolumeTableCursor &cursor) {
         out.values.push_back({begin, end, float(std::cbrt(std::abs(d))), 0});
         const auto emitter = index(emitter_rows.size());
         emitter_rows.push_back({nodebase, index(nodes.size()), value, id});
-        const auto [ray_k, ray_bias] = ray_error(world_to_unit);
-        out.emitter_regions.push_back({world_bounds(inverse_double(world_to_unit), {{0, 0, 0}, {1, 1, 1}}), 0u,
-                                       false, emitter, ray_k, ray_bias});
-        region_rows[id * region_meta_stride + 2][0] = emitter;
-        out.emitter_bytes += nodes.size() * sizeof(runes::float4) + emitter_value_stride * sizeof(runes::float4) +
+        bind(id, emitter, world_to_unit);
+        cursor.emitter_bytes += nodes.size() * sizeof(runes::float4) + emitter_value_stride * sizeof(runes::float4) +
                              sizeof(runes::uint4);
     }
 }

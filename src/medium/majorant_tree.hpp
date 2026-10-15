@@ -1,6 +1,6 @@
 #pragma once
 #include "medium/bounds.hpp"
-#include "scene/render_settings.hpp"
+#include "medium/control_settings.hpp"
 #include <array>
 #include <cstdint>
 #include <vector>

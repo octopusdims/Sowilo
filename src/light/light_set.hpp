@@ -1,10 +1,12 @@
 #pragma once
 
 #include "light/area.hpp"
+#include "light/analytic.hpp"
 #include "light/environment_distribution.hpp"
-#include "scene/scene.hpp"
+
 
 namespace sowilo {
+struct HostScene;
 inline constexpr std::uint32_t invalid_light_id = ~std::uint32_t{0};
 enum class LightKind : std::uint32_t { Area, Environment, Analytic };
 

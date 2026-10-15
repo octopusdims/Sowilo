@@ -1,7 +1,8 @@
 #pragma once
 #include "core/numerical_diagnostics.hpp"
-#include "field/runtime_field.hpp"
+#include "medium/runtime_density.hpp"
 #include "scene/aggregate.hpp"
+#include "scene/gpu_volume_tables.hpp"
 #include <limits>
 #include <utility>
 

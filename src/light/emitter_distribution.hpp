@@ -1,7 +1,7 @@
 #pragma once
 #include "medium/density_grid.hpp"
-#include "scene/placed_volume.hpp"
-#include "scene/region_plan.hpp"
+#include "medium/medium.hpp"
+#include "medium/local_plan.hpp"
 #include <vector>
 
 namespace sowilo {
@@ -12,5 +12,5 @@ struct VolumeEmissionProposal {
     std::vector<MajorantNode> topology;
     std::vector<double> mass;
 };
-[[nodiscard]] VolumeEmissionProposal make_volume_emission_proposal(const VolumeRegionPlan &, const Medium &);
+[[nodiscard]] VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &, const Medium &, const Mat4 &world_to_local);
 } // namespace sowilo

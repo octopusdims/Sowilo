@@ -1,6 +1,13 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(python "${Python3_EXECUTABLE}" -B)
 
+add_test(NAME sowilo.layer_contracts COMMAND ${python} "${PROJECT_SOURCE_DIR}/tools/check_layers.py"
+    --root "${PROJECT_SOURCE_DIR}" --targets "${PROJECT_BINARY_DIR}/sowilo-target-layers.txt")
+add_test(NAME sowilo.cpu_consumer COMMAND ${python} "${PROJECT_SOURCE_DIR}/tools/check_cpu_consumer.py"
+    --root "${PROJECT_SOURCE_DIR}" --build "${PROJECT_BINARY_DIR}/cpu-consumer"
+    --generator "${CMAKE_GENERATOR}" --platform "${CMAKE_GENERATOR_PLATFORM}" --config "$<CONFIG>")
+set_tests_properties(sowilo.cpu_consumer PROPERTIES TIMEOUT 180)
+
 # The exhaustive volume matrix recompiles many production shaders and runs
 # Monte Carlo convergence checks in the interpreter. Keep it opt-in.
 option(SOWILO_TEST_EXTENDED "Register exhaustive volume statistics and native render matrices" OFF)

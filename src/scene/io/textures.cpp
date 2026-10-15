@@ -1,6 +1,7 @@
+#include "texture/adopt_image.hpp"
 #include "scene/io/scene_parser.hpp"
 #include "core/path.hpp"
-#include "texture/image_loader.hpp"
+#include "assets/image_loader.hpp"
 #include <stdexcept>
 
 namespace sowilo::scene_io {

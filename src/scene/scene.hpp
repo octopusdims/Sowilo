@@ -54,6 +54,8 @@ struct HostScene {
     std::vector<Instance> instances;
     std::vector<Medium> media;
     std::vector<Volume> volumes;
+    // World placement for boundary/camera medium identities, separate from additive volumes.
+    std::vector<Volume> boundary_regions;
     std::vector<Material> materials;
     std::vector<Checker> checkers;
     std::vector<ImageTexture> images;

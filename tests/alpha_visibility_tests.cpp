@@ -1,3 +1,4 @@
+#include "scene/scene.hpp"
 #include "renderer/path_renderer.hpp"
 #include "integrator/visibility.hpp"
 #include "renderer/resources.hpp"

@@ -1,6 +1,6 @@
 #include "scene/io/scene_parser.hpp"
-#include "geometry/obj_loader.hpp"
-#include "geometry/ply_loader.hpp"
+#include "assets/obj_loader.hpp"
+#include "assets/ply_loader.hpp"
 #include "geometry/bounds.hpp"
 #include <algorithm>
 #include <atomic>

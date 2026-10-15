@@ -1,3 +1,5 @@
+#include "scene/gpu_scene.hpp"
+#include "scene/scene.hpp"
 #include "renderer/aov.hpp"
 #include "geometry/ray_offset.hpp"
 #include "camera/perspective.hpp"

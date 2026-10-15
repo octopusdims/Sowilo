@@ -1,7 +1,7 @@
 #pragma once
 #include "volume_query.hpp"
 #include "transport/tracking_options.hpp"
-#include "scene/query/interval.hpp"
+#include "transport/interval.hpp"
 #include <algorithm>
 #include <limits>
 #include <memory>

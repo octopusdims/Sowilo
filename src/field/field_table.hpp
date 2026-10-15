@@ -1,8 +1,25 @@
 #pragma once
 #include "assets/asset_table.hpp"
+#include "field/field.hpp"
+#include "field/field_record.hpp"
+#include <bit>
 
 namespace sowilo {
-inline std::uint32_t encode_field(VolumeTableCursor &cursor, const VolumeFieldRef &field, const Mat4 &frame) {
+using FieldKey = std::pair<const VolumeField *, std::array<float, 16>>;
+struct FieldTableCursor {
+    PackedTableStorage &out;
+    std::vector<runes::uint4> &field_rows;
+    std::map<FieldKey, std::uint32_t> &fields;
+    std::map<std::array<std::uint32_t, 4>, std::uint32_t> &constants;
+    std::uint64_t &field_bytes;
+    AssetTableCursor assets;
+};
+inline Mat4 field_matrix(const FieldBinding &b, const Mat4 &query) {
+    return rounded(multiply(multiply(inverse_double(b.asset->index_to_object), inverse_double(b.field_to_material)),
+                            double_matrix(query)));
+}
+
+inline std::uint32_t encode_field(FieldTableCursor cursor, const VolumeFieldRef &field, const Mat4 &frame) {
     using namespace volume_table;
     auto &out = cursor.out;
     auto &field_rows = cursor.field_rows;
@@ -20,7 +37,7 @@ inline std::uint32_t encode_field(VolumeTableCursor &cursor, const VolumeFieldRe
         out.values.push_back(row(v));
         field_rows.push_back({0, 0, value, (field->type == VolumeFieldType::Scalar ? Scalar : 0u) | Constant});
         constants.emplace(bits, id);
-        out.field_bytes += sizeof(runes::uint4) + 2 * sizeof(runes::float4);
+        cursor.field_bytes += sizeof(runes::uint4) + 2 * sizeof(runes::float4);
         return id;
     }
     if (const auto found = fields.find(key); found != fields.end()) return found->second;
@@ -47,9 +64,9 @@ inline std::uint32_t encode_field(VolumeTableCursor &cursor, const VolumeFieldRe
         out.values.push_back(f.op == VolumeFieldOp::Remap && !f.constant() ? runes::float4{f.scale, f.offset, 0, 0}
                                                                            : row(f.constant_value()));
         const auto matrix = f.op == VolumeFieldOp::Grid && !f.constant() ? field_matrix(f.binding, frame) : Mat4{};
-        add_matrix(cursor, matrix);
-        std::uint32_t asset = invalid, ramp = 0, count = 0;
-        if (f.op == VolumeFieldOp::Grid && !f.constant()) asset = encode_asset(cursor, *f.binding.asset);
+        add_matrix(out, matrix);
+        std::uint32_t asset = ~0u, ramp = 0, count = 0;
+        if (f.op == VolumeFieldOp::Grid && !f.constant()) asset = encode_asset(cursor.assets, *f.binding.asset);
         if (!f.constant() && (f.op == VolumeFieldOp::ScalarRamp || f.op == VolumeFieldOp::ColorRamp)) {
             ramp = index(out.values.size());
             for (const auto &p : f.scalar_points) out.values.push_back({p.position, p.value, p.value, p.value});
@@ -74,7 +91,7 @@ inline std::uint32_t encode_field(VolumeTableCursor &cursor, const VolumeFieldRe
     std::uint64_t ramp_rows = 0;
     for (const auto &node : ordered)
         if (!node->constant()) ramp_rows += node->scalar_points.size() + node->color_points.size();
-    out.field_bytes += sizeof(runes::uint4) + ordered.size() * field_node_meta_stride * sizeof(runes::uint4) +
+    cursor.field_bytes += sizeof(runes::uint4) + ordered.size() * field_node_meta_stride * sizeof(runes::uint4) +
                        (ordered.size() * field_node_value_stride + 2 + ramp_rows) * sizeof(runes::float4);
     return id;
 }

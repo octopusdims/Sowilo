@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
-#include "texture/image_rgb.hpp"
+#include "assets/image_rgb.hpp"
 
 #include <array>
 #include <filesystem>

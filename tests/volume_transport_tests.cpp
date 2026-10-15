@@ -1,3 +1,5 @@
+#include "scene/gpu_scene.hpp"
+#include "scene/scene.hpp"
 #include "film_snapshot.hpp"
 #include "reference/gpu_volumes.hpp"
 #include "reference/density_sampling.hpp"
@@ -904,6 +906,20 @@ void inactive_regions(Device &device) {
     }
 }
 void upload_contract(Device &device) {
+    GpuVolumes handle;
+    check(handle.empty() && !handle.emissive() && !handle.scattering(), "default handle capabilities");
+    {
+        auto source = slab();
+        source.media[0].emission = {1.f, 2.f, 3.f};
+        handle = test_upload_volumes(device, source.media, source.volumes);
+    }
+    const auto original_owner = handle.runtime;
+    auto copy = handle;
+    auto moved = std::move(handle);
+    check(handle.empty() && !handle.emissive() && !handle.scattering(), "moved handle capabilities");
+    check(copy.runtime == original_owner && moved.runtime == original_owner &&
+              copy.emissive() == original_owner->emissive && moved.scattering() == original_owner->scattering,
+          "capabilities must follow the immutable resource owner");
     auto host = slab();
     const auto density = constant_grid();
     host.media[0].kind = MediumKind::Grid;
@@ -1359,7 +1375,7 @@ void volume_emission(Device &device, unsigned count) {
     host.media[0].emission_grid = shifted;
     host.media[0].density_scale = 0;
     const auto independent = test_upload_volumes(device, host.media, host.volumes);
-    check(test_volume_region_count(independent) == 1 && independent.emissive,
+    check(test_volume_region_count(independent) == 1 && independent.emissive(),
           "independent emission support was culled with density");
     const auto light_bounds = make_light_set(host, {});
     check(light_bounds.scene_lower.x > 18.f && light_bounds.scene_upper.x >= 28.f,

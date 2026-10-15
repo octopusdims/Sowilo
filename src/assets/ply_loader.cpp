@@ -1,4 +1,4 @@
-#include "geometry/ply_loader.hpp"
+#include "assets/ply_loader.hpp"
 #include "core/path.hpp"
 #include "geometry/triangle_area.hpp"
 #include <algorithm>

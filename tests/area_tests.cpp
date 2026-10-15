@@ -1,4 +1,7 @@
+#include "scene/gpu_scene.hpp"
+#include "scene/scene.hpp"
 #include "integrator/light_sampling.hpp"
+#include "reference/finite_light_endpoint.hpp"
 #include "sampler/light_selection.hpp"
 #include "integrator/path_samples.hpp"
 #include "test_device.hpp"
@@ -108,6 +111,71 @@ unsigned reference_index(const HostScene &scene, uint2 reference) {
         index += static_cast<unsigned>(scene.meshes[scene.instances[i].mesh_index].triangles.size());
     return index;
 }
+void receiver_reference_contracts(Device &device) {
+    std::array<std::size_t, 2> nodes{}, allocations{};
+    for (unsigned borrow = 0; borrow < 2; ++borrow) {
+        Kernel1D kernel = [=](BufferWrite<float3> out) {
+            gpu::Surface surface;
+            const Float3 position = float3{1, 2, 3};
+            if (borrow) {
+                const auto surface_view = gpu::surface_light_reference(surface);
+                const auto volume_view = gpu::volume_light_reference(position);
+                (void)surface_view;
+                (void)volume_view;
+            }
+            out.write(0u, position);
+        };
+        nodes[borrow] = kernel.ir_function().nodes.size();
+        allocations[borrow] = kernel.ir_function().private_allocations.size();
+    }
+    check(nodes[0] == nodes[1] && allocations[0] == allocations[1],
+          "borrowing light receiver must not record loads, nodes or private storage");
+    auto host = fixture();
+    host.lights.push_back({.position = {1, 2, 6}, .intensity = {2, 3, 4}});
+    host.lights.push_back({.kind = AnalyticLightKind::Directional, .direction = {0, 0, -1}});
+    const auto geometry = upload_geometry(device, host);
+    const auto light_data = make_light_set(host, {});
+    const auto lights = upload_light_set(device, light_data, {});
+    const auto sampler = prepare_light_sampler(device, light_data, LightSamplerKind::Uniform);
+    std::array<std::vector<float4>, 2> values;
+    constexpr unsigned count = 64, rows = 6;
+    for (unsigned borrowed = 0; borrowed < 2; ++borrowed) {
+        auto output = device.create_buffer<float4>(count * rows);
+        Kernel1D kernel = [=](BufferWrite<float4> out) {
+            const auto id = dispatch_id().x;
+            const Float3 position = float3{0, 0, 9};
+            Var<unsigned> invalid = 0u;
+            const auto sample = [&] {
+                if (borrowed)
+                    return gpu::sample_volume_light(lights, sampler, geometry, position, sampling::pcg_hash(id),
+                                                     Float{.3f}, Float{.25f}, Float{.75f}, invalid);
+                const gpu::Surface legacy{position, Float3{float3{}}, Float3{float3{}}, Float3{float3{}},
+                                          Float2{float2{}}, Float{0.f}, Float{0.f}};
+                return gpu::sample_light(lights, sampler, geometry, legacy, sampling::pcg_hash(id),
+                                        Float{.3f}, Float{.25f}, Float{.75f}, invalid);
+            }();
+            out.write(id * rows, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
+            out.write(id * rows + 1u, gpu::pack(sample.radiance.load(), cast<float>(sample.valid.load())));
+            out.write(id * rows + 2u, gpu::pack(sample.shadow.origin.load(), sample.shadow.t_min.load()));
+            out.write(id * rows + 3u, gpu::pack(sample.shadow.direction.load(), sample.shadow.t_max.load()));
+            out.write(id * rows + 4u, make_float4(cast<float>(sample.finite.load()), cast<float>(invalid.load()),
+                                                cast<float>(sample.endpoint.hit.load()), sample.endpoint.t.load()));
+            out.write(id * rows + 5u, make_float4(extract<0>(sample.endpoint.barycentrics.load()),
+                                                extract<1>(sample.endpoint.barycentrics.load()),
+                                                cast<float>(sample.endpoint.instance_index.load()),
+                                                cast<float>(sample.endpoint.primitive_index.load())));
+        };
+        nodes[borrowed] = kernel.ir_function().nodes.size();
+        const auto pipeline = require(device.compile(kernel));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), count));
+        require(require(device.submit(std::move(commands))).wait());
+        values[borrowed] = require(output.download());
+    }
+    check(values[0] == values[1], "borrowed volume receiver changed light samples, PDFs or shadow endpoints");
+    check(nodes[1] < nodes[0], "volume receiver retained fake Surface recording work");
+}
+
 void host_tables(Device &device) {
     const auto scene = fixture();
     const auto host = make_light_set(scene, {});
@@ -719,12 +787,12 @@ void deferred_finite_endpoints(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         const auto id = dispatch_id().x;
         const Float3 selection_reference = float3{0, 0, -2}, receiver = float3{0, 0, 2};
-        const auto endpoint = gpu::sample_finite_light_endpoint(lights, sampler, scene, selection_reference,
+        const auto endpoint = gpu::reference::sample_finite_light_endpoint(lights, sampler, scene, selection_reference,
                                                                 input->read(id), Float{.25f}, Float{.5f});
         Var<std::uint32_t> invalid = 0u;
-        const auto front = gpu::evaluate_finite_endpoint(receiver, endpoint, invalid);
-        const auto back = gpu::evaluate_finite_endpoint(selection_reference, endpoint, invalid);
-        const auto coincident = gpu::evaluate_finite_endpoint(endpoint.position.load(), endpoint, invalid);
+        const auto front = gpu::reference::evaluate_finite_endpoint(receiver, endpoint, invalid);
+        const auto back = gpu::reference::evaluate_finite_endpoint(selection_reference, endpoint, invalid);
+        const auto coincident = gpu::reference::evaluate_finite_endpoint(endpoint.position.load(), endpoint, invalid);
         const auto old = gpu::sample_volume_light(lights, sampler, scene, selection_reference, input->read(id),
                                                   Float{.2f}, Float{.25f}, Float{.5f}, invalid);
         out.write(id * 5u, make_float4(cast<float>(endpoint.source_id.load()), endpoint.source_pmf.load(),
@@ -791,10 +859,10 @@ void frozen_source_reference(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         const auto id = dispatch_id().x;
         const Float3 origin = float3{-20, 1, 10}, receiver = float3{20, 2, 8};
-        const auto endpoint = gpu::sample_finite_light_endpoint(lights, sampler, scene, origin, sampling::pcg_hash(id),
+        const auto endpoint = gpu::reference::sample_finite_light_endpoint(lights, sampler, scene, origin, sampling::pcg_hash(id),
                                                                 Float{.25f}, Float{.5f});
         Var<std::uint32_t> invalid = 0u;
-        const auto evaluated = gpu::evaluate_finite_endpoint(receiver, endpoint, invalid);
+        const auto evaluated = gpu::reference::evaluate_finite_endpoint(receiver, endpoint, invalid);
         gpu::Surface emitter;
         emitter.position.store(endpoint.position.load());
         emitter.ng.store(endpoint.normal.load());
@@ -833,6 +901,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(backend);
         const bool native = device.capabilities().ray_tracing;
         check(backend == "interpreter" || native, "native area visibility tests require hardware ray queries");
+        receiver_reference_contracts(device);
         host_tables(device);
         analytic_lights(device);
         deferred_finite_endpoints(device);

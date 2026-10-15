@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/query/runtime_medium_query.hpp"
+#include "scene/query/medium_ray_query.hpp"
 #include <array>
 #include <memory>
 
@@ -147,21 +147,21 @@ class RuntimeRayQueryState {
     }
 
   public:
-    explicit RuntimeRayQueryState(const RuntimeMediumRayQuery &query, QueryRole role = QueryRole::Transport,
+    explicit RuntimeRayQueryState(const MediumRayQuery &query, QueryRole role = QueryRole::Transport,
                                   bool cache_density = false)
         : tables_(query.tables()), aggregate_(query.aggregate()), origin_(query.origin()),
           direction_(query.direction()), limit_(query.limit()), medium_(query.medium()),
           include_emission_(role == QueryRole::Transport && query.includes_emission()),
           point_query_(query.is_point_query()),
-          cached_ids(runtime_region_storage_capacity(tables_.recording.region_count)),
-          cached_origins(runtime_region_storage_capacity(tables_.recording.region_count)),
-          cached_directions(runtime_region_storage_capacity(tables_.recording.region_count)),
-          cached_ranges(runtime_region_storage_capacity(tables_.recording.region_count)) {
+          cached_ids(runtime_storage_capacity(tables_.recording.region_count)),
+          cached_origins(runtime_storage_capacity(tables_.recording.region_count)),
+          cached_directions(runtime_storage_capacity(tables_.recording.region_count)),
+          cached_ranges(runtime_storage_capacity(tables_.recording.region_count)) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, query.geometry_failed());
         if (cache_density) enable_density_cache();
     }
-    RuntimeRayQueryState(RuntimeMediumRayQuery &&, QueryRole = QueryRole::Transport, bool = false) = delete;
-    RuntimeRayQueryState(const RuntimeMediumRayQuery &&, QueryRole = QueryRole::Transport, bool = false) = delete;
+    RuntimeRayQueryState(MediumRayQuery &&, QueryRole = QueryRole::Transport, bool = false) = delete;
+    RuntimeRayQueryState(const MediumRayQuery &&, QueryRole = QueryRole::Transport, bool = false) = delete;
     RuntimeRayQueryState(const RuntimeRayQueryState &) = delete;
     RuntimeRayQueryState &operator=(const RuntimeRayQueryState &) = delete;
     RuntimeRayQueryState(RuntimeRayQueryState &&) = delete;
@@ -173,7 +173,7 @@ class RuntimeRayQueryState {
     // phase/support queries retain their original storage and short-lived reader.
     void enable_density_cache() {
         if (!point_query_ && !density_levels[0] && tables_.recording.may_have_region(volume_table::Grid)) {
-            const auto capacity = runtime_region_storage_capacity(tables_.recording.region_count);
+            const auto capacity = runtime_storage_capacity(tables_.recording.region_count);
             for (auto &level : density_levels) level = std::make_unique<RuntimePrivateArray<runes::uint4>>(capacity);
             // A cursor may be attached after a geometry-only query filled slots.
             ready.store(false);

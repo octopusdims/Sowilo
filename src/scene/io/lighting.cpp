@@ -1,7 +1,7 @@
 #include "scene/io/scene_parser.hpp"
 #include "core/path.hpp"
 #include "light/environment.hpp"
-#include "texture/image_loader.hpp"
+#include "assets/image_loader.hpp"
 #include <cmath>
 #include <stdexcept>
 

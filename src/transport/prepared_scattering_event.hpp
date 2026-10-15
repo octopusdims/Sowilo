@@ -10,7 +10,7 @@ namespace sowilo::gpu::volume {
 // proposal masses use the same complete region set and local phase closures.
 class PreparedScatteringEvent {
     static constexpr unsigned region_capacity = volume_table::logical_region_limit;
-    RuntimeMediumRayQuery query_;
+    MediumRayQuery query_;
     // This event alone owns traversal scratch for its immutable RayPoint.
     // Repeated overflow visits reuse the active-set state, never another
     // event's cursor or a cache hidden behind the geometric descriptor.
@@ -136,18 +136,18 @@ class PreparedScatteringEvent {
         else
             cached();
     }
-    PreparedScatteringEvent(const GpuVolumeTables &tables, RuntimeMediumRayQuery query, RayPoint point, U medium,
+    PreparedScatteringEvent(const GpuVolumeTables &tables, MediumRayQuery query, RayPoint point, U medium,
                             QueryStatistics *statistics, bool moment)
         : query_(std::move(query)), state_(query_, QueryRole::Transport, false), point_(point), medium_(medium),
           statistics_(statistics), dual_hg_(tables.recording.dual_hg), rayleigh_(tables.recording.rayleigh),
           may_overflow_(tables.recording.may_overflow_region_cache), prepare_moment_(moment),
-          scattering_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
-          g_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
-          lobe_weight_(2u * runtime_region_storage_capacity(tables.recording.region_count)),
-          mass_(2u * runtime_region_storage_capacity(tables.recording.region_count)) {
+          scattering_(2u * runtime_storage_capacity(tables.recording.region_count)),
+          g_(2u * runtime_storage_capacity(tables.recording.region_count)),
+          lobe_weight_(2u * runtime_storage_capacity(tables.recording.region_count)),
+          mass_(2u * runtime_storage_capacity(tables.recording.region_count)) {
         if (rayleigh_)
             kind_ = std::make_unique<RuntimePrivateArray<std::uint32_t>>(
-                2u * runtime_region_storage_capacity(tables.recording.region_count));
+                2u * runtime_storage_capacity(tables.recording.region_count));
         prepare();
     }
 
@@ -161,11 +161,11 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, const RayPoint &point,
                             U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(
-              tables, RuntimeMediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
+              tables, MediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
               point, medium, statistics, moment) {}
     PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
                             U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
-        : PreparedScatteringEvent(tables, RuntimeMediumRayQuery{tables, aggregate, position, medium},
+        : PreparedScatteringEvent(tables, MediumRayQuery{tables, aggregate, position, medium},
                                   RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium,
                                   statistics, moment) {}
     const RayPoint &point() const { return point_; }

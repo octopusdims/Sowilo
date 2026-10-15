@@ -1,93 +1,14 @@
 #pragma once
-#include "core/math.hpp"
 #include "scene/volume_arena.hpp"
 #include "scene/region.hpp"
-#include "light/emitter_distribution.hpp"
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cmath>
-#include <limits>
-#include <map>
-#include <stdexcept>
-#include <tuple>
+#include "scene/region_plan.hpp"
+#include "assets/asset_table.hpp"
+#include "field/field_table.hpp"
+#include "medium/material_table.hpp"
+#include "medium/cell_table.hpp"
+#include "light/emitter_table.hpp"
 
 namespace sowilo {
-// One shared upload cursor. Domain encoders append in caller order and keep
-// the existing absolute words/meta/values indices.
-using DMatrix = std::array<double, 16>;
-using FieldKey = std::pair<const VolumeField *, std::array<float, 16>>;
-using MaterialKey = std::pair<const MediumMaterial *, std::array<float, 16>>;
-using CellKey = std::tuple<const DensityGrid *, const MediumMaterial *, std::array<float, 4>, double>;
-// Extinction rounding and the density precheck share this headroom. A wider
-// uploaded bound without the same precheck would overflow FP32.
-inline constexpr double coefficient_ulp_margin = 32. * std::numeric_limits<float>::epsilon();
-inline std::uint32_t index(std::size_t size) {
-    if (size >= volume_table::invalid) throw std::invalid_argument("volume table exceeds 32-bit index capacity");
-    return std::uint32_t(size);
-}
-inline runes::float4 row(Vec3 v, float w = 0.f) { return {v.x, v.y, v.z, w}; }
-inline Vec3 midpoint(Vec3 a, Vec3 b) {
-    return {float((double(a.x) + b.x) * .5), float((double(a.y) + b.y) * .5), float((double(a.z) + b.z) * .5)};
-}
-inline bool nonnegative(Vec3 v) { return finite(v) && v.x >= 0.f && v.y >= 0.f && v.z >= 0.f; }
-inline bool positive(Vec3 v) { return std::max({v.x, v.y, v.z}) > 0.f; }
-inline DMatrix double_matrix(const Mat4 &m) {
-    DMatrix result;
-    for (unsigned i = 0; i < 16; ++i) result[i] = m.values[i];
-    return result;
-}
-inline DMatrix inverse_double(const Mat4 &m) {
-    (void)inverse_affine(m);
-    const double a = m(0, 0), b = m(0, 1), c = m(0, 2), d = m(1, 0), e = m(1, 1), f = m(1, 2), g = m(2, 0), h = m(2, 1),
-                 i = m(2, 2);
-    const double determinant = linear_determinant(m);
-    DMatrix result{(e * i - f * h) / determinant,
-                   (c * h - b * i) / determinant,
-                   (b * f - c * e) / determinant,
-                   0,
-                   (f * g - d * i) / determinant,
-                   (a * i - c * g) / determinant,
-                   (c * d - a * f) / determinant,
-                   0,
-                   (d * h - e * g) / determinant,
-                   (b * g - a * h) / determinant,
-                   (a * e - b * d) / determinant,
-                   0,
-                   0,
-                   0,
-                   0,
-                   1};
-    for (unsigned r = 0; r < 3; ++r)
-        for (unsigned c0 = 0; c0 < 3; ++c0) result[r * 4 + 3] -= result[r * 4 + c0] * m(c0, 3);
-    return result;
-}
-inline DMatrix multiply(const DMatrix &a, const DMatrix &b) {
-    DMatrix result{};
-    for (unsigned r = 0; r < 4; ++r)
-        for (unsigned c = 0; c < 4; ++c)
-            for (unsigned k = 0; k < 4; ++k) result[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
-    return result;
-}
-inline Mat4 rounded(const DMatrix &m) {
-    Mat4 result;
-    for (unsigned i = 0; i < 16; ++i) result.values[i] = float(m[i]);
-    (void)inverse_affine(result);
-    return result;
-}
-inline Mat4 field_matrix(const FieldBinding &b, const Mat4 &query) {
-    return rounded(multiply(multiply(inverse_double(b.asset->index_to_object), inverse_double(b.field_to_material)),
-                            double_matrix(query)));
-}
-inline float upper(double x) {
-    if (x == 0.) return 0.f;
-    const auto v = std::nextafter(float(x * (1. + coefficient_ulp_margin)), INFINITY);
-    if (!std::isfinite(v) || x < 0.) throw std::invalid_argument("volume table extinction bound exceeds FP32 headroom");
-    return std::max(v, std::numeric_limits<float>::min());
-}
-inline float lower(double x) {
-    return x <= 0. ? 0.f : std::max(0.f, std::nextafter(float(x * (1. - coefficient_ulp_margin)), 0.f));
-}
 inline VolumeBounds world_bounds(const DMatrix &local_to_world, VolumeBounds local) {
     std::array<double, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
     std::array<double, 3> magnitude{};
@@ -191,12 +112,12 @@ struct VolumeTableCursor {
     std::vector<std::pair<std::uint32_t, VolumeEmissionProposal>> proposals;
     double total_bound = 0.;
     bool blackbody = false;
+    operator AssetTableCursor() { return {out, asset_rows, assets, out.asset_bytes}; }
+    operator FieldTableCursor() { return {out, field_rows, fields, constants, out.field_bytes, *this}; }
+    operator MaterialTableCursor() { return {out, material_rows, materials, *this}; }
+    operator CellTableCursor() { return {out, cells, out.cell_bytes}; }
+    operator EmitterTableCursor() { return {out, proposals, emitter_rows, out.emitter_bytes}; }
     VolumeTableCursor() { out.meta.resize(volume_table::header_rows); }
 };
 
-inline unsigned add_matrix(VolumeTableCursor &cursor, const Mat4 &m) {
-    const auto base = index(cursor.out.values.size());
-    for (unsigned r = 0; r < 3; ++r) cursor.out.values.push_back({m(r, 0), m(r, 1), m(r, 2), m(r, 3)});
-    return base;
-}
 } // namespace sowilo
