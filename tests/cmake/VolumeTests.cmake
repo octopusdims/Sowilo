@@ -14,6 +14,7 @@ set(volume_headers
     texture/upload_textures.hpp
     surface/prepare_materials.hpp
     assets/mesh.hpp
+    phasefunction/distribution.hpp
     phasefunction/model.hpp
     phasefunction/phase.hpp
     phasefunction/coating_hg.hpp

@@ -2,7 +2,7 @@
 #include "scene/query/ray_query_state.hpp"
 #include "medium/runtime_material.hpp"
 #include "scene/query_statistics.hpp"
-#include "phasefunction/phase_closure.hpp"
+#include "phasefunction/distribution.hpp"
 #include "core/pdf.hpp"
 
 namespace sowilo::gpu::volume {
@@ -42,19 +42,6 @@ class PreparedScatteringEvent {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, state_.geometry_failed());
         return geometry_failed_.load();
     }
-    template <class Visitor> void lobes(const RuntimePhase &p, Visitor &&visitor) const {
-        auto single = [&] { visitor(PhaseClosure{p.kind, p.g1}, Float{1.f}); };
-        if (dual_hg_)
-            if_else(
-                p.kind == unsigned(PhaseKind::DualHg),
-                [&] {
-                    visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
-                    visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
-                },
-                single);
-        else
-            single();
-    }
     Float proposal_mass(V3 coefficient, F weight) const {
         Var<float> result = 0.f;
         if_(scale_.load() > 0.f, [&] { result.store((maximum_component(coefficient) / scale_.load()) * weight); });
@@ -75,9 +62,9 @@ class PreparedScatteringEvent {
         if_else(
             overflow_.load(),
             [&] {
-                const auto traversal_failed = visit_physical([&](V3 coefficient, const RuntimePhase &p) {
+                const auto traversal_failed = visit_physical([&](V3 coefficient, const PhaseParameters &p) {
                     const auto normalized = safe_divide(coefficient, total_.load());
-                    lobes(p, [&](const PhaseClosure &closure, F weight) {
+                    for_each_phase_lobe(p, dual_hg_, [&](const PhaseClosure &closure, F weight) {
                         visitor(normalized, closure, weight, proposal_mass(coefficient, weight));
                     });
                 });
@@ -97,12 +84,12 @@ class PreparedScatteringEvent {
         }
     }
     void prepare() {
-        const auto failed = visit_physical([&](V3 coefficient, const RuntimePhase &p) {
+        const auto failed = visit_physical([&](V3 coefficient, const PhaseParameters &p) {
             total_.store(total_.load() + coefficient);
             scale_.store(maximum(scale_.load(), maximum_component(coefficient)));
             const auto fits = region_count_.load() < region_capacity;
             if_(!fits, [&] { overflow_.store(true); });
-            lobes(p, [&](const PhaseClosure &closure, F weight) {
+            for_each_phase_lobe(p, dual_hg_, [&](const PhaseClosure &closure, F weight) {
                 if_(fits, [&] {
                     scattering_.write(lobe_count_.load(), coefficient);
                     g_.write(lobe_count_.load(), closure.g);

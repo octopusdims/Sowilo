@@ -1,7 +1,7 @@
 #pragma once
 #include "medium/runtime_density.hpp"
 #include "medium/blackbody.hpp"
-#include "medium/phase_descriptor.hpp"
+#include "phasefunction/distribution.hpp"
 
 namespace sowilo::gpu::volume {
 struct RuntimeCoefficients {
@@ -76,11 +76,7 @@ inline RuntimeCoefficients runtime_coefficients(const MediumDataView &region, V3
         });
     return result;
 }
-struct RuntimePhase {
-    UInt kind;
-    Float g1, g2, weight;
-};
-inline RuntimePhase runtime_phase(const MediumDataView &region, V3 local) {
+inline PhaseParameters runtime_phase(const MediumDataView &region, V3 local) {
     Var<std::uint32_t> kind = unsigned(PhaseKind::Hg);
     Var<float> g1 = extract<3>(region.emission()), g2 = 0.f, weight = 1.f;
     if (!region.tables.recording.may_have_region(volume_table::Material))

@@ -1,4 +1,7 @@
 # Camera, material, light and integrator suites
+add_executable(sowilo_phasefunction_consumer_tests phasefunction_consumer_tests.cpp)
+target_link_libraries(sowilo_phasefunction_consumer_tests PRIVATE sowilo_core Runes::Interpreter)
+add_test(NAME sowilo.phasefunction_consumer.interpreter COMMAND sowilo_phasefunction_consumer_tests)
 add_executable(sowilo_light_consumer_tests light_consumer_tests.cpp)
 target_link_libraries(sowilo_light_consumer_tests PRIVATE sowilo_lights)
 add_test(NAME sowilo.light_consumer COMMAND sowilo_light_consumer_tests)
