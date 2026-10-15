@@ -4,10 +4,10 @@
 #include "camera/camera.hpp"
 #include "scene/render_settings.hpp"
 #include "film/response.hpp"
-#include "sampler/filter_sampling.hpp"
+#include "sampler/filter/sampling.hpp"
 #include "light/light_set.hpp"
-#include "sampler/light_sampler.hpp"
-#include "sampler/sampler.hpp"
+#include "sampler/light/sampler.hpp"
+#include "sampler/sequence/sampler.hpp"
 #include "scene/resources.hpp"
 
 namespace sowilo {

@@ -3,7 +3,7 @@
 #include "scene/scene.hpp"
 #include "integrator/light_sampling.hpp"
 #include "reference/finite_light_endpoint.hpp"
-#include "sampler/light_selection.hpp"
+#include "sampler/light/selection.hpp"
 #include "integrator/path_samples.hpp"
 #include "test_device.hpp"
 
@@ -467,7 +467,7 @@ void source_selection(Device &device) {
             const auto count = counts[c];
             out.write(i * unsigned(counts.size()) + c, gpu::select_uniform_light(count, word));
         }
-        high.write(i, gpu::light_sampler_detail::multiply_high(word, UInt{0xffffffffu}));
+        high.write(i, gpu::multiply_high(word, UInt{0xffffffffu}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

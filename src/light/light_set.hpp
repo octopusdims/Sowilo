@@ -1,26 +1,18 @@
 #pragma once
 
 #include "light/area.hpp"
+#include "light/selection_input.hpp"
 #include "light/analytic.hpp"
 #include "light/environment_distribution.hpp"
 
 
 namespace sowilo {
-inline constexpr std::uint32_t invalid_light_id = ~std::uint32_t{0};
-enum class LightKind : std::uint32_t { Area, Environment, Analytic };
-
-struct HostLight {
-    LightKind kind{};
-    std::uint32_t index{};
-    Vec3 lower{}, upper{};
-    double power{};
-};
-
 // This is the sole assignment of light IDs. Each nonblack emitting triangle is
 // one area light; nonblack analytic lights have one ID each. An enabled
 // environment has an ID even when its image is black.
 // Selection distributions consume this collection without assigning new IDs.
 struct HostLightSet {
+    operator LightSelectionInput() const { return {lights, environment_id, scene_lower, scene_upper}; }
     std::vector<HostLight> lights;
     std::vector<runes::uint2> area_triangles;
     std::vector<std::uint32_t> instance_offsets, triangle_lights;

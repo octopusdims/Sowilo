@@ -6,7 +6,7 @@ if(SOWILO_CPU_DESCRIPTIONS_ONLY)
 endif()
 
 add_library(sowilo_render_resources STATIC resources.cpp)
-target_link_libraries(sowilo_render_resources PUBLIC sowilo_scene_resources sowilo_light_sampler sowilo_sampler sowilo_film)
+target_link_libraries(sowilo_render_resources PUBLIC sowilo_scene_resources sowilo_light_sampler sowilo_sampler sowilo_filter_sampler sowilo_film)
 
 add_library(sowilo_path_renderer STATIC path_renderer.cpp)
 target_link_libraries(sowilo_path_renderer PUBLIC sowilo_integrator sowilo_render_resources)

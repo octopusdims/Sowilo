@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sampler/sampler.hpp"
+#include "sampler/sequence/sampler.hpp"
 #include <array>
 
 namespace sowilo::path_sampling {

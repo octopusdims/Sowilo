@@ -1,4 +1,4 @@
-#include "sampler/sampler.hpp"
+#include "sampler/sequence/sampler.hpp"
 #include "core/runes.hpp"
 #include <span>
 #include <stdexcept>

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "sampler/settings.hpp"
+#include "sampler/sequence/settings.hpp"
 #include "core/dsl_math.hpp"
-#include "sampler/independent.hpp"
-#include "sampler/sobol.hpp"
+#include "sampler/sequence/independent.hpp"
+#include "sampler/sequence/sobol.hpp"
 #include <utility>
 #include <variant>
 #include <functional>

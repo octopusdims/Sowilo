@@ -1,4 +1,11 @@
 # Camera, material, light and integrator suites
+foreach(domain IN ITEMS sequence light_selection filter)
+    add_executable(sowilo_${domain}_consumer_tests ${domain}_consumer_tests.cpp)
+    add_test(NAME sowilo.${domain}_consumer.interpreter COMMAND sowilo_${domain}_consumer_tests)
+endforeach()
+target_link_libraries(sowilo_sequence_consumer_tests PRIVATE sowilo_sampler Runes::Interpreter)
+target_link_libraries(sowilo_light_selection_consumer_tests PRIVATE sowilo_light_sampler Runes::Interpreter)
+target_link_libraries(sowilo_filter_consumer_tests PRIVATE sowilo_filter_sampler Runes::Interpreter)
 add_executable(sowilo_phasefunction_consumer_tests phasefunction_consumer_tests.cpp)
 target_link_libraries(sowilo_phasefunction_consumer_tests PRIVATE sowilo_core Runes::Interpreter)
 add_test(NAME sowilo.phasefunction_consumer.interpreter COMMAND sowilo_phasefunction_consumer_tests)
@@ -54,3 +61,6 @@ foreach(suite IN ITEMS film_response numerical_diagnostics camera sampling matte
         surface_mapping shared_geometry)
     add_test(NAME sowilo.${suite}.interpreter COMMAND sowilo_${suite}_tests interpreter)
 endforeach()
+add_executable(sowilo_analytic_light_consumer_tests analytic_light_consumer_tests.cpp)
+target_link_libraries(sowilo_analytic_light_consumer_tests PRIVATE sowilo_core Runes::Interpreter)
+add_test(NAME sowilo.analytic_light_consumer.interpreter COMMAND sowilo_analytic_light_consumer_tests)

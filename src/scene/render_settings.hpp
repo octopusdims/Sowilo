@@ -1,7 +1,8 @@
 #pragma once
 #include "film/aov.hpp"
 #include "integrator/settings.hpp"
-#include "sampler/settings.hpp"
+#include "sampler/sequence/settings.hpp"
+#include "sampler/light/settings.hpp"
 #include "transport/settings.hpp"
 #include <cstdint>
 #include <stdexcept>

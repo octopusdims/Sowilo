@@ -1,7 +1,8 @@
 #pragma once
 
-#include "sampler/settings.hpp"
-#include "light/light_set.hpp"
+#include "sampler/light/settings.hpp"
+#include "light/selection_input.hpp"
+#include <runes/runtime.hpp>
 #include <variant>
 
 namespace sowilo {
@@ -29,5 +30,5 @@ struct GpuLightSampler {
 
 // BVH preparation requires environment_id to be invalid_light_id or the index
 // of an Environment entry. The environment may appear anywhere in the set.
-[[nodiscard]] GpuLightSampler prepare_light_sampler(const runes::Device &, const HostLightSet &, LightSamplerKind);
+[[nodiscard]] GpuLightSampler prepare_light_sampler(const runes::Device &, const LightSelectionInput &, LightSamplerKind);
 } // namespace sowilo

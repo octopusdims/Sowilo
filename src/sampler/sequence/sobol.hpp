@@ -1,5 +1,5 @@
 #pragma once
-#include "sampler/sobol_directions.hpp"
+#include "sampler/sequence/sobol_directions.hpp"
 #include <array>
 #include <cstdint>
 #include <runes/dsl.hpp>

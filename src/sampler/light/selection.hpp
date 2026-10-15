@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sampler/light_sampler.hpp"
+#include "sampler/light/sampler.hpp"
 #include "sampler/light/uniform.hpp"
 #include "sampler/light/power.hpp"
 #include "sampler/light/bvh.hpp"

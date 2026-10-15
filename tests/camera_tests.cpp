@@ -1,6 +1,6 @@
 #include "camera/perspective.hpp"
 #include "core/pcg.hpp"
-#include "sampler/filter_sampling.hpp"
+#include "sampler/filter/sampling.hpp"
 #include "test_device.hpp"
 #include <iostream>
 #include <limits>

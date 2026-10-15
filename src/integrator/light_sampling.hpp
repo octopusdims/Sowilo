@@ -4,8 +4,9 @@
 #include "light/light_sample_reference.hpp"
 
 #include "light/light_set.hpp"
-#include "sampler/light_selection.hpp"
+#include "sampler/light/selection.hpp"
 #include "light/area_sampling.hpp"
+#include "light/analytic_sampling.hpp"
 #include "light/environment_sampling.hpp"
 
 namespace sowilo::gpu {
@@ -95,47 +96,23 @@ inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightS
             const auto intensity = lights.analytic_intensity->read(id);
             const auto kind = extract<3>(p);
             result.pdf.store(discrete_pdf(selected.pmf));
-            if_else(
-                kind == float(AnalyticLightKind::Directional),
+            sample_analytic_light(kind, p, d, intensity, [&] { return reference.position.load(); },
+                {result.valid, result.finite, result.wi, result.radiance},
+                [&](F distance2) {
+                    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance2));
+                },
                 [&] {
-                    result.valid.store(true);
-                    result.wi.store(-xyz(d));
-                    result.radiance.store(xyz(intensity));
                     result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(),
                                                               result.wi.load(), reference.position_error.load()),
                                             result.wi.load(), Float{0.f}, Float{ray_max}});
                 },
                 [&] {
-                    result.finite.store(true);
-                    const auto delta = xyz(p) - reference.position.load();
-                    const auto distance2 = dot3(delta, delta);
-                    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance2));
-                    if_((distance2 > 0.f) & isfinite(distance2), [&] {
-                        result.wi.store(scale(delta, 1.f / sqrt(distance2)));
-                        Var<float> falloff = 1.f;
-                        if_(kind == float(AnalyticLightKind::Spot), [&] {
-                            const auto cosine = dot3(-result.wi.load(), xyz(d));
-                            if_else(
-                                extract<3>(intensity) == extract<3>(d),
-                                [&] {
-                                    falloff.store(0.f);
-                                    if_(cosine >= extract<3>(d), [&] { falloff.store(1.f); });
-                                },
-                                [&] {
-                                    const auto t = clamp(
-                                        (cosine - extract<3>(d)) / (extract<3>(intensity) - extract<3>(d)), 0.f, 1.f);
-                                    falloff.store(t * t * t * t);
-                                });
-                        });
-                        result.valid.store(falloff.load() > 0.f);
-                        result.radiance.store(scale(xyz(intensity), falloff.load() / distance2));
-                        const auto origin = offset_ray_origin(reference.position.load(), reference.ng.load(),
-                                                              result.wi.load(), reference.position_error.load());
-                        const auto connection = xyz(p) - origin;
-                        const auto distance = sqrt(dot3(connection, connection));
-                        result.shadow.store(
-                            Ray{origin, scale(connection, 1.f / distance), Float{0.f}, next_float_down(distance)});
-                    });
+                    const auto origin = offset_ray_origin(reference.position.load(), reference.ng.load(),
+                                                          result.wi.load(), reference.position_error.load());
+                    const auto connection = xyz(p) - origin;
+                    const auto distance = sqrt(dot3(connection, connection));
+                    result.shadow.store(
+                        Ray{origin, scale(connection, 1.f / distance), Float{0.f}, next_float_down(distance)});
                 });
         });
     return result;

@@ -1,4 +1,4 @@
-#include "sampler/light_sampler.hpp"
+#include "sampler/light/sampler.hpp"
 #include "core/runes.hpp"
 #include <algorithm>
 #include <limits>
@@ -8,7 +8,7 @@
 namespace sowilo {
 namespace {
 constexpr float minimum_branch_probability = 0x1p-20f;
-std::vector<double> normalized_power(const HostLightSet &lights) {
+std::vector<double> normalized_power(const LightSelectionInput &lights) {
     double total = 0.;
     for (const auto &light : lights.lights) {
         if (!std::isfinite(light.power) || light.power < 0.)
@@ -23,7 +23,7 @@ std::vector<double> normalized_power(const HostLightSet &lights) {
     return result;
 }
 
-GpuPowerLightSampler prepare_power(const runes::Device &device, const HostLightSet &lights) {
+GpuPowerLightSampler prepare_power(const runes::Device &device, const LightSelectionInput &lights) {
     GpuPowerLightSampler result;
     if (lights.lights.empty()) return result;
     const auto power = normalized_power(lights);
@@ -67,7 +67,7 @@ GpuPowerLightSampler prepare_power(const runes::Device &device, const HostLightS
     return result;
 }
 
-GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &lights) {
+GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelectionInput &lights) {
     GpuBvhLightSampler result;
     result.environment = lights.environment_id != invalid_light_id;
     if (result.environment && (lights.environment_id >= lights.lights.size() ||
@@ -147,7 +147,7 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const HostLightSet &
 }
 } // namespace
 
-GpuLightSampler prepare_light_sampler(const runes::Device &device, const HostLightSet &lights, LightSamplerKind kind) {
+GpuLightSampler prepare_light_sampler(const runes::Device &device, const LightSelectionInput &lights, LightSamplerKind kind) {
     const auto count = static_cast<std::uint32_t>(lights.lights.size());
     switch (kind) {
     case LightSamplerKind::Uniform:
