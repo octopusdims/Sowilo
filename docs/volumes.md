@@ -24,7 +24,7 @@ The independent `tests/cpu_consumer` CMake entry point requires none of them.
 values without constructing a density hierarchy. `FieldAsset` is immutable through
 shared const references; `FieldBinding` adds placement in material coordinates.
 `field.hpp` describes the bounded field expressions and their verified ranges;
-`field/field_table.hpp` encodes shared programs and `field/runtime_field.hpp` evaluates them.
+`field/field_table.hpp` encodes shared programs and `field/field_runtime.hpp` evaluates them.
 `density_grid.cpp` adds nonnegative, zero-background support and acceleration.
 `DensityGrid::bounds()` and `maximum()` expose
 field queries without requiring callers to know the hierarchy's root layout.
@@ -37,7 +37,7 @@ and a span-based upload interface, with validation, shared asset uploads and
 metrics implemented in `sowilo_volume_assembly`.
 Renderer preparation uses `upload_compact_volumes`: `volume_arena.cpp` packs
 shared scalar assets, field/material programs and placed regions into three
-pooled buffers. `runtime_volumes.cpp` adds separate two-buffer physical and
+pooled buffers. `volumes_runtime.cpp` adds separate two-buffer physical and
 emitter BVHs. `runtime_*` queries consume those tables through the existing
 transport entry points. Region count changes table rows rather than descriptor
 count or recorded loops. The captured-region uploader and its field/phase/density

@@ -15,12 +15,17 @@ struct MediumRecordingCapabilities : FieldRecordingCapabilities {
         return nonconstant_material_fields[static_cast<unsigned>(role)];
     }
 };
+struct MediumTableLayout {
+    FieldTableLayout fields;
+    TableDirectoryEntry materials, blackbody;
+};
 struct MediumTableView {
     const runes::Buffer<std::uint32_t> &words;
     const runes::Buffer<runes::uint4> &meta;
     const runes::Buffer<runes::float4> &values;
     const MediumRecordingCapabilities &recording;
-    operator FieldTableView() const { return {words, meta, values, recording}; }
+    MediumTableLayout layout;
+    operator FieldTableView() const { return {words, meta, values, recording, layout.fields}; }
 };
 } // namespace sowilo
 namespace sowilo::gpu::volume {
@@ -43,8 +48,11 @@ struct MediumDataView {
         return table_transform(tables, value_base + volume_table::region_local_to_temperature, p, point);
     }
     UInt4 material(unsigned row = 0) const {
-        const auto header = tables.meta->read(0u);
-        return tables.meta->read(extract<2>(header) + material_id * volume_table::material_meta_stride + row);
+        // Keep the header load before index arithmetic, but extract its base
+        // at the original expression point to preserve the recorded graph.
+        const auto header = tables.meta->read(tables.layout.materials.row);
+        return tables.meta->read(tables.layout.materials.component_value(header) +
+                                 material_id * volume_table::material_meta_stride + row);
     }
     UInt4 cell(U index) const { return tables.meta->read(cells + index); }
     Float4 cell_value(U index, unsigned row) const { return tables.values->read(extract<1>(cell(index)) + row); }

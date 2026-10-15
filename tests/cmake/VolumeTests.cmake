@@ -8,12 +8,16 @@ target_link_libraries(sowilo_volume_reference PUBLIC sowilo_volume_assembly PRIV
 # Keep the migrated table and query headers self-contained without inheriting
 # NanoVDB/OpenVDB include directories from scene assembly or test consumers.
 set(volume_headers
+    light/analytic_sampling.hpp
+    film/filter_evaluation.hpp
+    film/gpu_film.hpp
+    sampler/sequence/sampler.hpp
+    sampler/light/selection.hpp
+    sampler/filter/sampling.hpp
     light/prepare_lights.hpp
-    texture/program.hpp
     texture/gpu_textures.hpp
     texture/upload_textures.hpp
     surface/prepare_materials.hpp
-    assets/mesh.hpp
     phasefunction/distribution.hpp
     phasefunction/model.hpp
     phasefunction/phase.hpp
@@ -29,7 +33,6 @@ set(volume_headers
     texture/upload_images.hpp
     renderer/resources.hpp
     renderer/path_renderer.hpp
-    renderer/session.hpp
     scene/aggregate.hpp
     scene/gpu_volume_tables.hpp
     scene/gpu_volumes.hpp
@@ -37,28 +40,19 @@ set(volume_headers
     scene/region.hpp
     scene/region_plan.hpp
     scene/region_record.hpp
-    scene/runtime_volumes.hpp
+    scene/volumes_runtime.hpp
     scene/volume_arena.hpp
     scene/volume_package_layout.hpp
     scene/volume_table_cursor.hpp
-    assets/asset_table.hpp
-    field/field_table.hpp
-    medium/material_table.hpp
-    medium/cell_table.hpp
-    medium/local_plan.hpp
-    medium/support.hpp
-    medium/validation.hpp
     light/emitter_table.hpp
     field/table_view.hpp
-    field/runtime_field.hpp
+    field/field_runtime.hpp
     medium/control_cell.hpp
     transport/interval.hpp
     transport/traversal.hpp
     medium/data_view.hpp
-    medium/local_record.hpp
-    medium/runtime_density.hpp
-    medium/medium.hpp
-    medium/runtime_material.hpp
+    medium/density_runtime.hpp
+    medium/material_runtime.hpp
     medium/extinction_interval.hpp
     medium/interval_bounds.hpp)
 file(GLOB scene_query_headers CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/src"

@@ -1,6 +1,6 @@
 #pragma once
 #include "core/numerical_diagnostics.hpp"
-#include "medium/runtime_density.hpp"
+#include "medium/density_runtime.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/gpu_volume_tables.hpp"
 #include <limits>

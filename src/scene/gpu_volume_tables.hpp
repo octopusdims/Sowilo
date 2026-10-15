@@ -13,13 +13,14 @@ struct VolumeRecordingCapabilities : MediumRecordingCapabilities {
 };
 // Scene owns the immutable shared buffers; domain views borrow them without
 // extra uploads or recording work. Offsets use rows, NanoVDB addresses bytes.
+inline constexpr MediumTableLayout scene_volume_layout{{{1u, 0u}, {1u, 2u}}, {0u, 2u}, {2u, 2u}};
 struct GpuVolumeTables {
     runes::Buffer<std::uint32_t> words;
     runes::Buffer<runes::uint4> meta;
     runes::Buffer<runes::float4> values;
     VolumeRecordingCapabilities recording;
-    operator FieldTableView() const { return {words, meta, values, recording}; }
-    operator MediumTableView() const { return {words, meta, values, recording}; }
+    operator FieldTableView() const { return {words, meta, values, recording, scene_volume_layout.fields}; }
+    operator MediumTableView() const { return {words, meta, values, recording, scene_volume_layout}; }
 };
 } // namespace sowilo
 namespace sowilo::gpu::volume {
@@ -50,7 +51,7 @@ struct TableRegion {
     explicit TableRegion(const GpuVolumeTables &tables, U index)
         : TableRegion(tables, index, read_metadata(tables, index)) {}
     MediumDataView local_medium() const {
-        return {{tables.words, tables.meta, tables.values, tables.recording}, flags, material_id, density_asset,
+        return {static_cast<MediumTableView>(tables), flags, material_id, density_asset,
                 cells, cell_count, value_base, temperature_asset};
     }
     operator MediumDataView() const { return local_medium(); }

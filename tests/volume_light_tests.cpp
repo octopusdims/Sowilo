@@ -13,7 +13,7 @@
 #include "test_device.hpp"
 #include "volume_test_upload.hpp"
 #include "reference/volume_emitter.hpp"
-#include "scene/runtime_volumes.hpp"
+#include "scene/volumes_runtime.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>
 #include <bit>

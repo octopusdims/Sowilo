@@ -1,5 +1,5 @@
 #include "scene/volume_arena.hpp"
-#include "medium/runtime_material.hpp"
+#include "medium/material_runtime.hpp"
 #include "medium/density_grid.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>

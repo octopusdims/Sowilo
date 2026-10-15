@@ -1,6 +1,6 @@
 #pragma once
 #include "medium/data_view.hpp"
-#include "field/runtime_field.hpp"
+#include "field/field_runtime.hpp"
 
 namespace sowilo::gpu::volume {
 inline Float3 runtime_material_field_value(const MediumTableView &tables, U field_id, V3 point,

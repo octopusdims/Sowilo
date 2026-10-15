@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/runtime_volumes.hpp"
+#include "scene/volumes_runtime.hpp"
 #include "scene/placed_volume.hpp"
 #include "medium/control_settings.hpp"
 #include <runes/runtime.hpp>

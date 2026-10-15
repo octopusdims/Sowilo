@@ -1,6 +1,6 @@
 #pragma once
-#include "field/runtime_field.hpp"
-#include "medium/runtime_material.hpp"
+#include "field/field_runtime.hpp"
+#include "medium/material_runtime.hpp"
 #include "scene/query/region_capability.hpp"
 #include "medium/extinction_interval.hpp"
 #include "transport/proposal_interval.hpp"

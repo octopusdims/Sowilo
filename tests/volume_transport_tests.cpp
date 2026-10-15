@@ -19,7 +19,7 @@
 #include "volume_test_upload.hpp"
 #include "scene/volume_arena.hpp"
 #include "reference/volume_traversal.hpp"
-#include "scene/runtime_volumes.hpp"
+#include "scene/volumes_runtime.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <algorithm>
 #include <bit>

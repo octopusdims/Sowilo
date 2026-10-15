@@ -28,7 +28,7 @@ rendering operation; use these implementation boundaries for changes:
 | --- | --- |
 | Scene fields and CPU preparation | `field/`, `medium/`, `scene/volume_arena*` |
 | Packed layout and device access | `scene/gpu_volume_tables.hpp`, `field/arena_nano_reader.hpp` |
-| Pointwise fields and materials | `field/runtime_field.hpp`, `medium/runtime_material.hpp` |
+| Pointwise fields and materials | `field/field_runtime.hpp`, `medium/material_runtime.hpp` |
 | Region geometry and aggregate visitors | `scene/query/region_geometry.hpp` |
 | Immutable ray description and query role | `scene/query/medium_ray_query.hpp` |
 | Active regions, interval certificates and density cache | `scene/query/ray_query_state.hpp` |

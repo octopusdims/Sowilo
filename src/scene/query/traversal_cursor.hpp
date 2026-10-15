@@ -1,5 +1,5 @@
 #pragma once
-#include "medium/runtime_material.hpp"
+#include "medium/material_runtime.hpp"
 #include "scene/query/ray_query_state.hpp"
 #include "scene/query/region_capability.hpp"
 #include "scene/query_statistics.hpp"

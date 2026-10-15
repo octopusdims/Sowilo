@@ -4,7 +4,7 @@
 #include "reference/volume_traversal.hpp"
 #include "transport/prepared_scattering_event.hpp"
 #include "integrator/statistics.hpp"
-#include "light/runtime_emitter_sampling.hpp"
+#include "light/emitter_sampling_runtime.hpp"
 #include "transport/phase_mixture.hpp"
 #include "reference/volume_phase.hpp"
 #include "reference/volume_emitter.hpp"

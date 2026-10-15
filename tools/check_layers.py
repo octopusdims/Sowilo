@@ -23,7 +23,7 @@ LOWER = {
     "renderer": {"core", "camera", "film", "integrator", "scene", "sampler"},
 }
 CPU_TARGETS = {"sowilo_core", "sowilo_mesh_data", "sowilo_field", "sowilo_geometry",
-               "sowilo_film", "sowilo_session_state", "sowilo_texture_program"}
+               "sowilo_film", "sowilo_session_state", "sowilo_texture_program", "sowilo_images"}
 RETIRED = {"volume", "sampling", "runtime", "prepare", "model", "device", "tables", "layout"}
 FORBIDDEN_CPU = re.compile(r"runes(?:::|_)(?:runtime|dsl|core|raytracing|cpu|vulkan|metal|gui)|"
                            r"nlohmann|nanovdb|openvdb|sowilo_(?:exr|stb|.*_io)|embree|llvm|glfw", re.I)
@@ -103,6 +103,13 @@ def main() -> int:
             allowed = LOWER.get(domain)
             if allowed is not None and dep != domain and dep not in allowed:
                 errors.append(f"include boundary: {rel} -> {dependency}")
+            if domain == "sampler":
+                family = path.relative_to(src).parts[1]
+                permitted = dependency.startswith(f"sampler/{family}/") or dep == "core"
+                permitted |= family == "light" and dependency == "light/selection_input.hpp"
+                permitted |= family == "filter" and dependency in {"film/filter.hpp", "film/filter_evaluation.hpp"}
+                if family not in {"sequence", "light", "filter"} or not permitted:
+                    errors.append(f"sampler domain boundary: {rel} -> {dependency}")
             if domain == "light" and dep == "scene" and dependency not in {
                 "scene/gpu_volume_tables.hpp", "scene/aggregate.hpp"
             } and not dependency.startswith("scene/query/"):
@@ -128,6 +135,37 @@ def main() -> int:
             if current in forbidden or current.startswith("scene/io/"):
                 errors.append(f"query/build transitive boundary: {start} -> {current}")
             pending.extend(graph.get(current, ()))
+
+    # Independent consumers must exercise only their declared production domain,
+    # including indirect includes. Missing fixtures are allowed for negative tests.
+    consumer_domains = {
+        "phasefunction": {"core", "phasefunction"},
+        "sequence": {"core", "sampler/sequence"},
+        "light_selection": {"core", "sampler/light", "light/selection_input.hpp"},
+        "filter": {"core", "sampler/filter", "film"},
+        "analytic_light": {"core", "light/analytic.hpp", "light/analytic_sampling.hpp"},
+        "texture": {"core", "texture", "assets"},
+        "field_medium": {"core", "field", "medium", "assets", "phasefunction"},
+        "film_producer": {"core", "film"},
+    }
+    for consumer, permitted in consumer_domains.items():
+        entry = root / f"tests/{consumer}_consumer_tests.cpp"
+        if not entry.is_file():
+            continue
+        pending, seen = [entry], set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            for include in INCLUDE.findall(current.read_text(encoding="utf-8")):
+                resolved = resolve(current, include)
+                if not resolved or not resolved.is_relative_to(src) or resolved.is_relative_to(src / "runes"):
+                    continue
+                dependency = resolved.relative_to(src).as_posix()
+                if not any(dependency == domain or dependency.startswith(domain + "/") for domain in permitted):
+                    errors.append(f"independent consumer boundary: {consumer} -> {dependency}")
+                pending.append(resolved)
 
     # The standalone consumer is also a transitive CPU-header contract.
     pending = [root / "tests/cpu_consumer/main.cpp"]
@@ -176,6 +214,21 @@ def main() -> int:
             if current != start and FORBIDDEN_CPU.search(current):
                 errors.append(f"CPU target transitive dependency: {' -> '.join(trail)}")
             pending.extend((dep, trail + [dep]) for dep in targets.get(current, ()))
+    independent_targets = {
+        "sowilo_sampler": {"sowilo_core"},
+        "sowilo_light_sampler": {"sowilo_core"},
+        "sowilo_filter_sampler": {"sowilo_core"},
+    }
+    for start, allowed in independent_targets.items():
+        pending, seen = list(targets.get(start, ())), set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current.startswith("sowilo_") and current not in allowed:
+                errors.append(f"sampler target transitive dependency: {start} -> {current}")
+            pending.extend(targets.get(current, ()))
     for label, dependencies in (("header", graph), ("target", targets)):
         found = cycle(dependencies)
         if found:

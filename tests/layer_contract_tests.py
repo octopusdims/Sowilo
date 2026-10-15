@@ -58,6 +58,32 @@ class LayerContracts(unittest.TestCase):
             ("sowilo_core", "src", "INTERFACE_LINK_LIBRARIES", "bridge"),
             ("bridge", "vendor", "INTERFACE_LINK_LIBRARIES", "$<LINK_ONLY:Runes::Runtime>")])
 
+    def test_sampler_domains_are_independent(self):
+        self.rejected({"src/sampler/sequence/sampler.hpp": '#include "sampler/light/settings.hpp"',
+                       "src/sampler/light/settings.hpp": ""}, "sampler domain boundary")
+
+    def test_sampler_light_cannot_import_complete_lights(self):
+        self.rejected({"src/sampler/light/sampler.hpp": '#include "light/light_set.hpp"',
+                       "src/light/light_set.hpp": ""}, "sampler domain boundary")
+
+    def test_sampler_filter_cannot_import_execution(self):
+        self.rejected({"src/sampler/filter/distribution.hpp": '#include "film/gpu_film.hpp"',
+                       "src/film/gpu_film.hpp": ""}, "sampler domain boundary")
+
+    def test_light_selection_target_cannot_reacquire_builder(self):
+        self.rejected({}, "sampler target transitive dependency", [
+            ("sowilo_light_sampler", "src/sampler", "LINK_LIBRARIES", "bridge"),
+            ("bridge", "vendor", "INTERFACE_LINK_LIBRARIES", "sowilo_lights")])
+
+    def test_images_cannot_reacquire_codec(self):
+        self.rejected({}, "CPU target transitive dependency", [
+            ("sowilo_images", "src/texture", "LINK_LIBRARIES", "sowilo_image_io")])
+
+    def test_consumer_transitive_scene_dependency(self):
+        self.rejected({"tests/field_medium_consumer_tests.cpp": '#include "medium/helper.hpp"',
+                       "src/medium/helper.hpp": '#include "scene/scene.hpp"', "src/scene/scene.hpp": ""},
+                      "independent consumer boundary: field_medium -> scene/scene.hpp")
+
     def test_target_cycle(self):
         self.rejected({}, "target cycle:", [
             ("sowilo_field_a", "src/field", "LINK_LIBRARIES", "sowilo_field_b"),

@@ -21,7 +21,7 @@ add_library(sowilo_volume_assembly STATIC
     aggregate.cpp
     gpu_volumes.cpp
     volume_arena.cpp
-    runtime_volumes.cpp)
+    volumes_runtime.cpp)
 target_link_libraries(sowilo_volume_assembly PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium Runes::Runtime)
 
 add_library(sowilo_scene_materials STATIC build_materials.cpp)

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/dsl_math.hpp"
+#include "core/dsl_table.hpp"
 #include "core/runtime_private_array.hpp"
 #include "field/field_record.hpp"
 #include "assets/asset_record.hpp"
@@ -13,11 +13,15 @@ struct FieldRecordingCapabilities {
 };
 // Borrowed immutable buffers and field-local recording bounds. Constructing this
 // view does not record expressions, load metadata, or allocate device storage.
+struct FieldTableLayout {
+    TableDirectoryEntry assets, fields;
+};
 struct FieldTableView {
     const runes::Buffer<std::uint32_t> &words;
     const runes::Buffer<runes::uint4> &meta;
     const runes::Buffer<runes::float4> &values;
     const FieldRecordingCapabilities &recording;
+    FieldTableLayout layout;
 };
 } // namespace sowilo
 namespace sowilo::gpu::volume {
@@ -32,9 +36,9 @@ inline Float3 table_transform(const FieldTableView &tables, U row, V3 p, bool po
     return make_float3(dot(x), dot(y), dot(z));
 }
 inline UInt4 table_asset(const FieldTableView &tables, U id) {
-    return tables.meta->read(extract<0>(tables.meta->read(1u)) + id);
+    return tables.meta->read(tables.layout.assets.read(tables.meta) + id);
 }
 inline UInt4 table_field(const FieldTableView &tables, U id) {
-    return tables.meta->read(extract<2>(tables.meta->read(1u)) + id);
+    return tables.meta->read(tables.layout.fields.read(tables.meta) + id);
 }
 } // namespace sowilo::gpu::volume

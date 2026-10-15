@@ -1,8 +1,8 @@
 #pragma once
 #include "reference/density_sampling.hpp"
 #include "light/emitter_query_types.hpp"
-#include "light/runtime_emitter_sampling.hpp"
-#include "scene/runtime_volumes.hpp"
+#include "light/emitter_sampling_runtime.hpp"
+#include "scene/volumes_runtime.hpp"
 #include "transport/tracking_common.hpp"
 #include "core/pdf.hpp"
 

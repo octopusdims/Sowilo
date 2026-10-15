@@ -1,6 +1,6 @@
 #pragma once
 #include "scene/query/ray_query_state.hpp"
-#include "medium/runtime_material.hpp"
+#include "medium/material_runtime.hpp"
 #include "scene/query_statistics.hpp"
 #include "phasefunction/distribution.hpp"
 #include "core/pdf.hpp"

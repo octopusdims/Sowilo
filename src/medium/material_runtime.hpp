@@ -1,5 +1,5 @@
 #pragma once
-#include "medium/runtime_density.hpp"
+#include "medium/density_runtime.hpp"
 #include "medium/blackbody.hpp"
 #include "phasefunction/distribution.hpp"
 
@@ -41,7 +41,7 @@ inline Float3 runtime_emission_from_absorption(const MediumDataView &region, V3 
                 clamp(kelvin * volume_table::blackbody_lut_scale, 0.f, volume_table::blackbody_lut_last);
             const auto index = cast<std::uint32_t>(minimum(coordinate, volume_table::blackbody_lut_last - 1.f));
             const auto fraction = coordinate - cast<float>(index);
-            const auto base = extract<2>(region.tables.meta->read(2u));
+            const auto base = region.tables.layout.blackbody.read(region.tables.meta);
             const auto color = scale(xyz(region.tables.values->read(base + index)), 1.f - fraction) +
                                scale(xyz(region.tables.values->read(base + index + 1u)), fraction);
             auto material_source = [&] {

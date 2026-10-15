@@ -27,7 +27,7 @@ struct PathRenderer::Impl {
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
     bool failed{};
-    std::shared_ptr<GpuFilmView::Validity> film_validity;
+    GpuFilmPublication film_publication;
     double compile_ms{};
     runes::ir::PreparationDiagnostics recording;
     runes::ir::CompilationDiagnostics compilation;
@@ -62,6 +62,7 @@ PathRenderer::PathRenderer(const runes::Device &device, const GpuScene &scene,
     if constexpr (numerical_checks) impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint2>(count);
+    impl_->film_publication = GpuFilmPublication{impl_->sums, impl_->residuals, width, height, impl_->invalid};
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i)
@@ -123,8 +124,7 @@ void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize grou
     if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
         throw std::invalid_argument("batch samples must be positive and fit the global sample index");
     const auto start = std::chrono::steady_clock::now();
-    if (impl_->film_validity) impl_->film_validity->valid = false;
-    impl_->film_validity.reset();
+    impl_->film_publication.invalidate();
     try {
         auto &pending = impl_->pending.emplace();
         pending.start = start;
@@ -153,9 +153,8 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
     if (!render_device::completion_published(pending.submission, timeout)) return {};
     try {
         const auto profile = render_device::require_success(pending.submission);
-        auto validity = std::make_shared<GpuFilmView::Validity>();
+        impl_->film_publication.publish_completed(impl_->completed + pending.count);
         impl_->completed += pending.count;
-        impl_->film_validity = std::move(validity);
         const BatchStatistics result{
             pending.first,
             pending.count,
@@ -203,7 +202,7 @@ void PathRenderer::validate() const {
         impl_->validated = impl_->completed;
     } catch (...) {
         impl_->failed = true;
-        if (impl_->film_validity) impl_->film_validity->valid = false;
+        impl_->film_publication.invalidate();
         throw;
     }
 }
@@ -218,8 +217,7 @@ std::uint32_t PathRenderer::numerical_failure_pixels() const {
 GpuFilmView PathRenderer::gpu_film() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return {impl_->sums,      impl_->film_validity, impl_->width,    impl_->height,
-            impl_->completed, impl_->invalid,       impl_->residuals};
+    return impl_->film_publication.view();
 }
 Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
                                        const runes::Buffer<runes::float3> &residuals) const {

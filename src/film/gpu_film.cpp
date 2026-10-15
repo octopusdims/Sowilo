@@ -1,4 +1,5 @@
 #include "film/gpu_film.hpp"
+#include "film/response.hpp"
 #include "core/runes.hpp"
 #include "core/numerical_status.hpp"
 
@@ -36,7 +37,7 @@ void GpuFilmView::validate_numerics() const {
 Film GpuFilmView::download() const {
     validate_numerics();
     const auto sums = check_gpu(sums_.download());
-    const auto residuals = check_gpu(residuals_.download());
+    const auto residuals = residuals_.empty() ? std::vector<runes::float3>{} : check_gpu(residuals_.download());
     std::vector<Vec3> pixels;
     std::vector<Vec3> low;
     pixels.reserve(sums.size());
@@ -44,5 +45,30 @@ Film GpuFilmView::download() const {
     low.reserve(residuals.size());
     for (const auto v : residuals) low.push_back(from_runes(v));
     return Film{width_, height_, std::move(pixels), spp_, std::move(low)};
+}
+GpuFilmPublication::GpuFilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
+                                       std::uint32_t width, std::uint32_t height, runes::Buffer<std::uint32_t> status)
+    : film_(std::move(sums), {}, width, height, 0, std::move(status), std::move(residuals)) {
+    const auto count = std::uint64_t(width) * height;
+    if (!width || !height || !within_image_encoder_limits(width, height) || film_.sums_.size() != count ||
+        film_.residuals_.size() != count ||
+        (!film_.numerical_status_.empty() && film_.numerical_status_.size() != count))
+        throw std::invalid_argument("GPU film buffers must match positive image dimensions");
+}
+void GpuFilmPublication::invalidate() noexcept {
+    if (film_.validity_) film_.validity_->valid = false;
+    film_.validity_.reset();
+}
+void GpuFilmPublication::publish_completed(std::uint32_t samples_per_pixel) {
+    if (!samples_per_pixel || film_.sums_.empty())
+        throw std::invalid_argument("GPU film publication requires storage and completed samples");
+    auto validity = std::make_shared<GpuFilmView::Validity>();
+    invalidate();
+    film_.spp_ = samples_per_pixel;
+    film_.validity_ = std::move(validity);
+}
+GpuFilmView GpuFilmPublication::view() const {
+    film_.require_valid();
+    return film_;
 }
 } // namespace sowilo

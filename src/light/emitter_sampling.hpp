@@ -1,6 +1,6 @@
 #pragma once
 #include "scene/query/medium_ray_query.hpp"
-#include "light/runtime_emitter_sampling.hpp"
+#include "light/emitter_sampling_runtime.hpp"
 
 namespace sowilo::gpu::volume {
 inline Pdf emission_direction_pdf(const GpuVolumes &volumes, V3 reference, V3 wi, Var<std::uint32_t> &invalid) {
