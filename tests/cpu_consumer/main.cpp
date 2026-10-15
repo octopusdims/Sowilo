@@ -6,7 +6,10 @@
 #include "medium/validation.hpp"
 #include "renderer/session.hpp"
 #include "scene/scene.hpp"
-#include "surface/material.hpp"
+#include "surface/validation.hpp"
+#include "texture/adopt_image.hpp"
+#include "transport/settings.hpp"
+#include "integrator/settings.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -18,6 +21,31 @@ void check(bool condition, const char *message) {
 int main() {
     using namespace sowilo;
     try {
+        Material surface;
+        validate_material(surface, 0, 0);
+        bool rejected_surface = false;
+        surface.roughness = 2;
+        try { validate_material(surface, 0, 0); }
+        catch (const std::invalid_argument &) { rejected_surface = true; }
+        check(rejected_surface, "standalone surface validation");
+        validate_volume_direct_sampling(TransportSettings{});
+        TransportSettings bad_transport;
+        bad_transport.volume_sampling = static_cast<VolumeSamplingKind>(99);
+        bool rejected_transport = false;
+        try { validate_volume_direct_sampling(bad_transport); }
+        catch (const std::invalid_argument &) { rejected_transport = true; }
+        check(rejected_transport, "standalone transport validation");
+        validate_configured_path_depth(max_path_depth);
+        bool rejected_depth = false;
+        try { validate_configured_path_depth(max_path_depth + 1); }
+        catch (const std::invalid_argument &) { rejected_depth = true; }
+        check(rejected_depth, "configured depth boundary");
+        ImageFile file;
+        file.width = file.height = 1;
+        file.pixels = {{2, 3, 4}};
+        const auto image = adopt_image(std::move(file), false);
+        check(image.pixel(0).x == 2 && image_statistics(image).lower.z == 4,
+              "image adoption works without codecs and preserves HDR bounds");
         HostScene scene;
         scene.camera.target = {0, 0, 1};
         validate_camera(scene.camera);

@@ -1,7 +1,7 @@
 #include "texture/adopt_image.hpp"
 
 namespace sowilo {
-ImageTexture adopt_reflectance_image(ImageFile file, bool srgb, StartupMetrics *metrics) {
+ImageTexture adopt_image(ImageFile file, bool srgb, StartupMetrics *metrics) {
     ImageTexture result;
     result.image.width = file.width;
     result.image.height = file.height;

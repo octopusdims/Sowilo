@@ -8,6 +8,6 @@ set(SOWILO_CPU_DESCRIPTIONS_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${sowilo_root}" sowilo)
 add_executable(sowilo_cpu_consumer main.cpp)
 target_link_libraries(sowilo_cpu_consumer PRIVATE sowilo_field sowilo_geometry
-    sowilo_film sowilo_session_state sowilo_texture_program)
+    sowilo_film sowilo_session_state sowilo_texture_program sowilo_images)
 enable_testing()
 add_test(NAME sowilo.cpu_consumer COMMAND sowilo_cpu_consumer)

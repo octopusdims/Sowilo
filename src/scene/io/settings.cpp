@@ -59,7 +59,7 @@ void SceneParser::parse_integrator() {
     }
     if (integrator.contains("depth")) {
         const auto depth = json_uint(integrator, "depth", where, true);
-        if (depth > max_path_depth) fail(where + "/depth", "must not exceed " + std::to_string(max_path_depth));
+        guarded([&] { validate_configured_path_depth(depth); }, where + "/depth");
         settings.depth = static_cast<std::uint32_t>(depth);
     }
     if (integrator.contains("seed")) settings.seed = json_uint(integrator, "seed", where, true);

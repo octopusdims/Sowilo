@@ -4,6 +4,6 @@
 #include "core/startup_metrics.hpp"
 
 namespace sowilo {
-// Reflectance in [0,1]. sRGB applies only to packed PNG bytes.
-[[nodiscard]] ImageTexture adopt_reflectance_image(ImageFile file, bool srgb, StartupMetrics *metrics = nullptr);
+// Finite nonnegative RGB, including HDR. sRGB applies only to packed PNG bytes.
+[[nodiscard]] ImageTexture adopt_image(ImageFile file, bool srgb, StartupMetrics *metrics = nullptr);
 } // namespace sowilo

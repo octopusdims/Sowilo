@@ -15,36 +15,44 @@ int main() {
             {.name = "product", .operation = TextureOperation::Scale, .first = 0, .second = 1},
             {.name = "square", .value_type = TextureValue::Float, .value = {4, 4, 4}},
             {.name = "sqrt", .value_type = TextureValue::Float, .operation = TextureOperation::Sqrt, .first = 4}};
-        const std::vector<ImageTexture> images{{"pixel", {1, 1, {{.25f, .5f, .75f}}}}};
-        const std::vector<Checker> checkers{{"checker", {2, 1, .5f}, {4, 3, 2}}};
-        TexturePrograms programs{{nodes, images, checkers}};
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> roots;
-        for (unsigned root : {0u, 1u, 2u, 3u, 5u})
-            roots.push_back(programs.compile(root, nodes[root].value_type));
-        if (programs.compile(0, TextureValue::Color) != roots.front())
-            throw std::runtime_error("texture program identity was not reused");
-        bool rejected = false;
-        try { (void)programs.compile(0, TextureValue::Float); }
-        catch (const std::invalid_argument &) { rejected = true; }
-        if (!rejected) throw std::runtime_error("cached program bypassed the requested type");
-        auto device = interpreter::create_device();
-        const auto textures = upload_textures(device, programs);
-        const Kernel1D kernel = [&](BufferWrite<float3> out) {
-            for (unsigned i = 0; i < roots.size(); ++i)
-                out.write(i, gpu::texture_value(textures, UInt{roots[i].first}, UInt{roots[i].second},
-                                                Float2{float2{.25f, .25f}}, Float{0.f}, Float{0.f}));
-        };
-        auto output = device.create_buffer<float3>(roots.size());
-        auto pipeline = check_gpu(device.compile(kernel));
-        CommandEncoder commands;
-        check_gpu(commands.dispatch(pipeline(output), 1u, 1u));
-        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-        const auto actual = check_gpu(output.download());
-        const std::array<float3, 5> expected{{{2, 3, 4}, {.25f, .5f, .75f}, {2, 1, .5f}, {.5f, 1.5f, 3}, {2, 2, 2}}};
-        for (unsigned i = 0; i < expected.size(); ++i)
-            for (unsigned c = 0; c < 3; ++c)
-                if (!std::isfinite(actual[i][c]) || std::abs(actual[i][c] - expected[i][c]) > 1e-6f)
-                    throw std::runtime_error("independent texture consumer produced an incorrect value");
+        std::vector<ImageTexture> images{{"pixel", {1, 1, {{2.f, 3.f, 4.f}}}}};
+        for (bool immutable : {false, true}) {
+            if (immutable) {
+                images[0].asset = ImageAsset::linear(std::move(images[0].image), {});
+                images[0].image = {1, 1, {}};
+            }
+            const std::vector<Checker> checkers{{"checker", {2, 1, .5f}, {4, 3, 2}}};
+            TexturePrograms programs{{nodes, images, checkers}};
+            if (programs.image_bounds(0).lower.x != 2.f || programs.bounds(1).upper.z != 4.f)
+                throw std::runtime_error("HDR image bounds were clamped");
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> roots;
+            for (unsigned root : {0u, 1u, 2u, 3u, 5u})
+                roots.push_back(programs.compile(root, nodes[root].value_type));
+            if (programs.compile(0, TextureValue::Color) != roots.front())
+                throw std::runtime_error("texture program identity was not reused");
+            bool rejected = false;
+            try { (void)programs.compile(0, TextureValue::Float); }
+            catch (const std::invalid_argument &) { rejected = true; }
+            if (!rejected) throw std::runtime_error("cached program bypassed the requested type");
+            auto device = interpreter::create_device();
+            const auto textures = upload_textures(device, programs);
+            const Kernel1D kernel = [&](BufferWrite<float3> out) {
+                for (unsigned i = 0; i < roots.size(); ++i)
+                    out.write(i, gpu::texture_value(textures, UInt{roots[i].first}, UInt{roots[i].second},
+                                                    Float2{float2{.25f, .25f}}, Float{0.f}, Float{0.f}));
+            };
+            auto output = device.create_buffer<float3>(roots.size());
+            auto pipeline = check_gpu(device.compile(kernel));
+            CommandEncoder commands;
+            check_gpu(commands.dispatch(pipeline(output), 1u, 1u));
+            check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+            const auto actual = check_gpu(output.download());
+            const std::array<float3, 5> expected{{{2, 3, 4}, {2, 3, 4}, {2, 1, .5f}, {4, 9, 16}, {2, 2, 2}}};
+            for (unsigned i = 0; i < expected.size(); ++i)
+                for (unsigned c = 0; c < 3; ++c)
+                    if (!std::isfinite(actual[i][c]) || std::abs(actual[i][c] - expected[i][c]) > 1e-6f)
+                        throw std::runtime_error("independent texture consumer produced an incorrect value");
+        }
         std::cout << "Independent texture compilation, resources and evaluation passed\n";
         return 0;
     } catch (const std::exception &error) {

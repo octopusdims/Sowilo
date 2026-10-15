@@ -1,4 +1,5 @@
 #include "texture/adopt_image.hpp"
+#include "surface/validation.hpp"
 #include "scene/io/scene_parser.hpp"
 #include "core/path.hpp"
 #include "assets/image_loader.hpp"
@@ -92,8 +93,9 @@ void SceneParser::parse_textures() {
             else {
                 auto file = load_image_file(filename, metrics);
                 try {
-                    auto decoded = adopt_reflectance_image(std::move(file), extension == ".png" && encoding == "srgb",
+                    auto decoded = adopt_image(std::move(file), extension == ".png" && encoding == "srgb",
                                                           metrics);
+                    validate_reflectance(image_statistics(decoded).upper, "image reflectance");
                     decoded.name = std::move(image.name);
                     image = std::move(decoded);
                 } catch (const std::invalid_argument &error) {

@@ -229,8 +229,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         throw std::invalid_argument("this diagnostic command does not accept a scene");
     if (!within_pixel_index_limits(o.width, o.height) || !within_image_encoder_limits(o.width, o.height))
         throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
-    if (o.depth > max_path_depth)
-        throw std::invalid_argument("--depth must not exceed " + std::to_string(max_path_depth));
+    try { validate_configured_path_depth(o.depth); }
+    catch (const std::invalid_argument &error) { throw std::invalid_argument("--depth " + std::string(error.what())); }
 
     validate_volume_direct_sampling(o);
     if (o.output_name && !is_file_name(*o.output_name))

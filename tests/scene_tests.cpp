@@ -453,7 +453,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const unsigned char png_bytes[] = {255, 0, 0};
     const auto png = temp / "red.png";
     check(stbi_write_png(png.string().c_str(), 1, 1, 3, png_bytes, 3) != 0, "write PNG fixture");
-    const auto png_image = adopt_reflectance_image(load_image_file(png), true);
+    const auto png_image = adopt_image(load_image_file(png), true);
     check(png_image.image.width == 1 && png_image.image.height == 1 && near(png_image.pixel(0), {1, 0, 0}),
           "PNG sRGB 255 decodes to linear reflectance 1");
     check(!png_image.has_alpha(), "RGB PNG must not fabricate an alpha plane");
@@ -468,7 +468,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
         std::filesystem::resize_file(truncated, retained_bytes);
         rejects([&] { (void)load_image_file(truncated); }, "truncated.exr");
     }
-    const auto exr_image = adopt_reflectance_image(load_image_file(exr), false);
+    const auto exr_image = adopt_image(load_image_file(exr), false);
     check(exr_image.image.width == 1 && exr_image.image.height == 1 && near(exr_image.pixel(0), {.25f, .5f, 1.f}),
           "EXR keeps linear reflectance");
     check(!exr_image.has_alpha(), "RGB EXR must not fabricate an alpha plane");
@@ -476,7 +476,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto alpha_exr = temp / "alpha.exr";
     check(SaveEXR(exr_rgba, 1, 1, 4, 0, alpha_exr.string().c_str(), &error) == TINYEXR_SUCCESS,
           "write RGBA EXR fixture");
-    const auto decoded_alpha = adopt_reflectance_image(load_image_file(alpha_exr), false);
+    const auto decoded_alpha = adopt_image(load_image_file(alpha_exr), false);
     check(decoded_alpha.has_alpha() && decoded_alpha.alpha_pixels().size() == 1 &&
               near(decoded_alpha.coverage(0), .375f),
           "EXR alpha remains linear");
@@ -497,13 +497,7 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
           "write HDR EXR fixture");
     const auto bright_file = load_image_file(temp / "bright.exr");
     check(near(bright_file.pixels[0], {2, 0, 0}), "reflectance loader retains values above one");
-    try {
-        (void)adopt_reflectance_image(bright_file, false);
-        throw std::runtime_error("expected reflectance rejection");
-    } catch (const std::invalid_argument &error) {
-        check(std::string_view(error.what()).find("image reflectance") != std::string_view::npos,
-              "reflectance adoption rejected an out-of-range image");
-    }
+    check(near(adopt_image(bright_file, false).pixel(0), {2, 0, 0}), "generic image adoption retains HDR");
     check(near(load_radiance_image(temp / "bright.exr").pixels[0], {2, 0, 0}), "radiance EXR retains values above one");
     document["environment"] = {{"type", "image"}, {"filename", "bright.exr"}, {"projection", "equal_area"}};
     write_text(path, document.dump());

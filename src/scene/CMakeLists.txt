@@ -9,7 +9,7 @@ add_library(sowilo_scene STATIC
     io/lighting.cpp)
 target_link_libraries(sowilo_scene
     PUBLIC sowilo_core sowilo_geometry sowilo_images sowilo_volume_data sowilo_medium
-    PRIVATE sowilo_mesh_io nlohmann_json::nlohmann_json Threads::Threads sowilo_volume_io)
+    PRIVATE sowilo_mesh_io sowilo_image_io nlohmann_json::nlohmann_json Threads::Threads sowilo_volume_io)
 
 add_library(sowilo_gpu_scene STATIC gpu_scene.cpp)
 target_link_libraries(sowilo_gpu_scene PUBLIC sowilo_core Runes::Runtime Runes::RayTracing)

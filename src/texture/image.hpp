@@ -68,8 +68,8 @@ inline ImageStatistics image_statistics(const ImageTexture &texture) {
     for (std::size_t i = 0; i < texture.pixel_count(); ++i) {
         const auto v = texture.pixel(i);
         const auto a = texture.coverage(i);
-        if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0 || v.x > 1 || v.y > 1 || v.z > 1)
-            throw std::invalid_argument("image reflectance must be in [0,1]");
+        if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0)
+            throw std::invalid_argument("image values must be finite and nonnegative");
         if (!std::isfinite(a) || a < 0 || a > 1) throw std::invalid_argument("image alpha must be in [0,1]");
         s.lower = min(s.lower, v);
         s.upper = max(s.upper, v);

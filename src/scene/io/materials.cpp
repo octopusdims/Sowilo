@@ -1,4 +1,5 @@
 #include "scene/io/scene_parser.hpp"
+#include "surface/validation.hpp"
 
 namespace sowilo::scene_io {
 namespace {
@@ -73,7 +74,6 @@ void SceneParser::parse_materials() {
             if (surface.contains("transmittance"))
                 material.transmittance = color(surface.at("transmittance"), where + "/transmittance", true);
             material.diffuse_scale = scalar(surface, "scale", 1.f, where);
-            if (material.diffuse_scale < 0.f) fail(where, "diffuse scale must be nonnegative");
             if (surface.contains("transmittance_texture"))
                 material.transmittance_texture = color_texture(surface, "transmittance_texture", where);
         }
@@ -94,8 +94,6 @@ void SceneParser::parse_materials() {
             material.normal_texture = color_texture(surface, "normal_texture", where);
         if (surface.contains("bump_texture"))
             material.bump_texture = float_texture(surface, "bump_texture", where, false);
-        if (material.normal_texture && material.bump_texture)
-            fail(where, "choose either normal_texture or bump_texture");
         if (surface.contains("absorption"))
             material.absorption = color(surface.at("absorption"), where + "/absorption", false);
         const bool coated =
@@ -111,21 +109,14 @@ void SceneParser::parse_materials() {
         material.remap_roughness = flag(surface, "remap_roughness", true, where);
         if (surface.contains("u_roughness")) material.u_roughness = scalar(surface, "u_roughness", 0.f, where);
         if (surface.contains("v_roughness")) material.v_roughness = scalar(surface, "v_roughness", 0.f, where);
-        for (auto value : {material.u_roughness, material.v_roughness})
-            if (value && (*value < 0 || *value > 1)) fail(where, "axis roughness must be in [0,1]");
         if (surface.contains("u_roughness_texture"))
             material.u_roughness_texture = float_texture(surface, "u_roughness_texture", where);
         if (surface.contains("v_roughness_texture"))
             material.v_roughness_texture = float_texture(surface, "v_roughness_texture", where);
         material.mix_amount = scalar(surface, "amount", .5f, where);
         if (surface.contains("amount_texture")) material.mix_texture = float_texture(surface, "amount_texture", where);
-        if (material.roughness < 0.f || material.roughness > 1.f) fail(where, "invalid roughness");
-        if (material.ior <= 0.f) fail(where, "invalid index of refraction");
-        if (material.thickness < 0.f) fail(where, "invalid thickness");
         if (material.kind == MaterialKind::CoatedConductor) {
             material.substrate_roughness = scalar(surface, "substrate_roughness", 0.f, where);
-            if (material.substrate_roughness <= 0.f || material.substrate_roughness > 1.f)
-                fail(where, "coated conductor requires a rough substrate in (0,1]");
             material.conductor_reflectance = surface.contains("reflectance") || surface.contains("reflectance_texture");
             if (material.conductor_reflectance && (surface.contains("eta") || surface.contains("k")))
                 fail(where, "choose conductor eta/k or reflectance");
@@ -137,17 +128,13 @@ void SceneParser::parse_materials() {
         if (metal && !material.conductor_reflectance) {
             material.eta = vec3(required(surface, "eta", where), where + "/eta");
             material.k = vec3(required(surface, "k", where), where + "/k");
-            if (material.eta.x <= 0.f || material.eta.y <= 0.f || material.eta.z <= 0.f)
-                fail(where + "/eta", "conductor eta must be positive");
-            if (material.k.x < 0.f || material.k.y < 0.f || material.k.z < 0.f)
-                fail(where + "/k", "conductor k must be nonnegative");
         }
         if (coated) {
             if (surface.contains("albedo"))
                 material.layer_albedo = color(surface.at("albedo"), where + "/albedo", true);
             material.phase_g = scalar(surface, "g", 0.f, where);
-            if (std::abs(material.phase_g) > 1.f) fail(where, "phase g must be in [-1,1]");
         }
+        guarded([&] { validate_material(material, scene.images.size(), scene.checkers.size()); }, where);
         insert(material_names, material.name, scene.materials.size(), where);
         scene.materials.push_back(material);
     }

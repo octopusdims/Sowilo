@@ -4,13 +4,15 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <utility>
 
 namespace sowilo {
 struct ImageStatistics {
-    Vec3 lower{1, 1, 1}, upper{};
+    Vec3 lower{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),
+               std::numeric_limits<float>::infinity()}, upper{};
     float alpha_lower{1}, alpha_upper{1};
 };
 
@@ -84,8 +86,8 @@ class ImageAsset {
         if (!alpha.empty()) statistics.alpha_upper = 0;
         for (std::size_t i = 0; i < image.pixels.size(); ++i) {
             const auto v = image.pixels[i];
-            if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0 || v.x > 1 || v.y > 1 || v.z > 1)
-                throw std::invalid_argument("image reflectance must be in [0,1]");
+            if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0)
+                throw std::invalid_argument("image values must be finite and nonnegative");
             statistics.lower = min(statistics.lower, v);
             statistics.upper = max(statistics.upper, v);
             if (!alpha.empty()) {

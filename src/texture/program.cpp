@@ -6,10 +6,10 @@ TexturePrograms::TexturePrograms(TextureInputs inputs, StartupMetrics *metrics) 
         inputs.checkers.size() > std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("GPU textures: resource count exceeds uint32 indexing");
     for (std::uint32_t i = 0; i < inputs.images.size(); ++i) (void)image_pixel_owner(inputs.images, i);
-    const auto statistics = prepare_image_statistics(inputs.images, metrics);
+    image_statistics_ = prepare_image_statistics(inputs.images, metrics);
     StartupTimer graph{metrics, "texture_graph_prepare"};
     topology_ = texture_topology(inputs.nodes, inputs.images.size(), inputs.checkers.size());
-    bounds_ = texture_ranges(inputs.nodes, topology_, inputs.images, inputs.checkers, statistics);
+    bounds_ = texture_ranges(inputs.nodes, topology_, inputs.images, inputs.checkers, image_statistics_);
 }
 std::pair<std::uint32_t, std::uint32_t> TexturePrograms::compile(
     std::uint32_t root, TextureValue type, const std::string &context) {

@@ -20,14 +20,11 @@ struct RenderSettings {
     VolumeControlSettings volume_control;
     VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
     VolumeDirectionGuideKind volume_direction_guide{VolumeDirectionGuideKind::Phase};
+    operator TransportSettings() const {
+        return {transmittance, volume_sampling, volume_statistics, volume_control,
+                volume_direct_sampling, volume_direction_guide};
+    }
+
 };
 
-inline void validate_volume_direct_sampling(const RenderSettings &settings) {
-    if (settings.volume_sampling != VolumeSamplingKind::Collision ||
-        settings.volume_direct_sampling != VolumeDirectSamplingKind::Collision ||
-        settings.volume_direction_guide != VolumeDirectionGuideKind::Phase ||
-        settings.volume_control.kind != VolumeControlKind::Constant ||
-        settings.volume_control.grid != VolumeControlGrid::Bounds)
-        throw std::invalid_argument("unsupported volume sampling settings");
-}
 } // namespace sowilo
