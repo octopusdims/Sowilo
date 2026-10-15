@@ -1,3 +1,4 @@
+#include "scene/build_materials.hpp"
 #include "texture/upload_images.hpp"
 #include "texture/upload_batch.hpp"
 #include "texture/prepare_images.hpp"
@@ -120,11 +121,11 @@ void run(Device &device) {
     check(scene.textures.size() == 15, "all typed graph nodes loaded");
     check(scene.images.size() == 4 && scene.images[1].shared_pixels == 0u && scene.images[2].shared_pixels == 0u,
           "same linear image shares decoded pixels despite different channel and UV transform");
-    auto table = upload_materials(device, scene);
+    auto table = upload_scene_materials(device, scene);
     check(has_feature(table.features, SceneFeature::TextureGraph), "graph feature enabled");
     check(has_feature(table.features, SceneFeature::SurfaceMapping), "mapping feature enabled");
     check(scene.materials[8].normal_texture && scene.materials[9].bump_texture, "mapping roots loaded");
-    check(require(table.images.pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
+    check(require(table.textures.images.pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         gpu::Surface surface;
@@ -204,22 +205,22 @@ void run(Device &device) {
         write_scene(path, v);
         const auto smooth = load_scene(path);
         check(smooth.materials[0].kind == MaterialKind::CoatedDiffuse, "smooth coating texture is accepted");
-        (void)upload_materials(device, smooth);
+        (void)upload_scene_materials(device, smooth);
         v["surfaces"][0].erase("roughness_texture");
         v["surfaces"][0]["roughness"] = .01;
         write_scene(path, v);
         check(load_scene(path).materials[0].roughness == .01f, "small positive coating roughness is accepted");
     }
     scene.textures[2].value = {2, 2, 2};
-    rejects([&] { (void)upload_materials(device, scene); }, "texture root must stay in [0,1]");
+    rejects([&] { (void)upload_scene_materials(device, scene); }, "texture root must stay in [0,1]");
     scene.textures[2].value = {.8f, .8f, .8f};
     scene.materials[0].kind = MaterialKind::CoatedDiffuse;
     scene.materials[0].roughness_texture = FloatTextureRef{8};
-    (void)upload_materials(device, scene);
+    (void)upload_scene_materials(device, scene);
     scene.materials[0].kind = MaterialKind::Plastic;
     scene.materials[0].roughness_texture = FloatTextureRef{4};
     scene.textures[0].first = 999;
-    rejects([&] { (void)upload_materials(device, scene); }, "child index");
+    rejects([&] { (void)upload_scene_materials(device, scene); }, "child index");
 
     HostScene deep;
     deep.textures.push_back({.name = "base", .value_type = TextureValue::Float, .value = {.5f, .5f, .5f}});

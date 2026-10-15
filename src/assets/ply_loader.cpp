@@ -1,6 +1,6 @@
 #include "assets/ply_loader.hpp"
 #include "core/path.hpp"
-#include "geometry/triangle_area.hpp"
+#include "assets/mesh_validation.hpp"
 #include <algorithm>
 #include <bit>
 #include <charconv>

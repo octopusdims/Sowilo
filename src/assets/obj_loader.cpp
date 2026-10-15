@@ -1,6 +1,6 @@
 #include "assets/obj_loader.hpp"
 #include "core/path.hpp"
-#include "geometry/triangle_area.hpp"
+#include "assets/mesh_validation.hpp"
 
 #include <charconv>
 #include <fstream>

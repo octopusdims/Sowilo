@@ -1,3 +1,4 @@
+#include "scene/build_materials.hpp"
 #include "scene/scene.hpp"
 #include "renderer/path_renderer.hpp"
 #include "integrator/visibility.hpp"
@@ -169,7 +170,7 @@ void visibility_edges(runes::Device &device) {
     host.materials[0].alpha_texture = FloatTextureRef{constant_alpha(host, 0.f, "open")};
     auto verify = [&](float end, std::uint32_t expected, float origin_z = 2.f) {
         const auto scene = upload_scene(device, host);
-        const auto materials = upload_materials(device, host);
+        const auto materials = upload_scene_materials(device, host);
         auto output = device.create_buffer<uint2>(32);
         // This seed makes the first PCG draw exactly zero: alpha=0 must still
         // reject it. The remaining lanes exercise ordinary seeds.
@@ -227,7 +228,7 @@ void shadow_footprints(runes::Device &device) {
                                         .channel = 4});
     host.materials[0].alpha_texture = FloatTextureRef{0};
     const auto scene = upload_scene(device, host);
-    const auto materials = upload_materials(device, host);
+    const auto materials = upload_scene_materials(device, host);
     auto output = device.create_buffer<float>(2);
     Kernel1D kernel = [scene, materials](BufferWrite<float> out) {
         const auto i = dispatch_id().x;

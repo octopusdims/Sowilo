@@ -10,6 +10,15 @@ endif()
 
 # Targets live beside their implementations. Header-only helpers share the
 # core include/configuration contract; module CMake files declare link boundaries.
+if(SOWILO_CPU_DESCRIPTIONS_ONLY)
+    add_subdirectory(assets)
+    add_subdirectory(field)
+    add_subdirectory(geometry)
+    add_subdirectory(film)
+    add_subdirectory(texture)
+    add_subdirectory(renderer)
+    return()
+endif()
 add_subdirectory(field)
 add_subdirectory(medium)
 add_subdirectory(assets)

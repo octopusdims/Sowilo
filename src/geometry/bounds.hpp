@@ -1,5 +1,5 @@
 #pragma once
-#include "geometry/mesh.hpp"
+#include "assets/mesh.hpp"
 #include <stdexcept>
 
 namespace sowilo {

@@ -24,5 +24,11 @@ add_library(sowilo_volume_assembly STATIC
     runtime_volumes.cpp)
 target_link_libraries(sowilo_volume_assembly PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium Runes::Runtime)
 
+add_library(sowilo_scene_materials STATIC build_materials.cpp)
+target_link_libraries(sowilo_scene_materials PUBLIC sowilo_gpu_materials)
+
+add_library(sowilo_scene_lights STATIC build_lights.cpp)
+target_link_libraries(sowilo_scene_lights PUBLIC sowilo_lights PRIVATE sowilo_medium)
+
 add_library(sowilo_scene_resources STATIC resources.cpp)
-target_link_libraries(sowilo_scene_resources PUBLIC sowilo_lights sowilo_volume_assembly sowilo_gpu_materials)
+target_link_libraries(sowilo_scene_resources PUBLIC sowilo_scene_lights sowilo_gpu_scene sowilo_volume_assembly sowilo_scene_materials)

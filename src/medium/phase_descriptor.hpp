@@ -1,8 +1,8 @@
 #pragma once
 #include "field/field.hpp"
+#include "phasefunction/model.hpp"
 
 namespace sowilo {
-enum class PhaseKind { Hg, DualHg, Rayleigh };
 // Weight selects g1; its complement selects g2. Every parameter is evaluated
 // in the same material/query frame as the scattering coefficient.
 struct MediumPhase {

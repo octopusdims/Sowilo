@@ -1,3 +1,5 @@
+#include "scene/build_lights.hpp"
+#include "scene/build_materials.hpp"
 #include "scene/resources.hpp"
 #include "scene/scene.hpp"
 #include "geometry/boundary.hpp"
@@ -48,7 +50,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
     PreparedSceneResources prepared;
     auto &result = prepared.resources;
     auto &lights = prepared.light_selection_input;
-    result.materials = upload_materials(device, host, metrics);
+    result.materials = upload_scene_materials(device, host, metrics);
     auto regions = host.volumes;
     std::set<std::uint32_t> boundary_media;
     if (host.camera.medium_index) {
@@ -68,7 +70,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
     StartupTimer lighting{metrics, "lighting_prepare"};
     const auto environment =
         host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
-    lights = make_light_set(host, environment);
+    lights = make_scene_light_set(host, environment);
     result.lights = upload_light_set(device, lights, environment);
     if (shadow_boundaries && !host.instances.empty())
         result.boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));

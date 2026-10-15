@@ -6,7 +6,7 @@
 #include "core/startup_metrics.hpp"
 #include "film/response.hpp"
 #include "film/tone_settings.hpp"
-#include "geometry/mesh.hpp"
+#include "assets/mesh.hpp"
 #include "surface/area_emitter.hpp"
 #include "light/analytic.hpp"
 #include "light/environment.hpp"

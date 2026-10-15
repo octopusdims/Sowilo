@@ -6,7 +6,6 @@
 
 
 namespace sowilo {
-struct HostScene;
 inline constexpr std::uint32_t invalid_light_id = ~std::uint32_t{0};
 enum class LightKind : std::uint32_t { Area, Environment, Analytic };
 
@@ -42,7 +41,6 @@ struct GpuLightSet {
     runes::Buffer<runes::float4> analytic_position, analytic_direction, analytic_intensity;
 };
 
-[[nodiscard]] HostLightSet make_light_set(const HostScene &, const EnvironmentDistribution &);
 [[nodiscard]] GpuLightSet upload_light_set(const runes::Device &, const HostLightSet &,
                                            const EnvironmentDistribution &);
 } // namespace sowilo

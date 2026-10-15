@@ -12,7 +12,7 @@ inline void map_surface(const GpuMaterials &materials, U index, Surface &surface
     Var<runes::float3> normal = surface.ns.load();
     if (materials.normal_maps)
         if_(extract<1>(roots) != 0u, [&] {
-            const auto encoded = texture_value(materials, extract<0>(roots), extract<1>(roots), surface.uv.load(),
+            const auto encoded = texture_value(materials.textures, extract<0>(roots), extract<1>(roots), surface.uv.load(),
                                                surface.footprint_u.load(), surface.footprint_v.load());
             const auto local = scale(encoded, 2.f) - splat(Float{1.f});
             const auto tangent = normalized(surface.dpdu.load());
@@ -23,7 +23,7 @@ inline void map_surface(const GpuMaterials &materials, U index, Surface &surface
     if (materials.bump_maps)
         if_(extract<3>(roots) != 0u, [&] {
             auto height = [&](V2 uv) {
-                return extract<0>(texture_value(materials, extract<2>(roots), extract<3>(roots), uv,
+                return extract<0>(texture_value(materials.textures, extract<2>(roots), extract<3>(roots), uv,
                                                 surface.footprint_u.load(), surface.footprint_v.load()));
             };
             // Ray-cone footprints supply finite-difference steps when differentials

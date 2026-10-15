@@ -1,3 +1,4 @@
+#include "scene/build_lights.hpp"
 #include "scene/gpu_scene.hpp"
 #include "scene/scene.hpp"
 #include "geometry/interaction.hpp"
@@ -47,7 +48,7 @@ void many_instances(const Device &device) {
           "transforms and traversal bounds scale only with instance count");
     const auto boundaries = boundary_masks(host.meshes);
     check(boundaries.size() == 65537 && boundaries.back() == 7, "boundary masks share mesh indexing");
-    const auto set = make_light_set(host, {});
+    const auto set = make_scene_light_set(host, {});
     check(set.lights.size() == 1 && set.area_triangles.size() == 1 && set.triangle_lights.size() == 1 &&
               set.triangle_emission.size() == 1 && set.triangle_inverse_area.size() == 1,
           "light tables exclude nonemitting geometry");
@@ -160,7 +161,7 @@ void source_orientation(const Device &device) {
         }
     }
     const auto geometry = upload_geometry(device, host);
-    const auto lights = upload_light_set(device, make_light_set(host, {}), {});
+    const auto lights = upload_light_set(device, make_scene_light_set(host, {}), {});
     auto output = device.create_buffer<float4>(32 * 5);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;

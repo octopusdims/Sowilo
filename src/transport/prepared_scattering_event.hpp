@@ -2,7 +2,7 @@
 #include "scene/query/ray_query_state.hpp"
 #include "medium/runtime_material.hpp"
 #include "scene/query_statistics.hpp"
-#include "transport/phase_closure.hpp"
+#include "phasefunction/phase_closure.hpp"
 #include "core/pdf.hpp"
 
 namespace sowilo::gpu::volume {

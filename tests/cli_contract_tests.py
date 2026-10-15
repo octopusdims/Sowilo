@@ -8,6 +8,8 @@ import tempfile
 
 exe, scene = (Path(p).resolve() for p in sys.argv[1:3])
 backend = sys.argv[3]
+built_backends = set(sys.argv[4].split(","))
+assert backend in built_backends
 with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     root = Path(temporary)
     counter = 0
@@ -29,20 +31,34 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert "Vulkan validation error:" not in result.stderr and "SYNC-HAZARD" not in result.stderr
         return result
 
-    # Automatic selection must resolve to the native backend in diagnostics,
-    # render records and logs; an explicit unavailable backend must not fall back.
+    # Explicit selection is independent of the automatic backend of this build.
+    explicit_info = invoke(["--device-info", "--backend", backend], render=False)
+    assert f"Backend: {backend}\n" in explicit_info.stdout
     device_info = invoke(["--device-info"], render=False)
-    assert f"Backend: {backend}\n" in device_info.stdout
+    automatic_backend = device_info.stdout.splitlines()[0].removeprefix("Backend: ")
+    assert automatic_backend in built_backends
     assert invoke(["--device-info", "--backend", "auto"], render=False).stdout == device_info.stdout
-    other_backend = "vulkan" if backend == "metal" else "metal"
-    unavailable = invoke(["--device-info", "--backend", other_backend], 1, render=False)
-    assert "requested backend was not built: " + other_backend in unavailable.stderr
+    # Probe in the documented preference order. Built devices may be unavailable
+    # or lack ray tracing; auto rendering uses the first usable one.
+    for preferred in ("metal", "vulkan", "cpu"):
+        if preferred not in built_backends:
+            continue
+        probe = subprocess.run([str(exe), "--device-info", "--backend", preferred], cwd=root,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        if probe.returncode == 0 and "Ray tracing: available\n" in probe.stdout:
+            assert automatic_backend == preferred, (device_info.stdout, probe.stdout)
+            break
+    else:
+        raise AssertionError("automatic device selection succeeded without a usable backend")
+    for unavailable_backend in sorted({"metal", "vulkan", "cpu"} - built_backends):
+        unavailable = invoke(["--device-info", "--backend", unavailable_backend], 1, render=False)
+        assert "requested backend was not built: " + unavailable_backend in unavailable.stderr
     for name, selection in (("auto-default", []), ("auto-explicit", ["--backend", "auto"])):
         invoke([scene, *selection, "--size", "2", "2", "--spp", "1", "--depth", "0",
                 "--path", root / name, "--log", root / f"{name}.log"], render=False)
         metadata = json.loads((root / name / f"{name}.json").read_text(encoding="utf-8"))
-        assert metadata["backend"] == backend
-        assert f'"backend":"{backend}"' in (root / f"{name}.log").read_text(encoding="utf-8")
+        assert metadata["backend"] == automatic_backend
+        assert f'"backend":"{automatic_backend}"' in (root / f"{name}.log").read_text(encoding="utf-8")
 
     cases = [([], f"out/{scene.stem}/{scene.stem}.ppm"), (["--out", "test"], "out/test/test.ppm"),
              (["--path", "results/demo"], "results/demo/demo.ppm"),

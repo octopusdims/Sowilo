@@ -1,3 +1,10 @@
+add_library(sowilo_session_state STATIC session.cpp batch_policy.cpp)
+target_link_libraries(sowilo_session_state PUBLIC sowilo_core)
+
+if(SOWILO_CPU_DESCRIPTIONS_ONLY)
+    return()
+endif()
+
 add_library(sowilo_render_resources STATIC resources.cpp)
 target_link_libraries(sowilo_render_resources PUBLIC sowilo_scene_resources sowilo_light_sampler sowilo_sampler sowilo_film)
 
@@ -6,6 +13,3 @@ target_link_libraries(sowilo_path_renderer PUBLIC sowilo_integrator sowilo_rende
 
 add_library(sowilo_aov STATIC aov.cpp)
 target_link_libraries(sowilo_aov PUBLIC sowilo_gpu_scene)
-
-add_library(sowilo_session_state STATIC session.cpp batch_policy.cpp)
-target_link_libraries(sowilo_session_state PUBLIC sowilo_core)

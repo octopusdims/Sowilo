@@ -1,6 +1,10 @@
 add_library(sowilo_film STATIC film.cpp response.cpp tone_mapping.cpp)
 target_link_libraries(sowilo_film PUBLIC sowilo_core)
 
+if(SOWILO_CPU_DESCRIPTIONS_ONLY)
+    return()
+endif()
+
 add_library(sowilo_film_io STATIC encoded_output.cpp)
 target_link_libraries(sowilo_film_io PUBLIC sowilo_film PRIVATE sowilo_exr sowilo_stb)
 

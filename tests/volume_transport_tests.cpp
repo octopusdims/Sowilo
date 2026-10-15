@@ -1,3 +1,5 @@
+#include "scene/build_lights.hpp"
+#include "geometry/mesh.hpp"
 #include "scene/gpu_scene.hpp"
 #include "scene/scene.hpp"
 #include "film_snapshot.hpp"
@@ -883,7 +885,7 @@ void inactive_regions(Device &device) {
     Environment env;
     env.image = {1, 1, {{1, 1, 1}}};
     const auto environment = make_environment_distribution(env);
-    const auto reference = make_light_set(HostScene{}, environment);
+    const auto reference = make_scene_light_set(HostScene{}, environment);
     const auto density = constant_grid();
     for (unsigned variant = 0; variant < 4; ++variant) {
         host = slab();
@@ -897,7 +899,7 @@ void inactive_regions(Device &device) {
             host.media[0].grid = variant == 2 ? std::make_shared<DensityGrid>() : density;
             if (variant == 3) host.media[0].density_scale = 0.f;
         }
-        const auto lights = make_light_set(host, environment);
+        const auto lights = make_scene_light_set(host, environment);
         check(test_volume_region_count(test_upload_volumes(device, host.media, host.volumes)) == 0,
               "inactive region produced transport resources");
         near(lights.scene_lower.x, reference.scene_lower.x, 0, "inactive volume changed light bounds");
@@ -958,7 +960,7 @@ void upload_contract(Device &device) {
     };
     host.media[0].grid.reset();
     rejects("no density asset");
-    const auto lights = make_light_set(host, {});
+    const auto lights = make_scene_light_set(host, {});
     check(lights.scene_lower.x == -1 && lights.scene_upper.z == 1, "missing grid no longer skipped in light bounds");
     host = slab();
     host.volumes[0].medium_index = 1;
@@ -1377,7 +1379,7 @@ void volume_emission(Device &device, unsigned count) {
     const auto independent = test_upload_volumes(device, host.media, host.volumes);
     check(test_volume_region_count(independent) == 1 && independent.emissive(),
           "independent emission support was culled with density");
-    const auto light_bounds = make_light_set(host, {});
+    const auto light_bounds = make_scene_light_set(host, {});
     check(light_bounds.scene_lower.x > 18.f && light_bounds.scene_upper.x >= 28.f,
           "emission support missing from scene light bounds");
     host.media[0].emission_grid.reset();

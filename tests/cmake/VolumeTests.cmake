@@ -8,6 +8,17 @@ target_link_libraries(sowilo_volume_reference PUBLIC sowilo_volume_assembly PRIV
 # Keep the migrated table and query headers self-contained without inheriting
 # NanoVDB/OpenVDB include directories from scene assembly or test consumers.
 set(volume_headers
+    light/prepare_lights.hpp
+    texture/program.hpp
+    texture/gpu_textures.hpp
+    texture/upload_textures.hpp
+    surface/prepare_materials.hpp
+    assets/mesh.hpp
+    phasefunction/model.hpp
+    phasefunction/phase.hpp
+    phasefunction/coating_hg.hpp
+    phasefunction/phase_closure.hpp
+    integrator/direct_lighting.hpp
     geometry/gpu_geometry.hpp
     surface/gpu_materials.hpp
     surface/emission_resources.hpp
@@ -53,6 +64,7 @@ file(GLOB scene_query_headers CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/
     "${PROJECT_SOURCE_DIR}/src/scene/query/*.hpp")
 list(APPEND volume_headers ${scene_query_headers})
 add_library(sowilo_scene_volume_headers OBJECT)
+set_target_properties(sowilo_scene_volume_headers PROPERTIES UNITY_BUILD OFF DISABLE_PRECOMPILE_HEADERS ON)
 target_link_libraries(sowilo_scene_volume_headers PRIVATE sowilo_core Runes::Runtime)
 foreach(header IN LISTS volume_headers)
     string(REPLACE "/" "_" header_name "${header}")

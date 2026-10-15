@@ -1,3 +1,4 @@
+#include "scene/build_materials.hpp"
 #include "scene/gpu_scene.hpp"
 #include "scene/scene.hpp"
 #include "surface/mapping.hpp"
@@ -25,7 +26,7 @@ void mapping_values(Device &device) {
     host.materials.push_back({.name = "bump", .bump_texture = sowilo::FloatTextureRef{4}});
     host.textures.push_back({.name = "constant-height", .value_type = sowilo::TextureValue::Float, .value = {3, 3, 3}});
     host.materials.push_back({.name = "constant-bump", .bump_texture = sowilo::FloatTextureRef{5}});
-    auto materials = sowilo::upload_materials(device, host);
+    auto materials = sowilo::upload_scene_materials(device, host);
 
     struct Geometry {
         V a, b, c, n0, n1, n2;
@@ -118,7 +119,7 @@ void mapping_values(Device &device) {
     host.materials[0].bump_texture = sowilo::FloatTextureRef{4};
     bool rejected = false;
     try {
-        (void)sowilo::upload_materials(device, host);
+        (void)sowilo::upload_scene_materials(device, host);
     } catch (const std::invalid_argument &) {
         rejected = true;
     }

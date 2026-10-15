@@ -1,2 +1,2 @@
 add_library(sowilo_gpu_materials STATIC gpu_materials.cpp)
-target_link_libraries(sowilo_gpu_materials PUBLIC sowilo_core sowilo_gpu_images Runes::Runtime)
+target_link_libraries(sowilo_gpu_materials PUBLIC sowilo_core sowilo_gpu_textures Runes::Runtime)

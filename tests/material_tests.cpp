@@ -1,3 +1,4 @@
+#include "scene/build_materials.hpp"
 #include "scene/gpu_scene.hpp"
 #include "scene/scene.hpp"
 #include "surface/gpu_materials.hpp"
@@ -67,7 +68,7 @@ HostScene materials() {
 }
 void host_validation(Device &device) {
     auto source = materials();
-    const auto table = upload_materials(device, source);
+    const auto table = upload_scene_materials(device, source);
     const auto alpha = require(table.alpha_eta.download());
     near(alpha[1][0], .001, "unremapped alpha .001", 1e-6, 1e-11);
     near(alpha[2][0], .000001, "remapped alpha .000001", 1e-6, 1e-11);
@@ -77,7 +78,7 @@ void host_validation(Device &device) {
           "material shader feature flags");
     source.materials = {source.materials[0]};
     source.checkers.clear();
-    const auto plain = upload_materials(device, source);
+    const auto plain = upload_scene_materials(device, source);
     check(!has_feature(plain.features, SceneFeature::Plastic) && !has_feature(plain.features, SceneFeature::Checkers),
           "plain material feature flags");
     check(require(plain.checker_indices.download())[0] == ~0u, "no-checker sentinel");
@@ -85,7 +86,7 @@ void host_validation(Device &device) {
     auto bad_material = [&](auto change, const char *message) {
         auto scene = materials();
         change(scene.materials[1]);
-        rejects([&] { (void)upload_materials(device, scene); }, message);
+        rejects([&] { (void)upload_scene_materials(device, scene); }, message);
     };
     bad_material([](Material &m) { m.kind = static_cast<MaterialKind>(99); }, "unsupported material kind");
     bad_material([&](Material &m) { m.color.x = nan; }, "color");
@@ -104,10 +105,10 @@ void host_validation(Device &device) {
         [&] {
             auto scene = materials();
             scene.checkers.clear();
-            (void)upload_materials(device, scene);
+            (void)upload_scene_materials(device, scene);
         },
         "checker index");
-    rejects([&] { (void)upload_materials(device, HostScene{}); }, "must not be empty");
+    rejects([&] { (void)upload_scene_materials(device, HostScene{}); }, "must not be empty");
     HostScene delta;
     delta.materials.push_back(
         Material{.name = "glass", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
@@ -116,7 +117,7 @@ void host_validation(Device &device) {
                                        .eta = {.155f, .142f, .135f},
                                        .k = {3.602f, 4.183f, 4.439f},
                                        .roughness = 0.f});
-    const auto metals = upload_materials(device, delta);
+    const auto metals = upload_scene_materials(device, delta);
     check(!has_feature(metals.features, SceneFeature::Plastic) &&
               has_feature(metals.features, SceneFeature::Conductor) &&
               has_feature(metals.features, SceneFeature::Dielectric),
@@ -129,7 +130,7 @@ void host_validation(Device &device) {
     auto rough_delta = delta;
     rough_delta.materials[1].roughness = .2f;
     rough_delta.materials[1].remap_roughness = false;
-    near(require(upload_materials(device, rough_delta).alpha_eta.download())[1][0], .2,
+    near(require(upload_scene_materials(device, rough_delta).alpha_eta.download())[1][0], .2,
          "rough conductor preserves explicit alpha");
     bad_material(
         [](Material &m) {
@@ -141,7 +142,7 @@ void host_validation(Device &device) {
     auto bad_delta = [&](auto change, const char *message) {
         auto scene = delta;
         change(scene.materials[1]);
-        rejects([&] { (void)upload_materials(device, scene); }, message);
+        rejects([&] { (void)upload_scene_materials(device, scene); }, message);
     };
     bad_delta([](Material &m) { m.eta.x = 0.f; }, "conductor eta");
     bad_delta([](Material &m) { m.k.y = -1.f; }, "conductor k");
@@ -149,7 +150,7 @@ void host_validation(Device &device) {
     auto bad_checker = [&](auto change, const char *message) {
         auto scene = materials();
         change(scene.checkers[0]);
-        rejects([&] { (void)upload_materials(device, scene); }, message);
+        rejects([&] { (void)upload_scene_materials(device, scene); }, message);
     };
     bad_checker([&](Checker &c) { c.even.x = nan; }, "colors");
     bad_checker([](Checker &c) { c.odd.y = 1.1f; }, "colors");
@@ -199,7 +200,7 @@ double coverage(double center, double width) {
 }
 void device_values(Device &device) {
     const auto source = materials();
-    const auto table = upload_materials(device, source);
+    const auto table = upload_scene_materials(device, source);
     std::array<Mat4, 4> transforms{};
     transforms[1].values = {2, .3f, 0, 1, 0, 3, .2f, -2, .25f, 0, .5f, 4, 0, 0, 0, 1};
     transforms[2].values = {-1, 0, 0, -3, 0, 2, 0, 1, 0, 0, .4f, 3, 0, 0, 0, 1};
@@ -305,7 +306,7 @@ void image_values(Device &device) {
     Material m;
     m.image_index = 0u;
     scene.materials.push_back(m);
-    const auto table = upload_materials(device, scene);
+    const auto table = upload_scene_materials(device, scene);
     std::vector<float2> uv{{.25f, .75f}, {.75f, .75f}, {.25f, .25f}, {.75f, .25f}, {.5f, .5f}, {-.75f, 1.75f}, {0, 0}};
     std::vector<Vec3> expected{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}, {.5f, .5f, .5f}, {1, 0, 0}, {.5f, .5f, .5f}};
     auto input = require(device.create_buffer<float2>(uv));
@@ -327,10 +328,10 @@ void image_values(Device &device) {
         near(actual[i][2], expected[i].z, "image blue");
     }
     scene.materials[0].image_index = 1u;
-    rejects([&] { (void)upload_materials(device, scene); }, "image index");
+    rejects([&] { (void)upload_scene_materials(device, scene); }, "image index");
     scene.materials[0].image_index = 0u;
     scene.images[0].image.pixels[0].x = 2.f;
-    rejects([&] { (void)upload_materials(device, scene); }, "image reflectance");
+    rejects([&] { (void)upload_scene_materials(device, scene); }, "image reflectance");
 }
 void mip_values(Device &device) {
     RgbaPixels odd{3, 5, std::vector<float>(3 * 5 * 4)};
@@ -364,8 +365,8 @@ void mip_values(Device &device) {
     image.image = {3, 3, std::vector<Vec3>(9)};
     image.image.pixels.back() = {1, 1, 1};
     host.images.push_back(image);
-    const auto materials = upload_materials(device, host);
-    const auto info = require(materials.images.info.download());
+    const auto materials = upload_scene_materials(device, host);
+    const auto info = require(materials.textures.images.info.download());
     check(info[4][3] == 7u, "large textures keep every mip level through 1x1");
     check(info[0][2] == info[1][2] && info[0][2] == info[2][2], "mapped views share mip storage");
     const std::vector<float2> queries{{0, .25f}, {0, .5f},  {0, 1},   {0, 2}, {0, std::sqrt(2.f) / 4.f},
@@ -375,7 +376,7 @@ void mip_values(Device &device) {
     Kernel1D kernel = [materials](BufferRead<float2> requests, BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         const auto request = requests.read(i);
-        const auto value = gpu::image_sample(materials.images, cast<std::uint32_t>(extract<0>(request)),
+        const auto value = gpu::image_sample(materials.textures.images, cast<std::uint32_t>(extract<0>(request)),
                                              gpu::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
         out.write(i, extract<0>(value));
     };
@@ -388,7 +389,7 @@ void mip_values(Device &device) {
                               .109375, .109375, .6,         1. / 64.,   1. / 9.};
     for (unsigned i = 0; i < expected.size(); ++i) near(actual[i], expected[i], "mip lookup " + std::to_string(i));
     host.images[0].alpha.assign(16, std::numeric_limits<float>::quiet_NaN());
-    rejects([&] { (void)upload_materials(device, host); }, "image alpha");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "image alpha");
 }
 void transmission_values(Device &device) {
     HostScene host;
@@ -402,7 +403,7 @@ void transmission_values(Device &device) {
     host.textures = {{.name = "color", .value = {.3f, .6f, .9f}},
                      {.name = "scale", .value = {.5f, .5f, .5f}},
                      {.name = "product", .operation = TextureOperation::Scale, .first = 0, .second = 1}};
-    const auto materials = upload_materials(device, host);
+    const auto materials = upload_scene_materials(device, host);
     check(has_feature(materials.features, SceneFeature::DiffuseTransmission),
           "diffuse transmission feature specialization");
     auto output = device.create_buffer<float4>(4);
@@ -430,15 +431,15 @@ void transmission_values(Device &device) {
         for (unsigned c = 0; c < 4; ++c)
             near(values[i][c], expected[i][c], "constant and textured transmittance scale and clamp independently");
     host.materials[0].diffuse_scale = -1;
-    rejects([&] { (void)upload_materials(device, host); }, "diffuse scale");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "diffuse scale");
     host.materials[0].diffuse_scale = 1;
     host.materials[0].transmittance.x = 1.01f;
-    rejects([&] { (void)upload_materials(device, host); }, "transmittance");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "transmittance");
     host.materials[0].transmittance.x = 0;
     host.textures[0].value_type = TextureValue::Float;
     host.textures[0].value = {.3f, .3f, .3f};
     host.materials[1].transmittance_texture = ColorTextureRef{0u};
-    rejects([&] { (void)upload_materials(device, host); }, "type");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "type");
 }
 void layered_values(Device &device) {
     HostScene host;
@@ -460,7 +461,7 @@ void layered_values(Device &device) {
     metal.color_texture = ColorTextureRef{0};
     host.materials.push_back(metal);
     host.textures.push_back({.name = "metal color", .value = {.36f, .64f, 1.f}});
-    const auto materials = upload_materials(device, host);
+    const auto materials = upload_scene_materials(device, host);
     check(has_feature(materials.features, SceneFeature::CoatedDiffuse) &&
               has_feature(materials.features, SceneFeature::CoatedConductor) &&
               has_feature(materials.features, SceneFeature::LayerScattering),
@@ -492,13 +493,13 @@ void layered_values(Device &device) {
     near(values[4][3], .3, "independent substrate roughness");
     near(values[6][3], 0, "smooth top and rough metal substrate remain distinct");
     host.materials[0].phase_g = 2;
-    rejects([&] { (void)upload_materials(device, host); }, "phase g");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "phase g");
     host.materials[0].phase_g = 0;
     host.materials[0].layer_albedo.x = 1.01f;
-    rejects([&] { (void)upload_materials(device, host); }, "layer albedo");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "layer albedo");
     host.materials[0].layer_albedo.x = 0;
     host.materials[1].substrate_roughness = 0;
-    rejects([&] { (void)upload_materials(device, host); }, "rough substrate");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "rough substrate");
 }
 void extended_materials(Device &device) {
     HostScene host;
@@ -509,7 +510,7 @@ void extended_materials(Device &device) {
     host.materials[2].first_material = 0;
     host.materials[2].second_material = 1;
     host.materials[2].mix_amount = .25f;
-    const auto materials = upload_materials(device, host);
+    const auto materials = upload_scene_materials(device, host);
     auto output = device.create_buffer<float4>(4096);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
@@ -544,7 +545,7 @@ void extended_materials(Device &device) {
     check(std::abs(double(reflected) / 4096 - 1. / 13) < 1. / 4096, "thin glass energy split");
     check(mixed == 1024, "mix coefficient selects the second material");
     host.materials[2].first_material = 2;
-    rejects([&] { (void)upload_materials(device, host); }, "cycle");
+    rejects([&] { (void)upload_scene_materials(device, host); }, "cycle");
 }
 void anisotropic_normal_moments(Device &device) {
     constexpr unsigned count = 32768;
@@ -591,7 +592,7 @@ void material_dispatch_contract(Device &device) {
     host.materials.back().first_material = 0;
     host.materials.back().second_material = 8;
     host.materials.back().mix_amount = .25f;
-    const auto materials = upload_materials(device, host);
+    const auto materials = upload_scene_materials(device, host);
     const auto tags = require(materials.kinds.download());
     for (unsigned i = 0; i != kinds.size(); ++i)
         check(tags[i] == i && material_tag(kinds[i]) == i, "stable uploaded MaterialKind tag");

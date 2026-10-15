@@ -1,4 +1,4 @@
-"""Alternate rebuilt CPU baseline/candidate renders with separate cold/cache groups."""
+"""Alternate rebuilt baseline/candidate renders under a declared backend/cache policy."""
 import argparse
 import ctypes
 import hashlib
@@ -8,6 +8,7 @@ from pathlib import Path
 import statistics
 import subprocess
 import time
+from check_render_parity import startup_contract_counts
 
 
 def digest(path):
@@ -45,6 +46,7 @@ def main():
     parser.add_argument("output", type=Path, help="new evidence directory")
     parser.add_argument("--samples", type=int, default=7)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--backend", choices=("cpu", "vulkan", "metal"), default="cpu")
     args = parser.parse_args()
     if args.samples < 7:
         parser.error("at least seven samples per binary are required")
@@ -59,17 +61,24 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     binaries = {name: getattr(args, name).resolve() for name in ("reference", "candidate")}
+    groups = ("cold", "cached") if args.backend == "cpu" else ("driver-warm",)
     report = {"format": "sowilo.render-pair-performance", "passed": False,
               "binaries": {name: {"path": str(path), "sha256": digest(path)} for name, path in binaries.items()},
               "settings": {"size": [128, 96], "spp": 64, "depth": 4, "seed": 20261013,
-                           "cpu_threads": args.threads, "groups": ["object-cache-disabled", "object-cache-hit"]},
+                           "backend": args.backend, "cpu_threads": args.threads if args.backend == "cpu" else None,
+                           "validation_environment": {key: os.environ.get(key) for key in (
+                               "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
+                           "groups": list(groups), "cache_policy": (
+                               "CPU object cache disabled / verified hits, separate cache per binary"
+                               if args.backend == "cpu" else
+                               "Fresh process/pipeline per run; driver cache is opaque and warmed, not cleared or claimed cold")},
               "inputs": {str(Path(path).resolve()): digest(Path(path)) for case in cases
                          for path in [case["scene"], *case.get("dependencies", [])]},
               "runs": [], "comparisons": [], "investigate": []}
     try:
         for case in cases:
-            for cached in (False, True):
-                group = "cached" if cached else "cold"
+            for group in groups:
+                cached = group == "cached"
                 rows = {name: [] for name in binaries}
                 # One warmup per binary/group, then seven alternating measured pairs.
                 for sample in range(-1, args.samples):
@@ -77,12 +86,14 @@ def main():
                     for name in order:
                         folder = args.output / f"{case['name']}-{group}-{sample + 1}-{name}"
                         folder.mkdir()
-                        command = [str(binaries[name]), str(Path(case["scene"]).resolve()), "--backend", "cpu",
-                                   "--cpu-threads", str(args.threads), "--size", "128", "96", "--spp", "64",
+                        command = [str(binaries[name]), str(Path(case["scene"]).resolve()), "--backend", args.backend,
+                                   "--size", "128", "96", "--spp", "64",
                                    "--depth", "4", "--seed", "20261013", *case.get("arguments", []),
                                    "--film", "pfm", "--path", str(folder), "--out", "image"]
                         if cached:
                             command += ["--cpu-cache", str(args.output / f"cache-{case['name']}-{name}")]
+                        if args.backend == "cpu":
+                            command += ["--cpu-threads", str(args.threads)]
                         start, peak = time.perf_counter(), None
                         with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
                             process = subprocess.Popen(command, stdout=stdout, stderr=stderr)
@@ -98,18 +109,27 @@ def main():
                             if process.returncode:
                                 raise RuntimeError(f"render failed: {folder}")
                         record = json.loads((folder / "image.json").read_text(encoding="utf-8"))
-                        if record["cancelled"] or record["spp"] != 64 or record["numerics"]["failed_pixels"]:
+                        diagnostics = (folder / "stdout.log").read_bytes() + (folder / "stderr.log").read_bytes()
+                        if b"Vulkan validation error:" in diagnostics or b"SYNC-HAZARD" in diagnostics:
+                            raise RuntimeError(f"Vulkan validation failed: {folder}")
+                        if (record["cancelled"] or record["spp"] != 64 or record["numerics"]["failed_pixels"] or
+                                record["backend"] != args.backend):
                             raise RuntimeError(f"invalid render: {folder}")
                         kernel, timing = record["kernel_preparation"], record["timing"]
-                        hit = kernel["backend_compile_stages"]["cpu_object_cache_hit"]
-                        if sample >= 0 and hit != cached:
+                        hit = kernel["backend_compile_stages"]["cpu_object_cache_hit"] if args.backend == "cpu" else None
+                        if args.backend == "cpu" and sample >= 0 and hit != cached:
                             raise RuntimeError(f"unexpected object cache status: {folder}")
                         row = {"case": case["name"], "group": group, "binary": name, "sample": sample,
                                "command": command, "record": str(folder / "image.json"),
+                               "device": record["device"],
+                               "cpu_settings": record["cpu"],
                                "wall_ms": (time.perf_counter() - start) * 1000,
                                "peak_working_set_bytes": peak,
                                "render_ms": sum(value["elapsed_ms"] for value in timing["submissions"]),
                                "backend_compile_ms": kernel["backend_lowering_and_compile_cpu_ms"],
+                               "scene_load_ms": timing["scene_load_cpu_ms"],
+                               "scene_upload_build_ms": timing["scene_upload_build_cpu_ms"],
+                               "prepare_render_resources_ms": timing["preparation_phases_cpu_ms"]["prepare_render_resources"],
                                "first_completed_ms": timing["first_completed_submission_cpu_ms"],
                                "recording_ms": kernel["recording_cpu_ms"], "cache_hit": hit,
                                "source": {"sowilo": record["sowilo"], "runes": record["runes"]},
@@ -123,9 +143,16 @@ def main():
                         print(case["name"], group, sample, name, f"{row['render_ms']:.2f} ms", flush=True)
                 if len({row["image_sha256"] for values in rows.values() for row in values}) != 1:
                     raise RuntimeError(f"image parity failed: {case['name']} {group}")
+                for key in ("device", "recorded", "expanded", "optimized", "numerics", "optimization_enabled"):
+                    if len({json.dumps(row[key], sort_keys=True) for values in rows.values() for row in values}) != 1:
+                        raise RuntimeError(f"{key} parity failed: {case['name']} {group}")
+                if len({json.dumps(startup_contract_counts(row["startup_counts"]), sort_keys=True)
+                        for values in rows.values() for row in values}) != 1:
+                    raise RuntimeError(f"startup contract counts differ: {case['name']} {group}")
                 comparison = {"case": case["name"], "group": group, "metrics": {}}
                 for metric in ("render_ms", "backend_compile_ms", "recording_ms", "wall_ms",
-                               "first_completed_ms", "peak_working_set_bytes"):
+                               "first_completed_ms", "peak_working_set_bytes", "scene_load_ms",
+                               "scene_upload_build_ms", "prepare_render_resources_ms"):
                     if any(row[metric] is None for values in rows.values() for row in values):
                         continue
                     result = {name: summarize([row[metric] for row in values]) for name, values in rows.items()}

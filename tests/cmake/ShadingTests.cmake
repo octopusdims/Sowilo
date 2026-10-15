@@ -1,4 +1,10 @@
 # Camera, material, light and integrator suites
+add_executable(sowilo_light_consumer_tests light_consumer_tests.cpp)
+target_link_libraries(sowilo_light_consumer_tests PRIVATE sowilo_lights)
+add_test(NAME sowilo.light_consumer COMMAND sowilo_light_consumer_tests)
+add_executable(sowilo_texture_consumer_tests texture_consumer_tests.cpp)
+target_link_libraries(sowilo_texture_consumer_tests PRIVATE sowilo_gpu_textures Runes::Interpreter)
+add_test(NAME sowilo.texture_consumer.interpreter COMMAND sowilo_texture_consumer_tests)
 add_executable(sowilo_path_sample_trace_tests path_sample_trace_tests.cpp)
 target_link_libraries(sowilo_path_sample_trace_tests PRIVATE sowilo_path_renderer sowilo_scene sowilo_device Runes::Interpreter)
 add_test(NAME sowilo.path_sample_trace.interpreter COMMAND sowilo_path_sample_trace_tests interpreter)
@@ -15,19 +21,19 @@ target_link_libraries(sowilo_sampling_tests PRIVATE sowilo_sampler Runes::Interp
 add_executable(sowilo_environment_tests environment_tests.cpp)
 target_link_libraries(sowilo_environment_tests PRIVATE sowilo_environment Runes::Interpreter sowilo_device)
 add_executable(sowilo_area_tests area_tests.cpp)
-target_link_libraries(sowilo_area_tests PRIVATE sowilo_lights sowilo_light_sampler sowilo_sampler sowilo_scene Runes::Interpreter
+target_link_libraries(sowilo_area_tests PRIVATE sowilo_scene_lights sowilo_gpu_scene sowilo_light_sampler sowilo_sampler sowilo_scene Runes::Interpreter
     sowilo_device)
 add_executable(sowilo_material_tests material_tests.cpp)
-target_link_libraries(sowilo_material_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene Runes::Interpreter
+target_link_libraries(sowilo_material_tests PRIVATE sowilo_scene_materials sowilo_gpu_scene Runes::Interpreter
     sowilo_device)
 add_executable(sowilo_texture_graph_tests texture_graph_tests.cpp)
-target_link_libraries(sowilo_texture_graph_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_scene
+target_link_libraries(sowilo_texture_graph_tests PRIVATE sowilo_scene_materials sowilo_gpu_scene sowilo_scene
     sowilo_device Runes::Interpreter nlohmann_json::nlohmann_json sowilo_stb)
 add_executable(sowilo_surface_mapping_tests surface_mapping_tests.cpp)
-target_link_libraries(sowilo_surface_mapping_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene sowilo_device
+target_link_libraries(sowilo_surface_mapping_tests PRIVATE sowilo_scene_materials sowilo_gpu_scene sowilo_device
     Runes::Interpreter)
 add_executable(sowilo_shared_geometry_tests shared_geometry_tests.cpp)
-target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_lights sowilo_device Runes::Interpreter)
+target_link_libraries(sowilo_shared_geometry_tests PRIVATE sowilo_scene_lights sowilo_gpu_scene sowilo_geometry sowilo_device Runes::Interpreter)
 if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     add_executable(sowilo_aov_tests aov_tests.cpp)
     target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film_io Runes::Interpreter

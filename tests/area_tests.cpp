@@ -1,3 +1,4 @@
+#include "scene/build_lights.hpp"
 #include "scene/gpu_scene.hpp"
 #include "scene/scene.hpp"
 #include "integrator/light_sampling.hpp"
@@ -134,7 +135,7 @@ void receiver_reference_contracts(Device &device) {
     host.lights.push_back({.position = {1, 2, 6}, .intensity = {2, 3, 4}});
     host.lights.push_back({.kind = AnalyticLightKind::Directional, .direction = {0, 0, -1}});
     const auto geometry = upload_geometry(device, host);
-    const auto light_data = make_light_set(host, {});
+    const auto light_data = make_scene_light_set(host, {});
     const auto lights = upload_light_set(device, light_data, {});
     const auto sampler = prepare_light_sampler(device, light_data, LightSamplerKind::Uniform);
     std::array<std::vector<float4>, 2> values;
@@ -178,7 +179,7 @@ void receiver_reference_contracts(Device &device) {
 
 void host_tables(Device &device) {
     const auto scene = fixture();
-    const auto host = make_light_set(scene, {});
+    const auto host = make_scene_light_set(scene, {});
     const auto uploaded = upload_light_set(device, host, {});
     const auto &lights = uploaded.area;
     const auto reference = flatten(scene);
@@ -211,7 +212,7 @@ void host_tables(Device &device) {
     }
     auto black = scene;
     for (auto &light : black.emitters) light.radiance = {};
-    const auto disabled = upload_light_set(device, make_light_set(black, {}), {}).area;
+    const auto disabled = upload_light_set(device, make_scene_light_set(black, {}), {}).area;
     check(disabled.count == 0 && disabled.triangles.empty() && disabled.emission.empty() &&
               disabled.inverse_area.empty(),
           "all-black area source disabled");
@@ -219,7 +220,7 @@ void host_tables(Device &device) {
         EnvironmentDistribution environment;
         environment.enabled = sky;
         for (const HostScene *input : std::array<const HostScene *, 2>{&scene, &black}) {
-            const auto set = make_light_set(*input, environment);
+            const auto set = make_scene_light_set(*input, environment);
             check(set.lights.size() == (input == &scene ? 3u : 0u) + sky,
                   "light set includes one enabled black environment");
             check((set.environment_id != invalid_light_id) == sky, "environment identity is explicit");
@@ -239,14 +240,14 @@ void host_tables(Device &device) {
         [&] {
             auto bad = scene;
             bad.emitters[0].radiance.x = -1;
-            (void)make_light_set(bad, {});
+            (void)make_scene_light_set(bad, {});
         },
         "negative emission accepted");
     rejects(
         [&] {
             auto bad = scene;
             bad.emitters[0].radiance.x = std::numeric_limits<float>::infinity();
-            (void)make_light_set(bad, {});
+            (void)make_scene_light_set(bad, {});
         },
         "infinite emission accepted");
     rejects(
@@ -254,7 +255,7 @@ void host_tables(Device &device) {
             auto bad = scene;
             bad.instances[1].object_to_world(0, 0) = 0;
             bad.instances[1].object_to_world(2, 0) = 0;
-            (void)make_light_set(bad, {});
+            (void)make_scene_light_set(bad, {});
         },
         "zero-area emitter accepted");
 }
@@ -262,7 +263,7 @@ void host_tables(Device &device) {
 void sampled_values(Device &device, bool native) {
     const auto source = fixture();
     const auto scene = native ? upload_scene(device, source) : upload_geometry(device, source);
-    const auto lights = upload_light_set(device, make_light_set(source, {}), {}).area;
+    const auto lights = upload_light_set(device, make_scene_light_set(source, {}), {}).area;
     const auto reference = flatten(source);
     const std::array indices{1u, 2u, 4u};
     constexpr unsigned per_triangle = 4096;
@@ -527,7 +528,7 @@ void weighted_sources(Device &device) {
         EnvironmentDistribution environment{};
         environment.enabled = sky;
         environment.integral = 1.;
-        auto light_set = make_light_set(host, environment);
+        auto light_set = make_scene_light_set(host, environment);
         if (sky) {
             // A distribution must preserve explicit IDs even when the
             // environment does not follow the area lights in the collection.
@@ -586,10 +587,10 @@ void weighted_sources(Device &device) {
                 check(std::abs(double(frequency[i]) / count - pmfs[i]) < .025, "source sampling frequency matches PMF");
         }
     }
-    const auto none = prepare_light_sampler(device, make_light_set({}, {}), LightSamplerKind::Bvh);
+    const auto none = prepare_light_sampler(device, make_scene_light_set({}, {}), LightSamplerKind::Bvh);
     check(none.count == 0, "empty light distribution");
     // Uniform preparation must not inspect power or build a weighted tree.
-    auto no_weights = make_light_set(fixture(), {});
+    auto no_weights = make_scene_light_set(fixture(), {});
     no_weights.lights.front().power = std::numeric_limits<double>::quiet_NaN();
     check(prepare_light_sampler(device, no_weights, LightSamplerKind::Uniform).count == 3u,
           "uniform preparation is independent of power preprocessing");
@@ -598,7 +599,7 @@ void weighted_sources(Device &device) {
 }
 
 void invalid_environment_identity(Device &device) {
-    auto lights = make_light_set(fixture(), {});
+    auto lights = make_scene_light_set(fixture(), {});
     lights.environment_id = 0u;
     rejects([&] { (void)prepare_light_sampler(device, lights, LightSamplerKind::Bvh); },
             "BVH preparation accepted an area light as the environment");
@@ -613,7 +614,7 @@ void invalid_environment_identity(Device &device) {
 
 void invalid_sampler_modes(Device &device) {
     for (const bool empty : {false, true}) {
-        const auto lights = empty ? HostLightSet{} : make_light_set(fixture(), {});
+        const auto lights = empty ? HostLightSet{} : make_scene_light_set(fixture(), {});
         for (const auto value : {-1, 99})
             rejects([&] { (void)prepare_light_sampler(device, lights, static_cast<LightSamplerKind>(value)); },
                     "light sampler preparation accepted an unknown mode");
@@ -626,7 +627,7 @@ void reordered_light_dispatch(Device &device) {
     Environment sky;
     sky.image = {1u, 1u, {{7.f, 11.f, 13.f}}};
     const auto environment = make_environment_distribution(sky);
-    auto set = make_light_set(host, environment);
+    auto set = make_scene_light_set(host, environment);
     std::rotate(set.lights.begin(), set.lights.end() - 1, set.lights.end());
     set.environment_id = 0u;
     for (auto &id : set.triangle_lights)
@@ -693,7 +694,7 @@ void analytic_lights(Device &device) {
     for (auto kind : {AnalyticLightKind::Point, AnalyticLightKind::Spot, AnalyticLightKind::Directional}) {
         HostScene host;
         host.lights.push_back({.kind = kind, .position = {0, 0, 2}, .direction = {0, 0, -1}, .intensity = {8, 4, 2}});
-        const auto set = make_light_set(host, {});
+        const auto set = make_scene_light_set(host, {});
         const auto lights = upload_light_set(device, set, {});
         const auto sampler = prepare_light_sampler(device, set, LightSamplerKind::Power);
         auto output = device.create_buffer<float4>(4);
@@ -726,7 +727,7 @@ void analytic_lights(Device &device) {
         [&] {
             HostScene s;
             s.lights.push_back({.kind = AnalyticLightKind::Spot, .inner_angle = 40, .outer_angle = 20});
-            (void)make_light_set(s, {});
+            (void)make_scene_light_set(s, {});
         },
         "reversed cone accepted");
     HostScene host;
@@ -735,7 +736,7 @@ void analytic_lights(Device &device) {
                            .intensity = {1, 1, 1},
                            .inner_angle = 30,
                            .outer_angle = 60});
-    const auto set = make_light_set(host, {});
+    const auto set = make_scene_light_set(host, {});
     const auto lights = upload_light_set(device, set, {});
     const auto sampler = prepare_light_sampler(device, set, LightSamplerKind::Uniform);
     const double transition = (std::cos(std::acos(-1.) / 6) + .5) / 2;
@@ -774,7 +775,7 @@ void deferred_finite_endpoints(Device &device) {
     Environment sky;
     sky.image = {1u, 1u, {{7.f, 11.f, 13.f}}};
     const auto environment = make_environment_distribution(sky);
-    const auto set = make_light_set(host, environment);
+    const auto set = make_scene_light_set(host, environment);
     const auto lights = upload_light_set(device, set, environment);
     const auto sampler = prepare_light_sampler(device, set, LightSamplerKind::Uniform);
     const auto scene = upload_geometry(device, host);
@@ -850,7 +851,7 @@ void deferred_finite_endpoints(Device &device) {
 void frozen_source_reference(Device &device) {
     auto host = fixture();
     for (auto &emitter : host.emitters) emitter.double_sided = true;
-    const auto set = make_light_set(host, {});
+    const auto set = make_scene_light_set(host, {});
     const auto lights = upload_light_set(device, set, {});
     const auto sampler = prepare_light_sampler(device, set, LightSamplerKind::Bvh);
     const auto scene = upload_geometry(device, host);

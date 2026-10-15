@@ -1,4 +1,4 @@
-"""Capture fixed baseline renders and require byte-identical beauty and AOVs."""
+"""Require byte-identical beauty/AOVs and exact recording/upload-work contracts."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,28 @@ import subprocess
 
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def startup_contract_counts(counts):
+    # TextureUploadBatch::complete_oldest counts a wait only when ready() is
+    # false. This is completion timing, not work/bytes/resources or RNG state.
+    # Preserve these observations in the raw report; all other counts stay exact.
+    return {key: value for key, value in counts.items()
+            if key not in {"texture_upload_waits", "texture_upload_budget_waits"}}
+
+
+def compare_manifests(reference, candidate):
+    if (reference.get("format") != candidate["format"] or not reference.get("passed") or
+            reference["backend"] != candidate["backend"] or reference["cases"].keys() != candidate["cases"].keys()):
+        raise ValueError("reference must be a complete capture of the same backend and cases")
+    for name, row in candidate["cases"].items():
+        old = reference["cases"][name]
+        for key in ("arguments", "inputs", "device", "images", "recording_contract", "startup_counts", "numerics"):
+            previous, current = old[key], row[key]
+            if key == "startup_counts":
+                previous, current = startup_contract_counts(previous), startup_contract_counts(current)
+            if previous != current:
+                raise ValueError(f"{name}: {key} differ from the reference")
 
 
 def capture(options):
@@ -49,21 +71,20 @@ def capture(options):
                     record["numerics"]["failed_pixels"]):
                 raise RuntimeError(f"{name}: render is incomplete or has numerical failures")
             row["device"] = record["device"]
+            kernel = record["kernel_preparation"]
+            row["recording_contract"] = {key: kernel[key] for key in (
+                "recorded", "expanded", "optimized", "expansion_sources", "optimization_enabled",
+                "constants_folded", "constant_branches_removed", "copies_propagated", "dead_nodes_removed")}
+            row["startup_counts"] = record["timing"]["startup"]["counts"]
+            row["numerics"] = record["numerics"]
             row["images"] = {key: digest(path) for key, path in record["outputs"].items() if key != "record"}
             if set(row["images"]) != {"beauty", "shadow", "ng", "ns", "ns-raw"}:
                 raise RuntimeError(f"{name}: beauty or requested AOVs are missing")
             print(f"{name}: captured", flush=True)
         if options.reference:
             reference = json.loads(options.reference.read_text(encoding="utf-8"))
-            if (reference.get("format") != manifest["format"] or not reference.get("passed") or
-                    reference["backend"] != manifest["backend"] or reference["cases"].keys() != manifest["cases"].keys()):
-                raise ValueError("reference must be a complete capture of the same backend and cases")
-            for name, row in manifest["cases"].items():
-                old = reference["cases"][name]
-                for key in ("arguments", "inputs", "device", "images"):
-                    if old[key] != row[key]:
-                        raise ValueError(f"{name}: {key} differ from the reference")
-            print("All beauty and AOV files match the reference exactly.", flush=True)
+            compare_manifests(reference, manifest)
+            print("Beauty/AOVs, recording and upload-work contracts match exactly.", flush=True)
         manifest["passed"] = True
     except Exception as error:
         manifest["error"] = str(error)

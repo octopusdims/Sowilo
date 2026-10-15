@@ -1,5 +1,5 @@
 #pragma once
-#include "integrator/visibility.hpp"
+#include "integrator/medium_boundary.hpp"
 
 namespace sowilo::gpu {
 // Receiver support, diagnostics, phase/BSDF evaluation and arithmetic order are

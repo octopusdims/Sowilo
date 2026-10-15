@@ -1,3 +1,4 @@
+#include "geometry/mesh.hpp"
 #include "integrator/path_tracing.hpp"
 #include "renderer/resources.hpp"
 #include "scene/gpu_scene.hpp"

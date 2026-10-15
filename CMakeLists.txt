@@ -10,6 +10,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/bigobj>")
 
+option(SOWILO_CPU_DESCRIPTIONS_ONLY "Build CPU descriptions and algorithms without runtime or loaders" OFF)
+if(SOWILO_CPU_DESCRIPTIONS_ONLY)
+    add_subdirectory(src)
+    include(cmake/LayerManifest.cmake)
+    return()
+endif()
+
 option(SOWILO_BUILD_TESTS "Build Sowilo tests" ON)
 option(SOWILO_ENABLE_VULKAN "Build the Vulkan renderer backend" ${WIN32})
 option(SOWILO_ENABLE_METAL "Build the Metal renderer backend" ${APPLE})

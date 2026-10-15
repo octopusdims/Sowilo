@@ -1,3 +1,10 @@
+add_library(sowilo_mesh_data INTERFACE)
+target_link_libraries(sowilo_mesh_data INTERFACE sowilo_core)
+
+if(SOWILO_CPU_DESCRIPTIONS_ONLY)
+    return()
+endif()
+
 add_library(sowilo_volume_data STATIC field_asset.cpp)
 target_link_libraries(sowilo_volume_data PUBLIC sowilo_core PRIVATE sowilo_nanovdb)
 
@@ -11,7 +18,7 @@ if(SOWILO_ENABLE_OPENVDB)
 endif()
 
 add_library(sowilo_mesh_io STATIC obj_loader.cpp ply_loader.cpp)
-target_link_libraries(sowilo_mesh_io PUBLIC sowilo_core)
+target_link_libraries(sowilo_mesh_io PUBLIC sowilo_mesh_data)
 
 add_library(sowilo_image_io STATIC pfm_loader.cpp image_loader.cpp)
 target_link_libraries(sowilo_image_io PUBLIC sowilo_core PRIVATE sowilo_exr sowilo_stb)

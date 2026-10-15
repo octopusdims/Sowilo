@@ -60,8 +60,12 @@ estimates segment transmittance, including exact homogeneous attenuation.
 evaluation in `tracking_segment.hpp`. Host policy selection
 still specializes the recorded kernel; it adds no per-ray estimator switch.
 `phase_descriptor.hpp` describes single/dual HG fields and Rayleigh; arena tables
-store their resources. `transport/phase_mixture.hpp` exposes prepared events and `transport/phase_closure.hpp`
-dispatches evaluation, sampling and PDF for the complete overlapping mixture. Integrators include the estimator and event headers they use.
+store their resources. `phasefunction/phase_closure.hpp` dispatches local angular
+evaluation, sampling, PDF and first moments. Coating HG retains its separate
+arithmetic in `phasefunction/coating_hg.hpp`. `transport/phase_mixture.hpp` and
+`transport/prepared_scattering_event.hpp` combine active-medium contributions
+and own event weights and overflow handling. Integrators include the estimator
+and event headers they use.
 
 Keep separate files for independent algorithms, shared data contracts or
 different dependency requirements. Single-use preparation steps stay with their

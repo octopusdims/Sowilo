@@ -1,5 +1,5 @@
 #include "assets/ply_loader.hpp"
-#include "geometry/triangle_area.hpp"
+#include "assets/mesh_validation.hpp"
 #include "scene/scene.hpp"
 #include <nlohmann/json.hpp>
 #include <bit>

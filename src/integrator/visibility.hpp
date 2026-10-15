@@ -18,7 +18,7 @@ inline Float cutout_coverage(const GpuScene &scene, const GpuMaterials &material
         const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
         const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
         coverage.store(extract<0>(
-            texture_value(materials, extract<0>(roots), extract<1>(roots), data.uv, footprint_u, footprint_v)));
+            texture_value(materials.textures, extract<0>(roots), extract<1>(roots), data.uv, footprint_u, footprint_v)));
     });
     return coverage.load();
 }

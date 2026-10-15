@@ -43,6 +43,21 @@ CTest defaults to the everyday contracts. Set `-DSOWILO_TEST_EXTENDED=ON` at
 configuration time to register the exhaustive volume statistics and native render
 matrix. See [validation](docs/validation.md#repeating-checks) for commands and scope.
 
+For CPU descriptions, texture graph compilation, geometry, Film and session
+state without runtime or loader dependencies, use the production subset:
+
+```sh
+cmake -S . -B build-descriptions -DSOWILO_CPU_DESCRIPTIONS_ONLY=ON
+cmake --build build-descriptions --config Release
+cmake -S tests/cpu_consumer -B build-consumer
+cmake --build build-consumer --config Release
+ctest --test-dir build-consumer -C Release --output-on-failure
+```
+
+This entry point uses the same module targets as the renderer and returns before
+backend, JSON, image codec or VDB package discovery. Packed texture/medium records
+use the standalone Runes math headers from the submodule, without linking Runes.
+
 For a CPU build on Windows or Linux x86-64, install LLVM 22 development libraries:
 
 ```sh

@@ -1,3 +1,4 @@
+#include "geometry/mesh.hpp"
 #include "scene/gpu_scene.hpp"
 #include "scene/scene.hpp"
 #include "transport/phase_mixture.hpp"

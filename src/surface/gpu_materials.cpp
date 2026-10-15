@@ -1,5 +1,5 @@
-#include "texture/upload_images.hpp"
-#include "scene/scene.hpp"
+#include "texture/upload_textures.hpp"
+#include "surface/prepare_materials.hpp"
 #include "surface/gpu_materials.hpp"
 #include "texture/ranges.hpp"
 #include <limits>
@@ -15,7 +15,7 @@ bool reflectance(Vec3 value) {
            value.z <= 1.f;
 }
 
-void validate_material(const Material &material, const HostScene &scene) {
+void validate_material(const Material &material, const TextureInputs &textures) {
     const auto where = "material '" + material.name + "'";
     valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
@@ -82,9 +82,9 @@ void validate_material(const Material &material, const HostScene &scene) {
         valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where,
               "thickness must be finite and nonnegative");
     }
-    valid(!material.checker_index || *material.checker_index < scene.checkers.size(), where,
+    valid(!material.checker_index || *material.checker_index < textures.checkers.size(), where,
           "checker index is out of range");
-    valid(!material.image_index || *material.image_index < scene.images.size(), where, "image index is out of range");
+    valid(!material.image_index || *material.image_index < textures.images.size(), where, "image index is out of range");
     valid(!(material.checker_index && material.image_index) &&
               !(material.color_texture && (material.checker_index || material.image_index)),
           where, "multiple color textures");
@@ -94,22 +94,22 @@ void validate_material(const Material &material, const HostScene &scene) {
     valid(!(material.normal_texture && material.bump_texture), where, "choose either normal_texture or bump_texture");
 }
 
-struct MaterialPreparation {
-    const HostScene &scene;
+} // namespace
+
+struct MaterialPreparation::Impl {
+    const std::vector<Material> &materials;
+    TextureInputs textures;
     StartupMetrics *metrics;
     GpuMaterials result;
-    std::vector<std::uint32_t> topology;
-    std::vector<TextureRange> bounds;
-    std::vector<runes::uint4> program_nodes, roots, mapping_roots;
+    std::optional<TexturePrograms> programs;
+    std::vector<runes::uint4> roots, mapping_roots;
     std::vector<runes::uint2> transmission_roots;
     std::vector<runes::float4> transmission;
     std::vector<runes::float4> layer_albedo_phase;
     std::vector<runes::float2> substrates;
-    std::vector<runes::float3> program_values;
     std::vector<std::uint32_t> remaps;
-    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> programs;
-    std::vector<runes::float3> colors, even, odd;
-    std::vector<runes::float4> absorption_thickness, transforms;
+    std::vector<runes::float3> colors;
+    std::vector<runes::float4> absorption_thickness;
     std::vector<runes::float2> alpha_eta;
     std::vector<std::uint32_t> kinds, checkers;
     std::vector<std::uint32_t> images;
@@ -122,22 +122,16 @@ struct MaterialPreparation {
         if (condition) result.features |= static_cast<std::uint32_t>(feature);
     }
     void validate() {
-        valid(!scene.materials.empty(), "scene", "materials must not be empty");
-        valid(scene.materials.size() <= std::numeric_limits<std::uint32_t>::max() &&
-                  scene.checkers.size() <= std::numeric_limits<std::uint32_t>::max() &&
-                  scene.images.size() <= std::numeric_limits<std::uint32_t>::max(),
+        valid(!materials.empty(), "scene", "materials must not be empty");
+        valid(materials.size() <= std::numeric_limits<std::uint32_t>::max() &&
+                  textures.checkers.size() <= std::numeric_limits<std::uint32_t>::max() &&
+                  textures.images.size() <= std::numeric_limits<std::uint32_t>::max(),
               "scene", "resource count exceeds uint32 indexing");
-        result.mix_depth = validate_material_graph(scene.materials);
+        result.mix_depth = validate_material_graph(materials);
         enable(result.mix_depth != 0, SceneFeature::Mix);
-        auto image_resource = [&](std::uint32_t i) { return image_pixel_owner(scene.images, i); };
-        for (std::uint32_t i = 0; i < scene.images.size(); ++i) (void)image_resource(i);
-        const auto statistics = prepare_image_statistics(scene.images, metrics);
-        StartupTimer graph{metrics, "texture_graph_prepare"};
-        topology = texture_topology(scene.textures, scene.images.size(), scene.checkers.size());
-        bounds = texture_ranges(scene.textures, topology, scene.images, scene.checkers, statistics);
-        graph.finish();
-        for (const auto &material : scene.materials) validate_material(material, scene);
-        for (const auto &checker : scene.checkers) {
+        programs.emplace(textures, metrics);
+        for (const auto &material : materials) validate_material(material, textures);
+        for (const auto &checker : textures.checkers) {
             const auto where = "checker '" + checker.name + "'";
             valid(reflectance(checker.even) && reflectance(checker.odd), where,
                   "colors must be finite reflectances in [0,1]");
@@ -146,35 +140,14 @@ struct MaterialPreparation {
     }
     std::pair<std::uint32_t, std::uint32_t> compile_texture(std::uint32_t root, TextureValue type,
                                                             const std::string &where, bool bounded = true) {
-        valid(root < scene.textures.size(), where, "texture root index is out of range");
-        valid(scene.textures[root].value_type == type, where, "texture root has the wrong value type");
-        valid(!bounded || reflectance(bounds[root].upper), where, "texture root must stay in [0,1]");
-        if (programs.contains(root)) return programs.at(root);
-        const auto program = texture_program(scene.textures, topology, root);
-        valid(program_nodes.size() <= std::numeric_limits<std::uint32_t>::max() - program.size(), where,
-              "too many texture instructions");
-        const auto range =
-            std::pair{static_cast<std::uint32_t>(program_nodes.size()), static_cast<std::uint32_t>(program.size())};
-        std::unordered_map<std::uint32_t, std::uint32_t> slots;
-        for (const auto i : program) {
-            const auto &node = scene.textures[i];
-            auto a = node.first, b = node.second;
-            if (node.operation == TextureOperation::Scale) {
-                a = slots.at(a);
-                b = slots.at(b);
-            } else if (node.operation == TextureOperation::Sqrt)
-                a = slots.at(a);
-            slots.emplace(i, static_cast<std::uint32_t>(slots.size()));
-            program_nodes.push_back({static_cast<std::uint32_t>(node.operation), a, b,
-                                     texture_meta(node.channel, node.value_type == TextureValue::Float)});
-            program_values.push_back(to_runes(node.value));
-        }
-        programs.emplace(root, range);
-        return range;
+        valid(root < textures.nodes.size(), where, "texture root index is out of range");
+        valid(textures.nodes[root].value_type == type, where, "texture root has the wrong value type");
+        valid(!bounded || reflectance(programs->bounds(root).upper), where, "texture root must stay in [0,1]");
+        return programs->compile(root, type, "GPU materials: " + where);
     }
 
     void pack() {
-        for (const auto &material : scene.materials) {
+        for (const auto &material : materials) {
             const auto where = "material '" + material.name + "'";
             const bool conductor = material.kind == MaterialKind::Conductor;
             const bool thin = material.kind == MaterialKind::ThinDielectric;
@@ -266,32 +239,8 @@ struct MaterialPreparation {
             checkers.push_back(material.checker_index.value_or(~0u));
             images.push_back(material.image_index.value_or(~0u));
         }
-        enable(!scene.checkers.empty(), SceneFeature::Checkers);
-        for (const auto &checker : scene.checkers) {
-            even.push_back(to_runes(checker.even));
-            odd.push_back(to_runes(checker.odd));
-            transforms.push_back({checker.uv_scale.x, checker.uv_scale.y, checker.uv_offset.x, checker.uv_offset.y});
-        }
-        if (even.empty()) {
-            even.push_back({});
-            odd.push_back({});
-            transforms.push_back({1, 1, 0, 0});
-        }
-        // Per-instance cutout programs compile into the same instruction stream as
-        // material color/roughness graphs, so they must be built before the shared
-        // graph buffers are sized and uploaded below.
-        for (const auto &instance : scene.instances) {
-            const auto where = "instance '" + instance.name + "'";
-            valid(instance.material_index < scene.materials.size(), where, "material index is out of range");
-            const auto &fallback = scene.materials[instance.material_index].alpha_texture;
-            const auto chosen = instance.alpha_texture ? instance.alpha_texture : fallback;
-            std::pair<std::uint32_t, std::uint32_t> program{};
-            if (chosen) program = compile_texture(chosen->index, TextureValue::Float, where);
-            alpha_roots.push_back({program.first, program.second});
-            enable(program.second != 0u, SceneFeature::Cutouts);
-        }
-        enable(!scene.images.empty(), SceneFeature::Images);
-        enable(!program_nodes.empty(), SceneFeature::TextureGraph);
+        enable(!textures.checkers.empty(), SceneFeature::Checkers);
+        enable(!textures.images.empty(), SceneFeature::Images);
     }
     GpuMaterials upload(const runes::Device &device) {
         result.colors = check_gpu(device.create_buffer<runes::float3>(colors));
@@ -299,19 +248,13 @@ struct MaterialPreparation {
         result.alpha_eta = check_gpu(device.create_buffer<runes::float2>(alpha_eta));
         result.kinds = check_gpu(device.create_buffer<std::uint32_t>(kinds));
         result.checker_indices = check_gpu(device.create_buffer<std::uint32_t>(checkers));
-        result.checker_even = check_gpu(device.create_buffer<runes::float3>(even));
-        result.checker_odd = check_gpu(device.create_buffer<runes::float3>(odd));
-        result.checker_transforms = check_gpu(device.create_buffer<runes::float4>(transforms));
-        if (!scene.images.empty()) {
-            result.images = detail::upload_validated_images(device, scene.images, 1u << 27, metrics);
+        result.textures = upload_textures(device, *programs, metrics);
+        if (!textures.images.empty())
             result.image_indices = check_gpu(device.create_buffer<std::uint32_t>(images));
-        }
-        const bool has_texture_graph = !program_nodes.empty();
-        if (has_texture_graph) {
-            result.texture_nodes = check_gpu(device.create_buffer<runes::uint4>(program_nodes));
-            result.texture_values = check_gpu(device.create_buffer<runes::float3>(program_values));
+        const bool has_texture_graph = !programs->nodes().empty();
+        enable(has_texture_graph, SceneFeature::TextureGraph);
+        if (has_texture_graph)
             result.texture_roots = check_gpu(device.create_buffer<runes::uint4>(roots));
-        }
         if (has_texture_graph || has_feature(result.features, SceneFeature::Anisotropic))
             result.roughness_remaps = check_gpu(device.create_buffer<std::uint32_t>(remaps));
         if (has_feature(result.features, SceneFeature::Anisotropic)) {
@@ -337,14 +280,20 @@ struct MaterialPreparation {
         return std::move(result);
     }
 };
-} // namespace
-
-GpuMaterials upload_materials(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
-    StartupTimer total{metrics, "materials_prepare"};
-    if (scene.materials.empty() && scene.instances.empty() && !scene.volumes.empty()) return {};
-    MaterialPreparation preparation{scene, metrics};
-    preparation.validate();
-    preparation.pack();
-    return preparation.upload(device);
+MaterialPreparation::MaterialPreparation(const std::vector<Material> &materials, TextureInputs textures,
+                                         StartupMetrics *metrics)
+    : impl_{std::make_unique<Impl>(materials, textures, metrics)} {
+    impl_->validate();
+    impl_->pack();
+}
+MaterialPreparation::~MaterialPreparation() = default;
+void MaterialPreparation::add_alpha_program(std::optional<FloatTextureRef> chosen, const std::string &context) {
+    std::pair<std::uint32_t, std::uint32_t> program{};
+    if (chosen) program = impl_->compile_texture(chosen->index, TextureValue::Float, context);
+    impl_->alpha_roots.push_back({program.first, program.second});
+    impl_->enable(program.second != 0u, SceneFeature::Cutouts);
+}
+GpuMaterials MaterialPreparation::upload(const runes::Device &device) && {
+    return impl_->upload(device);
 }
 } // namespace sowilo

@@ -1,3 +1,4 @@
+#include "geometry/mesh.hpp"
 #include "scene/io/scene_parser.hpp"
 #include "assets/obj_loader.hpp"
 #include "assets/ply_loader.hpp"

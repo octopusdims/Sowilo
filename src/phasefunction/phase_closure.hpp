@@ -1,6 +1,6 @@
 #pragma once
 #include "phasefunction/phase.hpp"
-#include "medium/phase_descriptor.hpp"
+#include "phasefunction/model.hpp"
 
 namespace sowilo::gpu::volume {
 // A local physical lobe. Dual HG expands into two HG closures; mixture masses

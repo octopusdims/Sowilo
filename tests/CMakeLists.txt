@@ -3,6 +3,8 @@ set(python "${Python3_EXECUTABLE}" -B)
 
 add_test(NAME sowilo.layer_contracts COMMAND ${python} "${PROJECT_SOURCE_DIR}/tools/check_layers.py"
     --root "${PROJECT_SOURCE_DIR}" --targets "${PROJECT_BINARY_DIR}/sowilo-target-layers.txt")
+add_test(NAME sowilo.layer_contract_negatives COMMAND ${python} "${PROJECT_SOURCE_DIR}/tests/layer_contract_tests.py")
+add_test(NAME sowilo.render_parity_contracts COMMAND ${python} "${PROJECT_SOURCE_DIR}/tests/render_parity_contract_tests.py")
 add_test(NAME sowilo.cpu_consumer COMMAND ${python} "${PROJECT_SOURCE_DIR}/tools/check_cpu_consumer.py"
     --root "${PROJECT_SOURCE_DIR}" --build "${PROJECT_BINARY_DIR}/cpu-consumer"
     --generator "${CMAKE_GENERATOR}" --platform "${CMAKE_GENERATOR_PLATFORM}" --config "$<CONFIG>")
@@ -27,6 +29,14 @@ include(cmake/HostTests.cmake)
 include(cmake/ShadingTests.cmake)
 
 # Native backend suites
+set(sowilo_test_backends)
+foreach(backend IN ITEMS metal vulkan cpu)
+    string(TOUPPER "${backend}" backend_option)
+    if(SOWILO_ENABLE_${backend_option})
+        list(APPEND sowilo_test_backends ${backend})
+    endif()
+endforeach()
+list(JOIN sowilo_test_backends "," sowilo_test_backends_argument)
 foreach(backend IN ITEMS vulkan metal cpu)
     string(TOUPPER "${backend}" backend_option)
     if(NOT SOWILO_ENABLE_${backend_option})
