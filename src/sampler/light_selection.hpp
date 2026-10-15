@@ -1,9 +1,9 @@
 #pragma once
 
-#include "light/light_sampler.hpp"
-#include "light/sampler/uniform.hpp"
-#include "light/sampler/power.hpp"
-#include "light/sampler/bvh.hpp"
+#include "sampler/light_sampler.hpp"
+#include "sampler/light/uniform.hpp"
+#include "sampler/light/power.hpp"
+#include "sampler/light/bvh.hpp"
 #include <type_traits>
 
 namespace sowilo::gpu {

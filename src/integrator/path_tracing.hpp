@@ -1,14 +1,15 @@
 #pragma once
 
-#include "integrator/mega_path.hpp"
+#include "scene/gpu_scene.hpp"
+#include "integrator/statistics.hpp"
 #include "integrator/path_samples.hpp"
 #include "integrator/volume_lighting.hpp"
 #include "integrator/shadow_diagnostic.hpp"
-#include "light/light_sampling.hpp"
+#include "integrator/light_sampling.hpp"
 #include "light/light_sample_reference.hpp"
 #include "transport/segment_result.hpp"
 #include "film/accumulation_sampling.hpp"
-#include "renderer/resources.hpp"
+#include "integrator/path_resources.hpp"
 #include <runes/compute.hpp>
 
 namespace sowilo::path_tracing {
@@ -18,7 +19,7 @@ constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 
 struct PathContext {
     GpuScene scene_template;
-    RenderResources resources;
+    PathResources resources;
     RenderSettings settings;
     std::uint32_t width, height;
     std::array<runes::Buffer<runes::float3>, 4> aovs, aov_residuals;

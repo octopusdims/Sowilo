@@ -1,4 +1,4 @@
-#include "light/light_sampler.hpp"
+#include "sampler/light_sampler.hpp"
 #include "core/runes.hpp"
 #include <algorithm>
 #include <limits>

@@ -1,8 +1,8 @@
 #include "app/render_record.hpp"
-#include "app/render_session.hpp"
+#include "app/render_loop.hpp"
 #include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include <runes/ir/pipeline.hpp>
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -77,7 +77,7 @@ void configuration_tests() {
               config.at("volume_direct_sampling_effective").is_null() && config.at("volume_direction_guide") == "phase",
           "configuration must keep unresolved sampling choices pending");
     check(config.at("aov") == nlohmann::json::array({"shadow", "ns-raw"}) && config.at("exposure_ev") == 2.f &&
-              config.at("scheduling").at("target_ms") == AutoBatchPolicy::budget(true),
+              config.at("scheduling").at("target_ms") == render_batch_budget(true),
           "output choices or preview scheduling metadata changed");
 
     const auto outputs = render_output_manifest(plan);
@@ -92,7 +92,7 @@ void configuration_tests() {
     options.preview = false;
     const auto headless = render_configuration(options, scene, plan);
     check(headless.at("scene_film").at("max_component") == 8.f && !headless.at("scene_film").contains("resolution") &&
-              headless.at("scheduling").at("target_ms") == AutoBatchPolicy::budget(false),
+              headless.at("scheduling").at("target_ms") == render_batch_budget(false),
           "finite Film controls or headless scheduling changed");
 }
 

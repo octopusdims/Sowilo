@@ -12,7 +12,7 @@ target_link_libraries(sowilo_sampling_tests PRIVATE sowilo_sampler Runes::Interp
 add_executable(sowilo_environment_tests environment_tests.cpp)
 target_link_libraries(sowilo_environment_tests PRIVATE sowilo_environment Runes::Interpreter sowilo_device)
 add_executable(sowilo_area_tests area_tests.cpp)
-target_link_libraries(sowilo_area_tests PRIVATE sowilo_lights sowilo_sampler sowilo_scene Runes::Interpreter
+target_link_libraries(sowilo_area_tests PRIVATE sowilo_lights sowilo_light_sampler sowilo_sampler sowilo_scene Runes::Interpreter
     sowilo_device)
 add_executable(sowilo_material_tests material_tests.cpp)
 target_link_libraries(sowilo_material_tests PRIVATE sowilo_gpu_materials sowilo_gpu_scene Runes::Interpreter
@@ -32,7 +32,7 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     target_compile_definitions(sowilo_aov_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     foreach(suite IN ITEMS mega_path alpha_visibility)
         add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
-        target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_integrator sowilo_scene Runes::Interpreter
+        target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_path_renderer sowilo_scene Runes::Interpreter
             sowilo_device)
     endforeach()
     target_compile_definitions(sowilo_mega_path_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

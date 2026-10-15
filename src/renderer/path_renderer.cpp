@@ -1,5 +1,6 @@
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include "integrator/path_tracing.hpp"
+#include "renderer/resources.hpp"
 #include "core/runes.hpp"
 #include "film/response.hpp"
 #include "renderer/device_execution.hpp"
@@ -12,7 +13,7 @@
 
 namespace sowilo {
 
-struct MegaPathIntegrator::Impl {
+struct PathRenderer::Impl {
     using Pipeline =
         runes::ComputePipeline<2, std::tuple<runes::BufferReadWrite<runes::float3>, runes::Uniform<runes::uint2>>>;
     runes::Device device;
@@ -41,7 +42,7 @@ struct MegaPathIntegrator::Impl {
     }
 };
 
-MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuScene &scene,
+PathRenderer::PathRenderer(const runes::Device &device, const GpuScene &scene,
                                        const RenderResources &resources, std::uint32_t width, std::uint32_t height,
                                        const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {
@@ -92,8 +93,8 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
     compile.finish();
 }
 
-MegaPathIntegrator::~MegaPathIntegrator() = default;
-VolumeStatistics MegaPathIntegrator::volume_statistics() const {
+PathRenderer::~PathRenderer() = default;
+VolumeStatistics PathRenderer::volume_statistics() const {
     VolumeStatistics result;
     if (!impl_->volume_counts.empty())
         for (const auto value : render_device::download_buffer(impl_->volume_counts)) {
@@ -108,15 +109,15 @@ VolumeStatistics MegaPathIntegrator::volume_statistics() const {
         }
     return result;
 }
-MegaPathIntegrator::MegaPathIntegrator(MegaPathIntegrator &&) noexcept = default;
-MegaPathIntegrator &MegaPathIntegrator::operator=(MegaPathIntegrator &&) noexcept = default;
+PathRenderer::PathRenderer(PathRenderer &&) noexcept = default;
+PathRenderer &PathRenderer::operator=(PathRenderer &&) noexcept = default;
 
-MegaPathIntegrator::Impl &MegaPathIntegrator::active() const {
+PathRenderer::Impl &PathRenderer::active() const {
     if (!impl_ || impl_->failed) throw std::logic_error("path integrator is unavailable after a failed batch");
     return *impl_;
 }
 
-void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSize group) {
+void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     (void)active();
     if (impl_->pending) throw std::logic_error("a path tracing batch is already pending");
     if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
@@ -141,11 +142,11 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
     }
 }
 
-std::optional<BatchStatistics> MegaPathIntegrator::poll_batch() {
+std::optional<BatchStatistics> PathRenderer::poll_batch() {
     return wait_batch_for(std::chrono::nanoseconds::zero());
 }
 
-std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::nanoseconds timeout) {
+std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanoseconds timeout) {
     (void)active();
     if (!impl_->pending) throw std::logic_error("no path tracing batch is pending");
     auto &pending = *impl_->pending;
@@ -171,13 +172,13 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
     }
 }
 
-bool MegaPathIntegrator::cancel_pending_batch() {
+bool PathRenderer::cancel_pending_batch() {
     (void)active();
     // Ordinary submissions finish before cancellation saves the completed Film.
     return false;
 }
 
-BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
+BatchStatistics PathRenderer::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
     submit_batch(count, group);
     for (;;) {
         // Wait for the current batch before publishing the completed Film.
@@ -186,15 +187,15 @@ BatchStatistics MegaPathIntegrator::render_batch(std::uint32_t count, runes::Thr
     }
 }
 
-std::uint32_t MegaPathIntegrator::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
-double MegaPathIntegrator::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
-const runes::ir::PreparationDiagnostics &MegaPathIntegrator::recording_diagnostics() const {
+std::uint32_t PathRenderer::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
+double PathRenderer::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
+const runes::ir::PreparationDiagnostics &PathRenderer::recording_diagnostics() const {
     return active().recording;
 }
-const runes::ir::CompilationDiagnostics &MegaPathIntegrator::compilation_diagnostics() const {
+const runes::ir::CompilationDiagnostics &PathRenderer::compilation_diagnostics() const {
     return active().compilation;
 }
-void MegaPathIntegrator::validate() const {
+void PathRenderer::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
     if (!numerical_checks || impl_->validated == impl_->completed) return;
     try {
@@ -206,7 +207,7 @@ void MegaPathIntegrator::validate() const {
         throw;
     }
 }
-std::uint32_t MegaPathIntegrator::numerical_failure_pixels() const {
+std::uint32_t PathRenderer::numerical_failure_pixels() const {
     if (active().pending || !impl_->completed)
         throw std::logic_error("numerical diagnostics require a completed batch");
     if constexpr (!numerical_checks) return 0;
@@ -214,13 +215,13 @@ std::uint32_t MegaPathIntegrator::numerical_failure_pixels() const {
     return static_cast<std::uint32_t>(
         std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
 }
-GpuFilmView MegaPathIntegrator::gpu_film() const {
+GpuFilmView PathRenderer::gpu_film() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
     return {impl_->sums,      impl_->film_validity, impl_->width,    impl_->height,
             impl_->completed, impl_->invalid,       impl_->residuals};
 }
-Film MegaPathIntegrator::download_film(const runes::Buffer<runes::float3> &buffer,
+Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
                                        const runes::Buffer<runes::float3> &residuals) const {
     validate();
     const auto sum = render_device::download_buffer(buffer);
@@ -233,12 +234,12 @@ Film MegaPathIntegrator::download_film(const runes::Buffer<runes::float3> &buffe
     for (const auto value : residual) low.push_back(from_runes(value));
     return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed, std::move(low)};
 }
-Film MegaPathIntegrator::film() const {
+Film PathRenderer::film() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
     return download_film(impl_->sums, impl_->residuals);
 }
-Film MegaPathIntegrator::aov(Aov kind) const {
+Film PathRenderer::aov(Aov kind) const {
     if (active().pending || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
     const auto index = static_cast<unsigned>(kind);
     if (index >= 4 || !(impl_->aov_mask & (1u << index))) throw std::logic_error("AOV was not requested");

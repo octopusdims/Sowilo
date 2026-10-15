@@ -1,6 +1,6 @@
 #pragma once
 
-#include "light/light_sampler.hpp"
+#include "sampler/light_sampler.hpp"
 #include "core/dsl_math.hpp"
 
 namespace sowilo::gpu::light_sampler_detail {

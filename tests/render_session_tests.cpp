@@ -1,4 +1,4 @@
-#include "app/render_session.hpp"
+#include "app/render_loop.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -20,7 +20,9 @@ template <typename F> void rejects(F f) {
     throw std::runtime_error("invalid session operation succeeded");
 }
 void policy_tests() {
-    AutoBatchPolicy policy{true};
+    rejects([] { AutoBatchPolicy invalid{0.}; });
+    rejects([] { AutoBatchPolicy invalid{std::numeric_limits<double>::infinity()}; });
+    AutoBatchPolicy policy{16.};
     check(policy.next(100) == 1 && policy.next(0) == 0, "initial submission is not one sample");
     for (unsigned n : {1u, 2u, 4u, 8u, 16u, 32u, 64u}) {
         policy.observe({0, n, n, 0, {}, n * .01});
@@ -36,16 +38,27 @@ void policy_tests() {
     }
     policy.observe({0, 0, 0, 0, {}, 1.});
     check(policy.next(100) == 1, "empty timing observation was accepted");
-    AutoBatchPolicy smooth{false};
+    AutoBatchPolicy smooth{100.};
     smooth.observe({0, 16, 16, 0, {}, 160.});  // 10 ms/sample
     smooth.observe({16, 16, 32, 0, {}, 320.}); // EWMA = 12.5
     check(smooth.next(100) == 8, "wrong smoothing or headless budget");
-    AutoBatchPolicy interactive{true};
+    AutoBatchPolicy interactive{16.};
     interactive.observe({0, 8, 8, 0, {}, 64.});
     check(interactive.next(100) == 2, "wrong preview budget");
+    RenderSessionState state{3, 16.};
+    state.note_submitted(1);
+    check(state.next_batch_count() == 0 && state.completed_spp() == 0, "pending session advanced");
+    rejects([&] { state.note_submitted(1); });
+    rejects([&] { state.note_completed({0, 2, 2}); });
+    check(state.completed_spp() == 0, "invalid completion advanced progress");
+    state.request_stop();
+    state.note_completed({0, 1, 1});
+    check(state.cancelled() && state.completed_spp() == 1 && state.next_batch_count() == 0,
+          "stop failed to drain the submitted batch");
+    rejects([&] { state.note_submitted(1); });
 }
 struct Fake {
-    RenderSession::Clock::time_point time{}, ready{};
+    RenderLoop::Clock::time_point time{}, ready{};
     unsigned completed{}, pending{}, event_calls{}, pending_events{}, waits{}, presents{};
     bool stop{}, visible{true}, fail{}, quiet{}, stop_in_flight{};
     double per_sample_ms{1.};
@@ -104,7 +117,7 @@ struct Fake {
     }
     double ms() const { return std::chrono::duration<double, std::milli>(time.time_since_epoch()).count(); }
     SessionResult run(unsigned target, bool preview, SessionCallbacks callbacks) {
-        RenderSession session{target, preview, std::move(callbacks), [&] { return time; }};
+        RenderLoop session{target, preview, std::move(callbacks), [&] { return time; }};
         return session.run();
     }
     SessionResult run(unsigned target, bool preview) { return run(target, preview, callbacks()); }
@@ -194,7 +207,7 @@ void cancellation_and_failure_tests() {
     };
     rejects([&] { (void)bad_range.run(5, true, bad_callbacks); });
     check(bad_range.images.empty(), "inconsistent completion was displayed");
-    rejects([&] { RenderSession invalid{0, false, {}}; });
+    rejects([&] { RenderLoop invalid{0, false, {}}; });
 }
 void drawable_tests() {
     Fake minimized;
@@ -224,7 +237,7 @@ void final_present_retry_tests() {
         auto callbacks = f.callbacks();
         callbacks.presentation_visible = [&f] { return f.visible; };
         callbacks.idle = [&f, &idles, advance, target](auto timeout) {
-            check(timeout == RenderSession::poll_interval, "final presentation used a long event sleep");
+            check(timeout == RenderLoop::poll_interval, "final presentation used a long event sleep");
             check(!f.pending && f.completed == target, "presentation retry idled before final completion");
             ++idles;
             if (advance) f.time += timeout;
@@ -246,7 +259,7 @@ void final_present_retry_tests() {
           "transient drawable failure did not publish the completed final Film");
     check(transient_idles == 2 && transient_final_attempts == 3 && transient.images == reference.images &&
               transient.image_times.front() == reference.image_times.front() &&
-              transient.image_times.back() == reference.image_times.back() + 2 * RenderSession::poll_interval.count(),
+              transient.image_times.back() == reference.image_times.back() + 2 * RenderLoop::poll_interval.count(),
           "transient retry published early, duplicated a frame or altered the sampling cadence");
 
     // Both hooks are required. Older callers and callers supplying only one keep the one-attempt behavior.
@@ -291,7 +304,7 @@ void final_present_retry_tests() {
     };
     // Advance more than the requested interval to model an overslept UI thread and exercise the time bound alone.
     expired_callbacks.idle = [&](auto timeout) {
-        check(timeout == RenderSession::poll_interval && !expired.pending && expired.completed == target,
+        check(timeout == RenderLoop::poll_interval && !expired.pending && expired.completed == target,
               "deadline retry slept while sampling was pending");
         ++expired_idles;
         expired.time += std::chrono::milliseconds{50};
@@ -300,8 +313,8 @@ void final_present_retry_tests() {
     same_sampling(expired);
     check(expired_result.completed_spp == target && expired_result.displayed_spp == 1 && !expired_result.cancelled &&
               expired.images == std::vector<unsigned>{1} && expired_idles == 10 &&
-              expired_idles < RenderSession::final_present_max_attempts &&
-              expired.ms() - reference.ms() == RenderSession::final_present_budget.count(),
+              expired_idles < RenderLoop::final_present_max_attempts &&
+              expired.ms() - reference.ms() == RenderLoop::final_present_budget.count(),
           "unavailable final drawable did not honor its elapsed-time budget");
 
     Fake frozen;
@@ -315,8 +328,8 @@ void final_present_retry_tests() {
     const auto frozen_result = frozen.run(target, true, frozen_callbacks);
     same_sampling(frozen);
     check(frozen_result.completed_spp == target && frozen_result.displayed_spp == 1 && !frozen_result.cancelled &&
-              frozen_idles == RenderSession::final_present_max_attempts &&
-              frozen_final_attempts == RenderSession::final_present_max_attempts + 1 && frozen.ms() == reference.ms() &&
+              frozen_idles == RenderLoop::final_present_max_attempts &&
+              frozen_final_attempts == RenderLoop::final_present_max_attempts + 1 && frozen.ms() == reference.ms() &&
               frozen.images == std::vector<unsigned>{1},
           "nonadvancing presentation clock escaped the retry-attempt bound");
 
@@ -333,7 +346,7 @@ void final_present_retry_tests() {
         };
         callbacks.poll_events = [&, poll = callbacks.poll_events] { return poll() && !closed; };
         callbacks.idle = [&](auto timeout) {
-            check(timeout == RenderSession::poll_interval && !interrupted.pending && interrupted.completed == target,
+            check(timeout == RenderLoop::poll_interval && !interrupted.pending && interrupted.completed == target,
                   "interrupted presentation retry idled with pending sampling");
             ++interrupted_idles;
             interrupted.time += timeout;

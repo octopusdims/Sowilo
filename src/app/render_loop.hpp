@@ -1,24 +1,12 @@
 #pragma once
-#include "renderer/batch_statistics.hpp"
+#include "renderer/session.hpp"
 #include <chrono>
 #include <functional>
 #include <optional>
 #include <cstdint>
 
 namespace sowilo {
-class AutoBatchPolicy {
-    std::optional<double> sample_ms_;
-    std::uint32_t previous_{1};
-    double budget_ms_;
-
-  public:
-    static constexpr std::uint32_t max_samples = 64;
-    static constexpr double smoothing = .25;
-    static constexpr double budget(bool preview) { return preview ? 16. : 100.; }
-    explicit AutoBatchPolicy(bool preview) : budget_ms_{budget(preview)} {}
-    void observe(const BatchStatistics &);
-    [[nodiscard]] std::uint32_t next(std::uint32_t remaining) const;
-};
+inline constexpr double render_batch_budget(bool preview) { return preview ? 16. : 100.; }
 struct SessionCallbacks {
     std::function<void(std::uint32_t)> submit;
     // Returns successful GPU completion, waking early when ready; no result on timeout.
@@ -40,7 +28,7 @@ struct SessionResult {
     bool cancelled{};
 };
 // The session alone schedules work. Observers cannot alter the batch policy.
-class RenderSession {
+class RenderLoop {
   public:
     using Clock = std::chrono::steady_clock;
     using Now = std::function<Clock::time_point()>;
@@ -49,7 +37,7 @@ class RenderSession {
     static constexpr double preview_hz = 30.;
     static constexpr auto final_present_budget = std::chrono::milliseconds{500};
     static constexpr unsigned final_present_max_attempts = 100;
-    RenderSession(std::uint32_t target, bool preview, SessionCallbacks, Now now = Clock::now);
+    RenderLoop(std::uint32_t target, bool preview, SessionCallbacks, Now now = Clock::now);
     [[nodiscard]] SessionResult run();
 
   private:

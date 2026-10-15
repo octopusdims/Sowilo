@@ -1,10 +1,10 @@
 #include "app/render_record.hpp"
-#include "app/render_session.hpp"
+#include "app/render_loop.hpp"
 #include "app/volume_metadata.hpp"
 #include "core/path.hpp"
 #include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include <runes/ir/pipeline.hpp>
 #include <nlohmann/json.hpp>
 #include <array>
@@ -71,12 +71,12 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
     configuration["scheduling"] = {{"mode", "automatic"},
                                    {"first_spp", 1},
                                    {"max_spp", AutoBatchPolicy::max_samples},
-                                   {"target_ms", AutoBatchPolicy::budget(o.preview)},
+                                   {"target_ms", render_batch_budget(o.preview)},
                                    {"smoothing", AutoBatchPolicy::smoothing},
                                    {"max_growth", 2},
-                                   {"poll_ms", RenderSession::poll_interval.count()},
-                                   {"preview_hz", RenderSession::preview_hz},
-                                   {"progress_ms", RenderSession::progress_interval.count()}};
+                                   {"poll_ms", RenderLoop::poll_interval.count()},
+                                   {"preview_hz", RenderLoop::preview_hz},
+                                   {"progress_ms", RenderLoop::progress_interval.count()}};
     configuration["aov"] = Json::array();
     for (const auto &aov : plan.aovs) {
         const auto name = aov_name(aov.kind);

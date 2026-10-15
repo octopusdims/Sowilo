@@ -1,4 +1,4 @@
-#include "integrator/aov.hpp"
+#include "renderer/aov.hpp"
 #include "geometry/ray_offset.hpp"
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"

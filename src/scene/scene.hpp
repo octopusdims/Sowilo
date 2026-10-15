@@ -7,7 +7,7 @@
 #include "film/response.hpp"
 #include "film/tone_settings.hpp"
 #include "geometry/mesh.hpp"
-#include "light/area_emitter.hpp"
+#include "surface/area_emitter.hpp"
 #include "light/analytic.hpp"
 #include "light/environment.hpp"
 #include "surface/material.hpp"

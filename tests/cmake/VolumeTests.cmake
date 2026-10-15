@@ -60,7 +60,7 @@ foreach(suite IN ITEMS volume_material volume_phase volume_traversal volume_aggr
 endforeach()
 foreach(suite IN ITEMS volume_transport volume_light)
     add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
-    target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_integrator sowilo_scene sowilo_nanovdb
+    target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_path_renderer sowilo_scene sowilo_nanovdb
         sowilo_device Runes::Interpreter)
 endforeach()
 foreach(suite IN ITEMS volume_field volume_material volume_phase volume_transport

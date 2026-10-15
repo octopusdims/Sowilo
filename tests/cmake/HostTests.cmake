@@ -1,4 +1,8 @@
 # Application, film and script suites
+add_executable(sowilo_renderer_execution_tests renderer_execution_tests.cpp)
+target_link_libraries(sowilo_renderer_execution_tests PRIVATE sowilo_path_renderer sowilo_aov sowilo_scene
+    sowilo_device Runes::Interpreter)
+add_test(NAME sowilo.renderer_execution.interpreter COMMAND sowilo_renderer_execution_tests)
 foreach(suite IN ITEMS texture_encoding mip_rows)
     add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
     target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_core)

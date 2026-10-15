@@ -4,7 +4,7 @@
 #include <memory>
 
 namespace sowilo {
-class MegaPathIntegrator;
+class PathRenderer;
 class Display;
 // Retains GPU storage, but is a view rather than a snapshot. Producer updates,
 // download and display must be serialized. The next batch invalidates old views.
@@ -21,7 +21,7 @@ class GpuFilmView {
                 runes::Buffer<std::uint32_t>, runes::Buffer<runes::float3>);
     void require_valid() const;
     void validate_numerics() const;
-    friend class MegaPathIntegrator;
+    friend class PathRenderer;
     friend class Display;
 
   public:

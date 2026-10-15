@@ -1,10 +1,10 @@
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include "integrator/visibility.hpp"
 #include "renderer/resources.hpp"
 #include "scene/gpu_scene.hpp"
 #include "surface/gpu_materials.hpp"
 #include "geometry/mesh.hpp"
-#include "light/light_sampling.hpp"
+#include "integrator/light_sampling.hpp"
 #include "test_device.hpp"
 #include "core/runes.hpp"
 
@@ -66,7 +66,7 @@ Vec3 render_mean(runes::Device &device, const HostScene &host, unsigned depth, u
     const auto scene = upload_scene(device, host);
     const RenderSettings settings{23, depth};
     const auto resources = prepare_render_resources(device, host, settings);
-    auto integrator = MegaPathIntegrator{device, scene, resources, 16, 16, settings};
+    auto integrator = PathRenderer{device, scene, resources, 16, 16, settings};
     (void)integrator.render_batch(spp);
     return average(integrator.film());
 }

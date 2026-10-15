@@ -8,7 +8,7 @@
 #include "medium/density_grid.hpp"
 #include "medium/blackbody.hpp"
 #include "transport/residual_control.hpp"
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include "integrator/medium_boundary.hpp"
 #include "renderer/resources.hpp"
 #include "test_device.hpp"
@@ -690,7 +690,7 @@ void majorant_violation(Device &device) {
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
     std::cout << "majorant production constructor-start" << std::endl;
-    MegaPathIntegrator invalid_render(device, geometry, resources, 1, 1, settings);
+    PathRenderer invalid_render(device, geometry, resources, 1, 1, settings);
     std::cout << "majorant production constructor-complete" << std::endl;
     std::cout << "majorant production render-batch-start" << std::endl;
     (void)invalid_render.render_batch(64);
@@ -988,14 +988,14 @@ void renders(Device &device, bool native) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator full(device, geometry, resources, 2, 2, settings);
+    PathRenderer full(device, geometry, resources, 2, 2, settings);
     (void)full.render_batch(4);
     auto film = full.film();
     sowilo::test::snapshot_film("volume-render", film);
     const auto average = mean(film);
     near(average.x, std::exp(-.4f), 1e-5f, "pure absorption camera outside");
     near(average.y, std::exp(-.6f), 1e-5f, "pure absorption RGB green");
-    MegaPathIntegrator split(device, geometry, resources, 2, 2, settings);
+    PathRenderer split(device, geometry, resources, 2, 2, settings);
     (void)split.render_batch(1, {1, 1, 1});
     (void)split.render_batch(3, {2, 2, 1});
     const auto split_film = split.gpu_film().download();
@@ -1006,7 +1006,7 @@ void renders(Device &device, bool native) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator inside(device, geometry, resources, 1, 1, settings);
+    PathRenderer inside(device, geometry, resources, 1, 1, settings);
     (void)inside.render_batch(1);
     near(mean(inside.film()).x, std::exp(-.2f), 1e-5f, "camera inside volume");
     host.volumes[0].object_to_world(2, 2) = 2.f;
@@ -1014,7 +1014,7 @@ void renders(Device &device, bool native) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator scaled(device, geometry, resources, 1, 1, settings);
+    PathRenderer scaled(device, geometry, resources, 1, 1, settings);
     (void)scaled.render_batch(1);
     near(mean(scaled.film()).x, std::exp(-.6f), 1e-5f, "nonuniform volume scale uses world metres");
     // Conservative homogeneous scattering under a constant environment is a furnace.
@@ -1029,7 +1029,7 @@ void renders(Device &device, bool native) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator furnace(device, geometry, resources, 4, 4, settings);
+    PathRenderer furnace(device, geometry, resources, 4, 4, settings);
     const auto timing = furnace.render_batch(native ? 512 : 32);
     const auto m = mean(furnace.film());
     near(m.x, 1.f, native ? .04f : .12f, "multiple scattering NEE/MIS furnace");
@@ -1049,7 +1049,7 @@ void renders(Device &device, bool native) {
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
         static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                       "renderer resources retained legacy volume descriptors");
-        MegaPathIntegrator mixed(device, geometry, resources, 2, 2, settings);
+        PathRenderer mixed(device, geometry, resources, 2, 2, settings);
         (void)mixed.render_batch(2);
         near(mean(mixed.film()).x, std::exp(-.2f), 1e-5f, "surface clips volume distance");
 
@@ -1069,7 +1069,7 @@ void renders(Device &device, bool native) {
               "clear renderer allocated volume transport resources");
         static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                       "renderer resources retained legacy volume descriptors");
-        MegaPathIntegrator clear(device, geometry, resources, 4, 4, settings);
+        PathRenderer clear(device, geometry, resources, 4, 4, settings);
         (void)clear.render_batch(256);
         const auto reference = mean(clear.film());
         host.media.push_back({.name = "filter", .kind = MediumKind::Homogeneous, .sigma_a = {.2f, .5f, .8f}});
@@ -1078,7 +1078,7 @@ void renders(Device &device, bool native) {
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
         static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                       "renderer resources retained legacy volume descriptors");
-        MegaPathIntegrator filtered(device, geometry, resources, 4, 4, settings);
+        PathRenderer filtered(device, geometry, resources, 4, 4, settings);
         (void)filtered.render_batch(256);
         const auto actual = mean(filtered.film());
         check(reference.x > 0, "area shadow reference is black");
@@ -1108,7 +1108,7 @@ void absorption_primary(Device &device) {
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
         static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                       "renderer resources retained legacy volume descriptors");
-        MegaPathIntegrator integrator(device, geometry, resources, 32, 32, settings);
+        PathRenderer integrator(device, geometry, resources, 32, 32, settings);
         (void)integrator.render_batch(1);
         const auto film = integrator.film();
         bool fractional = false;
@@ -1148,7 +1148,7 @@ void mesh_boundaries(Device &device) {
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
         static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                       "renderer resources retained legacy volume descriptors");
-        MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
+        PathRenderer integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
     };
@@ -1229,7 +1229,7 @@ void mesh_boundaries(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator glass(device, geometry, resources, 4, 4, settings);
+    PathRenderer glass(device, geometry, resources, 4, 4, settings);
     (void)glass.render_batch(4096);
     const auto result = mean(glass.film());
     const float r = .04f;
@@ -1282,7 +1282,7 @@ void mesh_boundaries(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator clipped(device, geometry, resources, 4, 4, settings);
+    PathRenderer clipped(device, geometry, resources, 4, 4, settings);
     (void)clipped.render_batch(4096);
     near(mean(clipped.film()).x, std::exp(-1.f), .006f, "mesh clips density support at the boundary");
 }
@@ -1313,7 +1313,7 @@ void volume_emission(Device &device, unsigned count) {
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
         static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                       "renderer resources retained legacy volume descriptors");
-        MegaPathIntegrator integrator(device, geometry, resources, 2, 2, settings);
+        PathRenderer integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
         return mean(integrator.film());
     };

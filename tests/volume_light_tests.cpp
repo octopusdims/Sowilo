@@ -2,7 +2,7 @@
 #include "transport/delta_tracking.hpp"
 #include "reference/gpu_volumes.hpp"
 #include "integrator/volume_lighting.hpp"
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
 #include "reference/emitter_distribution.hpp"
 #include "medium/blackbody.hpp"
@@ -388,7 +388,7 @@ void native_integration(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator full(device, geometry, resources, 4, 4, settings),
+    PathRenderer full(device, geometry, resources, 4, 4, settings),
         split(device, geometry, resources, 4, 4, settings);
     (void)full.render_batch(256);
     (void)split.render_batch(97);
@@ -416,7 +416,7 @@ void native_integration(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator mixed(device, geometry, resources, 4, 4, settings);
+    PathRenderer mixed(device, geometry, resources, 4, 4, settings);
     (void)mixed.render_batch(512);
     mean = 0.;
     const auto mixed_film = mixed.film();
@@ -440,7 +440,7 @@ void native_integration(Device &device) {
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
     check(test_volume_emitter_count(resources.volumes) == 1, "mesh homogeneous source lacks a finite proposal");
-    MegaPathIntegrator boundary(device, geometry, resources, 4, 4, settings);
+    PathRenderer boundary(device, geometry, resources, 4, 4, settings);
     (void)boundary.render_batch(512);
     const auto film = boundary.film();
     mean = 0.;
@@ -475,7 +475,7 @@ void native_integration(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator delta(device, geometry, resources, 2, 2, settings);
+    PathRenderer delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
     near(delta.film().average(0).x, 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
          "delta transmission lost source emission to MIS");
@@ -639,7 +639,7 @@ void scattering_integration(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
                   "renderer resources retained legacy volume descriptors");
-    MegaPathIntegrator render(device, geometry, resources, 4, 4, settings);
+    PathRenderer render(device, geometry, resources, 4, 4, settings);
     (void)render.render_batch(2048);
     const auto film = render.film();
     double actual = 0.;

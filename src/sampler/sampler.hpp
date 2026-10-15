@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene/render_settings.hpp"
+#include "sampler/settings.hpp"
 #include "core/dsl_math.hpp"
 #include "sampler/independent.hpp"
 #include "sampler/sobol.hpp"

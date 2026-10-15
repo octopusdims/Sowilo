@@ -4,14 +4,14 @@
 #include "app/preview.hpp"
 #include "app/progress.hpp"
 #include "app/render_record.hpp"
-#include "app/render_session.hpp"
+#include "app/render_loop.hpp"
 #include "app/run_log.hpp"
 #include "app/volume_metadata.hpp"
 #include "core/numerical_checks.hpp"
 #include "core/path.hpp"
 #include "core/runes.hpp"
 #include "scene/gpu_scene.hpp"
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
 #include "sowilo_version.hpp"
 #include <nlohmann/json.hpp>
@@ -75,7 +75,7 @@ void print_timing_summary(const RenderOptions &options, Clock::time_point start,
 // output_target names the file in progress so a thrown write can report it.
 // written collects files that finished.
 void write_render_images(const RenderOptions &options, const OutputPlan &outputs, const Film &film,
-                         const MegaPathIntegrator &renderer, RunLog &log, std::string &output_target,
+                         const PathRenderer &renderer, RunLog &log, std::string &output_target,
                          std::vector<std::string> &written) {
     output_target = utf8_path(outputs.beauty);
     if (outputs.beauty.has_parent_path()) std::filesystem::create_directories(outputs.beauty.parent_path());
@@ -181,7 +181,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         std::cout << device->name() << " / " << o.backend << '\n';
         GpuScene gpu_scene;
         RenderResources resources;
-        std::unique_ptr<MegaPathIntegrator> renderer;
+        std::unique_ptr<PathRenderer> renderer;
         const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds,
                                                 bool failed) {
             const auto phase = std::string(name);
@@ -205,7 +205,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                 resources = prepare_render_resources(*device, host, settings, observe, &startup);
                 configuration["volume_direct_sampling_effective"] = "collision";
                 log.record("INFO", "volume_sampling", configuration.dump());
-                renderer = std::make_unique<MegaPathIntegrator>(*device, gpu_scene, resources, o.width, o.height,
+                renderer = std::make_unique<PathRenderer>(*device, gpu_scene, resources, o.width, o.height,
                                                                 settings, observe);
             };
             if (preview && o.backend == "cpu") {
@@ -259,7 +259,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                        .presentation_visible = [&] { return preview && preview->drawable_available(); },
                                        .idle = [](auto delay) { std::this_thread::sleep_for(delay); }};
             callbacks.cancel_pending = [&] { return renderer->cancel_pending_batch(); };
-            session_result = RenderSession{o.spp, bool(preview), std::move(callbacks)}.run();
+            session_result = RenderLoop{o.spp, bool(preview), std::move(callbacks)}.run();
             // The final CPU frame is handed off at completion and has no next
             // session tick. Give event polling a chance to paint it before exit.
             if (preview && !session_result.cancelled) (void)preview->poll();

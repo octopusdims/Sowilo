@@ -15,20 +15,20 @@
 namespace sowilo {
 
 struct RenderResources;
-class MegaPathIntegrator {
+class PathRenderer {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     [[nodiscard]] Impl &active() const;
     [[nodiscard]] Film download_film(const runes::Buffer<runes::float3> &, const runes::Buffer<runes::float3> &) const;
 
   public:
-    MegaPathIntegrator(const runes::Device &, const GpuScene &, const RenderResources &, std::uint32_t width,
+    PathRenderer(const runes::Device &, const GpuScene &, const RenderResources &, std::uint32_t width,
                        std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
-    ~MegaPathIntegrator();
-    MegaPathIntegrator(MegaPathIntegrator &&) noexcept;
-    MegaPathIntegrator &operator=(MegaPathIntegrator &&) noexcept;
-    MegaPathIntegrator(const MegaPathIntegrator &) = delete;
-    MegaPathIntegrator &operator=(const MegaPathIntegrator &) = delete;
+    ~PathRenderer();
+    PathRenderer(PathRenderer &&) noexcept;
+    PathRenderer &operator=(PathRenderer &&) noexcept;
+    PathRenderer(const PathRenderer &) = delete;
+    PathRenderer &operator=(const PathRenderer &) = delete;
     // One outstanding batch at a time. Polling/waiting checks submission errors.
     void submit_batch(std::uint32_t count, runes::ThreadgroupSize group = {8, 8, 1});
     [[nodiscard]] std::optional<BatchStatistics> poll_batch();

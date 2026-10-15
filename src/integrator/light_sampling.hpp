@@ -1,8 +1,9 @@
 #pragma once
 #include "core/numerical_diagnostics.hpp"
+#include "surface/scattering.hpp"
 
 #include "light/light_set.hpp"
-#include "light/source_sampling.hpp"
+#include "sampler/light_selection.hpp"
 #include "light/area_sampling.hpp"
 #include "light/environment_sampling.hpp"
 

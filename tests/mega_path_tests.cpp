@@ -1,5 +1,5 @@
 #include "film_snapshot.hpp"
-#include "integrator/mega_path.hpp"
+#include "renderer/path_renderer.hpp"
 #include "integrator/shadow_diagnostic.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/ray_offset.hpp"
@@ -76,7 +76,7 @@ HostScene environment_plane() {
     scene.environment = std::move(environment);
     return scene;
 }
-MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
+PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
                                    unsigned width, unsigned height, const RenderSettings &settings) {
     const auto resources = prepare_render_resources(device, host, settings);
     const PreparationObserver observer = [&](std::string_view phase, std::optional<double> ms, bool) {
@@ -89,9 +89,9 @@ MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene 
             std::cout << std::endl;
         }
     };
-    return MegaPathIntegrator{device, scene, resources, width, height, settings, observer};
+    return PathRenderer{device, scene, resources, width, height, settings, observer};
 }
-MegaPathIntegrator make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
+PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
                                    unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
 }
@@ -604,7 +604,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
     for (std::size_t i = 0; i < densities.size(); ++i)
         if (triangles[i][0] == 1u) densities[i] = std::numeric_limits<float>::max();
     resources.lights.area.inverse_area = check_gpu(device.create_buffer<float>(densities));
-    MegaPathIntegrator failed_pdf{device, reachable_scene, resources, 8, 8, settings};
+    PathRenderer failed_pdf{device, reachable_scene, resources, 8, 8, settings};
     (void)failed_pdf.render_batch(4);
     rejects([&] { (void)failed_pdf.film(); }, "failed MIS light PDF was exported");
     std::cout << "finite tiny-light area and distance with overflowing directional PDF fail the render\n";

@@ -1,5 +1,5 @@
-#include "light/light_sampling.hpp"
-#include "light/source_sampling.hpp"
+#include "integrator/light_sampling.hpp"
+#include "sampler/light_selection.hpp"
 #include "integrator/path_samples.hpp"
 #include "test_device.hpp"
 
