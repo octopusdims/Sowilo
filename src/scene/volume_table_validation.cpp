@@ -148,19 +148,45 @@ class TableValidator {
     void validate_emitters() const {
         const auto &region_header = tables.meta[0];
         const auto &emitter_header = tables.meta[2];
+        float previous = 0.f;
         for (unsigned i = 0; i < emitter_header[1]; ++i) {
             const auto &e = tables.meta[emitter_header[0] + i];
             value_span(e[0], e[1]);
             value_span(e[2], emitter_value_stride);
             if (!e[1] || e[3] >= region_header[1]) throw std::invalid_argument("volume emitter reference invalid");
+            const auto &root = tables.values[e[0]];
+            const auto &properties = tables.values[e[2] + emitter_value_stride - 1];
+            if (root[0] != previous || !(root[1] > root[0]) || properties[0] != root[0] ||
+                properties[1] != root[1] || !(properties[2] > 0.f) ||
+                tables.meta[region_header[0] + e[3] * region_meta_stride + 2][0] != i)
+                throw std::invalid_argument("volume emitter CDF or region cross-reference invalid");
+            previous = root[1];
+            std::vector<unsigned char> referenced(e[1], 0);
+            referenced[0] = 1;
             for (unsigned j = 0; j < e[1]; ++j) {
                 const auto &n = tables.values[e[0] + j];
                 const auto child = std::bit_cast<unsigned>(n[3]);
                 if (n[0] < 0.f || n[1] < n[0] || n[1] > 1.f || n[2] < 0.f ||
                     (child && (std::uint64_t(child) + octree_child_count > e[1] || child <= j)))
                     throw std::invalid_argument("volume emitter node invalid");
+                if (child) {
+                    float edge = n[0];
+                    for (unsigned k = 0; k < octree_child_count; ++k) {
+                        const auto &descendant = tables.values[e[0] + child + k];
+                        if (referenced[child + k] || descendant[0] != edge || descendant[1] > n[1])
+                            throw std::invalid_argument("volume emitter children do not partition parent CDF");
+                        referenced[child + k] = 1;
+                        edge = descendant[1];
+                    }
+                    if (edge != n[1])
+                        throw std::invalid_argument("volume emitter children do not cover parent CDF");
+                }
             }
+            for (const auto seen : referenced)
+                if (!seen) throw std::invalid_argument("volume emitter contains unreachable nodes");
         }
+        if (emitter_header[1] && previous != 1.f)
+            throw std::invalid_argument("volume emitter CDF is not normalized");
         if (tables.emitter_regions.size() != emitter_header[1])
             throw std::invalid_argument("volume emitter BVH metadata count differs from table");
         for (unsigned i = 0; i < tables.emitter_regions.size(); ++i)
@@ -172,6 +198,12 @@ class TableValidator {
     void validate_blackbody() const {
         const auto &emitter_header = tables.meta[2];
         if (emitter_header[2] != invalid) value_span(emitter_header[2], blackbody_lut_resolution + 1u);
+        else {
+            const auto &regions = tables.meta[0];
+            for (unsigned i = 0; i < regions[1]; ++i)
+                if (tables.meta[regions[0] + i * region_meta_stride][0] & Thermal)
+                    throw std::invalid_argument("thermal volume region lacks a blackbody LUT");
+        }
     }
 
   public:

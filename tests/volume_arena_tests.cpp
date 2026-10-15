@@ -166,6 +166,9 @@ void thermal_support(Fixture &fixture) {
           "legacy pure scattering advertises absorption-driven thermal support");
     medium.sigma_a = {.1f, 0, 0};
     check((flags(medium) & volume_table::Thermal) != 0, "legacy absorption loses thermal support");
+    auto invalid_thermal = pack_volume_tables(std::array{medium}, regions);
+    invalid_thermal.meta[2][2] = volume_table::invalid;
+    rejects([&] { validate_volume_tables(invalid_thermal); }, "thermal region admitted without blackbody LUT");
     auto material = std::make_shared<MediumMaterial>();
     material->extinction = {.3f, .4f, .5f};
     material->albedo = field_constant(Vec3{1, 1, 1});
@@ -189,6 +192,35 @@ void thermal_support(Fixture &fixture) {
     medium.emission = {.01f, 0, 0};
     check((flags(medium) & volume_table::Emissive) != 0 && (flags(medium) & volume_table::Thermal) == 0,
           "independent emission was removed with thermal support");
+}
+void emitter_cross_references() {
+    Medium medium;
+    medium.kind = MediumKind::Homogeneous;
+    medium.emission = {1.f, 1.f, 1.f};
+    auto host = pack_volume_tables(std::array{medium}, std::array{Volume{.bounds = {{0, 0, 0}, {1, 1, 1}}}});
+    check(host.meta[2][1] == 1, "emitter fixture lacks a proposal");
+    auto &emitter = host.meta[host.meta[2][0]];
+    const auto base = static_cast<unsigned>(host.values.size());
+    emitter[0] = base;
+    emitter[1] = 9;
+    host.values.push_back({0.f, 1.f, 1.f, std::bit_cast<float>(1u)});
+    for (unsigned i = 0; i < 8; ++i) host.values.push_back({i / 8.f, (i + 1) / 8.f, 1.f, 0.f});
+    validate_volume_tables(host);
+    auto bad = host;
+    bad.values[base + 2][0] = 0.f;
+    rejects([&] { validate_volume_tables(bad); }, "overlapping sibling CDF admitted");
+    bad = host;
+    bad.values[base + 8][1] = .99f;
+    rejects([&] { validate_volume_tables(bad); }, "incomplete parent CDF admitted");
+    bad = host;
+    bad.values[base][3] = 0.f;
+    rejects([&] { validate_volume_tables(bad); }, "unreachable emitter nodes admitted");
+    bad = host;
+    bad.values[emitter[2] + 6][1] = .5f;
+    rejects([&] { validate_volume_tables(bad); }, "inconsistent emitter properties admitted");
+    bad = host;
+    bad.meta[bad.meta[0][0] + 2][0] = volume_table::invalid;
+    rejects([&] { validate_volume_tables(bad); }, "missing reverse emitter reference admitted");
 }
 void recording_capabilities(Device &device, Fixture &fixture) {
     const VolumeRecordingCapabilities fallback;
@@ -726,6 +758,7 @@ int main(int argc, char **argv) {
             packing_and_validation(fixture);
             validation_boundaries(fixture);
             thermal_support(fixture);
+            emitter_cross_references();
         }
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         if (selected == "all" || selected == "original") {
