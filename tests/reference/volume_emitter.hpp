@@ -1,9 +1,9 @@
 #pragma once
 #include "reference/density_sampling.hpp"
-#include "volume/emitter_query_types.hpp"
-#include "volume/runtime_emitter_sampling.hpp"
-#include "volume/runtime_volumes.hpp"
-#include "volume/tracking_common.hpp"
+#include "light/emitter_query_types.hpp"
+#include "light/runtime_emitter_sampling.hpp"
+#include "scene/runtime_volumes.hpp"
+#include "transport/tracking_common.hpp"
 #include "core/pdf.hpp"
 
 namespace sowilo::gpu::volume::reference {

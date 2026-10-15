@@ -32,14 +32,15 @@ inline UInt area_id(const GpuAreaLights &lights, const Hit &hit) {
     }
     return result.load();
 }
-inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene, U choice, F u, F v) {
+inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene, U choice, F u, F v,
+                              const runes::Float *shutter = nullptr) {
     AreaSample result{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}}, area_pdf(Float{0.f}),
                       Bool{false}};
     if (!lights.count) return result;
     if_(choice < lights.count, [&] {
         const auto reference = lights.triangles->read(choice);
         const auto instance = extract<0>(reference);
-        const auto triangle = world_triangle(scene, instance, extract<1>(reference));
+        const auto triangle = world_triangle(scene, instance, extract<1>(reference), shutter);
         const auto root = sqrt(u);
         const auto b1 = root * (1.f - v), b2 = root * v;
         const auto emission = lights.emission->read(choice);
@@ -54,13 +55,14 @@ inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene
     });
     return result;
 }
-inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, const Hit &hit, V3 toward) {
+inline Float3 area_emission(const GpuAreaLights &lights, const GpuScene &scene, const Hit &hit, V3 toward,
+                            const runes::Float *shutter = nullptr) {
     Var<runes::float3> radiance = runes::float3{};
     if (!lights.count) return radiance.load();
     const auto id = area_id(lights, hit);
     if_(id != ~0u, [&] {
         const auto value = lights.emission->read(id);
-        const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index);
+        const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
         const auto ng = geometric_normal(scene, hit.instance_index, triangle, extract<0>(hit.barycentrics),
                                          extract<1>(hit.barycentrics));
         if_((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f), [&] { radiance.store(xyz(value)); });

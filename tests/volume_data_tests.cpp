@@ -1,6 +1,6 @@
-#include "volume/density_grid.hpp"
-#include "volume/vdb/loaders.hpp"
-#include "volume/vdb/nano_reader.hpp"
+#include "medium/density_grid.hpp"
+#include "assets/vdb/loaders.hpp"
+#include "assets/vdb/nano_reader.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/io/IO.h>

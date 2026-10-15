@@ -1,5 +1,5 @@
 #pragma once
-#include "volume/gpu_volumes.hpp"
+#include "scene/gpu_volumes.hpp"
 #include <cstddef>
 #include <stdexcept>
 

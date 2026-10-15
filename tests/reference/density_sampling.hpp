@@ -1,9 +1,9 @@
 #pragma once
 #include "core/runes.hpp"
 #include "reference/gpu_volumes.hpp"
-#include "volume/blackbody.hpp"
-#include "volume/ray_query_types.hpp"
-#include "volume/vdb/nano_reader.hpp"
+#include "medium/blackbody.hpp"
+#include "scene/query/ray_query_types.hpp"
+#include "assets/vdb/nano_reader.hpp"
 #include <memory>
 
 namespace sowilo::gpu::volume {

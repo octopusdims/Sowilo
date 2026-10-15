@@ -1,3 +1,3 @@
 add_library(sowilo_render_resources STATIC resources.cpp)
 target_link_libraries(sowilo_render_resources PUBLIC sowilo_lights sowilo_sampler sowilo_film
-    sowilo_gpu_volumes sowilo_gpu_materials)
+    sowilo_volume_assembly sowilo_gpu_materials)

@@ -1,6 +1,6 @@
 #pragma once
 // Descriptor resources belong exclusively to the test reference implementation.
-#include "volume/medium.hpp"
+#include "scene/placed_volume.hpp"
 #include "reference/field_sampling.hpp"
 #include "reference/gpu_phase.hpp"
 #include "scene/render_settings.hpp"

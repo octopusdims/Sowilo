@@ -1,7 +1,7 @@
 #include "scene/io/scene_parser.hpp"
-#include "volume/vdb/loaders.hpp"
-#include "volume/density_grid.hpp"
-#include "volume/blackbody.hpp"
+#include "assets/vdb/loaders.hpp"
+#include "medium/density_grid.hpp"
+#include "medium/blackbody.hpp"
 #include <set>
 
 namespace sowilo::scene_io {

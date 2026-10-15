@@ -2,7 +2,7 @@
 #include "camera/perspective.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/bounds.hpp"
-#include "volume/region.hpp"
+#include "scene/region.hpp"
 #include <algorithm>
 #include <set>
 

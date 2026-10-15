@@ -6,8 +6,8 @@ namespace sowilo::gpu {
 // The cone width is a full world-space diameter at this vertex. UV gradients
 // turn its conservative tangent-plane footprint into the checker box widths.
 inline Surface surface_interaction(const GpuScene &scene, const Hit &hit, V3 wo, F cone_width,
-                                   bool derivatives = false) {
-    const auto data = triangle_hit_data(scene, hit, derivatives);
+                                   bool derivatives = false, const runes::Float *shutter = nullptr) {
+    const auto data = triangle_hit_data(scene, hit, derivatives, shutter);
     const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
     const auto normals = triangle_normals(scene, hit.instance_index, data.triangle, b1, b2);
     const auto ns = normals.ns;

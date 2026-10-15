@@ -1,4 +1,4 @@
-#include "volume/aggregate.hpp"
+#include "scene/aggregate.hpp"
 #include "test_device.hpp"
 #include <algorithm>
 #include <array>

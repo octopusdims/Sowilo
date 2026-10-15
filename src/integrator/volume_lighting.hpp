@@ -1,7 +1,7 @@
 #pragma once
 #include "integrator/medium_boundary.hpp"
-#include "volume/emitter_sampling.hpp"
-#include "volume/emission_tracking.hpp"
+#include "light/emitter_sampling.hpp"
+#include "transport/emission_tracking.hpp"
 
 namespace sowilo::gpu {
 // Integrate all directly reachable emission along the sampled direction.
@@ -10,11 +10,12 @@ inline Float3 volume_light_radiance(const GpuScene &scene, const GpuMaterials &m
                                     V3 origin, V3 direction, F cone_width, F cone_spread, UInt cutout_seed,
                                     Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
                                     volume::TransmittanceMethod method = {},
-                                    const volume::TransmittanceOptions &options = {}) {
+                                    const volume::TransmittanceOptions &options = {},
+                                    const runes::Float *shutter = nullptr) {
     Var<runes::float3> emitted = runes::float3{}, beta = runes::float3{1, 1, 1};
     visit_straight_medium_segments(
         scene, materials, origin, direction, Float{ray_max}, Float{0.f}, cone_width, cone_spread, cutout_seed, medium,
-        invalid, [&](F) { return volume::absolute_max_component(beta.load()) > 0.f; },
+        invalid, shutter, [&](F) { return volume::absolute_max_component(beta.load()) > 0.f; },
         [&](F start, F end, UInt current_medium) {
             emitted.store(emitted.load() + volume::emission_integral(volumes, origin + scale(direction, start),
                                                                      direction, end - start, beta,

@@ -1,6 +1,6 @@
 #include "reference/field_sampling.hpp"
-#include "volume/density_grid.hpp"
-#include "volume/vdb/loaders.hpp"
+#include "medium/density_grid.hpp"
+#include "assets/vdb/loaders.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/io/IO.h>

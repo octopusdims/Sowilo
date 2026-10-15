@@ -1,7 +1,7 @@
 #pragma once
 #include "volume_query.hpp"
-#include "volume/tracking_options.hpp"
-#include "volume/interval.hpp"
+#include "transport/tracking_options.hpp"
+#include "scene/query/interval.hpp"
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -256,7 +256,7 @@ class MediumTraversalCursor {
     }
     Interval interval(F t, F limit, bool control = true) {
         if (statistics) statistics->intervals.store(statistics->intervals.load() + (1u));
-        Interval result{Float{limit}};
+        Interval result{{Float{limit}}};
         for (auto &r : rays) r->interval(t, result, include_emission);
 
         const auto h = maximum_component(result.homogeneous_extinction.load());

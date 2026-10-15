@@ -1,6 +1,6 @@
 #pragma once
 #include "reference/density_sampling.hpp"
-#include "volume/phase_function.hpp"
+#include "phasefunction/phase.hpp"
 #include "core/pdf.hpp"
 #include <algorithm>
 #include <memory>

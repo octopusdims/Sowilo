@@ -82,7 +82,7 @@ struct FiniteLightEndpoint {
 
 inline FiniteLightEndpoint sample_finite_light_endpoint(const GpuLightSet &lights, const GpuLightSampler &sampler,
                                                         const GpuScene &scene, V3 selection_reference, U selection, F u,
-                                                        F v) {
+                                                        F v, const runes::Float *shutter = nullptr) {
     FiniteLightEndpoint result;
     if (!lights.count) return result;
     const auto selected = sample_light_source(sampler, selection_reference, selection);
@@ -92,7 +92,7 @@ inline FiniteLightEndpoint sample_finite_light_endpoint(const GpuLightSet &light
     result.source_pmf.store(selected.pmf);
     if (lights.area.count)
         if_(result.source_kind.load() == static_cast<std::uint32_t>(LightKind::Area), [&] {
-            const auto light = sample_area(lights.area, scene, extract<1>(source), u, v);
+            const auto light = sample_area(lights.area, scene, extract<1>(source), u, v, shutter);
             result.valid.store(light.hit.hit.load());
             result.position.store(light.position.load());
             result.normal.store(light.normal.load());
@@ -198,14 +198,14 @@ inline DirectLightSample evaluate_finite_endpoint(V3 receiver, const FiniteLight
 
 inline DirectLightSample sample_light(const GpuLightSet &lights, const GpuLightSampler &sampler, const GpuScene &scene,
                                       const Surface &reference, U selection, F index, F u, F v,
-                                      Var<std::uint32_t> &invalid) {
+                                      Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
     DirectLightSample result;
     if (!lights.count) return result;
     const auto selected = sample_light_source(sampler, reference.position.load(), selection);
     const auto source = lights.references->read(selected.id);
     auto area = [&] {
         result.finite.store(true);
-        const auto light = sample_area(lights.area, scene, extract<1>(source), u, v);
+        const auto light = sample_area(lights.area, scene, extract<1>(source), u, v, shutter);
         const auto delta = light.position.load() - reference.position.load();
         const auto distance_squared = dot3(delta, delta);
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
@@ -299,7 +299,7 @@ inline Float3 environment_radiance(const GpuLightSet &lights, V3 direction) {
 
 inline DirectLightSample sample_volume_light(const GpuLightSet &lights, const GpuLightSampler &sampler,
                                              const GpuScene &scene, V3 position, U selection, F index, F u, F v,
-                                             Var<std::uint32_t> &invalid) {
+                                             Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
     // A volume vertex has no surface normal or surface-origin error. Zero normals
     // leave its origin exact while retaining the area emitter's endpoint offset.
     const Surface reference{Float3{position},
@@ -309,7 +309,7 @@ inline DirectLightSample sample_volume_light(const GpuLightSet &lights, const Gp
                             Float2{runes::float2{}},
                             Float{0.f},
                             Float{0.f}};
-    return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid);
+    return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid, shutter);
 }
 inline Pdf environment_light_pdf(const GpuLightSet &lights, const GpuLightSampler &sampler, V3 reference,
                                  V3 direction) {
@@ -317,8 +317,9 @@ inline Pdf environment_light_pdf(const GpuLightSet &lights, const GpuLightSample
     return selected_light_pdf(environment_pdf(lights.environment, direction),
                               light_source_pmf(sampler, UInt{lights.environment_id}, reference));
 }
-inline Float3 surface_radiance(const GpuLightSet &lights, const GpuScene &scene, const Hit &hit, V3 toward) {
-    return area_emission(lights.area, scene, hit, toward);
+inline Float3 surface_radiance(const GpuLightSet &lights, const GpuScene &scene, const Hit &hit, V3 toward,
+                               const runes::Float *shutter = nullptr) {
+    return area_emission(lights.area, scene, hit, toward, shutter);
 }
 inline Pdf surface_light_pdf(const GpuLightSet &lights, const GpuLightSampler &sampler, const GpuScene &scene,
                              const Hit &hit, const Surface &surface, V3 reference, V3 selection_reference,

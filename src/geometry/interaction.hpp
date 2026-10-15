@@ -16,8 +16,9 @@ struct TriangleData {
     Var<runes::float3> dpdu = runes::float3{};
     Var<runes::float4> barycentric_derivatives = runes::float4{};
 };
-inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, bool derivatives = false) {
-    const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index);
+inline TriangleData triangle_hit_data(const GpuScene &scene, const Hit &hit, bool derivatives = false,
+                                   const runes::Float *shutter = nullptr) {
+    const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
     const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
     const auto b0 = 1.f - b1 - b2;
     const auto position = triangle.point(b1, b2);

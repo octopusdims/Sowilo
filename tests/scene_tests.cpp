@@ -5,7 +5,7 @@
 #include "texture/pfm_loader.hpp"
 #include "light/environment.hpp"
 #include "texture/image_loader.hpp"
-#include "volume/density_grid.hpp"
+#include "medium/density_grid.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/io/IO.h>
 

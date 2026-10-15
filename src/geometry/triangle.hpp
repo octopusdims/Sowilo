@@ -43,14 +43,15 @@ struct WorldTriangle {
         return scale(n, 1.f / sqrt(dot3(n, n)));
     }
 };
-inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primitive) {
+inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primitive,
+                                    const runes::Float *shutter = nullptr) {
     const auto indices = scene.triangles->read(scene.instance_offsets->read(instance) + primitive);
     const auto a = scene.positions->read(extract<0>(indices)), b = scene.positions->read(extract<1>(indices)),
                c = scene.positions->read(extract<2>(indices));
     const auto base_transform = affine(scene.transforms, instance);
     Var<runes::float4> x = base_transform.x, y = base_transform.y, z = base_transform.z;
-    if (!scene.velocities.empty() && scene.time) {
-        const auto offset = scale(scene.velocities->read(instance), *scene.time);
+    if (!scene.velocities.empty() && shutter) {
+        const auto offset = scale(scene.velocities->read(instance), *shutter);
         x.store(pack(xyz(x.load()), extract<3>(x.load()) + extract<0>(offset)));
         y.store(pack(xyz(y.load()), extract<3>(y.load()) + extract<1>(offset)));
         z.store(pack(xyz(z.load()), extract<3>(z.load()) + extract<2>(offset)));

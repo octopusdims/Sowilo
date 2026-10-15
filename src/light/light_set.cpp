@@ -1,7 +1,7 @@
 #include "light/light_set.hpp"
 #include "core/runes.hpp"
 #include "geometry/bounds.hpp"
-#include "volume/region.hpp"
+#include "scene/region.hpp"
 #include <algorithm>
 #include <limits>
 #include <numbers>

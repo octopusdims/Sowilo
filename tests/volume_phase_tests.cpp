@@ -1,7 +1,7 @@
 #include "reference/gpu_volumes.hpp"
-#include "volume/phase.hpp"
+#include "transport/phase_mixture.hpp"
 #include "reference/volume_phase.hpp"
-#include "volume/density_grid.hpp"
+#include "medium/density_grid.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>

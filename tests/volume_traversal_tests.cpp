@@ -1,7 +1,7 @@
 #include "reference/gpu_volumes.hpp"
-#include "volume/traversal.hpp"
+#include "scene/query/traversal.hpp"
 #include "reference/volume_traversal.hpp"
-#include "volume/density_grid.hpp"
+#include "medium/density_grid.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <array>

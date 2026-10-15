@@ -1,6 +1,6 @@
 #pragma once
-#include "volume/field.hpp"
-#include "volume/vdb/nano_reader.hpp"
+#include "field/field.hpp"
+#include "assets/vdb/nano_reader.hpp"
 #include "core/runes.hpp"
 #include <map>
 #include <limits>

@@ -2,6 +2,7 @@
 #include "integrator/path_tracing.hpp"
 #include "core/runes.hpp"
 #include "film/response.hpp"
+#include "renderer/device_execution.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -69,27 +70,23 @@ MegaPathIntegrator::MegaPathIntegrator(const runes::Device &device, const GpuSce
         }
     upload.finish();
     PreparationPhase record{observer, "record_kernel"};
-    using namespace gpu;
-    path_tracing::PathContext context{scene,
-                                      resources,
-                                      settings,
-                                      width,
-                                      height,
-                                      impl_->aovs,
-                                      impl_->aov_residuals,
-                                      impl_->residuals,
-                                      impl_->volume_counts,
-                                      impl_->direct_counts,
-                                      impl_->invalid};
-    Kernel2D kernel = [context](BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
-        path_tracing::trace_paths(context, sums, batch);
-    };
+    auto kernel = path_tracing::record_path_kernel(path_tracing::PathContext{scene,
+                                                                             resources,
+                                                                             settings,
+                                                                             width,
+                                                                             height,
+                                                                             impl_->aovs,
+                                                                             impl_->aov_residuals,
+                                                                             impl_->residuals,
+                                                                             impl_->volume_counts,
+                                                                             impl_->direct_counts,
+                                                                             impl_->invalid});
     record.finish();
     impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_gpu(device.compile(
-        kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation}));
+    impl_->pipeline = render_device::compile_recorded(
+        device, kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation});
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
     compile.finish();
@@ -99,13 +96,13 @@ MegaPathIntegrator::~MegaPathIntegrator() = default;
 VolumeStatistics MegaPathIntegrator::volume_statistics() const {
     VolumeStatistics result;
     if (!impl_->volume_counts.empty())
-        for (const auto value : check_gpu(impl_->volume_counts.download())) {
+        for (const auto value : render_device::download_buffer(impl_->volume_counts)) {
             result.queries.coefficient_queries += value[0];
             result.queries.emission_queries += value[1];
             result.queries.intervals += value[2];
         }
     if (!impl_->direct_counts.empty())
-        for (const auto value : check_gpu(impl_->direct_counts.download())) {
+        for (const auto value : render_device::download_buffer(impl_->direct_counts)) {
             result.tracking.direct_tracking_events += value[0];
             result.connections.direct_connections += value[1];
         }
@@ -136,7 +133,7 @@ void MegaPathIntegrator::submit_batch(std::uint32_t count, runes::ThreadgroupSiz
         check_gpu(commands.update(impl_->batch, runes::uint2{pending.first, pending.count}));
         check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
                                     runes::DispatchSize::two(impl_->width, impl_->height), group));
-        pending.submission = check_gpu(impl_->device.submit(std::move(commands)));
+        pending.submission = render_device::submit_commands(impl_->device, std::move(commands));
     } catch (...) {
         impl_->pending.reset();
         impl_->failed = true;
@@ -152,10 +149,9 @@ std::optional<BatchStatistics> MegaPathIntegrator::wait_batch_for(std::chrono::n
     (void)active();
     if (!impl_->pending) throw std::logic_error("no path tracing batch is pending");
     auto &pending = *impl_->pending;
-    if (!pending.submission.wait_for(timeout)) return {};
+    if (!render_device::completion_published(pending.submission, timeout)) return {};
     try {
-        check_gpu(pending.submission.wait());
-        const auto profile = check_gpu(pending.submission.profile());
+        const auto profile = render_device::require_success(pending.submission);
         auto validity = std::make_shared<GpuFilmView::Validity>();
         impl_->completed += pending.count;
         impl_->film_validity = std::move(validity);
@@ -214,7 +210,7 @@ std::uint32_t MegaPathIntegrator::numerical_failure_pixels() const {
     if (active().pending || !impl_->completed)
         throw std::logic_error("numerical diagnostics require a completed batch");
     if constexpr (!numerical_checks) return 0;
-    const auto status = check_gpu(impl_->invalid.download());
+    const auto status = render_device::download_buffer(impl_->invalid);
     return static_cast<std::uint32_t>(
         std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
 }
@@ -227,8 +223,8 @@ GpuFilmView MegaPathIntegrator::gpu_film() const {
 Film MegaPathIntegrator::download_film(const runes::Buffer<runes::float3> &buffer,
                                        const runes::Buffer<runes::float3> &residuals) const {
     validate();
-    const auto sum = check_gpu(buffer.download());
-    const auto residual = check_gpu(residuals.download());
+    const auto sum = render_device::download_buffer(buffer);
+    const auto residual = render_device::download_buffer(residuals);
     std::vector<Vec3> pixels;
     std::vector<Vec3> low;
     pixels.reserve(sum.size());

@@ -1,6 +1,6 @@
 #include "integrator/path_tracing.hpp"
 #include "integrator/visibility.hpp"
-#include "volume/phase.hpp"
+#include "transport/phase_mixture.hpp"
 
 namespace sowilo::path_tracing {
 
@@ -12,6 +12,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
     const auto &light_sampler = context.resources.light_sampler;
     const auto &max_depth = context.settings.depth;
     auto &scene = state.scene;
+    const auto shutter = state.shutter;
     auto &sampler = state.sampler;
     auto &invalid = state.invalid;
     auto &medium = state.medium;
@@ -73,7 +74,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                     const auto light = sample_volume_light(lights, light_sampler, scene, position, random.selection_raw,
                                                            random[dimension(Dimension::light_index)],
                                                            random[dimension(Dimension::light_u)],
-                                                           random[dimension(Dimension::light_v)], invalid);
+                                                           random[dimension(Dimension::light_v)], invalid, shutter);
                     if_(light.valid.load() & (has_measure(light.pdf.load(), PdfMeasure::SolidAngle) |
                                               has_measure(light.pdf.load(), PdfMeasure::Discrete)),
                         [&] {
@@ -85,7 +86,8 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                                     emitted.store(
                                         scale(emitted.load(),
                                               cutout_coverage(scene, materials, light.endpoint.load(),
-                                                              cone_width.load(), cone_spread.load(), connection)));
+                                                              cone_width.load(), cone_spread.load(), connection,
+                                                              shutter)));
                                 });
                             if (connections)
                                 if_(light.finite.load(), [&] {
@@ -94,7 +96,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                             const auto tr = connection_transmittance(
                                 scene, materials, volumes, light.shadow.load(), cone_width.load(), cone_spread.load(),
                                 random.shadow_cutout_raw.load(), volume_shadow_seed.load(), medium.load(), invalid,
-                                method, options);
+                                method, options, shutter);
                             if_(volume::absolute_max_component(tr) > 0.f, [&] {
                                 radiance.store(
                                     radiance.load() +
@@ -107,14 +109,15 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                     connect_volume_emitters(
                         volumes, position, sampler, invalid, [&](const auto &light, Var<std::uint32_t> &source_state) {
                             const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
-                            const auto cutout_seed = sampling::pcg_step(source_state);
-                            const auto source_seed = sampling::pcg_step(source_state);
-                            const auto emitted = volume_light_radiance(
+                            connect_emission_radiance(
                                 scene, materials, volumes, position, light.wi.load(), cone_width.load(),
-                                cone_spread.load(), cutout_seed, source_seed, medium.load(), invalid, method, options);
-                            radiance.store(radiance.load() + scale(throughput.load() * evaluation.value * emitted,
-                                                                   power_heuristic(light.pdf.load(), evaluation.pdf) /
-                                                                       light.pdf.value.load()));
+                                cone_spread.load(), medium.load(), source_state, invalid, method, options, shutter,
+                                [&](const auto &emitted) {
+                                    radiance.store(radiance.load() +
+                                                   scale(throughput.load() * evaluation.value * emitted,
+                                                         power_heuristic(light.pdf.load(), evaluation.pdf) /
+                                                             light.pdf.value.load()));
+                                });
                         });
                 }
 

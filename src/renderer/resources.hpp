@@ -8,7 +8,7 @@
 #include "light/light_sampler.hpp"
 #include "sampler/sampler.hpp"
 #include "surface/gpu_materials.hpp"
-#include "volume/gpu_volumes.hpp"
+#include "scene/gpu_volumes.hpp"
 
 namespace sowilo {
 

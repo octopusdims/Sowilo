@@ -1,6 +1,6 @@
-#include "volume/volume_arena.hpp"
-#include "volume/runtime_material.hpp"
-#include "volume/density_grid.hpp"
+#include "scene/volume_arena.hpp"
+#include "medium/runtime_material.hpp"
+#include "medium/density_grid.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/math/SampleFromVoxels.h>

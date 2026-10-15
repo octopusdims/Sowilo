@@ -1,8 +1,8 @@
 #include "reference/gpu_volumes.hpp"
-#include "volume/region.hpp"
-#include "volume/blackbody.hpp"
+#include "scene/region.hpp"
+#include "medium/blackbody.hpp"
 #include "reference/emitter_distribution.hpp"
-#include "volume/residual_control.hpp"
+#include "transport/residual_control.hpp"
 #include "core/runes.hpp"
 #include "core/startup_metrics.hpp"
 #include <bit>

@@ -13,7 +13,7 @@
 #include "surface/material.hpp"
 #include "texture/checker.hpp"
 #include "texture/image.hpp"
-#include "volume/medium.hpp"
+#include "scene/placed_volume.hpp"
 
 #include <cstdint>
 #include <filesystem>

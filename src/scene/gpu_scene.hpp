@@ -2,7 +2,6 @@
 
 #include "scene/scene.hpp"
 #include <runes/raytracing.hpp>
-#include <memory>
 #include "core/dsl_math.hpp"
 #include "geometry/ray_state.hpp"
 
@@ -46,8 +45,6 @@ struct GpuScene {
     };
     std::vector<MovingInstance> moving;
     runes::Buffer<runes::float3> velocities;
-    // Populated only while recording a sample. The uploaded scene remains immutable.
-    std::shared_ptr<const runes::Float> time;
 };
 
 // Builds static native structures and uploads shading data using only Runes.
@@ -60,12 +57,12 @@ struct GpuScene {
 } // namespace sowilo
 
 namespace sowilo::gpu {
-inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
+inline Hit trace_scene(const GpuScene &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
     HitState result{scene.accel->trace_closest(ray)};
     for (const auto &moving : scene.moving) {
         Var<float> time = 0.f;
-        if (scene.time) time.store(*scene.time);
+        if (shutter) time.store(*shutter);
         Var<float> limit = ray.t_max;
         if_(result.hit.load(), [&] { limit.store(result.t.load()); });
         const auto offset =
@@ -78,11 +75,11 @@ inline Hit trace_scene(const GpuScene &scene, const Ray &ray) {
     }
     return result.load();
 }
-inline Bool occluded_scene(const GpuScene &scene, const Ray &ray) {
+inline Bool occluded_scene(const GpuScene &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return Bool{false};
     if (scene.moving.empty()) {
         return scene.accel->occluded(ray);
     }
-    return trace_scene(scene, ray).hit;
+    return trace_scene(scene, ray, shutter).hit;
 }
 } // namespace sowilo::gpu

@@ -1,7 +1,7 @@
 #pragma once
-#include "volume/medium.hpp"
+#include "scene/placed_volume.hpp"
 #include "reference/field_sampling.hpp"
-#include "volume/phase_descriptor.hpp"
+#include "medium/phase_descriptor.hpp"
 
 namespace sowilo {
 struct GpuPhase {

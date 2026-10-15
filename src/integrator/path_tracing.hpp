@@ -5,9 +5,11 @@
 #include "integrator/volume_lighting.hpp"
 #include "integrator/shadow_diagnostic.hpp"
 #include "light/light_sampling.hpp"
-#include "volume/segment_result.hpp"
+#include "light/light_sample_reference.hpp"
+#include "transport/segment_result.hpp"
 #include "film/accumulation_sampling.hpp"
 #include "renderer/resources.hpp"
+#include <runes/compute.hpp>
 
 namespace sowilo::path_tracing {
 using namespace gpu;
@@ -29,7 +31,7 @@ struct PathContext {
 // These aggregates only borrow objects created by trace_paths. Constructing
 // them records no nodes, loads, allocations or sampler draws.
 struct PathStateRefs {
-    GpuScene &scene;
+    const GpuScene &scene;
     Sampler &sampler;
     Var<std::uint32_t> &invalid;
     Var<std::uint32_t> &medium;
@@ -47,6 +49,7 @@ struct PathStateRefs {
     PdfState &previous_pdf;
     ShadowDiagnostic &debug;
     const Float &filter_weight;
+    const Float *shutter;
 };
 
 struct PathRecordRefs {
@@ -59,6 +62,13 @@ struct PathRecordRefs {
 };
 
 void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch);
+
+// Records the path kernel. Compilation and submission belong to the renderer.
+inline auto record_path_kernel(const PathContext &context) {
+    return Kernel2D{[context](BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
+        trace_paths(context, sums, batch);
+    }};
+}
 
 void record_volume(const PathContext &context, const PathRecordRefs &record, const PathStateRefs &state, const Hit &hit,
                    const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
@@ -84,7 +94,23 @@ void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sa
                              Connect connect) {
     Var<std::uint32_t> source_state = sampler.next_raw();
     const auto light = volume::sample_emission_direction(volumes, position, source_state, invalid);
-    if_(light.valid.load(), [&] { connect(light, source_state); });
+    if_(light.valid.load(), [&] { connect(borrow_light_sample(light), source_state); });
+}
+
+// Shared emitter-connection seeds and radiance. Surface and volume keep their
+// own branch conditions, weights, diagnostics, and statistics.
+template <class Add>
+void connect_emission_radiance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+                               V3 origin, V3 wi, F cone_width, F cone_spread, UInt medium,
+                               Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
+                               volume::TransmittanceMethod method, const volume::TransmittanceOptions &options,
+                               const runes::Float *shutter, Add &&add) {
+    const auto cutout_seed = sampling::pcg_step(source_state);
+    const auto source_seed = sampling::pcg_step(source_state);
+    const auto emitted =
+        volume_light_radiance(scene, materials, volumes, origin, wi, cone_width, cone_spread, cutout_seed, source_seed,
+                              medium, invalid, method, options, shutter);
+    add(emitted);
 }
 
 } // namespace sowilo::path_tracing

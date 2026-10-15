@@ -28,17 +28,17 @@ void direct_contribution(const GpuScene &scene, const GpuMaterials &materials, c
                          F cone_width, F cone_spread, UInt cutout_seed, Var<runes::float3> &radiance,
                          Var<std::uint32_t> &invalid, ShadowDiagnostic &debug, const GpuVolumes &volumes,
                          UInt volume_seed, UInt medium, volume::TransmittanceMethod method,
-                         const volume::TransmittanceOptions &options) {
+                         const volume::TransmittanceOptions &options, const runes::Float *shutter = nullptr) {
     const auto failed = SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                                     !finite3(shadow.origin) | !finite3(shadow.direction) |
                                                         !(dot3(shadow.direction, shadow.direction) > 0.f));
     if_(!failed, [&] {
         const auto supported =
             has_measure(light_pdf, PdfMeasure::SolidAngle) | has_measure(light_pdf, PdfMeasure::Discrete);
-        if_(supported & (maximum_component(emitted) > 0.f), [&] { record_shadow(scene, surface, shadow, debug); });
+        if_(supported & (maximum_component(emitted) > 0.f), [&] { record_shadow(scene, surface, shadow, debug, shutter); });
         if_(supported & (maximum_component(bsdf.f.load()) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             const auto tr = connection_transmittance(scene, materials, volumes, shadow, cone_width, cone_spread,
-                                                     cutout_seed, volume_seed, medium, invalid, method, options);
+                                                     cutout_seed, volume_seed, medium, invalid, method, options, shutter);
             if_(volume::absolute_max_component(tr) > 0.f, [&] {
                 const auto weight = power_heuristic(light_pdf, bsdf.pdf.load());
                 const auto cosine = absolute(dot3(surface.ns.load(), wi));
@@ -63,6 +63,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
     const auto &max_depth = context.settings.depth;
     const auto &mask = context.settings.aovs;
     auto &scene = state.scene;
+    const auto shutter = state.shutter;
     auto &sampler = state.sampler;
     auto &invalid = state.invalid;
     auto &medium = state.medium;
@@ -88,11 +89,11 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         cone_width.store(cone_width.load() + hit.t * cone_spread.load());
         auto surface = surface_interaction(
             scene, hit, -direction.load(), cone_width.load(),
-            (materials.features & mask_of({SceneFeature::SurfaceMapping, SceneFeature::Anisotropic})) != 0);
+            (materials.features & mask_of({SceneFeature::SurfaceMapping, SceneFeature::Anisotropic})) != 0, shutter);
         if (scene.has_medium_interfaces) {
             const auto b = scene.instance_media->read(hit.instance_index);
             if_((extract<3>(b) & 1u) != 0u, [&] {
-                surface.ng.store(boundary_normal(scene, hit));
+                surface.ng.store(boundary_normal(scene, hit, shutter));
                 if_(dot3(surface.ns.load(), surface.ng.load()) < 0.f, [&] { surface.ns.store(-surface.ns.load()); });
             });
             if_((extract<3>(b) & 2u) != 0u, [&] {
@@ -129,7 +130,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                 [&] { material.eta.store(bitcast<float>(extract<2>(b))); });
         }
         if (lights.count) {
-            const auto emitted = surface_radiance(lights, scene, hit, -direction.load());
+            const auto emitted = surface_radiance(lights, scene, hit, -direction.load(), shutter);
             Var<float> weight = 1.f;
             if_(has_measure(previous_pdf.load(), PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f), [&] {
                 const auto competing =
@@ -146,7 +147,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         if (lights.count) {
             const auto light = sample_light(
                 lights, light_sampler, scene, surface, random.selection_raw, random[dimension(Dimension::light_index)],
-                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], invalid);
+                random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], invalid, shutter);
             if_(light.valid.load(), [&] {
                 const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi.load());
                 const auto shadow_spread = broadened_spread(materials.features, material, cone_spread.load());
@@ -156,14 +157,14 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                         const Ray connection{surface.position.load(), light.wi.load(), Float{0.f}, Float{ray_max}};
                         emitted.store(
                             scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
-                                                                  cone_width.load(), shadow_spread, connection)));
+                                                                  cone_width.load(), shadow_spread, connection, shutter)));
                     });
 
                 direct_contribution(
                     scene, materials, surface, throughput.load(), bsdf, light.wi.load(), emitted.load(),
                     light.pdf.load(), light.shadow.load(), cone_width.load(), shadow_spread,
                     random.shadow_cutout_raw.load(), radiance, invalid, debug, volumes, volume_shadow_seed.load(),
-                    outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()), method, options);
+                    outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()), method, options, shutter);
             });
         }
         if (volumes.has_emitters()) {
@@ -181,18 +182,16 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                                                       surface.position_error.load());
                                 const auto shadow_spread =
                                     broadened_spread(materials.features, material, cone_spread.load());
-                                const auto cutout_seed = sampling::pcg_step(source_state);
-                                const auto source_seed = sampling::pcg_step(source_state);
-                                const auto emitted = volume_light_radiance(
+                                connect_emission_radiance(
                                     scene, materials, volumes, shadow_origin, light.wi.load(), cone_width.load(),
-                                    shadow_spread, cutout_seed, source_seed,
-                                    outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()), invalid,
-                                    method, options);
-                                radiance.store(radiance.load() +
-                                               scale(throughput.load() * bsdf.f.load() * emitted,
-                                                     absolute(dot3(surface.ns.load(), light.wi.load())) *
-                                                         power_heuristic(light.pdf.load(), bsdf.pdf.load()) /
-                                                         light.pdf.value.load()));
+                                    shadow_spread, outgoing_medium(scene, hit, surface, light.wi.load(), medium.load()),
+                                    source_state, invalid, method, options, shutter, [&](const auto &emitted) {
+                                        radiance.store(radiance.load() +
+                                                       scale(throughput.load() * bsdf.f.load() * emitted,
+                                                             absolute(dot3(surface.ns.load(), light.wi.load())) *
+                                                                 power_heuristic(light.pdf.load(), bsdf.pdf.load()) /
+                                                                 light.pdf.value.load()));
+                                    });
                             });
                     });
             });

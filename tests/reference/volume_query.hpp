@@ -1,6 +1,6 @@
 #pragma once
 #include "reference/density_sampling.hpp"
-#include "volume/ray_query_types.hpp"
+#include "scene/query/ray_query_types.hpp"
 #include <algorithm>
 #include <memory>
 #include <vector>

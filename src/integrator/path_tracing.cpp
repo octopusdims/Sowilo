@@ -3,6 +3,7 @@
 #include "film/response_sampling.hpp"
 #include "integrator/visibility.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace sowilo::path_tracing {
 
@@ -87,12 +88,17 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
     for_(0u, sample_count, 1u, [&](UInt offset) {
         Var<std::uint32_t> invalid = 0u;
         auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
-        auto scene = scene_template;
+        auto &scene = scene_template;
         Var<float> time = camera_settings.shutter_open;
         if (camera_settings.shutter_close > camera_settings.shutter_open)
             time.store(time.load() +
                        sampler.next_1d() * (camera_settings.shutter_close - camera_settings.shutter_open));
-        if (!scene.moving.empty()) scene.time = std::make_shared<const Float>(time.load());
+        std::optional<Float> shutter_value;
+        const Float *shutter = nullptr;
+        if (!scene.moving.empty()) {
+            shutter_value.emplace(time.load());
+            shutter = &*shutter_value;
+        }
         const auto jitter = sampler.next_2d();
         const auto filter_x = sample_filter(filter, extract<0>(jitter)),
                    filter_y = sample_filter(filter, extract<1>(jitter));
@@ -138,14 +144,16 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
                                   emission_mis_weight,
                                   previous_pdf,
                                   debug,
-                                  filter_weight};
+                                  filter_weight,
+                                  shutter};
         while_([&] { return bounce.load() <= max_depth; },
                [&] {
                    const auto random =
                        path_sampling::sample_bounce(sampler, has_feature(materials.features, SceneFeature::Cutouts));
                    const auto hit = trace_accepted(scene, materials,
                                                    Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}},
-                                                   cone_width.load(), cone_spread.load(), random.cutout_raw.load());
+                                                   cone_width.load(), cone_spread.load(), random.cutout_raw.load(),
+                                                   shutter);
                    Var<std::uint32_t> volume_shadow_seed = 0u;
                    record_volume(context, record, state, hit, random, volume_shadow_seed);
                    if_(!hit.hit, [&] {

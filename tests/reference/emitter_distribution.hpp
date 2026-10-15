@@ -1,6 +1,6 @@
 #pragma once
 #include "reference/gpu_volumes.hpp"
-#include "volume/emitter_distribution.hpp"
+#include "light/emitter_distribution.hpp"
 #include <span>
 
 namespace sowilo {

@@ -1,11 +1,11 @@
 #pragma once
 #include "integrator/visibility.hpp"
-#include "volume/transmittance.hpp"
+#include "transport/transmittance.hpp"
 
 namespace sowilo::gpu {
 // A boundary's sides follow geometry, never interpolated or mapped normals.
-inline Float3 boundary_normal(const GpuScene &scene, const Hit &hit) {
-    const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index);
+inline Float3 boundary_normal(const GpuScene &scene, const Hit &hit, const runes::Float *shutter = nullptr) {
+    const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
     Var<runes::float3> n = triangle.normal();
     const auto flags = scene.instance_flags->read(hit.instance_index);
     Var<bool> flip = (flags & ReverseOrientation) != 0u;
@@ -40,13 +40,14 @@ inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface
 template <class Continue, class Segment, class Blocked>
 void visit_straight_medium_segments(const GpuScene &scene, const GpuMaterials &materials, V3 origin, V3 direction,
                                     F limit, F trace_t_min, F cone_width, F cone_spread, Var<std::uint32_t> cutout_seed,
-                                    Var<std::uint32_t> medium, Var<std::uint32_t> &invalid, Continue &&keep_going,
-                                    Segment &&segment, Blocked &&blocked) {
+                                    Var<std::uint32_t> medium, Var<std::uint32_t> &invalid,
+                                    const runes::Float *shutter, Continue &&keep_going, Segment &&segment,
+                                    Blocked &&blocked) {
     Var<float> start = 0.f, tmin = trace_t_min;
     while_([&] { return keep_going(tmin.load()) & (invalid.load() == 0u); },
            [&] {
                const auto hit = trace_accepted(scene, materials, Ray{origin, direction, tmin.load(), limit}, cone_width,
-                                               cone_spread, sampling::pcg_step(cutout_seed));
+                                               cone_spread, sampling::pcg_step(cutout_seed), shutter);
                Var<float> end = limit;
                if_(hit.hit, [&] { end.store(hit.t); });
                segment(start.load(), end.load(), medium.load());
@@ -58,7 +59,7 @@ void visit_straight_medium_segments(const GpuScene &scene, const GpuMaterials &m
                        blocked();
                        break_();
                    });
-                   medium.store(medium_on_side(scene, hit, boundary_normal(scene, hit), direction, medium.load()));
+                   medium.store(medium_on_side(scene, hit, boundary_normal(scene, hit, shutter), direction, medium.load()));
                    start.store(end.load());
                    tmin.store(maximum(next_float_up(end.load()), 0x1p-126f));
                } else {
@@ -72,10 +73,11 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
                                        const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed,
                                        Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
                                        volume::TransmittanceMethod method = {},
-                                       const volume::TransmittanceOptions &options = {}) {
+                                       const volume::TransmittanceOptions &options = {},
+                                       const runes::Float *shutter = nullptr) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     if (!scene.has_medium_interfaces && volumes.empty()) {
-        if_(!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed),
+        if_(!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter),
             [&] { tr.store(runes::float3{}); });
         return tr.load();
     }
@@ -85,7 +87,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
     if_(shadow.t_max < ray_max, [&] { limit.store(minimum(shadow.t_max * length, ray_max)); });
     if (!scene.has_medium_interfaces) {
         if_else(
-            unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed),
+            unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter),
             [&] {
                 if (!volumes.empty())
                     tr.store(volume::transmittance(volumes, shadow.origin, direction, limit.load(), volume_seed.load(),
@@ -96,7 +98,7 @@ inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials
     }
     visit_straight_medium_segments(
         scene, materials, shadow.origin, direction, limit.load(), shadow.t_min * length, cone_width, cone_spread,
-        cutout_seed, medium, invalid,
+        cutout_seed, medium, invalid, shutter,
         [&](F tmin) { return (tmin < limit.load()) & (volume::absolute_max_component(tr.load()) > 0.f); },
         [&](F start, F end, UInt current_medium) {
             if (!volumes.empty())

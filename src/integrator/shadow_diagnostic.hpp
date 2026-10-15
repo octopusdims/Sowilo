@@ -27,14 +27,15 @@ struct ShadowDiagnostic {
     Var<runes::float3> color = runes::float3{};
     runes::Buffer<std::uint32_t> boundaries;
 };
-inline void record_shadow(const GpuScene &scene, const Surface &surface, const Ray &ray, ShadowDiagnostic &debug) {
+inline void record_shadow(const GpuScene &scene, const Surface &surface, const Ray &ray, ShadowDiagnostic &debug,
+                          const runes::Float *shutter = nullptr) {
     if (!debug.enabled) return;
     if_(debug.bounce.load() == 0u, [&] {
-        const auto hit = trace_scene(scene, ray);
+        const auto hit = trace_scene(scene, ray, shutter);
         Var<bool> same = false, near = false, backface = false, boundary = false;
         if_(hit.hit, [&] {
             same.store(hit.instance_index == debug.instance.load());
-            const auto blocker = surface_interaction(scene, hit, -ray.direction, Float{0.f});
+            const auto blocker = surface_interaction(scene, hit, -ray.direction, Float{0.f}, false, shutter);
             backface.store(dot3(blocker.ng.load(), -ray.direction) <= 0.f);
             // Compare world distances; area shadow rays have non-unit directions.
             const auto offset = ray.origin - surface.position.load();

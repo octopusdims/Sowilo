@@ -10,7 +10,9 @@ endif()
 
 # Targets live beside their implementations. Header-only helpers share the
 # core include/configuration contract; module CMake files declare link boundaries.
-add_subdirectory(volume)
+add_subdirectory(field)
+add_subdirectory(medium)
+add_subdirectory(assets)
 add_subdirectory(film)
 add_subdirectory(geometry)
 add_subdirectory(texture)
