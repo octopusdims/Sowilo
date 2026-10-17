@@ -10,7 +10,7 @@ jobs:
             preset: windows
           - os: ubuntu-24.04
             preset: linux
-          - os: macos-15
+          - os: macos-26
             preset: macos
     runs-on: ${{ matrix.os }}
     steps:

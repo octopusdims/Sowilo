@@ -8,7 +8,7 @@ Initialize submodules with `git submodule update --init --recursive`.
 CMake never initializes submodules or installs system packages.
 
 Windows needs Visual Studio 2022 or newer with Desktop development with C++
-and a Windows SDK. macOS needs Xcode and command-line tools. Unix presets need
+and a Windows SDK. macOS needs macOS 26+, Xcode 26+ and command-line tools. Unix presets need
 Ninja. Linux CI uses GCC 14 with the following Ubuntu packages:
 
 ```sh
@@ -89,7 +89,11 @@ Existing Runes/JSON/image dependency revisions are retained.
 | bundled zlib | 1.3.1 | c-blosc internal-complibs | zlib |
 | bundled Zstandard | 1.5.6 | c-blosc internal-complibs | BSD/GPL dual license |
 
-macOS CI selects Xcode 26.3 on macOS 15 explicitly. Use Xcode 26 or newer:
+macOS CI selects Xcode 26.3 on macOS 26 explicitly. Use Xcode 26 or newer:
 older Apple standard libraries keep `std::jthread` behind experimental flags.
 The workflow pins the compiler rather than relying on the runner image default.
 See [Apple's C++ library release notes](https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes).
+
+The renderer uses floating-point `std::from_chars`, whose Apple runtime requires
+macOS 26. Configuration probes this before downloading dependencies. Runes on its
+own is also validated on macOS 15 because it does not use that runtime function.

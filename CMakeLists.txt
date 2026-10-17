@@ -17,6 +17,24 @@ if(SOWILO_CPU_DESCRIPTIONS_ONLY)
     return()
 endif()
 
+if(APPLE)
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles([=[
+        #include <charconv>
+        #include <thread>
+        int main() {
+            float value{};
+            const char text[] = "1.5";
+            auto result = std::from_chars(text, text + 3, value);
+            std::jthread worker([] {});
+            return static_cast<int>(result.ec);
+        }
+    ]=] SOWILO_APPLE_STDLIB_SUPPORTED)
+    if(NOT SOWILO_APPLE_STDLIB_SUPPORTED)
+        message(FATAL_ERROR "Sowilo requires Xcode 26+ and a macOS 26+ deployment target for std::jthread and floating-point std::from_chars. Select that toolchain and configure a new build directory.")
+    endif()
+endif()
+
 option(SOWILO_BUILD_TESTS "Build Sowilo tests" ON)
 set(sowilo_default_vulkan ON)
 if(APPLE)
