@@ -363,6 +363,14 @@ void file_roundtrip(Device &device) {
             std::filesystem::remove(path, e);
         }
     } cleanup{path};
+    for (const auto compression : {openvdb::io::COMPRESS_ZIP, openvdb::io::COMPRESS_BLOSC}) {
+        openvdb::io::File compressed(path.string());
+        compressed.setCompression(compression);
+        compressed.write(openvdb::GridPtrVec{source});
+        const auto roundtrip = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
+        check(probe(device, *roundtrip, int3{-1, 2, 3}) == .7f,
+              "compressed OpenVDB roundtrip lost density");
+    }
     openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
     const auto loaded = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
     check(loaded->index_to_object(0, 0) == .125f, "OpenVDB affine transform lost");

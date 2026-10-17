@@ -108,13 +108,17 @@ never trigger contribution clamping.
 links OpenVDB's CPU core and uses no OpenVDB tools, Python, AX or GPU runtime.
 Dependency licenses are listed in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
-An installed OpenVDB **12.0.1** is required by default. Supply its prefix with
-`CMAKE_PREFIX_PATH`; dependencies include TBB, Imath, Blosc, zlib and, for a
-delayed-loading OpenVDB build, Boost iostreams.
+Fresh builds compile the pinned core by default (`SOWILO_BUILD_OPENVDB=ON`).
+Missing TBB, Blosc and zlib dependencies are downloaded automatically when
+`SOWILO_FETCH_DEPENDENCIES=ON` (the default). Tools, tests, Python, AX, plugins,
+Imath/OpenEXR integration and delayed loading are disabled in this mode.
 
-Alternatively set `SOWILO_BUILD_OPENVDB=ON` to build the pinned core, with those
-dependencies installed. Tools, tests, Python, AX and plugins are disabled in
-this mode. `SOWILO_ENABLE_OPENVDB=OFF` disables `.vdb` loading; homogeneous
+To use an installed OpenVDB **12.0.1**, set `SOWILO_BUILD_OPENVDB=OFF` and supply
+its prefix with `CMAKE_PREFIX_PATH`; its dependencies must match its build
+configuration, including Boost iostreams if delayed loading was enabled.
+See [build workflow](build.md) for offline operation and platform prerequisites.
+
+`SOWILO_ENABLE_OPENVDB=OFF` disables `.vdb` loading; homogeneous
 media, `.nvdb` loading, the NanoVDB reader and the interpreter transport tests
 remain available. zlib is required for ZIP-compressed `.nvdb` input even when
 OpenVDB is disabled. Uncompressed NanoVDB is also supported; Blosc-compressed

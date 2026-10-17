@@ -27,17 +27,21 @@ See the [validation methods and current limits](docs/validation.md) and
 
 ## Build
 
-Runes and OpenVDB/NanoVDB are pinned Git submodules. Install OpenVDB **12.0.1**
-and its dependencies, or use `SOWILO_BUILD_OPENVDB=ON` to build the pinned CPU
-core. `SOWILO_ENABLE_OPENVDB=OFF` builds without `.vdb` import. See the
-[dependency instructions](docs/volumes.md#dependencies). For a Vulkan build:
+Runes and OpenVDB/NanoVDB are pinned Git submodules. Fresh builds download
+missing dependencies and build OpenVDB 12.0.1 from source. Windows/Linux default
+to Vulkan, macOS to Metal; preview and VDB import are enabled.
 
 ```sh
 git submodule update --init --recursive
-cmake -S . -B build -DSOWILO_ENABLE_VULKAN=ON -DSOWILO_FETCH_DEPENDENCIES=ON
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+cmake -S . -B build
+cmake --build build --config Release --parallel 4
+ctest --test-dir build -C Release -L host --output-on-failure
 ```
+
+Install a C++23 toolchain, CMake 3.25+, Git and Python first; tests also need
+NumPy. See [build workflow](docs/build.md) for platform packages, presets,
+offline builds, system dependencies and old-cache migration. The `host` suite
+excludes native GPU/window tests; run `-L gpu` separately on supported hardware.
 
 CTest defaults to the everyday contracts. Set `-DSOWILO_TEST_EXTENDED=ON` at
 configuration time to register the exhaustive volume statistics and native render

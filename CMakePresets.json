@@ -1,0 +1,302 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows",
+      "binaryDir": "${sourceDir}/build/windows",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-headless",
+      "binaryDir": "${sourceDir}/build/windows-headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON",
+        "SOWILO_BUILD_PREVIEW": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-descriptions",
+      "binaryDir": "${sourceDir}/build/windows-descriptions",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON",
+        "SOWILO_CPU_DESCRIPTIONS_ONLY": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "linux",
+      "binaryDir": "${sourceDir}/build/linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "linux-headless",
+      "binaryDir": "${sourceDir}/build/linux-headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON",
+        "SOWILO_BUILD_PREVIEW": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "linux-descriptions",
+      "binaryDir": "${sourceDir}/build/linux-descriptions",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON",
+        "SOWILO_CPU_DESCRIPTIONS_ONLY": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "macos",
+      "binaryDir": "${sourceDir}/build/macos",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "macos-headless",
+      "binaryDir": "${sourceDir}/build/macos-headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON",
+        "SOWILO_BUILD_PREVIEW": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "macos-descriptions",
+      "binaryDir": "${sourceDir}/build/macos-descriptions",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOWILO_FETCH_DEPENDENCIES": "ON",
+        "SOWILO_BUILD_OPENVDB": "ON",
+        "SOWILO_CPU_DESCRIPTIONS_ONLY": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "generator": "Ninja"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows",
+      "configurePreset": "windows",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "windows-headless",
+      "configurePreset": "windows-headless",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "windows-descriptions",
+      "configurePreset": "windows-descriptions",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "linux-headless",
+      "configurePreset": "linux-headless",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "linux-descriptions",
+      "configurePreset": "linux-descriptions",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "macos",
+      "configurePreset": "macos",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "macos-headless",
+      "configurePreset": "macos-headless",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "macos-descriptions",
+      "configurePreset": "macos-descriptions",
+      "configuration": "Release",
+      "jobs": 4
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows",
+      "configurePreset": "windows",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "windows-headless",
+      "configurePreset": "windows-headless",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "linux-headless",
+      "configurePreset": "linux-headless",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "macos",
+      "configurePreset": "macos",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "macos-headless",
+      "configurePreset": "macos-headless",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

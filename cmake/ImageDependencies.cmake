@@ -11,7 +11,7 @@ if(SOWILO_TINYEXR_INCLUDE_DIR AND SOWILO_TINYEXR_LIBRARY)
         INTERFACE_INCLUDE_DIRECTORIES "${SOWILO_TINYEXR_INCLUDE_DIR}")
 else()
     if(NOT SOWILO_FETCH_DEPENDENCIES)
-        message(FATAL_ERROR "Install TinyEXR or set SOWILO_FETCH_DEPENDENCIES=ON")
+        sowilo_cached_source(sowilo_tinyexr)
     endif()
     FetchContent_Declare(sowilo_tinyexr
         URL https://github.com/syoyo/tinyexr/archive/1b106618644dbf8a0935c2348ba51a2d863dd7c2.tar.gz
@@ -28,7 +28,7 @@ endif()
 find_path(SOWILO_STB_INCLUDE_DIR stb_image_write.h PATH_SUFFIXES stb)
 if(NOT SOWILO_STB_INCLUDE_DIR)
     if(NOT SOWILO_FETCH_DEPENDENCIES)
-        message(FATAL_ERROR "Install stb headers or set SOWILO_FETCH_DEPENDENCIES=ON")
+        sowilo_cached_source(sowilo_stb)
     endif()
     FetchContent_Declare(sowilo_stb
         URL https://github.com/nothings/stb/archive/31c1ad37456438565541f4919958214b6e762fb4.tar.gz

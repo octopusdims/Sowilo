@@ -13,3 +13,12 @@ published by the International Commission on Illumination (CIE), 2019, under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 Sowilo selects the 360–830 nm samples at 5 nm intervals directly from the
 official 1 nm CSV and arranges them as XYZ triples.
+
+## Automatic bootstrap dependencies
+
+The default source build additionally downloads zlib 1.3.1 (zlib license),
+oneTBB 2022.0.0 (Apache-2.0), and c-blosc 1.21.6 (BSD-3-Clause).
+Blosc bundles LZ4 1.9.4 (BSD-2-Clause), zlib 1.3.1 (zlib license), and
+Zstandard 1.5.6 (BSD/GPL dual license). Original notices remain in each source
+archive. See [build provenance](docs/build.md#source-provenance) for upstream
+locations; archive SHA256 values are pinned in the bootstrap CMake file.

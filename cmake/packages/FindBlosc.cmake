@@ -1,0 +1,7 @@
+if(NOT TARGET Blosc::blosc)
+    message(FATAL_ERROR "Blosc was not prepared by Sowilo dependency bootstrap")
+endif()
+set(Blosc_FOUND TRUE)
+set(Blosc_VERSION "${SOWILO_BLOSC_VERSION}")
+include(FindPackageHandleStandardArgs)
+find_package_handle_standard_args(Blosc REQUIRED_VARS Blosc_FOUND VERSION_VAR Blosc_VERSION)

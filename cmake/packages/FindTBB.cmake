@@ -1,0 +1,7 @@
+if(NOT TARGET TBB::tbb)
+    message(FATAL_ERROR "TBB was not prepared by Sowilo dependency bootstrap")
+endif()
+set(TBB_FOUND TRUE)
+set(TBB_VERSION "${SOWILO_TBB_VERSION}")
+include(FindPackageHandleStandardArgs)
+find_package_handle_standard_args(TBB REQUIRED_VARS TBB_FOUND VERSION_VAR TBB_VERSION)
