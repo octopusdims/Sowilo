@@ -88,3 +88,7 @@ Existing Runes/JSON/image dependency revisions are retained.
 | bundled LZ4 | 1.9.4 | c-blosc internal-complibs | BSD-2-Clause |
 | bundled zlib | 1.3.1 | c-blosc internal-complibs | zlib |
 | bundled Zstandard | 1.5.6 | c-blosc internal-complibs | BSD/GPL dual license |
+
+macOS CI selects Xcode 16.2 explicitly; the macos-14 image defaults to an older
+AppleClang that rejects constrained friend templates used by the DSL. Use the
+same Xcode toolchain when reproducing CI locally.
