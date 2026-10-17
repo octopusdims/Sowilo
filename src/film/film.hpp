@@ -30,7 +30,8 @@ class Film {
     std::vector<Vec3> residuals_;
 };
 
-// Resolve sums, apply the selected display transform, then quantize once to 8 bits.
+// Resolve sums, apply the display transform, then blue-noise dither and quantize
+// once to 8 bits. PNG/PPM and preview share a fixed, pixel-anchored RGB threshold.
 // GPU preview uses the same contract with a maximum one-code-value tolerance.
 [[nodiscard]] std::vector<std::uint8_t> display_pixels(const Film &, ToneSettings = {});
 void write_exr(const std::filesystem::path &, const Film &);

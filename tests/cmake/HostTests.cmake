@@ -1,4 +1,5 @@
 # Application, film and script suites
+add_test(NAME sowilo.blue_noise COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/blue_noise_tests.py)
 add_executable(sowilo_renderer_execution_tests renderer_execution_tests.cpp)
 target_link_libraries(sowilo_renderer_execution_tests PRIVATE sowilo_path_renderer sowilo_aov sowilo_scene
     sowilo_device Runes::Interpreter)

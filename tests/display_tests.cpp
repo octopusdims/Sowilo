@@ -79,6 +79,25 @@ void lifetime(runes::Device &device) {
     const auto view = [&] { return GpuFilmView::upload(device, Film{1, 1, {{2, 4, 8}}, 2}); }();
     check(view.valid() && view.download().average(0).z == 4.f, "owned film upload expired");
 }
+void dither_tile(runes::Device &device) {
+    // Exercise both coordinate axes and wrapping; a 1D color sweep cannot
+    // detect a transposed or differently anchored GPU threshold texture.
+    constexpr unsigned width = 131, height = 137;
+    const float encoded = 128.25f / 255.f;
+    const float linear = std::pow((encoded + .055f) / 1.055f, 2.4f);
+    const Film film{width, height, std::vector<Vec3>(width * height, {linear, linear, linear}), 1};
+    const auto gpu = GpuFilmView::upload(device, film);
+    Display display{device, width, height};
+    const auto expected = display_pixels(film);
+    const auto first = sowilo::test::require(display.convert(gpu).download());
+    const auto second = sowilo::test::require(display.convert(gpu).download());
+    for (std::size_t i = 0; i < first.size(); ++i)
+        for (unsigned c = 0; c < 3; ++c) {
+            check(std::lround(first[i][c] * 255.f) == expected[i * 3 + c],
+                  "preview and PNG helper use different dither coordinates or thresholds");
+            check(first[i][c] == second[i][c], "dither changed between preview frames");
+        }
+}
 void compensated_resolve(runes::Device &device) {
     const std::array<unsigned, 4> counts{1u, 16777217u, 1073741825u, 4294967295u};
     for (unsigned spp : counts) {
@@ -178,6 +197,7 @@ int main(int argc, char **argv) {
         } else {
             colors(device);
             lifetime(device);
+            dither_tile(device);
             compensated_resolve(device);
             recorded_conversion(device);
         }

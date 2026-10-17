@@ -1,4 +1,5 @@
 #include "film/display.hpp"
+#include "film/dither.hpp"
 #include "core/runes.hpp"
 #include <runes/dsl.hpp>
 #include <chrono>
@@ -7,7 +8,7 @@
 namespace sowilo {
 namespace {
 auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::Float spp_residual,
-             runes::Float exposure, runes::Bool reinhard) {
+             runes::Float exposure, runes::Bool reinhard, runes::Float noise) {
     using namespace runes;
     Var<float> result = 0.f;
     const auto quotient = sum / spp;
@@ -27,26 +28,29 @@ auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::F
         if_else(
             mapped.load() <= .0031308f, [&] { srgb.store(mapped.load() * 12.92f); },
             [&] { srgb.store(1.055f * pow(mapped.load(), 1.f / 2.4f) - .055f); });
-        result.store(floor(clamp(srgb.load(), 0.f, 1.f) * 255.f + .5f) / 255.f);
+        result.store(clamp(floor(clamp(srgb.load(), 0.f, 1.f) * 255.f + .5f + noise), 0.f, 255.f) / 255.f);
     });
     return result.load();
 }
 } // namespace
 struct Display::Impl {
-    using Pipeline =
-        runes::ComputePipeline<2, std::tuple<runes::BufferRead<runes::float3>, runes::BufferRead<runes::float3>,
-                                             runes::TextureWrite<runes::float4>, runes::Uniform<runes::float4>>>;
+    using Pipeline = runes::ComputePipeline<
+        2, std::tuple<runes::BufferRead<runes::float3>, runes::BufferRead<runes::float3>,
+                      runes::TextureWrite<runes::float4>, runes::Uniform<runes::float4>, runes::BufferRead<float>>>;
     runes::Stream stream;
     runes::Texture2D<runes::float4> image;
     runes::UniformValue<runes::float4> settings;
+    runes::Buffer<float> noise;
     Pipeline pipeline;
     DisplayStatistics statistics;
     Impl(const runes::Device &d, std::uint32_t width, std::uint32_t height)
         : stream{check_gpu(d.default_stream())}, image{d.create_texture2d<runes::float4>(width, height)},
-          settings{d.create_uniform(runes::float4{1.f, 0.f, 0.f, 0.f})} {
+          settings{d.create_uniform(runes::float4{1.f, 0.f, 0.f, 0.f})},
+          noise{check_gpu(d.create_buffer<float>(std::span<const float>{dither::thresholds}))} {
         using namespace runes;
         Kernel2D kernel = [width, height](BufferRead<float3> sums, BufferRead<float3> residuals,
-                                          TextureWrite<float4> image, Uniform<float4> settings) {
+                                          TextureWrite<float4> image, Uniform<float4> settings,
+                                          BufferRead<float> noise) {
             const auto x = dispatch_id().x, y = dispatch_id().y;
             if_((x < width) & (y < height), [&] {
                 const auto sum = sums.read(y * width + x);
@@ -55,11 +59,14 @@ struct Display::Impl {
                 const auto spp = dsl::extract<0>(options), ev = dsl::extract<1>(options);
                 const auto spp_low = dsl::extract<3>(options);
                 const auto reinhard = dsl::extract<2>(options) != 0.f;
-                image.write(dsl::make_uint2(x, y),
-                            dsl::make_float4(
-                                channel(dsl::extract<0>(sum), dsl::extract<0>(low), spp, spp_low, ev, reinhard),
-                                channel(dsl::extract<1>(sum), dsl::extract<1>(low), spp, spp_low, ev, reinhard),
-                                channel(dsl::extract<2>(sum), dsl::extract<2>(low), spp, spp_low, ev, reinhard), 1.f));
+                const auto threshold = noise.read((y % blue_noise::size) * blue_noise::size + x % blue_noise::size);
+                image.write(
+                    dsl::make_uint2(x, y),
+                    dsl::make_float4(
+                        channel(dsl::extract<0>(sum), dsl::extract<0>(low), spp, spp_low, ev, reinhard, threshold),
+                        channel(dsl::extract<1>(sum), dsl::extract<1>(low), spp, spp_low, ev, reinhard, threshold),
+                        channel(dsl::extract<2>(sum), dsl::extract<2>(low), spp, spp_low, ev, reinhard, threshold),
+                        1.f));
             });
         };
         pipeline = check_gpu(d.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}}));
@@ -103,8 +110,9 @@ const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &co
                                                                  settings.mapping == ToneMapping::Reinhard ? 1.f : 0.f,
                                                                  static_cast<float>(static_cast<double>(film.spp_) -
                                                                                     static_cast<float>(film.spp_))}));
-        check_gpu(commands.dispatch(impl_->pipeline(film.sums_, film.residuals_, impl_->image, impl_->settings),
-                                    runes::DispatchSize::two(film.width(), film.height()), {8, 8, 1}));
+        check_gpu(
+            commands.dispatch(impl_->pipeline(film.sums_, film.residuals_, impl_->image, impl_->settings, impl_->noise),
+                              runes::DispatchSize::two(film.width(), film.height()), {8, 8, 1}));
         impl_->statistics.uploaded_bytes = sizeof(runes::float4);
     }
     impl_->statistics.cpu_ms =

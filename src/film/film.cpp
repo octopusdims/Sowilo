@@ -2,6 +2,7 @@
 #include "core/path.hpp"
 #include "film/diagnostic_pixels.hpp"
 #include "film/film.hpp"
+#include "film/dither.hpp"
 #include "film/response.hpp"
 
 #include <algorithm>
@@ -59,9 +60,13 @@ std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings
     for (std::size_t i = 0; i != film.sums().size(); ++i) {
         const Vec3 value = transform.apply(film.average(i));
         const auto base = image_rgb_channels * i;
-        pixels[base] = display_byte(value.x);
-        pixels[base + 1] = display_byte(value.y);
-        pixels[base + 2] = display_byte(value.z);
+        const float noise =
+            dither::at(static_cast<std::uint32_t>(i % film.width()), static_cast<std::uint32_t>(i / film.width()));
+        // Dither in encoded code-value space, once, with a shared RGB threshold.
+        // Leave linear Film data and diagnostic/AOV encoding untouched.
+        pixels[base] = dither::quantize(value.x, noise);
+        pixels[base + 1] = dither::quantize(value.y, noise);
+        pixels[base + 2] = dither::quantize(value.z, noise);
     }
     return pixels;
 }

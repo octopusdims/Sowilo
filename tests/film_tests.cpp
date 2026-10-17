@@ -1,5 +1,6 @@
 #include "core/numerical_checks.hpp"
 #include "film/film.hpp"
+#include <algorithm>
 #include <tinyexr.h>
 #include <stb_image.h>
 #include <chrono>
@@ -43,10 +44,65 @@ struct GroupedLocale {
     std::locale previous = std::locale::global(std::locale{std::locale::classic(), new GroupedNumbers});
     ~GroupedLocale() { std::locale::global(previous); }
 };
+void dithering() {
+    using namespace sowilo;
+    // A quarter-code constant must average to its target rather than round
+    // every pixel down. Two periods also catch row order and tile seams.
+    constexpr unsigned width = 128, height = 128;
+    const float srgb = 128.25f / 255.f;
+    const float linear = std::pow((srgb + .055f) / 1.055f, 2.4f);
+    const Film film{width, height, std::vector<Vec3>(width * height, {linear, linear, linear}), 1};
+    const auto pixels = display_pixels(film);
+    check(pixels == display_pixels(film), "dither must be deterministic");
+    const TemporaryDirectory temp;
+    const auto png = temp.path / "dither.png";
+    write_png(png, film);
+    int png_width = 0, png_height = 0, channels = 0;
+    auto *decoded = stbi_load(png.string().c_str(), &png_width, &png_height, &channels, 3);
+    check(decoded && png_width == width && png_height == height, "dithered PNG decode failed");
+    check(std::equal(pixels.begin(), pixels.end(), decoded), "PNG bytes differ from dithered display helper");
+    stbi_image_free(decoded);
+    double sum = 0;
+    unsigned low = 0, high = 0;
+    for (unsigned y = 0; y < height; ++y)
+        for (unsigned x = 0; x < width; ++x) {
+            const auto i = (y * width + x) * 3;
+            const auto v = pixels[i];
+            check(v == 128 || v == 129, "dither exceeds adjacent code values");
+            check(v == pixels[i + 1] && v == pixels[i + 2], "gray dither introduced chromatic noise");
+            check(v == pixels[((y % 64) * width + x % 64) * 3], "dither tile seam or row order changed");
+            sum += v;
+            low += v == 128;
+            high += v == 129;
+        }
+    check(low > 0 && high > 0 && std::abs(sum / (width * height) - 128.25) < .001,
+          "dither must preserve sub-code mean brightness");
+    const Film endpoints{128, 128, std::vector<Vec3>(128 * 128, {-1.f, 0.f, 100.f}), 1};
+    const auto bytes = display_pixels(endpoints);
+    for (std::size_t i = 0; i < bytes.size(); i += 3)
+        check(bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 255, "dither changed black/white saturation");
+}
 } // namespace
-int main() {
+int main(int argc, char **argv) {
     try {
         using namespace sowilo;
+        dithering();
+        // Optional reproducible visual fixture; uses the production exporters.
+        if (argc == 2) {
+            const std::filesystem::path output{argv[1]};
+            std::filesystem::create_directories(output);
+            constexpr unsigned width = 512, height = 768;
+            std::vector<Vec3> gradient(width * height);
+            for (unsigned y = 0; y < height; ++y) {
+                const float encoded = .56f + .045f * std::cos(float(y) / float(height - 1) * 3.14159265f);
+                const float linear = std::pow((encoded + .055f) / 1.055f, 2.4f);
+                for (unsigned x = 0; x < width; ++x) gradient[y * width + x] = {linear, linear, linear};
+            }
+            const Film ramp{width, height, std::move(gradient), 1};
+            write_png(output / "gradient-dithered.png", ramp);
+            write_pfm(output / "gradient-linear.pfm", ramp);
+            write_exr(output / "gradient-linear.exr", ramp);
+        }
         rejects([] { Film{0, 1, {}, 1}; });
         rejects([] { Film{1, 1, {{0, 0, 0}}, 0}; });
         rejects([] { Film{2, 1, {{0, 0, 0}}, 1}; });
@@ -157,8 +213,7 @@ int main() {
                     std::ifstream input(path, std::ios::binary);
                     std::getline(input, line);
                     std::getline(input, line);
-                    check(line == (wide ? "1234 1" : "1 1234"),
-                          "image dimensions must not use locale digit grouping");
+                    check(line == (wide ? "1234 1" : "1 1234"), "image dimensions must not use locale digit grouping");
                 }
             }
         }
@@ -171,11 +226,13 @@ int main() {
             write_png(png, patches, {0.f, view});
             write_ppm(ppm, patches, {0.f, view});
             rgb = stbi_load(png.string().c_str(), &width, &height, &channels, 3);
-            check(rgb && rgb[0] == codes[0] && rgb[1] == codes[1] && rgb[2] == codes[2], "PNG view reference patches");
+            check(rgb && std::abs(int(rgb[0]) - codes[0]) <= 1 && std::abs(int(rgb[1]) - codes[1]) <= 1 &&
+                      std::abs(int(rgb[2]) - codes[2]) <= 1,
+                  "dithered PNG view reference patches");
             stbi_image_free(rgb);
             std::ifstream patch_ppm(ppm, std::ios::binary);
             for (int i = 0; i < 3; ++i) std::getline(patch_ppm, line);
-            for (auto code : codes) check(patch_ppm.get() == code, "PPM view reference patches");
+            for (auto code : codes) check(std::abs(patch_ppm.get() - code) <= 1, "dithered PPM view reference patches");
         }
         const Film diagnostic{1, 1, {{.5f, 0, 1}}, 1};
         for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {

@@ -145,7 +145,8 @@ GPU copy of an existing CPU Film.
 `Display` converts that view to a reusable RGBA32F texture. For exposure at or
 below 100 EV, it resolves the pair using a compensated quotient and an exact
 two-component representation of the uint32 SPP, then applies exposure and the selected Standard
-or Reinhard mapping in bounded log space, then sRGB and 8-bit quantization on the GPU.
+or Reinhard mapping in bounded log space, then sRGB, blue-noise dithering and
+8-bit quantization on the GPU.
 A uniform selects the tone mapping without recompiling the kernel. The accepted
 preview error for either mapping is at most one 8-bit code value per channel
 relative to the CPU helper.
@@ -153,6 +154,28 @@ Above 100 EV it uses the CPU
 helper and transfers the image: native GPU subnormal flushing can otherwise
 lose dark values that such large exposures make visible. The full existing
 exposure domain is retained.
+
+Preview and PNG/PPM beauty export use the same fixed 64x64 periodic
+void-and-cluster rank tile. A centered threshold in (-0.5, 0.5) code values is
+added after the sRGB transform and before rounding/clamping to 8 bits. RGB
+shares one threshold to keep neutral pixels neutral. Coordinates are anchored
+to the top-left Film pixel, independent of SPP and frame number, so repeated
+previews do not flicker. Linear EXR/PFM, accumulation and diagnostic AOVs are
+unchanged. The tile is uploaded once when Display is created (16 KiB); normal
+conversion still transfers only the settings uniform. Regenerate the original
+tile with `python tools/generate_blue_noise.py` (NumPy required); no generation
+or new dependency is needed at runtime. `sowilo.blue_noise` checks the rank
+distribution and suppression of low spatial frequencies.
+
+For a reproducible smooth-gradient comparison, run
+`sowilo_film_tests <output-directory>` to export the same Float32 Film as a
+dithered PNG and linear EXR/PFM. Dithering only addresses the final output
+quantization: stripes already present in a linear Film require a separate
+transport, geometry, texture or numerical diagnosis.
+
+Raw ranks and coordinate lookup live in `film/blue_noise.hpp`; output thresholds
+and CPU quantization live in `film/dither.hpp`. The fixed 2D tile alone does not
+define a rendering sampler's sample-index or dimension decorrelation.
 
 `Preview` combines Runes Window, Display and Swapchain. Conversion and presentation
 share one encoder and the sampling stream; presentation waits for their completion.
