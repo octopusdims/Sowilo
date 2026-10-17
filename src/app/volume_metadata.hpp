@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "scene/render_settings.hpp"
 #include <optional>
 #include <stdexcept>
