@@ -89,6 +89,7 @@ Existing Runes/JSON/image dependency revisions are retained.
 | bundled zlib | 1.3.1 | c-blosc internal-complibs | zlib |
 | bundled Zstandard | 1.5.6 | c-blosc internal-complibs | BSD/GPL dual license |
 
-macOS CI selects Xcode 16.2 explicitly; the macos-14 image defaults to an older
-AppleClang that rejects constrained friend templates used by the DSL. Use the
-same Xcode toolchain when reproducing CI locally.
+macOS CI selects Xcode 26.3 on macOS 15 explicitly. Use Xcode 26 or newer:
+older Apple standard libraries keep `std::jthread` behind experimental flags.
+The workflow pins the compiler rather than relying on the runner image default.
+See [Apple's C++ library release notes](https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes).
