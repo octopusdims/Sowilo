@@ -29,6 +29,27 @@ reported separately when available. Verified object-cache hits skip O3 and nativ
 code generation while preserving optimized LLVM diagnostics. Fast math remains
 disabled by the renderer.
 
+Independent CPU kernels without private arrays compile as masked SIMD programs
+automatically. Runes selects the FP32 lane count from the host ISA: 16 for
+AVX-512, 8 for AVX2, 4 for SSE2/NEON, otherwise 1. Embree queries consume the same
+lane layout, including sparse masks and dispatch tails. Kernels with private arrays retain scalar lowering;
+cooperative kernels retain their scalar barrier scheduler. Unsupported Embree
+packet widths fall back to scalar queries inside the same kernel.
+
+Sowilo keeps pixel ownership, global sample seeds, compensated accumulation and
+adaptive sample batches unchanged. There are no renderer switches for execution
+mode, ray dispatch, sample layout or approximate trigonometry.
+Strict scalar libm remains the reference for trigonometry; enabling SIMD does not
+enable fast math. Shared vector-ABI libm helpers bound call-site code growth.
+Execution width is selected internally, without a public override. Native width
+is a compiler policy, not a guarantee of speedup.
+Vectorizing private-array kernels currently increases compilation and execution
+cost in the volume regression workloads, so this optimization excludes them.
+Compare both startup and steady rendering cost; the existing object cache can
+amortize compilation on repeated identical kernels.
+
+## Preview
+
 CPU and GPU preview use the same Display conversion, RGBA32F Texture, Swapchain
 and Stream. Exposure, tone mapping and sRGB conversion remain in Display. The CPU
 stream consumes the texture into an owned RGBA8 frame; Runes::GUI scales and paints
