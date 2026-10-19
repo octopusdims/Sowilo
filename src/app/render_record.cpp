@@ -67,7 +67,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
     configuration["camera"] = {{"type", camera_names.at(static_cast<unsigned>(host.camera.kind))},
                                {"shutter_open", host.camera.shutter_open},
                                {"shutter_close", host.camera.shutter_close},
-                               {"velocity", {host.camera.velocity.x, host.camera.velocity.y, host.camera.velocity.z}}};
+                               {"velocity", {host.camera.velocity[0], host.camera.velocity[1], host.camera.velocity[2]}}};
     configuration["scheduling"] = {{"mode", "automatic"},
                                    {"first_spp", 1},
                                    {"max_spp", AutoBatchPolicy::max_samples},

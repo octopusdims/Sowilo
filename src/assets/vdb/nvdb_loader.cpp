@@ -47,7 +47,7 @@ LoadedScalarGrid load_nvdb(const std::filesystem::path &path, const std::string 
         throw std::runtime_error("NanoVDB grid validation failed");
 
     // Read coefficients directly so large translations do not erase voxel size.
-    Mat4 index_to_object;
+    Mat4 index_to_object = runes::identity_matrix<4>();
     const auto &map = grid->map();
     for (unsigned r = 0; r < 3; ++r) {
         for (unsigned c = 0; c < 3; ++c) index_to_object(r, c) = float(map.mMatD[3 * r + c]);

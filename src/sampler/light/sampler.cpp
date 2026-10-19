@@ -76,10 +76,10 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelection
     if (lights.lights.empty()) return result;
     const auto lo = lights.scene_lower, hi = lights.scene_upper;
     result.coordinate_scale = std::max(
-        {std::abs(lo.x), std::abs(lo.y), std::abs(lo.z), std::abs(hi.x), std::abs(hi.y), std::abs(hi.z), 1e-10f});
+        {std::abs(lo[0]), std::abs(lo[1]), std::abs(lo[2]), std::abs(hi[0]), std::abs(hi[1]), std::abs(hi[2]), 1e-10f});
     for (const auto &light : lights.lights)
         for (const auto p : {light.lower, light.upper})
-            result.coordinate_scale = std::max({result.coordinate_scale, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+            result.coordinate_scale = std::max({result.coordinate_scale, std::abs(p[0]), std::abs(p[1]), std::abs(p[2])});
     const auto power = normalized_power(lights);
     struct Item {
         Vec3 lower, upper;
@@ -111,8 +111,8 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelection
             upper_bound = max(upper_bound, items[j].upper);
             sum += items[j].power;
         }
-        lower_power[index] = {lower_bound.x, lower_bound.y, lower_bound.z, static_cast<float>(sum)};
-        upper_bounds[index] = {upper_bound.x, upper_bound.y, upper_bound.z, 0};
+        lower_power[index] = {lower_bound[0], lower_bound[1], lower_bound[2], static_cast<float>(sum)};
+        upper_bounds[index] = {upper_bound[0], upper_bound[1], upper_bound[2], 0};
         if (end - begin == 1) {
             links[index][3] = items[begin].id;
             leaves[items[begin].id] = index;
@@ -123,12 +123,12 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelection
             middle = end - 1;
         else {
             const auto extent = upper_bound - lower_bound;
-            unsigned axis = extent.y > extent.x ? 1 : 0;
-            if (extent.z > (axis ? extent.y : extent.x)) axis = 2;
+            unsigned axis = extent[1] > extent[0] ? 1 : 0;
+            if (extent[2] > (axis ? extent[1] : extent[0])) axis = 2;
             const auto coordinate = [axis](const Item &item) {
-                return axis == 0   ? item.lower.x + item.upper.x
-                       : axis == 1 ? item.lower.y + item.upper.y
-                                   : item.lower.z + item.upper.z;
+                return axis == 0   ? item.lower[0] + item.upper[0]
+                       : axis == 1 ? item.lower[1] + item.upper[1]
+                                   : item.lower[2] + item.upper[2];
             };
             std::stable_sort(items.begin() + begin, items.begin() + end,
                              [&](const Item &a, const Item &b) { return coordinate(a) < coordinate(b); });

@@ -27,7 +27,7 @@ template <class F> void rejects(F call, const char *message) {
     }
     check(rejected, message);
 }
-float component(Vec3 v, unsigned c) { return c == 0 ? v.x : c == 1 ? v.y : v.z; }
+float component(Vec3 v, unsigned c) { return c == 0 ? v[0] : c == 1 ? v[1] : v[2]; }
 float outward(float value, bool upper) {
     const float rounded =
         std::nextafter(value, upper ? std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity());
@@ -138,13 +138,13 @@ void host_contracts() {
     bad[0].unbounded = true;
     rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "unbounded additive support accepted");
     bad = regions;
-    bad[0].world_bounds.min.x = 2.f;
+    bad[0].world_bounds.min[0] = 2.f;
     rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "unordered finite bounds accepted");
     bad = regions;
-    bad[0].world_bounds.max.z = std::numeric_limits<float>::infinity();
+    bad[0].world_bounds.max[2] = std::numeric_limits<float>::infinity();
     rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "infinite finite-support endpoint accepted");
     bad = regions;
-    bad[0].world_bounds.min.y = std::numeric_limits<float>::quiet_NaN();
+    bad[0].world_bounds.min[1] = std::numeric_limits<float>::quiet_NaN();
     rejects([&] { (void)make_volume_aggregate(bad, 0u); }, "NaN finite-support endpoint accepted");
     bad = regions;
     bad[0].k = -.01f;
@@ -205,8 +205,8 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
     std::vector<unsigned> identities;
     std::vector<float> begins;
     for (const auto &query : queries) {
-        origins.push_back({query.origin.x, query.origin.y, query.origin.z, query.point ? 0.f : query.limit});
-        directions.push_back({query.direction.x, query.direction.y, query.direction.z, query.point ? 1.f : 0.f});
+        origins.push_back({query.origin[0], query.origin[1], query.origin[2], query.point ? 0.f : query.limit});
+        directions.push_back({query.direction[0], query.direction[1], query.direction[2], query.point ? 1.f : 0.f});
         identities.push_back(query.medium);
         begins.push_back(query.point ? 0.f : query.begin);
     }
@@ -387,8 +387,8 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
     std::vector<unsigned> identities;
     std::vector<float> begins;
     for (const auto &query : queries) {
-        origins.push_back({query.origin.x, query.origin.y, query.origin.z, query.limit});
-        directions.push_back({query.direction.x, query.direction.y, query.direction.z, 0.f});
+        origins.push_back({query.origin[0], query.origin[1], query.origin[2], query.limit});
+        directions.push_back({query.direction[0], query.direction[1], query.direction[2], 0.f});
         identities.push_back(query.medium);
         begins.push_back(query.begin);
     }
@@ -596,7 +596,7 @@ void overlap_and_geometry(Device &device) {
 }
 void conservative_local_frames(Device &device) {
     struct Case {
-        Mat4 world_to_local;
+        Mat4 world_to_local = runes::identity_matrix<4>();
         VolumeBounds local;
         AggregateRegion region;
         Vec3 origin, direction, point;
@@ -607,7 +607,7 @@ void conservative_local_frames(Device &device) {
         return std::max(std::numeric_limits<float>::min(), std::nextafter(float(value), INFINITY));
     };
     constexpr float s = 0x1p20f;
-    Mat4 shear;
+    Mat4 shear = runes::identity_matrix<4>();
     shear(0, 0) = 1.f;
     shear(0, 1) = s;
     shear(1, 0) = 1.f;
@@ -630,7 +630,7 @@ void conservative_local_frames(Device &device) {
         false};
 
     constexpr float a = .6f, b = .8f, distance = 0x1p30f;
-    Mat4 rotation;
+    Mat4 rotation = runes::identity_matrix<4>();
     rotation(0, 0) = a;
     rotation(0, 1) = -b;
     rotation(1, 0) = b;
@@ -664,7 +664,7 @@ void conservative_local_frames(Device &device) {
         Kernel1D kernel = [=](BufferWrite<uint4> out, BufferWrite<float4> recorded) {
             using namespace sowilo::gpu;
             using namespace sowilo::gpu::volume;
-            const Float3 origin = to_runes(test.origin), direction = to_runes(test.direction);
+            const Float3 origin = (test.origin), direction = (test.direction);
             auto local = [&](V3 p, bool point) {
                 auto row = [&](unsigned r) {
                     Var<float> value = extract<0>(p) * test.world_to_local(r, 0) +
@@ -687,9 +687,9 @@ void conservative_local_frames(Device &device) {
                         exit.store(minimum(exit.load(), maximum(a0, a1)));
                     });
             };
-            narrow(extract<0>(o), extract<0>(d), test.local.min.x, test.local.max.x);
-            narrow(extract<1>(o), extract<1>(d), test.local.min.y, test.local.max.y);
-            narrow(extract<2>(o), extract<2>(d), test.local.min.z, test.local.max.z);
+            narrow(extract<0>(o), extract<0>(d), test.local.min[0], test.local.max[0]);
+            narrow(extract<1>(o), extract<1>(d), test.local.min[1], test.local.max[1]);
+            narrow(extract<2>(o), extract<2>(d), test.local.min[2], test.local.max[2]);
             const Float t = test.use_entry ? Float{enter.load()} : Float{.5f};
             hit.store(hit.load() & (exit.load() > enter.load()) & (t >= enter.load()) & (t < exit.load()));
             Var<std::uint32_t> covered = 0u, lost = 0u, point_covered = 0u, point_plain = 0u;
@@ -701,9 +701,9 @@ void conservative_local_frames(Device &device) {
             visit_aggregate_ray(
                 plain, origin, direction, t, UInt{0u}, [&](UInt, F, F) { lost.store(lost.load() + (1u)); }, nullptr,
                 nullptr, t);
-            visit_aggregate_point(aggregate, Float3{to_runes(test.point)}, UInt{0u},
+            visit_aggregate_point(aggregate, Float3{(test.point)}, UInt{0u},
                                   [&](UInt) { point_covered.store(point_covered.load() + (1u)); });
-            visit_aggregate_point(plain, Float3{to_runes(test.point)}, UInt{0u},
+            visit_aggregate_point(plain, Float3{(test.point)}, UInt{0u},
                                   [&](UInt) { point_plain.store(point_plain.load() + (1u)); });
             out.write(0u, make_uint4(covered.load(), lost.load(), point_covered.load(), point_plain.load()));
             recorded.write(0u, make_float4(t, enter.load(), exit.load(), cast<float>(hit.load())));

@@ -1,0 +1,56 @@
+#include "film/statistics.hpp"
+#include "film/resolve.hpp"
+#include "core/runes.hpp"
+
+namespace sowilo {
+FilmStatisticsWorkspace FilmStatisticsWorkspace::create(const runes::Device &device, std::size_t pixels) {
+    const auto scratch = runes::algorithms::reduction_workspace_size(pixels);
+    return {device.create_buffer<float>(pixels),
+            device.create_buffer<float>(scratch),
+            device.create_buffer<float>(1),
+            device.create_buffer<std::uint32_t>(pixels),
+            device.create_buffer<std::uint32_t>(scratch),
+            device.create_buffer<std::uint32_t>(1)};
+}
+FilmStatistics::FilmStatistics(const runes::Device &device, GpuFilmView view, const FilmStatisticsWorkspace &workspace)
+    : view_(std::move(view)) {
+    using namespace runes;
+    using namespace runes::algorithms;
+    view_.require_valid();
+    const auto spp = static_cast<float>(view_.spp_);
+    const auto low = static_cast<float>(double(view_.spp_) - double(spp));
+    const auto residuals = view_.residuals_;
+    const auto status = view_.numerical_status_;
+    // Status and residual buffers may be absent on imported/non-diagnostic films.
+    if (status.state() &&
+        (status.state() == workspace.invalid.state() || status.state() == workspace.invalid_scratch.state() ||
+         status.state() == workspace.invalid_count.state()))
+        throw std::invalid_argument("film statistics must not overwrite diagnostic status");
+    map_ = check_gpu(prepare_map(
+        device, std::tuple{read_view(view_.sums_)},
+        std::tuple{write_view(workspace.luminance), write_view(workspace.invalid)}, [=](Float3 sum) {
+            const auto i = dispatch_id().x;
+            const auto residual = residuals.empty() ? Float3{float3{}} : residuals->read(i);
+            const auto x = gpu::resolve_channel(extract<0>(sum), extract<0>(residual), Float{spp}, Float{low});
+            const auto y = gpu::resolve_channel(extract<1>(sum), extract<1>(residual), Float{spp}, Float{low});
+            const auto z = gpu::resolve_channel(extract<2>(sum), extract<2>(residual), Float{spp}, Float{low});
+            const auto bad = (!isfinite(x)) | (!isfinite(y)) | (!isfinite(z)) |
+                             (status.empty() ? Bool{false} : status->read(i) != 0u);
+            Var<float> luminance = 0.f;
+            if_(!bad, [&] { luminance.store(.2126f * x + .7152f * y + .0722f * z); });
+            return std::tuple{luminance.load(), cast<std::uint32_t>(bad)};
+        }));
+    luminance_ = check_gpu(prepare_reduce_sum(device, read_view(workspace.luminance),
+                                              write_view(workspace.luminance_sum), workspace.luminance_scratch));
+    invalid_ = check_gpu(prepare_reduce_sum(device, read_view(workspace.invalid), write_view(workspace.invalid_count),
+                                            workspace.invalid_scratch));
+}
+std::expected<void, runes::Error> FilmStatistics::encode(runes::CommandEncoder &commands) const {
+    if (!view_.valid())
+        return std::unexpected(
+            runes::Error{.code = runes::ErrorCode::invalid_binding, .message = "film statistics view is invalidated"});
+    if (auto r = map_.encode(commands); !r) return r;
+    if (auto r = luminance_.encode(commands); !r) return r;
+    return invalid_.encode(commands);
+}
+} // namespace sowilo

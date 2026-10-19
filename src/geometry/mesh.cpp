@@ -30,9 +30,9 @@ void quad(Mesh &mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 d, const std::string &where) 
     mesh.triangles.push_back({base, base + 2, base + 3});
 }
 void box(Mesh &mesh, Vec3 lo, Vec3 hi, const std::string &where) {
-    if (!(lo.x < hi.x && lo.y < hi.y && lo.z < hi.z)) fail(where, "box min must be smaller than max on every axis");
-    const Vec3 p000{lo.x, lo.y, lo.z}, p001{lo.x, lo.y, hi.z}, p010{lo.x, hi.y, lo.z}, p011{lo.x, hi.y, hi.z};
-    const Vec3 p100{hi.x, lo.y, lo.z}, p101{hi.x, lo.y, hi.z}, p110{hi.x, hi.y, lo.z}, p111{hi.x, hi.y, hi.z};
+    if (!(lo[0] < hi[0] && lo[1] < hi[1] && lo[2] < hi[2])) fail(where, "box min must be smaller than max on every axis");
+    const Vec3 p000{lo[0], lo[1], lo[2]}, p001{lo[0], lo[1], hi[2]}, p010{lo[0], hi[1], lo[2]}, p011{lo[0], hi[1], hi[2]};
+    const Vec3 p100{hi[0], lo[1], lo[2]}, p101{hi[0], lo[1], hi[2]}, p110{hi[0], hi[1], lo[2]}, p111{hi[0], hi[1], hi[2]};
     quad(mesh, p000, p100, p110, p010, where);
     quad(mesh, p101, p001, p011, p111, where);
     quad(mesh, p001, p000, p010, p011, where);

@@ -8,19 +8,19 @@
 namespace sowilo {
 inline std::array<runes::float4, 5> perspective_data(const Camera &camera) {
     validate_camera(camera);
-    const auto forward = normalize(camera.target - camera.position);
-    const auto right = normalize(cross(camera.up, forward));
-    const auto up = normalize(cross(forward, right));
+    const auto forward = checked_normalize(camera.target - camera.position);
+    const auto right = checked_normalize(cross(camera.up, forward));
+    const auto up = checked_normalize(cross(forward, right));
     const auto horizontal = right * (camera.horizontal_flip ? -1.f : 1.f);
     const auto tangent = camera.kind == CameraKind::Orthographic ? camera.orthographic_scale * .5f
                          : camera.kind == CameraKind::Perspective
                              ? std::tan(camera.fov_degrees * std::numbers::pi_v<float> / 360.f)
                              : 0.f;
     const auto window = camera.screen_window.value_or(std::array<float, 4>{});
-    return {runes::float4{camera.position.x, camera.position.y, camera.position.z, tangent},
-            runes::float4{forward.x, forward.y, forward.z, camera.lens_radius},
-            runes::float4{horizontal.x, horizontal.y, horizontal.z, camera.focal_distance},
-            runes::float4{up.x, up.y, up.z, camera.screen_window ? 1.f : 0.f},
+    return {runes::float4{camera.position[0], camera.position[1], camera.position[2], tangent},
+            runes::float4{forward[0], forward[1], forward[2], camera.lens_radius},
+            runes::float4{horizontal[0], horizontal[1], horizontal[2], camera.focal_distance},
+            runes::float4{up[0], up[1], up[2], camera.screen_window ? 1.f : 0.f},
             runes::float4{window[0], window[1], window[2], window[3]}};
 }
 } // namespace sowilo

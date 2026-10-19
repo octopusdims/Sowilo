@@ -25,7 +25,7 @@ int main() {
             rejects([&]{producer.publish_completed(0);});
             producer.publish_completed(2);
             auto first=producer.view();
-            check(first.download().average(0).y==2,"independent producer resolution");
+            check(first.download().average(0)[1]==2,"independent producer resolution");
             Display display{device,1,1};
             (void)display.convert(first);
             check(display.statistics().downloaded_bytes==0,"second producer displays without CPU readback");
@@ -50,7 +50,7 @@ int main() {
             rejects([&]{GpuFilmPublication no_residuals{sums,{},1,1};});
             rejects([&]{GpuFilmPublication wrong{sums,residuals,2,1};});
         }
-        check(retained.valid() && retained.download().average(0).z==3,"view retains published storage");
+        check(retained.valid() && retained.download().average(0)[2]==3,"view retains published storage");
         std::cout<<"Independent Film producer lifecycle passed\n";
     }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -28,8 +28,8 @@ struct Instance {
     std::uint32_t mesh_index{};
     std::uint32_t material_index{};
     std::optional<std::uint32_t> emitter_index;
-    Mat4 object_to_world{};
-    Mat4 world_to_object{};
+    Mat4 object_to_world = runes::identity_matrix<4>();
+    Mat4 world_to_object = runes::identity_matrix<4>();
     // Per-instance stochastic cutout override; falls back to the material's.
     std::optional<FloatTextureRef> alpha_texture;
     bool source_orientation{};

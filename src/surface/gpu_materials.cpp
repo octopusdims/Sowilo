@@ -89,7 +89,7 @@ struct MaterialPreparation::Impl {
             enable(thin, SceneFeature::ThinDielectric);
             enable(anisotropic, SceneFeature::Anisotropic);
             enable(coated &&
-                       std::max({material.layer_albedo.x, material.layer_albedo.y, material.layer_albedo.z}) > 0.f,
+                       std::max({material.layer_albedo[0], material.layer_albedo[1], material.layer_albedo[2]}) > 0.f,
                    SceneFeature::LayerScattering);
             axis_roughness.push_back({material.u_roughness.value_or(-1.f), material.v_roughness.value_or(-1.f)});
             std::pair<std::uint32_t, std::uint32_t> up{}, vp{}, mp{};
@@ -133,10 +133,10 @@ struct MaterialPreparation::Impl {
                     compile_texture(material.transmittance_texture->index, TextureValue::Color, where);
             transmission_roots.push_back({transmission_program.first, transmission_program.second});
             transmission.push_back(
-                {material.transmittance.x, material.transmittance.y, material.transmittance.z, material.diffuse_scale});
+                {material.transmittance[0], material.transmittance[1], material.transmittance[2], material.diffuse_scale});
             remaps.push_back(material.remap_roughness ? 1u : 0u);
             layer_albedo_phase.push_back(
-                {material.layer_albedo.x, material.layer_albedo.y, material.layer_albedo.z, material.phase_g});
+                {material.layer_albedo[0], material.layer_albedo[1], material.layer_albedo[2], material.phase_g});
             const auto substrate = std::max(material.substrate_roughness, .001f);
             substrates.push_back({material.remap_roughness ? substrate * substrate : substrate,
                                   material.conductor_reflectance ? 1.f : 0.f});
@@ -148,16 +148,16 @@ struct MaterialPreparation::Impl {
             enable(coated, coated_conductor ? SceneFeature::CoatedConductor : SceneFeature::CoatedDiffuse);
             enable(diffuse_transmission, SceneFeature::DiffuseTransmission);
             if (metal) {
-                colors.push_back(to_runes(material.conductor_reflectance ? material.color : material.eta));
+                colors.push_back((material.conductor_reflectance ? material.color : material.eta));
                 absorption_thickness.push_back(
-                    {material.k.x, material.k.y, material.k.z, coated ? material.thickness : 0.f});
+                    {material.k[0], material.k[1], material.k[2], coated ? material.thickness : 0.f});
             } else if (dielectric) {
                 colors.push_back({});
                 absorption_thickness.push_back({});
             } else {
-                colors.push_back(to_runes(material.color));
+                colors.push_back((material.color));
                 absorption_thickness.push_back(
-                    {material.absorption.x, material.absorption.y, material.absorption.z, material.thickness});
+                    {material.absorption[0], material.absorption[1], material.absorption[2], material.thickness});
             }
             const bool smooth = (metal || dielectric || coated) && material.roughness == 0.f;
             const auto roughness = smooth ? 0.f : std::max(material.roughness, .001f);

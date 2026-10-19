@@ -11,7 +11,7 @@ struct MediumLocalPlan {
     VolumeBounds control_bounds;
     Vec3 sigma_a{}, sigma_s{};
     Vec3 sigma_t{};
-    Mat4 local_to_material;
+    Mat4 local_to_material = runes::identity_matrix<4>();
     struct FieldRange {
         Vec3 lower{}, upper{};
     } albedo;
@@ -23,7 +23,7 @@ struct MediumLocalPlan {
     bool emissive{};
     Vec3 emission{};
     float emission_sampling_rate{};
-    Mat4 local_to_temperature;
+    Mat4 local_to_temperature = runes::identity_matrix<4>();
     float temperature_scale = 1.f, temperature_offset{}, emission_scale = 1.f;
     bool thermal{};
     bool temperature_varying{};
@@ -33,8 +33,8 @@ inline Vec3 volume_extinction(const MediumLocalPlan &v) { return v.material ? v.
 // Test the factors before multiplication: a per-unit FP32 product may underflow
 // even though multiplication by density first yields physical scattering.
 inline bool volume_has_scattering(const MediumLocalPlan &v) {
-    if (!v.material) return std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) > 0.f;
-    return (v.sigma_t.x > 0.f && v.albedo.upper.x > 0.f) || (v.sigma_t.y > 0.f && v.albedo.upper.y > 0.f) ||
-           (v.sigma_t.z > 0.f && v.albedo.upper.z > 0.f);
+    if (!v.material) return std::max({v.sigma_s[0], v.sigma_s[1], v.sigma_s[2]}) > 0.f;
+    return (v.sigma_t[0] > 0.f && v.albedo.upper[0] > 0.f) || (v.sigma_t[1] > 0.f && v.albedo.upper[1] > 0.f) ||
+           (v.sigma_t[2] > 0.f && v.albedo.upper[2] > 0.f);
 }
 } // namespace sowilo

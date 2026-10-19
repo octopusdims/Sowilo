@@ -12,12 +12,12 @@ struct PreparedVolumeField {
     struct Node {
         VolumeFieldRef source;
         std::array<unsigned, 3> inputs{};
-        Mat4 material_to_index{};
+        Mat4 material_to_index = runes::identity_matrix<4>();
         runes::Buffer<std::uint32_t> data;
         std::uint32_t root_byte{};
     };
     std::vector<Node> nodes; // Topological order; shared inputs are evaluated once.
-    Mat4 query_to_material{};
+    Mat4 query_to_material = runes::identity_matrix<4>();
 };
 struct GpuField {
     VolumeFieldType type = VolumeFieldType::Scalar;
@@ -53,8 +53,8 @@ inline Float3 field_transformed(const Mat4 &m, V3 p) {
     return make_float3(row(0), row(1), row(2));
 }
 inline Float3 field_clamp(V3 value, Vec3 lower, Vec3 upper) {
-    return make_float3(clamp(extract<0>(value), lower.x, upper.x), clamp(extract<1>(value), lower.y, upper.y),
-                       clamp(extract<2>(value), lower.z, upper.z));
+    return make_float3(clamp(extract<0>(value), lower[0], upper[0]), clamp(extract<1>(value), lower[1], upper[1]),
+                       clamp(extract<2>(value), lower[2], upper[2]));
 }
 template <class Point> inline Float3 field_ramp(F input, const std::vector<Point> &points) {
     auto value = [](const Point &point) {
@@ -63,7 +63,7 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
         else
             return point.value;
     };
-    Var<runes::float3> result{to_runes(value(points.front()))};
+    Var<runes::float3> result{(value(points.front()))};
     for (std::size_t i = 1; i < points.size(); ++i) {
         const auto &a = points[i - 1], &b = points[i];
         if_((input > a.position) & (input < b.position), [&] {
@@ -75,10 +75,10 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
             else
                 t.store((input * .5f - a.position * .5f) / float(width * .5));
             t.store(clamp(t.load(), 0.f, 1.f));
-            result.store(scale(Float3{to_runes(value(a))}, 1.f - t.load()) +
-                         scale(Float3{to_runes(value(b))}, t.load()));
+            result.store(scale(Float3{(value(a))}, 1.f - t.load()) +
+                         scale(Float3{(value(b))}, t.load()));
         });
-        if_(input >= b.position, [&] { result.store(to_runes(value(b))); });
+        if_(input >= b.position, [&] { result.store((value(b))); });
     }
     return result.load();
 }
@@ -87,23 +87,23 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
 // bind_field(). Region/field/grid transforms are kept
 // explicit, and attribute backgrounds remain valid outside their active voxels.
 inline Float3 field_value(const GpuField &field, V3 material_point) {
-    if (field.constant) return Float3{to_runes(field.constant_value)};
+    if (field.constant) return Float3{(field.constant_value)};
     if (!field.expression || field.expression->nodes.empty())
         throw std::invalid_argument("GPU volume field has no prepared expression");
     std::vector<Float3> values;
     values.reserve(field.expression->nodes.size());
     for (const auto &node : field.expression->nodes) {
         const auto &source = *node.source;
-        Var<runes::float3> value{to_runes(source.lower)};
+        Var<runes::float3> value{(source.lower)};
         if (!source.constant()) {
             switch (source.op) {
             case VolumeFieldOp::Constant:
-                value.store(to_runes(source.value));
+                value.store((source.value));
                 break;
             case VolumeFieldOp::Grid: {
                 NanoAccessor reader(node.data, node.root_byte);
                 const auto index = field_transformed(node.material_to_index, material_point);
-                value.store(to_runes(Vec3{source.binding.asset->background, source.binding.asset->background,
+                value.store((Vec3{source.binding.asset->background, source.binding.asset->background,
                                           source.binding.asset->background}));
                 // Attributes have global background, while NanoVDB coordinates
                 // are signed 32-bit. Never cast an out-of-domain/overflowed point.

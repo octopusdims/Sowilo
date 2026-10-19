@@ -86,7 +86,7 @@ class ImageAsset {
         if (!alpha.empty()) statistics.alpha_upper = 0;
         for (std::size_t i = 0; i < image.pixels.size(); ++i) {
             const auto v = image.pixels[i];
-            if (!finite(v) || v.x < 0 || v.y < 0 || v.z < 0)
+            if (!finite(v) || v[0] < 0 || v[1] < 0 || v[2] < 0)
                 throw std::invalid_argument("image values must be finite and nonnegative");
             statistics.lower = min(statistics.lower, v);
             statistics.upper = max(statistics.upper, v);

@@ -54,7 +54,7 @@ std::shared_ptr<DensityGrid> constant_grid() {
         for (int y = 0; y < 8; ++y)
             for (int z = 0; z < 8; ++z) accessor.setValue({x, y, z}, 1.f);
     auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    return std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
+    return std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()));
 }
 void transport(Device &device, unsigned count) {
     const auto start = std::chrono::steady_clock::now();
@@ -203,7 +203,7 @@ void residual_tracking(Device &device, unsigned count) {
         for (int y = 0; y < 8; ++y)
             for (int z = 0; z < 8; ++z) accessor.setValue({x, y, z}, .2f + .2f * x);
     auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    auto density = std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
+    auto density = std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()));
     host.media[0].grid = density;
     check(density->hierarchy.majorants[0].children != 0, "linear density fixture needs interval subdivisions");
     const auto segmented = test_upload_volumes(device, host.media, host.volumes);
@@ -410,7 +410,7 @@ void paper_control(Device &device, unsigned count) {
     const auto scaled_volumes = upload_volumes(device, scaled.media, scaled.volumes);
     const auto scaled_control = require(scaled_volumes.regions[0].residual_control.download())[0];
     const auto extent = density->hierarchy.bounds.max - density->hierarchy.bounds.min;
-    const auto diagonal = std::hypot(double(extent.x) * 2, extent.y, extent.z);
+    const auto diagonal = std::hypot(double(extent[0]) * 2, extent[1], extent[2]);
     near(scaled_control[0], float(residual_control(0, .2, .4, diagonal)), 1e-7f, "control uses transformed diagonal");
     check(scaled_control[0] < control[0], "world scale must affect control");
     constexpr unsigned fields = 4;
@@ -902,8 +902,8 @@ void inactive_regions(Device &device) {
         const auto lights = make_scene_light_set(host, environment);
         check(test_volume_region_count(test_upload_volumes(device, host.media, host.volumes)) == 0,
               "inactive region produced transport resources");
-        near(lights.scene_lower.x, reference.scene_lower.x, 0, "inactive volume changed light bounds");
-        near(lights.scene_upper.z, reference.scene_upper.z, 0, "inactive volume changed light bounds");
+        near(lights.scene_lower[0], reference.scene_lower[0], 0, "inactive volume changed light bounds");
+        near(lights.scene_upper[2], reference.scene_upper[2], 0, "inactive volume changed light bounds");
         check(lights.lights.back().power == reference.lights.back().power, "inactive volume changed light selection");
     }
 }
@@ -945,9 +945,9 @@ void upload_contract(Device &device) {
               counts.at("volume_majorant_bytes") == uploaded.majorant_bytes,
           "volume upload metrics changed");
     const auto local = transform_point(uploaded.regions.back().world_to_local, {5, 7, 6});
-    near(local.x, 1, 1e-6f, "uploaded region x transform");
-    near(local.y, 1, 1e-6f, "uploaded region y transform");
-    near(local.z, 2, 1e-6f, "uploaded region z transform");
+    near(local[0], 1, 1e-6f, "uploaded region x transform");
+    near(local[1], 1, 1e-6f, "uploaded region y transform");
+    near(local[2], 2, 1e-6f, "uploaded region z transform");
 
     auto rejects = [&](const char *message) {
         bool rejected = false;
@@ -961,7 +961,7 @@ void upload_contract(Device &device) {
     host.media[0].grid.reset();
     rejects("no density asset");
     const auto lights = make_scene_light_set(host, {});
-    check(lights.scene_lower.x == -1 && lights.scene_upper.z == 1, "missing grid no longer skipped in light bounds");
+    check(lights.scene_lower[0] == -1 && lights.scene_upper[2] == 1, "missing grid no longer skipped in light bounds");
     host = slab();
     host.volumes[0].medium_index = 1;
     rejects("medium index");
@@ -972,7 +972,7 @@ void upload_contract(Device &device) {
     host.media[0].density_scale = -1;
     rejects("coefficients");
     host = slab();
-    host.volumes[0].bounds.max.x = host.volumes[0].bounds.min.x;
+    host.volumes[0].bounds.max[0] = host.volumes[0].bounds.min[0];
     rejects("positive extent");
 }
 void same_film(const Film &a, const Film &b, const std::string &message) {
@@ -980,11 +980,11 @@ void same_film(const Film &a, const Film &b, const std::string &message) {
           message + " shape/sample count");
     for (std::size_t i = 0; i < a.sums().size(); ++i) {
         const auto x = a.sums()[i], y = b.sums()[i];
-        check(x.x == y.x && x.y == y.y && x.z == y.z, message + " leading sum");
+        check(x[0] == y[0] && x[1] == y[1] && x[2] == y[2], message + " leading sum");
         const auto rx = a.residual(i), ry = b.residual(i);
-        check(rx.x == ry.x && rx.y == ry.y && rx.z == ry.z, message + " compensation");
+        check(rx[0] == ry[0] && rx[1] == ry[1] && rx[2] == ry[2], message + " compensation");
         const auto ax = a.average(i), ay = b.average(i);
-        check(ax.x == ay.x && ax.y == ay.y && ax.z == ay.z, message + " resolved average");
+        check(ax[0] == ay[0] && ax[1] == ay[1] && ax[2] == ay[2], message + " resolved average");
     }
 }
 Vec3 mean(const Film &film) {
@@ -1011,8 +1011,8 @@ void renders(Device &device, bool native) {
     auto film = full.film();
     sowilo::test::snapshot_film("volume-render", film);
     const auto average = mean(film);
-    near(average.x, std::exp(-.4f), 1e-5f, "pure absorption camera outside");
-    near(average.y, std::exp(-.6f), 1e-5f, "pure absorption RGB green");
+    near(average[0], std::exp(-.4f), 1e-5f, "pure absorption camera outside");
+    near(average[1], std::exp(-.6f), 1e-5f, "pure absorption RGB green");
     PathRenderer split(device, geometry, resources, 2, 2, settings);
     (void)split.render_batch(1, {1, 1, 1});
     (void)split.render_batch(3, {2, 2, 1});
@@ -1026,7 +1026,7 @@ void renders(Device &device, bool native) {
                   "renderer resources retained legacy volume descriptors");
     PathRenderer inside(device, geometry, resources, 1, 1, settings);
     (void)inside.render_batch(1);
-    near(mean(inside.film()).x, std::exp(-.2f), 1e-5f, "camera inside volume");
+    near(mean(inside.film())[0], std::exp(-.2f), 1e-5f, "camera inside volume");
     host.volumes[0].object_to_world(2, 2) = 2.f;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
@@ -1034,7 +1034,7 @@ void renders(Device &device, bool native) {
                   "renderer resources retained legacy volume descriptors");
     PathRenderer scaled(device, geometry, resources, 1, 1, settings);
     (void)scaled.render_batch(1);
-    near(mean(scaled.film()).x, std::exp(-.6f), 1e-5f, "nonuniform volume scale uses world metres");
+    near(mean(scaled.film())[0], std::exp(-.6f), 1e-5f, "nonuniform volume scale uses world metres");
     // Conservative homogeneous scattering under a constant environment is a furnace.
     host = slab();
     host.camera = {{0, 0, 1}, {0, 0, 2}, {0, 1, 0}, 30.f};
@@ -1050,8 +1050,8 @@ void renders(Device &device, bool native) {
     PathRenderer furnace(device, geometry, resources, 4, 4, settings);
     const auto timing = furnace.render_batch(native ? 512 : 32);
     const auto m = mean(furnace.film());
-    near(m.x, 1.f, native ? .04f : .12f, "multiple scattering NEE/MIS furnace");
-    std::cout << "furnace=" << m.x << " compile_ms=" << furnace.compile_ms() << " batch_ms=" << timing.cpu_ms << '\n';
+    near(m[0], 1.f, native ? .04f : .12f, "multiple scattering NEE/MIS furnace");
+    std::cout << "furnace=" << m[0] << " compile_ms=" << furnace.compile_ms() << " batch_ms=" << timing.cpu_ms << '\n';
     if (native) {
         // A real emissive surface clips medium integration to the closest intersection.
         host = slab();
@@ -1069,7 +1069,7 @@ void renders(Device &device, bool native) {
                       "renderer resources retained legacy volume descriptors");
         PathRenderer mixed(device, geometry, resources, 2, 2, settings);
         (void)mixed.render_batch(2);
-        near(mean(mixed.film()).x, std::exp(-.2f), 1e-5f, "surface clips volume distance");
+        near(mean(mixed.film())[0], std::exp(-.2f), 1e-5f, "surface clips volume distance");
 
         // Primary and non-unit area shadow segments each cross a one-metre slab.
         host = HostScene{};
@@ -1099,10 +1099,10 @@ void renders(Device &device, bool native) {
         PathRenderer filtered(device, geometry, resources, 4, 4, settings);
         (void)filtered.render_batch(256);
         const auto actual = mean(filtered.film());
-        check(reference.x > 0, "area shadow reference is black");
-        near(actual.x / reference.x, std::exp(-.4f), .004f, "area shadow metric distance/red");
-        near(actual.y / reference.y, std::exp(-1.f), .004f, "area shadow metric distance/green");
-        near(actual.z / reference.z, std::exp(-1.6f), .004f, "area shadow metric distance/blue");
+        check(reference[0] > 0, "area shadow reference is black");
+        near(actual[0] / reference[0], std::exp(-.4f), .004f, "area shadow metric distance/red");
+        near(actual[1] / reference[1], std::exp(-1.f), .004f, "area shadow metric distance/green");
+        near(actual[2] / reference[2], std::exp(-1.6f), .004f, "area shadow metric distance/blue");
     }
 }
 
@@ -1132,15 +1132,15 @@ void absorption_primary(Device &device) {
         bool fractional = false;
         for (std::size_t i = 0; i < film.sums().size(); ++i) {
             const auto v = film.average(i);
-            fractional |= v.x > 0.f && v.x < 1.f;
-            if (estimator == TransmittanceKind::Delta) check(v.x == 0.f || v.x == 1.f, "primary DT must be binary");
+            fractional |= v[0] > 0.f && v[0] < 1.f;
+            if (estimator == TransmittanceKind::Delta) check(v[0] == 0.f || v[0] == 1.f, "primary DT must be binary");
             if (estimator == TransmittanceKind::ResidualRatio) {
-                near(v.x, std::exp(-.6f), 2e-6f, "primary RRT constant interior is exact per sample");
-                near(v.y, std::exp(-.9f), 2e-6f, "primary RRT RGB attenuation");
+                near(v[0], std::exp(-.6f), 2e-6f, "primary RRT constant interior is exact per sample");
+                near(v[1], std::exp(-.9f), 2e-6f, "primary RRT RGB attenuation");
             }
         }
         if (estimator == TransmittanceKind::Ratio) check(fractional, "primary RT must use fractional weights");
-        near(mean(film).x, std::exp(-.6f), .055f, "primary absorption estimator mean");
+        near(mean(film)[0], std::exp(-.6f), .055f, "primary absorption estimator mean");
     }
 }
 void mesh_boundaries(Device &device) {
@@ -1171,9 +1171,9 @@ void mesh_boundaries(Device &device) {
         return mean(integrator.film());
     };
     auto expected = [&](Vec3 actual, float outer, float inner, const char *label) {
-        near(actual.x, std::exp(-outer * .2f - inner * .5f), 3e-5f, label);
-        near(actual.y, std::exp(-outer * .3f - inner * .6f), 3e-5f, label);
-        near(actual.z, std::exp(-outer * .4f - inner * .7f), 3e-5f, label);
+        near(actual[0], std::exp(-outer * .2f - inner * .5f), 3e-5f, label);
+        near(actual[1], std::exp(-outer * .3f - inner * .6f), 3e-5f, label);
+        near(actual[2], std::exp(-outer * .4f - inner * .7f), 3e-5f, label);
     };
     expected(render(), 2, 2, "nested mesh absorption at zero scattering depth");
     host.camera.position = {0, 0, 2};
@@ -1231,7 +1231,7 @@ void mesh_boundaries(Device &device) {
     // Refraction uses the two media, overriding the legacy surface-to-air IOR.
     host.instances.resize(1);
     host.meshes.resize(1);
-    host.instances[0].object_to_world = {};
+    host.instances[0].object_to_world = runes::identity_matrix<4>();
     host.instances[0].source_orientation = false;
     host.meshes[0] = make_box_mesh({-100, -100, 0}, {100, 100, 1});
     host.materials[0].kind = MaterialKind::Dielectric;
@@ -1256,9 +1256,9 @@ void mesh_boundaries(Device &device) {
         // The constant environment illuminates both exits of the slab.
         return r + (1 - r) * (1 - r) * t / (1 - r * t);
     };
-    near(result.x, slab_reference(.2f), .007f, "glass slab Fresnel and absorption/red");
-    near(result.y, slab_reference(.3f), .007f, "glass slab Fresnel and absorption/green");
-    near(result.z, slab_reference(.4f), .007f, "glass slab Fresnel and absorption/blue");
+    near(result[0], slab_reference(.2f), .007f, "glass slab Fresnel and absorption/red");
+    near(result[1], slab_reference(.3f), .007f, "glass slab Fresnel and absorption/green");
+    near(result[2], slab_reference(.4f), .007f, "glass slab Fresnel and absorption/blue");
 
     // A 60-degree internal ray must reflect and keep its absorbing medium.
     host = HostScene{};
@@ -1278,9 +1278,9 @@ void mesh_boundaries(Device &device) {
     settings.depth = 1;
     geometry = upload_scene(device, host);
     const auto reflected = render();
-    near(reflected.x, std::exp(-.2f * 2.9f), 3e-5f, "total internal reflection preserves medium/red");
-    near(reflected.y, std::exp(-.3f * 2.9f), 3e-5f, "total internal reflection preserves medium/green");
-    near(reflected.z, std::exp(-.4f * 2.9f), 3e-5f, "total internal reflection preserves medium/blue");
+    near(reflected[0], std::exp(-.2f * 2.9f), 3e-5f, "total internal reflection preserves medium/red");
+    near(reflected[1], std::exp(-.3f * 2.9f), 3e-5f, "total internal reflection preserves medium/green");
+    near(reflected[2], std::exp(-.4f * 2.9f), 3e-5f, "total internal reflection preserves medium/blue");
 
     // The active mesh medium clips a grid even when its field extends outside.
     host = HostScene{};
@@ -1302,7 +1302,7 @@ void mesh_boundaries(Device &device) {
                   "renderer resources retained legacy volume descriptors");
     PathRenderer clipped(device, geometry, resources, 4, 4, settings);
     (void)clipped.render_batch(4096);
-    near(mean(clipped.film()).x, std::exp(-1.f), .006f, "mesh clips density support at the boundary");
+    near(mean(clipped.film())[0], std::exp(-1.f), .006f, "mesh clips density support at the boundary");
 }
 void volume_emission(Device &device, unsigned count) {
     // Independent 1 nm integration of the official CIE table and Planck law
@@ -1315,9 +1315,9 @@ void volume_emission(Device &device, unsigned count) {
                                        {13.1955705f, 16.6787474f, 28.6600422f}}};
     for (unsigned i = 0; i < temperatures.size(); ++i) {
         const auto rgb = blackbody_rgb(temperatures[i]);
-        near(rgb.x, spectra[i].x, .001f * std::max(spectra[i].x, 1.f), "blackbody source scale/red");
-        near(rgb.y, spectra[i].y, .001f * std::max(spectra[i].y, 1.f), "blackbody source scale/green");
-        near(rgb.z, spectra[i].z, .001f * std::max(spectra[i].z, 1.f), "blackbody source scale/blue");
+        near(rgb[0], spectra[i][0], .001f * std::max(spectra[i][0], 1.f), "blackbody source scale/red");
+        near(rgb[1], spectra[i][1], .001f * std::max(spectra[i][1], 1.f), "blackbody source scale/green");
+        near(rgb[2], spectra[i][2], .001f * std::max(spectra[i][2], 1.f), "blackbody source scale/blue");
     }
     auto host = slab();
     host.camera = {{0, 0, -1}, {0, 0, 3}, {0, 1, 0}, .001f};
@@ -1336,14 +1336,14 @@ void volume_emission(Device &device, unsigned count) {
         return mean(integrator.film());
     };
     auto value = render();
-    near(value.x, .8f, 1e-6f, "zero-extinction source red");
-    near(value.y, .4f, 1e-6f, "zero-extinction source green");
-    near(value.z, .2f, 1e-6f, "zero-extinction source blue");
+    near(value[0], .8f, 1e-6f, "zero-extinction source red");
+    near(value[1], .4f, 1e-6f, "zero-extinction source green");
+    near(value[2], .2f, 1e-6f, "zero-extinction source blue");
     host.media[0].sigma_a = {1e-8f, .3f, .4f};
     value = render();
-    near(value.x, .8f, 1e-6f, "emission small-extinction limit");
-    near(value.y, .2f * (1.f - std::exp(-.6f)) / .3f, 1e-6f, "absorbing source green");
-    near(value.z, .1f * (1.f - std::exp(-.8f)) / .4f, 1e-6f, "absorbing source blue");
+    near(value[0], .8f, 1e-6f, "emission small-extinction limit");
+    near(value[1], .2f * (1.f - std::exp(-.6f)) / .3f, 1e-6f, "absorbing source green");
+    near(value[2], .1f * (1.f - std::exp(-.8f)) / .4f, 1e-6f, "absorbing source blue");
 
     // A sparse grid can overlap a homogeneous source while the ray only sees
     // empty majorant cells; no Poisson events exist to estimate that source.
@@ -1356,10 +1356,10 @@ void volume_emission(Device &device, unsigned count) {
     host.media.push_back({.name = "sparse",
                           .kind = MediumKind::Grid,
                           .sigma_a = {1, 1, 1},
-                          .grid = std::make_shared<DensityGrid>(prepare_density_grid(handle, {}))});
+                          .grid = std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()))});
     host.volumes.push_back({.name = "sparse", .medium_index = 1});
     value = render();
-    near(value.x, .8f, 1e-6f, "homogeneous emission survives empty heterogeneous cells");
+    near(value[0], .8f, 1e-6f, "homogeneous emission survives empty heterogeneous cells");
     host.media.resize(1);
     host.volumes.resize(1);
 
@@ -1380,7 +1380,7 @@ void volume_emission(Device &device, unsigned count) {
     check(test_volume_region_count(independent) == 1 && independent.emissive(),
           "independent emission support was culled with density");
     const auto light_bounds = make_scene_light_set(host, {});
-    check(light_bounds.scene_lower.x > 18.f && light_bounds.scene_upper.x >= 28.f,
+    check(light_bounds.scene_lower[0] > 18.f && light_bounds.scene_upper[0] >= 28.f,
           "emission support missing from scene light bounds");
     host.media[0].emission_grid.reset();
     host.media[0].density_scale = 1.f;
@@ -1423,13 +1423,13 @@ void volume_emission(Device &device, unsigned count) {
                 sums[j] = sums[j] + Vec3{p[0], p[1], p[2]} / float(count);
             }
         for (auto error : require(status.download())) check(error == 0, "emission numerical failure");
-        near(sums[0].x, .4f * (1 - std::exp(-1.2f)) / .6f, .015f, "source before first scattering");
-        near(sums[1].x, 3.2f, .10f, "pure-emission grid integral includes interpolation halo");
-        near(sums[2].x, 3.2f, .10f, "emission outside density support");
+        near(sums[0][0], .4f * (1 - std::exp(-1.2f)) / .6f, .015f, "source before first scattering");
+        near(sums[1][0], 3.2f, .10f, "pure-emission grid integral includes interpolation halo");
+        near(sums[2][0], 3.2f, .10f, "emission outside density support");
         const auto reference = blackbody_rgb(3000) * float(2 * (1 - std::exp(-1.)));
-        near(sums[3].x, reference.x, .025f * reference.x, "temperature field emission/red");
-        near(sums[3].y, reference.y, .025f * reference.y, "temperature field emission/green");
-        near(sums[3].z, reference.z, .025f * reference.z, "temperature field emission/blue");
+        near(sums[3][0], reference[0], .025f * reference[0], "temperature field emission/red");
+        near(sums[3][1], reference[1], .025f * reference[1], "temperature field emission/green");
+        near(sums[3][2], reference[2], .025f * reference[2], "temperature field emission/blue");
     }
 }
 void emission_independent_transport(Device &device) {
@@ -1488,7 +1488,7 @@ void emission_independent_transport(Device &device) {
         matrix(2, 2) = scale;
         const auto volumes = upload_volumes(device, host.media, host.volumes);
         const auto extent = host.media[0].grid->hierarchy.bounds.max - host.media[0].grid->hierarchy.bounds.min;
-        const auto expected = float(4. / ((double(extent.x) + extent.y + extent.z) * scale));
+        const auto expected = float(4. / ((double(extent[0]) + extent[1] + extent[2]) * scale));
         near(volumes.regions[0].emission_sampling_rate / expected, 1.f, 2e-6f, "scaled emission proposal rate");
     }
 }

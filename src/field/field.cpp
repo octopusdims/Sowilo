@@ -45,8 +45,8 @@ template <class Point> Vec3 ramp_value(const std::vector<Point> &points, float x
             const auto &a = points[i - 1], &b = points[i];
             const double t = (double(x) - a.position) / (double(b.position) - a.position);
             const Vec3 av = value(a), bv = value(b);
-            return {float((1. - t) * av.x + t * bv.x), float((1. - t) * av.y + t * bv.y),
-                    float((1. - t) * av.z + t * bv.z)};
+            return {float((1. - t) * av[0] + t * bv[0]), float((1. - t) * av[1] + t * bv[1]),
+                    float((1. - t) * av[2] + t * bv[2])};
         }
     return value(points.back());
 }
@@ -54,7 +54,7 @@ struct FieldRange {
     Vec3 lower{}, upper{};
 };
 template <class Point> FieldRange ramp_bounds(const VolumeField &input, const std::vector<Point> &points) {
-    const float low = input.lower.x, high = input.upper.x;
+    const float low = input.lower[0], high = input.upper[0];
     const Vec3 first = ramp_value(points, low), last = ramp_value(points, high);
     FieldRange result{min(first, last), max(first, last)};
     for (const auto &point : points)
@@ -68,8 +68,8 @@ template <class Point> FieldRange ramp_bounds(const VolumeField &input, const st
 FieldRange remap_bounds(const VolumeField &input, float scale, float offset) {
     // The device may use separate multiply/add instructions. Require finite
     // intermediate products instead of assuming fused contraction saves them.
-    const float product_a = float(double(input.lower.x) * scale);
-    const float product_b = float(double(input.upper.x) * scale);
+    const float product_a = float(double(input.lower[0]) * scale);
+    const float product_b = float(double(input.upper[0]) * scale);
     finite_value(product_a);
     finite_value(product_b);
     const float a = product_a + offset, b = product_b + offset;
@@ -93,12 +93,12 @@ unsigned validate_volume_field(const VolumeFieldRef &field) {
         if (visits.size() > volume_field_node_limit) throw std::invalid_argument("volume field graph exceeds 64 nodes");
         if (node->type != VolumeFieldType::Scalar && node->type != VolumeFieldType::Color)
             throw std::invalid_argument("unknown volume field value type");
-        if (!finite(node->lower) || !finite(node->upper) || node->lower.x > node->upper.x ||
-            node->lower.y > node->upper.y || node->lower.z > node->upper.z)
+        if (!finite(node->lower) || !finite(node->upper) || node->lower[0] > node->upper[0] ||
+            node->lower[1] > node->upper[1] || node->lower[2] > node->upper[2])
             throw std::invalid_argument("volume field range must be finite and ordered");
         if (node->type == VolumeFieldType::Scalar &&
-            (node->lower.x != node->lower.y || node->lower.x != node->lower.z || node->upper.x != node->upper.y ||
-             node->upper.x != node->upper.z))
+            (node->lower[0] != node->lower[1] || node->lower[0] != node->lower[2] || node->upper[0] != node->upper[1] ||
+             node->upper[0] != node->upper[2]))
             throw std::invalid_argument("scalar volume field range must be scalar");
         FieldRange expected;
         unsigned input_count = 0;
@@ -106,7 +106,7 @@ unsigned validate_volume_field(const VolumeFieldRef &field) {
         case VolumeFieldOp::Constant:
             if (!finite(node->value)) throw std::invalid_argument("constant volume field must be finite");
             if (node->type == VolumeFieldType::Scalar &&
-                (node->value.x != node->value.y || node->value.x != node->value.z))
+                (node->value[0] != node->value[1] || node->value[0] != node->value[2]))
                 throw std::invalid_argument("constant scalar volume field must have a scalar value");
             expected.lower = expected.upper = node->value;
             break;
@@ -152,8 +152,8 @@ unsigned validate_volume_field(const VolumeFieldRef &field) {
                 scalar(input);
                 self(self, input);
             }
-            expected.lower = {node->inputs[0]->lower.x, node->inputs[1]->lower.x, node->inputs[2]->lower.x};
-            expected.upper = {node->inputs[0]->upper.x, node->inputs[1]->upper.x, node->inputs[2]->upper.x};
+            expected.lower = {node->inputs[0]->lower[0], node->inputs[1]->lower[0], node->inputs[2]->lower[0]};
+            expected.upper = {node->inputs[0]->upper[0], node->inputs[1]->upper[0], node->inputs[2]->upper[0]};
             input_count = 3;
             break;
         default:
@@ -237,8 +237,8 @@ VolumeFieldRef field_rgb(VolumeFieldRef r, VolumeFieldRef g, VolumeFieldRef b) {
     VolumeField result;
     result.op = VolumeFieldOp::Rgb;
     result.type = VolumeFieldType::Color;
-    result.lower = {r->lower.x, g->lower.x, b->lower.x};
-    result.upper = {r->upper.x, g->upper.x, b->upper.x};
+    result.lower = {r->lower[0], g->lower[0], b->lower[0]};
+    result.upper = {r->upper[0], g->upper[0], b->upper[0]};
     result.inputs = {std::move(r), std::move(g), std::move(b)};
     return finish(std::move(result));
 }

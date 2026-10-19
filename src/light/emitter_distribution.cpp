@@ -9,14 +9,14 @@ namespace sowilo {
 namespace {
 double absorption_luminance(Vec3 extinction, Vec3 albedo, Vec3 rgb) {
     // Same weights as luminance(), kept in FP64 until density is applied.
-    return .2126 * double(extinction.x) * (1. - double(albedo.x)) * rgb.x +
-           .7152 * double(extinction.y) * (1. - double(albedo.y)) * rgb.y +
-           .0722 * double(extinction.z) * (1. - double(albedo.z)) * rgb.z;
+    return .2126 * double(extinction[0]) * (1. - double(albedo[0])) * rgb[0] +
+           .7152 * double(extinction[1]) * (1. - double(albedo[1])) * rgb[1] +
+           .0722 * double(extinction[2]) * (1. - double(albedo[2])) * rgb[2];
 }
 VolumeBounds child_bounds(VolumeBounds b, unsigned child) {
     const auto mid = b.min * .5f + b.max * .5f;
-    return {{child & 4 ? mid.x : b.min.x, child & 2 ? mid.y : b.min.y, child & 1 ? mid.z : b.min.z},
-            {child & 4 ? b.max.x : mid.x, child & 2 ? b.max.y : mid.y, child & 1 ? b.max.z : mid.z}};
+    return {{child & 4 ? mid[0] : b.min[0], child & 2 ? mid[1] : b.min[1], child & 1 ? mid[2] : b.min[2]},
+            {child & 4 ? b.max[0] : mid[0], child & 2 ? b.max[1] : mid[1], child & 1 ? b.max[2] : mid[2]}};
 }
 constexpr unsigned proposal_blackbody_resolution = 1024;
 // A conservative temperature proxy over a density cell, including independently
@@ -24,13 +24,13 @@ constexpr unsigned proposal_blackbody_resolution = 1024;
 float temperature_max(const DensityGrid &grid, VolumeBounds query) {
     if (grid.empty()) return 0.f;
     auto visit = [&](auto &&self, unsigned index, VolumeBounds bounds) -> float {
-        if (bounds.max.x < query.min.x || bounds.max.y < query.min.y || bounds.max.z < query.min.z ||
-            bounds.min.x > query.max.x || bounds.min.y > query.max.y || bounds.min.z > query.max.z)
+        if (bounds.max[0] < query.min[0] || bounds.max[1] < query.min[1] || bounds.max[2] < query.min[2] ||
+            bounds.min[0] > query.max[0] || bounds.min[1] > query.max[1] || bounds.min[2] > query.max[2])
             return 0.f;
         const auto &node = grid.hierarchy.majorants[index];
         if (!node.children ||
-            (query.min.x <= bounds.min.x && query.min.y <= bounds.min.y && query.min.z <= bounds.min.z &&
-             query.max.x >= bounds.max.x && query.max.y >= bounds.max.y && query.max.z >= bounds.max.z))
+            (query.min[0] <= bounds.min[0] && query.min[1] <= bounds.min[1] && query.min[2] <= bounds.min[2] &&
+             query.max[0] >= bounds.max[0] && query.max[1] >= bounds.max[1] && query.max[2] >= bounds.max[2]))
             return node.maximum;
         float result = 0.f;
         for (unsigned c = 0; c < octree_child_count; ++c)
@@ -47,14 +47,14 @@ VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, c
     const auto extent = v.bounds.max - v.bounds.min;
     // Unbounded boundary media can carry a finite proposal box supplied by the
     // scene. It affects only sampling, never the physical medium's support.
-    if (!(extent.x > 0.f && extent.y > 0.f && extent.z > 0.f) || !finite(extent)) return result;
-    Mat4 unit_to_local;
-    unit_to_local(0, 0) = extent.x;
-    unit_to_local(1, 1) = extent.y;
-    unit_to_local(2, 2) = extent.z;
-    unit_to_local(0, 3) = v.bounds.min.x;
-    unit_to_local(1, 3) = v.bounds.min.y;
-    unit_to_local(2, 3) = v.bounds.min.z;
+    if (!(extent[0] > 0.f && extent[1] > 0.f && extent[2] > 0.f) || !finite(extent)) return result;
+    Mat4 unit_to_local = runes::identity_matrix<4>();
+    unit_to_local(0, 0) = extent[0];
+    unit_to_local(1, 1) = extent[1];
+    unit_to_local(2, 2) = extent[2];
+    unit_to_local(0, 3) = v.bounds.min[0];
+    unit_to_local(1, 3) = v.bounds.min[1];
+    unit_to_local(2, 3) = v.bounds.min[2];
     result.unit_to_world = inverse_affine(world_to_local) * unit_to_local;
     (void)inverse_affine(result.unit_to_world);
     const auto volume = std::abs(linear_determinant(result.unit_to_world));

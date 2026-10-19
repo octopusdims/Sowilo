@@ -36,7 +36,7 @@ void near(double actual, double expected, const std::string &message, double tol
 struct D {
     double x{}, y{}, z{};
 };
-D d(Vec3 a) { return {a.x, a.y, a.z}; }
+D d(Vec3 a) { return {a[0], a[1], a[2]}; }
 D operator+(D a, D b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 D operator-(D a, D b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 D operator*(D a, double b) { return {a.x * b, a.y * b, a.z * b}; }
@@ -44,19 +44,19 @@ double dot(D a, D b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 D cross(D a, D b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 D norm(D a) { return a * (1. / std::sqrt(dot(a, a))); }
 D point(const Mat4 &m, Vec3 p) {
-    return {double(m(0, 0)) * p.x + double(m(0, 1)) * p.y + double(m(0, 2)) * p.z + m(0, 3),
-            double(m(1, 0)) * p.x + double(m(1, 1)) * p.y + double(m(1, 2)) * p.z + m(1, 3),
-            double(m(2, 0)) * p.x + double(m(2, 1)) * p.y + double(m(2, 2)) * p.z + m(2, 3)};
+    return {double(m(0, 0)) * p[0] + double(m(0, 1)) * p[1] + double(m(0, 2)) * p[2] + m(0, 3),
+            double(m(1, 0)) * p[0] + double(m(1, 1)) * p[1] + double(m(1, 2)) * p[2] + m(1, 3),
+            double(m(2, 0)) * p[0] + double(m(2, 1)) * p[1] + double(m(2, 2)) * p[2] + m(2, 3)};
 }
 D normal(const Mat4 &m, Vec3 n, bool preserve_magnitude = false) {
     const D a{m(0, 0), m(1, 0), m(2, 0)}, b{m(0, 1), m(1, 1), m(2, 1)}, c{m(0, 2), m(1, 2), m(2, 2)};
-    const auto transformed = (cross(b, c) * n.x + cross(c, a) * n.y + cross(a, b) * n.z) * (1. / dot(a, cross(b, c)));
+    const auto transformed = (cross(b, c) * n[0] + cross(c, a) * n[1] + cross(a, b) * n[2]) * (1. / dot(a, cross(b, c)));
     return preserve_magnitude ? transformed : norm(transformed);
 }
 void near(Vec3 actual, D expected, const std::string &message) {
-    near(actual.x, expected.x, message + " x");
-    near(actual.y, expected.y, message + " y");
-    near(actual.z, expected.z, message + " z");
+    near(actual[0], expected.x, message + " x");
+    near(actual[1], expected.y, message + " y");
+    near(actual[2], expected.z, message + " z");
 }
 struct Triangle {
     std::array<D, 3> p, n;
@@ -141,8 +141,8 @@ void compare(const HostScene &scene, const AovImage &image, const std::string &l
                       where + " miss fields");
                 near(actual.position, {}, where + " miss position");
                 near(actual.geometric_normal, {}, where + " miss normal");
-                near(actual.uv.x, 0., where + " miss u");
-                near(actual.uv.y, 0., where + " miss v");
+                near(actual.uv[0], 0., where + " miss u");
+                near(actual.uv[1], 0., where + " miss v");
                 continue;
             }
             ++hits;
@@ -169,8 +169,8 @@ void compare(const HostScene &scene, const AovImage &image, const std::string &l
             ns = dot(ns, ns) > 0. ? norm(ns) : t.ng;
             if (dot(ns, t.ng) < 0.) ns = ns * -1.;
             near(actual.shading_normal, ns, where + " shading normal");
-            near(actual.uv.x, t.uv[0].x * b0 + t.uv[1].x * expected.u + t.uv[2].x * expected.v, where + " u");
-            near(actual.uv.y, t.uv[0].y * b0 + t.uv[1].y * expected.u + t.uv[2].y * expected.v, where + " v");
+            near(actual.uv[0], t.uv[0][0] * b0 + t.uv[1][0] * expected.u + t.uv[2][0] * expected.v, where + " u");
+            near(actual.uv[1], t.uv[0][1] * b0 + t.uv[1][1] * expected.u + t.uv[2][1] * expected.v, where + " v");
         }
     check(hits > image.pixels.size() / 20, label + " meaningful hit coverage");
     std::cout << label << ": " << hits << "/" << image.pixels.size() << " primary hits matched CPU\n";
@@ -290,7 +290,7 @@ void weighted_normals(const runes::Device &device) {
     }
     check(rejected, "legacy normal mode continues to reject zero authored normals");
     mesh.preserve_normal_magnitude = true;
-    mesh.vertices[0].normal.x = std::numeric_limits<float>::quiet_NaN();
+    mesh.vertices[0].normal[0] = std::numeric_limits<float>::quiet_NaN();
     rejected = false;
     try {
         (void)upload_scene(device, host);
@@ -306,7 +306,7 @@ void save(const AovImage &image, const std::filesystem::path &directory, const s
     uv.reserve(image.pixels.size());
     for (const auto &pixel : image.pixels) {
         normals.push_back(pixel.hit ? pixel.shading_normal * .5f + Vec3{.5f, .5f, .5f} : Vec3{});
-        uv.push_back(pixel.hit ? Vec3{pixel.uv.x - std::floor(pixel.uv.x), pixel.uv.y - std::floor(pixel.uv.y), 0}
+        uv.push_back(pixel.hit ? Vec3{pixel.uv[0] - std::floor(pixel.uv[0]), pixel.uv[1] - std::floor(pixel.uv[1]), 0}
                                : Vec3{});
     }
     write_png(directory / (name + "-normal.png"), Film{image.width, image.height, std::move(normals), 1u});

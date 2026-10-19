@@ -52,14 +52,14 @@ int main() {
               "snapshot lifetime or subsequent batch count changed");
         for (unsigned i = 0; i < 4; ++i) {
             const auto p = second.average(i);
-            check(finite(p) && p.x > 0 && p.y > p.x && p.z < p.x,
+            check(finite(p) && p[0] > 0 && p[1] > p[0] && p[2] < p[0],
                   "environment-only rendering lost its radiance");
         }
         const auto aov = render_aovs(device, geometry, host.camera, 2, 2);
         check(aov.pixels.size() == 4, "AOV dimensions changed");
         for (const auto &p : aov.pixels)
             check(!p.hit && p.instance_index == ~0u && p.primitive_index == ~0u &&
-                      p.t == std::numeric_limits<float>::max() && p.position.x == 0.f,
+                      p.t == std::numeric_limits<float>::max() && p.position[0] == 0.f,
                   "primary AOV miss contract changed");
         rejects([&] { (void)render_aovs(device, geometry, host.camera, 0, 2); });
         std::cout << "renderer batch, cancellation, move, snapshot and primary AOV contracts passed\n";

@@ -22,6 +22,7 @@ class GpuFilmView {
     void require_valid() const;
     friend class GpuFilmPublication;
     friend class Display;
+    friend class FilmStatistics;
 
   public:
     GpuFilmView() = default;

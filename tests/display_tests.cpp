@@ -77,7 +77,7 @@ void colors(runes::Device &device) {
 }
 void lifetime(runes::Device &device) {
     const auto view = [&] { return GpuFilmView::upload(device, Film{1, 1, {{2, 4, 8}}, 2}); }();
-    check(view.valid() && view.download().average(0).z == 4.f, "owned film upload expired");
+    check(view.valid() && view.download().average(0)[2] == 4.f, "owned film upload expired");
 }
 void dither_tile(runes::Device &device) {
     // Exercise both coordinate axes and wrapping; a 1D color sweep cannot
@@ -103,7 +103,7 @@ void compensated_resolve(runes::Device &device) {
     for (unsigned spp : counts) {
         std::vector<Vec3> leading, residuals;
         for (Vec3 color : {Vec3{.18f, .001f, 4.f}, Vec3{.5f, .0031308f, 1.f}, Vec3{0, -.25f, .25f}}) {
-            const std::array<float, 3> channels{color.x, color.y, color.z};
+            const std::array<float, 3> channels{color[0], color[1], color[2]};
             std::array<float, 3> h{}, l{};
             for (unsigned c = 0; c < 3; ++c) {
                 const double sum = static_cast<double>(channels[c]) * spp;
@@ -118,7 +118,7 @@ void compensated_resolve(runes::Device &device) {
         const auto roundtrip = gpu.download();
         for (unsigned i = 0; i < 3; ++i) {
             const auto a = cpu.average(i), b = roundtrip.average(i);
-            check(a.x == b.x && a.y == b.y && a.z == b.z, "GPU film upload discarded compensation");
+            check(a[0] == b[0] && a[1] == b[1] && a[2] == b[2], "GPU film upload discarded compensation");
         }
         Display display{device, 3, 1};
         for (float ev : {-10.f, 0.f, 10.f, 101.f})

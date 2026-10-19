@@ -16,7 +16,7 @@ inline std::vector<std::uint32_t> boundary_masks(std::span<const Mesh> meshes) {
         using Edge = std::pair<Point, Point>;
         auto edge = [&](unsigned a, unsigned b) {
             const auto p = mesh.vertices[a].position, q = mesh.vertices[b].position;
-            Point first{p.x, p.y, p.z}, second{q.x, q.y, q.z};
+            Point first{p[0], p[1], p[2]}, second{q[0], q[1], q[2]};
             if (second < first) std::swap(first, second);
             return Edge{first, second};
         };

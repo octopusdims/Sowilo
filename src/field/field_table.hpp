@@ -26,11 +26,11 @@ inline std::uint32_t encode_field(FieldTableCursor cursor, const VolumeFieldRef 
     auto &constants = cursor.constants;
     auto &fields = cursor.fields;
     validate_volume_field(field);
-    const FieldKey key{field.get(), frame.values};
+    const FieldKey key{field.get(), runes::matrix_to_rows(frame)};
     if (field->constant()) {
         const auto v = field->constant_value();
-        const std::array bits{unsigned(field->type), std::bit_cast<unsigned>(v.x), std::bit_cast<unsigned>(v.y),
-                              std::bit_cast<unsigned>(v.z)};
+        const std::array bits{unsigned(field->type), std::bit_cast<unsigned>(v[0]), std::bit_cast<unsigned>(v[1]),
+                              std::bit_cast<unsigned>(v[2])};
         if (const auto found = constants.find(bits); found != constants.end()) return found->second;
         const auto id = index(field_rows.size()), value = index(out.values.size());
         out.values.push_back(row(v));
@@ -63,7 +63,7 @@ inline std::uint32_t encode_field(FieldTableCursor cursor, const VolumeFieldRef 
         out.values.push_back(row(f.upper));
         out.values.push_back(f.op == VolumeFieldOp::Remap && !f.constant() ? runes::float4{f.scale, f.offset, 0, 0}
                                                                            : row(f.constant_value()));
-        const auto matrix = f.op == VolumeFieldOp::Grid && !f.constant() ? field_matrix(f.binding, frame) : Mat4{};
+        const auto matrix = f.op == VolumeFieldOp::Grid && !f.constant() ? field_matrix(f.binding, frame) : runes::identity_matrix<4>();
         add_matrix(out, matrix);
         std::uint32_t asset = ~0u, ramp = 0, count = 0;
         if (f.op == VolumeFieldOp::Grid && !f.constant()) asset = encode_asset(cursor.assets, *f.binding.asset);
@@ -71,7 +71,7 @@ inline std::uint32_t encode_field(FieldTableCursor cursor, const VolumeFieldRef 
             ramp = index(out.values.size());
             for (const auto &p : f.scalar_points) out.values.push_back({p.position, p.value, p.value, p.value});
             for (const auto &p : f.color_points)
-                out.values.push_back({p.position, p.value.x, p.value.y, p.value.z});
+                out.values.push_back({p.position, p.value[0], p.value[1], p.value[2]});
             count = index(out.values.size()) - ramp;
         }
         std::array<unsigned, 3> input{};

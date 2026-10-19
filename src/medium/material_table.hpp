@@ -17,7 +17,7 @@ inline std::uint32_t encode_material(MaterialTableCursor cursor, const MediumMat
     auto &out = cursor.out;
     auto &material_rows = cursor.material_rows;
     auto &materials = cursor.materials;
-    const MaterialKey key{&material, frame.values};
+    const MaterialKey key{&material, runes::matrix_to_rows(frame)};
     if (const auto found = materials.find(key); found != materials.end()) return found->second;
     const auto extinction =
         material.extinction_field ? material.extinction_field : field_constant(material.extinction);

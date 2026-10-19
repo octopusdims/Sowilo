@@ -174,7 +174,21 @@ finite FP32 area, normal or ray-error bounds are rejected.
 Code follows rendering-domain boundaries: `scene/scene_file.cpp` parses and
 validates JSON; `geometry/` owns meshes, primitive generation and OBJ loading;
 `light/` owns emitters, environments and PFM loading; `camera/`, `surface/` and
-`texture/` own their records. Shared host mathematics live in `core/math.hpp`.
+`texture/` own their records. `core/math.hpp` aliases `Vec2`, `Vec3`, and `Mat4`
+to Runes host types, available without linking the DSL or Runtime. `Vec3` has
+16-byte size/alignment; matrices store columns and use `(row, column)` access.
+Use `runes::identity_matrix<4>()` for an identity transform: value initialization
+now produces a zero matrix. JSON, image codecs and external formats still pack
+individual components in their original order; never serialize these objects
+using the former packed struct layout. Affine inverses and scene validation
+continue to use FP64 intermediates. `checked_normalize` retains host validation;
+device normalization uses `normalize_safe(v, 1e-30f)`.
+
+Geometry upload packs positions, normals/attribute flags and UVs with one host
+batch map per mesh, then uploads each plane. The temporary planes occupy 40 bytes
+per vertex together, compared with a maximum 16-byte plane in the previous
+three-traversal implementation. Acceleration structure input preparation and
+geometry validity checks retain their separate responsibilities.
 `scene/scene.hpp` composes those records into `HostScene` and remains an umbrella
 include for callers; the domain loaders do not depend on scene parsing.
 

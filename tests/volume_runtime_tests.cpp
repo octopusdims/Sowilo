@@ -86,13 +86,13 @@ struct MixedFixture {
                    parameter_handle = nanovdb::tools::createNanoGrid(parameter);
         const auto temperature_handle = nanovdb::tools::createNanoGrid(temperature),
                    emission_handle = nanovdb::tools::createNanoGrid(source);
-        const auto density = std::make_shared<DensityGrid>(prepare_density_grid(density_handle, {}));
-        Mat4 shifted_temperature;
+        const auto density = std::make_shared<DensityGrid>(prepare_density_grid(density_handle, runes::identity_matrix<4>()));
+        Mat4 shifted_temperature = runes::identity_matrix<4>();
         shifted_temperature(0, 3) = 1.f;
         const auto heat = std::make_shared<DensityGrid>(prepare_density_grid(temperature_handle, shifted_temperature));
-        const auto emission = std::make_shared<DensityGrid>(prepare_density_grid(emission_handle, {}));
-        const auto attribute = std::make_shared<FieldAsset>(prepare_field_asset(parameter_handle, {}));
-        Mat4 shifted_attribute;
+        const auto emission = std::make_shared<DensityGrid>(prepare_density_grid(emission_handle, runes::identity_matrix<4>()));
+        const auto attribute = std::make_shared<FieldAsset>(prepare_field_asset(parameter_handle, runes::identity_matrix<4>()));
+        Mat4 shifted_attribute = runes::identity_matrix<4>();
         shifted_attribute(0, 3) = .25f;
         const auto scalar = field_grid({attribute, shifted_attribute});
         auto material = std::make_shared<MediumMaterial>();
@@ -325,7 +325,7 @@ void query_cache_geometry(Device &device) {
     // Extinction-only queries elide this source's coefficients, but retain its
     // numerical-status contract. The finite source separately tests entry cuts.
     const auto local_direction = transform_vector(inverse_affine(regions[2].object_to_world), Vec3{1, 0, 0});
-    check(std::isfinite(local_direction.x * .5f) && !std::isfinite(local_direction.x * 3.5f),
+    check(std::isfinite(local_direction[0] * .5f) && !std::isfinite(local_direction[0] * 3.5f),
           "source-only cache fixture no longer has a finite-to-overflow local point");
     const RuntimeScene scene(device, media, regions);
     const std::vector<float> times{.25f, .5f, 1.f, 1.5f, 2.f, 3.5f, .5f};
@@ -535,7 +535,7 @@ void query_roles(Device &device) {
     const auto handle = nanovdb::tools::createNanoGrid(attributes);
     auto material = std::make_shared<MediumMaterial>();
     material->extinction = {.4f, .8f, 1.2f};
-    const auto attribute = field_grid({std::make_shared<FieldAsset>(prepare_field_asset(handle, {})), {}});
+    const auto attribute = field_grid({std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>())), runes::identity_matrix<4>()});
     material->albedo = field_rgb(attribute, attribute, attribute);
     Medium medium;
     medium.kind = MediumKind::Homogeneous;
@@ -605,16 +605,16 @@ void query_cache(Device &device) {
     Medium first;
     first.kind = MediumKind::Grid;
     first.sigma_s = {.2f, .2f, .2f};
-    first.grid = std::make_shared<DensityGrid>(prepare_density_grid(handle_a, {}));
+    first.grid = std::make_shared<DensityGrid>(prepare_density_grid(handle_a, runes::identity_matrix<4>()));
     Medium second = first;
-    second.grid = std::make_shared<DensityGrid>(prepare_density_grid(handle_b, {}));
+    second.grid = std::make_shared<DensityGrid>(prepare_density_grid(handle_b, runes::identity_matrix<4>()));
     const std::array media{first, second};
     std::array<Volume, 2> regions{};
     regions[1].medium_index = 1u;
     regions[1].boundary_medium = true;
     regions[1].object_to_world(0, 3) = 4.f;
-    check(first.grid->bounds().min.x == -1.f && first.grid->bounds().max.x == 8.f &&
-              second.grid->bounds().min.x == -1.f && second.grid->bounds().max.x == 8.f,
+    check(first.grid->bounds().min[0] == -1.f && first.grid->bounds().max[0] == 8.f &&
+              second.grid->bounds().min[0] == -1.f && second.grid->bounds().max[0] == 8.f,
           "cache fixture physical x support changed");
     const RuntimeScene scene(device, media, regions);
     const std::vector<float> times{.25f, .75f,  .5f,   1.25f, 2.f, 3.f,  4.5f,  5.5f,
@@ -984,7 +984,7 @@ void constant_physical_coefficients(Device &device) {
     Medium source;
     source.kind = MediumKind::Homogeneous;
     source.emission = {.2f, .4f, .8f};
-    source.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(source_handle, {}));
+    source.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(source_handle, runes::identity_matrix<4>()));
     const std::array source_media{source};
     const RuntimeScene source_scene(device, source_media, regions, control_settings());
     check(source_scene.host.meta[0][1] == 1u && source_scene.tables.recording.may_have_region(volume_table::Grid) &&
@@ -1080,7 +1080,7 @@ void large_thin_geometry(Device &device) {
     const std::array media{m};
     Volume v;
     v.bounds = {{-1.f / 4096, -1, -1}, {1.f / 4096, 1, 1}};
-    v.object_to_world.values = {0, -1, .5f, 1000000, 1, 0, .25f, 2000000, 0, 0, 1, 3000000, 0, 0, 0, 1};
+    v.object_to_world = runes::matrix_from_rows<4>({0, -1, .5f, 1000000, 1, 0, .25f, 2000000, 0, 0, 1, 3000000, 0, 0, 0, 1});
     const std::array regions{v};
     const RuntimeScene scene(device, media, regions);
     const auto legacy = upload_volumes(device, media, regions);
@@ -1245,14 +1245,14 @@ void robust_phase(Device &device, unsigned only_case = ~0u) {
         const auto values = require(output.download());
         std::array<double, 3> total{};
         for (const auto &spec : specifications) {
-            const float coefficient[]{spec.scattering.x, spec.scattering.y, spec.scattering.z};
+            const float coefficient[]{spec.scattering[0], spec.scattering[1], spec.scattering[2]};
             for (unsigned c = 0; c < 3; ++c) total[c] += double(coefficient[c]) * spec.instances;
         }
         for (unsigned angle = 0; angle < 2; ++angle) {
             std::array<double, 3> numerator{};
             double proposal = 0., mass = 0.;
             for (const auto &spec : specifications) {
-                const float coefficient[]{spec.scattering.x, spec.scattering.y, spec.scattering.z};
+                const float coefficient[]{spec.scattering[0], spec.scattering[1], spec.scattering[2]};
                 const auto p1 = reference_hg(angle == 0 ? 1. : -1., spec.g1),
                            p2 = reference_hg(angle == 0 ? 1. : -1., spec.g2);
                 // Use the scene's stored FP32 complement, just as the material
@@ -1419,7 +1419,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
         const Vec3 expected = configuration == 1u                  ? Vec3{36.f, 24.f, 12.f}
                               : configuration == 0u && point == 1u ? Vec3{.25f, .5f, 0.f}
                                                                    : Vec3{.75f, .5f, .25f};
-        const float channels[]{expected.x, expected.y, expected.z};
+        const float channels[]{expected[0], expected[1], expected[2]};
         for (unsigned channel = 0; channel < 3; ++channel)
             check(results[1][base + 2u][channel] == std::bit_cast<unsigned>(channels[channel]),
                   "phase summary omitted a full physical RGB component");
@@ -1510,7 +1510,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
         const auto handle = nanovdb::tools::createNanoGrid(raw);
         Medium source = legacy;
         source.emission = {.125f, .0625f, .03125f};
-        source.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
+        source.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()));
         media.push_back(source);
         regions.resize(6);
         for (auto &region : regions) region.bounds = {{0, 0, 0}, {1, 1, 1}};
@@ -1749,7 +1749,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                               : region_count == 7u
                                   ? (point == 0u ? Vec3{.625f, .375f, .125f} : Vec3{.5f, .25f, 0.f})
                                   : Vec3{.1875f * region_count, .1875f * region_count, .125f * region_count};
-        const float channels[]{expected.x, expected.y, expected.z};
+        const float channels[]{expected[0], expected[1], expected[2]};
         for (unsigned channel = 0; channel < 3u; ++channel) {
             check(query[base + 1u][channel] == std::bit_cast<unsigned>(channels[channel]) &&
                       phase[base + 2u][channel] == std::bit_cast<unsigned>(channels[channel]),
@@ -1757,7 +1757,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
         }
         if (region_count == 7u) {
             const Vec3 extinction = point == 0u ? Vec3{1.f, .75f, 1.125f} : Vec3{.75f, .25f, 1.f};
-            const float extinction_channels[]{extinction.x, extinction.y, extinction.z};
+            const float extinction_channels[]{extinction[0], extinction[1], extinction[2]};
             const float source_channels[]{.21875f, .109375f, .03125f};
             for (unsigned channel = 0; channel < 3u; ++channel)
                 check(query[base][channel] == std::bit_cast<unsigned>(extinction_channels[channel]) &&
@@ -1875,8 +1875,8 @@ void geometry_failures(Device &device) {
     nanovdb::tools::build::FloatGrid raw(.25f);
     raw.getAccessor().setValue({0, 0, 0}, .75f);
     const auto handle = nanovdb::tools::createNanoGrid(raw);
-    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, {}));
-    Mat4 placement;
+    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>()));
+    Mat4 placement = runes::identity_matrix<4>();
     placement(0, 3) = -1e33f;
     const auto attribute = field_grid({asset, placement});
     auto material = std::make_shared<MediumMaterial>();

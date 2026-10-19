@@ -53,7 +53,7 @@ std::filesystem::path asset_path(const std::filesystem::path &scene, const Json 
 Mat4 scale_matrix(Vec3 value);
 Mat4 transform(const Json &value, const std::string &where);
 struct ScaledTransform {
-    Mat4 forward, inverse;
+    Mat4 forward = runes::identity_matrix<4>(), inverse = runes::identity_matrix<4>();
 };
 ScaledTransform unit_scaled_transform(const Json &value, float unit, const std::string &where);
 } // namespace sowilo::scene_io

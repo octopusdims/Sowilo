@@ -14,7 +14,7 @@ struct Bounds {
         Bounds result;
         for (unsigned i = 0; i < 8; ++i)
             result.extend(
-                transform_point(m, {i & 1 ? upper.x : lower.x, i & 2 ? upper.y : lower.y, i & 4 ? upper.z : lower.z}));
+                transform_point(m, {i & 1 ? upper[0] : lower[0], i & 2 ? upper[1] : lower[1], i & 4 ? upper[2] : lower[2]}));
         return result;
     }
 };

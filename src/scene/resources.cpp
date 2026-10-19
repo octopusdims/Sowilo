@@ -25,7 +25,7 @@ Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
     const auto &medium = host.media[id];
     const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && medium_absorbs(medium);
     if (medium.kind == MediumKind::Homogeneous &&
-        (std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f || thermal_source)) {
+        (std::max({medium.emission[0], medium.emission[1], medium.emission[2]}) > 0.f || thermal_source)) {
         Bounds proposal;
         bool bounded = false;
         const auto world_to_local = inverse_affine(region.object_to_world);

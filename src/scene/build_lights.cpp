@@ -26,7 +26,7 @@ HostLightSet make_scene_light_set(const HostScene &scene, const EnvironmentDistr
                 preparation.include_volume_corner(p);
             }
         };
-        const bool emission = std::max({medium.emission.x, medium.emission.y, medium.emission.z}) > 0.f;
+        const bool emission = std::max({medium.emission[0], medium.emission[1], medium.emission[2]}) > 0.f;
         if ((maximum_extinction(medium) > 0.f || (emission && !medium.emission_grid)) && has_volume_density(medium))
             include(volume_local_bounds(v, medium), medium.kind == MediumKind::Grid
                                                         ? v.object_to_world * medium.grid->index_to_object

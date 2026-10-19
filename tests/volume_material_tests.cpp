@@ -32,7 +32,7 @@ void near(double actual, double expected, double tolerance, const std::string &w
     check(std::isfinite(actual) && std::abs(actual - expected) <= tolerance,
           why + ": " + std::to_string(actual) + " expected " + std::to_string(expected));
 }
-float component(Vec3 value, unsigned index) { return std::array{value.x, value.y, value.z}[index]; }
+float component(Vec3 value, unsigned index) { return std::array{value[0], value[1], value[2]}[index]; }
 struct Moments {
     double sum{}, square{};
     void add(double value) {
@@ -68,8 +68,8 @@ struct Fixture {
     Volume region{.medium_index = 0, .bounds = {{0, 0, 0}, {8, 8, 8}}};
     Fixture() {
         const auto handle = nano_fixture(true);
-        asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, {}));
-        signal = field_grid({asset, {}});
+        asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>()));
+        signal = field_grid({asset, runes::identity_matrix<4>()});
         albedo = field_color_ramp(signal, {{0, {0, .2f, 1}}, {1, {1, .6f, .2f}}});
         anisotropy = field_remap(signal, 1.2f, -.6f);
         material = std::make_shared<MediumMaterial>(MediumMaterial{
@@ -79,7 +79,7 @@ struct Fixture {
         medium.material = material;
         medium.emission = {.03f, .04f, .05f};
         const auto temperature = nano_fixture(false);
-        medium.temperature_grid = std::make_shared<DensityGrid>(prepare_density_grid(temperature, {}));
+        medium.temperature_grid = std::make_shared<DensityGrid>(prepare_density_grid(temperature, runes::identity_matrix<4>()));
         medium.temperature_scale = 3000;
         medium.emission_scale = 1e-5f;
     }
@@ -318,7 +318,7 @@ void scaled_material_support(Device &device) {
         for (int y = 0; y <= 8; ++y)
             for (int z = 0; z <= 8; ++z) access.setValue({x, y, z}, 1e30f);
     const auto dense_handle = nanovdb::tools::createNanoGrid(dense_source, nanovdb::tools::StatsMode::Disable);
-    const auto density = std::make_shared<DensityGrid>(prepare_density_grid(dense_handle, {}));
+    const auto density = std::make_shared<DensityGrid>(prepare_density_grid(dense_handle, runes::identity_matrix<4>()));
     Medium medium;
     medium.kind = MediumKind::Grid;
     medium.grid = density;
@@ -329,7 +329,7 @@ void scaled_material_support(Device &device) {
     const std::array regions{Volume{.medium_index = 0}};
     const auto scattering_legacy = upload_volumes(device, std::array{medium}, regions);
     const auto scattering = test_upload_volumes(device, std::array{medium}, regions);
-    check(material->extinction.x * material->albedo->upper.x == 0.f,
+    check(material->extinction[0] * material->albedo->upper[0] == 0.f,
           "scattering support fixture does not underflow before density scaling");
     check(scattering.scattering() && volume_has_scattering(scattering_legacy.regions[0]),
           "positive material scattering factors lost their support during upload");
@@ -339,10 +339,10 @@ void scaled_material_support(Device &device) {
     thermal_material->albedo = field_constant(Vec3{std::nextafter(1.f, 0.f), 1, 1});
     medium.material = thermal_material;
     const auto temperature_handle = nano_fixture(false);
-    medium.temperature_grid = std::make_shared<DensityGrid>(prepare_density_grid(temperature_handle, {}));
+    medium.temperature_grid = std::make_shared<DensityGrid>(prepare_density_grid(temperature_handle, runes::identity_matrix<4>()));
     medium.temperature_scale = 3000;
     const auto thermal = upload_volumes(device, std::array{medium}, regions);
-    check(thermal_material->extinction.x * (1.f - thermal_material->albedo->lower.x) == 0.f,
+    check(thermal_material->extinction[0] * (1.f - thermal_material->albedo->lower[0]) == 0.f,
           "absorption support fixture does not underflow before density scaling");
     check(thermal.emissive && thermal.regions[0].thermal && volume_has_absorption(thermal.regions[0]),
           "positive absorption factors lost their thermal support during upload");
@@ -375,7 +375,7 @@ void scaled_material_support(Device &device) {
     require(commands.dispatch(pipeline(output), 1, workgroup_size));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
-    const double expected_scattering = double(material->extinction.x) * density->range_max * material->albedo->upper.x;
+    const double expected_scattering = double(material->extinction[0]) * density->range_max * material->albedo->upper[0];
     near(values[0][0], expected_scattering, expected_scattering * 3e-6,
          "density-scaled material scattering coefficient");
     near(values[1][0], expected_scattering, expected_scattering * 3e-6,
@@ -385,10 +385,10 @@ void scaled_material_support(Device &device) {
     near(values[3][0], 1. / (4 * std::numbers::pi), 2e-6, "scaled scattering phase value");
     near(values[3][1], 1. / (4 * std::numbers::pi), 2e-6, "scaled scattering phase PDF");
     const double expected_absorption =
-        double(thermal_material->extinction.x) * density->range_max * (1. - double(thermal_material->albedo->lower.x));
+        double(thermal_material->extinction[0]) * density->range_max * (1. - double(thermal_material->albedo->lower[0]));
     near(values[4][0], expected_absorption, expected_absorption * 3e-6,
          "density-scaled material absorption coefficient");
-    const double expected_emission = expected_absorption * blackbody_rgb(3000).x;
+    const double expected_emission = expected_absorption * blackbody_rgb(3000)[0];
     near(values[5][0], expected_emission, expected_emission * 3e-5,
          "scaled tiny absorption remains a physical thermal source");
     std::cout << "material support preserves products after density scaling\n";

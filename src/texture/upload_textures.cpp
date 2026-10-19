@@ -11,9 +11,9 @@ GpuTextures upload_textures(const runes::Device &device, const TexturePrograms &
         if (!finite(checker.even) || !finite(checker.odd) ||
             !finite(checker.uv_scale) || !finite(checker.uv_offset))
             throw std::invalid_argument("GPU textures: checker values and UV transform must be finite");
-        even.push_back(to_runes(checker.even));
-        odd.push_back(to_runes(checker.odd));
-        transforms.push_back({checker.uv_scale.x, checker.uv_scale.y, checker.uv_offset.x, checker.uv_offset.y});
+        even.push_back((checker.even));
+        odd.push_back((checker.odd));
+        transforms.push_back({checker.uv_scale[0], checker.uv_scale[1], checker.uv_offset[0], checker.uv_offset[1]});
     }
     if (even.empty()) {
         even.push_back({});

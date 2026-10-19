@@ -113,9 +113,9 @@ void run(Device &device) {
     check(stbi_write_png(png_path.string().c_str(), 1, 1, 3, gray, 3) != 0, "write scalar PNG fixture");
     const unsigned char rgba[] = {64, 128, 192, 96};
     check(stbi_write_png((temp.path / "rgb.png").string().c_str(), 1, 1, 4, rgba, 4) != 0, "write RGB average fixture");
-    near(adopt_image(load_image_file(png_path), false).pixel(0).x, 128.f / 255.f,
+    near(adopt_image(load_image_file(png_path), false).pixel(0)[0], 128.f / 255.f,
          "linear PNG keeps data values");
-    near(adopt_image(load_image_file(png_path), true).pixel(0).x, .2158605f, "color PNG decodes sRGB");
+    near(adopt_image(load_image_file(png_path), true).pixel(0)[0], .2158605f, "color PNG decodes sRGB");
     write_scene(path, original);
     auto scene = load_scene(path);
     check(scene.textures.size() == 15, "all typed graph nodes loaded");
@@ -292,7 +292,7 @@ void packed_images(Device &device) {
         RgbaPixels base{7, 5, {}};
         for (unsigned p = 0; p < 35; ++p) {
             const auto v = floating[i].pixel(p);
-            base.pixels.insert(base.pixels.end(), {v.x, v.y, v.z, floating[i].coverage(p)});
+            base.pixels.insert(base.pixels.end(), {v[0], v[1], v[2], floating[i].coverage(p)});
         }
         const auto chain = build_mip_chain(std::move(base));
         for (unsigned mip = 1; mip < chain.size(); ++mip) {
@@ -361,8 +361,8 @@ void packed_images(Device &device) {
             raw.packed_alpha = alpha;
             raw.rgba8.assign(decoded.packed_pixels().begin(), decoded.packed_pixels().end());
             const auto a = image_statistics(shared), b = image_statistics(raw);
-            check(a.lower.x == b.lower.x && a.lower.y == b.lower.y && a.lower.z == b.lower.z &&
-                      a.upper.x == b.upper.x && a.upper.y == b.upper.y && a.upper.z == b.upper.z &&
+            check(a.lower[0] == b.lower[0] && a.lower[1] == b.lower[1] && a.lower[2] == b.lower[2] &&
+                      a.upper[0] == b.upper[0] && a.upper[1] == b.upper[1] && a.upper[2] == b.upper[2] &&
                       a.alpha_lower == b.alpha_lower && a.alpha_upper == b.alpha_upper,
                   "immutable byte extrema must match the pixel scan for every encoding");
         }
@@ -375,10 +375,10 @@ void packed_images(Device &device) {
     ImageTexture editable;
     editable.image = {1, 1, {{.2f, .4f, .6f}}};
     (void)upload_images(device, {editable});
-    editable.image.pixels[0].x = 2.f;
+    editable.image.pixels[0][0] = 2.f;
     (void)upload_images(device, {editable});
-    check(image_statistics(editable).upper.x == 2.f, "mutable HDR range is rescanned");
-    editable.image.pixels[0].x = -1.f;
+    check(image_statistics(editable).upper[0] == 2.f, "mutable HDR range is rescanned");
+    editable.image.pixels[0][0] = -1.f;
     rejects([&] { (void)upload_images(device, {editable}); }, "nonnegative");
     StartupMetrics metrics;
     (void)upload_images(device, {decoded}, 1u << 27, &metrics);

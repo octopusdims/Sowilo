@@ -49,9 +49,9 @@ Vec3 Film::average(std::size_t index) const {
     const auto leading = sums_.at(index), low = residual(index);
     // Divide the complete pair by the exact integer count. FP32(count) rounds
     // once the render exceeds 2^24 samples and can bias even constant radiance.
-    return {static_cast<float>((static_cast<double>(leading.x) + low.x) / spp_),
-            static_cast<float>((static_cast<double>(leading.y) + low.y) / spp_),
-            static_cast<float>((static_cast<double>(leading.z) + low.z) / spp_)};
+    return {static_cast<float>((static_cast<double>(leading[0]) + low[0]) / spp_),
+            static_cast<float>((static_cast<double>(leading[1]) + low[1]) / spp_),
+            static_cast<float>((static_cast<double>(leading[2]) + low[2]) / spp_)};
 }
 
 std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings) {
@@ -64,9 +64,9 @@ std::vector<std::uint8_t> display_pixels(const Film &film, ToneSettings settings
             dither::at(static_cast<std::uint32_t>(i % film.width()), static_cast<std::uint32_t>(i / film.width()));
         // Dither in encoded code-value space, once, with a shared RGB threshold.
         // Leave linear Film data and diagnostic/AOV encoding untouched.
-        pixels[base] = dither::quantize(value.x, noise);
-        pixels[base + 1] = dither::quantize(value.y, noise);
-        pixels[base + 2] = dither::quantize(value.z, noise);
+        pixels[base] = dither::quantize(value[0], noise);
+        pixels[base + 1] = dither::quantize(value[1], noise);
+        pixels[base + 2] = dither::quantize(value[2], noise);
     }
     return pixels;
 }
@@ -76,7 +76,7 @@ std::vector<std::uint8_t> diagnostic_pixels(const Film &film) {
     pixels.reserve(film.sums().size() * image_rgb_channels);
     for (std::size_t i = 0; i < film.sums().size(); ++i) {
         const auto c = film.average(i);
-        for (float v : {c.x, c.y, c.z}) pixels.push_back(display_byte(std::clamp(v, 0.f, 1.f)));
+        for (float v : {c[0], c[1], c[2]}) pixels.push_back(display_byte(std::clamp(v, 0.f, 1.f)));
     }
     return pixels;
 }
@@ -102,7 +102,7 @@ void write_pfm(const std::filesystem::path &path, const Film &film) {
     for (auto y = film.height(); y-- > 0;)
         for (std::uint32_t x = 0; x < film.width(); ++x) {
             const auto rgb = film.average(static_cast<std::size_t>(y) * film.width() + x);
-            const std::array<float, 3> components{rgb.x, rgb.y, rgb.z};
+            const std::array<float, 3> components{rgb[0], rgb[1], rgb[2]};
             file.write(reinterpret_cast<const char *>(components.data()), sizeof(components));
         }
     file.close();

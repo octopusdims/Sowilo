@@ -16,9 +16,9 @@ void near(float a, float b, const char *message, float tolerance = 5e-5f) {
     check(std::isfinite(a) && std::abs(a - b) <= tolerance * (1.f + std::abs(b)), message);
 }
 void near(Vec3 a, Vec3 b, const char *message) {
-    near(a.x, b.x, message);
-    near(a.y, b.y, message);
-    near(a.z, b.z, message);
+    near(a[0], b[0], message);
+    near(a[1], b[1], message);
+    near(a[2], b[2], message);
 }
 template <class F> void rejects(F &&f) {
     try {
@@ -76,16 +76,16 @@ void rays(runes::Device &device) {
                     near(length(direction), 1.f, "camera ray is normalized");
                     if (!lens) {
                         near(origin, camera.position, "pinhole origin");
-                        near(direction, normalize({fx, fy, 1}), "pinhole crop and horizontal orientation");
+                        near(direction, checked_normalize({fx, fy, 1}), "pinhole crop and horizontal orientation");
                     } else {
                         const auto offset = origin - camera.position;
-                        near(offset.z, 0.f, "lens lies in camera plane");
+                        near(offset[2], 0.f, "lens lies in camera plane");
                         check(dot(offset, offset) <= .25001f, "lens sample outside aperture");
-                        near(origin + direction * (10.f / direction.z),
+                        near(origin + direction * (10.f / direction[2]),
                              camera.position + Vec3{10.f * fx, 10.f * fy, 10.f},
                              "thin-lens rays meet the pinhole ray on the focal plane");
-                        mean_x += offset.x;
-                        mean_y += offset.y;
+                        mean_x += offset[0];
+                        mean_y += offset[1];
                         radius_squared += dot(offset, offset);
                     }
                 }

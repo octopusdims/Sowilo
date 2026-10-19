@@ -37,7 +37,7 @@ void check(bool condition, const std::string &message) {
 }
 bool near(float a, float b, float tolerance = 1e-5f) { return std::abs(a - b) <= tolerance; }
 bool near(Vec3 a, Vec3 b, float tolerance = 1e-5f) {
-    return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance) && near(a.z, b.z, tolerance);
+    return near(a[0], b[0], tolerance) && near(a[1], b[1], tolerance) && near(a[2], b[2], tolerance);
 }
 struct TemporaryDirectory {
     std::filesystem::path path =
@@ -96,9 +96,9 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     const Vec3 a = transform_point(light.object_to_world, mesh.vertices[tri[0]].position);
     const Vec3 b = transform_point(light.object_to_world, mesh.vertices[tri[1]].position);
     const Vec3 c = transform_point(light.object_to_world, mesh.vertices[tri[2]].position);
-    check(cross(b - a, c - a).y < 0.f, "Cornell ceiling emitter faces the room");
+    check(cross(b - a, c - a)[1] < 0.f, "Cornell ceiling emitter faces the room");
     check(near(cornell.camera.position, {0.f, 1.f, 3.35f}), "camera preserved");
-    check(!cornell.meshes[0].vertices[1].has_uv && near(cornell.meshes[0].vertices[1].uv.x, 0.f),
+    check(!cornell.meshes[0].vertices[1].has_uv && near(cornell.meshes[0].vertices[1].uv[0], 0.f),
           "generated Cornell geometry must not invent UV coordinates");
 
     Json document = read_json(source / "scenes/cornell_box/scene.json");
@@ -114,8 +114,8 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     const Vec3 world = transform_point(units.instances[0].object_to_world, {.2f, .3f, .4f});
     check(near(transform_point(units.instances[0].world_to_object, world), {.2f, .3f, .4f}, 2e-5f),
           "affine inverse roundtrip");
-    const Vec3 transformed_normal = transform_normal(units.instances[0].world_to_object, normalize({1, 1, 0}));
-    check(near(transformed_normal, normalize({.5f, 1.f / 3.f, 0})), "normal uses inverse transpose");
+    const Vec3 transformed_normal = transform_normal(units.instances[0].world_to_object, checked_normalize({1, 1, 0}));
+    check(near(transformed_normal, checked_normalize({.5f, 1.f / 3.f, 0})), "normal uses inverse transpose");
     check(near(units.meshes[0].vertices[0].position, cornell.meshes[0].vertices[0].position),
           "object-space mesh values remain unchanged by world units");
 
@@ -209,7 +209,7 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     write_text(path, document.dump());
     const auto moving = load_scene(path);
     check(moving.camera.kind == CameraKind::Orthographic && moving.camera.shutter_close == 1 &&
-              moving.instances[0].velocity.x == 2 && moving.film.filter.kind == FilterKind::Mitchell,
+              moving.instances[0].velocity[0] == 2 && moving.film.filter.kind == FilterKind::Mitchell,
           "camera, motion and filter contract");
     document["camera"]["type"] = "panorama";
     write_text(path, document.dump());
@@ -241,12 +241,12 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     check(shaderball.materials[1].kind == MaterialKind::Plastic && near(shaderball.materials[1].roughness, .001f) &&
               near(shaderball.materials[1].ior, 1.5f) && !shaderball.materials[1].remap_roughness,
           "plastic parameters preserved");
-    check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale.x, 20.f),
+    check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale[0], 20.f),
           "checker values preserved");
     check(shaderball.materials[0].checker_index == 0u && shaderball.instances[2].material_index == 1u,
           "checker and shared material references");
     const auto &v = shaderball.meshes[0].vertices[1];
-    check(v.has_normal && v.has_uv && near(v.uv.x, 1.f) && near(v.normal.y, -1.f),
+    check(v.has_normal && v.has_uv && near(v.uv[0], 1.f) && near(v.normal[1], -1.f),
           "OBJ source normal and UV preserved");
     check(shaderball.meshes[3].triangles.size() == 13184, "explicitly repaired Shaderball fixture triangle count");
     const auto &env = *shaderball.environment;
@@ -293,9 +293,9 @@ void test_assets(const std::filesystem::path &temp) {
     write_text(obj, prefix + "f -3/-3/-1 -2/-2/-1 -1/-1/-1\n");
     auto mesh = load_obj(obj);
     check(mesh.vertices.size() == 3 && mesh.triangles.size() == 1, "negative OBJ indices");
-    check(near(mesh.vertices[1].position, {1, 0, 0}) && near(mesh.vertices[1].uv.x, 1),
+    check(near(mesh.vertices[1].position, {1, 0, 0}) && near(mesh.vertices[1].uv[0], 1),
           "OBJ independent attribute streams");
-    check(near(mesh.vertices[0].normal.z, 2.f), "loader preserves source normal values");
+    check(near(mesh.vertices[0].normal[2], 2.f), "loader preserves source normal values");
     write_text(obj, prefix + "f 1/1/1 2/2/1 4/3/1\n");
     rejects([&] { (void)load_obj(obj); }, "out of bounds");
     write_text(obj, prefix + "f 1 2 3 1\n");
@@ -342,7 +342,7 @@ void test_weighted_normals(const std::filesystem::path &source, const std::files
           "weighted OBJ retains explicit zero normals and mode");
     check(near(mesh.vertices[1].normal, {1, 0, 2}) && near(mesh.vertices[2].normal, {0, 3, 4}),
           "weighted OBJ retains interpolation magnitudes");
-    Mat4 inverse;
+    Mat4 inverse = runes::identity_matrix<4>();
     inverse(0, 0) = -.5f;
     inverse(1, 1) = 2.f;
     inverse(2, 2) = .25f;
@@ -390,8 +390,8 @@ void test_uv_mapping(const std::filesystem::path &source, const std::filesystem:
             const auto scene = load();
             const auto actual_scale = scene.images.empty() ? scene.checkers[0].uv_scale : scene.images[0].uv_scale;
             const auto actual_offset = scene.images.empty() ? scene.checkers[0].uv_offset : scene.images[0].uv_offset;
-            check(near(actual_scale.x, scale.x) && near(actual_scale.y, scale.y) && near(actual_offset.x, offset.x) &&
-                      near(actual_offset.y, offset.y),
+            check(near(actual_scale[0], scale[0]) && near(actual_scale[1], scale[1]) && near(actual_offset[0], offset[0]) &&
+                      near(actual_offset[1], offset[1]),
                   std::string(type) + " UV mapping values");
         };
         auto rejects_at = [&](const std::string &diagnostic) {
@@ -440,7 +440,7 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     check(scene.images.size() == 1 && scene.materials[0].image_index == 0u && !scene.materials[0].checker_index,
           "image references are separate from checkers");
     check(near(scene.images[0].pixel(0), {.4f, .5f, .6f}), "image loader preserves linear RGB and orientation");
-    check(near(scene.images[0].uv_scale.y, -3) && near(scene.images[0].uv_offset.x, .1f), "image UV mapping preserved");
+    check(near(scene.images[0].uv_scale[1], -3) && near(scene.images[0].uv_offset[0], .1f), "image UV mapping preserved");
     document["textures"].push_back(document["textures"][0]);
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "duplicate id");
@@ -798,7 +798,7 @@ void test_volumes(const std::filesystem::path &temp) {
     document["meters_per_unit"] = .01;
     document["volumes"][0]["scale"] = {2, 3, 4};
     const auto units = load();
-    check(near(units.volumes[0].object_to_world(2, 2), .04f) && near(units.media[0].sigma_a.x, .1f),
+    check(near(units.volumes[0].object_to_world(2, 2), .04f) && near(units.media[0].sigma_a[0], .1f),
           "volume positions convert to metres while coefficients remain inverse metres");
     document = clean;
     document["media"][0]["sigma_a"] = {-1, 0, 0};
@@ -830,7 +830,7 @@ void test_volumes(const std::filesystem::path &temp) {
     rejects([&] { (void)load(); }, "duplicate");
     document = clean;
     document["media"][0]["emission"] = {.1, .2, .3};
-    check(near(load().media[0].emission.y, .2f), "homogeneous emission parsed");
+    check(near(load().media[0].emission[1], .2f), "homogeneous emission parsed");
     document["media"][0]["emission"] = {-1, 0, 0};
     rejects([&] { (void)load(); }, "nonnegative");
 }
@@ -878,10 +878,10 @@ void test_volume_materials(const std::filesystem::path &temp) {
     check(near(parsed.volume_fields[0]->lower, {.3f, .4f, .525f}) &&
               near(parsed.volume_fields[0]->upper, {.3f, .4f, .525f}),
           "color ramp range propagation");
-    check(near(parsed.volume_fields[2]->lower.x, 0.f) && near(parsed.volume_fields[3]->lower, {.25f, .5f, .75f}),
+    check(near(parsed.volume_fields[2]->lower[0], 0.f) && near(parsed.volume_fields[3]->lower, {.25f, .5f, .75f}),
           "scalar ramp and scalar RGB composition");
     check(near(parsed.volume_materials[1]->albedo->constant_value(), {1, 1, 1}) &&
-              parsed.volume_materials[1]->anisotropy->constant_value().x == 0.f,
+              parsed.volume_materials[1]->anisotropy->constant_value()[0] == 0.f,
           "new material defaults white albedo and isotropic phase");
     const Json clean = document;
     document["meters_per_unit"] = .01;
@@ -961,9 +961,9 @@ void test_volume_materials(const std::filesystem::path &temp) {
                                       {"sigma_s", {.7, .2, 0.0}},
                                       {"g", .33}}});
     const auto legacy = load().media[0];
-    check(!legacy.material && std::bit_cast<std::uint32_t>(legacy.sigma_a.x) == std::bit_cast<std::uint32_t>(.1f) &&
-              std::bit_cast<std::uint32_t>(legacy.sigma_a.z) == std::bit_cast<std::uint32_t>(-0.f) &&
-              std::bit_cast<std::uint32_t>(legacy.sigma_s.x) == std::bit_cast<std::uint32_t>(.7f),
+    check(!legacy.material && std::bit_cast<std::uint32_t>(legacy.sigma_a[0]) == std::bit_cast<std::uint32_t>(.1f) &&
+              std::bit_cast<std::uint32_t>(legacy.sigma_a[2]) == std::bit_cast<std::uint32_t>(-0.f) &&
+              std::bit_cast<std::uint32_t>(legacy.sigma_s[0]) == std::bit_cast<std::uint32_t>(.7f),
           "legacy constant coefficient bits preserved");
 
     nanovdb::tools::build::FloatGrid source(.2f, "attribute");
@@ -1007,7 +1007,7 @@ void test_volume_materials(const std::filesystem::path &temp) {
     document["volumes"][0].erase("min");
     document["volumes"][0].erase("max");
     parsed = load();
-    check(near(parsed.volume_fields[0]->lower.x, -.4f) && near(parsed.volume_fields[0]->upper.x, .8f),
+    check(near(parsed.volume_fields[0]->lower[0], -.4f) && near(parsed.volume_fields[0]->upper[0], .8f),
           "general attribute importer retains signed values and nonzero background");
     const auto &first = parsed.volume_fields[0]->binding;
     const auto &second = parsed.volume_fields[1]->binding;
@@ -1076,7 +1076,7 @@ void test_volume_materials(const std::filesystem::path &temp) {
           "independent RGB extinction does not require density");
     check(physical->phase && physical->phase->kind == PhaseKind::DualHg &&
               physical->phase->g1 == parsed.volume_fields[0] && physical->phase->weight == parsed.volume_fields[5] &&
-              near(physical->phase->g2->constant_value().x, -.3f),
+              near(physical->phase->g2->constant_value()[0], -.3f),
           "dual HG retains two scalar lobes and a shared spatial weight");
     const auto stage_two = document;
     auto invalid_stage_two = [&](std::string_view expected) {

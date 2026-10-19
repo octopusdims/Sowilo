@@ -42,11 +42,11 @@ template <typename F> void rejects(F &&f, const std::string &message) {
     check(rejected, message);
 }
 void near(Vec3 actual, Vec3 expected, float tolerance, const std::string &message) {
-    check(finite(actual) && std::abs(actual.x - expected.x) <= tolerance * (1.f + expected.x) &&
-              std::abs(actual.y - expected.y) <= tolerance * (1.f + expected.y) &&
-              std::abs(actual.z - expected.z) <= tolerance * (1.f + expected.z),
-          message + ": actual=" + std::to_string(actual.x) + "," + std::to_string(actual.y) + "," +
-              std::to_string(actual.z));
+    check(finite(actual) && std::abs(actual[0] - expected[0]) <= tolerance * (1.f + expected[0]) &&
+              std::abs(actual[1] - expected[1]) <= tolerance * (1.f + expected[1]) &&
+              std::abs(actual[2] - expected[2]) <= tolerance * (1.f + expected[2]),
+          message + ": actual=" + std::to_string(actual[0]) + "," + std::to_string(actual[1]) + "," +
+              std::to_string(actual[2]));
 }
 Vec3 average(const Film &film) {
     Vec3 sum{};
@@ -58,13 +58,13 @@ void same(const Film &a, const Film &b) {
           "film metadata differs");
     for (std::size_t i = 0; i != a.sums().size(); ++i) {
         const auto x = a.sums()[i], y = b.sums()[i];
-        check(x.x == y.x && x.y == y.y && x.z == y.z,
+        check(x[0] == y[0] && x[1] == y[1] && x[2] == y[2],
               "batch or threadgroup changed FP32 sample order at pixel " + std::to_string(i));
         const auto low_x = a.residual(i), low_y = b.residual(i);
-        check(low_x.x == low_y.x && low_x.y == low_y.y && low_x.z == low_y.z,
+        check(low_x[0] == low_y[0] && low_x[1] == low_y[1] && low_x[2] == low_y[2],
               "batch, replay or view discarded Film compensation at pixel " + std::to_string(i));
         const auto avg_x = a.average(i), avg_y = b.average(i);
-        check(avg_x.x == avg_y.x && avg_x.y == avg_y.y && avg_x.z == avg_y.z,
+        check(avg_x[0] == avg_y[0] && avg_x[1] == avg_y[1] && avg_x[2] == avg_y[2],
               "batch or view changed resolved Film at pixel " + std::to_string(i));
     }
 }
@@ -184,7 +184,7 @@ void batch_and_group(runes::Device &device) {
     (void)checked.render_batch(7);
     same(complete, checked.film());
     const auto mean = average(complete);
-    check(finite(mean) && mean.x > 0 && mean.y > 0 && mean.z > 0, "Cornell area-light image is black or invalid");
+    check(finite(mean) && mean[0] > 0 && mean[1] > 0 && mean[2] > 0, "Cornell area-light image is black or invalid");
     auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
     (void)split.render_batch(3, {4, 16, 1});
     const auto old_view = split.gpu_film();
@@ -248,7 +248,7 @@ void thin_lens_paths(runes::Device &device) {
             if (focus == 2.f)
                 near(mean, {1, 1, 1}, 0.f, "focal-plane edge stays sharp across lens samples");
             else {
-                check(mean.x > .45f && mean.x < .7f, "defocused edge must blur across lens samples");
+                check(mean[0] > .45f && mean[0] < .7f, "defocused edge must blur across lens samples");
                 auto split = make_integrator(device, host, scene, 8, 8, settings);
                 (void)split.render_batch(93);
                 (void)split.render_batch(163);
@@ -269,14 +269,14 @@ void film_response_paths(runes::Device &device) {
     auto raw = make_integrator(device, host, scene, 1, 1, 571, 0);
     (void)raw.render_batch(4096);
     const auto raw_mean = average(raw.film());
-    check(raw_mean.z > 9.f && raw_mean.z < 11.f, "half-plane fixture sees both bright and black paths");
+    check(raw_mean[2] > 9.f && raw_mean[2] < 11.f, "half-plane fixture sees both bright and black paths");
     host.film.iso = 200.f;
     host.film.max_component = 2.f;
     auto processed = make_integrator(device, host, scene, 1, 1, 571, 0);
     (void)processed.render_batch(197);
     (void)processed.render_batch(3899);
     const auto result = average(processed.film());
-    near(result, {0, 0, raw_mean.z * (2.f / (20.f * .95053215f))}, .0001f,
+    near(result, {0, 0, raw_mean[2] * (2.f / (20.f * .95053215f))}, .0001f,
          "sensor clamp applies to individual paths before averaging, including split batches");
 }
 
@@ -302,7 +302,7 @@ void depth_one_reference(runes::Device &device) {
             same(*first_depth, film);
         else
             first_depth = film;
-        std::cout << "Lambert environment depth " << depth << ": " << result.x << ',' << result.y << ',' << result.z
+        std::cout << "Lambert environment depth " << depth << ": " << result[0] << ',' << result[1] << ',' << result[2]
                   << '\n';
     }
     host.environment->projection = EnvironmentProjection::EqualArea;
@@ -347,7 +347,7 @@ void specular_path_regression(runes::Device &device) {
     host.materials[0].transmittance = {.6f, .4f, .2f};
     near(render_mean(host, 2, 1024), {.7f, .6f, .5f}, .02f,
          "diffuse reflection and transmission share the environment MIS estimator");
-    host.camera.position.z = -host.camera.position.z;
+    host.camera.position[2] = -host.camera.position[2];
     near(render_mean(host, 2, 1024), {.7f, .6f, .5f}, .02f,
          "diffuse transmission remains two-sided with the source geometric normal");
 
@@ -460,31 +460,31 @@ void geometric_scale_regression(runes::Device &device) {
         if (scenario == 0)
             for (auto &vertex : host.meshes[0].vertices) vertex.position = vertex.position * 1e-7f;
         if (scenario == 2)
-            host.instances[0].object_to_world.values = {-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f,
-                                                        .2f,    -.1f, 2.f,  17.f,   0,    0,   0,   1};
+            host.instances[0].object_to_world = runes::matrix_from_rows<4>({-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f,
+                                                        .2f,    -.1f, 2.f,  17.f,   0,    0,   0,   1});
         const auto scene = upload_scene(device, host);
         const auto &m = host.instances[0].object_to_world;
         const auto &vertices = host.meshes[0].vertices;
         const auto a = transform_point(m, vertices[0].position), b = transform_point(m, vertices[1].position),
                    c = transform_point(m, vertices[2].position);
         const auto center = a * .3f + b * .3f + c * .4f;
-        const auto n = normalize(cross(b - a, c - a));
-        const auto tangent = normalize(b - a);
+        const auto n = checked_normalize(cross(b - a, c - a));
+        const auto tangent = checked_normalize(b - a);
         const float separation = length(b - a) * .01f;
-        const auto incoming = to_runes(center + n * separation);
+        const auto incoming = (center + n * separation);
         auto output = device.create_buffer<float4>(4);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
             const auto hit = scene.accel->trace_closest(
-                Ray{Float3{incoming}, Float3{to_runes(-n)}, Float{0.f}, Float{2.f * separation}});
+                Ray{Float3{incoming}, Float3{(-n)}, Float{0.f}, Float{2.f * separation}});
             Var<runes::float4> result = float4{-2, 0, 0, 0};
             if_(hit.hit, [&] {
-                const auto surface = surface_interaction(scene, hit, Float3{to_runes(n)}, Float{0.f});
+                const auto surface = surface_interaction(scene, hit, Float3{(n)}, Float{0.f});
                 Var<float> side = 1.f, grazing = 0.f;
                 if_(i >= 2u, [&] { side.store(-1.f); });
                 if_(i % 2u != 0u, [&] { grazing.store(1000.f); });
                 const auto outgoing = normalized(scale(surface.ng.load(), side.load()) +
-                                                 scale(Float3{to_runes(tangent)}, grazing.load()));
+                                                 scale(Float3{(tangent)}, grazing.load()));
                 const auto moved = offset_ray_origin(surface.position.load(), surface.ng.load(), outgoing,
                                                      surface.position_error.load());
                 const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
@@ -600,7 +600,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
     const RenderSettings settings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform};
     auto reference = make_integrator(device, host, reachable_scene, 8, 8, settings);
     (void)reference.render_batch(4);
-    check(average(reference.film()).x > 2.f, "MIS fixture did not receive the second emitter");
+    check(average(reference.film())[0] > 2.f, "MIS fixture did not receive the second emitter");
     auto resources = prepare_render_resources(device, host, settings);
     auto densities = check_gpu(resources.lights.area.inverse_area.download());
     const auto triangles = check_gpu(resources.lights.area.triangles.download());
@@ -717,10 +717,10 @@ void sampled_aovs(runes::Device &device) {
         for (unsigned p = 0; p < 256; ++p) {
             const auto n = ng.average(p);
             near(ns.average(p), n, 0.f, "corrected normal");
-            near(raw.average(p), {n.x, n.y, 0}, 1e-6f, "raw normal retains authored orientation");
-            near(n, {n.z * .5f, n.z * .5f, n.z}, 1e-6f, "normal diagnostic encoding");
-            edge |= n.z > 0 && n.z < 1;
-            background |= n.z == 0;
+            near(raw.average(p), {n[0], n[1], 0}, 1e-6f, "raw normal retains authored orientation");
+            near(n, {n[2] * .5f, n[2] * .5f, n[2]}, 1e-6f, "normal diagnostic encoding");
+            edge |= n[2] > 0 && n[2] < 1;
+            background |= n[2] == 0;
             if (sampler == SamplerKind::Independent) {
                 unsigned hits = 0;
                 for (unsigned s = 0; s < 11; ++s) {
@@ -773,7 +773,7 @@ void shadow_palette(runes::Device &device) {
     const auto colors = check_gpu(out.download());
     const std::array<Vec3, 7> expected{
         {{1, 0, 0}, {.03f, .03f, .03f}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}}};
-    for (unsigned i = 0; i < 7; ++i) near(from_runes(colors[i]), expected[i], 0, "shadow diagnostic palette");
+    for (unsigned i = 0; i < 7; ++i) near((colors[i]), expected[i], 0, "shadow diagnostic palette");
     auto host = environment_plane();
     host.meshes[0] = make_quad_mesh({-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0});
     const auto scene = upload_scene(device, host);
@@ -807,7 +807,7 @@ void shadow_palette(runes::Device &device) {
     check_gpu(traced.dispatch(trace_pipeline(out), 7u));
     check_gpu(check_gpu(device.submit(std::move(traced))).wait());
     const auto actual = check_gpu(out.download());
-    for (unsigned i = 0; i < 7; ++i) near(from_runes(actual[i]), expected[i], 0, "actual shadow ray classification");
+    for (unsigned i = 0; i < 7; ++i) near((actual[i]), expected[i], 0, "actual shadow ray classification");
 }
 } // namespace
 

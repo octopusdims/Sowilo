@@ -23,8 +23,8 @@ ToneMapper::ToneMapper(ToneSettings settings)
 Vec3 ToneMapper::apply(Vec3 linear) const {
     if constexpr (numerical_checks)
         if (!finite(linear)) throw std::invalid_argument("display input must be finite");
-    return {display_channel(linear.x, scale_, mapping_), display_channel(linear.y, scale_, mapping_),
-            display_channel(linear.z, scale_, mapping_)};
+    return {display_channel(linear[0], scale_, mapping_), display_channel(linear[1], scale_, mapping_),
+            display_channel(linear[2], scale_, mapping_)};
 }
 Vec3 display_rgb(Vec3 linear, ToneSettings settings) { return ToneMapper{settings}.apply(linear); }
 } // namespace sowilo

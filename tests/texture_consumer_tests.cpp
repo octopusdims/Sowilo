@@ -23,7 +23,7 @@ int main() {
             }
             const std::vector<Checker> checkers{{"checker", {2, 1, .5f}, {4, 3, 2}}};
             TexturePrograms programs{{nodes, images, checkers}};
-            if (programs.image_bounds(0).lower.x != 2.f || programs.bounds(1).upper.z != 4.f)
+            if (programs.image_bounds(0).lower[0] != 2.f || programs.bounds(1).upper[2] != 4.f)
                 throw std::runtime_error("HDR image bounds were clamped");
             std::vector<std::pair<std::uint32_t, std::uint32_t>> roots;
             for (unsigned root : {0u, 1u, 2u, 3u, 5u})

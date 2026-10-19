@@ -97,7 +97,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
         stream >> command;
         if (command == "v" || command == "vn") {
             Vec3 v;
-            if (!(stream >> v.x >> v.y >> v.z) || !finite(v)) fail(where, "expected finite OBJ vector");
+            if (!(stream >> v[0] >> v[1] >> v[2]) || !finite(v)) fail(where, "expected finite OBJ vector");
             no_extra(stream, where);
             if (command == "vn") {
                 if (!std::isfinite(length(v)) || (!preserve_normal_magnitude && !(length(v) > 0.f)))
@@ -108,7 +108,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
                 positions.push_back(v);
         } else if (command == "vt") {
             Vec2 v;
-            if (!(stream >> v.x >> v.y) || !finite(v)) fail(where, "expected finite OBJ UV");
+            if (!(stream >> v[0] >> v[1]) || !finite(v)) fail(where, "expected finite OBJ UV");
             no_extra(stream, where);
             uvs.push_back(v);
         } else if (command == "f") {

@@ -33,9 +33,9 @@ void write_exr(const std::filesystem::path &path, const Film &film) {
     for (auto &plane : planes) plane.resize(film.sums().size());
     for (std::size_t i = 0; i != film.sums().size(); ++i) {
         const Vec3 value = film.average(i);
-        planes[0][i] = value.z;
-        planes[1][i] = value.y;
-        planes[2][i] = value.x;
+        planes[0][i] = value[2];
+        planes[1][i] = value[1];
+        planes[2][i] = value[0];
     }
     std::array<unsigned char *, image_rgb_channels> images;
     for (unsigned i = 0; i != image_rgb_channels; ++i) images[i] = reinterpret_cast<unsigned char *>(planes[i].data());

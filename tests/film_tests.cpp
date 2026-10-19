@@ -118,36 +118,36 @@ int main(int argc, char **argv) {
             rejects([] { (void)display_rgb({0, 0, std::numeric_limits<float>::quiet_NaN()}); });
         rejects([] { (void)display_rgb({}, {0.f, static_cast<ToneMapping>(99)}); });
         Film film{2, 2, {{8, 0, 0}, {0, 4, 0}, {0, 0, 2}, {-2, .004f, 80000}}, 2};
-        check(film.average(0).x == 4.f && film.sums()[0].x == 8.f, "average must divide sums exactly once");
+        check(film.average(0)[0] == 4.f && film.sums()[0][0] == 8.f, "average must divide sums exactly once");
         const Film large_count{1, 1, {{33554432.f, 16777216.f, 1.f}}, 16777217u};
-        check(large_count.average(0).x == static_cast<float>(33554432. / 16777217.) && large_count.average(0).x < 2.f &&
-                  large_count.average(0).y < 1.f,
+        check(large_count.average(0)[0] == static_cast<float>(33554432. / 16777217.) && large_count.average(0)[0] < 2.f &&
+                  large_count.average(0)[1] < 1.f,
               "Film divides by exact integer counts above FP32 integer precision");
         const Film compensated{1, 1, {{16777216.f, -16777216.f, 1.f}}, 16777217u, {{1, -1, 0}}};
-        check(compensated.average(0).x == 1.f && compensated.average(0).y == -1.f,
+        check(compensated.average(0)[0] == 1.f && compensated.average(0)[1] == -1.f,
               "CPU resolve retains compensated bright sums and signed filter contributions");
         const Film rounding{1, 1, {{1, 1, 1}}, 1, {{0x1.000002p-24f, 0, -0x1.000002p-25f}}};
-        check(rounding.average(0).x == std::nextafter(1.f, 2.f) && rounding.average(0).y == 1.f &&
-                  rounding.average(0).z == std::nextafter(1.f, 0.f),
+        check(rounding.average(0)[0] == std::nextafter(1.f, 2.f) && rounding.average(0)[1] == 1.f &&
+                  rounding.average(0)[2] == std::nextafter(1.f, 0.f),
               "CPU resolve rounds the complete pair once");
         const ToneSettings reinhard{0.f, ToneMapping::Reinhard};
         const auto standard = display_rgb({.18f, .5f, 1.f});
-        check(std::abs(standard.x - .46135613f) < 1e-6f && std::abs(standard.y - .73535698f) < 1e-6f &&
-                  standard.z == 1.f,
+        check(std::abs(standard[0] - .46135613f) < 1e-6f && std::abs(standard[1] - .73535698f) < 1e-6f &&
+                  standard[2] == 1.f,
               "default Standard encodes linear RGB without a tone curve");
-        check(display_rgb({4, 0, 0}).x == 1.f, "Standard clips HDR highlights to display white");
-        check(std::abs(display_rgb({1, 0, 0}, reinhard).x - .73535698f) < 1e-6f, "legacy Reinhard and sRGB transfer");
-        check(std::abs(display_rgb({.001f, 0, 0}).x - 12.92f * .001f) < 1e-7f, "Standard linear sRGB segment");
-        check(std::abs(display_rgb({.001f, 0, 0}, reinhard).x - 12.92f * .001f / 1.001f) < 1e-7f,
+        check(display_rgb({4, 0, 0})[0] == 1.f, "Standard clips HDR highlights to display white");
+        check(std::abs(display_rgb({1, 0, 0}, reinhard)[0] - .73535698f) < 1e-6f, "legacy Reinhard and sRGB transfer");
+        check(std::abs(display_rgb({.001f, 0, 0})[0] - 12.92f * .001f) < 1e-7f, "Standard linear sRGB segment");
+        check(std::abs(display_rgb({.001f, 0, 0}, reinhard)[0] - 12.92f * .001f / 1.001f) < 1e-7f,
               "Reinhard linear sRGB segment");
         for (auto view : {ToneMapping::Standard, ToneMapping::Reinhard}) {
-            check(display_rgb({-1, 0, 0}, {0.f, view}).x == 0.f, "negative display radiance is black");
-            check(std::abs(display_rgb({.5f, 0, 0}, {1.f, view}).x - display_rgb({1, 0, 0}, {0.f, view}).x) < 1e-6f,
+            check(display_rgb({-1, 0, 0}, {0.f, view})[0] == 0.f, "negative display radiance is black");
+            check(std::abs(display_rgb({.5f, 0, 0}, {1.f, view})[0] - display_rgb({1, 0, 0}, {0.f, view})[0]) < 1e-6f,
                   "exposure in stops");
-            check(display_rgb({std::numeric_limits<float>::max(), 0, 0}, {1023.f, view}).x == 1.f,
+            check(display_rgb({std::numeric_limits<float>::max(), 0, 0}, {1023.f, view})[0] == 1.f,
                   "extreme positive exposure produces finite white");
-            check(display_rgb({0, 0, 0}, {1023.f, view}).x == 0.f, "black remains black at extreme exposure");
-            check(display_rgb({1, 0, 0}, {-1074.f, view}).x == 0.f, "extreme negative exposure produces black");
+            check(display_rgb({0, 0, 0}, {1023.f, view})[0] == 0.f, "black remains black at extreme exposure");
+            check(display_rgb({1, 0, 0}, {-1074.f, view})[0] == 0.f, "extreme negative exposure produces black");
             rejects([&] { (void)display_rgb({}, {1024.f, view}); });
             rejects([&] { (void)display_rgb({}, {-1075.f, view}); });
         }
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
         check(loaded == TINYEXR_SUCCESS && width == 2 && height == 2, "EXR decode");
         for (std::size_t i = 0; i != film.sums().size(); ++i) {
             const auto expected = film.average(i);
-            check(rgba[4 * i] == expected.x && rgba[4 * i + 1] == expected.y && rgba[4 * i + 2] == expected.z,
+            check(rgba[4 * i] == expected[0] && rgba[4 * i + 1] == expected[1] && rgba[4 * i + 2] == expected[2],
                   "EXR must preserve float32 linear averages, HDR, negatives, channels and row order");
         }
         std::free(rgba);
@@ -198,7 +198,7 @@ int main(int argc, char **argv) {
                 std::array<float, 3> pixel{};
                 pfm_file.read(reinterpret_cast<char *>(pixel.data()), sizeof(pixel));
                 const auto value = film.average(y * 2 + x);
-                check(pixel[0] == value.x && pixel[1] == value.y && pixel[2] == value.z,
+                check(pixel[0] == value[0] && pixel[1] == value[1] && pixel[2] == value[2],
                       "PFM linear averages and row order");
             }
         ppm_file.close();

@@ -43,7 +43,7 @@ struct RegionTraversalCursor {
             if (!v.grid) {
                 if (v.extinction_varying) {
                     segment.heterogeneous.store(true);
-                    const Float3 upper = to_runes(v.sigma_t), lower = to_runes(v.extinction_lower);
+                    const Float3 upper = (v.sigma_t), lower = (v.extinction_lower);
                     const auto bound = segment.heterogeneous_extinction_bound.load() + upper;
                     const auto low = segment.heterogeneous_extinction_minimum.load() + lower;
                     segment.heterogeneous_extinction_bound.store(make_float3(next_float_up(extract<0>(bound)),
@@ -53,9 +53,9 @@ struct RegionTraversalCursor {
                         maximum(next_float_down(extract<0>(low)), 0.f), maximum(next_float_down(extract<1>(low)), 0.f),
                         maximum(next_float_down(extract<2>(low)), 0.f)));
                     segment.heterogeneous_extinction_average.store(segment.heterogeneous_extinction_average.load() +
-                                                                   (Float3{to_runes(v.extinction_average)}));
+                                                                   (Float3{(v.extinction_average)}));
                     segment.heterogeneous_extinction_control.store(segment.heterogeneous_extinction_control.load() +
-                                                                   (Float3{to_runes(v.extinction_control)}));
+                                                                   (Float3{(v.extinction_control)}));
                     const auto rate = maximum_component(upper);
                     if_(rate > 0.f, [&] {
                         segment.extinction_majorant.store(next_float_up(segment.extinction_majorant.load() + rate));
@@ -63,17 +63,17 @@ struct RegionTraversalCursor {
                     });
                 } else {
                     segment.homogeneous_extinction.store(segment.homogeneous_extinction.load() +
-                                                         (Float3{to_runes(volume_extinction(v))}));
+                                                         (Float3{(volume_extinction(v))}));
                 }
                 segment.scattering_average.store(segment.scattering_average.load() +
-                                                 (Float3{to_runes(volume_scattering_bound(v))}));
+                                                 (Float3{(volume_scattering_bound(v))}));
                 if (v.scattering_varying) {
                     segment.scattering_varying.store(true);
                     segment.heterogeneous.store(true);
                 } else {
                     segment.homogeneous_scattering.store(
                         segment.homogeneous_scattering.load() +
-                        (Float3{to_runes(v.material ? v.scattering_upper : v.sigma_s)}));
+                        (Float3{(v.material ? v.scattering_upper : v.sigma_s)}));
                 }
                 if (include_emission) {
                     if (v.emission_varying) {
@@ -85,7 +85,7 @@ struct RegionTraversalCursor {
                                                            (emission_at(v, origin + scale(direction, t), Float{1.f})));
                     } else {
                         segment.homogeneous_emission.store(segment.homogeneous_emission.load() +
-                                                           (Float3{to_runes(v.emission)}));
+                                                           (Float3{(v.emission)}));
                     }
                 }
             } else {
@@ -93,7 +93,7 @@ struct RegionTraversalCursor {
                 if (volume_has_scattering(v)) segment.scattering_varying.store(true);
                 if (include_emission && v.emissive) segment.emission_varying.store(true);
                 Var<std::uint32_t> index = 0u;
-                Var<runes::float3> lo = to_runes(v.control_bounds.min), hi = to_runes(v.control_bounds.max);
+                Var<runes::float3> lo = (v.control_bounds.min), hi = (v.control_bounds.max);
                 const auto p = origin + scale(direction, t);
                 // Lookup the cell immediately in front of the ray at a split plane.
                 // Native devices may flush nextafter(0) to zero; keep the side
@@ -158,13 +158,13 @@ struct RegionTraversalCursor {
                 end_axis(extract<2>(origin), extract<2>(direction), extract<2>(lo.load()), extract<2>(hi.load()));
 
                 const auto st = volume_extinction(v);
-                const float extinction = std::max({st.x, st.y, st.z});
+                const float extinction = std::max({st[0], st[1], st[2]});
                 const auto maximum_density = bitcast<float>(extract<0>(node.load()));
-                Var<runes::float3> extinction_bound = scale(Float3{to_runes(st)}, maximum_density * v.density_scale);
+                Var<runes::float3> extinction_bound = scale(Float3{(st)}, maximum_density * v.density_scale);
                 Var<runes::float3> extinction_minimum =
-                    scale(Float3{to_runes(st)}, bitcast<float>(extract<2>(node.load())) * v.density_scale);
+                    scale(Float3{(st)}, bitcast<float>(extract<2>(node.load())) * v.density_scale);
                 Var<runes::float3> extinction_average =
-                    scale(Float3{to_runes(st)}, bitcast<float>(extract<3>(node.load())) * v.density_scale);
+                    scale(Float3{(st)}, bitcast<float>(extract<3>(node.load())) * v.density_scale);
                 if (v.extinction_varying) {
                     extinction_bound.store(v.composed_extinction_bounds->read(index.load() * 3u));
                     extinction_minimum.store(v.composed_extinction_bounds->read(index.load() * 3u + 1u));
@@ -175,11 +175,11 @@ struct RegionTraversalCursor {
                 // albedo value or an underflowed mean density.
                 if (v.material)
                     segment.scattering_average.store(segment.scattering_average.load() +
-                                                     (extinction_bound.load() * Float3{to_runes(v.albedo.upper)}));
+                                                     (extinction_bound.load() * Float3{(v.albedo.upper)}));
                 else
                     segment.scattering_average.store(
                         segment.scattering_average.load() +
-                        (scale(Float3{to_runes(v.sigma_s)},
+                        (scale(Float3{(v.sigma_s)},
                                bitcast<float>(extract<3>(node.load())) * v.density_scale)));
                 if (include_emission && v.emissive)
                     segment.grid_source_bound.store(segment.grid_source_bound.load() +

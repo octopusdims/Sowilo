@@ -35,7 +35,7 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCur
     auto &out = cursor.out;
     auto &cells = cursor.cells;
     const auto st = volume_extinction(v);
-    const CellKey key{m.grid.get(), m.material.get(), {st.x, st.y, st.z, v.density_scale}, size};
+    const CellKey key{m.grid.get(), m.material.get(), {st[0], st[1], st[2], v.density_scale}, size};
     if (const auto found = cells.find(key); found != cells.end()) return found->second;
     const auto &tree = m.grid->hierarchy;
     const auto begin = index(out.meta.size()), count = index(tree.majorants.size());
@@ -51,7 +51,7 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCur
             throw std::invalid_argument("volume arena density hierarchy is invalid");
         const auto lo = v.material ? v.extinction_lower : st, hi = st,
                    proxy = v.material ? v.extinction_average : st;
-        const float l[]{lo.x, lo.y, lo.z}, h[]{hi.x, hi.y, hi.z}, p[]{proxy.x, proxy.y, proxy.z};
+        const float l[]{lo[0], lo[1], lo[2]}, h[]{hi[0], hi[1], hi[2]}, p[]{proxy[0], proxy[1], proxy[2]};
         std::array<runes::float4, cell_value_stride> values{};
         values[cell_extinction_upper][3] = n.maximum;
         values[cell_extinction_lower][3] = n.minimum;
@@ -99,8 +99,8 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_homogeneous_cell(CellTable
     values[cell_extinction_upper] = row(extinction, 1.f);
     values[cell_extinction_lower] = row(lo, 1.f);
     values[cell_extinction_mean] = row(mean, 1.f);
-    const float lower_channel[]{lo.x, lo.y, lo.z}, upper_channel[]{extinction.x, extinction.y, extinction.z},
-        mean_channel[]{mean.x, mean.y, mean.z};
+    const float lower_channel[]{lo[0], lo[1], lo[2]}, upper_channel[]{extinction[0], extinction[1], extinction[2]},
+        mean_channel[]{mean[0], mean[1], mean[2]};
     for (unsigned channel = 0; channel < 3; ++channel)
         values[cell_residual_control][channel] =
             float(residual_control(lower_channel[channel], mean_channel[channel], upper_channel[channel], size));

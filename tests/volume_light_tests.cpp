@@ -50,7 +50,7 @@ void submit(Device &device, const auto &kernel, unsigned count, const auto &...b
 // reference and deterministic cubature of illumination.
 std::pair<double, double> intersect(Vec3 o, Vec3 d, VolumeBounds b) {
     double lo = 0., hi = 1e100;
-    const double p[]{o.x, o.y, o.z}, w[]{d.x, d.y, d.z}, a[]{b.min.x, b.min.y, b.min.z}, z[]{b.max.x, b.max.y, b.max.z};
+    const double p[]{o[0], o[1], o[2]}, w[]{d[0], d[1], d[2]}, a[]{b.min[0], b.min[1], b.min[2]}, z[]{b.max[0], b.max[1], b.max[2]};
     for (unsigned i = 0; i < 3; ++i) {
         if (w[i] == 0.) {
             if (p[i] < a[i] || p[i] > z[i]) return {};
@@ -65,7 +65,7 @@ std::pair<double, double> intersect(Vec3 o, Vec3 d, VolumeBounds b) {
 double cube_pdf(Vec3 origin, Vec3 direction, VolumeBounds box) {
     const auto [a, b] = intersect(origin, direction, box);
     const auto s = box.max - box.min;
-    return (b * b * b - a * a * a) / (3. * s.x * s.y * s.z);
+    return (b * b * b - a * a * a) / (3. * s[0] * s[1] * s[2]);
 }
 
 void directional_pdf(Device &device, unsigned count) {
@@ -163,15 +163,15 @@ void octree_pdf(Device &device) {
     std::vector<float3> origins, directions;
     for (float z : {-.5f, 0.f, .25f, .5f, .75f, 1.f, 1.5f})
         for (float sign : {-1.f, 1.f}) {
-            origins.push_back(to_runes(transform_point(p.unit_to_world, {.5f, .5f, z})));
-            directions.push_back(to_runes(normalize(transform_vector(p.unit_to_world, {0, 0, sign}))));
+            origins.push_back((transform_point(p.unit_to_world, {.5f, .5f, z})));
+            directions.push_back((checked_normalize(transform_vector(p.unit_to_world, {0, 0, sign}))));
         }
     for (unsigned i = 0; i < 256; ++i) {
         const float a = float((i * 71u + 13u) % 257u) / 257.f, b = float((i * 113u + 97u) % 257u) / 257.f,
                     c = float((i * 151u + 31u) % 257u) / 257.f;
         const Vec3 from{i % 2 ? -.7f : 1.3f, a, b}, to{c, b, a};
-        origins.push_back(to_runes(transform_point(p.unit_to_world, from)));
-        directions.push_back(to_runes(normalize(transform_vector(p.unit_to_world, to - from))));
+        origins.push_back((transform_point(p.unit_to_world, from)));
+        directions.push_back((checked_normalize(transform_vector(p.unit_to_world, to - from))));
     }
     auto o = require(device.create_buffer<float3>(origins)), d = require(device.create_buffer<float3>(directions));
     auto values = device.create_buffer<float>(origins.size());
@@ -187,8 +187,8 @@ void octree_pdf(Device &device) {
     const auto actual = require(values.download());
     const auto inverse = inverse_affine(p.unit_to_world);
     for (unsigned i = 0; i < origins.size(); ++i) {
-        const auto origin = transform_point(inverse, from_runes(origins[i]));
-        const auto direction = transform_vector(inverse, from_runes(directions[i]));
+        const auto origin = transform_point(inverse, (origins[i]));
+        const auto direction = transform_vector(inverse, (directions[i]));
         double expected = 0.;
         // This distribution reduces to two emitting z slabs of density 2.
         for (unsigned z : {1u, 3u}) {
@@ -307,13 +307,13 @@ double reference_illumination(const HostScene &host, bool phase = false, float a
     const auto box = host.volumes[0].bounds;
     const auto extent = box.max - box.min;
     constexpr unsigned n = 64;
-    const double dv = double(extent.x) * extent.y * extent.z / (n * n * n);
+    const double dv = double(extent[0]) * extent[1] * extent[2] / (n * n * n);
     double sum = 0.;
     for (unsigned x = 0; x < n; ++x)
         for (unsigned y = 0; y < n; ++y)
             for (unsigned z = 0; z < n; ++z) {
-                const double px = box.min.x + (x + .5) * extent.x / n, py = box.min.y + (y + .5) * extent.y / n,
-                             pz = box.min.z + (z + .5) * extent.z / n;
+                const double px = box.min[0] + (x + .5) * extent[0] / n, py = box.min[1] + (y + .5) * extent[1] / n,
+                             pz = box.min[2] + (z + .5) * extent[2] / n;
                 const double r2 = px * px + py * py + pz * pz, r = std::sqrt(r2);
                 double tr = 1.;
                 if (absorption > 0.f) {
@@ -402,12 +402,12 @@ void native_integration(Device &device) {
     double mean = 0.;
     for (unsigned i = 0; i < a.sums().size(); ++i) {
         const auto x = a.sums()[i], y = b.sums()[i];
-        check(x.x == y.x && x.y == y.y && x.z == y.z, "emissive MIS leading sum changed with batching");
+        check(x[0] == y[0] && x[1] == y[1] && x[2] == y[2], "emissive MIS leading sum changed with batching");
         const auto rx = a.residual(i), ry = b.residual(i);
-        check(rx.x == ry.x && rx.y == ry.y && rx.z == ry.z, "emissive MIS compensation changed with batching");
+        check(rx[0] == ry[0] && rx[1] == ry[1] && rx[2] == ry[2], "emissive MIS compensation changed with batching");
         const auto ax = a.average(i), ay = b.average(i);
-        check(ax.x == ay.x && ax.y == ay.y && ax.z == ay.z, "emissive MIS resolved average changed with batching");
-        mean += a.average(i).x / a.sums().size();
+        check(ax[0] == ay[0] && ax[1] == ay[1] && ax[2] == ay[2], "emissive MIS resolved average changed with batching");
+        mean += a.average(i)[0] / a.sums().size();
     }
     near(mean, reference_illumination(host), .025 * reference_illumination(host),
          "surface integrator omitted volume NEE without area/environment lights");
@@ -423,7 +423,7 @@ void native_integration(Device &device) {
     (void)mixed.render_batch(512);
     mean = 0.;
     const auto mixed_film = mixed.film();
-    for (unsigned i = 0; i < mixed_film.sums().size(); ++i) mean += mixed_film.average(i).x / mixed_film.sums().size();
+    for (unsigned i = 0; i < mixed_film.sums().size(); ++i) mean += mixed_film.average(i)[0] / mixed_film.sums().size();
     near(mean, .25 + reference_illumination(host), .006, "volume MIS interfered with environment MIS");
     host.environment.reset();
 
@@ -447,7 +447,7 @@ void native_integration(Device &device) {
     (void)boundary.render_batch(512);
     const auto film = boundary.film();
     mean = 0.;
-    for (unsigned i = 0; i < film.sums().size(); ++i) mean += film.average(i).x / film.sums().size();
+    for (unsigned i = 0; i < film.sums().size(); ++i) mean += film.average(i)[0] / film.sums().size();
     near(mean, reference, .03 * reference, "null boundary source/MIS energy");
 
     // A real dielectric blocks the straight source connection, including IOR=1.
@@ -480,7 +480,7 @@ void native_integration(Device &device) {
                   "renderer resources retained legacy volume descriptors");
     PathRenderer delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
-    near(delta.film().average(0).x, 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
+    near(delta.film().average(0)[0], 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
          "delta transmission lost source emission to MIS");
 }
 
@@ -491,7 +491,7 @@ std::shared_ptr<DensityGrid> field(float value) {
         for (int y = 0; y < 4; ++y)
             for (int z = 0; z < 4; ++z) accessor.setValue({x, y, z}, value);
     auto handle = nanovdb::tools::createNanoGrid(grid, nanovdb::tools::StatsMode::Disable);
-    return std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
+    return std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()));
 }
 void boundary_thermal_material_proposal(Device &device) {
     HostScene host;
@@ -502,7 +502,7 @@ void boundary_thermal_material_proposal(Device &device) {
     medium.material = material;
     medium.temperature_grid = field(3000);
     medium.emission_scale = 1e-5f;
-    Mat4 placement;
+    Mat4 placement = runes::identity_matrix<4>();
     placement(0, 0) = placement(1, 1) = placement(2, 2) = 2.f;
     placement(0, 3) = 10.f;
     placement(1, 3) = -2.f;
@@ -537,7 +537,7 @@ void boundary_thermal_material_proposal(Device &device) {
     const auto values = require(resources.volumes.runtime->tables.values.download());
     check(std::uint64_t(emitter_value_base) + 3 <= values.size(),
           "thermal boundary proposal has an invalid matrix span");
-    Mat4 unit_to_world;
+    Mat4 unit_to_world = runes::identity_matrix<4>();
     for (unsigned row = 0; row < 3; ++row)
         for (unsigned column = 0; column < 4; ++column)
             unit_to_world(row, column) = values[emitter_value_base + row][column];
@@ -625,7 +625,7 @@ void grid_sources(Device &device, unsigned count) {
         for (unsigned c = 0; c < 3; ++c) sum[c] += p[c] / count;
     near(sum[0], 8., .25, "heterogeneous source integral");
     near(sum[1], 8., .25, "independent source support integral");
-    const auto expected = blackbody_rgb(3000).x * (1 - std::exp(-.6));
+    const auto expected = blackbody_rgb(3000)[0] * (1 - std::exp(-.6));
     near(sum[2], expected, .04 * expected, "thermal source integral");
     for (auto error : require(status.download())) check(error == 0, "grid source numerical failure");
 }
@@ -646,19 +646,19 @@ void scattering_integration(Device &device) {
     (void)render.render_batch(2048);
     const auto film = render.film();
     double actual = 0.;
-    for (unsigned i = 0; i < film.sums().size(); ++i) actual += film.average(i).x / film.sums().size();
+    for (unsigned i = 0; i < film.sums().size(); ++i) actual += film.average(i)[0] / film.sums().size();
     const auto box = host.volumes[0].bounds;
     const auto extent = box.max - box.min;
     constexpr unsigned n = 24;
-    const double dv = double(extent.x) * extent.y * extent.z / (n * n * n), dt = 1. / n;
+    const double dv = double(extent[0]) * extent[1] * extent[2] / (n * n * n), dt = 1. / n;
     double expected = 0.;
     for (unsigned t = 0; t < n; ++t)
         for (unsigned x = 0; x < n; ++x)
             for (unsigned y = 0; y < n; ++y)
                 for (unsigned z = 0; z < n; ++z) {
                     const double distance = (t + .5) * dt;
-                    const double px = box.min.x + (x + .5) * extent.x / n, py = box.min.y + (y + .5) * extent.y / n,
-                                 pz = box.min.z + (z + .5) * extent.z / n + distance;
+                    const double px = box.min[0] + (x + .5) * extent[0] / n, py = box.min[1] + (y + .5) * extent[1] / n,
+                                 pz = box.min[2] + (z + .5) * extent[2] / n + distance;
                     const double r2 = px * px + py * py + pz * pz, r = std::sqrt(r2);
                     const auto [entry, exit] =
                         intersect({0, 0, float(-distance)}, {float(px / r), float(py / r), float(pz / r)}, fog);

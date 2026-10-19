@@ -39,8 +39,8 @@ AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const C
     for (std::size_t i = 0; i < image.pixels.size(); ++i) {
         image.pixels[i] = {ids[i][0] != ~0u,
                            {p[i][0], p[i][1], p[i][2]},
-                           from_runes(ng[i]),
-                           from_runes(ns[i]),
+                           (ng[i]),
+                           (ns[i]),
                            {uv[i][0], uv[i][1]},
                            p[i][3],
                            ids[i][0],

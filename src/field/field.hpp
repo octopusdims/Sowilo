@@ -9,7 +9,7 @@ enum class VolumeFieldType { Scalar, Color };
 enum class VolumeFieldOp { Constant, Grid, Remap, ScalarRamp, ColorRamp, Rgb };
 struct FieldBinding {
     std::shared_ptr<const FieldAsset> asset;
-    Mat4 field_to_material{};
+    Mat4 field_to_material = runes::identity_matrix<4>();
 };
 struct ScalarRampPoint {
     float position{}, value{};

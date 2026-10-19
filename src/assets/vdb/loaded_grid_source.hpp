@@ -5,7 +5,7 @@
 namespace sowilo {
 struct LoadedScalarGrid::Source {
     nanovdb::GridHandle<nanovdb::HostBuffer> handle;
-    Mat4 index_to_object{};
+    Mat4 index_to_object = runes::identity_matrix<4>();
     bool openvdb = false;
     mutable std::shared_ptr<const FieldAsset> asset;
 };

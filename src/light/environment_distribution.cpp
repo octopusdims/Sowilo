@@ -21,14 +21,14 @@ void valid(bool condition, const char *message) {
     if (!condition) throw std::invalid_argument(std::string{"environment distribution: "} + message);
 }
 Vec3 rotate(const std::array<float, 9> &r, Vec3 v, bool transpose) {
-    return transpose ? Vec3{r[0] * v.x + r[3] * v.y + r[6] * v.z, r[1] * v.x + r[4] * v.y + r[7] * v.z,
-                            r[2] * v.x + r[5] * v.y + r[8] * v.z}
-                     : Vec3{r[0] * v.x + r[1] * v.y + r[2] * v.z, r[3] * v.x + r[4] * v.y + r[5] * v.z,
-                            r[6] * v.x + r[7] * v.y + r[8] * v.z};
+    return transpose ? Vec3{r[0] * v[0] + r[3] * v[1] + r[6] * v[2], r[1] * v[0] + r[4] * v[1] + r[7] * v[2],
+                            r[2] * v[0] + r[5] * v[1] + r[8] * v[2]}
+                     : Vec3{r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2],
+                            r[6] * v[0] + r[7] * v[1] + r[8] * v[2]};
 }
 Vec3 local_direction(const EnvironmentDistribution &env, Vec3 world) {
     valid(finite(world) && length(world) > 0.f, "lookup direction must be finite and nonzero");
-    return normalize(rotate(env.rotation, normalize(world), true));
+    return checked_normalize(rotate(env.rotation, checked_normalize(world), true));
 }
 std::size_t latlong_texel(int x, int y, std::uint32_t width, std::uint32_t height) {
     x = (x + static_cast<int>(width)) % static_cast<int>(width);
@@ -61,12 +61,12 @@ std::array<double, 2> image_position(const EnvironmentDistribution &env, Vec3 wo
     const auto local = local_direction(env, world);
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto uv = equal_area_uv(local);
-        return {uv.x * env.width, uv.y * env.height};
+        return {uv[0] * env.width, uv[1] * env.height};
     }
-    double phi = std::atan2(static_cast<double>(local.z), static_cast<double>(local.x));
+    double phi = std::atan2(static_cast<double>(local[2]), static_cast<double>(local[0]));
     if (phi < 0.) phi += 2. * pi;
     return {phi / (2. * pi) * env.width,
-            std::acos(std::clamp(static_cast<double>(local.y), -1., 1.)) / pi * env.height};
+            std::acos(std::clamp(static_cast<double>(local[1]), -1., 1.)) / pi * env.height};
 }
 std::size_t cell(const EnvironmentDistribution &env, Vec3 world) {
     const auto [u, v] = image_position(env, world);
@@ -109,7 +109,7 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
     valid(count <= (1u << 24), "image exceeds the 24-bit alias sampling address range");
     valid(source.projection == EnvironmentProjection::LatLong || source.projection == EnvironmentProjection::EqualArea,
           "unsupported projection");
-    valid(finite(source.scale) && source.scale.x >= 0.f && source.scale.y >= 0.f && source.scale.z >= 0.f,
+    valid(finite(source.scale) && source.scale[0] >= 0.f && source.scale[1] >= 0.f && source.scale[2] >= 0.f,
           "scale must be finite and nonnegative");
     for (const float value : source.rotation) valid(std::isfinite(value), "rotation must be finite");
     for (unsigned a = 0; a != 3; ++a)
@@ -131,9 +131,9 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
     env.alias.resize(env.alias_count);
     for (std::size_t i = 0; i != count; ++i) {
         const Vec3 value = source.image.pixels[i] * source.scale;
-        valid(finite(value) && value.x >= 0.f && value.y >= 0.f && value.z >= 0.f,
+        valid(finite(value) && value[0] >= 0.f && value[1] >= 0.f && value[2] >= 0.f,
               "scaled radiance must be finite and nonnegative");
-        env.radiance_pdf[i] = {value.x, value.y, value.z, 0.f};
+        env.radiance_pdf[i] = {value[0], value[1], value[2], 0.f};
     }
     auto weights = integrated_luminance(env);
     env.integral = std::accumulate(weights.begin(), weights.end(), 0.);
@@ -221,7 +221,7 @@ EnvironmentSample environment_sample(const EnvironmentDistribution &env, float u
     const auto x = index % env.width, y = index / env.width;
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto local = equal_area_direction({(x + jitter) / env.width, (y + v_cos) / env.height});
-        const auto world = normalize(rotate(env.rotation, local, false));
+        const auto world = checked_normalize(rotate(env.rotation, local, false));
         return {world, environment_eval(env, world), environment_pdf(env, world)};
     }
     const double phi = 2. * pi * (x + static_cast<double>(jitter)) / env.width;
@@ -230,7 +230,7 @@ EnvironmentSample environment_sample(const EnvironmentDistribution &env, float u
     const double sine = std::sqrt(std::max(0., 1. - cosine * cosine));
     const Vec3 local{static_cast<float>(sine * std::cos(phi)), static_cast<float>(cosine),
                      static_cast<float>(sine * std::sin(phi))};
-    const Vec3 world = normalize(rotate(env.rotation, local, false));
+    const Vec3 world = checked_normalize(rotate(env.rotation, local, false));
     return {world, environment_eval(env, world), environment_pdf(env, world)};
 }
 } // namespace sowilo

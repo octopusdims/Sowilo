@@ -229,9 +229,9 @@ Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
     std::vector<Vec3> pixels;
     std::vector<Vec3> low;
     pixels.reserve(sum.size());
-    for (const auto value : sum) pixels.push_back(from_runes(value));
+    for (const auto value : sum) pixels.push_back((value));
     low.reserve(residual.size());
-    for (const auto value : residual) low.push_back(from_runes(value));
+    for (const auto value : residual) low.push_back((value));
     return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed, std::move(low)};
 }
 Film PathRenderer::film() const {

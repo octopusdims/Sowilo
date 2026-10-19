@@ -21,8 +21,8 @@ float outward(float value, bool upper) {
 }
 VolumeBounds joined(VolumeBounds a, VolumeBounds b) { return {min(a.min, b.min), max(a.max, b.max)}; }
 double center(const VolumeBounds &b, unsigned axis) {
-    const auto lo = axis == 0 ? b.min.x : axis == 1 ? b.min.y : b.min.z;
-    const auto hi = axis == 0 ? b.max.x : axis == 1 ? b.max.y : b.max.z;
+    const auto lo = axis == 0 ? b.min[0] : axis == 1 ? b.min[1] : b.min[2];
+    const auto hi = axis == 0 ? b.max[0] : axis == 1 ? b.max[1] : b.max[2];
     return (double(lo) + hi) * .5;
 }
 } // namespace
@@ -46,8 +46,8 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
             unbounded[region.medium_id].push_back(&region);
         } else {
             const auto &b = region.world_bounds;
-            if (!sowilo::finite(b.min) || !sowilo::finite(b.max) || b.min.x > b.max.x || b.min.y > b.max.y ||
-                b.min.z > b.max.z)
+            if (!sowilo::finite(b.min) || !sowilo::finite(b.max) || b.min[0] > b.max[0] || b.min[1] > b.max[1] ||
+                b.min[2] > b.max[2])
                 throw std::invalid_argument("volume aggregate bounds must be finite and ordered");
             finite[region.medium_id].push_back(&region);
         }
@@ -68,9 +68,9 @@ HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion> regio
         }
         const auto bounds_row = row_index(result.bounds.size());
         result.bounds.push_back(
-            {outward(bounds.min.x, false), outward(bounds.min.y, false), outward(bounds.min.z, false), k});
+            {outward(bounds.min[0], false), outward(bounds.min[1], false), outward(bounds.min[2], false), k});
         result.bounds.push_back(
-            {outward(bounds.max.x, true), outward(bounds.max.y, true), outward(bounds.max.z, true), bias});
+            {outward(bounds.max[0], true), outward(bounds.max[1], true), outward(bounds.max[2], true), bias});
         if (input.size() == 1) {
             result.meta[index] = {input.front()->id, index + 1u, bounds_row, 0};
             return index;

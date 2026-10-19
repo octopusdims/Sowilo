@@ -22,9 +22,9 @@ void near(double a, double b, const std::string &message, double tolerance = 2e-
           message + ": actual=" + std::to_string(a) + ", expected=" + std::to_string(b));
 }
 void near(Vec3 a, Vec3 b, const std::string &message, double tolerance = 2e-5) {
-    near(a.x, b.x, message + " R/X", tolerance);
-    near(a.y, b.y, message + " G/Y", tolerance);
-    near(a.z, b.z, message + " B/Z", tolerance);
+    near(a[0], b[0], message + " R/X", tolerance);
+    near(a[1], b[1], message + " G/Y", tolerance);
+    near(a[2], b[2], message + " B/Z", tolerance);
 }
 template <typename F> void rejects(F &&f) {
     bool rejected = false;
@@ -36,8 +36,8 @@ template <typename F> void rejects(F &&f) {
     check(rejected, "invalid environment accepted");
 }
 Vec3 world(const std::array<float, 9> &r, Vec3 v) {
-    return sowilo::normalize({r[0] * v.x + r[1] * v.y + r[2] * v.z, r[3] * v.x + r[4] * v.y + r[5] * v.z,
-                              r[6] * v.x + r[7] * v.y + r[8] * v.z});
+    return sowilo::checked_normalize({r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2],
+                              r[6] * v[0] + r[7] * v[1] + r[8] * v[2]});
 }
 Vec3 center(unsigned x, unsigned y, unsigned width, unsigned height,
             EnvironmentProjection projection = EnvironmentProjection::LatLong) {
@@ -66,9 +66,9 @@ std::array<double, 3> latitude_reference(const sowilo::Environment &source, doub
         for (int dx = 0; dx < 2; ++dx) {
             const auto p = source.image.pixels[std::clamp(iy + dy, 0, h - 1) * w + (ix + dx + w) % w] * source.scale;
             const double weight = (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy);
-            result[0] += weight * p.x;
-            result[1] += weight * p.y;
-            result[2] += weight * p.z;
+            result[0] += weight * p[0];
+            result[1] += weight * p[1];
+            result[2] += weight * p[2];
         }
     return result;
 }
@@ -115,7 +115,7 @@ void host_contracts(EnvironmentProjection projection) {
             const auto value = source.image.pixels[y * env.width + x] * source.scale;
             expected_integral += projection == EnvironmentProjection::LatLong
                                      ? luminance(latitude_cell_integral(source, x, y))
-                                     : (.2126 * value.x + .7152 * value.y + .0722 * value.z) *
+                                     : (.2126 * value[0] + .7152 * value[1] + .0722 * value[2]) *
                                            area(y, env.width, env.height, projection);
             normalization += env.radiance_pdf[y * env.width + x][3] * area(y, env.width, env.height, projection);
         }
@@ -133,7 +133,7 @@ void host_contracts(EnvironmentProjection projection) {
                     const auto value = sowilo::environment_eval(
                         env, sowilo::equal_area_direction(
                                  {(i % env.width + dx) / env.width, (i / env.width + dy) / env.height}));
-                    cell_luminance += (.2126 * value.x + .7152 * value.y + .0722 * value.z) / 4.;
+                    cell_luminance += (.2126 * value[0] + .7152 * value[1] + .0722 * value[2]) / 4.;
                 }
         }
         near(p[3], cell_luminance / expected_integral, "conditional PDF follows cell-average luminance", 2e-7);
@@ -173,27 +173,27 @@ void host_contracts(EnvironmentProjection projection) {
         const auto sample = sowilo::environment_sample(spot, rng.next(), rng.next(), rng.next());
         if (projection == EnvironmentProjection::EqualArea) {
             const auto uv = sowilo::equal_area_uv(sample.wi);
-            const auto x = static_cast<unsigned>(uv.x * 8), y = static_cast<unsigned>(uv.y * 6);
+            const auto x = static_cast<unsigned>(uv[0] * 8), y = static_cast<unsigned>(uv[1] * 6);
             check(x >= 2 && x <= 4 && y >= 3 && y <= 5, "equal-area alias covers filtered neighbors");
             const auto mass = (x == 3 ? .75 : .125) * (y == 4 ? .75 : .125);
             near(sample.pdf, mass / area(4, 8, 6, projection), "filtered cell solid-angle PDF");
-            const auto value = 7.f * std::max(0.f, 1.f - std::abs(uv.x * 8.f - 3.5f)) *
-                               std::max(0.f, 1.f - std::abs(uv.y * 6.f - 4.5f));
+            const auto value = 7.f * std::max(0.f, 1.f - std::abs(uv[0] * 8.f - 3.5f)) *
+                               std::max(0.f, 1.f - std::abs(uv[1] * 6.f - 4.5f));
             near(sample.radiance, {value, value, value}, "bilinear radiance inside the sampled cell");
-            phi_mean += uv.x;
-            cosine_mean += uv.y;
+            phi_mean += uv[0];
+            cosine_mean += uv[1];
         } else {
-            double phi = std::atan2(sample.wi.z, sample.wi.x);
+            double phi = std::atan2(sample.wi[2], sample.wi[0]);
             if (phi < 0) phi += 2 * pi;
             const auto value =
-                latitude_reference(bright, phi / (2 * pi), std::acos(std::clamp(double(sample.wi.y), -1., 1.)) / pi);
+                latitude_reference(bright, phi / (2 * pi), std::acos(std::clamp(double(sample.wi[1]), -1., 1.)) / pi);
             near(sample.radiance, {float(value[0]), float(value[1]), float(value[2])},
                  "latitude sample reconstructs the bright texel tent");
             check(sample.pdf > 0., "filtered latitude samples have positive PDF");
             phi_mean += phi;
-            cosine_mean += sample.wi.y;
+            cosine_mean += sample.wi[1];
         }
-        energy += sample.radiance.x / sample.pdf;
+        energy += sample.radiance[0] / sample.pdf;
     }
     near(energy / 20000, spot.integral, "importance samples recover all emitted energy", .02);
     near(phi_mean / 20000, projection == EnvironmentProjection::EqualArea ? 3.5 / 8 : 2. * pi * 3.5 / 8,
@@ -212,8 +212,8 @@ void host_contracts(EnvironmentProjection projection) {
             const auto sample = sowilo::environment_sample(distribution, rng.next(), rng.next(), rng.next());
             near(sample.pdf, 1. / (4. * pi), "constant/black uniform sphere PDF", 1e-7);
             near(sample.radiance, black ? Vec3{} : Vec3{2, 2, 2}, "uniform sphere radiance");
-            y_mean += sample.wi.y;
-            y_squared += sample.wi.y * sample.wi.y;
+            y_mean += sample.wi[1];
+            y_squared += sample.wi[1] * sample.wi[1];
         }
         near(y_mean / 30000, 0., "uniform sphere mean", .01);
         near(y_squared / 30000, 1. / 3., "uniform sphere second moment", .01);
@@ -228,12 +228,12 @@ void host_contracts(EnvironmentProjection projection) {
     });
     rejects([&] {
         auto bad = source;
-        bad.image.pixels[0].x = std::numeric_limits<float>::infinity();
+        bad.image.pixels[0][0] = std::numeric_limits<float>::infinity();
         (void)sowilo::make_environment_distribution(bad);
     });
     rejects([&] {
         auto bad = source;
-        bad.scale.x = -1;
+        bad.scale[0] = -1;
         (void)sowilo::make_environment_distribution(bad);
     });
     rejects([&] {
@@ -265,7 +265,7 @@ void filtered_sampling_support() {
                                     projection == EnvironmentProjection::EqualArea
                                         ? sowilo::equal_area_direction({(x + dx) / width, (y + dy) / height})
                                         : latitude_direction((x + dx) / width, (y + dy) / height);
-                                const auto radiance = sowilo::environment_eval(env, direction).x;
+                                const auto radiance = sowilo::environment_eval(env, direction)[0];
                                 const auto pdf = sowilo::environment_pdf(env, direction);
                                 check(radiance == 0.f || pdf > 0.f, "filtered radiance must have sampling support");
                                 if (projection == EnvironmentProjection::EqualArea)
@@ -322,15 +322,15 @@ void equal_area_mapping(runes::Device &device) {
         const auto d = sowilo::equal_area_direction(uv);
         const auto recovered = sowilo::equal_area_uv(d);
         near(sowilo::length(d), 1, "equal-area unit direction");
-        near(recovered.x, uv.x, "equal-area inverse U");
-        near(recovered.y, uv.y, "equal-area inverse V");
+        near(recovered[0], uv[0], "equal-area inverse U");
+        near(recovered[1], uv[1], "equal-area inverse V");
     }
     for (auto uv : {sowilo::Vec2{.63f, .72f}, {.12f, .21f}, {.17f, .85f}, {.75f, .34f}}) {
         constexpr float h = .001f;
         const auto du =
-            (sowilo::equal_area_direction({uv.x + h, uv.y}) - sowilo::equal_area_direction({uv.x - h, uv.y})) / (2 * h);
+            (sowilo::equal_area_direction({uv[0] + h, uv[1]}) - sowilo::equal_area_direction({uv[0] - h, uv[1]})) / (2 * h);
         const auto dv =
-            (sowilo::equal_area_direction({uv.x, uv.y + h}) - sowilo::equal_area_direction({uv.x, uv.y - h})) / (2 * h);
+            (sowilo::equal_area_direction({uv[0], uv[1] + h}) - sowilo::equal_area_direction({uv[0], uv[1] - h})) / (2 * h);
         near(sowilo::length(sowilo::cross(du, dv)), 4 * pi, "equal-area Jacobian", .001);
     }
     sowilo::Environment source;
@@ -343,7 +343,7 @@ void equal_area_mapping(runes::Device &device) {
         {{0, .375f}, {1, .375f}, {.375f, 0}, {.375f, 1}, {0, 0}, {0, 1}, {1, 0}, {1, 1}}};
     const std::array<float, 8> expected{{6, 9, 1.5f, 13.5f, 7.5f, 7.5f, 7.5f, 7.5f}};
     std::vector<float2> coordinates;
-    for (const auto uv : seams) coordinates.push_back({uv.x, uv.y});
+    for (const auto uv : seams) coordinates.push_back({uv[0], uv[1]});
     const auto input = require(device.create_buffer<float2>(coordinates));
     auto output = device.create_buffer<float3>(seams.size());
     Kernel1D kernel = [&](BufferRead<float2> uv, BufferWrite<float3> result) {
@@ -376,8 +376,8 @@ void latitude_reconstruction(runes::Device &device) {
     const std::array<float, 8> expected{{1.5f, 1.5f, .5f, 2, 0, 4, 5.5f, 2.5f}};
     std::vector<float3> directions;
     for (auto p : uv) {
-        const auto d = latitude_direction(p.x, p.y);
-        directions.push_back({d.x, d.y, d.z});
+        const auto d = latitude_direction(p[0], p[1]);
+        directions.push_back({d[0], d[1], d[2]});
     }
     const auto input = require(device.create_buffer<float3>(directions));
     auto output = device.create_buffer<float3>(uv.size());
@@ -392,7 +392,7 @@ void latitude_reconstruction(runes::Device &device) {
     const auto values = require(output.download());
     for (unsigned i = 0; i < uv.size(); ++i) {
         const Vec3 value{expected[i], expected[i], expected[i]};
-        near(sowilo::environment_eval(distribution, latitude_direction(uv[i].x, uv[i].y)), value,
+        near(sowilo::environment_eval(distribution, latitude_direction(uv[i][0], uv[i][1])), value,
              "latitude host interpolation, wrapped seam and clamped poles");
         near({values[i][0], values[i][1], values[i][2]}, value,
              "latitude device interpolation, wrapped seam and clamped poles");
@@ -436,7 +436,7 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
     for (unsigned y = 0; y != env.height; ++y)
         for (unsigned x = 0; x != env.width; ++x) {
             const auto v = world(env.rotation, center(x, y, env.width, env.height, projection));
-            lookup_directions.push_back({v.x, v.y, v.z});
+            lookup_directions.push_back({v[0], v[1], v[2]});
         }
     auto lookup_input = require(device.create_buffer<float3>(lookup_directions));
     auto lookup_output = device.create_buffer<float4>(lookup_directions.size());

@@ -18,7 +18,7 @@ using namespace volume_table;
 VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 extinction, bool emissive, bool thermal) {
     VolumeRegionPlan v;
     v.world_to_local = inverse_affine(region.object_to_world);
-    v.local_to_material = Mat4{};
+    v.local_to_material = runes::identity_matrix<4>();
     v.grid = m.kind == MediumKind::Grid;
     v.material = bool(m.material);
     v.unbounded = region.boundary_medium && !v.grid;
@@ -46,8 +46,8 @@ VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 ex
         v.albedo.lower = m.material->albedo->lower;
         v.albedo.upper = m.material->albedo->upper;
     }
-    if (!v.unbounded && (!finite(v.bounds.min) || !finite(v.bounds.max) || v.bounds.max.x <= v.bounds.min.x ||
-                         v.bounds.max.y <= v.bounds.min.y || v.bounds.max.z <= v.bounds.min.z))
+    if (!v.unbounded && (!finite(v.bounds.min) || !finite(v.bounds.max) || v.bounds.max[0] <= v.bounds.min[0] ||
+                         v.bounds.max[1] <= v.bounds.min[1] || v.bounds.max[2] <= v.bounds.min[2]))
         throw std::invalid_argument("volume arena region bounds require finite bounds with positive extent");
     return v;
 }

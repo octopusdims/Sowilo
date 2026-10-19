@@ -45,7 +45,7 @@ inline void validate_camera(const Camera &camera) {
         (!std::isfinite(camera.fov_degrees) || camera.fov_degrees <= 0.f || camera.fov_degrees >= 180.f))
         throw std::invalid_argument("perspective camera field of view must be in (0, 180)");
     try {
-        (void)normalize(cross(normalize(camera.target - camera.position), normalize(camera.up)));
+        (void)checked_normalize(cross(checked_normalize(camera.target - camera.position), checked_normalize(camera.up)));
     } catch (const std::exception &) {
         throw std::invalid_argument("camera origin/target/up must define a nondegenerate frame");
     }

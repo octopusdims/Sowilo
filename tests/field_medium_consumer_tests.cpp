@@ -21,7 +21,7 @@ int main() {
             FieldTableCursor fc{storage,fields,field_ids,constants,field_bytes,ac};
             MaterialTableCursor mc{storage,materials,material_ids,fc};
             MediumMaterial material{.extinction={2,4,6},.albedo=field_constant(Vec3{.25f,.5f,.75f})};
-            const auto id = encode_material(mc,material,{});
+            const auto id = encode_material(mc,material,runes::identity_matrix<4>());
             const auto asset_base=static_cast<unsigned>(storage.meta.size());
             storage.meta.push_back({777,0,0,0});
             const auto field_base=static_cast<unsigned>(storage.meta.size());

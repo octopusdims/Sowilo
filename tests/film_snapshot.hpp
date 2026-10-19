@@ -29,9 +29,9 @@ inline void snapshot_film(std::string_view name, const Film &film) {
         for (unsigned shift = 0; shift < 32; shift += 8) stream.put(static_cast<char>((value >> shift) & 0xffu));
     };
     auto vector = [&](Vec3 value) {
-        word(std::bit_cast<std::uint32_t>(value.x));
-        word(std::bit_cast<std::uint32_t>(value.y));
-        word(std::bit_cast<std::uint32_t>(value.z));
+        word(std::bit_cast<std::uint32_t>(value[0]));
+        word(std::bit_cast<std::uint32_t>(value[1]));
+        word(std::bit_cast<std::uint32_t>(value[2]));
     };
     stream.write("SOWILOF1", 8);
     word(film.width());

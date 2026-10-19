@@ -36,7 +36,7 @@ inline Float3 scale(V3 a, F s) { return runes::dsl::scale(a, s); }
 inline Float3 scale(V3 a, float s) { return runes::dsl::scale(a, s); }
 inline Float dot3(V3 a, V3 b) { return runes::dsl::dot(a, b); }
 inline Float3 cross3(V3 a, V3 b) { return runes::dsl::cross(a, b); }
-inline Float3 normalized(V3 a) { return scale(a, 1.f / sqrt(maximum(dot3(a, a), 1e-30f))); }
+inline Float3 normalized(V3 a) { return runes::dsl::normalize_safe(a, 1e-30f); }
 inline Float3 xyz(V4 a) { return make_float3(extract<0>(a), extract<1>(a), extract<2>(a)); }
 inline Float4 pack(V3 a, F w) { return make_float4(extract<0>(a), extract<1>(a), extract<2>(a), w); }
 inline Float maximum_component(V3 a) { return maximum(extract<0>(a), maximum(extract<1>(a), extract<2>(a))); }

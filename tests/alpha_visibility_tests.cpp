@@ -27,10 +27,10 @@ bool near(float actual, float expected, float tolerance) {
     return std::abs(actual - expected) <= tolerance * (1.f + std::abs(expected));
 }
 void near(Vec3 actual, Vec3 expected, float tolerance, const std::string &message) {
-    check(finite(actual) && near(actual.x, expected.x, tolerance) && near(actual.y, expected.y, tolerance) &&
-              near(actual.z, expected.z, tolerance),
-          message + ": actual=" + std::to_string(actual.x) + "," + std::to_string(actual.y) + "," +
-              std::to_string(actual.z));
+    check(finite(actual) && near(actual[0], expected[0], tolerance) && near(actual[1], expected[1], tolerance) &&
+              near(actual[2], expected[2], tolerance),
+          message + ": actual=" + std::to_string(actual[0]) + "," + std::to_string(actual[1]) + "," +
+              std::to_string(actual[2]));
 }
 Vec3 average(const Film &film) {
     Vec3 sum{};
@@ -156,8 +156,8 @@ void shadow_cutouts(runes::Device &device) {
         return host;
     };
     const auto reference = render_mean(device, build(false), 1, 1024);
-    check(finite(reference) && reference.x > 0.05f, "overhead-light reference must be lit");
-    const Vec3 scaled{reference.x * .25f, reference.y * .25f, reference.z * .25f};
+    check(finite(reference) && reference[0] > 0.05f, "overhead-light reference must be lit");
+    const Vec3 scaled{reference[0] * .25f, reference[1] * .25f, reference[2] * .25f};
     near(render_mean(device, build(true), 1, 1024), scaled, .08f,
          "independent primary/shadow cutout draws must attenuate by coverage squared");
     std::cout << "shadow cutout statistics passed\n";

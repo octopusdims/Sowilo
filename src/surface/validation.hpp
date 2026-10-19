@@ -3,8 +3,8 @@
 
 namespace sowilo {
 inline bool reflectance(Vec3 value) {
-    return finite(value) && value.x >= 0.f && value.x <= 1.f && value.y >= 0.f && value.y <= 1.f && value.z >= 0.f &&
-           value.z <= 1.f;
+    return finite(value) && value[0] >= 0.f && value[0] <= 1.f && value[1] >= 0.f && value[1] <= 1.f && value[2] >= 0.f &&
+           value[2] <= 1.f;
 }
 
 inline void validate_material(const Material &material, std::size_t image_count, std::size_t checker_count) {
@@ -59,9 +59,9 @@ inline void validate_material(const Material &material, std::size_t image_count,
               "diffuse scale must be finite and nonnegative");
     }
     if (metal) {
-        valid(finite(material.eta) && material.eta.x > 0.f && material.eta.y > 0.f && material.eta.z > 0.f, where,
+        valid(finite(material.eta) && material.eta[0] > 0.f && material.eta[1] > 0.f && material.eta[2] > 0.f, where,
               "conductor eta must be finite and positive");
-        valid(finite(material.k) && material.k.x >= 0.f && material.k.y >= 0.f && material.k.z >= 0.f, where,
+        valid(finite(material.k) && material.k[0] >= 0.f && material.k[1] >= 0.f && material.k[2] >= 0.f, where,
               "conductor k must be finite and nonnegative");
         valid(material.conductor_reflectance || (!material.checker_index && !material.image_index), where,
               "conductor color textures are unsupported");
@@ -70,8 +70,8 @@ inline void validate_material(const Material &material, std::size_t image_count,
         valid(!material.checker_index && !material.image_index, where, "dielectric color textures are unsupported");
     } else {
         valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
-        valid(finite(material.absorption) && material.absorption.x >= 0.f && material.absorption.y >= 0.f &&
-                  material.absorption.z >= 0.f,
+        valid(finite(material.absorption) && material.absorption[0] >= 0.f && material.absorption[1] >= 0.f &&
+                  material.absorption[2] >= 0.f,
               where, "absorption must be finite and nonnegative");
         valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
         valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where,

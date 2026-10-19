@@ -49,7 +49,7 @@ void host_contracts() {
     check(color->constant() && color->constant_value() == Vec3{.2f, .3f, .4f}, "RGB constant folding failed");
     const auto ramp = field_color_ramp(field_constant(.5f), {{0.f, {0, 0, 0}}, {1.f, {1, .5f, 0}}});
     check(ramp->constant_value() == Vec3{.5f, .25f, 0}, "constant ramp bounds failed");
-    check(field_scalar_ramp(field_constant(2.f), {{0.f, .2f}, {1.f, .8f}})->constant_value().x == .8f,
+    check(field_scalar_ramp(field_constant(2.f), {{0.f, .2f}, {1.f, .8f}})->constant_value()[0] == .8f,
           "ramp does not hold endpoint outside range");
     rejects([&] { field_remap(color, 1.f, 0.f); }, "color input accepted by scalar remap");
     rejects([&] { field_constant(std::numeric_limits<float>::infinity()); }, "nonfinite constant accepted");
@@ -81,13 +81,13 @@ void host_contracts() {
 
     nanovdb::tools::build::FloatGrid background(-.25f, "attribute");
     auto empty = nanovdb::tools::createNanoGrid(background, nanovdb::tools::StatsMode::Disable);
-    const auto constant = prepare_field_asset(empty, {});
+    const auto constant = prepare_field_asset(empty, runes::identity_matrix<4>());
     check(constant.constant() && constant.background == -.25f, "signed constant background rejected");
-    rejects([&] { prepare_density_grid(empty, {}); }, "attribute background accepted as density");
+    rejects([&] { prepare_density_grid(empty, runes::identity_matrix<4>()); }, "attribute background accepted as density");
     background.getAccessor().setValue({0, 0, 0}, -1.f);
     background.getAccessor().setValue({1, 0, 0}, 1.f);
     const auto range_grid = nanovdb::tools::createNanoGrid(background, nanovdb::tools::StatsMode::Disable);
-    const auto signal = field_grid({std::make_shared<const FieldAsset>(prepare_field_asset(range_grid, {})), {}});
+    const auto signal = field_grid({std::make_shared<const FieldAsset>(prepare_field_asset(range_grid, runes::identity_matrix<4>())), runes::identity_matrix<4>()});
     const auto reversed = field_remap(signal, -2.f, 1.f);
     check(reversed->lower == Vec3{-1, -1, -1} && reversed->upper == Vec3{3, 3, 3},
           "negative remap must reverse and order input bounds");
@@ -109,7 +109,7 @@ void host_contracts() {
         nanovdb::tools::build::FloatGrid source(0.f);
         source.tree().root().addTile<1>({0, 0, 0}, invalid, false);
         auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-        rejects([&] { prepare_field_asset(handle, {}); }, "nonfinite inactive attribute tile accepted");
+        rejects([&] { prepare_field_asset(handle, runes::identity_matrix<4>()); }, "nonfinite inactive attribute tile accepted");
     }
 }
 void attributes_and_expressions(Device &device) {
@@ -122,14 +122,14 @@ void attributes_and_expressions(Device &device) {
     writer.setValue({0, 1, 0}, -.5f);
     writer.setValue({0, 0, 1}, .7f);
     auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable, nanovdb::CheckMode::Full);
-    Mat4 index_to_object;
+    Mat4 index_to_object = runes::identity_matrix<4>();
     index_to_object(0, 0) = 2.f;
     index_to_object(1, 1) = .5f;
     index_to_object(0, 3) = 4.f;
     index_to_object(2, 3) = -3.f;
     const auto asset = std::make_shared<const FieldAsset>(prepare_field_asset(handle, index_to_object));
     check(asset->range_min == -.8f && asset->range_max == 2.f, "attribute bounds omit background/inactive tile");
-    Mat4 placement;
+    Mat4 placement = runes::identity_matrix<4>();
     placement(0, 3) = -2.f;
     placement(1, 3) = 3.f;
     placement(2, 2) = 2.f;
@@ -155,7 +155,7 @@ void attributes_and_expressions(Device &device) {
                                            {-200, -200, -200}, {4200, .25f, .25f}, {1000, 1000, 1000}};
     std::vector<float3> points;
     for (const auto p : index_points)
-        points.push_back(to_runes(transform_point(placement * index_to_object, from_runes(p))));
+        points.push_back((transform_point(placement * index_to_object, (p))));
     auto native = handle.grid<float>()->getAccessor();
     nanovdb::math::SampleFromVoxels<decltype(native), 1, false> sample(native);
     const auto results = evaluate(device, prepared, points);
@@ -182,16 +182,16 @@ void attributes_and_expressions(Device &device) {
         const Vec3 b = x < .5f ? Vec3{.2f, 1, .2f} : Vec3{1, .1f, 0};
         const float fraction = x < .5f ? x * 2.f : (x - .5f) * 2.f;
         const Vec3 expected_color = a * (1.f - fraction) + b * fraction;
-        check(length(from_runes(colors[i]) - expected_color) < 3e-6f, "color ramp differs from reference");
+        check(length((colors[i]) - expected_color) < 3e-6f, "color ramp differs from reference");
         const float expected_g = expected < 0.f ? expected * .8f : expected * .4f;
         check(std::abs(scalars[i][0] - expected_g) < 2e-6f, "scalar ramp differs from reference");
     }
     FieldUploadCache constant_uploads(device);
     const auto folded = upload_field(field_remap(grid, 0.f, .6f), constant_uploads);
-    check(folded.constant && folded.constant_value.x == .6f && constant_uploads.bytes == 0,
+    check(folded.constant && folded.constant_value[0] == .6f && constant_uploads.bytes == 0,
           "constant subgraph still uploads the grid");
 
-    Mat4 large_transform;
+    Mat4 large_transform = runes::identity_matrix<4>();
     large_transform(0, 0) = 1.f / 1024;
     large_transform(0, 3) = 1000000;
     const auto offset_asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, large_transform));
@@ -204,7 +204,7 @@ void attributes_and_expressions(Device &device) {
               "field frame binding loses local detail at large original grid offsets");
     check(offset_uploads.bytes == offset_asset->nano.words.size() * 4,
           "field frame binding duplicates immutable asset upload");
-    Mat4 tiny_placement;
+    Mat4 tiny_placement = runes::identity_matrix<4>();
     tiny_placement(0, 3) = 1.f / 4096;
     const auto tiny_field = upload_field(field_grid({offset_asset, tiny_placement}), offset_uploads);
     const auto tiny_bound = bind_field(tiny_field, large_transform);
@@ -252,7 +252,7 @@ void attributes_and_expressions(Device &device) {
           "OpenVDB attribute import loses signed range");
     check(vdb_import->index_to_object.values == index_to_object.values,
           "OpenVDB attribute import loses original transform");
-    const auto vdb_prepared = upload_field(field_grid({vdb_import, {}}), uploads);
+    const auto vdb_prepared = upload_field(field_grid({vdb_import, runes::identity_matrix<4>()}), uploads);
     const auto vdb_values = evaluate(device, vdb_prepared, {{4, 0, -3}, {36, 0, -3}, {2004, 500, 997}});
     check(vdb_values[0][0] == 1.f && vdb_values[1][0] == -.8f && vdb_values[2][0] == -.2f,
           "OpenVDB imported attribute differs from its source values");

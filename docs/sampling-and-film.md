@@ -250,3 +250,24 @@ start/end updates. It has no input into the sampling policy.
 The first-sample and measured-cost approach is informed by
 [Cycles' render scheduler](https://github.com/blender/blender/blob/main/intern/cycles/integrator/render_scheduler.cpp).
 The budgets, smoothing weight and count limits above are Sowilo's policy.
+
+## Explicit Film statistics
+
+`FilmStatistics` in `film/statistics.hpp` prepares a multi-output pixel map and
+two fixed-tree reductions for total luminance and invalid-pixel count. It shares
+the compensated average calculation with display conversion. Invalid pixels
+(non-finite resolved channels or a numerical status flag) contribute zero
+luminance and one to the invalid count; status storage is never modified.
+
+Create a `FilmStatisticsWorkspace` for the published pixel count, then construct
+`FilmStatistics(device, view, workspace)`. `encode(commands)` appends work to the
+caller's encoder without submission, waiting or downloading. After submitting
+and successfully waiting, read `workspace.luminance_sum` and
+`workspace.invalid_count`. Use separate workspace/output storage for concurrent
+executions. The retained view must remain valid until the work completes;
+encoding a view invalidated by a new producer batch is rejected. As with display,
+serialize statistics consumption against producer writes. Display texture writes
+remain in the display kernel.
+
+Film upload/download now use the Runes `float3` planes directly. External image
+encoders still write their explicit RGB/BGR channels, without the 16-byte padding.

@@ -12,7 +12,7 @@ namespace sowilo {
 // spatial support nor a density hierarchy: background and inactive values count.
 struct FieldAsset {
     NanoGridData nano;
-    Mat4 index_to_object{}, object_to_index{};
+    Mat4 index_to_object = runes::identity_matrix<4>(), object_to_index = runes::identity_matrix<4>();
     float background{}, range_min{}, range_max{};
     bool constant() const { return range_min == range_max; }
 };

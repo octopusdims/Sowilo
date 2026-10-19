@@ -18,15 +18,15 @@ inline std::uint32_t index(std::size_t size) {
     if (size >= std::numeric_limits<std::uint32_t>::max()) throw std::invalid_argument("volume table exceeds 32-bit index capacity");
     return std::uint32_t(size);
 }
-inline runes::float4 row(Vec3 v, float w = 0.f) { return {v.x, v.y, v.z, w}; }
+inline runes::float4 row(Vec3 v, float w = 0.f) { return {v[0], v[1], v[2], w}; }
 inline Vec3 midpoint(Vec3 a, Vec3 b) {
-    return {float((double(a.x) + b.x) * .5), float((double(a.y) + b.y) * .5), float((double(a.z) + b.z) * .5)};
+    return {float((double(a[0]) + b[0]) * .5), float((double(a[1]) + b[1]) * .5), float((double(a[2]) + b[2]) * .5)};
 }
-inline bool nonnegative(Vec3 v) { return finite(v) && v.x >= 0.f && v.y >= 0.f && v.z >= 0.f; }
-inline bool positive(Vec3 v) { return std::max({v.x, v.y, v.z}) > 0.f; }
+inline bool nonnegative(Vec3 v) { return finite(v) && v[0] >= 0.f && v[1] >= 0.f && v[2] >= 0.f; }
+inline bool positive(Vec3 v) { return std::max({v[0], v[1], v[2]}) > 0.f; }
 inline DMatrix double_matrix(const Mat4 &m) {
     DMatrix result;
-    for (unsigned i = 0; i < 16; ++i) result[i] = m.values[i];
+    for (unsigned i = 0; i < 16; ++i) result[i] = m(i / 4, i % 4);
     return result;
 }
 inline DMatrix inverse_double(const Mat4 &m) {
@@ -62,14 +62,14 @@ inline DMatrix multiply(const DMatrix &a, const DMatrix &b) {
     return result;
 }
 inline Mat4 rounded(const DMatrix &m) {
-    Mat4 result;
-    for (unsigned i = 0; i < 16; ++i) result.values[i] = float(m[i]);
+    Mat4 result = runes::identity_matrix<4>();
+    for (unsigned i = 0; i < 16; ++i) result(i / 4, i % 4) = float(m[i]);
     (void)inverse_affine(result);
     return result;
 }
 inline unsigned add_matrix(PackedTableStorage &out, const Mat4 &m) {
     const auto base = index(out.values.size());
-    for (unsigned r = 0; r < 3; ++r) out.values.push_back({m(r, 0), m(r, 1), m(r, 2), m(r, 3)});
+    for (const auto &r : pack_affine_rows(m)) out.values.push_back(r);
     return base;
 }
 } // namespace sowilo

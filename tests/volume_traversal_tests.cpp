@@ -134,15 +134,15 @@ void homogeneous_test(Device &device) {
                                          : Vec3{};
         const Vec3 scattering = t == 1 ? Vec3{.4f, .3f, .2f} : t == 4 ? Vec3{.2f, .4f, .6f} : Vec3{};
         const Vec3 emission = t == 0 ? Vec3{2, 3, 4} : Vec3{};
-        const auto bound = std::max({extinction.x, extinction.y, extinction.z});
+        const auto bound = std::max({extinction[0], extinction[1], extinction[2]});
         near(result[i * fields][0], ends[i], 0, "half-open slab interval");
         for (unsigned c = 1; c < 3; ++c)
             near(result[i * fields][c], bound > 0 ? std::nextafter(bound, INFINITY) : 0.f, 0,
                  "legacy conservative homogeneous rate");
         for (unsigned c = 0; c < 3; ++c) {
-            near(result[i * fields + 1][c], to_runes(extinction)[c], 1e-7f, "homogeneous extinction");
-            near(result[i * fields + 2][c], to_runes(scattering)[c], 0, "homogeneous scattering");
-            near(result[i * fields + 3][c], to_runes(emission)[c], 0, "source-only interval emission");
+            near(result[i * fields + 1][c], (extinction)[c], 1e-7f, "homogeneous extinction");
+            near(result[i * fields + 2][c], (scattering)[c], 0, "homogeneous scattering");
+            near(result[i * fields + 3][c], (emission)[c], 0, "source-only interval emission");
             near(result[i * fields + 4][c], 0, 0, "legacy Walker facade preserves traversal");
             near(result[i * fields + 5][c], 0, 0, "homogeneous queries have no grid term");
             near(result[i * fields + 6][c], std::array{1.f, 2.f, 1.f}[c], 0, "query statistics unchanged");
@@ -158,7 +158,7 @@ void independent_cursor_test(Device &device) {
         for (int y = 0; y < 8; ++y)
             for (int z = 0; z < 8; ++z) access.setValue({x, y, z}, .2f + .2f * x);
     auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    auto density = std::make_shared<DensityGrid>(prepare_density_grid(handle, {}));
+    auto density = std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()));
     const std::array media{Medium{.name = "grid",
                                   .kind = MediumKind::Grid,
                                   .sigma_a = {.1f, .2f, .3f},
@@ -205,7 +205,7 @@ void independent_cursor_test(Device &device) {
         Var<runes::float3> reference = float3{};
         for (const auto &v : volumes.regions) {
             volume::RayDensityQuery point(v, origin, direction, Float{15.f});
-            reference.store(reference.load() + (scale(Float3{to_runes(v.sigma_a + v.sigma_s)}, point.density(t))));
+            reference.store(reference.load() + (scale(Float3{(v.sigma_a + v.sigma_s)}, point.density(t))));
         }
         out.write(id * fields, values.extinction.load());
         out.write(id * fields + 1u, values.emission.load());

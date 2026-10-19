@@ -5,7 +5,7 @@ namespace {
 using DoubleMatrix = std::array<double, 16>;
 DoubleMatrix double_matrix(const Mat4 &matrix) {
     DoubleMatrix result;
-    for (unsigned i = 0; i < result.size(); ++i) result[i] = matrix.values[i];
+    for (unsigned i = 0; i < result.size(); ++i) result[i] = matrix(i/4,i%4);
     return result;
 }
 DoubleMatrix inverse_double(const Mat4 &matrix) {
@@ -51,8 +51,8 @@ Mat4 field_transform(const FieldBinding &binding, const Mat4 &query_to_material)
     const auto matrix = multiply_double(
         multiply_double(inverse_double(binding.asset->index_to_object), inverse_double(binding.field_to_material)),
         double_matrix(query_to_material));
-    Mat4 result;
-    for (unsigned i = 0; i < matrix.size(); ++i) result.values[i] = float(matrix[i]);
+    Mat4 result = runes::identity_matrix<4>();
+    for (unsigned i = 0; i < matrix.size(); ++i) result(i/4,i%4) = float(matrix[i]);
     (void)inverse_affine(result);
     return result;
 }
@@ -95,7 +95,7 @@ GpuField upload_field(const VolumeFieldRef &field, FieldUploadCache &cache) {
                     if (source->inputs[i]) node.inputs[i] = self(self, source->inputs[i]);
                 if (source->op == VolumeFieldOp::Grid) {
                     const auto &asset = *source->binding.asset;
-                    node.material_to_index = field_transform(source->binding, {});
+                    node.material_to_index = field_transform(source->binding, runes::identity_matrix<4>());
                     node.data = cache.asset_buffer(asset);
                     node.root_byte = asset.nano.root_byte;
                 }
@@ -115,7 +115,7 @@ GpuField bind_field(const GpuField &field, const Mat4 &query_to_material) {
     (void)inverse_affine(query_to_material);
     if (field.constant) return field;
     if (!field.expression) throw std::invalid_argument("GPU volume field has no prepared expression");
-    if (query_to_material.values == field.expression->query_to_material.values) return field;
+    if (query_to_material.columns == field.expression->query_to_material.columns) return field;
     GpuField result = field;
     auto rebound = std::make_shared<PreparedVolumeField>(*field.expression);
     for (auto &node : rebound->nodes)

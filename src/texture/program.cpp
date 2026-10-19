@@ -35,7 +35,7 @@ std::pair<std::uint32_t, std::uint32_t> TexturePrograms::compile(
         slots.emplace(i, static_cast<std::uint32_t>(slots.size()));
         nodes_.push_back({static_cast<std::uint32_t>(node.operation), a, b,
                           texture_meta(node.channel, node.value_type == TextureValue::Float)});
-        values_.push_back({node.value.x, node.value.y, node.value.z});
+        values_.push_back({node.value[0], node.value[1], node.value[2]});
     }
     roots_.emplace(root, range);
     return range;

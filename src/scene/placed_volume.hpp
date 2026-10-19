@@ -14,7 +14,7 @@ struct Volume {
     // Local homogeneous bounds. For a boundary medium, a finite box is only a
     // light-sampling proposal; physical support is determined by mesh crossings.
     VolumeBounds bounds;
-    Mat4 object_to_world{};
+    Mat4 object_to_world = runes::identity_matrix<4>();
     bool boundary_medium{}; // Active only while the ray carries medium_index.
 };
 } // namespace sowilo

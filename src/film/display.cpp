@@ -1,5 +1,6 @@
 #include "film/display.hpp"
 #include "film/dither.hpp"
+#include "film/resolve.hpp"
 #include "core/runes.hpp"
 #include <runes/dsl.hpp>
 #include <chrono>
@@ -11,11 +12,9 @@ auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::F
              runes::Float exposure, runes::Bool reinhard, runes::Float noise) {
     using namespace runes;
     Var<float> result = 0.f;
-    const auto quotient = sum / spp;
     // Correct the quotient using both the accumulated residual and the exact
     // uint32 sample count's residual, without requiring native FP64 support.
-    const auto remainder = fma(-quotient, spp, sum) + residual - quotient * spp_residual;
-    const auto average = quotient + remainder / spp;
+    const auto average = gpu::resolve_channel(sum, residual, spp, spp_residual);
     if_(average > 0.f, [&] {
         // Log space avoids overflowing the exposure scale or the HDR product.
         // Values outside this range already quantize to black or white.

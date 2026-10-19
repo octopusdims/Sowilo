@@ -40,7 +40,7 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
                                                 const std::vector<Checker> &checkers,
                                                 std::span<const ImageStatistics> statistics) {
     if (statistics.size() != images.size()) throw std::invalid_argument("image statistics dimensions do not match");
-    auto valid = [](Vec3 v) { return finite(v) && v.x >= 0.f && v.y >= 0.f && v.z >= 0.f; };
+    auto valid = [](Vec3 v) { return finite(v) && v[0] >= 0.f && v[1] >= 0.f && v[2] >= 0.f; };
     std::vector<TextureRange> bounds(nodes.size());
     for (const auto i : topology) {
         const auto &node = nodes[i];
@@ -57,11 +57,11 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
                     range = {Vec3{low, low, low}, Vec3{high, high, high}};
                 } else {
                     auto scalar = [&](Vec3 b) {
-                        const float v = node.channel == 0   ? b.x
-                                        : node.channel == 1 ? b.y
-                                        : node.channel == 2 ? b.z
-                                        : node.channel == 5 ? (b.x + b.y + b.z) / 3.f
-                                                            : .2126f * b.x + .7152f * b.y + .0722f * b.z;
+                        const float v = node.channel == 0   ? b[0]
+                                        : node.channel == 1 ? b[1]
+                                        : node.channel == 2 ? b[2]
+                                        : node.channel == 5 ? (b[0] + b[1] + b[2]) / 3.f
+                                                            : .2126f * b[0] + .7152f * b[1] + .0722f * b[2];
                         return Vec3{v, v, v};
                     };
                     range = {scalar(range.lower), scalar(range.upper)};
@@ -70,14 +70,14 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
         } else if (node.operation == TextureOperation::Checker) {
             const auto &c = checkers[node.first];
             if (node.value_type == TextureValue::Float &&
-                (c.even.x != c.even.y || c.even.x != c.even.z || c.odd.x != c.odd.y || c.odd.x != c.odd.z))
+                (c.even[0] != c.even[1] || c.even[0] != c.even[2] || c.odd[0] != c.odd[1] || c.odd[0] != c.odd[2]))
                 throw std::invalid_argument("float checker channels must agree");
             range = {min(c.even, c.odd), max(c.even, c.odd)};
         } else if (node.operation == TextureOperation::Scale) {
             range = {bounds[node.first].lower * bounds[node.second].lower,
                      bounds[node.first].upper * bounds[node.second].upper};
         } else if (node.operation == TextureOperation::Sqrt) {
-            const auto lower = std::sqrt(bounds[node.first].lower.x), upper = std::sqrt(bounds[node.first].upper.x);
+            const auto lower = std::sqrt(bounds[node.first].lower[0]), upper = std::sqrt(bounds[node.first].upper[0]);
             range = {{lower, lower, lower}, {upper, upper, upper}};
         }
         if (!valid(range.lower) || !valid(range.upper))

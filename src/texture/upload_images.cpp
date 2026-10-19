@@ -52,7 +52,7 @@ GpuImages upload_validated_images(const runes::Device &device, const std::vector
         const auto &texture = textures[i];
         valid(finite(texture.uv_scale) && finite(texture.uv_offset), "invalid image UV transform");
         info[i] = info[image_pixel_owner(textures, i)];
-        transforms[i] = {texture.uv_scale.x, texture.uv_scale.y, texture.uv_offset.x, texture.uv_offset.y};
+        transforms[i] = {texture.uv_scale[0], texture.uv_scale[1], texture.uv_offset[0], texture.uv_offset[1]};
     }
     TextureUploadBatch uploads{device, metrics, options};
     // Fixed allowance includes queue nodes, command objects, alignment and the

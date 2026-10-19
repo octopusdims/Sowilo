@@ -43,8 +43,8 @@ inline bool zero_projected_area(double ax, double ay, double bx, double by, doub
 
 } // namespace detail
 inline bool degenerate_triangle(Vec3 a, Vec3 b, Vec3 c) {
-    return detail::zero_projected_area(a.x, a.y, b.x, b.y, c.x, c.y) &&
-           detail::zero_projected_area(a.y, a.z, b.y, b.z, c.y, c.z) &&
-           detail::zero_projected_area(a.z, a.x, b.z, b.x, c.z, c.x);
+    return detail::zero_projected_area(a[0], a[1], b[0], b[1], c[0], c[1]) &&
+           detail::zero_projected_area(a[1], a[2], b[1], b[2], c[1], c[2]) &&
+           detail::zero_projected_area(a[2], a[0], b[2], b[0], c[2], c[0]);
 }
 } // namespace sowilo

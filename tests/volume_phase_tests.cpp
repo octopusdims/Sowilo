@@ -135,8 +135,8 @@ void spatial_phase_contract(Device &device) {
         for (int y = 0; y <= 8; ++y)
             for (int z = 0; z <= 8; ++z) access.setValue({x, y, z}, x / 8.f);
     const auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, {}));
-    const auto signal = field_grid({asset, {}});
+    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>()));
+    const auto signal = field_grid({asset, runes::identity_matrix<4>()});
     auto descriptor = std::make_shared<MediumPhase>();
     descriptor->kind = PhaseKind::DualHg;
     descriptor->g1 = field_remap(signal, .8f, .1f);

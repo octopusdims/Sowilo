@@ -54,8 +54,8 @@ void many_instances(const Device &device) {
           "light tables exclude nonemitting geometry");
     check(set.area_triangles[0][0] == 65537 && set.area_triangles[0][1] == 0,
           "area records preserve instance and primitive");
-    near(set.scene_lower.x, 0, "scene lower bound");
-    near(set.scene_upper.x, 101, "scene upper bound includes all instances");
+    near(set.scene_lower[0], 0, "scene lower bound");
+    near(set.scene_upper[0], 101, "scene upper bound includes all instances");
     const auto lights = upload_light_set(device, set, {});
     auto output = device.create_buffer<float4>(12);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
@@ -188,12 +188,12 @@ void source_orientation(const Device &device) {
         const float nz = sign * (source ? (kind == 0 ? -1.f : 1.f) : winding);
         Vec3 ns{0, 0, nz};
         if (kind == 0) {
-            ns = normalize(Vec3{0, .8f / 3, -2.4f}) * sign;
-            if (ns.z * nz < 0) ns = -ns;
+            ns = checked_normalize(Vec3{0, .8f / 3, -2.4f}) * sign;
+            if (ns[2] * nz < 0) ns = -ns;
         }
         near(values[i * 5][2], nz, "geometric orientation preserves source/mirror/reverse semantics");
-        near(values[i * 5 + 1][1], ns.y, "weighted authored shading normal Y");
-        near(values[i * 5 + 1][2], ns.z, "weighted authored shading normal Z");
+        near(values[i * 5 + 1][1], ns[1], "weighted authored shading normal Y");
+        near(values[i * 5 + 1][2], ns[2], "weighted authored shading normal Z");
         near(values[i * 5 + 2][2], nz, "sampled emitter uses the same orientation as hit");
         near(values[i * 5 + 2][3], nz > 0 ? 2.f : 0.f, "one-sided emitter follows source orientation");
         near(values[i * 5][3], kind == 0 ? .5f : kind == 3 ? 0.f : .75f, "missing UV fallback preserves authored U");
@@ -231,9 +231,9 @@ void mesh_build_inputs(const Device &device) {
     std::swap(mesh.triangles[0], mesh.triangles[1]);
     host.meshes.push_back(mesh);
     std::swap(mesh.triangles[0], mesh.triangles[1]);
-    for (auto &vertex : mesh.vertices) vertex.position.z = 1.f;
+    for (auto &vertex : mesh.vertices) vertex.position[2] = 1.f;
     host.meshes.push_back(mesh);
-    for (auto &vertex : mesh.vertices) vertex.position.z = 0.f;
+    for (auto &vertex : mesh.vertices) vertex.position[2] = 0.f;
     mesh.triangles.resize(1);
     host.meshes.push_back(mesh);
     for (unsigned i = 0; i < 6; ++i) {

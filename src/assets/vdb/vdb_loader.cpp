@@ -20,7 +20,7 @@ LoadedScalarGrid load_vdb(const std::filesystem::path &path, const std::string &
     file.close();
     if (!grid) throw std::runtime_error("volume grid must be an OpenVDB FloatGrid");
     if (!grid->transform().isLinear()) throw std::runtime_error("volume grid transform must be affine");
-    Mat4 index_to_object;
+    Mat4 index_to_object = runes::identity_matrix<4>();
     const auto matrix = grid->transform().baseMap()->getAffineMap()->getMat4();
     for (unsigned r = 0; r < 3; ++r)
         for (unsigned c = 0; c < 4; ++c) index_to_object(r, c) = float(matrix(c, r));

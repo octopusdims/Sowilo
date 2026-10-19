@@ -15,17 +15,17 @@ inline VolumeBounds world_bounds(const DMatrix &local_to_world, VolumeBounds loc
     for (unsigned c = 0; c < 8; ++c) {
         const auto p = volume_corner(local, c);
         for (unsigned r = 0; r < 3; ++r) {
-            const double v = local_to_world[r * 4] * p.x + local_to_world[r * 4 + 1] * p.y +
-                             local_to_world[r * 4 + 2] * p.z + local_to_world[r * 4 + 3];
-            const double terms = std::abs(local_to_world[r * 4] * p.x) + std::abs(local_to_world[r * 4 + 1] * p.y) +
-                                 std::abs(local_to_world[r * 4 + 2] * p.z) + std::abs(local_to_world[r * 4 + 3]);
+            const double v = local_to_world[r * 4] * p[0] + local_to_world[r * 4 + 1] * p[1] +
+                             local_to_world[r * 4 + 2] * p[2] + local_to_world[r * 4 + 3];
+            const double terms = std::abs(local_to_world[r * 4] * p[0]) + std::abs(local_to_world[r * 4 + 1] * p[1]) +
+                                 std::abs(local_to_world[r * 4 + 2] * p[2]) + std::abs(local_to_world[r * 4 + 3]);
             magnitude[r] = std::max(magnitude[r], terms);
             lo[r] = std::min(lo[r], v);
             hi[r] = std::max(hi[r], v);
         }
     }
     VolumeBounds result;
-    float *l[]{&result.min.x, &result.min.y, &result.min.z}, *h[]{&result.max.x, &result.max.y, &result.max.z};
+    float *l[]{&result.min[0], &result.min[1], &result.min[2]}, *h[]{&result.max[0], &result.max[1], &result.max[2]};
     for (unsigned r = 0; r < 3; ++r) {
         // Local dot/cancellation is performed in FP32. A world corner rounded
         // by one ULP alone is insufficient around translated thin instances.
@@ -74,8 +74,8 @@ inline std::pair<float, float> ray_error(const Mat4 &world_to_local) {
     return {a, b};
 }
 inline double diameter(const Mat4 &local_to_world, VolumeBounds bounds) {
-    const double extent[]{double(bounds.max.x) - bounds.min.x, double(bounds.max.y) - bounds.min.y,
-                          double(bounds.max.z) - bounds.min.z};
+    const double extent[]{double(bounds.max[0]) - bounds.min[0], double(bounds.max[1]) - bounds.min[1],
+                          double(bounds.max[2]) - bounds.min[2]};
     double result = 0.;
     for (unsigned c = 0; c < 8; ++c) {
         double length2 = 0.;
@@ -91,8 +91,8 @@ inline double diameter(const Mat4 &local_to_world, VolumeBounds bounds) {
 inline double source_proposal_extent(const Mat4 &local_to_world, VolumeBounds bounds) {
     // Keep the legacy source proposal independent of the control diameter.
     // Sum transformed axis lengths, evaluating in FP64 to avoid FP32 overflow.
-    const double extent[]{double(bounds.max.x) - bounds.min.x, double(bounds.max.y) - bounds.min.y,
-                          double(bounds.max.z) - bounds.min.z};
+    const double extent[]{double(bounds.max[0]) - bounds.min[0], double(bounds.max[1]) - bounds.min[1],
+                          double(bounds.max[2]) - bounds.min[2]};
     double result = 0.;
     for (unsigned axis = 0; axis < 3; ++axis)
         result +=

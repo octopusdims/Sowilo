@@ -139,7 +139,7 @@ Vec2 vec2(const Json &value, const std::string &where) {
 }
 Vec3 color(const Json &value, const std::string &where, bool reflectance) {
     const Vec3 v = vec3(value, where);
-    if (v.x < 0 || v.y < 0 || v.z < 0 || (reflectance && (v.x > 1 || v.y > 1 || v.z > 1)))
+    if (v[0] < 0 || v[1] < 0 || v[2] < 0 || (reflectance && (v[0] > 1 || v[1] > 1 || v[2] > 1)))
         fail(where, reflectance ? "reflectance must be in [0,1]" : "components must be nonnegative");
     return v;
 }
@@ -172,17 +172,17 @@ std::filesystem::path asset_path(const std::filesystem::path &scene, const Json 
 }
 
 Mat4 scale_matrix(Vec3 v) {
-    Mat4 m;
-    m(0, 0) = v.x;
-    m(1, 1) = v.y;
-    m(2, 2) = v.z;
+    Mat4 m = runes::identity_matrix<4>();
+    m(0, 0) = v[0];
+    m(1, 1) = v[1];
+    m(2, 2) = v[2];
     return m;
 }
 Mat4 rotation(unsigned axis, float degrees) {
     const float radians = degrees * (std::numbers::pi_v<float> / 180.f);
     const float c = std::cos(radians), s = std::sin(radians);
     const unsigned a = (axis + 1) % 3, b = (axis + 2) % 3;
-    Mat4 result;
+    Mat4 result = runes::identity_matrix<4>();
     result(a, a) = c;
     result(a, b) = -s;
     result(b, a) = s;
@@ -190,17 +190,17 @@ Mat4 rotation(unsigned axis, float degrees) {
     return result;
 }
 Mat4 transform(const Json &value, const std::string &where) {
-    Mat4 result;
+    Mat4 result = runes::identity_matrix<4>();
     if (value.contains("matrix")) {
         for (const auto key : {"translate", "scale", "rotate_x", "rotate_y", "rotate_z"})
             if (value.contains(key)) fail(where, "matrix and TRS cannot be combined");
-        result.values = array<16>(value.at("matrix"), where + "/matrix");
+        result = runes::matrix_from_rows<4>(array<16>(value.at("matrix"), where + "/matrix"));
     } else {
         if (value.contains("translate")) {
             const auto v = vec3(value.at("translate"), where + "/translate");
-            result(0, 3) = v.x;
-            result(1, 3) = v.y;
-            result(2, 3) = v.z;
+            result(0, 3) = v[0];
+            result(1, 3) = v[1];
+            result(2, 3) = v[2];
         }
         result = result * rotation(2, scalar(value, "rotate_z", 0.f, where)) *
                  rotation(1, scalar(value, "rotate_y", 0.f, where)) *

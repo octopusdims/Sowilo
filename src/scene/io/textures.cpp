@@ -24,7 +24,7 @@ UvMapping parse_uv_mapping(const Json &coordinates, const std::string &where) {
 
 void SceneParser::validate_root(std::uint32_t i, const std::string &where, bool bounded) {
     const auto b = texture_bounds[i].upper;
-    if (bounded && (b.x > 1.f || b.y > 1.f || b.z > 1.f)) fail(where, "texture root must stay in [0,1]");
+    if (bounded && (b[0] > 1.f || b[1] > 1.f || b[2] > 1.f)) fail(where, "texture root must stay in [0,1]");
     guarded([&] { (void)texture_program(scene.textures, texture_order, i); }, where);
 }
 
@@ -141,7 +141,7 @@ void SceneParser::parse_textures() {
                 if (word(child, "type", at) != "constant" || word(child, "value_type", at) != value_type)
                     fail(at, "expected constant " + value_type);
                 const auto result = texture_value(required(child, "value", at), at + "/value");
-                if (result.x > 1.f || result.y > 1.f || result.z > 1.f) fail(at, "reflectance must be in [0,1]");
+                if (result[0] > 1.f || result[1] > 1.f || result[2] > 1.f) fail(at, "reflectance must be in [0,1]");
                 return result;
             };
             checker.even = constant("even");

@@ -44,9 +44,9 @@ std::string fixture(bool attributes = true, bool degenerate = false) {
     bytes +=
         "element face " + std::to_string(degenerate ? 2 : 1) + "\nproperty list uint8 int vertex_indices\nend_header\n";
     for (unsigned i = 0; i < 3; ++i) {
-        little(bytes, positions[i].x);
-        little(bytes, positions[i].y);
-        little(bytes, positions[i].z);
+        little(bytes, positions[i][0]);
+        little(bytes, positions[i][1]);
+        little(bytes, positions[i][2]);
         if (attributes)
             for (float v : {0.f, 0.f, float(i + 2), i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f}) little(bytes, v);
     }
@@ -72,16 +72,16 @@ void loading(const std::filesystem::path &path) {
     const auto mesh = load_ply(path, {.preserve_normal_magnitude = true});
     check(mesh.vertices.size() == 3 && mesh.triangles == std::vector<std::array<unsigned, 3>>{{0, 1, 2}},
           "indexed PLY geometry");
-    check(mesh.vertices[1].position.x == 2 && mesh.vertices[2].position.y == 3,
+    check(mesh.vertices[1].position[0] == 2 && mesh.vertices[2].position[1] == 3,
           "positions preserve source coordinates");
-    check(mesh.vertices[1].normal.z == 3 && mesh.vertices[2].normal.z == 4 && mesh.preserve_normal_magnitude,
+    check(mesh.vertices[1].normal[2] == 3 && mesh.vertices[2].normal[2] == 4 && mesh.preserve_normal_magnitude,
           "source normal weights remain unnormalized");
-    check(mesh.vertices[1].uv.x == 1 && mesh.vertices[2].uv.y == 1 && mesh.vertices[0].has_uv, "authored UVs");
+    check(mesh.vertices[1].uv[0] == 1 && mesh.vertices[2].uv[1] == 1 && mesh.vertices[0].has_uv, "authored UVs");
     auto aliases = fixture();
     aliases.replace(aliases.find("property float u"), 16, "property float texture_s");
     aliases.replace(aliases.find("property float v"), 16, "property float texture_t");
     write(path, aliases);
-    check(load_ply(path).vertices[2].uv.y == 1, "UV property aliases retain the source channel");
+    check(load_ply(path).vertices[2].uv[1] == 1, "UV property aliases retain the source channel");
     write(path, fixture(false));
     const auto bare = load_ply(path);
     check(!bare.vertices[0].has_normal && !bare.vertices[0].has_uv, "absent attributes remain absent");
@@ -99,23 +99,23 @@ void loading(const std::filesystem::path &path) {
     std::string wide =
         "ply\r\nformat binary_little_endian 1.0\r\nelement vertex 3\r\nproperty double z\r\nproperty float64 x\r\nproperty double y\r\nelement face 1\r\nproperty list uint uint32 vertex_indices\r\nend_header\r\n";
     for (auto p : positions) {
-        little(wide, double(p.z));
-        little(wide, double(p.x));
-        little(wide, double(p.y));
+        little(wide, double(p[2]));
+        little(wide, double(p[0]));
+        little(wide, double(p[1]));
     }
     little(wide, 3u);
     for (unsigned i : {0, 1, 2}) little(wide, i);
     write(path, wide);
-    check(load_ply(path).vertices[2].position.y == 3, "CRLF, reordered float64 attributes and uint32 counts");
+    check(load_ply(path).vertices[2].position[1] == 3, "CRLF, reordered float64 attributes and uint32 counts");
     for (auto points : {std::array<Vec3, 3>{{{0, 0, 0}, {1, 0, 0}, {1, 1e-30f, 0}}},
                         std::array<Vec3, 3>{{{1e30f, 1e30f, 0}, {0, 0, 0}, {1, 2, 0}}}}) {
         auto narrow = fixture(false);
         const auto start = narrow.find("end_header\n") + 11;
         std::string coordinates;
         for (auto p : points) {
-            little(coordinates, p.x);
-            little(coordinates, p.y);
-            little(coordinates, p.z);
+            little(coordinates, p[0]);
+            little(coordinates, p[1]);
+            little(coordinates, p[2]);
         }
         narrow.replace(start, coordinates.size(), coordinates);
         write(path, narrow);
@@ -130,15 +130,15 @@ void chunked_loading(const std::filesystem::path &path) {
         "\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n";
     for (unsigned i = 0; i < count; ++i) {
         const auto p = positions[i % 3];
-        little(bytes, p.x);
-        little(bytes, p.y);
-        little(bytes, p.z);
+        little(bytes, p[0]);
+        little(bytes, p[1]);
+        little(bytes, p[2]);
     }
     bytes += char(3);
     for (unsigned i = count - 3; i < count; ++i) little(bytes, i);
     write(path, bytes);
     const auto mesh = load_ply(path);
-    check(mesh.vertices.size() == count && mesh.triangles[0][2] == count - 1 && mesh.vertices.back().position.y == 3,
+    check(mesh.vertices.size() == count && mesh.triangles[0][2] == count - 1 && mesh.vertices.back().position[1] == 3,
           "streaming retains final partial chunk and global vertex indices");
 }
 void malformed(const std::filesystem::path &path) {
@@ -232,7 +232,7 @@ void parallel_loading(const std::filesystem::path &directory) {
         const auto serial = load_ply(directory / (name + ".ply"));
         check(scene.meshes[i].name == name && scene.instances[i].mesh_index == i, "parallel mesh indices changed");
         check(scene.meshes[i].triangles == serial.triangles &&
-                  scene.meshes[i].vertices[0].position.x == serial.vertices[0].position.x,
+                  scene.meshes[i].vertices[0].position[0] == serial.vertices[0].position[0],
               "parallel load changed geometry");
     }
     write(directory / "parallel-2.ply", "bad");

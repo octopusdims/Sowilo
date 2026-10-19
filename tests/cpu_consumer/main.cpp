@@ -44,7 +44,7 @@ int main() {
         file.width = file.height = 1;
         file.pixels = {{2, 3, 4}};
         const auto image = adopt_image(std::move(file), false);
-        check(image.pixel(0).x == 2 && image_statistics(image).lower.z == 4,
+        check(image.pixel(0)[0] == 2 && image_statistics(image).lower[2] == 4,
               "image adoption works without codecs and preserves HDR bounds");
         HostScene scene;
         scene.camera.target = {0, 0, 1};
@@ -54,7 +54,7 @@ int main() {
         scene.meshes.push_back(make_box_mesh({-1, -1, -1}, {1, 1, 1}));
         check(scene.meshes.front().triangles.size() == 12, "CPU geometry construction");
         const Film film(1, 1, {{2, 4, 6}}, 2);
-        check(film.average(0).y == 2.f, "CPU film resolution");
+        check(film.average(0)[1] == 2.f, "CPU film resolution");
         RenderSessionState session(4, 100.);
         check(session.next_batch_count() > 0, "CPU session scheduling");
 
@@ -71,11 +71,11 @@ int main() {
         FieldTableCursor field_cursor{storage, fields, field_ids, constants, field_bytes, asset_cursor};
         MaterialTableCursor material_cursor{storage, materials, material_ids, field_cursor};
         const auto signed_field = field_constant(-2.f);
-        const auto id = encode_field(field_cursor, signed_field, {});
+        const auto id = encode_field(field_cursor, signed_field, runes::identity_matrix<4>());
         check(storage.values.at(fields.at(id)[2])[0] == -2.f, "signed field encoding");
-        check(encode_field(field_cursor, field_constant(-2.f), {}) == id, "constant encoding deduplication");
+        check(encode_field(field_cursor, field_constant(-2.f), runes::identity_matrix<4>()) == id, "constant encoding deduplication");
         MediumMaterial material{.extinction = {.2f, .3f, .4f}};
-        check(encode_material(material_cursor, material, {}) == 0u, "independent material encoding");
+        check(encode_material(material_cursor, material, runes::identity_matrix<4>()) == 0u, "independent material encoding");
         check(materials.size() == volume_table::material_meta_stride, "material record layout");
         std::map<CellKey, std::pair<std::uint32_t, std::uint32_t>> cells;
         CellTableCursor cell_cursor{storage, cells, cell_bytes};

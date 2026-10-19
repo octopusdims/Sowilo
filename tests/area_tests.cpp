@@ -52,9 +52,9 @@ double dot(D a, D b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 D cross(D a, D b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 D norm(D a) { return a * (1. / std::sqrt(dot(a, a))); }
 D point(const Mat4 &m, Vec3 p) {
-    return {double(m(0, 0)) * p.x + double(m(0, 1)) * p.y + double(m(0, 2)) * p.z + m(0, 3),
-            double(m(1, 0)) * p.x + double(m(1, 1)) * p.y + double(m(1, 2)) * p.z + m(1, 3),
-            double(m(2, 0)) * p.x + double(m(2, 1)) * p.y + double(m(2, 2)) * p.z + m(2, 3)};
+    return {double(m(0, 0)) * p[0] + double(m(0, 1)) * p[1] + double(m(0, 2)) * p[2] + m(0, 3),
+            double(m(1, 0)) * p[0] + double(m(1, 1)) * p[1] + double(m(1, 2)) * p[2] + m(1, 3),
+            double(m(2, 0)) * p[0] + double(m(2, 1)) * p[1] + double(m(2, 2)) * p[2] + m(2, 3)};
 }
 float3 packed(D value) { return {float(value.x), float(value.y), float(value.z)}; }
 struct Triangle {
@@ -94,14 +94,14 @@ HostScene fixture() {
     scene.emitters = {{"front", {4, 2, 1}, false}, {"both", {1, 3, 5}, true}, {"black", {}, true}};
     scene.instances.push_back({.name = "nonemitting"});
     Instance stretched{.name = "stretched", .emitter_index = 0u};
-    stretched.object_to_world.values = {2, .5f, 0, 1, 0, 3, 0, -2, .25f, 0, 1, 4, 0, 0, 0, 1};
+    stretched.object_to_world = runes::matrix_from_rows<4>({2, .5f, 0, 1, 0, 3, 0, -2, .25f, 0, 1, 4, 0, 0, 0, 1});
     scene.instances.push_back(stretched);
     Instance mirrored{.name = "mirrored", .emitter_index = 0u};
-    mirrored.object_to_world.values = {-1, 0, 0, -3, 0, 2, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1};
+    mirrored.object_to_world = runes::matrix_from_rows<4>({-1, 0, 0, -3, 0, 2, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1});
     scene.instances.push_back(mirrored);
     scene.instances.push_back({.name = "black", .emitter_index = 2u});
     Instance small{.name = "small two sided", .emitter_index = 1u};
-    small.object_to_world.values = {.5f, 0, 0, 4, 0, .25f, 0, 5, 0, 0, 4, -2, 0, 0, 0, 1};
+    small.object_to_world = runes::matrix_from_rows<4>({.5f, 0, 0, 4, 0, .25f, 0, 5, 0, 0, 4, -2, 0, 0, 0, 1});
     scene.instances.push_back(small);
     scene.instances.push_back({.name = "two nonemitting", .mesh_index = 1u});
     return scene;
@@ -204,9 +204,9 @@ void host_tables(Device &device) {
     check(emission.size() == 3 && inverse.size() == 3, "tables contain only emitting triangles");
     for (unsigned i = 0; i < records.size(); ++i) {
         const auto &triangle = reference[reference_index(scene, records[i])];
-        near(emission[i][0], triangle.radiance.x, "emission R");
-        near(emission[i][1], triangle.radiance.y, "emission G");
-        near(emission[i][2], triangle.radiance.z, "emission B");
+        near(emission[i][0], triangle.radiance[0], "emission R");
+        near(emission[i][1], triangle.radiance[1], "emission G");
+        near(emission[i][2], triangle.radiance[2], "emission B");
         near(emission[i][3], triangle.double_sided ? 1 : 0, "two-sided metadata");
         near(inverse[i], 1. / triangle.area, "instance world-area reciprocal");
     }
@@ -239,14 +239,14 @@ void host_tables(Device &device) {
     rejects(
         [&] {
             auto bad = scene;
-            bad.emitters[0].radiance.x = -1;
+            bad.emitters[0].radiance[0] = -1;
             (void)make_scene_light_set(bad, {});
         },
         "negative emission accepted");
     rejects(
         [&] {
             auto bad = scene;
-            bad.emitters[0].radiance.x = std::numeric_limits<float>::infinity();
+            bad.emitters[0].radiance[0] = std::numeric_limits<float>::infinity();
             (void)make_scene_light_set(bad, {});
         },
         "infinite emission accepted");
@@ -331,9 +331,9 @@ void sampled_values(Device &device, bool native) {
         }
         near(position[3], 1. / triangle.area, "conditional area PDF");
         check(normal[3] == float(gpu::PdfMeasure::Area), "surface sampling keeps Area measure");
-        near(color[0], triangle.radiance.x, "sample radiance R");
-        near(color[1], triangle.radiance.y, "sample radiance G");
-        near(color[2], triangle.radiance.z, "sample radiance B");
+        near(color[0], triangle.radiance[0], "sample radiance R");
+        near(color[1], triangle.radiance[1], "sample radiance G");
+        near(color[2], triangle.radiance[2], "sample radiance B");
         near(color[3], triangle.double_sided ? 1 : 0, "sample two-sided flag");
         near(pdf[0], 4. / triangle.area, "area-to-solid-angle Jacobian");
         near(pdf[1], 1. / triangle.area, "joint light PDF includes source PMF once");
@@ -372,9 +372,9 @@ void sampled_values(Device &device, bool native) {
     for (unsigned i = 0; i < reference.size(); ++i)
         for (unsigned side = 0; side < 3; ++side) {
             const auto expected = side == 0 || reference[i].double_sided ? reference[i].radiance : Vec3{};
-            near(values[i * 3 + side][0], expected.x, "one/two-sided emission R");
-            near(values[i * 3 + side][1], expected.y, "one/two-sided emission G");
-            near(values[i * 3 + side][2], expected.z, "one/two-sided emission B");
+            near(values[i * 3 + side][0], expected[0], "one/two-sided emission R");
+            near(values[i * 3 + side][1], expected[1], "one/two-sided emission G");
+            near(values[i * 3 + side][2], expected[2], "one/two-sided emission B");
         }
 }
 
@@ -678,9 +678,9 @@ void reordered_light_dispatch(Device &device) {
             expected_pdf =
                 dot(delta, delta) / (4. * triangle.area * std::abs(dot(triangle.normal, expected_direction)));
         }
-        near(radiance[0], expected_radiance.x, "explicit light reference dispatches radiance R");
-        near(radiance[1], expected_radiance.y, "explicit light reference dispatches radiance G");
-        near(radiance[2], expected_radiance.z, "explicit light reference dispatches radiance B");
+        near(radiance[0], expected_radiance[0], "explicit light reference dispatches radiance R");
+        near(radiance[1], expected_radiance[1], "explicit light reference dispatches radiance G");
+        near(radiance[2], expected_radiance[2], "explicit light reference dispatches radiance B");
         near(radiance[3], expected_pdf, "reordered light direction PDF includes its selection PMF");
         for (unsigned axis = 0; axis < 3; ++axis)
             near(direction[axis], expected_direction[axis], "reordered light direction");

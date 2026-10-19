@@ -23,7 +23,7 @@ class MediumRayQuery {
             const auto extinction = volume_extinction(v);
             // Keep the legacy resource selection and region order. An emitting
             // continuation freezes this choice before any real collision.
-            if (!emission && std::max({extinction.x, extinction.y, extinction.z}) == 0.f) continue;
+            if (!emission && std::max({extinction[0], extinction[1], extinction[2]}) == 0.f) continue;
             rays_.push_back(std::make_unique<const RayRegionGeometry>(v, o, d, limit, medium));
         }
     }

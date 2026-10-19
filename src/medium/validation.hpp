@@ -14,9 +14,9 @@ inline bool medium_coefficients_valid(const Medium &m) {
 inline bool material_ranges_valid(const MediumMaterial &v) {
     return nonnegative(material_extinction_lower(v)) && nonnegative(material_extinction_upper(v)) &&
            (!v.extinction_field || v.extinction_field->type == VolumeFieldType::Color) &&
-           v.albedo->type == VolumeFieldType::Color && nonnegative(v.albedo->lower) && v.albedo->upper.x <= 1.f &&
-           v.albedo->upper.y <= 1.f && v.albedo->upper.z <= 1.f && v.anisotropy->type == VolumeFieldType::Scalar &&
-           valid_phase_asymmetry(v.anisotropy->lower.x) && valid_phase_asymmetry(v.anisotropy->upper.x);
+           v.albedo->type == VolumeFieldType::Color && nonnegative(v.albedo->lower) && v.albedo->upper[0] <= 1.f &&
+           v.albedo->upper[1] <= 1.f && v.albedo->upper[2] <= 1.f && v.anisotropy->type == VolumeFieldType::Scalar &&
+           valid_phase_asymmetry(v.anisotropy->lower[0]) && valid_phase_asymmetry(v.anisotropy->upper[0]);
 }
 inline void validate_medium(const Medium &m) {
     if (!medium_coefficients_valid(m))

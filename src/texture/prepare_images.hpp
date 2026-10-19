@@ -80,9 +80,9 @@ void prepare_image(const ImageTexture &image, std::span<const runes::uint4> leve
             } else {
                 for (std::size_t x = 0; x < image.image.width; ++x) {
                     const auto v = colors[first + x];
-                    row[x * 4] = v.x;
-                    row[x * 4 + 1] = v.y;
-                    row[x * 4 + 2] = v.z;
+                    row[x * 4] = v[0];
+                    row[x * 4 + 1] = v[1];
+                    row[x * 4 + 2] = v[2];
                     row[x * 4 + 3] = alpha.empty() ? 1.f : alpha[first + x];
                 }
             }

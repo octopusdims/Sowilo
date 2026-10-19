@@ -8,7 +8,7 @@ namespace sowilo {
 // The density majorant is an importance proxy, not a replacement for emission.
 // Actual sources and transmittance are always evaluated along the sampled ray.
 struct VolumeEmissionProposal {
-    Mat4 unit_to_world;
+    Mat4 unit_to_world = runes::identity_matrix<4>();
     std::vector<MajorantNode> topology;
     std::vector<double> mass;
 };

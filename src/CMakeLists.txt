@@ -1,5 +1,5 @@
 add_library(sowilo_core INTERFACE)
-target_include_directories(sowilo_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(sowilo_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/runes/include")
 target_compile_features(sowilo_core INTERFACE cxx_std_23)
 # Without an override, numerical diagnostics follow NDEBUG, like Runes.
 # Use -DSOWILO_ENABLE_NUMERICAL_CHECKS=ON/OFF to override any configuration.

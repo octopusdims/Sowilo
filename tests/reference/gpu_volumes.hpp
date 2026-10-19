@@ -13,7 +13,7 @@ namespace sowilo {
 class StartupMetrics;
 
 struct GpuVolume {
-    Mat4 world_to_local;
+    Mat4 world_to_local = runes::identity_matrix<4>();
     VolumeBounds bounds;
     VolumeBounds control_bounds; // Octree extent; physical support remains bounds.
     Vec3 sigma_a{}, sigma_s{};
@@ -21,7 +21,7 @@ struct GpuVolume {
     // use sigma_t. Field transforms are bound to density-local coordinates at
     // upload, avoiding a lossy index -> material -> index round trip at runtime.
     Vec3 sigma_t{}, scattering_upper{}, absorption_upper{};
-    Mat4 local_to_material;
+    Mat4 local_to_material = runes::identity_matrix<4>();
     GpuField albedo, anisotropy;
     GpuPhase phase;
     GpuField extinction_field;
@@ -43,7 +43,7 @@ struct GpuVolume {
     float emission_sampling_rate{};
     runes::Buffer<std::uint32_t> temperature;
     runes::Buffer<runes::float3> blackbody;
-    Mat4 local_to_temperature;
+    Mat4 local_to_temperature = runes::identity_matrix<4>();
     std::uint32_t temperature_root{};
     float temperature_scale = 1.f, temperature_offset{}, emission_scale = 1.f;
     bool thermal{};
@@ -52,7 +52,7 @@ struct GpuVolume {
 };
 struct LegacyGpuVolumes {
     struct Emitter {
-        Mat4 unit_to_world, world_to_unit;
+        Mat4 unit_to_world = runes::identity_matrix<4>(), world_to_unit = runes::identity_matrix<4>();
         // Global CDF interval, unit-volume PDF, and first child (bitcast uint).
         // Eight children partition a unit-cube octree; zero denotes a leaf.
         runes::Buffer<runes::float4> nodes;
@@ -79,14 +79,14 @@ inline Vec3 volume_absorption_bound(const GpuVolume &v) { return v.material ? v.
 // may underflow even when multiplying extinction by grid density first yields
 // a representable physical scattering/absorption coefficient.
 inline bool volume_has_scattering(const GpuVolume &v) {
-    if (!v.material) return std::max({v.sigma_s.x, v.sigma_s.y, v.sigma_s.z}) > 0.f;
-    return (v.sigma_t.x > 0.f && v.albedo.upper.x > 0.f) || (v.sigma_t.y > 0.f && v.albedo.upper.y > 0.f) ||
-           (v.sigma_t.z > 0.f && v.albedo.upper.z > 0.f);
+    if (!v.material) return std::max({v.sigma_s[0], v.sigma_s[1], v.sigma_s[2]}) > 0.f;
+    return (v.sigma_t[0] > 0.f && v.albedo.upper[0] > 0.f) || (v.sigma_t[1] > 0.f && v.albedo.upper[1] > 0.f) ||
+           (v.sigma_t[2] > 0.f && v.albedo.upper[2] > 0.f);
 }
 inline bool volume_has_absorption(const GpuVolume &v) {
-    if (!v.material) return std::max({v.sigma_a.x, v.sigma_a.y, v.sigma_a.z}) > 0.f;
-    return (v.sigma_t.x > 0.f && v.albedo.lower.x < 1.f) || (v.sigma_t.y > 0.f && v.albedo.lower.y < 1.f) ||
-           (v.sigma_t.z > 0.f && v.albedo.lower.z < 1.f);
+    if (!v.material) return std::max({v.sigma_a[0], v.sigma_a[1], v.sigma_a[2]}) > 0.f;
+    return (v.sigma_t[0] > 0.f && v.albedo.lower[0] < 1.f) || (v.sigma_t[1] > 0.f && v.albedo.lower[1] < 1.f) ||
+           (v.sigma_t[2] > 0.f && v.albedo.lower[2] < 1.f);
 }
 inline bool volume_extinction_constant(const GpuVolume &v) { return !v.grid && !v.extinction_varying; }
 inline bool volume_scattering_constant(const GpuVolume &v) {

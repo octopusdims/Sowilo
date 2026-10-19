@@ -49,12 +49,12 @@ struct Fixture {
             for (int y = 0; y <= 1; ++y)
                 for (int z = 0; z <= 1; ++z) a.setValue({x, y, z}, float(x) * .25f);
         attribute_handle = nanovdb::tools::createNanoGrid(attribute_grid);
-        Mat4 original;
+        Mat4 original = runes::identity_matrix<4>();
         original(0, 0) = 1.f / 1024;
         original(0, 3) = 1000000;
         density = std::make_shared<DensityGrid>(prepare_density_grid(density_handle, original));
         attribute = std::make_shared<FieldAsset>(prepare_field_asset(attribute_handle, original));
-        Mat4 independent;
+        Mat4 independent = runes::identity_matrix<4>();
         independent(0, 3) = 1.f / 4096;
         const auto scalar = field_grid({attribute, independent});
         material = std::make_shared<MediumMaterial>();
@@ -380,8 +380,8 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
         for (int y = 0; y <= 1; ++y)
             for (int z = 0; z <= 1; ++z) writer.setValue({x, y, z}, float(x) * .25f);
     const auto handle = nanovdb::tools::createNanoGrid(attribute_grid);
-    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, {}));
-    Mat4 placement;
+    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>()));
+    Mat4 placement = runes::identity_matrix<4>();
     placement(0, 3) = .25f;
     const auto scalar = field_grid({asset, placement});
     auto material = std::make_shared<MediumMaterial>();
@@ -506,8 +506,8 @@ void field_node_capabilities(Device &device, unsigned node_count) {
         for (int y = 0; y <= 1; ++y)
             for (int z = 0; z <= 1; ++z) accessor.setValue({x, y, z}, float(x) * .25f);
     const auto handle = nanovdb::tools::createNanoGrid(raw);
-    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, {}));
-    const auto scalar = field_grid({asset, {}});
+    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>()));
+    const auto scalar = field_grid({asset, runes::identity_matrix<4>()});
     auto primary = std::make_shared<MediumMaterial>();
     primary->extinction_field = field_color_ramp(scalar, {{-.25f, {.1f, .3f, .7f}}, {1.f, {1.1f, .8f, .2f}}});
     primary->albedo = field_constant(Vec3{.7f, .6f, .5f});
@@ -704,9 +704,9 @@ void runtime_program(Device &device, Fixture &fixture) {
         const auto albedo = Vec3{scalar * .4f + .4f, .6f, .2f};
         for (unsigned i = 0; i < count; ++i) {
             near(values[i * 6][3], .9f, 2e-6f, "arena density differs from NanoVDB");
-            const auto e = from_runes({values[i * 6][0], values[i * 6][1], values[i * 6][2]});
+            const Vec3 e{values[i * 6][0], values[i * 6][1], values[i * 6][2]};
             near(length(e - extinction), 0.f, 3e-6f, "runtime extinction/transform differs from independent reference");
-            const float av[]{albedo.x, albedo.y, albedo.z}, ex[]{extinction.x, extinction.y, extinction.z};
+            const float av[]{albedo[0], albedo[1], albedo[2]}, ex[]{extinction[0], extinction[1], extinction[2]};
             for (unsigned c = 0; c < 3; ++c) {
                 near(values[i * 6 + 1][c], ex[c] * av[c], 2e-6f, "runtime scattering does not use local albedo");
                 near(values[i * 6 + 2][c], ex[c] * (1.f - av[c]), 2e-6f,

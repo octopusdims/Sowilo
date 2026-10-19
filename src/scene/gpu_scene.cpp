@@ -1,6 +1,7 @@
 #include "scene/scene.hpp"
 #include "scene/gpu_scene.hpp"
 #include "core/runes.hpp"
+#include <runes/algorithms/host.hpp>
 #include "geometry/bounds.hpp"
 
 #include <chrono>
@@ -39,7 +40,7 @@ runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &value
     }
     return result;
 }
-runes::float3 pack_vector(Vec3 value) { return {value.x, value.y, value.z}; }
+runes::float3 pack_vector(Vec3 value) { return {value[0], value[1], value[2]}; }
 struct MeshHash {
     std::size_t operator()(const Mesh *mesh) const {
         std::size_t hash = mesh->vertices.size();
@@ -47,9 +48,9 @@ struct MeshHash {
             hash ^= std::hash<decltype(value)>{}(value) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
         };
         for (const auto &vertex : mesh->vertices) {
-            combine(vertex.position.x);
-            combine(vertex.position.y);
-            combine(vertex.position.z);
+            combine(vertex.position[0]);
+            combine(vertex.position[1]);
+            combine(vertex.position[2]);
         }
         for (const auto &triangle : mesh->triangles)
             for (auto index : triangle) combine(index);
@@ -67,9 +68,9 @@ void valid(bool condition, const std::string &message) {
     if (!condition) throw std::invalid_argument("GPU scene: " + message);
 }
 Vec3 abs_product(const Mat4 &m, Vec3 p) {
-    return {std::abs(m(0, 0)) * p.x + std::abs(m(0, 1)) * p.y + std::abs(m(0, 2)) * p.z,
-            std::abs(m(1, 0)) * p.x + std::abs(m(1, 1)) * p.y + std::abs(m(1, 2)) * p.z,
-            std::abs(m(2, 0)) * p.x + std::abs(m(2, 1)) * p.y + std::abs(m(2, 2)) * p.z};
+    return {std::abs(m(0, 0)) * p[0] + std::abs(m(0, 1)) * p[1] + std::abs(m(0, 2)) * p[2],
+            std::abs(m(1, 0)) * p[0] + std::abs(m(1, 1)) * p[1] + std::abs(m(1, 2)) * p[2],
+            std::abs(m(2, 0)) * p[0] + std::abs(m(2, 1)) * p[1] + std::abs(m(2, 2)) * p[2]};
 }
 double frobenius(const Mat4 &m) {
     double sum = 0;
@@ -95,7 +96,7 @@ MeshRange validate_mesh(const Mesh &mesh) {
         check(finite(v.position), " contains a non-finite position");
         range.position_bound = max(range.position_bound, abs(v.position));
         if (v.has_normal) {
-            const double length = std::hypot(double(v.normal.x), double(v.normal.y), double(v.normal.z));
+            const double length = std::hypot(double(v.normal[0]), double(v.normal[1]), double(v.normal[2]));
             check(finite(v.normal) && (mesh.preserve_normal_magnitude || length > 0), " contains an invalid normal");
             range.max_normal = std::max(range.max_normal, length);
         }
@@ -106,35 +107,23 @@ MeshRange validate_mesh(const Mesh &mesh) {
         const auto a = mesh.vertices[t[0]].position, b = mesh.vertices[t[1]].position, c = mesh.vertices[t[2]].position;
         const auto u = b - a, v = c - a;
         check(finite(u) && finite(v), " exceeds finite edge range");
-        const double area = std::hypot(double(u.y) * v.z - double(u.z) * v.y, double(u.z) * v.x - double(u.x) * v.z,
-                                       double(u.x) * v.y - double(u.y) * v.x);
+        const double area = std::hypot(double(u[1]) * v[2] - double(u[2]) * v[1], double(u[2]) * v[0] - double(u[0]) * v[2],
+                                       double(u[0]) * v[1] - double(u[1]) * v[0]);
         check(area > 0, " contains a degenerate triangle");
         range.min_area = std::min(range.min_area, area);
-        range.max_edge = std::max({range.max_edge, std::hypot(double(u.x), double(u.y), double(u.z)),
-                                   std::hypot(double(v.x), double(v.y), double(v.z))});
+        range.max_edge = std::max({range.max_edge, std::hypot(double(u[0]), double(u[1]), double(u[2])),
+                                   std::hypot(double(v[0]), double(v[1]), double(v[2]))});
     }
     return range;
 }
 void append_rows(std::vector<runes::float4> &rows, const Mat4 &m) {
-    for (unsigned r = 0; r < affine_rows; ++r) rows.push_back({m(r, 0), m(r, 1), m(r, 2), m(r, 3)});
+    for (const auto &r : pack_affine_rows(m)) rows.push_back(r);
 }
 float packed_vertex_attributes(const Vertex &vertex) {
     unsigned mask = 0;
     if (vertex.has_normal) mask |= authored_normal_bit;
     if (vertex.has_uv) mask |= authored_uv_bit;
     return float(mask);
-}
-template <typename T, typename Project>
-runes::Buffer<T> upload_vertex_attribute(const runes::Device &device, const HostScene &scene,
-                                         std::uint64_t vertex_count, StartupMetrics *metrics, const char *name,
-                                         Project project) {
-    StartupTimer pack{metrics, "geometry_attribute_pack"};
-    std::vector<T> values;
-    values.reserve(vertex_count);
-    for (const auto &mesh : scene.meshes)
-        for (const auto &vertex : mesh.vertices) values.push_back(project(vertex));
-    pack.finish();
-    return upload(device, values, name, metrics);
 }
 } // namespace
 
@@ -207,10 +196,10 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
               " exceeds representable world area range");
         check(range.max_normal * inverse_magnitude < std::sqrt(double(std::numeric_limits<float>::max())),
               " exceeds finite normal range");
-        const auto world_bound = abs_product(m, range.position_bound) + abs({m(0, 3), m(1, 3), m(2, 3)});
+        const auto world_bound = abs_product(m, range.position_bound) + abs(Vec3{m(0, 3), m(1, 3), m(2, 3)});
         check(finite(world_bound * 8.f), " exceeds finite world position range");
         const auto traversal_error = abs_product(m, abs_product(inverse, {1, 1, 1})) * gamma(4);
-        const auto inverse_translation = abs({inverse(0, 3), inverse(1, 3), inverse(2, 3)});
+        const auto inverse_translation = abs(Vec3{inverse(0, 3), inverse(1, 3), inverse(2, 3)});
         check(finite(traversal_error * world_bound) && finite(abs_product(m, inverse_translation)),
               " exceeds finite ray error bounds");
         offsets.push_back(mesh_offsets[instance.mesh_index]);
@@ -243,7 +232,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
                     !finite(bounds.upper + instance.velocity * time))
                     throw std::invalid_argument("instance motion endpoints must be finite");
         }
-        velocities.push_back({instance.velocity.x, instance.velocity.y, instance.velocity.z});
+        velocities.push_back({instance.velocity[0], instance.velocity[1], instance.velocity[2]});
         has_motion |= !is_zero(instance.velocity);
     }
     if (has_motion) result.velocities = upload(device, velocities, "instance velocities", metrics);
@@ -256,19 +245,28 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     result.transforms = upload(device, transforms, "instance transforms", metrics);
     result.inverses = upload(device, inverses, "instance inverses", metrics);
     result.traversal_error = upload(device, traversal, "instance traversal errors", metrics);
-    // Upload one attribute at a time to avoid another full host-side mesh copy.
-    result.positions =
-        upload_vertex_attribute<runes::float3>(device, scene, vertex_count, metrics, "positions",
-                                               [](const Vertex &vertex) { return pack_vector(vertex.position); });
-    result.normals = upload_vertex_attribute<runes::float4>(
-        device, scene, vertex_count, metrics, "normals", [](const Vertex &vertex) {
-            const auto n = vertex.has_normal ? vertex.normal : Vec3{};
-            return runes::float4{n.x, n.y, n.z, packed_vertex_attributes(vertex)};
-        });
-    result.uvs =
-        upload_vertex_attribute<runes::float2>(device, scene, vertex_count, metrics, "UVs", [](const Vertex &vertex) {
-            return vertex.has_uv ? runes::float2{vertex.uv.x, vertex.uv.y} : runes::float2{};
-        });
+    {
+        StartupTimer pack{metrics, "geometry_attribute_pack"};
+        std::vector<runes::float3> positions(vertex_count);
+        std::vector<runes::float4> normals(vertex_count);
+        std::vector<runes::float2> uvs(vertex_count);
+        std::size_t offset = 0;
+        for (const auto &mesh : scene.meshes) {
+            const auto n = mesh.vertices.size();
+            runes::algorithms::host_map(std::tuple{std::span<const Vertex>{mesh.vertices}},
+                std::tuple{std::span{positions}.subspan(offset,n),std::span{normals}.subspan(offset,n),std::span{uvs}.subspan(offset,n)},
+                [](const Vertex &v) {
+                    const auto normal = v.has_normal ? v.normal : Vec3{};
+                    return std::tuple{v.position, runes::float4{normal[0],normal[1],normal[2],packed_vertex_attributes(v)},
+                                      v.has_uv ? v.uv : Vec2{}};
+                });
+            offset += n;
+        }
+        pack.finish();
+        result.positions = upload(device, positions, "positions", metrics);
+        result.normals = upload(device, normals, "normals", metrics);
+        result.uvs = upload(device, uvs, "UVs", metrics);
+    }
     {
         StartupTimer pack{metrics, "geometry_attribute_pack"};
         std::vector<runes::uint3> triangles;

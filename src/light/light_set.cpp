@@ -31,7 +31,7 @@ std::uint32_t LightSetPreparation::add_instance(const Mesh &mesh, const Bounds &
 }
 void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh &mesh,
     const Mat4 &object_to_world, Vec3 velocity, float shutter_open, float shutter_close, const AreaEmitter &emitter) {
-    if (!finite(emitter.radiance) || emitter.radiance.x < 0 || emitter.radiance.y < 0 || emitter.radiance.z < 0)
+    if (!finite(emitter.radiance) || emitter.radiance[0] < 0 || emitter.radiance[1] < 0 || emitter.radiance[2] < 0)
         throw std::invalid_argument("area emitter radiance must be finite and nonnegative");
     const double luminance = sowilo::luminance(emitter.radiance);
     if (luminance == 0) return;
@@ -58,7 +58,7 @@ void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh
                                  area * std::numbers::pi * luminance * (emitter.double_sided ? 2. : 1.)});
         result_.triangle_lights.push_back(light_id);
         result_.triangle_emission.push_back(
-            {emitter.radiance.x, emitter.radiance.y, emitter.radiance.z, emitter.double_sided ? 1.f : 0.f});
+            {emitter.radiance[0], emitter.radiance[1], emitter.radiance[2], emitter.double_sided ? 1.f : 0.f});
         result_.triangle_inverse_area.push_back(1.f / area);
     }
 }
@@ -78,7 +78,7 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
         validate_analytic_light(light);
         const double luminance = sowilo::luminance(light.intensity);
         if (luminance == 0) continue;
-        const auto direction = light.kind == AnalyticLightKind::Point ? Vec3{} : normalize(light.direction);
+        const auto direction = light.kind == AnalyticLightKind::Point ? Vec3{} : checked_normalize(light.direction);
         const float inner = std::cos(light.inner_angle * std::numbers::pi_v<float> / 180.f);
         const float outer = std::cos(light.outer_angle * std::numbers::pi_v<float> / 180.f);
         double power = 4 * std::numbers::pi * luminance;
@@ -88,19 +88,19 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
         if (light.kind == AnalyticLightKind::Directional) {
             lo = result_.scene_lower;
             hi = result_.scene_upper;
-            const double dx = double(hi.x) - lo.x, dy = double(hi.y) - lo.y, dz = double(hi.z) - lo.z;
+            const double dx = double(hi[0]) - lo[0], dy = double(hi[1]) - lo[1], dz = double(hi[2]) - lo[2];
             power = std::numbers::pi * std::max((dx * dx + dy * dy + dz * dz) * .25, 1e-12) * luminance;
         }
         const auto index = static_cast<std::uint32_t>(result_.analytic_position.size());
         result_.lights.push_back({LightKind::Analytic, index, lo, hi, power});
-        result_.analytic_position.push_back({light.position.x, light.position.y, light.position.z, float(light.kind)});
-        result_.analytic_direction.push_back({direction.x, direction.y, direction.z, outer});
-        result_.analytic_intensity.push_back({light.intensity.x, light.intensity.y, light.intensity.z, inner});
+        result_.analytic_position.push_back({light.position[0], light.position[1], light.position[2], float(light.kind)});
+        result_.analytic_direction.push_back({direction[0], direction[1], direction[2], outer});
+        result_.analytic_intensity.push_back({light.intensity[0], light.intensity[1], light.intensity[2], inner});
     }
     if (environment.enabled) {
-        const double dx = static_cast<double>(result_.scene_upper.x) - result_.scene_lower.x;
-        const double dy = static_cast<double>(result_.scene_upper.y) - result_.scene_lower.y;
-        const double dz = static_cast<double>(result_.scene_upper.z) - result_.scene_lower.z;
+        const double dx = static_cast<double>(result_.scene_upper[0]) - result_.scene_lower[0];
+        const double dy = static_cast<double>(result_.scene_upper[1]) - result_.scene_lower[1];
+        const double dz = static_cast<double>(result_.scene_upper[2]) - result_.scene_lower[2];
         const double radius2 = std::max((dx * dx + dy * dy + dz * dz) * .25, 1e-12);
         result_.environment_id = static_cast<std::uint32_t>(result_.lights.size());
         result_.lights.push_back({LightKind::Environment, 0u, result_.scene_lower, result_.scene_upper,

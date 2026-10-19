@@ -20,6 +20,4 @@ template <typename T> T check_gpu(std::expected<T, runes::Error> value, std::str
 inline void check_gpu(std::expected<void, runes::Error> value, std::string_view operation) {
     if (!value) throw std::runtime_error(std::string(operation) + ": " + value.error().describe());
 }
-inline runes::float3 to_runes(Vec3 v) { return {v.x, v.y, v.z}; }
-inline Vec3 from_runes(runes::float3 v) { return {v[0], v[1], v[2]}; }
 } // namespace sowilo

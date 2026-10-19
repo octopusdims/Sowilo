@@ -149,22 +149,22 @@ void SceneParser::parse_volume_materials() {
         material->name = word(definition, "id", where);
         const auto extinction = volume_field(required(definition, "extinction", where), where + "/extinction");
         if (extinction->type != VolumeFieldType::Color) fail(where + "/extinction", "requires an RGB volume field");
-        if (extinction->lower.x < 0.f || extinction->lower.y < 0.f || extinction->lower.z < 0.f)
+        if (extinction->lower[0] < 0.f || extinction->lower[1] < 0.f || extinction->lower[2] < 0.f)
             fail(where + "/extinction", "extinction must stay nonnegative");
         material->extinction = extinction->constant() ? extinction->constant_value() : extinction->upper;
         if (!extinction->constant()) material->extinction_field = extinction;
         if (definition.contains("albedo")) material->albedo = volume_field(definition.at("albedo"), where + "/albedo");
         if (material->albedo->type != VolumeFieldType::Color) fail(where + "/albedo", "requires an RGB volume field");
         const auto a = material->albedo;
-        if (a->lower.x < 0.f || a->lower.y < 0.f || a->lower.z < 0.f || a->upper.x > 1.f || a->upper.y > 1.f ||
-            a->upper.z > 1.f)
+        if (a->lower[0] < 0.f || a->lower[1] < 0.f || a->lower[2] < 0.f || a->upper[0] > 1.f || a->upper[1] > 1.f ||
+            a->upper[2] > 1.f)
             fail(where + "/albedo", "volume albedo must stay in [0,1]");
         if (definition.contains("anisotropy"))
             material->anisotropy = volume_field(definition.at("anisotropy"), where + "/anisotropy");
         if (material->anisotropy->type != VolumeFieldType::Scalar)
             fail(where + "/anisotropy", "requires a scalar volume field");
-        if (!valid_phase_asymmetry(material->anisotropy->lower.x) ||
-            !valid_phase_asymmetry(material->anisotropy->upper.x))
+        if (!valid_phase_asymmetry(material->anisotropy->lower[0]) ||
+            !valid_phase_asymmetry(material->anisotropy->upper[0]))
             fail(where + "/anisotropy", "must stay strictly between -1 and 1");
         if (definition.contains("phase")) {
             if (definition.contains("anisotropy")) fail(where + "/phase", "cannot combine phase with anisotropy");
@@ -200,7 +200,7 @@ void SceneParser::parse_media() {
     for (const auto &medium : list(document, "media", root)) {
         const auto where = root + "/media";
         Medium value;
-        Mat4 boundary_transform;
+        Mat4 boundary_transform = runes::identity_matrix<4>();
         value.name = word(medium, "id", where);
         const auto type = word(medium, "type", where);
         if (type == "vacuum")
@@ -267,7 +267,7 @@ void SceneParser::parse_media() {
                     volume_material_names, word(medium, "material", where), where + "/material")];
                 // Storage placeholders only: transport consumes the material.
                 value.sigma_a = value.material->extinction;
-                if (value.material->anisotropy->constant()) value.g = value.material->anisotropy->constant_value().x;
+                if (value.material->anisotropy->constant()) value.g = value.material->anisotropy->constant_value()[0];
             } else {
                 value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
                 value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
@@ -346,8 +346,8 @@ void SceneParser::parse_volumes() {
         if (medium.kind != MediumKind::Grid) {
             value.bounds = {vec3(required(region, "min", where), where + "/min"),
                             vec3(required(region, "max", where), where + "/max")};
-            if (!(value.bounds.max.x > value.bounds.min.x && value.bounds.max.y > value.bounds.min.y &&
-                  value.bounds.max.z > value.bounds.min.z))
+            if (!(value.bounds.max[0] > value.bounds.min[0] && value.bounds.max[1] > value.bounds.min[1] &&
+                  value.bounds.max[2] > value.bounds.min[2]))
                 fail(where, "volume bounds must have positive extent");
         } else if (region.contains("min") || region.contains("max"))
             fail(where, "grid bounds are derived from density support");

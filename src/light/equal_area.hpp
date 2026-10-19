@@ -10,7 +10,7 @@ namespace sowilo {
 // Equal-area square map, with +Z at the center and -Z at the corners.
 // Each pixel subtends 4*pi/(width*height), independently of its position.
 inline Vec3 equal_area_direction(Vec2 p) {
-    const auto u = 2.f * p.x - 1.f, v = 2.f * p.y - 1.f;
+    const auto u = 2.f * p[0] - 1.f, v = 2.f * p[1] - 1.f;
     const auto distance = 1.f - std::abs(u) - std::abs(v), r = 1.f - std::abs(distance);
     const auto phi = (r == 0.f ? 1.f : (std::abs(v) - std::abs(u)) / r + 1.f) * std::numbers::pi_v<float> / 4.f;
     const auto radius = r * std::sqrt(std::max(0.f, 2.f - r * r));
@@ -18,18 +18,18 @@ inline Vec3 equal_area_direction(Vec2 p) {
             std::copysign(1.f - r * r, distance)};
 }
 inline Vec2 equal_area_uv(Vec3 d) {
-    const auto r = std::sqrt(std::max(0.f, 1.f - std::abs(d.z)));
+    const auto r = std::sqrt(std::max(0.f, 1.f - std::abs(d[2])));
     const auto phi =
-        d.x == 0.f && d.y == 0.f
+        d[0] == 0.f && d[1] == 0.f
             ? 0.f
-            : std::clamp(std::atan2(std::abs(d.y), std::abs(d.x)) * (2.f / std::numbers::pi_v<float>), 0.f, 1.f);
+            : std::clamp(std::atan2(std::abs(d[1]), std::abs(d[0])) * (2.f / std::numbers::pi_v<float>), 0.f, 1.f);
     float u = r * (1.f - phi), v = r * phi;
-    if (d.z < 0.f) {
+    if (d[2] < 0.f) {
         const auto old_u = u;
         u = 1.f - v;
         v = 1.f - old_u;
     }
-    return {.5f * (std::copysign(u, d.x) + 1.f), .5f * (std::copysign(v, d.y) + 1.f)};
+    return {.5f * (std::copysign(u, d[0]) + 1.f), .5f * (std::copysign(v, d[1]) + 1.f)};
 }
 
 // A bilinear tap just outside the square crosses an edge by reflection and

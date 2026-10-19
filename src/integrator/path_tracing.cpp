@@ -114,7 +114,7 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
                                         jitter_y, thin_lens, extract<0>(lens.load()), extract<1>(lens.load()));
         Var<runes::float3> origin = primary.ray.origin, direction = primary.ray.direction;
         const auto velocity = camera_settings.velocity;
-        if (!is_zero(velocity)) origin.store(origin.load() + scale(Float3{to_runes(velocity)}, time.load()));
+        if (!is_zero(velocity)) origin.store(origin.load() + scale(Float3{(velocity)}, time.load()));
         Var<runes::float3> radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
         Var<float> eta_scale = 1.f;
         Var<std::uint32_t> medium = camera_medium;

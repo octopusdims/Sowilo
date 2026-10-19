@@ -19,7 +19,7 @@ inline void validate_phase_descriptor(const MediumPhase &phase) {
     };
     auto asymmetry = [&](const VolumeFieldRef &field) {
         scalar(field);
-        if (!(field->lower.x > -1.f && field->upper.x < 1.f))
+        if (!(field->lower[0] > -1.f && field->upper[0] < 1.f))
             throw std::invalid_argument("volume phase asymmetry must lie strictly inside (-1,1)");
     };
     if (phase.kind == PhaseKind::Rayleigh) return;
@@ -29,7 +29,7 @@ inline void validate_phase_descriptor(const MediumPhase &phase) {
     if (phase.kind == PhaseKind::DualHg) {
         asymmetry(phase.g2);
         scalar(phase.weight);
-        if (phase.weight->lower.x < 0.f || phase.weight->upper.x > 1.f)
+        if (phase.weight->lower[0] < 0.f || phase.weight->upper[0] > 1.f)
             throw std::invalid_argument("dual HG weight must lie inside [0,1]");
     }
 }

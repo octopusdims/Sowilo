@@ -17,8 +17,8 @@ inline Float3 transformed(const Mat4 &m, V3 p, bool point) {
 }
 // Point queries include both faces; ray traversal separately uses [enter, exit).
 inline Bool contains(const VolumeBounds &b, V3 p) {
-    return (extract<0>(p) >= b.min.x) & (extract<0>(p) <= b.max.x) & (extract<1>(p) >= b.min.y) &
-           (extract<1>(p) <= b.max.y) & (extract<2>(p) >= b.min.z) & (extract<2>(p) <= b.max.z);
+    return (extract<0>(p) >= b.min[0]) & (extract<0>(p) <= b.max[0]) & (extract<1>(p) >= b.min[1]) &
+           (extract<1>(p) <= b.max[1]) & (extract<2>(p) >= b.min[2]) & (extract<2>(p) <= b.max[2]);
 }
 
 // The caller decides whether the point is inside the region. Ray queries pass
@@ -31,27 +31,27 @@ inline Float density_at(const GpuVolume &region, V3 local, NanoAccessor *cached 
 }
 inline Float3 extinction_at(const GpuVolume &region, F density) {
     if (region.extinction_varying) throw std::invalid_argument("spatial extinction requires a local point query");
-    return scale(Float3{to_runes(volume_extinction(region))}, density);
+    return scale(Float3{(volume_extinction(region))}, density);
 }
 inline Float3 extinction_at(const GpuVolume &region, V3 local, F density) {
     if (!region.extinction_varying) return extinction_at(region, density);
     return scale(field_value(region.extinction_field, local), density);
 }
 inline Float3 albedo_at(const GpuVolume &region, V3 local) {
-    return region.albedo.constant ? Float3{to_runes(region.albedo.constant_value)} : field_value(region.albedo, local);
+    return region.albedo.constant ? Float3{(region.albedo.constant_value)} : field_value(region.albedo, local);
 }
 inline Float3 scattering_at(const GpuVolume &region, V3 local, F density) {
-    if (!region.material) return scale(Float3{to_runes(region.sigma_s)}, density);
+    if (!region.material) return scale(Float3{(region.sigma_s)}, density);
     return extinction_at(region, local, density) * albedo_at(region, local);
 }
 inline Float3 absorption_at(const GpuVolume &region, V3 local, F density) {
-    if (!region.material) return scale(Float3{to_runes(region.sigma_a)}, density);
+    if (!region.material) return scale(Float3{(region.sigma_a)}, density);
     const auto extinction = extinction_at(region, local, density);
     return extinction * (splat(Float{1.f}) - albedo_at(region, local));
 }
 inline Float anisotropy_at(const GpuVolume &region, V3 local) {
     if (!region.material) return Float{region.g};
-    if (region.anisotropy.constant) return Float{region.anisotropy.constant_value.x};
+    if (region.anisotropy.constant) return Float{region.anisotropy.constant_value[0]};
     return field_scalar(region.anisotropy, local);
 }
 // Shared by traversal and event-local phase queries. Directions are transformed
@@ -65,8 +65,8 @@ struct RayRegionGeometry {
         : region(&v), origin(transformed(v.world_to_local, o, true)),
           direction(transformed(v.world_to_local, d, false)), exit(limit) {
         if (v.medium_id) intersects.store(medium == v.medium_id);
-        const float lo[]{v.bounds.min.x, v.bounds.min.y, v.bounds.min.z},
-            hi[]{v.bounds.max.x, v.bounds.max.y, v.bounds.max.z};
+        const float lo[]{v.bounds.min[0], v.bounds.min[1], v.bounds.min[2]},
+            hi[]{v.bounds.max[0], v.bounds.max[1], v.bounds.max[2]};
         auto axis = [&](F p, F w, unsigned a) {
             if_else(
                 w == 0.f, [&] { if_((p < lo[a]) | (p > hi[a]), [&] { intersects.store(false); }); },
@@ -100,7 +100,7 @@ struct RayDensityQuery : RayRegionGeometry {
     }
 };
 inline Float3 emission_from_absorption(const GpuVolume &region, V3 local, F density, V3 absorption) {
-    Var<runes::float3> result = scale(Float3{to_runes(region.emission)}, density);
+    Var<runes::float3> result = scale(Float3{(region.emission)}, density);
     if (region.thermal) {
         NanoAccessor temperature(region.temperature, region.temperature_root);
         const auto p = transformed(region.local_to_temperature, local, true);
@@ -119,7 +119,7 @@ inline Float3 emission_from_absorption(const GpuVolume &region, V3 local, F dens
                 result.store(result.load() + scale(absorption * rgb, region.emission_scale));
             else
                 result.store(result.load() +
-                             scale(Float3{to_runes(region.sigma_a)} * rgb, density * region.emission_scale));
+                             scale(Float3{(region.sigma_a)} * rgb, density * region.emission_scale));
         });
     }
     return result.load();
@@ -140,8 +140,8 @@ inline Coefficients coefficients_at(const GpuVolume &region, V3 local, F density
         result.scattering.store(result.extinction.load() * albedo);
         result.absorption.store(result.extinction.load() * (splat(Float{1.f}) - albedo));
     } else {
-        result.scattering.store(scale(Float3{to_runes(region.sigma_s)}, density));
-        result.absorption.store(scale(Float3{to_runes(region.sigma_a)}, density));
+        result.scattering.store(scale(Float3{(region.sigma_s)}, density));
+        result.absorption.store(scale(Float3{(region.sigma_a)}, density));
     }
     if (include_emission && region.emissive)
         result.emission.store(emission_from_absorption(region, local, density, result.absorption.load()));

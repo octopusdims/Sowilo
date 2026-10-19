@@ -55,10 +55,10 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
             fail(node, "invalid value type");
         switch (node.operation) {
         case TextureOperation::Constant:
-            if (!finite(node.value) || node.value.x < 0 || node.value.y < 0 || node.value.z < 0)
+            if (!finite(node.value) || node.value[0] < 0 || node.value[1] < 0 || node.value[2] < 0)
                 fail(node, "constant must be finite and nonnegative");
             if (node.value_type == TextureValue::Float &&
-                (node.value.x != node.value.y || node.value.x != node.value.z))
+                (node.value[0] != node.value[1] || node.value[0] != node.value[2]))
                 fail(node, "scalar constant channels must agree");
             break;
         case TextureOperation::Image:
