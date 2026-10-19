@@ -461,3 +461,30 @@ do not infer speedups from functional tests or from one short run.
 
 Report time outside backend completion separately from GPU time: it includes
 CPU validation and completion waiting and does not isolate polling overhead.
+## Math and batch measurements
+
+Enable `SOWILO_BUILD_BENCHMARKS=ON` to build `sowilo_batch_benchmark`. It compares
+download-and-host Film statistics against the explicit device statistics path,
+and three host geometry projection passes against one multi-output host map.
+The default is 2,097,152 pixels/vertices. Both workloads warm up and measure
+seven alternating pairs in each of two rounds, verify every result, and emit
+JSON with throughput, preparation time, peak working set and intermediate bytes.
+The Film comparison fixes `abs(candidate-reference) <= 1e-6 + 1e-5*abs(reference)`;
+geometry components/flags must match exactly. Geometry timings exclude upload,
+validation and BVH construction and must not be reported as render speedups.
+
+Run `sowilo_batch_benchmark cpu 2097152` with four fixed CPU workers and caching
+disabled. To measure hot object caching, pass a fresh benchmark-only directory
+as the third argument, run once to populate it, then repeat with that directory.
+Run `sowilo_batch_benchmark vulkan 2097152` under a declared driver-warm policy.
+The optional Runes `runes-algorithms-benchmark` similarly compares two separate
+vector projections with a single multi-output map, defaulting to 4,194,304 values.
+
+`tools/benchmark_render_pair.py` retains strict image comparison by default and
+also supports `--image-comparison bounded` with the same fixed error bound. It
+records each IR node count even when counts differ, requires unchanged numerical
+flags and scene/resource counts, and flags >5% render or >10% backend compilation
+and first-completed-frame regressions. Run its seven pairs twice on fixed
+Cornell, Shaderball and volume cases. CPU cold/hot groups refer to disabled
+object caching versus verified object-cache hits; Vulkan groups warm the opaque
+driver cache without claiming it was cleared.
