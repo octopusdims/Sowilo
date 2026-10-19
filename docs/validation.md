@@ -488,3 +488,12 @@ and first-completed-frame regressions. Run its seven pairs twice on fixed
 Cornell, Shaderball and volume cases. CPU cold/hot groups refer to disabled
 object caching versus verified object-cache hits; Vulkan groups warm the opaque
 driver cache without claiming it was cleared.
+
+The paired renderer defaults to 128x96 and 64 samples per pixel. Use explicit
+`--size WIDTH HEIGHT --spp COUNT` to fix a longer workload when GPU clock ramping
+or submission overhead dominates short captures. Choose it using baseline-only
+calibration before measuring the candidate, then keep it unchanged for both
+binaries and both rounds. Retain the calibration and any earlier failed trials;
+changing the workload does not change the 5%/10% regression limits. GPU timestamp
+totals in each image record help distinguish device execution from submission
+and completion overhead.

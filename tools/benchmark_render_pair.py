@@ -48,12 +48,16 @@ def main():
     parser.add_argument("--samples", type=int, default=7)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--backend", choices=("cpu", "vulkan", "metal"), default="cpu")
+    parser.add_argument("--size", nargs=2, type=int, default=[128, 96], metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--spp", type=int, default=64)
     parser.add_argument("--image-comparison", choices=("exact", "bounded"), default="exact")
     args = parser.parse_args()
     if args.samples < 7:
         parser.error("at least seven samples per binary are required")
     if args.threads < 1:
         parser.error("CPU thread count must be positive")
+    if min(args.size) < 1 or args.spp < 1:
+        parser.error("image dimensions and sample count must be positive")
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     names = [case["name"] for case in cases]
     if not names or len(names) != len(set(names)):
@@ -68,7 +72,7 @@ def main():
               "binaries": {name: {"path": str(path), "sha256": digest(path)} for name, path in binaries.items()},
               "settings": {"image_comparison": args.image_comparison,
                            "absolute_tolerance": 1e-6, "relative_tolerance": 1e-5,
-                           "size": [128, 96], "spp": 64, "depth": 4, "seed": 20261013,
+                           "size": args.size, "spp": args.spp, "depth": 4, "seed": 20261013,
                            "backend": args.backend, "cpu_threads": args.threads if args.backend == "cpu" else None,
                            "validation_environment": {key: os.environ.get(key) for key in (
                                "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
@@ -91,7 +95,7 @@ def main():
                         folder = args.output / f"{case['name']}-{group}-{sample + 1}-{name}"
                         folder.mkdir()
                         command = [str(binaries[name]), str(Path(case["scene"]).resolve()), "--backend", args.backend,
-                                   "--size", "128", "96", "--spp", "64",
+                                   "--size", *map(str, args.size), "--spp", str(args.spp),
                                    "--depth", "4", "--seed", "20261013", *case.get("arguments", []),
                                    "--film", "pfm", "--path", str(folder), "--out", "image"]
                         if cached:
@@ -116,7 +120,7 @@ def main():
                         diagnostics = (folder / "stdout.log").read_bytes() + (folder / "stderr.log").read_bytes()
                         if b"Vulkan validation error:" in diagnostics or b"SYNC-HAZARD" in diagnostics:
                             raise RuntimeError(f"Vulkan validation failed: {folder}")
-                        if (record["cancelled"] or record["spp"] != 64 or record["numerics"]["failed_pixels"] or
+                        if (record["cancelled"] or record["spp"] != args.spp or record["numerics"]["failed_pixels"] or
                                 record["backend"] != args.backend):
                             raise RuntimeError(f"invalid render: {folder}")
                         kernel, timing = record["kernel_preparation"], record["timing"]
@@ -130,6 +134,9 @@ def main():
                                "wall_ms": (time.perf_counter() - start) * 1000,
                                "peak_working_set_bytes": peak,
                                "render_ms": sum(value["elapsed_ms"] for value in timing["submissions"]),
+                               "device_ms": (sum(value["gpu_ms"] for value in timing["submissions"])
+                                             if all(value.get("gpu_ms") is not None for value in timing["submissions"])
+                                             else None),
                                "backend_compile_ms": kernel["backend_lowering_and_compile_cpu_ms"],
                                "scene_load_ms": timing["scene_load_cpu_ms"],
                                "scene_upload_build_ms": timing["scene_upload_build_cpu_ms"],
@@ -161,7 +168,7 @@ def main():
                         for values in rows.values() for row in values}) != 1:
                     raise RuntimeError(f"startup contract counts differ: {case['name']} {group}")
                 comparison = {"case": case["name"], "group": group, "metrics": {}}
-                for metric in ("render_ms", "backend_compile_ms", "recording_ms", "wall_ms",
+                for metric in ("render_ms", "device_ms", "backend_compile_ms", "recording_ms", "wall_ms",
                                "first_completed_ms", "peak_working_set_bytes", "scene_load_ms",
                                "scene_upload_build_ms", "prepare_render_resources_ms"):
                     if any(row[metric] is None for values in rows.values() for row in values):
