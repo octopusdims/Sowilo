@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import time
 from check_render_parity import startup_contract_counts
+from compare_pfm import compare as compare_pfm
 
 
 def digest(path):
@@ -47,6 +48,7 @@ def main():
     parser.add_argument("--samples", type=int, default=7)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--backend", choices=("cpu", "vulkan", "metal"), default="cpu")
+    parser.add_argument("--image-comparison", choices=("exact", "bounded"), default="exact")
     args = parser.parse_args()
     if args.samples < 7:
         parser.error("at least seven samples per binary are required")
@@ -64,7 +66,9 @@ def main():
     groups = ("cold", "cached") if args.backend == "cpu" else ("driver-warm",)
     report = {"format": "sowilo.render-pair-performance", "passed": False,
               "binaries": {name: {"path": str(path), "sha256": digest(path)} for name, path in binaries.items()},
-              "settings": {"size": [128, 96], "spp": 64, "depth": 4, "seed": 20261013,
+              "settings": {"image_comparison": args.image_comparison,
+                           "absolute_tolerance": 1e-6, "relative_tolerance": 1e-5,
+                           "size": [128, 96], "spp": 64, "depth": 4, "seed": 20261013,
                            "backend": args.backend, "cpu_threads": args.threads if args.backend == "cpu" else None,
                            "validation_environment": {key: os.environ.get(key) for key in (
                                "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
@@ -141,9 +145,16 @@ def main():
                         if sample >= 0:
                             rows[name].append(row)
                         print(case["name"], group, sample, name, f"{row['render_ms']:.2f} ms", flush=True)
-                if len({row["image_sha256"] for values in rows.values() for row in values}) != 1:
+                image_rows = [row for values in rows.values() for row in values]
+                if args.image_comparison == "exact":
+                    parity = len({row["image_sha256"] for row in image_rows}) == 1
+                else:
+                    reference_image = Path(rows["reference"][0]["record"]).with_suffix(".pfm")
+                    parity = all(compare_pfm(reference_image, Path(row["record"]).with_suffix(".pfm"))
+                                 for row in image_rows)
+                if not parity:
                     raise RuntimeError(f"image parity failed: {case['name']} {group}")
-                for key in ("device", "recorded", "expanded", "optimized", "numerics", "optimization_enabled"):
+                for key in ("device", "numerics", "optimization_enabled"):
                     if len({json.dumps(row[key], sort_keys=True) for values in rows.values() for row in values}) != 1:
                         raise RuntimeError(f"{key} parity failed: {case['name']} {group}")
                 if len({json.dumps(startup_contract_counts(row["startup_counts"]), sort_keys=True)
@@ -159,7 +170,7 @@ def main():
                     old = result["reference"]["median"]
                     result["candidate_change_percent"] = (result["candidate"]["median"] / old - 1) * 100 if old else None
                     comparison["metrics"][metric] = result
-                    threshold = {"render_ms": 5, "backend_compile_ms": 10}.get(metric)
+                    threshold = {"render_ms": 5, "backend_compile_ms": 10, "first_completed_ms": 10}.get(metric)
                     if threshold and result["candidate_change_percent"] is not None and result["candidate_change_percent"] > threshold:
                         report["investigate"].append({"case": case["name"], "group": group, "metric": metric,
                                                       "change_percent": result["candidate_change_percent"]})

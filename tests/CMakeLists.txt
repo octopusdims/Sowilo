@@ -1,5 +1,6 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(python "${Python3_EXECUTABLE}" -B)
+add_test(NAME sowilo.pfm_comparison COMMAND ${python} "${PROJECT_SOURCE_DIR}/tests/pfm_comparison_tests.py")
 
 add_test(NAME sowilo.layer_contracts COMMAND ${python} "${PROJECT_SOURCE_DIR}/tools/check_layers.py"
     --root "${PROJECT_SOURCE_DIR}" --targets "${PROJECT_BINARY_DIR}/sowilo-target-layers.txt")
