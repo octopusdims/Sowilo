@@ -494,6 +494,12 @@ The paired renderer defaults to 128x96 and 64 samples per pixel. Use explicit
 or submission overhead dominates short captures. Choose it using baseline-only
 calibration before measuring the candidate, then keep it unchanged for both
 binaries and both rounds. Retain the calibration and any earlier failed trials;
-changing the workload does not change the 5%/10% regression limits. GPU timestamp
+changing the workload does not change the 5%/10% regression limits. On Windows,
+`--cpu-affinity MASK --cpu-priority above-normal` can fix logical processors and
+reduce scheduling interference for CPU comparisons. Both binaries inherit the
+same mask before startup, and both receive the declared process priority. These
+options affect only benchmark processes, are recorded in the report, and leave
+the default policy unchanged. Select them with baseline-only calibration as well.
+GPU timestamp
 totals in each image record help distinguish device execution from submission
 and completion overhead.

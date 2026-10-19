@@ -39,6 +39,30 @@ def summarize(values):
             "min": min(values), "max": max(values)}
 
 
+def configure_cpu_scheduling(affinity, priority):
+    if affinity is None and priority == "normal":
+        return 0
+    if os.name != "nt":
+        raise ValueError("explicit CPU affinity/priority currently requires Windows")
+    if affinity is not None:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.GetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                                                  ctypes.POINTER(ctypes.c_size_t)]
+        kernel.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        process, available = ctypes.c_size_t(), ctypes.c_size_t()
+        handle = kernel.GetCurrentProcess()
+        if not kernel.GetProcessAffinityMask(handle, ctypes.byref(process), ctypes.byref(available)):
+            raise OSError(ctypes.get_last_error(), "cannot read process affinity")
+        if affinity <= 0 or affinity & available.value != affinity:
+            raise ValueError("CPU affinity must select available logical processors")
+        # Children inherit this mask at process creation, before scene loading or JIT.
+        # Only this benchmark process and its children are affected.
+        if not kernel.SetProcessAffinityMask(handle, affinity):
+            raise OSError(ctypes.get_last_error(), "cannot set benchmark affinity")
+    return subprocess.ABOVE_NORMAL_PRIORITY_CLASS if priority == "above-normal" else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
@@ -50,6 +74,10 @@ def main():
     parser.add_argument("--backend", choices=("cpu", "vulkan", "metal"), default="cpu")
     parser.add_argument("--size", nargs=2, type=int, default=[128, 96], metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--spp", type=int, default=64)
+    parser.add_argument("--cpu-affinity", type=lambda value: int(value, 0),
+                        help="Windows logical-processor mask inherited by both renderer processes, e.g. 0x550")
+    parser.add_argument("--cpu-priority", choices=("normal", "above-normal"), default="normal",
+                        help="Windows renderer process priority; normal by default")
     parser.add_argument("--image-comparison", choices=("exact", "bounded"), default="exact")
     args = parser.parse_args()
     if args.samples < 7:
@@ -58,6 +86,12 @@ def main():
         parser.error("CPU thread count must be positive")
     if min(args.size) < 1 or args.spp < 1:
         parser.error("image dimensions and sample count must be positive")
+    if args.backend != "cpu" and (args.cpu_affinity is not None or args.cpu_priority != "normal"):
+        parser.error("CPU scheduling options require --backend cpu")
+    try:
+        creation_flags = configure_cpu_scheduling(args.cpu_affinity, args.cpu_priority)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     names = [case["name"] for case in cases]
     if not names or len(names) != len(set(names)):
@@ -74,6 +108,8 @@ def main():
                            "absolute_tolerance": 1e-6, "relative_tolerance": 1e-5,
                            "size": args.size, "spp": args.spp, "depth": 4, "seed": 20261013,
                            "backend": args.backend, "cpu_threads": args.threads if args.backend == "cpu" else None,
+                           "cpu_affinity_mask": hex(args.cpu_affinity) if args.cpu_affinity is not None else None,
+                           "cpu_priority": args.cpu_priority if args.backend == "cpu" else None,
                            "validation_environment": {key: os.environ.get(key) for key in (
                                "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
                            "groups": list(groups), "cache_policy": (
@@ -104,7 +140,8 @@ def main():
                             command += ["--cpu-threads", str(args.threads)]
                         start, peak = time.perf_counter(), None
                         with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
-                            process = subprocess.Popen(command, stdout=stdout, stderr=stderr)
+                            process = subprocess.Popen(command, stdout=stdout, stderr=stderr,
+                                                       creationflags=creation_flags)
                             while process.poll() is None:
                                 value = peak_memory(process)
                                 if value is not None:
