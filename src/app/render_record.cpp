@@ -46,7 +46,8 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"volume_sampling", volume_sampling_name(o.volume_sampling)},
                        {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
     const auto requested_volume = volume_sampling_metadata(o.volume_direct_sampling, o.volume_direction_guide);
-    configuration["cpu"] = {{"requested_threads", o.cpu_threads}, {"cache_directory", utf8_path(o.cpu_cache)}};
+    configuration["cpu"] = {{"requested_threads", o.cpu_threads}, {"requested_vector_width", o.cpu_vector_width},
+                            {"cache_directory", utf8_path(o.cpu_cache)}};
     configuration["volume_direct_sampling_requested"] = requested_volume.direct_sampling_requested;
     configuration["volume_direct_sampling_effective"] = nullptr;
     configuration["volume_direction_guide"] = requested_volume.direction_guide;
@@ -146,6 +147,10 @@ Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
            compile.native_pipeline_creation_ms ? Json(*compile.native_pipeline_creation_ms) : Json(nullptr)},
           {"specialization_cache_hit",
            compile.specialization_cache_hit ? Json(*compile.specialization_cache_hit) : Json(nullptr)},
+          {"cpu_selected_vector_width",
+           compile.cpu_selected_vector_width ? Json(*compile.cpu_selected_vector_width) : Json(nullptr)},
+          {"cpu_effective_vector_width",
+           compile.cpu_effective_vector_width ? Json(*compile.cpu_effective_vector_width) : Json(nullptr)},
           {"llvm_lowering_cpu_ms", compile.llvm_lowering_ms ? Json(*compile.llvm_lowering_ms) : Json(nullptr)},
           {"cpu_object_cache_lookup_ms",
            compile.cpu_object_cache_lookup_ms ? Json(*compile.cpu_object_cache_lookup_ms) : Json(nullptr)},

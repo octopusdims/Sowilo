@@ -24,6 +24,7 @@ struct Option {
 };
 constexpr std::array options{
     Option{"--backend", "NAME", "auto (default), vulkan, metal or cpu", 1},
+    Option{"--cpu-vector-width", "N", "CPU packet width (0: ISA default; 1, 4, 8, 16)", 1, true},
     Option{"--cpu-threads", "N", "CPU worker threads (0: automatic)", 1, true},
     Option{"--cpu-cache", "DIR", "CPU native object cache (disabled by default)", 1, true},
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
@@ -209,6 +210,11 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     throw std::invalid_argument("--backend must be auto, vulkan, metal or cpu");
             } else if (arg == "--cpu-threads") {
                 o.cpu_threads = integer(take(), arg, true);
+            } else if (arg == "--cpu-vector-width") {
+                o.cpu_vector_width = integer(take(), arg, true);
+                if (o.cpu_vector_width != 0 && o.cpu_vector_width != 1 && o.cpu_vector_width != 4 &&
+                    o.cpu_vector_width != 8 && o.cpu_vector_width != 16)
+                    throw std::invalid_argument("--cpu-vector-width must be 0, 1, 4, 8 or 16");
             } else if (arg == "--cpu-cache") {
                 o.cpu_cache = require_path(arg, take());
             } else {

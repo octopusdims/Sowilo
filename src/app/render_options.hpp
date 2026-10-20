@@ -16,6 +16,7 @@ struct RenderOptions : RenderSettings {
     std::filesystem::path scene;
     std::optional<std::filesystem::path> output_name, output_directory, log;
     std::string backend{"auto"};
+    std::uint32_t cpu_vector_width{}; // Zero selects the host ISA width.
     std::uint32_t cpu_threads{};     // Zero selects hardware concurrency.
     std::filesystem::path cpu_cache; // Empty disables persistent native object caching.
     std::uint32_t width{256}, height{256}, spp{64};

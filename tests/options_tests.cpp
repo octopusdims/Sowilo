@@ -44,6 +44,11 @@ int main() {
         rejects({"a.json", "--cpu-threads", "-1"});
         rejects({"a.json", "--cpu-threads", "4294967296"});
         rejects({"a.json", "--cpu-cache", ""});
+        for (const auto width : {"0", "1", "4", "8", "16"})
+            check(parse({"a.json", "--cpu-vector-width", width}).cpu_vector_width == std::stoul(width),
+                  "CPU vector width option");
+        rejects({"a.json", "--cpu-vector-width", "3"});
+        rejects({"a.json", "--cpu-vector-width", "-1"});
         check(sowilo::plan_render_output(defaults, {}, "render.log").beauty ==
                   std::filesystem::path("out/scene/scene.ppm"),
               "default output directory");
