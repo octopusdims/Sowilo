@@ -4,7 +4,7 @@
 #include "core/dsl_math.hpp"
 
 namespace sowilo::dsl::light_sampler_detail {
-inline UInt sample_power_light(const GpuPowerLightSampler &sampler, U raw) {
+inline UInt sample_power_light(const PowerLightDistribution &sampler, U raw) {
     Var<std::uint32_t> node = sampler.root;
     Var<float> u = sowilo::dsl::unit_float(raw);
     while_([&] { return extract<3>(sampler.links->read(node.load())) == ~0u; },

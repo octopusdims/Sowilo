@@ -5,7 +5,7 @@
 #include <utility>
 
 namespace sowilo::dsl::light_sampler_detail {
-inline Float bvh_importance(const GpuBvhLightSampler &sampler, U node, V3 position) {
+inline Float bvh_importance(const BvhLightDistribution &sampler, U node, V3 position) {
     const auto lower = sampler.lower_power->read(node), upper = sampler.upper->read(node);
     const auto point = scale(position, 1.f / sampler.coordinate_scale);
     const auto axis = [&](F p, F lo, F hi) {
@@ -17,7 +17,7 @@ inline Float bvh_importance(const GpuBvhLightSampler &sampler, U node, V3 positi
                           axis(extract<2>(point), extract<2>(lower), extract<2>(upper));
     return extract<3>(lower) / maximum(distance, 1e-12f);
 }
-inline Float bvh_left_probability(const GpuBvhLightSampler &sampler, U node, V3 position) {
+inline Float bvh_left_probability(const BvhLightDistribution &sampler, U node, V3 position) {
     const auto links = sampler.links->read(node);
     const auto left = extract<0>(links), right = extract<1>(links);
     Var<float> a = extract<3>(sampler.lower_power->read(left)), b = extract<3>(sampler.lower_power->read(right));
@@ -34,7 +34,7 @@ inline Float bvh_left_probability(const GpuBvhLightSampler &sampler, U node, V3 
     // Both branches remain representable at extreme power/distance ratios.
     return clamp(probability.load(), 0x1p-20f, 1.f - 0x1p-20f);
 }
-inline std::pair<UInt, Float> sample_bvh_light(const GpuBvhLightSampler &sampler, V3 position, U raw) {
+inline std::pair<UInt, Float> sample_bvh_light(const BvhLightDistribution &sampler, V3 position, U raw) {
     Var<std::uint32_t> node = sampler.root;
     Var<float> probability = 1.f, u = sowilo::dsl::unit_float(raw);
     while_([&] { return extract<3>(sampler.links->read(node.load())) == invalid_light_id; },
@@ -57,7 +57,7 @@ inline std::pair<UInt, Float> sample_bvh_light(const GpuBvhLightSampler &sampler
            });
     return {UInt{extract<3>(sampler.links->read(node.load()))}, probability.load()};
 }
-inline Float bvh_light_pmf(const GpuBvhLightSampler &sampler, U id, V3 position) {
+inline Float bvh_light_pmf(const BvhLightDistribution &sampler, U id, V3 position) {
     Var<float> probability = 1.f;
     Var<std::uint32_t> node = sampler.leaves->read(id);
     while_([&] { return node.load() != sampler.root; },

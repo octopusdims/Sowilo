@@ -23,8 +23,8 @@ std::vector<double> normalized_power(const LightSelectionInput &lights) {
     return result;
 }
 
-GpuPowerLightSampler prepare_power(const runes::Device &device, const LightSelectionInput &lights) {
-    GpuPowerLightSampler result;
+PowerLightDistribution prepare_power(const runes::Device &device, const LightSelectionInput &lights) {
+    PowerLightDistribution result;
     if (lights.lights.empty()) return result;
     const auto power = normalized_power(lights);
     std::vector<runes::uint4> links;
@@ -67,8 +67,8 @@ GpuPowerLightSampler prepare_power(const runes::Device &device, const LightSelec
     return result;
 }
 
-GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelectionInput &lights) {
-    GpuBvhLightSampler result;
+BvhLightDistribution prepare_bvh(const runes::Device &device, const LightSelectionInput &lights) {
+    BvhLightDistribution result;
     result.environment = lights.environment_id != invalid_light_id;
     if (result.environment && (lights.environment_id >= lights.lights.size() ||
                                lights.lights[lights.environment_id].kind != LightKind::Environment))
@@ -147,11 +147,11 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelection
 }
 } // namespace
 
-GpuLightSampler prepare_light_sampler(const runes::Device &device, const LightSelectionInput &lights, LightSamplerKind kind) {
+PreparedLightSampler prepare_light_sampler(const runes::Device &device, const LightSelectionInput &lights, LightSamplerKind kind) {
     const auto count = static_cast<std::uint32_t>(lights.lights.size());
     switch (kind) {
     case LightSamplerKind::Uniform:
-        return {count, GpuUniformLightSampler{}};
+        return {count, UniformLightDistribution{}};
     case LightSamplerKind::Power:
         return {count, prepare_power(device, lights)};
     case LightSamplerKind::Bvh:

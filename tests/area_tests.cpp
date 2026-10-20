@@ -539,10 +539,10 @@ void weighted_sources(Device &device) {
         for (auto kind : {LightSamplerKind::Uniform, LightSamplerKind::Power, LightSamplerKind::Bvh}) {
             const auto sources = prepare_light_sampler(device, light_set, kind);
             if (kind == LightSamplerKind::Uniform)
-                check(std::holds_alternative<GpuUniformLightSampler>(sources.distribution),
+                check(std::holds_alternative<UniformLightDistribution>(sources.distribution),
                       "uniform selection owns no distribution buffers");
             if (kind == LightSamplerKind::Power) {
-                const auto &power = std::get<GpuPowerLightSampler>(sources.distribution);
+                const auto &power = std::get<PowerLightDistribution>(sources.distribution);
                 check(power.pmf.size() == light_set.lights.size(),
                       "power selection owns a PMF lookup indexed by canonical light ID");
             }

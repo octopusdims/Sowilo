@@ -62,7 +62,7 @@ void vectors() {
               "Sobol full index differs from the published direction matrix");
     }
 }
-void gpu_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) {
+void device_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t seed) {
     constexpr std::uint32_t pixels = 35, samples = 13;
     constexpr std::uint32_t dimensions = 2 + 4 * sowilo::path_sampling::bounce_dimensions;
     const auto prepared = sowilo::prepare_sampler(device, kind, seed);
@@ -235,9 +235,9 @@ int main(int argc, char **argv) {
         vectors();
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         invalid_modes(device);
-        gpu_sequence(device, sowilo::SamplerKind::Independent, 0xdeadbeefull);
-        gpu_sequence(device, sowilo::SamplerKind::Independent, 0x12345678deadbeefull);
-        gpu_sequence(device, sowilo::SamplerKind::Sobol, 0x12345678deadbeefull);
+        device_sequence(device, sowilo::SamplerKind::Independent, 0xdeadbeefull);
+        device_sequence(device, sowilo::SamplerKind::Independent, 0x12345678deadbeefull);
+        device_sequence(device, sowilo::SamplerKind::Sobol, 0x12345678deadbeefull);
         sobol_sequence(device);
         cutout_sequences(device, sowilo::SamplerKind::Independent);
         cutout_sequences(device, sowilo::SamplerKind::Sobol);

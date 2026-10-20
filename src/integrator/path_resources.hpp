@@ -18,10 +18,10 @@ struct PathResources : SceneResources {
     runes::Buffer<runes::float4> camera;
     bool thin_lens{};
     FilmResponse film;
-    GpuLightSampler light_sampler;
+    PreparedLightSampler light_sampler;
     PreparedSampler sampler;
     std::uint32_t camera_medium{};
-    GpuFilter filter;
+    FilterDistribution filter;
     Camera camera_settings;
 };
 
