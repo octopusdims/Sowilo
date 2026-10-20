@@ -12,7 +12,7 @@ namespace {
 Float broadened_spread(std::uint32_t features, const BsdfParameters &material, F cone_spread) {
     // Opaque visibility does not evaluate coverage and needs no cone broadening.
     Var<float> result = cone_spread;
-    if (has_feature(features, SceneFeature::Cutouts))
+    if (has_feature(features, MaterialFeature::Cutouts))
         result.store(minimum(cone_spread + scattering_broadening(features, material), 2.f));
     return result.load();
 }
@@ -88,7 +88,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         cone_width.store(cone_width.load() + hit.t * cone_spread.load());
         auto surface = surface_interaction(
             scene, hit, -direction.load(), cone_width.load(),
-            (materials.features & mask_of({SceneFeature::SurfaceMapping, SceneFeature::Anisotropic})) != 0, shutter);
+            (materials.features & mask_of({MaterialFeature::SurfaceMapping, MaterialFeature::Anisotropic})) != 0,
+            shutter);
         if (scene.has_medium_interfaces) {
             const auto b = scene.instance_media->read(hit.instance_index);
             if_((extract<3>(b) & 1u) != 0u, [&] {
@@ -153,7 +154,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                 const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi.load());
                 const auto shadow_spread = broadened_spread(materials.features, material, cone_spread.load());
                 Var<runes::float3> emitted = light.radiance.load();
-                if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
+                if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
                     if_(light.endpoint.hit.load(), [&] {
                         const Ray connection{surface.position.load(), light.wi.load(), Float{0.f}, Float{ray_max}};
                         emitted.store(

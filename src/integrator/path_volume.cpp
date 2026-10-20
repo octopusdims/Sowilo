@@ -81,7 +81,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                         [&] {
                             const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
                             Var<runes::float3> emitted = light.radiance.load();
-                            if (lights.area.count && has_feature(materials.features, SceneFeature::Cutouts))
+                            if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
                                 if_(light.endpoint.hit.load(), [&] {
                                     const Ray connection{position, light.wi.load(), Float{0.f}, Float{ray_max}};
                                     emitted.store(

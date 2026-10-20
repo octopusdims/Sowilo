@@ -121,8 +121,8 @@ void run(Device &device) {
     check(scene.images.size() == 4 && scene.images[1].shared_pixels == 0u && scene.images[2].shared_pixels == 0u,
           "same linear image shares decoded pixels despite different channel and UV transform");
     auto table = upload_scene_materials(device, scene);
-    check(has_feature(table.features, SceneFeature::TextureGraph), "graph feature enabled");
-    check(has_feature(table.features, SceneFeature::SurfaceMapping), "mapping feature enabled");
+    check(has_feature(table.features, MaterialFeature::TextureGraph), "graph feature enabled");
+    check(has_feature(table.features, MaterialFeature::SurfaceMapping), "mapping feature enabled");
     check(scene.materials[8].normal_texture && scene.materials[9].bump_texture, "mapping roots loaded");
     check(require(table.textures.images.pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());

@@ -153,7 +153,7 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
         while_([&] { return bounce.load() <= max_depth; },
                [&] {
                    const auto random =
-                       path_sampling::sample_bounce(sampler, has_feature(materials.features, SceneFeature::Cutouts));
+                       path_sampling::sample_bounce(sampler, has_feature(materials.features, MaterialFeature::Cutouts));
                    const auto hit = trace_accepted(scene, materials,
                                                    Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}},
                                                    cone_width.load(), cone_spread.load(), random.cutout_raw.load(),

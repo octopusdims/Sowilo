@@ -31,7 +31,7 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
                           F cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
     HitState hit{trace_scene(scene, ray, shutter)};
-    if (has_feature(materials.features, SceneFeature::Cutouts)) {
+    if (has_feature(materials.features, MaterialFeature::Cutouts)) {
         Var<std::uint32_t> state = cutout_seed;
         while_([&] { return hit.hit.load(); },
                [&] {
@@ -56,7 +56,7 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
 inline Bool unoccluded(const GeometryResources &scene, const MaterialResources &materials, Ray shadow, F cone_width,
                        F cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return Bool{true};
-    if (!has_feature(materials.features, SceneFeature::Cutouts)) return !occluded_scene(scene, shadow, shutter);
+    if (!has_feature(materials.features, MaterialFeature::Cutouts)) return !occluded_scene(scene, shadow, shutter);
     const auto hit = trace_accepted(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter);
     return !hit.hit;
 }

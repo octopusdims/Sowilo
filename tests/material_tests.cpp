@@ -73,12 +73,14 @@ void host_validation(Device &device) {
     near(alpha[2][0], .000001, "remapped alpha .000001", 1e-6, 1e-11);
     near(alpha[3][0], .000001, "roughness lower clamp occurs before squaring", 1e-6, 1e-11);
     near(alpha[4][0], .16, "ordinary remapped roughness");
-    check(has_feature(table.features, SceneFeature::Plastic) && has_feature(table.features, SceneFeature::Checkers),
+    check(has_feature(table.features, MaterialFeature::Plastic) &&
+              has_feature(table.features, MaterialFeature::Checkers),
           "material shader feature flags");
     source.materials = {source.materials[0]};
     source.checkers.clear();
     const auto plain = upload_scene_materials(device, source);
-    check(!has_feature(plain.features, SceneFeature::Plastic) && !has_feature(plain.features, SceneFeature::Checkers),
+    check(!has_feature(plain.features, MaterialFeature::Plastic) &&
+              !has_feature(plain.features, MaterialFeature::Checkers),
           "plain material feature flags");
     check(require(plain.checker_indices.download())[0] == ~0u, "no-checker sentinel");
     const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
@@ -117,9 +119,9 @@ void host_validation(Device &device) {
                                        .k = {3.602f, 4.183f, 4.439f},
                                        .roughness = 0.f});
     const auto metals = upload_scene_materials(device, delta);
-    check(!has_feature(metals.features, SceneFeature::Plastic) &&
-              has_feature(metals.features, SceneFeature::Conductor) &&
-              has_feature(metals.features, SceneFeature::Dielectric),
+    check(!has_feature(metals.features, MaterialFeature::Plastic) &&
+              has_feature(metals.features, MaterialFeature::Conductor) &&
+              has_feature(metals.features, MaterialFeature::Dielectric),
           "smooth conductor and dielectric flags");
     check(require(metals.kinds.download())[0] == 3u && require(metals.kinds.download())[1] == 2u,
           "device kind tags for dielectric and conductor");
@@ -404,7 +406,7 @@ void transmission_values(Device &device) {
                      {.name = "scale", .value = {.5f, .5f, .5f}},
                      {.name = "product", .operation = TextureOperation::Scale, .first = 0, .second = 1}};
     const auto materials = upload_scene_materials(device, host);
-    check(has_feature(materials.features, SceneFeature::DiffuseTransmission),
+    check(has_feature(materials.features, MaterialFeature::DiffuseTransmission),
           "diffuse transmission feature specialization");
     auto output = device.create_buffer<float4>(4);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
@@ -462,9 +464,9 @@ void layered_values(Device &device) {
     host.materials.push_back(metal);
     host.textures.push_back({.name = "metal color", .value = {.36f, .64f, 1.f}});
     const auto materials = upload_scene_materials(device, host);
-    check(has_feature(materials.features, SceneFeature::CoatedDiffuse) &&
-              has_feature(materials.features, SceneFeature::CoatedConductor) &&
-              has_feature(materials.features, SceneFeature::LayerScattering),
+    check(has_feature(materials.features, MaterialFeature::CoatedDiffuse) &&
+              has_feature(materials.features, MaterialFeature::CoatedConductor) &&
+              has_feature(materials.features, MaterialFeature::LayerScattering),
           "layer feature flags");
     auto output = device.create_buffer<float4>(9);
     Kernel1D kernel = [&](BufferWrite<float4> out) {

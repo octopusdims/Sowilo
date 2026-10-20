@@ -1,7 +1,7 @@
 #pragma once
 #include "core/runes.hpp"
 #include "surface/material.hpp"
-#include "surface/scene_feature.hpp"
+#include "surface/material_feature.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/resources.hpp"
 #include <limits>
@@ -45,7 +45,7 @@ inline UInt resolve_material(const MaterialResources &materials, U root, const S
         if_(materials.kinds->read(index.load()) != material_tag(MaterialKind::Mix), [&] { break_(); });
         const auto node = materials.mix_roots->read(index.load());
         Var<float> amount = materials.mix_amounts->read(index.load());
-        if (has_feature(materials.features, SceneFeature::TextureGraph))
+        if (has_feature(materials.features, MaterialFeature::TextureGraph))
             if_(extract<3>(node) != 0u, [&] {
                 amount.store(extract<0>(texture_value(materials.textures, extract<2>(node), extract<3>(node), surface.uv.load(),
                                                       surface.footprint_u.load(), surface.footprint_v.load())));
@@ -83,7 +83,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
     const auto absorption = materials.absorption_thickness->read(index);
     const auto parameters = materials.alpha_eta->read(index);
     Var<float> alpha{extract<0>(parameters)};
-    if (has_feature(materials.features, SceneFeature::TextureGraph)) {
+    if (has_feature(materials.features, MaterialFeature::TextureGraph)) {
         const auto roots = materials.texture_roots->read(index);
         if (materials.color_maps)
             if_(extract<1>(roots) != 0u, [&] {
@@ -109,7 +109,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
     }
     BsdfParameters result{materials.kinds->read(index), color.load(),          xyz(absorption), alpha.load(),
                           extract<1>(parameters),       extract<3>(absorption)};
-    if (has_feature(materials.features, SceneFeature::Anisotropic)) {
+    if (has_feature(materials.features, MaterialFeature::Anisotropic)) {
         const auto axes = materials.axis_roughness->read(index);
         const auto roots = materials.axis_roots->read(index);
         auto axis = [&](F constant, U offset, U count) {
@@ -157,11 +157,11 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
                     result.absorption.store(scale(result.absorption.load(), 1.f / result.eta.load()));
                 });
             });
-    if (has_feature(materials.features, SceneFeature::DiffuseTransmission))
+    if (has_feature(materials.features, MaterialFeature::DiffuseTransmission))
         if_(result.kind.load() == material_tag(MaterialKind::DiffuseTransmission), [&] {
             const auto transmission = materials.transmission->read(index);
             Var<runes::float3> transmittance = xyz(transmission);
-            if (has_feature(materials.features, SceneFeature::TextureGraph)) {
+            if (has_feature(materials.features, MaterialFeature::TextureGraph)) {
                 const auto roots = materials.transmission_roots->read(index);
                 if_(extract<1>(roots) != 0u, [&] {
                     transmittance.store(texture_value(materials.textures, extract<0>(roots), extract<1>(roots),

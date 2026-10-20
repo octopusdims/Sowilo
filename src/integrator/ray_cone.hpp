@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface/scattering.hpp"
-#include "surface/scene_feature.hpp"
+#include "surface/material_feature.hpp"
 #include "surface/material_kind.hpp"
 
 namespace sowilo::dsl {
@@ -9,11 +9,11 @@ namespace sowilo::dsl {
 inline Float scattering_broadening(std::uint32_t features, const BsdfParameters &material) {
     Var<float> result = 1.f;
     Var<float> alpha = material.alpha.load();
-    if (has_feature(features, SceneFeature::Anisotropic)) alpha.store(maximum(alpha.load(), alpha_y(material)));
-    if (has_feature(features, SceneFeature::Plastic))
+    if (has_feature(features, MaterialFeature::Anisotropic)) alpha.store(maximum(alpha.load(), alpha_y(material)));
+    if (has_feature(features, MaterialFeature::Plastic))
         if_(material.kind.load() == material_tag(MaterialKind::Plastic),
             [&] { result.store(2.f * sqrt(alpha.load())); });
-    if (has_feature(features, SceneFeature::Conductor))
+    if (has_feature(features, MaterialFeature::Conductor))
         if_(material.kind.load() == material_tag(MaterialKind::Conductor),
             [&] { result.store(2.f * sqrt(alpha.load())); });
     return result.load();

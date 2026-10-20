@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface/material_kind.hpp"
-#include "surface/scene_feature.hpp"
+#include "surface/material_feature.hpp"
 #include "surface/matte.hpp"
 #include "surface/plastic.hpp"
 #include "surface/conductor.hpp"
@@ -12,11 +12,11 @@
 
 namespace sowilo::dsl {
 
-inline constexpr auto coating_features = mask_of({SceneFeature::CoatedDiffuse, SceneFeature::CoatedConductor});
+inline constexpr auto coating_features = mask_of({MaterialFeature::CoatedDiffuse, MaterialFeature::CoatedConductor});
 inline constexpr auto non_matte_features =
-    mask_of({SceneFeature::Plastic, SceneFeature::Conductor, SceneFeature::Dielectric, SceneFeature::CoatedDiffuse,
-             SceneFeature::DiffuseTransmission, SceneFeature::CoatedConductor, SceneFeature::Interface,
-             SceneFeature::ThinDielectric});
+    mask_of({MaterialFeature::Plastic, MaterialFeature::Conductor, MaterialFeature::Dielectric,
+             MaterialFeature::CoatedDiffuse, MaterialFeature::DiffuseTransmission, MaterialFeature::CoatedConductor,
+             MaterialFeature::Interface, MaterialFeature::ThinDielectric});
 
 inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &material, const Surface &surface, V3 wi,
                                 TransportMode mode = TransportMode::Radiance) {
@@ -26,27 +26,27 @@ inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &ma
         material.kind.load() == material_tag(MaterialKind::Matte),
         [&] { result.store(evaluate_matte(material, surface, wi, mode)); },
         [&] {
-            if (has_feature(features, SceneFeature::Plastic))
+            if (has_feature(features, MaterialFeature::Plastic))
                 if_(material.kind.load() == material_tag(MaterialKind::Plastic),
                     [&] { result.store(evaluate_plastic(material, surface, wi, mode)); });
-            if (has_feature(features, SceneFeature::Conductor))
+            if (has_feature(features, MaterialFeature::Conductor))
                 if_(material.kind.load() == material_tag(MaterialKind::Conductor),
                     [&] { result.store(evaluate_conductor(material, surface, wi, mode)); });
-            if (has_feature(features, SceneFeature::Dielectric))
+            if (has_feature(features, MaterialFeature::Dielectric))
                 if_(material.kind.load() == material_tag(MaterialKind::Dielectric),
                     [&] { result.store(evaluate_dielectric(material, surface, wi, mode)); });
-            if (has_feature(features, SceneFeature::CoatedDiffuse))
+            if (has_feature(features, MaterialFeature::CoatedDiffuse))
                 if_(material.kind.load() == material_tag(MaterialKind::CoatedDiffuse), [&] {
                     result.store(coating::evaluate(material, surface, wi, mode, false,
-                                                   has_feature(features, SceneFeature::LayerScattering)));
+                                                   has_feature(features, MaterialFeature::LayerScattering)));
                 });
-            if (has_feature(features, SceneFeature::DiffuseTransmission))
+            if (has_feature(features, MaterialFeature::DiffuseTransmission))
                 if_(material.kind.load() == material_tag(MaterialKind::DiffuseTransmission),
                     [&] { result.store(evaluate_diffuse_transmission(material, surface, wi, mode)); });
-            if (has_feature(features, SceneFeature::CoatedConductor))
+            if (has_feature(features, MaterialFeature::CoatedConductor))
                 if_(material.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
                     result.store(coating::evaluate(material, surface, wi, mode, true,
-                                                   has_feature(features, SceneFeature::LayerScattering)));
+                                                   has_feature(features, MaterialFeature::LayerScattering)));
                 });
         });
     return result;
@@ -60,30 +60,30 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
         material.kind.load() == material_tag(MaterialKind::Matte),
         [&] { result.store(sample_matte(material, surface, u, v, mode)); },
         [&] {
-            if (has_feature(features, SceneFeature::Plastic))
+            if (has_feature(features, MaterialFeature::Plastic))
                 if_(material.kind.load() == material_tag(MaterialKind::Plastic),
                     [&] { result.store(sample_plastic(material, surface, component, u, v, mode)); });
-            if (has_feature(features, SceneFeature::Conductor))
+            if (has_feature(features, MaterialFeature::Conductor))
                 if_(material.kind.load() == material_tag(MaterialKind::Conductor),
                     [&] { result.store(sample_conductor(material, surface, component, u, v, mode)); });
-            if (has_feature(features, SceneFeature::Dielectric))
+            if (has_feature(features, MaterialFeature::Dielectric))
                 if_(material.kind.load() == material_tag(MaterialKind::Dielectric),
                     [&] { result.store(sample_dielectric(material, surface, component, u, v, mode)); });
-            if (has_feature(features, SceneFeature::ThinDielectric))
+            if (has_feature(features, MaterialFeature::ThinDielectric))
                 if_(material.kind.load() == material_tag(MaterialKind::ThinDielectric),
                     [&] { result.store(sample_thin_dielectric(material, surface, component)); });
-            if (has_feature(features, SceneFeature::CoatedDiffuse))
+            if (has_feature(features, MaterialFeature::CoatedDiffuse))
                 if_(material.kind.load() == material_tag(MaterialKind::CoatedDiffuse), [&] {
                     result.store(coating::sample(material, surface, component, u, v, mode, false,
-                                                 has_feature(features, SceneFeature::LayerScattering)));
+                                                 has_feature(features, MaterialFeature::LayerScattering)));
                 });
-            if (has_feature(features, SceneFeature::DiffuseTransmission))
+            if (has_feature(features, MaterialFeature::DiffuseTransmission))
                 if_(material.kind.load() == material_tag(MaterialKind::DiffuseTransmission),
                     [&] { result.store(sample_diffuse_transmission(material, surface, component, u, v, mode)); });
-            if (has_feature(features, SceneFeature::CoatedConductor))
+            if (has_feature(features, MaterialFeature::CoatedConductor))
                 if_(material.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
                     result.store(coating::sample(material, surface, component, u, v, mode, true,
-                                                 has_feature(features, SceneFeature::LayerScattering)));
+                                                 has_feature(features, MaterialFeature::LayerScattering)));
                 });
         });
     return result;

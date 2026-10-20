@@ -5,7 +5,7 @@
 namespace sowilo::dsl {
 
 inline void map_surface(const MaterialResources &materials, U index, Surface &surface) {
-    if (!has_feature(materials.features, SceneFeature::SurfaceMapping)) return;
+    if (!has_feature(materials.features, MaterialFeature::SurfaceMapping)) return;
     const auto roots = materials.mapping_roots->read(index);
     surface.mapping_branch.store(0u);
     if_(dot3(surface.raw_ns.load(), surface.ns.load()) < 0.f, [&] { surface.mapping_branch.store(4u); });
