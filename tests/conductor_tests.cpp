@@ -5,7 +5,7 @@
 namespace {
 
 // Independent FP64 complex Snell/Fresnel evaluation, rather than the real
-// arithmetic rearrangement used by the GPU implementation.
+// arithmetic rearrangement used by the DSL implementation.
 double complex_fresnel(double cosine, double eta, double k) {
     const std::complex<double> index{eta, k};
     const auto ct = std::sqrt(1. - (1. - cosine * cosine) / (index * index));
@@ -62,7 +62,7 @@ void numerical_values(Device &device) {
     c.alpha = 0.;
     append(c); // Exact smooth limit stays discrete.
     c.alpha = -1.;
-    append(c); // Defensive rejection of invalid GPU parameters.
+    append(c); // Defensive rejection of invalid DSL parameters.
     c = metal();
     c.wo = {1, 0, 0};
     append(c);

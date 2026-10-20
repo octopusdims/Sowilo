@@ -31,7 +31,7 @@ void near(double actual, double expected, const std::string &message, double rel
 }
 
 // Independent double-precision reference utilities. No CPU reference calls
-// the DSL helpers or the GPU runtime.
+// the DSL helpers or the Runes runtime.
 constexpr double pi = std::numbers::pi;
 struct V {
     double x = 0, y = 0, z = 0;

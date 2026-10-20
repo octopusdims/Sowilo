@@ -447,7 +447,7 @@ void self_intersection_regression(runes::Device &device) {
     check(new_hits == 0u, "scale-aware ray offset self-intersects the large plane");
     check(std::abs(before / count - 1.00420346097) < 1e-5,
           "diagnostic samples differ from independent PCG Lambert estimate");
-    // The old method need not fail on another GPU; only the new visibility is a contract.
+    // The old method need not fail on another device; only the new visibility is a contract.
     std::cout << "large-plane visibility: legacy false hits=" << old_hits << ", t=[" << (old_hits ? min_t : 0.f) << ','
               << max_t << "], new false hits=" << new_hits << ", unoccluded estimator=" << before / count
               << ", legacy=" << after_legacy / count << '\n';

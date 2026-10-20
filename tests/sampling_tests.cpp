@@ -49,7 +49,7 @@ void vectors() {
     std::uint32_t state = 0;
     for (const auto expected : sequence) check(sowilo::sampling::pcg_step(state) == expected, "PCG state sequence");
     // Fixed unscrambled Sobol words from the pinned Joe-Kuo matrices verify the
-    // additional dimensions independently of the CPU/GPU shared lookup table.
+    // additional dimensions independently of the host/device shared lookup table.
     constexpr std::array<std::uint32_t, 3> dimensions{32u, 63u, 127u};
     constexpr std::array<std::uint32_t, 3> high_bit{0xe4014db3u, 0x121d6761u, 0xa0e541bfu};
     constexpr std::array<std::uint32_t, 3> all_bits{0x4f67f005u, 0x5ff5f5dfu, 0x1fb9cea9u};
@@ -111,7 +111,7 @@ void device_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t see
                 const auto expected = static_cast<float>(raw >> 8u) * 0x1p-24f;
                 check(actual >= 0.f && actual < 1.f, "random number outside [0,1)");
                 check(std::bit_cast<std::uint32_t>(actual) == std::bit_cast<std::uint32_t>(expected),
-                      "CPU/GPU sampler mismatch");
+                      "host/device sampler mismatch");
                 if (d >= 2 && pos == 0)
                     check(all_raw[(p * samples + s) * 4 + k] == raw,
                           "bounce source selection must retain all 32 bits of its existing draw");
@@ -157,7 +157,7 @@ void device_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t see
                 kind == sowilo::SamplerKind::Independent ? rng.next_u32() : sowilo::sampling::sobol_word(seed, p, s, 0);
             expected += static_cast<float>(raw >> 8u) * 0x1p-24f;
         }
-        check(one_batch[p] == expected, "GPU sample sum differs from CPU sequence");
+        check(one_batch[p] == expected, "device sample sum differs from CPU sequence");
     }
 }
 void sobol_sequence(Device &device) {
@@ -181,7 +181,7 @@ void sobol_sequence(Device &device) {
     for (unsigned s = 0; s < samples; ++s)
         for (unsigned d = 0; d < dimensions; ++d)
             check(values[s * dimensions + d] == sowilo::sampling::sobol_word(seed, 7, sample_indices[s], d),
-                  "Sobol CPU/GPU mismatch including fallback dimensions");
+                  "Sobol host/device mismatch including fallback dimensions");
     check(sowilo::sampling::sobol_word(seed, 7, 0, 0) !=
               sowilo::sampling::sobol_word(static_cast<std::uint32_t>(seed), 7, 0, 0),
           "Sobol seed high bits ignored");
@@ -242,7 +242,7 @@ int main(int argc, char **argv) {
         cutout_sequences(device, sowilo::SamplerKind::Independent);
         cutout_sequences(device, sowilo::SamplerKind::Sobol);
         std::cout
-            << "PCG vectors, Independent/Sobol CPU/GPU sequences, path dimensions and batch/group invariance passed\n";
+            << "PCG vectors, Independent/Sobol host/device sequences, path dimensions and batch/group invariance passed\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

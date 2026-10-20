@@ -79,7 +79,7 @@ struct Fake {
                     ++waits;
                     time = std::min(ready, time + timeout);
                     if (time < ready) return {};
-                    if (fail) throw std::runtime_error("GPU failure");
+                    if (fail) throw std::runtime_error("submission failure");
                     const auto n = pending, first = completed;
                     pending = 0;
                     completed += n;
@@ -136,7 +136,7 @@ void cadence_tests() {
     check(visible.progress.front() == 0 && visible.progress.back() == 500, "progress endpoints missing");
     for (std::size_t i = 1; i + 1 < visible.progress_times.size(); ++i)
         check(visible.progress_times[i] - visible.progress_times[i - 1] >= 100., "progress exceeded 10 Hz");
-    check(visible.image_times.front() == 1., "first frame waited beyond GPU completion");
+    check(visible.image_times.front() == 1., "first frame waited beyond submission completion");
     check(visible.ms() == 500., "completion waiting inserted idle time");
     Fake fast;
     fast.per_sample_ms = .1;

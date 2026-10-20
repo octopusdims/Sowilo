@@ -33,7 +33,7 @@ an expected 0.4 column probability to about 0.413.
 The alias table is padded to a power of two, with zero-weight padding that
 aliases actual pixels. Every bucket therefore has the same number of possible
 24-bit inputs, including for non-power-of-two image sizes. Tests exhaust all
-2^24 bucket inputs for a 3000×2000 map and compare CPU/GPU sampling probabilities.
+2^24 bucket inputs for a 3000×2000 map and compare host/device sampling probabilities.
 Maps are limited to 2^24 actual pixels; extra table storage is less than 2×.
 
 The shared environment suite checks normalization, rotations, black and disabled

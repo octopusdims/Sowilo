@@ -4,7 +4,7 @@
 namespace {
 
 // FP64 reference in terms of Snell's law and the solid-angle Jacobian.
-// It does not use the GPU normal sampler to integrate the proposal density.
+// It does not use the DSL normal sampler to integrate the proposal density.
 Eval reference(const Case &c, V wi, bool importance = false) {
     if (c.alpha <= 0 || c.eta == 1) return {};
     const Frame frame{c.ns, c.wo};

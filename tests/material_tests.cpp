@@ -122,7 +122,7 @@ void host_validation(Device &device) {
               has_feature(metals.features, SceneFeature::Dielectric),
           "smooth conductor and dielectric flags");
     check(require(metals.kinds.download())[0] == 3u && require(metals.kinds.download())[1] == 2u,
-          "GPU kind tags for dielectric and conductor");
+          "device kind tags for dielectric and conductor");
     near(require(metals.alpha_eta.download())[0][1], 1.5, "dielectric IOR");
     near(require(metals.colors.download())[1][0], .155, "conductor eta packed in color");
     near(require(metals.absorption_thickness.download())[1][0], 3.602, "conductor k packed in absorption");
@@ -277,9 +277,9 @@ void device_values(Device &device) {
         near(actual[i * 5 + 2][0], u, "interpolated U");
         near(actual[i * 5 + 2][1], v, "interpolated V");
         const auto roughness = std::max(double(m.roughness), .001);
-        near(actual[i * 5 + 2][2], m.remap_roughness ? roughness * roughness : roughness, "GPU consumes mapped alpha",
-             1e-6, 1e-11);
-        near(actual[i * 5 + 2][3], m.ior, "GPU consumes IOR");
+        near(actual[i * 5 + 2][2], m.remap_roughness ? roughness * roughness : roughness,
+             "device consumes mapped alpha", 1e-6, 1e-11);
+        near(actual[i * 5 + 2][3], m.ior, "device consumes IOR");
         Vec3 color = m.color;
         if (m.checker_index) {
             const auto &checker = source.checkers[*m.checker_index];
@@ -293,11 +293,11 @@ void device_values(Device &device) {
         near(actual[i * 5 + 3][0], color[0], "filtered material color R");
         near(actual[i * 5 + 3][1], color[1], "filtered material color G");
         near(actual[i * 5 + 3][2], color[2], "filtered material color B");
-        check(actual[i * 5 + 3][3] == (m.kind == MaterialKind::Plastic ? 1 : 0), "GPU consumes material kind");
-        near(actual[i * 5 + 4][0], m.absorption[0], "GPU absorption R");
-        near(actual[i * 5 + 4][1], m.absorption[1], "GPU absorption G");
-        near(actual[i * 5 + 4][2], m.absorption[2], "GPU absorption B");
-        near(actual[i * 5 + 4][3], m.thickness, "GPU coating thickness");
+        check(actual[i * 5 + 3][3] == (m.kind == MaterialKind::Plastic ? 1 : 0), "device consumes material kind");
+        near(actual[i * 5 + 4][0], m.absorption[0], "device absorption R");
+        near(actual[i * 5 + 4][1], m.absorption[1], "device absorption G");
+        near(actual[i * 5 + 4][2], m.absorption[2], "device absorption B");
+        near(actual[i * 5 + 4][3], m.thickness, "device coating thickness");
     }
 }
 void image_values(Device &device) {

@@ -166,8 +166,8 @@ void bsdf_values(Device &device) {
                   label + " accepted sample must reflect about the geometric surface");
         near(dot(direction, direction), dot(reference_direction, reference_direction) > 0 ? 1. : 0.,
              label + " unit or null sample", 1e-5);
-        // Evaluate the uploaded material at the *actual* GPU direction; narrow
-        // alpha=.001 lobes amplify tiny CPU/GPU trigonometric differences.
+        // Evaluate the uploaded material at the *actual* device direction; narrow
+        // alpha=.001 lobes amplify tiny host/device trigonometric differences.
         const auto reference_sample = evaluate(c, direction);
         for (unsigned channel = 0; channel < 3; ++channel) {
             const auto weight = reference_sample.pdf > 0 ? reference_sample.f[channel] *
@@ -278,7 +278,7 @@ void energy_conservation(Device &device) {
         std::cout << "plastic energy alpha=" << materials[material].alpha << " cos_o=" << materials[material].wo.z
                   << " samples=" << samples << " mean=" << mean << " standard_error=" << standard_error
                   << " upper=" << upper << " CPU=" << reference << " nulls=" << nulls << '\n';
-        near(mean, reference, "plastic GPU/CPU integrated reflectance", 8e-4, 2e-5);
+        near(mean, reference, "plastic device/reference integrated reflectance", 8e-4, 2e-5);
         check(mean > 0. && mean <= upper,
               "plastic hemispherical reflectance exceeds 1 plus five estimated standard errors");
     }

@@ -235,7 +235,7 @@ void residual_tracking(Device &device, unsigned count) {
     auto output = device.create_buffer<float3>(count * fields);
     auto status = device.create_buffer<std::uint32_t>(count);
     // Each group records only four original row expressions. The host selection
-    // bounds Callable expansion for both upload adapters without a GPU mode branch.
+    // bounds Callable expansion for both upload adapters without a runtime mode branch.
     // Keep invalid sticky across dispatches, exactly as in the original one-kernel
     // call order; group zero initializes it before any status-buffer read.
     for (unsigned group = 0; group < 3u; ++group) {

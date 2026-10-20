@@ -196,7 +196,7 @@ means, logical image transfer bytes, and GPU time when available. Run it alone
 with validation disabled; it is a conversion measurement, not an end-to-end
 render speedup or a driver-allocation measurement.
 
-`tests/film_response_tests.cpp` additionally integrates 131071 native GPU inputs
+`tests/film_response_tests.cpp` additionally integrates 131071 device inputs
 per pixel against an independently accumulated FP64 reference. It covers
 repeated fractional values, a bright sample followed by dim paths, signed
 cancellation and 40-bit input ranges; it checks both components for whole versus

@@ -172,7 +172,7 @@ void attributes_and_expressions(Device &device) {
         const auto p = index_points[i];
         const float expected = sample(nanovdb::Vec3f(p[0], p[1], p[2]));
         check(std::abs(results[i][0] - expected) < 2e-6f, "transformed attribute differs from official NanoVDB");
-        check(results[i][0] == results[i][1] && results[i][0] == results[i][2], "scalar GPU result not replicated");
+        check(results[i][0] == results[i][1] && results[i][0] == results[i][2], "scalar device result not replicated");
         const float t = .5f * expected + .5f;
         check(std::abs(rgbs[i][0] - t) < 2e-6f && std::abs(rgbs[i][1] - (-.25f * expected + .4f)) < 2e-6f &&
                   std::abs(rgbs[i][2] - expected) < 2e-6f,

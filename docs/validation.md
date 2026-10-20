@@ -251,7 +251,7 @@ headless, AOV and preview EXRs byte for byte.
   diagnostics; independent OBJ repair tests preserve nondegenerate geometry.
 - AOV hits, positions, normals and UVs against independent CPU intersections;
   robust ray origins, grazing directions, transforms and nearby blockers.
-- PCG CPU/GPU agreement; matte and Plastic sample/evaluate/PDF agreement and
+- PCG host/device agreement; matte and Plastic sample/evaluate/PDF agreement and
   energy checks; roughness 0.001; checker footprints; environment and area PDFs.
 - NEE/MIS, terminal emission depth, analytic Lambert transport, finite arithmetic
   and failure state; identical accumulation across batches and threadgroup shapes.
@@ -266,7 +266,7 @@ diagnostic does not retroactively turn an earlier failure into a pass.
 Automatic scheduling is covered by `sowilo.render_session` using a fake clock
 and controlled completion profiles: first sample, EWMA counts, caps and tails,
 progress independence, preview throttling and final frame, missing drawables,
-event polling during GPU work, cancellation and failure. Native integrator
+event polling during backend work, cancellation and failure. Native integrator
 checks reject stale views, pending reads and duplicate submissions, compare
 sequential sums/AOVs across groupings, and reject rendering after a diagnostic
 checkpoint reports numeric failure.

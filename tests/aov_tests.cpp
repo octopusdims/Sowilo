@@ -32,7 +32,7 @@ void near(double actual, double expected, const std::string &message, double tol
           message + ": actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected));
 }
 // The CPU reference uses double arithmetic directly from HostScene, without
-// downloading shading buffers or calling the GPU camera/interaction helpers.
+// downloading shading buffers or calling the DSL camera/interaction helpers.
 struct D {
     double x{}, y{}, z{};
 };
@@ -149,7 +149,7 @@ void compare(const HostScene &scene, const AovImage &image, const std::string &l
             if (actual.instance_index != expected.triangle->instance ||
                 actual.primitive_index != expected.triangle->primitive) {
                 // Cornell's wall/ceiling intersection lies exactly on some pixel
-                // centers. Validate the GPU-selected primitive independently and
+                // centers. Validate the device-selected primitive independently and
                 // require it to tie the closest distance, without assuming tie order.
                 const auto selected = std::find_if(mesh.begin(), mesh.end(), [&](const auto &t) {
                     return t.instance == actual.instance_index && t.primitive == actual.primitive_index;

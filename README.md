@@ -227,7 +227,7 @@ Preview attempts to show the first completed 1 SPP result immediately, then
 shows the latest completed result at most 30 times per second. Intermediate
 images may be skipped; normal completion forces a final presentation attempt.
 A minimized window or unavailable drawable does not stop sampling. Window events
-are handled at most 5 ms apart while waiting for a sampling submission; GPU
+are handled at most 5 ms apart while waiting for a sampling submission; backend
 completion wakes the wait immediately.
 These are scheduling targets, not hard latency guarantees.
 
