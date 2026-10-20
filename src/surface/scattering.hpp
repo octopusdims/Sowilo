@@ -61,6 +61,7 @@ struct BsdfParameters {
     Var<float> phase_g = 0.f;
     // Negative means isotropic, retaining legacy callers' alpha semantics.
     Var<float> alpha_v = -1.f;
+    Var<bool> zero_absorption = false;
     void store(const BsdfParameters &other) {
         kind.store(other.kind.load());
         color.store(other.color.load());
@@ -73,6 +74,7 @@ struct BsdfParameters {
         layer_albedo.store(other.layer_albedo.load());
         phase_g.store(other.phase_g.load());
         alpha_v.store(other.alpha_v.load());
+        zero_absorption.store(other.zero_absorption.load());
     }
 };
 

@@ -252,6 +252,15 @@ checker supplies the color input; its `even`, `odd`, UV scale and UV offset are
 retained for the renderer's filtered checker evaluation. The loader does not
 replace the procedural texture with an image or apply filtering on the CPU.
 
+Material preparation classifies plastic with exactly zero absorption (including
+signed zero) and thickness at most `FLT_MAX / 4,000,000` for unit-transmission
+specialization. The conservative thickness bound preserves the original formula
+when a grazing path could overflow. All eligible scenes omit absorption arithmetic
+at recording time; mixed scenes carry a four-byte classification per material,
+resolved with the selected mix leaf. Scenes without eligible plastic retain the
+original formula. This internal classification does not change the scene format,
+Fresnel terms, sampling probabilities, or roughness and color texture evaluation.
+
 An image color texture uses `{"id":"cover", "type":"image",
 "filename":"textures/cover.pfm", "coordinates":{"type":"uv_mapping",
 "scale":[1,1], "offset":[0,0]}}`. Reference its ID with `color_texture`.

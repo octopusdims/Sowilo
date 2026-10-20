@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <limits>
 
 namespace sowilo {
 
@@ -44,6 +45,14 @@ struct Material {
     float mix_amount{.5f};
     std::optional<FloatTextureRef> mix_texture;
 };
+
+// Keep the original 0 * infinity behavior for extreme optical thickness.
+[[nodiscard]] inline bool zero_absorption_plastic(const Material &material) {
+    return material.kind == MaterialKind::Plastic &&
+           material.absorption[0] == 0.f && material.absorption[1] == 0.f &&
+           material.absorption[2] == 0.f && material.thickness >= 0.f &&
+           material.thickness <= std::numeric_limits<float>::max() / 4'000'000.f;
+}
 
 // The bound is also the maximum number of stochastic branch selections on the device.
 inline unsigned validate_material_graph(const std::vector<Material> &materials) {

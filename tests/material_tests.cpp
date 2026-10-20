@@ -8,6 +8,7 @@
 #include "test_device.hpp"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -689,6 +690,91 @@ void material_dispatch_contract(Device &device) {
                 near(a[i * rows + row][lane], b[i * rows + row][lane], "uploaded material BSDF dispatch", 0, 0);
     }
 }
+
+void plastic_absorption_contract(Device &device) {
+    const auto bound = std::numeric_limits<float>::max() / 4'000'000.f;
+    Material zero{.kind = MaterialKind::Plastic};
+    check(zero_absorption_plastic(zero), "zero plastic classification");
+    zero.absorption = {-0.f, 0.f, -0.f};
+    zero.thickness = bound;
+    check(zero_absorption_plastic(zero), "signed zero and safe thickness boundary");
+    auto unsafe = zero;
+    unsafe.thickness = std::nextafter(bound, INFINITY);
+    check(!zero_absorption_plastic(unsafe), "unsafe thickness must retain original formula");
+    auto overflow = zero;
+    overflow.thickness = std::numeric_limits<float>::max();
+    check(!zero_absorption_plastic(overflow), "overflowing optical paths must retain zero times infinity");
+    auto absorbing = zero;
+    absorbing.thickness = .01f;
+    absorbing.absorption[0] = std::numeric_limits<float>::denorm_min();
+    check(!zero_absorption_plastic(absorbing), "nonzero absorption must not be rounded away");
+
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        HostScene host;
+        zero.thickness = mode == 0 ? bound : .01f;
+        host.materials = mode == 0 ? std::vector{zero} : mode == 1 ? std::vector{absorbing, unsafe, overflow}
+                                                                  : std::vector{zero, absorbing, unsafe, overflow};
+        host.textures = {{.name = "plastic color", .value = {.2f, .5f, .8f}},
+                         {.name = "plastic roughness", .value_type = TextureValue::Float,
+                          .value = {.12f, .12f, .12f}}};
+        for (auto &material : host.materials) {
+            material.color_texture = ColorTextureRef{0u};
+            material.roughness_texture = FloatTextureRef{1u};
+        }
+        if (mode == 2) {
+            Material mix{.kind = MaterialKind::Mix};
+            mix.first_material = 0;
+            mix.second_material = 1;
+            host.materials.push_back(mix);
+            mix.first_material = 4;
+            mix.second_material = 3;
+            host.materials.push_back(mix);
+        }
+        const auto materials = upload_scene_materials(device, host);
+        check(has_feature(materials.features, MaterialFeature::ZeroAbsorptionPlastic) == (mode != 1),
+              "zero plastic scene feature");
+        check(!materials.zero_absorption.empty() == (mode == 2), "classification buffer only for mixed materials");
+        constexpr unsigned draws = 16, rows = 3;
+        const auto count = static_cast<unsigned>(host.materials.size()) * draws;
+        auto output = device.create_buffer<float4>(count * rows * 2);
+        Kernel1D kernel = [&](BufferWrite<float4> out) {
+            using namespace sowilo::dsl;
+            const auto id = dispatch_id().x;
+            const auto draw = (cast<float>(id % draws) + .5f) / float(draws);
+            Var<float> cosine = draw * draw;
+            if_(id % draws == 0u, [&] { cosine.store(2e-8f); });
+            auto surface = coating::bottom_surface(normalized(make_float3(.2f, .1f, cosine.load())));
+            const auto leaf = resolve_material(materials, id / draws, surface, draw);
+            const auto loaded = material_parameters(materials, leaf, surface);
+            BsdfParameters m{UInt{0u}, Float3{float3{}}, Float3{float3{}}, Float{0.f}, Float{1.f}, Float{0.f}};
+            m.store(loaded); // Copy must retain the selected mix leaf's classification.
+            const auto wi = normalized(make_float3(.3f, .2f, cosine.load()));
+            for (unsigned reference = 0; reference < 2; ++reference) {
+                const auto policy = reference ? PlasticAbsorption::Full : plastic_absorption(materials.features);
+                const auto evaluation = evaluate_plastic(m, surface, wi, TransportMode::Radiance, policy);
+                const auto sampled = sample_plastic(m, surface, draw, Float{.3f}, Float{.7f},
+                                                    TransportMode::Radiance, policy);
+                const auto base = (id * 2u + reference) * rows;
+                out.write(base, pack(evaluation.f.load(), evaluation.pdf.value.load()));
+                out.write(base + 1u, pack(sampled.wi.load(), sampled.pdf.value.load()));
+                out.write(base + 2u, pack(sampled.weight.load(), cast<float>(sampled.flags.load())));
+            }
+        };
+        const auto pipeline = require(device.compile(kernel));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), count));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (unsigned i = 0; i < count; ++i)
+            for (unsigned row = 0; row < rows; ++row)
+                for (unsigned c = 0; c < 4; ++c) {
+                    const auto a = values[(i * 2) * rows + row][c];
+                    const auto b = values[(i * 2 + 1) * rows + row][c];
+                    check(std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b),
+                          "plastic absorption specialization must preserve exact values");
+                }
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -702,6 +788,7 @@ int main(int argc, char **argv) {
         layered_values(device);
         extended_materials(device);
         material_dispatch_contract(device);
+        plastic_absorption_contract(device);
         anisotropic_normal_moments(device);
         std::cout << checks << " material and UV footprint checks passed\n";
         return 0;

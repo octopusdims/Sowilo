@@ -35,6 +35,7 @@ struct MaterialPreparation::Impl {
     std::vector<runes::uint4> axis_roots, mix_roots;
     std::vector<float> mix_amounts;
     std::vector<runes::uint2> alpha_roots;
+    std::vector<std::uint32_t> zero_absorption;
 
     void enable(bool condition, MaterialFeature feature) {
         if (condition) result.features |= static_cast<std::uint32_t>(feature);
@@ -75,7 +76,12 @@ struct MaterialPreparation::Impl {
     }
 
     void pack() {
+        bool zero_plastic = false, full_plastic = false;
         for (const auto &material : materials) {
+            const auto zero = zero_absorption_plastic(material);
+            zero_absorption.push_back(zero ? 1u : 0u);
+            zero_plastic |= zero;
+            full_plastic |= material.kind == MaterialKind::Plastic && !zero;
             const auto where = "material '" + material.name + "'";
             const bool conductor = material.kind == MaterialKind::Conductor;
             const bool thin = material.kind == MaterialKind::ThinDielectric;
@@ -169,12 +175,16 @@ struct MaterialPreparation::Impl {
         }
         enable(!textures.checkers.empty(), MaterialFeature::Checkers);
         enable(!textures.images.empty(), MaterialFeature::Images);
+        enable(zero_plastic, MaterialFeature::ZeroAbsorptionPlastic);
+        enable(zero_plastic && full_plastic, MaterialFeature::MixedPlasticAbsorption);
     }
     MaterialResources upload(const runes::Device &device) {
         result.colors = check_runes(device.create_buffer<runes::float3>(colors));
         result.absorption_thickness = check_runes(device.create_buffer<runes::float4>(absorption_thickness));
         result.alpha_eta = check_runes(device.create_buffer<runes::float2>(alpha_eta));
         result.kinds = check_runes(device.create_buffer<std::uint32_t>(kinds));
+        if (has_feature(result.features, MaterialFeature::MixedPlasticAbsorption))
+            result.zero_absorption = check_runes(device.create_buffer<std::uint32_t>(zero_absorption));
         result.checker_indices = check_runes(device.create_buffer<std::uint32_t>(checkers));
         result.textures = upload_textures(device, *programs, metrics);
         if (!textures.images.empty()) result.image_indices = check_runes(device.create_buffer<std::uint32_t>(images));

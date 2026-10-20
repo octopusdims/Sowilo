@@ -34,7 +34,10 @@ automatically. Runes selects the FP32 lane count from the host ISA: 16 for
 AVX-512, 8 for AVX2, 4 for SSE2/NEON, otherwise 1. Embree queries consume the same
 lane layout, including sparse masks and dispatch tails. Kernels with private arrays retain scalar lowering;
 cooperative kernels retain their scalar barrier scheduler. Unsupported Embree
-packet widths fall back to scalar queries inside the same kernel.
+packet widths split into the largest supported native packets (16, 8 or 4),
+preserving lane order and skipping empty blocks. Scalar queries are used only
+when none of those widths is applicable. The computation width and Embree call
+width can therefore differ and should be reported separately in benchmarks.
 
 Sowilo keeps pixel ownership, global sample seeds, compensated accumulation and
 adaptive sample batches unchanged. There are no renderer switches for execution

@@ -11,6 +11,11 @@
 #include "surface/thin_dielectric.hpp"
 
 namespace sowilo::dsl {
+inline PlasticAbsorption plastic_absorption(std::uint32_t features) {
+    if (has_feature(features, MaterialFeature::MixedPlasticAbsorption)) return PlasticAbsorption::Mixed;
+    if (has_feature(features, MaterialFeature::ZeroAbsorptionPlastic)) return PlasticAbsorption::Zero;
+    return PlasticAbsorption::Full;
+}
 
 inline constexpr auto coating_features = mask_of({MaterialFeature::CoatedDiffuse, MaterialFeature::CoatedConductor});
 inline constexpr auto non_matte_features =
@@ -28,7 +33,7 @@ inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &ma
         [&] {
             if (has_feature(features, MaterialFeature::Plastic))
                 if_(material.kind.load() == material_tag(MaterialKind::Plastic),
-                    [&] { result.store(evaluate_plastic(material, surface, wi, mode)); });
+                    [&] { result.store(evaluate_plastic(material, surface, wi, mode, plastic_absorption(features))); });
             if (has_feature(features, MaterialFeature::Conductor))
                 if_(material.kind.load() == material_tag(MaterialKind::Conductor),
                     [&] { result.store(evaluate_conductor(material, surface, wi, mode)); });
@@ -62,7 +67,7 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
         [&] {
             if (has_feature(features, MaterialFeature::Plastic))
                 if_(material.kind.load() == material_tag(MaterialKind::Plastic),
-                    [&] { result.store(sample_plastic(material, surface, component, u, v, mode)); });
+                    [&] { result.store(sample_plastic(material, surface, component, u, v, mode, plastic_absorption(features))); });
             if (has_feature(features, MaterialFeature::Conductor))
                 if_(material.kind.load() == material_tag(MaterialKind::Conductor),
                     [&] { result.store(sample_conductor(material, surface, component, u, v, mode)); });

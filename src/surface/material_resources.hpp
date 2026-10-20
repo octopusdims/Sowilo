@@ -14,6 +14,7 @@ struct MaterialResources {
     runes::Buffer<runes::float4> absorption_thickness;
     runes::Buffer<runes::float2> alpha_eta;
     runes::Buffer<std::uint32_t> kinds, checker_indices;
+    runes::Buffer<std::uint32_t> zero_absorption; // Allocated only for mixed plastic absorption.
     runes::Buffer<std::uint32_t> image_indices;
     TextureResources textures;
     runes::Buffer<runes::uint4> texture_roots;
@@ -109,6 +110,8 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
     }
     BsdfParameters result{materials.kinds->read(index), color.load(),          xyz(absorption), alpha.load(),
                           extract<1>(parameters),       extract<3>(absorption)};
+    if (has_feature(materials.features, MaterialFeature::MixedPlasticAbsorption))
+        result.zero_absorption.store(materials.zero_absorption->read(index) != 0u);
     if (has_feature(materials.features, MaterialFeature::Anisotropic)) {
         const auto axes = materials.axis_roughness->read(index);
         const auto roots = materials.axis_roots->read(index);
