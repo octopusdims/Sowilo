@@ -69,8 +69,11 @@ Runtime DLLs are copied beside executables and tested with a minimal PATH.
 The three-platform workflow builds full Release and runs `host` tests without
 GPU/window access, repeats configuration offline, and builds descriptions.
 Windows also builds Debug and checks CLI startup, device policy, scene/image I/O
-and compressed VDB loading. GPU tests require a supported native device
-and display; run `ctest -L gpu` separately. Extended tests remain opt-in.
+and compressed VDB loading. GPU tests require a supported native device; run
+`ctest -L gpu` separately. Tests that create windows carry the `window` label
+and require a desktop session, including CPU preview and CLI preview checks.
+They are excluded from `host`; select them with `ctest -L window`.
+Extended tests remain opt-in.
 Host volume tests cover ZIP and Blosc VDB round trips. CI deliberately uses
 cold dependency directories; a workflow definition is not a passing result.
 

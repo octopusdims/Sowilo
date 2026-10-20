@@ -41,7 +41,8 @@ ctest --test-dir build -C Release -L host --output-on-failure
 Install a C++23 toolchain, CMake 3.25+, Git and Python first; tests also need
 NumPy. See [build workflow](docs/build.md) for platform packages, presets,
 offline builds, system dependencies and old-cache migration. The `host` suite
-excludes native GPU/window tests; run `-L gpu` separately on supported hardware.
+excludes GPU and window tests. Run `-L gpu` separately on supported hardware,
+or `-L window` in a desktop session for preview tests, including CPU presentation.
 
 CTest defaults to the everyday contracts. Set `-DSOWILO_TEST_EXTENDED=ON` at
 configuration time to register the exhaustive volume statistics and native render

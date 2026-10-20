@@ -9,6 +9,7 @@ endif()
 add_test(NAME sowilo.cli.render.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_render_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend} ${cli_preview_argument})
 set_tests_properties(sowilo.cli.render.${backend} PROPERTIES TIMEOUT 400)
+set(cli_window_tests sowilo.cli.render.${backend})
 if(SOWILO_TEST_EXTENDED AND SOWILO_ENABLE_OPENVDB)
     # Keep the complete CLI render comparisons in one process.
     # Six renders, plus two preview renders when requested; every
@@ -50,6 +51,11 @@ if(SOWILO_TEST_EXTENDED AND SOWILO_ENABLE_OPENVDB)
         --scene-margin-seconds "$<IF:$<CONFIG:Debug>,120,60>"
         --total-margin-seconds "$<IF:$<CONFIG:Debug>,120,60>"
         --output-directory "${PROJECT_BINARY_DIR}/volume-coefficient-cli-${backend}-$<CONFIG>")
+    list(APPEND cli_window_tests sowilo.volume_cli.${backend}
+        sowilo.volume_material_cli.${backend} sowilo.volume_coefficient_cli.${backend})
+endif()
+if(cli_preview_argument)
+    set_tests_properties(${cli_window_tests} PROPERTIES SOWILO_REQUIRES_WINDOW TRUE)
 endif()
 add_test(NAME sowilo.cli.contract.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_contract_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend} ${sowilo_test_backends_argument})

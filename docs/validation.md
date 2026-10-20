@@ -22,8 +22,11 @@ data/upload validation, material and phase fast paths, table/arena queries,
 tracking bounds, and native batch publication and rendering.
 The selected interpreter/native volume contracts have a 60-second Release budget
 (120 seconds in Debug).
-Native tests share a CTest resource lock so `-j` cannot overlap GPU compilation
-and rendering. Interpreter/host tests can still run concurrently.
+Vulkan/Metal tests share a CTest resource lock so `-j` cannot overlap GPU
+compilation and rendering. Tests that create native windows carry the `window`
+label and are excluded from `host`, including CPU preview and CLI preview checks.
+Run `ctest -L window` in a desktop session. With preview disabled, the preview
+stub remains a host test. Interpreter/host tests can still run concurrently.
 
 The exhaustive volume matrix is opt-in. It retains the original sample counts,
 assertions, tolerances and deadlines, including interpreter convergence checks,
