@@ -171,39 +171,39 @@ struct MaterialPreparation::Impl {
         enable(!textures.images.empty(), SceneFeature::Images);
     }
     GpuMaterials upload(const runes::Device &device) {
-        result.colors = check_gpu(device.create_buffer<runes::float3>(colors));
-        result.absorption_thickness = check_gpu(device.create_buffer<runes::float4>(absorption_thickness));
-        result.alpha_eta = check_gpu(device.create_buffer<runes::float2>(alpha_eta));
-        result.kinds = check_gpu(device.create_buffer<std::uint32_t>(kinds));
-        result.checker_indices = check_gpu(device.create_buffer<std::uint32_t>(checkers));
+        result.colors = check_runes(device.create_buffer<runes::float3>(colors));
+        result.absorption_thickness = check_runes(device.create_buffer<runes::float4>(absorption_thickness));
+        result.alpha_eta = check_runes(device.create_buffer<runes::float2>(alpha_eta));
+        result.kinds = check_runes(device.create_buffer<std::uint32_t>(kinds));
+        result.checker_indices = check_runes(device.create_buffer<std::uint32_t>(checkers));
         result.textures = upload_textures(device, *programs, metrics);
         if (!textures.images.empty())
-            result.image_indices = check_gpu(device.create_buffer<std::uint32_t>(images));
+            result.image_indices = check_runes(device.create_buffer<std::uint32_t>(images));
         const bool has_texture_graph = !programs->nodes().empty();
         enable(has_texture_graph, SceneFeature::TextureGraph);
         if (has_texture_graph)
-            result.texture_roots = check_gpu(device.create_buffer<runes::uint4>(roots));
+            result.texture_roots = check_runes(device.create_buffer<runes::uint4>(roots));
         if (has_texture_graph || has_feature(result.features, SceneFeature::Anisotropic))
-            result.roughness_remaps = check_gpu(device.create_buffer<std::uint32_t>(remaps));
+            result.roughness_remaps = check_runes(device.create_buffer<std::uint32_t>(remaps));
         if (has_feature(result.features, SceneFeature::Anisotropic)) {
-            result.axis_roughness = check_gpu(device.create_buffer<runes::float2>(axis_roughness));
-            result.axis_roots = check_gpu(device.create_buffer<runes::uint4>(axis_roots));
+            result.axis_roughness = check_runes(device.create_buffer<runes::float2>(axis_roughness));
+            result.axis_roots = check_runes(device.create_buffer<runes::uint4>(axis_roots));
         }
         if (result.mix_depth) {
-            result.mix_roots = check_gpu(device.create_buffer<runes::uint4>(mix_roots));
-            result.mix_amounts = check_gpu(device.create_buffer<float>(mix_amounts));
+            result.mix_roots = check_runes(device.create_buffer<runes::uint4>(mix_roots));
+            result.mix_amounts = check_runes(device.create_buffer<float>(mix_amounts));
         }
         if (has_feature(result.features, SceneFeature::Cutouts))
-            result.alpha_roots = check_gpu(device.create_buffer<runes::uint2>(alpha_roots));
+            result.alpha_roots = check_runes(device.create_buffer<runes::uint2>(alpha_roots));
         if (has_feature(result.features, SceneFeature::SurfaceMapping))
-            result.mapping_roots = check_gpu(device.create_buffer<runes::uint4>(mapping_roots));
+            result.mapping_roots = check_runes(device.create_buffer<runes::uint4>(mapping_roots));
         if (has_feature(result.features, SceneFeature::DiffuseTransmission)) {
-            result.transmission = check_gpu(device.create_buffer<runes::float4>(transmission));
-            result.transmission_roots = check_gpu(device.create_buffer<runes::uint2>(transmission_roots));
+            result.transmission = check_runes(device.create_buffer<runes::float4>(transmission));
+            result.transmission_roots = check_runes(device.create_buffer<runes::uint2>(transmission_roots));
         }
         if (result.features & sowilo::dsl::coating_features) {
-            result.layer_albedo_phase = check_gpu(device.create_buffer<runes::float4>(layer_albedo_phase));
-            result.substrates = check_gpu(device.create_buffer<runes::float2>(substrates));
+            result.layer_albedo_phase = check_runes(device.create_buffer<runes::float4>(layer_albedo_phase));
+            result.substrates = check_runes(device.create_buffer<runes::float2>(substrates));
         }
         return std::move(result);
     }

@@ -172,7 +172,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         std::optional<runes::Device> device;
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {
-            device = check_gpu(create_backend_device(context, o.backend));
+            device = check_runes(create_backend_device(context, o.backend));
             o.backend = backend_name(*device);
             configuration["backend"] = o.backend;
             require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty());

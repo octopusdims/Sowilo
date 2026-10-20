@@ -97,7 +97,7 @@ std::vector<double> integrated_luminance(const EnvironmentDistribution &env) {
     return weights;
 }
 template <typename T> runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &values) {
-    return check_gpu(device.create_buffer<T>(std::span<const T>{values}), "upload environment");
+    return check_runes(device.create_buffer<T>(std::span<const T>{values}), "upload environment");
 }
 } // namespace
 

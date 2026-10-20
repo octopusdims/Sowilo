@@ -60,7 +60,7 @@ Mat4 field_transform(const FieldBinding &binding, const Mat4 &query_to_material)
 runes::Buffer<std::uint32_t> FieldUploadCache::asset_buffer(const FieldAsset &asset) {
     if (const auto it = assets.find(&asset); it != assets.end()) return it->second;
     if (asset.nano.words.empty()) throw std::invalid_argument("volume field asset has no serialized grid");
-    auto buffer = check_gpu(device.create_buffer<std::uint32_t>(asset.nano.words));
+    auto buffer = check_runes(device.create_buffer<std::uint32_t>(asset.nano.words));
     assets.emplace(&asset, buffer);
     bytes += asset.nano.words.size() * sizeof(std::uint32_t);
     return buffer;

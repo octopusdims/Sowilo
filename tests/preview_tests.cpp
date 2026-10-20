@@ -19,7 +19,7 @@ int main() {
 #endif
         runes::Context context;
         register_native_backends(context);
-        const auto device = check_gpu(create_backend_device(context, backend));
+        const auto device = check_runes(create_backend_device(context, backend));
         if (!Preview::available()) throw std::runtime_error("preview-enabled target reported unavailable");
         constexpr unsigned width = 48, height = 32;
         std::vector<Vec3> sums;

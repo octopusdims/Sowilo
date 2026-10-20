@@ -73,7 +73,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
     lights = make_scene_light_set(host, environment);
     result.lights = upload_light_set(device, lights, environment);
     if (shadow_boundaries && !host.instances.empty())
-        result.boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
+        result.boundaries = check_runes(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     return prepared;
 }
 } // namespace sowilo

@@ -16,11 +16,11 @@ int main() {
                 const auto sample=sample_filter(filter,u);
                 out.write(dispatch_id().x,make_float4(x,sowilo::dsl::filter_value(settings,x),sample.offset,sample.weight));
             };
-            auto pipeline=check_gpu(device.compile(kernel));CommandEncoder commands;
-            check_gpu(commands.dispatch(pipeline(output),4096u));
-            check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+            auto pipeline=check_runes(device.compile(kernel));CommandEncoder commands;
+            check_runes(commands.dispatch(pipeline(output),4096u));
+            check_runes(check_runes(device.submit(std::move(commands))).wait());
             double integral=0;
-            for (auto v:check_gpu(output.download())) {
+            for (auto v:check_runes(output.download())) {
                 if(!std::isfinite(v[1]) || std::abs(v[1]-sowilo::filter_value(settings,double(v[0])))>3e-6)
                     throw std::runtime_error("CPU/DSL filter kernel mismatch");
                 if(!std::isfinite(v[2]) || std::abs(v[2]-.5f)>settings.radius || !std::isfinite(v[3]))

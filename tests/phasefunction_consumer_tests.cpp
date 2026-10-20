@@ -31,11 +31,11 @@ int main() {
                     extract<2>(moment.direction)));
             }
         };
-        const auto pipeline = check_gpu(device.compile(kernel));
+        const auto pipeline = check_runes(device.compile(kernel));
         CommandEncoder commands;
-        check_gpu(commands.dispatch(pipeline(output), count));
-        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-        const auto values = check_gpu(output.download());
+        check_runes(commands.dispatch(pipeline(output), count));
+        check_runes(check_runes(device.submit(std::move(commands))).wait());
+        const auto values = check_runes(output.download());
         auto hg = [](double cosine, double g) {
             const double d = 1 + g * g - 2 * g * cosine;
             return (1 - g * g) / (4 * std::numbers::pi * d * std::sqrt(d));

@@ -120,26 +120,26 @@ GpuLightSet upload_light_set(const runes::Device &device, const HostLightSet &ho
     result.environment = upload_environment(device, environment);
     result.analytic_count = static_cast<std::uint32_t>(host.analytic_position.size());
     if (result.analytic_count) {
-        result.analytic_position = check_gpu(device.create_buffer<runes::float4>(host.analytic_position));
-        result.analytic_direction = check_gpu(device.create_buffer<runes::float4>(host.analytic_direction));
-        result.analytic_intensity = check_gpu(device.create_buffer<runes::float4>(host.analytic_intensity));
+        result.analytic_position = check_runes(device.create_buffer<runes::float4>(host.analytic_position));
+        result.analytic_direction = check_runes(device.create_buffer<runes::float4>(host.analytic_direction));
+        result.analytic_intensity = check_runes(device.create_buffer<runes::float4>(host.analytic_intensity));
     }
     result.area.count = static_cast<std::uint32_t>(host.area_triangles.size());
     if (result.area.count) {
-        result.area.instance_offsets = check_gpu(device.create_buffer<std::uint32_t>(host.instance_offsets));
-        result.area.triangles = check_gpu(device.create_buffer<runes::uint2>(host.area_triangles));
-        result.area.emission = check_gpu(device.create_buffer<runes::float4>(host.triangle_emission));
-        result.area.inverse_area = check_gpu(device.create_buffer<float>(host.triangle_inverse_area));
+        result.area.instance_offsets = check_runes(device.create_buffer<std::uint32_t>(host.instance_offsets));
+        result.area.triangles = check_runes(device.create_buffer<runes::uint2>(host.area_triangles));
+        result.area.emission = check_runes(device.create_buffer<runes::float4>(host.triangle_emission));
+        result.area.inverse_area = check_runes(device.create_buffer<float>(host.triangle_inverse_area));
     }
     if (result.count) {
         std::vector<runes::uint2> references;
         references.reserve(host.lights.size());
         for (const auto &light : host.lights)
             references.push_back({static_cast<std::uint32_t>(light.kind), light.index});
-        result.references = check_gpu(device.create_buffer<runes::uint2>(references));
+        result.references = check_runes(device.create_buffer<runes::uint2>(references));
     }
     if (!host.triangle_lights.empty())
-        result.triangle_lights = check_gpu(device.create_buffer<std::uint32_t>(host.triangle_lights));
+        result.triangle_lights = check_runes(device.create_buffer<std::uint32_t>(host.triangle_lights));
     return result;
 }
 } // namespace sowilo

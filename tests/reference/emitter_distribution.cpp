@@ -78,7 +78,7 @@ void upload_volume_emitters(const runes::Device &device, std::span<const VolumeE
         visit(visit, 0, 0, begin, end, 1.);
         volumes.emitter_bytes += nodes.size() * sizeof(runes::float4);
         volumes.emitters.push_back({p.unit_to_world, inverse_affine(p.unit_to_world),
-                                    check_gpu(device.create_buffer<runes::float4>(nodes)), begin, end,
+                                    check_runes(device.create_buffer<runes::float4>(nodes)), begin, end,
                                     float(std::cbrt(std::abs(determinant(p.unit_to_world))))});
     }
 }

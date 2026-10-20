@@ -65,7 +65,7 @@ GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
     }
     // Runes also checks the backend's actual maximum storage-buffer range.
     auto density = fields.asset_buffer(grid);
-    auto majorants = check_gpu(device.create_buffer<runes::uint4>(nodes));
+    auto majorants = check_runes(device.create_buffer<runes::uint4>(nodes));
     return {std::move(density), std::move(majorants), tree, grid.hierarchy.bounds};
 }
 float upper_bound(double value) {
@@ -107,8 +107,8 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
             for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
     };
     build(build, 0, diagonal);
-    ComposedBuffers buffers{check_gpu(device.create_buffer<runes::float3>(bounds)),
-                            check_gpu(device.create_buffer<runes::float3>(control))};
+    ComposedBuffers buffers{check_runes(device.create_buffer<runes::float3>(bounds)),
+                            check_runes(device.create_buffer<runes::float3>(control))};
     result.majorant_bytes += bounds.size() * sizeof(runes::float3);
     result.residual_control_bytes += control.size() * sizeof(runes::float3);
 
@@ -224,7 +224,7 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
                 for (unsigned i = 0; i <= volume_table::blackbody_lut_resolution; ++i)
                     samples.push_back((
                         blackbody_rgb(maximum_blackbody_temperature * i / volume_table::blackbody_lut_resolution)));
-                blackbody = check_gpu(device.create_buffer<runes::float3>(samples));
+                blackbody = check_runes(device.create_buffer<runes::float3>(samples));
                 blackbody_uploaded = true;
             }
             v.blackbody = blackbody;
@@ -282,7 +282,7 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
                             for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
                     };
                     build(build, 0, diagonal);
-                    it->second = check_gpu(device.create_buffer<runes::float3>(values));
+                    it->second = check_runes(device.create_buffer<runes::float3>(values));
                     result.residual_control_bytes += values.size() * sizeof(runes::float3);
                 }
                 v.residual_control = it->second;

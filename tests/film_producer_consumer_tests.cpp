@@ -17,9 +17,9 @@ int main() {
         GpuFilmView retained;
         {
             const std::vector<float3> pixels{{2,4,6}};
-            auto sums=check_gpu(device.create_buffer<float3>(std::span{pixels}));
+            auto sums=check_runes(device.create_buffer<float3>(std::span{pixels}));
             const std::vector<float3> zeros(1);
-            auto residuals=check_gpu(device.create_buffer<float3>(std::span{zeros}));
+            auto residuals=check_runes(device.create_buffer<float3>(std::span{zeros}));
             GpuFilmPublication producer{sums,residuals,1,1};
             rejects([&]{(void)producer.view();});
             rejects([&]{producer.publish_completed(0);});
@@ -34,14 +34,14 @@ int main() {
             rejects([&]{(void)first.download();});
             rejects([&]{(void)producer.view();});
             // This producer publishes only after the upload has completed.
-            check_gpu(sums.upload(std::span{pixels}));
+            check_runes(sums.upload(std::span{pixels}));
             producer.publish_completed(1);
             auto second=producer.view();
             producer.publish_completed(2);
             check(!second.valid(),"replacement publication invalidates previous view");
             retained=producer.view();
             const std::vector<std::uint32_t> errors{1};
-            auto status=check_gpu(device.create_buffer<std::uint32_t>(std::span{errors}));
+            auto status=check_runes(device.create_buffer<std::uint32_t>(std::span{errors}));
             GpuFilmPublication failed{sums,residuals,1,1,status};
             failed.publish_completed(1);
             rejects([&]{(void)failed.view().download();});

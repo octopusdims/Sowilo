@@ -23,10 +23,10 @@ int main() {
                             out.write(0u,make_float4(extract<0>(radiance.load()),cast<float>(valid.load()),
                                                    cast<float>(finite.load()),analytic_light_pdf().value));
                         };
-                        auto pipeline=check_gpu(device.compile(kernel)); CommandEncoder commands;
-                        check_gpu(commands.dispatch(pipeline(output),1u));
-                        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-                        const auto result=check_gpu(output.download())[0];
+                        auto pipeline=check_runes(device.compile(kernel)); CommandEncoder commands;
+                        check_runes(commands.dispatch(pipeline(output),1u));
+                        check_runes(check_runes(device.submit(std::move(commands))).wait());
+                        const auto result=check_runes(output.download())[0];
                         const bool directional=kind==AnalyticLightKind::Directional;
                         float falloff=1;
                         if(kind==AnalyticLightKind::Spot) {

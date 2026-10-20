@@ -27,8 +27,8 @@ struct Preview::Impl {
     std::uint32_t width, height;
 
     Impl(const runes::Device &device, std::uint32_t w, std::uint32_t h)
-        : window{{.title = "Sowilo", .size = {w, h}}}, stream{check_gpu(device.default_stream())},
-          swapchain{check_gpu(device.create_swapchain(window.surface(), {.width = w, .height = h}))}, width{w},
+        : window{{.title = "Sowilo", .size = {w, h}}}, stream{check_runes(device.default_stream())},
+          swapchain{check_runes(device.create_swapchain(window.surface(), {.width = w, .height = h}))}, width{w},
           height{h} {
         // Paint the initial software frame and map Wayland before compilation.
         runes::Window::poll_events();
@@ -63,13 +63,13 @@ bool Preview::present(const GpuFilmView &film, ToneSettings settings) {
     const auto [width, height] = impl_->window.framebuffer_size();
     if (!width || !height) return false;
     if (impl_->swapchain.options().width != width || impl_->swapchain.options().height != height)
-        check_gpu(impl_->swapchain.resize(width, height));
+        check_runes(impl_->swapchain.resize(width, height));
 
     runes::CommandEncoder commands;
     const auto &image = impl_->display->record(commands, film, settings);
     // A missing drawable discards the unsubmitted conversion as well.
-    if (!check_gpu(commands.present(impl_->swapchain, image))) return false;
-    check_gpu(check_gpu(impl_->stream.submit(std::move(commands))).wait());
+    if (!check_runes(commands.present(impl_->swapchain, image))) return false;
+    check_runes(check_runes(impl_->stream.submit(std::move(commands))).wait());
     return true;
 }
 void Preview::close() {

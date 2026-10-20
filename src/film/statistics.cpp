@@ -26,7 +26,7 @@ FilmStatistics::FilmStatistics(const runes::Device &device, GpuFilmView view, co
         (status.state() == workspace.invalid.state() || status.state() == workspace.invalid_scratch.state() ||
          status.state() == workspace.invalid_count.state()))
         throw std::invalid_argument("film statistics must not overwrite diagnostic status");
-    map_ = check_gpu(prepare_map(
+    map_ = check_runes(prepare_map(
         device, std::tuple{read_view(view_.sums_)},
         std::tuple{write_view(workspace.luminance), write_view(workspace.invalid)}, [=](Float3 sum) {
             const auto i = dispatch_id().x;
@@ -40,9 +40,9 @@ FilmStatistics::FilmStatistics(const runes::Device &device, GpuFilmView view, co
             if_(!bad, [&] { luminance.store(.2126f * x + .7152f * y + .0722f * z); });
             return std::tuple{luminance.load(), cast<std::uint32_t>(bad)};
         }));
-    luminance_ = check_gpu(prepare_reduce_sum(device, read_view(workspace.luminance),
+    luminance_ = check_runes(prepare_reduce_sum(device, read_view(workspace.luminance),
                                               write_view(workspace.luminance_sum), workspace.luminance_scratch));
-    invalid_ = check_gpu(prepare_reduce_sum(device, read_view(workspace.invalid), write_view(workspace.invalid_count),
+    invalid_ = check_runes(prepare_reduce_sum(device, read_view(workspace.invalid), write_view(workspace.invalid_count),
                                             workspace.invalid_scratch));
 }
 std::expected<void, runes::Error> FilmStatistics::encode(runes::CommandEncoder &commands) const {

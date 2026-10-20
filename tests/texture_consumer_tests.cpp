@@ -42,11 +42,11 @@ int main() {
                                                     Float2{float2{.25f, .25f}}, Float{0.f}, Float{0.f}));
             };
             auto output = device.create_buffer<float3>(roots.size());
-            auto pipeline = check_gpu(device.compile(kernel));
+            auto pipeline = check_runes(device.compile(kernel));
             CommandEncoder commands;
-            check_gpu(commands.dispatch(pipeline(output), 1u, 1u));
-            check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-            const auto actual = check_gpu(output.download());
+            check_runes(commands.dispatch(pipeline(output), 1u, 1u));
+            check_runes(check_runes(device.submit(std::move(commands))).wait());
+            const auto actual = check_runes(output.download());
             const std::array<float3, 5> expected{{{2, 3, 4}, {2, 3, 4}, {2, 1, .5f}, {4, 9, 16}, {2, 2, 2}}};
             for (unsigned i = 0; i < expected.size(); ++i)
                 for (unsigned c = 0; c < 3; ++c)

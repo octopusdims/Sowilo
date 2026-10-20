@@ -13,9 +13,9 @@ void GpuFilmView::require_valid() const {
     if (!valid()) throw std::logic_error("GPU film view is empty or invalidated by a later batch");
 }
 GpuFilmView GpuFilmView::upload(const runes::Device &device, const Film &film) {
-    auto sums = check_gpu(device.create_buffer<runes::float3>(film.sums()));
+    auto sums = check_runes(device.create_buffer<runes::float3>(film.sums()));
     auto residuals = film.residuals().empty() ? device.create_buffer<runes::float3>(film.sums().size())
-        : check_gpu(device.create_buffer<runes::float3>(film.residuals()));
+        : check_runes(device.create_buffer<runes::float3>(film.residuals()));
     return {std::move(sums), std::make_shared<Validity>(), film.width(), film.height(),
             film.samples_per_pixel(), {}, std::move(residuals)};
 }
@@ -23,15 +23,15 @@ GpuFilmView GpuFilmView::upload(const runes::Device &device, const Film &film) {
 void GpuFilmView::validate_numerics() const {
     require_valid();
     if (numerical_status_.empty()) return;
-    const auto status = check_gpu(numerical_status_.download());
+    const auto status = check_runes(numerical_status_.download());
     for (std::size_t i = 0; i < status.size(); ++i)
         if (status[i])
             throw std::runtime_error(numerical_failure_description(status[i]) + " at pixel " + std::to_string(i));
 }
 Film GpuFilmView::download() const {
     validate_numerics();
-    auto sums = check_gpu(sums_.download());
-    auto residuals = residuals_.empty() ? std::vector<runes::float3>{} : check_gpu(residuals_.download());
+    auto sums = check_runes(sums_.download());
+    auto residuals = residuals_.empty() ? std::vector<runes::float3>{} : check_runes(residuals_.download());
     return Film{width_, height_, std::move(sums), spp_, std::move(residuals)};
 }
 

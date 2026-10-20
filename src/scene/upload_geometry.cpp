@@ -23,19 +23,19 @@ runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &value
     runes::CommandEncoder commands;
     StartupTimer record{metrics, "geometry_upload_record"};
     auto recorded = commands.upload(result, std::span<const T>{values});
-    check_gpu(std::move(recorded), "record " + name);
+    check_runes(std::move(recorded), "record " + name);
     record.finish();
     StartupTimer submit{metrics, "geometry_upload_submit"};
-    auto submission = check_gpu(device.submit(std::move(commands)), "submit " + name);
+    auto submission = check_runes(device.submit(std::move(commands)), "submit " + name);
     submit.finish();
     StartupTimer wait{metrics, "geometry_upload_wait"};
     auto completed = submission.wait();
     wait.finish();
-    check_gpu(std::move(completed), "complete " + name);
+    check_runes(std::move(completed), "complete " + name);
     if (metrics) {
         metrics->count("geometry_upload_bytes", values.size() * sizeof(T));
         metrics->count("geometry_upload_submissions");
-        const auto profile = check_gpu(submission.profile(), "profile " + name);
+        const auto profile = check_runes(submission.profile(), "profile " + name);
         if (profile.gpu_ms) metrics->gpu("geometry_upload", *profile.gpu_ms);
     }
     return result;
@@ -285,7 +285,7 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
 GeometryResources upload_scene(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
     const auto start = std::chrono::steady_clock::now();
-    auto rt = check_gpu(runes::raytracing::create_device(device), "create native ray tracing extension");
+    auto rt = check_runes(runes::raytracing::create_device(device), "create native ray tracing extension");
     auto result = upload_geometry(device, scene, metrics);
     result.meshes.reserve(scene.meshes.size());
     std::unordered_map<const Mesh *, runes::raytracing::TriangleMesh, MeshHash, MeshEqual> mesh_cache;
@@ -306,7 +306,7 @@ GeometryResources upload_scene(const runes::Device &device, const HostScene &sce
             const auto i =
                 upload(device, indices, mesh.name + " indices", metrics, runes::BufferUsage::acceleration_build_input);
             const auto build_start = std::chrono::steady_clock::now();
-            cached->second = check_gpu(rt.create_mesh(v, i), "build mesh '" + mesh.name + "'");
+            cached->second = check_runes(rt.create_mesh(v, i), "build mesh '" + mesh.name + "'");
             result.as_build_ms +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
         }
@@ -321,7 +321,7 @@ GeometryResources upload_scene(const runes::Device &device, const HostScene &sce
             for (unsigned c = 0; c < 4; ++c) instance.object_to_world.columns[c][r] = source.object_to_world(r, c);
         if (!is_zero(source.velocity)) {
             const auto build_start = std::chrono::steady_clock::now();
-            const auto accel = check_gpu(rt.create_accel(std::span{&instance, 1}), "build moving instance");
+            const auto accel = check_runes(rt.create_accel(std::span{&instance, 1}), "build moving instance");
             result.as_build_ms +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
             result.moving.push_back({accel, static_cast<std::uint32_t>(instances.size()), source.velocity});
@@ -331,7 +331,7 @@ GeometryResources upload_scene(const runes::Device &device, const HostScene &sce
     }
     instances_prepare.finish();
     const auto build_start = std::chrono::steady_clock::now();
-    result.accel = check_gpu(rt.create_accel(instances), "build scene instances");
+    result.accel = check_runes(rt.create_accel(instances), "build scene instances");
     result.as_build_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
     result.upload_build_ms =

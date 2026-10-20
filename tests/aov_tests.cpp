@@ -228,7 +228,7 @@ void offsets(const runes::Device &device, const GeometryResources &scene, const 
                 expected_positions.push_back(p);
                 expected_normals.push_back(t.ng * side);
             }
-    const auto in = check_gpu(device.create_buffer<float4>(std::span{inputs}));
+    const auto in = check_runes(device.create_buffer<float4>(std::span{inputs}));
     auto out = device.create_buffer<float4>(expected_positions.size());
     Kernel1D kernel = [scene](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
@@ -245,11 +245,11 @@ void offsets(const runes::Device &device, const GeometryResources &scene, const 
         });
         out.write(i, pack(moved.load(), status.load()));
     };
-    const auto shader = check_gpu(device.compile(kernel));
+    const auto shader = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_gpu(commands.dispatch(shader(in, out), static_cast<std::uint32_t>(expected_positions.size()), 32u));
-    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-    const auto actual = check_gpu(out.download());
+    check_runes(commands.dispatch(shader(in, out), static_cast<std::uint32_t>(expected_positions.size()), 32u));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    const auto actual = check_runes(out.download());
     for (std::size_t i = 0; i < actual.size(); ++i) {
         check(actual[i][3] == 0.f, "offset self-intersection for normal/grazing direction " + std::to_string(i));
         const D moved{actual[i][0], actual[i][1], actual[i][2]};

@@ -13,7 +13,7 @@ PreparedSampler prepare_sampler(const runes::Device &device, SamplerKind kind, s
     case SamplerKind::Independent:
         return sampler;
     case SamplerKind::Sobol:
-        sampler.directions_ = check_gpu(device.create_buffer<std::uint32_t>(std::span{sampling::sobol_directions}));
+        sampler.directions_ = check_runes(device.create_buffer<std::uint32_t>(std::span{sampling::sobol_directions}));
         return sampler;
     }
     throw std::invalid_argument("unsupported sampler kind");

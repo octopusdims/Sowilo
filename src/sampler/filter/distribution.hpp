@@ -27,7 +27,7 @@ inline GpuFilter prepare_filter(const runes::Device &device, const FilterSetting
     }
     for (auto &value : cdf) value = static_cast<float>(value / sum);
     cdf.back() = 1.f;
-    result.cdf = check_gpu(device.create_buffer<float>(cdf));
+    result.cdf = check_runes(device.create_buffer<float>(cdf));
     return result;
 }
 } // namespace sowilo

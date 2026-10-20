@@ -51,7 +51,7 @@ class TextureUploadBatch {
         wait.finish();
         flight_bytes_ -= flight.bytes;
         flights_.pop_front();
-        const auto completed = check_gpu(std::move(profile));
+        const auto completed = check_runes(std::move(profile));
         if (metrics_ && completed.gpu_ms) metrics_->gpu("texture_upload", *completed.gpu_ms);
     }
     void reap() {
@@ -69,7 +69,7 @@ class TextureUploadBatch {
     void flush_pending() {
         if (pending_.empty()) return;
         StartupTimer record{metrics_, "texture_upload_record"};
-        check_gpu(commands_.upload(target_, std::span<const std::uint32_t>{pending_}, offset_));
+        check_runes(commands_.upload(target_, std::span<const std::uint32_t>{pending_}, offset_));
         recorded_ += pending_.size() * 4;
         ++command_count_;
         if (metrics_) metrics_->count("texture_upload_commands");
@@ -156,7 +156,7 @@ class TextureUploadBatch {
             reserve_batch();
             const auto count = std::min(values.size(), (options_.batch_bytes - recorded_) / sizeof(T));
             StartupTimer record{metrics_, "texture_upload_record"};
-            check_gpu(commands_.upload(target, values.first(count), offset));
+            check_runes(commands_.upload(target, values.first(count), offset));
             recorded_ += count * sizeof(T);
             ++command_count_;
             if (metrics_) metrics_->count("texture_upload_commands");
@@ -176,7 +176,7 @@ class TextureUploadBatch {
         flights_.push_back({{}, recorded_});
         StartupTimer submit{metrics_, "texture_upload_submit"};
         try {
-            flights_.back().submission = check_gpu(device_.submit(std::move(commands_)));
+            flights_.back().submission = check_runes(device_.submit(std::move(commands_)));
         } catch (...) {
             flights_.pop_back();
             throw;

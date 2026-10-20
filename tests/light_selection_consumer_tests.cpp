@@ -20,11 +20,11 @@ int main() {
                 out.write(id,make_float4(cast<float>(selected.id),selected.pmf,
                     light_source_pmf(sampler,selected.id,Float3{float3{0,0,2}}),0.f));
             };
-            auto pipeline=check_gpu(device.compile(kernel)); CommandEncoder commands;
-            check_gpu(commands.dispatch(pipeline(output),4096u));
-            check_gpu(check_gpu(device.submit(std::move(commands))).wait());
+            auto pipeline=check_runes(device.compile(kernel)); CommandEncoder commands;
+            check_runes(commands.dispatch(pipeline(output),4096u));
+            check_runes(check_runes(device.submit(std::move(commands))).wait());
             std::array<unsigned,3> counts{};
-            for (auto v:check_gpu(output.download())) {
+            for (auto v:check_runes(output.download())) {
                 if (!std::isfinite(v[0]) || v[0]<0 || v[0]>2) throw std::runtime_error("invalid selected ID");
                 const unsigned id=unsigned(v[0]); ++counts[id];
                 const double p=kind==LightSamplerKind::Uniform?1./3.:(id+1)/6.;

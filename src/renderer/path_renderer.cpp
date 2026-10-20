@@ -87,7 +87,7 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
     impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_gpu(device.compile(
+    impl_->pipeline = check_runes(device.compile(
         kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation}));
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
@@ -98,13 +98,13 @@ PathRenderer::~PathRenderer() = default;
 VolumeStatistics PathRenderer::volume_statistics() const {
     VolumeStatistics result;
     if (!impl_->volume_counts.empty())
-        for (const auto value : check_gpu(impl_->volume_counts.download())) {
+        for (const auto value : check_runes(impl_->volume_counts.download())) {
             result.queries.coefficient_queries += value[0];
             result.queries.emission_queries += value[1];
             result.queries.intervals += value[2];
         }
     if (!impl_->direct_counts.empty())
-        for (const auto value : check_gpu(impl_->direct_counts.download())) {
+        for (const auto value : check_runes(impl_->direct_counts.download())) {
             result.tracking.direct_tracking_events += value[0];
             result.connections.direct_connections += value[1];
         }
@@ -131,10 +131,10 @@ void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize grou
         pending.first = impl_->completed;
         pending.count = count;
         runes::CommandEncoder commands;
-        check_gpu(commands.update(impl_->batch, runes::uint2{pending.first, pending.count}));
-        check_gpu(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
+        check_runes(commands.update(impl_->batch, runes::uint2{pending.first, pending.count}));
+        check_runes(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
                                     runes::DispatchSize::two(impl_->width, impl_->height), group));
-        pending.submission = check_gpu(impl_->device.submit(std::move(commands)));
+        pending.submission = check_runes(impl_->device.submit(std::move(commands)));
     } catch (...) {
         impl_->pending.reset();
         impl_->failed = true;
@@ -153,8 +153,8 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
     // Readiness includes failure; check success before publishing the result.
     if (!pending.submission.wait_for(timeout)) return {};
     try {
-        check_gpu(pending.submission.wait());
-        const auto profile = check_gpu(pending.submission.profile());
+        check_runes(pending.submission.wait());
+        const auto profile = check_runes(pending.submission.profile());
         impl_->film_publication.publish_completed(impl_->completed + pending.count);
         impl_->completed += pending.count;
         const BatchStatistics result{
@@ -212,7 +212,7 @@ std::uint32_t PathRenderer::numerical_failure_pixels() const {
     if (active().pending || !impl_->completed)
         throw std::logic_error("numerical diagnostics require a completed batch");
     if constexpr (!numerical_checks) return 0;
-    const auto status = check_gpu(impl_->invalid.download());
+    const auto status = check_runes(impl_->invalid.download());
     return static_cast<std::uint32_t>(
         std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
 }
@@ -224,8 +224,8 @@ GpuFilmView PathRenderer::gpu_film() const {
 Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
                                        const runes::Buffer<runes::float3> &residuals) const {
     validate();
-    const auto sum = check_gpu(buffer.download());
-    const auto residual = check_gpu(residuals.download());
+    const auto sum = check_runes(buffer.download());
+    const auto residual = check_runes(residuals.download());
     std::vector<Vec3> pixels;
     std::vector<Vec3> low;
     pixels.reserve(sum.size());

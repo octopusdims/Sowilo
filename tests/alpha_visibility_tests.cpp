@@ -186,11 +186,11 @@ void visibility_edges(runes::Device &device) {
             const auto open = unoccluded(scene, materials, ray, Float{0.f}, Float{0.f}, seed.load());
             out.write(i, make_uint2(instance.load(), cast<std::uint32_t>(open)));
         };
-        const auto pipeline = check_gpu(device.compile(kernel));
+        const auto pipeline = check_runes(device.compile(kernel));
         CommandEncoder commands;
-        check_gpu(commands.dispatch(pipeline(output), 32u));
-        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-        for (const auto value : check_gpu(output.download())) {
+        check_runes(commands.dispatch(pipeline(output), 32u));
+        check_runes(check_runes(device.submit(std::move(commands))).wait());
+        for (const auto value : check_runes(output.download())) {
             check(value[0] == expected, "cutout traversal must preserve the first opaque hit: instances=" +
                                             std::to_string(host.instances.size()) + " expected=" +
                                             std::to_string(expected) + " actual=" + std::to_string(value[0]));
@@ -238,11 +238,11 @@ void shadow_footprints(runes::Device &device) {
         const auto hit = scene.accel->trace_closest(ray);
         out.write(i, cutout_coverage(scene, materials, hit, Float{0.f}, Float{.25f}, ray));
     };
-    const auto pipeline = check_gpu(device.compile(kernel));
+    const auto pipeline = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_gpu(commands.dispatch(pipeline(output), 2u));
-    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-    const auto actual = check_gpu(output.download());
+    check_runes(commands.dispatch(pipeline(output), 2u));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    const auto actual = check_runes(output.download());
     for (const auto value : actual)
         check(std::abs(value - .109375f) <= 5e-6f, "coverage footprint must be invariant to ray parameterization");
 }
@@ -298,11 +298,11 @@ void cutout_emitters(runes::Device &device) {
         const auto b = cutout_coverage(scene, resources.materials, hit, Float{0.f}, Float{.1f}, ray);
         out.write(id, make_float3(a, b, cast<float>(hit.hit)));
     };
-    const auto pipeline = check_gpu(device.compile(kernel));
+    const auto pipeline = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_gpu(commands.dispatch(pipeline(output), 2u));
-    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-    for (const auto v : check_gpu(output.download()))
+    check_runes(commands.dispatch(pipeline(output), 2u));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    for (const auto v : check_runes(output.download()))
         check(v[2] == 1 && std::abs(v[0] - v[1]) < 2e-5f, "sampled emitter barycentrics match traced coverage");
 }
 } // namespace

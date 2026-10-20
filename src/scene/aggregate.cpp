@@ -186,13 +186,13 @@ GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const Ho
     if (host.meta.empty()) return {};
     validate_volume_aggregate(host);
     GpuVolumeAggregate result;
-    result.meta = check_gpu(device.create_buffer<runes::uint4>(host.meta), "upload volume aggregate metadata");
+    result.meta = check_runes(device.create_buffer<runes::uint4>(host.meta), "upload volume aggregate metadata");
     // The recorded traversal still captures bounds when every runtime root is
     // empty. Keep a valid fixed resource set for all-unbounded scenes too.
     const std::array<runes::float4, 2> empty_bounds{};
     const auto bounds = host.bounds.empty() ? std::span<const runes::float4>(empty_bounds)
                                             : std::span<const runes::float4>(host.bounds);
-    result.bounds = check_gpu(device.create_buffer<runes::float4>(bounds), "upload volume aggregate bounds");
+    result.bounds = check_runes(device.create_buffer<runes::float4>(bounds), "upload volume aggregate bounds");
     result.bytes = host.meta.size() * sizeof(runes::uint4) + bounds.size_bytes();
     return result;
 }

@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         case Command::DeviceInfo: {
-            const auto device = check_gpu(create_backend_device(context, cli.render.backend));
+            const auto device = check_runes(create_backend_device(context, cli.render.backend));
             cli.render.backend = backend_name(device);
             std::cout << "Backend: " << cli.render.backend << "\nDevice: " << device.name()
                       << "\nRay tracing: " << (device.capabilities().ray_tracing ? "available" : "unavailable") << '\n';

@@ -61,9 +61,9 @@ GpuPowerLightSampler prepare_power(const runes::Device &device, const LightSelec
         self(self, link[1], probability * (1.f - probabilities[node]));
     };
     accumulate(accumulate, result.root, 1.f);
-    result.links = check_gpu(device.create_buffer<runes::uint4>(links));
-    result.left_probability = check_gpu(device.create_buffer<float>(probabilities));
-    result.pmf = check_gpu(device.create_buffer<float>(pmf));
+    result.links = check_runes(device.create_buffer<runes::uint4>(links));
+    result.left_probability = check_runes(device.create_buffer<float>(probabilities));
+    result.pmf = check_runes(device.create_buffer<float>(pmf));
     return result;
 }
 
@@ -139,10 +139,10 @@ GpuBvhLightSampler prepare_bvh(const runes::Device &device, const LightSelection
         return index;
     };
     result.root = build(build, 0, items.size(), invalid_light_id);
-    result.lower_power = check_gpu(device.create_buffer<runes::float4>(lower_power));
-    result.upper = check_gpu(device.create_buffer<runes::float4>(upper_bounds));
-    result.links = check_gpu(device.create_buffer<runes::uint4>(links));
-    result.leaves = check_gpu(device.create_buffer<std::uint32_t>(leaves));
+    result.lower_power = check_runes(device.create_buffer<runes::float4>(lower_power));
+    result.upper = check_runes(device.create_buffer<runes::float4>(upper_bounds));
+    result.links = check_runes(device.create_buffer<runes::uint4>(links));
+    result.leaves = check_runes(device.create_buffer<std::uint32_t>(leaves));
     return result;
 }
 } // namespace

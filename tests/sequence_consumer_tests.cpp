@@ -15,10 +15,10 @@ int main() {
                 const auto a = cursor.next_raw(), b = cursor.next_raw(), c = cursor.next_raw(), d = cursor.next_raw();
                 out.write(id, runes::dsl::make_uint4(a, b, c, d));
             };
-            auto pipeline = check_gpu(device.compile(kernel)); CommandEncoder commands;
-            check_gpu(commands.dispatch(pipeline(output), 32u));
-            check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-            const auto values = check_gpu(output.download());
+            auto pipeline = check_runes(device.compile(kernel)); CommandEncoder commands;
+            check_runes(commands.dispatch(pipeline(output), 32u));
+            check_runes(check_runes(device.submit(std::move(commands))).wait());
+            const auto values = check_runes(output.download());
             for (unsigned i=0; i<32; ++i) {
                 sampling::Pcg32 pcg(0x9abcdef0u, i, 7u, 0x12345678u);
                 for (unsigned d=0; d<4; ++d) {

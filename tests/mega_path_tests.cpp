@@ -390,7 +390,7 @@ void self_intersection_regression(runes::Device &device) {
     const auto scene = upload_scene(device, host);
     const auto env = upload_environment(device, make_environment_distribution(*host.environment));
     const auto camera_data = perspective_data(host.camera);
-    const auto camera = check_gpu(device.create_buffer<float4>(std::span{camera_data}));
+    const auto camera = check_runes(device.create_buffer<float4>(std::span{camera_data}));
     constexpr unsigned count = 256u * 256u;
     auto output = device.create_buffer<float4>(count);
     const auto prepared = prepare_sampler(device, SamplerKind::Independent, 23);
@@ -426,11 +426,11 @@ void self_intersection_regression(runes::Device &device) {
         });
         out.write(i, ledger.load());
     };
-    const auto pipeline = check_gpu(device.compile(kernel));
+    const auto pipeline = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_gpu(commands.dispatch(pipeline(output), count, 64u));
-    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-    const auto values = check_gpu(output.download());
+    check_runes(commands.dispatch(pipeline(output), count, 64u));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    const auto values = check_runes(output.download());
     double before = 0., after_legacy = 0.;
     unsigned old_hits = 0, new_hits = 0;
     float min_t = std::numeric_limits<float>::max(), max_t = 0.f;
@@ -495,11 +495,11 @@ void geometric_scale_regression(runes::Device &device) {
             });
             out.write(i, result.load());
         };
-        const auto pipeline = check_gpu(device.compile(kernel));
+        const auto pipeline = check_runes(device.compile(kernel));
         CommandEncoder commands;
-        check_gpu(commands.dispatch(pipeline(output), 4u, 4u));
-        check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-        const auto values = check_gpu(output.download());
+        check_runes(commands.dispatch(pipeline(output), 4u, 4u));
+        check_runes(check_runes(device.submit(std::move(commands))).wait());
+        const auto values = check_runes(output.download());
         for (const auto &value : values) {
             check(value[0] == 0.f,
                   "normal/grazing forward/reverse offset self-hit at geometry scale " + std::to_string(scenario));
@@ -602,11 +602,11 @@ void area_pdf_overflow_failure(runes::Device &device) {
     (void)reference.render_batch(4);
     check(average(reference.film())[0] > 2.f, "MIS fixture did not receive the second emitter");
     auto resources = prepare_render_resources(device, host, settings);
-    auto densities = check_gpu(resources.lights.area.inverse_area.download());
-    const auto triangles = check_gpu(resources.lights.area.triangles.download());
+    auto densities = check_runes(resources.lights.area.inverse_area.download());
+    const auto triangles = check_runes(resources.lights.area.triangles.download());
     for (std::size_t i = 0; i < densities.size(); ++i)
         if (triangles[i][0] == 1u) densities[i] = std::numeric_limits<float>::max();
-    resources.lights.area.inverse_area = check_gpu(device.create_buffer<float>(densities));
+    resources.lights.area.inverse_area = check_runes(device.create_buffer<float>(densities));
     PathRenderer failed_pdf{device, reachable_scene, resources, 8, 8, settings};
     (void)failed_pdf.render_batch(4);
     rejects([&] { (void)failed_pdf.film(); }, "failed MIS light PDF was exported");
@@ -742,7 +742,7 @@ void roulette_policy(runes::Device &device) {
                             float4{-.3f, .1f, -.4f, 1.f}, float4{.2f, .1f, .15f, .25f},
                             float4{.25f, .5f, .75f, 2.f}, float4{0, 0, 0, 1.f}};
     const std::array expected{1.f, .05f, .4f, 1.f, .4f, .05f, 1.f, .05f};
-    const auto input = check_gpu(device.create_buffer<float4>(std::span{inputs}));
+    const auto input = check_runes(device.create_buffer<float4>(std::span{inputs}));
     auto output = device.create_buffer<float>(inputs.size());
     Kernel1D kernel = [](BufferRead<float4> input, BufferWrite<float> output) {
         const auto i = dispatch_id().x;
@@ -750,11 +750,11 @@ void roulette_policy(runes::Device &device) {
         output.write(i, path_tracing::roulette_survival(make_float3(extract<0>(v), extract<1>(v), extract<2>(v)),
                                                         extract<3>(v)));
     };
-    const auto pipeline = check_gpu(device.compile(kernel, {.fast_math = false}));
+    const auto pipeline = check_runes(device.compile(kernel, {.fast_math = false}));
     CommandEncoder commands;
-    check_gpu(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size())));
-    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-    const auto actual = check_gpu(output.download());
+    check_runes(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size())));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    const auto actual = check_runes(output.download());
     for (unsigned i = 0; i < expected.size(); ++i)
         check(actual[i] == expected[i], "roulette changed high-throughput survival, signed RGB or eta compensation");
 }
@@ -766,18 +766,18 @@ void shadow_palette(runes::Device &device) {
         const auto i = dispatch_id().x;
         out.write(i, sowilo::dsl::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u), i == 5u));
     };
-    const auto pipeline = check_gpu(device.compile(kernel));
+    const auto pipeline = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_gpu(commands.dispatch(pipeline(out), 7u));
-    check_gpu(check_gpu(device.submit(std::move(commands))).wait());
-    const auto colors = check_gpu(out.download());
+    check_runes(commands.dispatch(pipeline(out), 7u));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    const auto colors = check_runes(out.download());
     const std::array<Vec3, 7> expected{
         {{1, 0, 0}, {.03f, .03f, .03f}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}}};
     for (unsigned i = 0; i < 7; ++i) near((colors[i]), expected[i], 0, "shadow diagnostic palette");
     auto host = environment_plane();
     host.meshes[0] = make_quad_mesh({-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0});
     const auto scene = upload_scene(device, host);
-    const auto boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
+    const auto boundaries = check_runes(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     Kernel1D trace = [=](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
         sowilo::dsl::Surface surface;
@@ -802,11 +802,11 @@ void shadow_palette(runes::Device &device) {
         sowilo::dsl::record_shadow(scene, surface, Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
         out.write(i, debug.color.load());
     };
-    const auto trace_pipeline = check_gpu(device.compile(trace));
+    const auto trace_pipeline = check_runes(device.compile(trace));
     CommandEncoder traced;
-    check_gpu(traced.dispatch(trace_pipeline(out), 7u));
-    check_gpu(check_gpu(device.submit(std::move(traced))).wait());
-    const auto actual = check_gpu(out.download());
+    check_runes(traced.dispatch(trace_pipeline(out), 7u));
+    check_runes(check_runes(device.submit(std::move(traced))).wait());
+    const auto actual = check_runes(out.download());
     for (unsigned i = 0; i < 7; ++i) near((actual[i]), expected[i], 0, "actual shadow ray classification");
 }
 } // namespace

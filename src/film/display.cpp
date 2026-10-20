@@ -43,9 +43,9 @@ struct Display::Impl {
     Pipeline pipeline;
     DisplayStatistics statistics;
     Impl(const runes::Device &d, std::uint32_t width, std::uint32_t height)
-        : stream{check_gpu(d.default_stream())}, image{d.create_texture2d<runes::float4>(width, height)},
+        : stream{check_runes(d.default_stream())}, image{d.create_texture2d<runes::float4>(width, height)},
           settings{d.create_uniform(runes::float4{1.f, 0.f, 0.f, 0.f})},
-          noise{check_gpu(d.create_buffer<float>(std::span<const float>{dither::thresholds}))} {
+          noise{check_runes(d.create_buffer<float>(std::span<const float>{dither::thresholds}))} {
         using namespace runes;
         Kernel2D kernel = [width, height](BufferRead<float3> sums, BufferRead<float3> residuals,
                                           TextureWrite<float4> image, Uniform<float4> settings,
@@ -68,7 +68,7 @@ struct Display::Impl {
                         1.f));
             });
         };
-        pipeline = check_gpu(d.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}}));
+        pipeline = check_runes(d.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}}));
     }
 };
 Display::Display(const runes::Device &device, std::uint32_t width, std::uint32_t height)
@@ -78,9 +78,9 @@ const runes::Texture2D<runes::float4> &Display::convert(const GpuFilmView &film,
     const auto start = std::chrono::steady_clock::now();
     runes::CommandEncoder commands;
     (void)record(commands, film, settings);
-    const auto submission = check_gpu(impl_->stream.submit(std::move(commands)));
-    check_gpu(submission.wait());
-    impl_->statistics.gpu_ms = check_gpu(submission.profile()).gpu_ms;
+    const auto submission = check_runes(impl_->stream.submit(std::move(commands)));
+    check_runes(submission.wait());
+    impl_->statistics.gpu_ms = check_runes(submission.profile()).gpu_ms;
     impl_->statistics.cpu_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     return impl_->image;
@@ -101,15 +101,15 @@ const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &co
         std::vector<runes::float4> pixels(bytes.size() / 3);
         for (std::size_t i = 0; i < pixels.size(); ++i)
             pixels[i] = {bytes[i * 3] / 255.f, bytes[i * 3 + 1] / 255.f, bytes[i * 3 + 2] / 255.f, 1.f};
-        check_gpu(commands.upload(impl_->image, std::span<const runes::float4>{pixels}));
+        check_runes(commands.upload(impl_->image, std::span<const runes::float4>{pixels}));
         impl_->statistics.downloaded_bytes = pixels.size() * sizeof(runes::float3) * 2;
         impl_->statistics.uploaded_bytes = pixels.size() * sizeof(runes::float4);
     } else {
-        check_gpu(commands.update(impl_->settings, runes::float4{static_cast<float>(film.spp_), settings.exposure_ev,
+        check_runes(commands.update(impl_->settings, runes::float4{static_cast<float>(film.spp_), settings.exposure_ev,
                                                                  settings.mapping == ToneMapping::Reinhard ? 1.f : 0.f,
                                                                  static_cast<float>(static_cast<double>(film.spp_) -
                                                                                     static_cast<float>(film.spp_))}));
-        check_gpu(
+        check_runes(
             commands.dispatch(impl_->pipeline(film.sums_, film.residuals_, impl_->image, impl_->settings, impl_->noise),
                               runes::DispatchSize::two(film.width(), film.height()), {8, 8, 1}));
         impl_->statistics.uploaded_bytes = sizeof(runes::float4);
