@@ -10,7 +10,7 @@
 
 namespace sowilo {
 
-// Rows run from top to bottom. GPU imports are leading sums plus optional
+// Rows run from top to bottom. Device imports are leading sums plus optional
 // compensation, never averages. sums() exposes the leading FP32 component.
 class Film {
   public:
@@ -32,7 +32,7 @@ class Film {
 
 // Resolve sums, apply the display transform, then blue-noise dither and quantize
 // once to 8 bits. PNG/PPM and preview share a fixed, pixel-anchored RGB threshold.
-// GPU preview uses the same contract with a maximum one-code-value tolerance.
+// Device preview uses the same contract with a maximum one-code-value tolerance.
 [[nodiscard]] std::vector<std::uint8_t> display_pixels(const Film &, ToneSettings = {});
 void write_exr(const std::filesystem::path &, const Film &);
 void write_png(const std::filesystem::path &, const Film &, ToneSettings = {}, bool diagnostic = false);

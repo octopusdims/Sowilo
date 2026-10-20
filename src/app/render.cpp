@@ -232,7 +232,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                        .wait = [&](auto timeout) { return renderer->wait_batch_for(timeout); },
                                        .cancelled = [&] { return bool(cancelled); },
                                        .poll_events = [&] { return !preview || preview->poll(); },
-                                       .present = [&] { return preview->present(renderer->gpu_film(), o.tone); },
+                                       .present = [&] { return preview->present(renderer->film_view(), o.tone); },
                                        .completed =
                                            [&](const BatchStatistics &batch) {
                                                completed = batch.completed_spp;

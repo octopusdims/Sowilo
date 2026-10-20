@@ -74,7 +74,7 @@ struct Display::Impl {
 Display::Display(const runes::Device &device, std::uint32_t width, std::uint32_t height)
     : impl_{std::make_unique<Impl>(device, width, height)} {}
 Display::~Display() = default;
-const runes::Texture2D<runes::float4> &Display::convert(const GpuFilmView &film, ToneSettings settings) {
+const runes::Texture2D<runes::float4> &Display::convert(const DeviceFilmView &film, ToneSettings settings) {
     const auto start = std::chrono::steady_clock::now();
     runes::CommandEncoder commands;
     (void)record(commands, film, settings);
@@ -85,7 +85,7 @@ const runes::Texture2D<runes::float4> &Display::convert(const GpuFilmView &film,
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     return impl_->image;
 }
-const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &commands, const GpuFilmView &film,
+const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &commands, const DeviceFilmView &film,
                                                        ToneSettings settings) {
     film.require_valid();
     if (film.width() != impl_->image.width() || film.height() != impl_->image.height())

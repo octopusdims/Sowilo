@@ -1,18 +1,18 @@
-#include "film/gpu_film.hpp"
+#include "film/device_film.hpp"
 #include "film/response.hpp"
 #include "core/runes.hpp"
 #include "core/numerical_status.hpp"
 
 namespace sowilo {
-GpuFilmView::GpuFilmView(runes::Buffer<runes::float3> sums, std::shared_ptr<Validity> validity, std::uint32_t width,
+DeviceFilmView::DeviceFilmView(runes::Buffer<runes::float3> sums, std::shared_ptr<Validity> validity, std::uint32_t width,
                          std::uint32_t height, std::uint32_t spp, runes::Buffer<std::uint32_t> status,
                          runes::Buffer<runes::float3> residuals)
     : sums_{std::move(sums)}, residuals_{std::move(residuals)}, numerical_status_{std::move(status)},
       validity_{std::move(validity)}, width_{width}, height_{height}, spp_{spp} {}
-void GpuFilmView::require_valid() const {
-    if (!valid()) throw std::logic_error("GPU film view is empty or invalidated by a later batch");
+void DeviceFilmView::require_valid() const {
+    if (!valid()) throw std::logic_error("device film view is empty or invalidated by a later batch");
 }
-GpuFilmView GpuFilmView::upload(const runes::Device &device, const Film &film) {
+DeviceFilmView DeviceFilmView::upload(const runes::Device &device, const Film &film) {
     auto sums = check_runes(device.create_buffer<runes::float3>(film.sums()));
     auto residuals = film.residuals().empty() ? device.create_buffer<runes::float3>(film.sums().size())
         : check_runes(device.create_buffer<runes::float3>(film.residuals()));
@@ -20,7 +20,7 @@ GpuFilmView GpuFilmView::upload(const runes::Device &device, const Film &film) {
             film.samples_per_pixel(), {}, std::move(residuals)};
 }
 
-void GpuFilmView::validate_numerics() const {
+void DeviceFilmView::validate_numerics() const {
     require_valid();
     if (numerical_status_.empty()) return;
     const auto status = check_runes(numerical_status_.download());
@@ -28,35 +28,35 @@ void GpuFilmView::validate_numerics() const {
         if (status[i])
             throw std::runtime_error(numerical_failure_description(status[i]) + " at pixel " + std::to_string(i));
 }
-Film GpuFilmView::download() const {
+Film DeviceFilmView::download() const {
     validate_numerics();
     auto sums = check_runes(sums_.download());
     auto residuals = residuals_.empty() ? std::vector<runes::float3>{} : check_runes(residuals_.download());
     return Film{width_, height_, std::move(sums), spp_, std::move(residuals)};
 }
 
-GpuFilmPublication::GpuFilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
+FilmPublication::FilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
                                        std::uint32_t width, std::uint32_t height, runes::Buffer<std::uint32_t> status)
     : film_(std::move(sums), {}, width, height, 0, std::move(status), std::move(residuals)) {
     const auto count = std::uint64_t(width) * height;
     if (!width || !height || !within_image_encoder_limits(width, height) || film_.sums_.size() != count ||
         film_.residuals_.size() != count ||
         (!film_.numerical_status_.empty() && film_.numerical_status_.size() != count))
-        throw std::invalid_argument("GPU film buffers must match positive image dimensions");
+        throw std::invalid_argument("device film buffers must match positive image dimensions");
 }
-void GpuFilmPublication::invalidate() noexcept {
+void FilmPublication::invalidate() noexcept {
     if (film_.validity_) film_.validity_->valid = false;
     film_.validity_.reset();
 }
-void GpuFilmPublication::publish_completed(std::uint32_t samples_per_pixel) {
+void FilmPublication::publish_completed(std::uint32_t samples_per_pixel) {
     if (!samples_per_pixel || film_.sums_.empty())
-        throw std::invalid_argument("GPU film publication requires storage and completed samples");
-    auto validity = std::make_shared<GpuFilmView::Validity>();
+        throw std::invalid_argument("device film publication requires storage and completed samples");
+    auto validity = std::make_shared<DeviceFilmView::Validity>();
     invalidate();
     film_.spp_ = samples_per_pixel;
     film_.validity_ = std::move(validity);
 }
-GpuFilmView GpuFilmPublication::view() const {
+DeviceFilmView FilmPublication::view() const {
     film_.require_valid();
     return film_;
 }

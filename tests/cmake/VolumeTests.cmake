@@ -10,7 +10,7 @@ target_link_libraries(sowilo_volume_reference PUBLIC sowilo_volume_assembly PRIV
 set(volume_headers
     light/analytic_sampling.hpp
     film/filter_evaluation.hpp
-    film/gpu_film.hpp
+    film/device_film.hpp
     sampler/sequence/sampler.hpp
     sampler/light/selection.hpp
     sampler/filter/sampling.hpp

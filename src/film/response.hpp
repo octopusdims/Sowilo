@@ -24,7 +24,7 @@ inline constexpr unsigned image_rgb_channels = 3;
     constexpr auto signed_limit = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
     return width <= signed_limit / image_rgb_channels && height <= signed_limit;
 }
-// Pixel indices and GPU buffer sizes are addressed with uint32.
+// Pixel indices and device buffer sizes are addressed with uint32.
 [[nodiscard]] inline constexpr bool within_pixel_index_limits(std::uint32_t width, std::uint32_t height) noexcept {
     return std::uint64_t{width} * height <= std::numeric_limits<std::uint32_t>::max();
 }

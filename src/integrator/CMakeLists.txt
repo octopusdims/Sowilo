@@ -1,2 +1,2 @@
 add_library(sowilo_integrator STATIC path_tracing.cpp path_volume.cpp path_surface.cpp)
-target_link_libraries(sowilo_integrator PUBLIC sowilo_geometry_upload sowilo_gpu_film sowilo_lights sowilo_sampler sowilo_material_resources)
+target_link_libraries(sowilo_integrator PUBLIC sowilo_geometry_upload sowilo_device_film sowilo_lights sowilo_sampler sowilo_material_resources)

@@ -12,7 +12,7 @@ FilmStatisticsWorkspace FilmStatisticsWorkspace::create(const runes::Device &dev
             device.create_buffer<std::uint32_t>(scratch),
             device.create_buffer<std::uint32_t>(1)};
 }
-FilmStatistics::FilmStatistics(const runes::Device &device, GpuFilmView view, const FilmStatisticsWorkspace &workspace)
+FilmStatistics::FilmStatistics(const runes::Device &device, DeviceFilmView view, const FilmStatisticsWorkspace &workspace)
     : view_(std::move(view)) {
     using namespace runes;
     using namespace runes::algorithms;

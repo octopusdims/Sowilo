@@ -1,6 +1,6 @@
 #pragma once
 
-#include "film/gpu_film.hpp"
+#include "film/device_film.hpp"
 #include "scene/render_settings.hpp"
 #include "core/preparation.hpp"
 #include "scene/upload_geometry.hpp"
@@ -50,7 +50,7 @@ class PathRenderer {
     [[nodiscard]] std::uint32_t numerical_failure_pixels() const;
     [[nodiscard]] VolumeStatistics volume_statistics() const;
     [[nodiscard]] Film film() const;
-    [[nodiscard]] GpuFilmView gpu_film() const;
+    [[nodiscard]] DeviceFilmView film_view() const;
     [[nodiscard]] Film aov(Aov) const;
 };
 

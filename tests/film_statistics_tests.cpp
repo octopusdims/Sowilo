@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
         auto sums = require(device.create_buffer<Vec3>(std::span{pixels}));
         auto low = require(device.create_buffer<Vec3>(std::span{residuals}));
         auto flags = require(device.create_buffer<std::uint32_t>(std::span{status}));
-        GpuFilmPublication publication{sums, low, count, 1, flags};
+        FilmPublication publication{sums, low, count, 1, flags};
         publication.publish_completed(7);
         auto workspace = FilmStatisticsWorkspace::create(device, count);
         FilmStatistics statistics{device, publication.view(), workspace};

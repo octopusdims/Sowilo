@@ -6,7 +6,7 @@
 
 namespace sowilo::dither {
 // Centered thresholds in code-value space: zero mean, strictly inside (-.5, .5).
-// The same table is uploaded once for GPU display; RGB shares one threshold.
+// The same table is uploaded once for device display; RGB shares one threshold.
 inline constexpr auto thresholds = [] {
     std::array<float, blue_noise::size * blue_noise::size> values{};
     for (std::size_t i = 0; i < values.size(); ++i)

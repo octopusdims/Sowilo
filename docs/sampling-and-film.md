@@ -131,22 +131,22 @@ Dependencies are nlohmann/json 3.12.0, TinyEXR at
 targets; the renderer does not depend on their APIs. Installed codec libraries
 and headers may be supplied instead of fetching these revisions.
 
-## GPU film and preview
+## Device film and preview
 
-`Renderer::gpu_film()` and `PathRenderer::gpu_film()` return an owning,
+`PathRenderer::film_view()` returns an owning,
 read-only view of both components of completed sums and their SPP. A view survives the
 producer's destruction, but the next sampling step invalidates existing views
 before writing the shared buffer. Empty, stale and failed-batch views cannot be
 downloaded or converted. These calls and rendering must be serialized; this is
 not an asynchronous snapshot API. `film()` still downloads the unchanged CPU
-Film for file output. `GpuFilmView::upload()` creates an independent immutable
-GPU copy of an existing CPU Film.
+Film for file output. `DeviceFilmView::upload()` creates an independent immutable
+device copy of an existing CPU Film.
 
 `Display` converts that view to a reusable RGBA32F texture. For exposure at or
 below 100 EV, it resolves the pair using a compensated quotient and an exact
 two-component representation of the uint32 SPP, then applies exposure and the selected Standard
 or Reinhard mapping in bounded log space, then sRGB, blue-noise dithering and
-8-bit quantization on the GPU.
+8-bit quantization on the selected device.
 A uniform selects the tone mapping without recompiling the kernel. The accepted
 preview error for either mapping is at most one 8-bit code value per channel
 relative to the CPU helper.
@@ -189,7 +189,7 @@ sampling batches. A failed checkpoint rejects output with the pixel and reason.
 `tests/display_tests.cpp` checks exponent sweeps, subnormals, sRGB/quantization
 boundaries, extreme exposures, compensated sums, and SPP counts through
 2^32-1 on Interpreter, Metal
-and Vulkan. `sowilo_display_tests <backend> --measure` compares synchronous GPU
+and Vulkan. `sowilo_display_tests <backend> --measure` compares synchronous device
 conversion with the previous download/CPU-convert/upload path at 48x32 and
 1920x1080, excluding compilation and presentation. It reports five post-warmup
 means, logical image transfer bytes, and GPU time when available. Run it alone
@@ -202,7 +202,7 @@ repeated fractional values, a bright sample followed by dim paths, signed
 cancellation and 40-bit input ranges; it checks both components for whole versus
 split batches and verifies that invalid additions preserve prior state.
 `tests/mega_path_tests.cpp` checks the production integrator's 8191-sample
-constant-emission result, normal AOVs, batching, view download and CPU-to-GPU
+constant-emission result, normal AOVs, batching, view download and CPU-to-device
 round trips. Transport and CLI suites also cover preview and cancellation.
 These describe available coverage; actual backend execution results belong
 in the independent archive.

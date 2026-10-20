@@ -1,5 +1,5 @@
 #pragma once
-#include "film/gpu_film.hpp"
+#include "film/device_film.hpp"
 #include <runes/algorithms.hpp>
 
 namespace sowilo {
@@ -11,11 +11,11 @@ struct FilmStatisticsWorkspace {
     static FilmStatisticsWorkspace create(const runes::Device &, std::size_t pixels);
 };
 class FilmStatistics {
-    GpuFilmView view_;
+    DeviceFilmView view_;
     runes::algorithms::Prepared map_, luminance_, invalid_;
 
   public:
-    FilmStatistics(const runes::Device &, GpuFilmView, const FilmStatisticsWorkspace &);
+    FilmStatistics(const runes::Device &, DeviceFilmView, const FilmStatisticsWorkspace &);
     [[nodiscard]] std::expected<void, runes::Error> encode(runes::CommandEncoder &) const;
 };
 } // namespace sowilo

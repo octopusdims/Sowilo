@@ -27,7 +27,7 @@ struct PathRenderer::Impl {
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
     bool failed{};
-    GpuFilmPublication film_publication;
+    FilmPublication film_publication;
     double compile_ms{};
     runes::ir::PreparationDiagnostics recording;
     runes::ir::CompilationDiagnostics compilation;
@@ -62,7 +62,7 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
     if constexpr (numerical_checks) impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint2>(count);
-    impl_->film_publication = GpuFilmPublication{impl_->sums, impl_->residuals, width, height, impl_->invalid};
+    impl_->film_publication = FilmPublication{impl_->sums, impl_->residuals, width, height, impl_->invalid};
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i)
@@ -200,7 +200,7 @@ void PathRenderer::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
     if (!numerical_checks || impl_->validated == impl_->completed) return;
     try {
-        gpu_film().validate_numerics();
+        film_view().validate_numerics();
         impl_->validated = impl_->completed;
     } catch (...) {
         impl_->failed = true;
@@ -216,7 +216,7 @@ std::uint32_t PathRenderer::numerical_failure_pixels() const {
     return static_cast<std::uint32_t>(
         std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
 }
-GpuFilmView PathRenderer::gpu_film() const {
+DeviceFilmView PathRenderer::film_view() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
     if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
     return impl_->film_publication.view();

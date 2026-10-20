@@ -28,11 +28,11 @@ int main() {
         const Film film{width, height, sums, 2u};
         const ToneSettings settings{.exposure_ev = .7f};
         const auto before = display_pixels(film, settings);
-        const auto gpu = GpuFilmView::upload(device, film);
+        const auto device_film = DeviceFilmView::upload(device, film);
         Preview preview{device, width, height};
         bool rejected = false;
         try {
-            (void)preview.present(GpuFilmView::upload(device, Film{1u, 1u, {Vec3{1, 0, 0}}, 1u}));
+            (void)preview.present(DeviceFilmView::upload(device, Film{1u, 1u, {Vec3{1, 0, 0}}, 1u}));
         } catch (const std::invalid_argument &) {
             rejected = true;
         }
@@ -42,7 +42,7 @@ int main() {
         while (preview.poll() && frames < 3 && std::chrono::steady_clock::now() < deadline) {
             const ToneSettings frame_settings{.exposure_ev = frames == 2 ? 300.f : .7f,
                                               .mapping = frames == 1 ? ToneMapping::Reinhard : ToneMapping::Standard};
-            if (preview.present(gpu, frame_settings)) {
+            if (preview.present(device_film, frame_settings)) {
                 ++frames;
                 if (frames == 1) preview.resize(173, 91);
                 if (frames == 2) preview.resize(67, 109);
@@ -54,7 +54,7 @@ int main() {
         if (film.width() != width || film.height() != height || display_pixels(film, settings) != before)
             throw std::runtime_error("display resizing changed the fixed-resolution film");
         preview.close();
-        if (preview.open() || preview.poll() || preview.present(gpu))
+        if (preview.open() || preview.poll() || preview.present(device_film))
             throw std::runtime_error("closed preview remained active");
         std::cout << "Three native presentations, two display resizes and programmatic close passed\n";
 #else

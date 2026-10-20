@@ -168,7 +168,7 @@ void batch_and_group(runes::Device &device) {
     auto whole = make_integrator(device, host, gpu, 24, 24, 541, 6);
     check(whole.completed_spp() == 0, "new integrator has completed samples");
     rejects([&] { (void)whole.film(); }, "zero-spp film accepted");
-    rejects([&] { (void)whole.gpu_film(); }, "zero-spp GPU film accepted");
+    rejects([&] { (void)whole.film_view(); }, "zero-spp device film accepted");
     rejects([&] { (void)whole.render_batch(0); }, "zero-sized sample batch accepted");
     const auto stats = whole.render_batch(7);
     check(stats.first_sample == 0 && stats.sample_count == 7 && stats.completed_spp == 7,
@@ -179,7 +179,7 @@ void batch_and_group(runes::Device &device) {
     check(!stats.gpu_ms || (std::isfinite(*stats.gpu_ms) && *stats.gpu_ms >= 0), "invalid GPU timing");
     const auto complete = whole.film();
     sowilo::test::snapshot_film("surface-batch", complete);
-    same(complete, whole.gpu_film().download());
+    same(complete, whole.film_view().download());
     auto checked = make_integrator(device, host, gpu, 24, 24, RenderSettings{.seed = 541, .depth = 6});
     (void)checked.render_batch(7);
     same(complete, checked.film());
@@ -187,7 +187,7 @@ void batch_and_group(runes::Device &device) {
     check(finite(mean) && mean[0] > 0 && mean[1] > 0 && mean[2] > 0, "Cornell area-light image is black or invalid");
     auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
     (void)split.render_batch(3, {4, 16, 1});
-    const auto old_view = split.gpu_film();
+    const auto old_view = split.film_view();
     split.submit_batch(4, {8, 8, 1});
     check(!old_view.valid(), "pending write left an old Film view valid");
     rejects([&] { (void)old_view.download(); }, "old view read pending sums");
@@ -195,7 +195,7 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { split.submit_batch(1); }, "overlapping batch accepted");
     rejects([&] { (void)split.render_batch(1); }, "synchronous batch overlapped pending work");
     rejects([&] { (void)split.film(); }, "pending sums were downloaded");
-    rejects([&] { (void)split.gpu_film(); }, "pending GPU sums were published");
+    rejects([&] { (void)split.film_view(); }, "pending device sums were published");
     rejects([&] { (void)split.aov(Aov::Ng); }, "pending AOV was downloaded");
     std::optional<BatchStatistics> ready;
     while (!(ready = split.wait_batch_for(std::chrono::milliseconds{5}))) {
@@ -205,7 +205,7 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { (void)split.poll_batch(); }, "completion was published twice");
     rejects([&] { (void)split.wait_batch_for(std::chrono::milliseconds{5}); }, "wait published completion twice");
     check(!old_view.valid(), "later batch left a stale GPU view valid");
-    rejects([&] { (void)old_view.download(); }, "stale GPU view downloaded newer sums");
+    rejects([&] { (void)old_view.download(); }, "stale device view downloaded newer sums");
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
     same(complete, split.film());
     auto individual = make_integrator(device, host, gpu, 24, 24, 541, 6);
@@ -216,7 +216,7 @@ void batch_and_group(runes::Device &device) {
     same(complete, individual.film());
     const auto retained = [&] {
         auto owner = std::move(split);
-        return owner.gpu_film();
+        return owner.film_view();
     }();
     same(complete, retained.download());
     rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); },
@@ -530,13 +530,13 @@ void finite_failure(runes::Device &device) {
     auto integrator = make_integrator(device, host, gpu, 8, 8, RenderSettings{.seed = 11, .depth = 1});
     (void)integrator.render_batch(2);
     (void)integrator.render_batch(2);
-    const auto preview = integrator.gpu_film();
+    const auto preview = integrator.film_view();
     check(preview.valid(), "numerical readback blocked preview completion");
-    rejects([&] { (void)preview.download(); }, "GPU view download bypassed numerical validation");
+    rejects([&] { (void)preview.download(); }, "device view download bypassed numerical validation");
     rejects([&] { integrator.validate(); }, "checkpoint missed accumulated numerical failure");
     check(!preview.valid(), "failed checkpoint left a usable preview view");
     rejects([&] { (void)integrator.film(); }, "failed batch produced a usable film");
-    rejects([&] { (void)integrator.gpu_film(); }, "failed batch produced a GPU film");
+    rejects([&] { (void)integrator.film_view(); }, "failed batch produced a device film");
     rejects([&] { integrator.submit_batch(1); }, "failed integrator accepted a submission");
     rejects([&] { (void)integrator.poll_batch(); }, "failed integrator published completion");
     rejects([&] { (void)integrator.wait_batch_for(std::chrono::milliseconds{5}); },
@@ -585,7 +585,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
     auto normal = make_integrator(device, host, emitting_scene, 8, 8,
                                   RenderSettings{.seed = 11, .depth = 1, .light_sampler = LightSamplerKind::Uniform});
     (void)normal.render_batch(4);
-    rejects([&] { (void)normal.gpu_film().download(); }, "failed light PDF was exported");
+    rejects([&] { (void)normal.film_view().download(); }, "failed light PDF was exported");
     check(terminal.numerical_failure_pixels() == 0u, "finite terminal emission reported a failure");
     check(normal.numerical_failure_pixels() > 0u, "light PDF failure was not recorded");
     auto split = make_integrator(device, host, emitting_scene, 8, 8,
@@ -682,8 +682,8 @@ void film_precision_paths(runes::Device &device) {
     near(film.average(0), emission, 0, "8191 constant HDR paths resolve to their independent analytic average");
     check(!is_zero(film.residual(0)), "high-sample Film fixture did not retain any compensation");
     same(film, split.film());
-    same(film, whole.gpu_film().download());
-    same(film, GpuFilmView::upload(device, film).download());
+    same(film, whole.film_view().download());
+    same(film, DeviceFilmView::upload(device, film).download());
     for (auto aov : {Aov::Ng, Aov::Ns, Aov::NsRaw}) same(whole.aov(aov), split.aov(aov));
     near(whole.aov(Aov::Ns).average(0), normal_reference, 2e-6f,
          "normal AOV high-sample accumulation preserves its one-sample reference");

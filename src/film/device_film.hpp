@@ -4,11 +4,11 @@
 #include <memory>
 
 namespace sowilo {
-class GpuFilmPublication;
+class FilmPublication;
 class Display;
-// Retains GPU storage, but is a view rather than a snapshot. Producer updates,
+// Retains device storage, but is a view rather than a snapshot. Producer updates,
 // download and display must be serialized. The next batch invalidates old views.
-class GpuFilmView {
+class DeviceFilmView {
     struct Validity {
         bool valid{true};
     };
@@ -17,18 +17,18 @@ class GpuFilmView {
     runes::Buffer<std::uint32_t> numerical_status_;
     std::shared_ptr<Validity> validity_;
     std::uint32_t width_{}, height_{}, spp_{};
-    GpuFilmView(runes::Buffer<runes::float3>, std::shared_ptr<Validity>, std::uint32_t, std::uint32_t, std::uint32_t,
+    DeviceFilmView(runes::Buffer<runes::float3>, std::shared_ptr<Validity>, std::uint32_t, std::uint32_t, std::uint32_t,
                 runes::Buffer<std::uint32_t>, runes::Buffer<runes::float3>);
     void require_valid() const;
-    friend class GpuFilmPublication;
+    friend class FilmPublication;
     friend class Display;
     friend class FilmStatistics;
 
   public:
-    GpuFilmView() = default;
+    DeviceFilmView() = default;
     void validate_numerics() const;
     // An independently owned, immutable upload, useful for displaying CPU films.
-    [[nodiscard]] static GpuFilmView upload(const runes::Device &, const Film &);
+    [[nodiscard]] static DeviceFilmView upload(const runes::Device &, const Film &);
     // Completion and storage lifetime; numerical diagnostics are optional.
     [[nodiscard]] bool valid() const noexcept { return validity_ && validity_->valid; }
     [[nodiscard]] std::uint32_t width() const noexcept { return width_; }
@@ -39,20 +39,20 @@ class GpuFilmView {
 // One producer owns publication for fixed storage. It must invalidate before
 // writing, and publish only after externally verified successful completion.
 // Calls and reads must be serialized; the last published view survives its owner.
-class GpuFilmPublication {
-    GpuFilmView film_;
+class FilmPublication {
+    DeviceFilmView film_;
 public:
-    GpuFilmPublication() = default;
-    // Residuals are required for the same view to work with GPU display.
+    FilmPublication() = default;
+    // Residuals are required for the same view to work with device display.
     // An uncompensated producer supplies an explicit zero plane.
-    GpuFilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
+    FilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
                        std::uint32_t width, std::uint32_t height, runes::Buffer<std::uint32_t> status = {});
-    GpuFilmPublication(const GpuFilmPublication &) = delete;
-    GpuFilmPublication &operator=(const GpuFilmPublication &) = delete;
-    GpuFilmPublication(GpuFilmPublication &&) = default;
-    GpuFilmPublication &operator=(GpuFilmPublication &&) = default;
+    FilmPublication(const FilmPublication &) = delete;
+    FilmPublication &operator=(const FilmPublication &) = delete;
+    FilmPublication(FilmPublication &&) = default;
+    FilmPublication &operator=(FilmPublication &&) = default;
     void invalidate() noexcept;
     void publish_completed(std::uint32_t samples_per_pixel);
-    [[nodiscard]] GpuFilmView view() const;
+    [[nodiscard]] DeviceFilmView view() const;
 };
 } // namespace sowilo

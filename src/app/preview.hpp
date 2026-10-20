@@ -26,7 +26,7 @@ class Preview {
     [[nodiscard]] bool drawable_available() const;
     // False means the window is closed/minimized or a drawable is temporarily
     // unavailable. A successful frame is complete before this call returns.
-    [[nodiscard]] bool present(const GpuFilmView &, ToneSettings = {});
+    [[nodiscard]] bool present(const DeviceFilmView &, ToneSettings = {});
     void close();
     void resize(std::uint32_t window_width, std::uint32_t window_height);
 };

@@ -1,5 +1,5 @@
 #pragma once
-#include "film/gpu_film.hpp"
+#include "film/device_film.hpp"
 #include <optional>
 
 namespace sowilo {
@@ -23,10 +23,10 @@ class Display {
     Display &operator=(Display &&) = delete;
     // Submit these commands before updating the film; wait or order subsequent
     // reads/writes in the same stream. Discarding the encoder is also safe.
-    [[nodiscard]] const runes::Texture2D<runes::float4> &record(runes::CommandEncoder &, const GpuFilmView &,
+    [[nodiscard]] const runes::Texture2D<runes::float4> &record(runes::CommandEncoder &, const DeviceFilmView &,
                                                                 ToneSettings = {});
     // Synchronous convenience for standalone display and download callers.
-    [[nodiscard]] const runes::Texture2D<runes::float4> &convert(const GpuFilmView &, ToneSettings = {});
+    [[nodiscard]] const runes::Texture2D<runes::float4> &convert(const DeviceFilmView &, ToneSettings = {});
     [[nodiscard]] DisplayStatistics statistics() const;
 };
 } // namespace sowilo

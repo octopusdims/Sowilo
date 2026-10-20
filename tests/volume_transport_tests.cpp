@@ -1016,7 +1016,7 @@ void renders(Device &device, bool native) {
     PathRenderer split(device, geometry, resources, 2, 2, settings);
     (void)split.render_batch(1, {1, 1, 1});
     (void)split.render_batch(3, {2, 2, 1});
-    const auto split_film = split.gpu_film().download();
+    const auto split_film = split.film_view().download();
     same_film(film, split_film, "volume batching/Film download changed samples");
     host.camera.position = {0, 0, 1};
     host.camera.target = {0, 0, 2};

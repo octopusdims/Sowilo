@@ -56,7 +56,7 @@ bool Preview::drawable_available() const {
     const auto [width, height] = impl_->window.framebuffer_size();
     return width && height;
 }
-bool Preview::present(const GpuFilmView &film, ToneSettings settings) {
+bool Preview::present(const DeviceFilmView &film, ToneSettings settings) {
     if (!open()) return false;
     if (film.width() != impl_->width || film.height() != impl_->height)
         throw std::invalid_argument("preview Film dimensions differ from the fixed render resolution");
@@ -91,7 +91,7 @@ Preview::~Preview() = default;
 bool Preview::open() const { return false; }
 bool Preview::poll() { return false; }
 bool Preview::drawable_available() const { return false; }
-bool Preview::present(const GpuFilmView &, ToneSettings) { return false; }
+bool Preview::present(const DeviceFilmView &, ToneSettings) { return false; }
 void Preview::close() {}
 void Preview::resize(std::uint32_t width, std::uint32_t height) { valid_size(width, height); }
 #endif

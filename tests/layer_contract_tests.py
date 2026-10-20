@@ -67,8 +67,8 @@ class LayerContracts(unittest.TestCase):
                        "src/light/light_set.hpp": ""}, "sampler domain boundary")
 
     def test_sampler_filter_cannot_import_execution(self):
-        self.rejected({"src/sampler/filter/distribution.hpp": '#include "film/gpu_film.hpp"',
-                       "src/film/gpu_film.hpp": ""}, "sampler domain boundary")
+        self.rejected({"src/sampler/filter/distribution.hpp": '#include "film/device_film.hpp"',
+                       "src/film/device_film.hpp": ""}, "sampler domain boundary")
 
     def test_light_selection_target_cannot_reacquire_builder(self):
         self.rejected({}, "sampler target transitive dependency", [
