@@ -24,7 +24,8 @@ set(volume_headers
     phasefunction/coating_hg.hpp
     phasefunction/phase_closure.hpp
     integrator/direct_lighting.hpp
-    geometry/gpu_geometry.hpp
+    geometry/resources.hpp
+    geometry/ray_query.hpp
     surface/gpu_materials.hpp
     surface/emission_resources.hpp
     light/light_sample_reference.hpp

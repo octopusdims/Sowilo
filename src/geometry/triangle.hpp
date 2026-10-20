@@ -1,5 +1,5 @@
 #pragma once
-#include "geometry/gpu_geometry.hpp"
+#include "geometry/resources.hpp"
 #include "core/dsl_math.hpp"
 
 namespace sowilo::gpu {
@@ -27,7 +27,7 @@ inline Affine affine(const runes::Buffer<runes::float4> &rows, U instance) {
     return {rows->read(instance * affine_rows), rows->read(instance * affine_rows + 1u),
             rows->read(instance * affine_rows + 2u)};
 }
-inline UInt triangle_index(const GpuScene &scene, const Hit &hit) {
+inline UInt triangle_index(const GeometryResources &scene, const Hit &hit) {
     return scene.instance_offsets->read(hit.instance_index) + hit.primitive_index;
 }
 struct WorldTriangle {
@@ -43,7 +43,7 @@ struct WorldTriangle {
         return scale(n, 1.f / sqrt(dot3(n, n)));
     }
 };
-inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primitive,
+inline WorldTriangle world_triangle(const GeometryResources &scene, U instance, U primitive,
                                     const runes::Float *shutter = nullptr) {
     const auto indices = scene.triangles->read(scene.instance_offsets->read(instance) + primitive);
     const auto a = scene.positions->read(extract<0>(indices)), b = scene.positions->read(extract<1>(indices)),
@@ -62,7 +62,7 @@ inline WorldTriangle world_triangle(const GpuScene &scene, U instance, U primiti
 // Conservative reconstruction, affine-transform and native traversal bounds.
 // The device regression suite exercises normal and grazing ray offsets; these
 // floating-point estimates are not a cross-vendor traversal guarantee.
-inline Float3 triangle_position_error(const GpuScene &scene, U instance, const WorldTriangle &t, V3 position) {
+inline Float3 triangle_position_error(const GeometryResources &scene, U instance, const WorldTriangle &t, V3 position) {
     const auto object_bound = max3(abs3(t.a), max3(abs3(t.b), abs3(t.c)));
     const auto world_bound = t.transform.abs_vector(object_bound) + abs3(t.transform.translation());
     const auto extent = 2.f * maximum(absolute_max(t.b - t.a), absolute_max(t.c - t.a));

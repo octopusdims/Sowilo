@@ -1,5 +1,6 @@
+#include "geometry/ray_query.hpp"
 #include "scene/build_lights.hpp"
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
 #include "geometry/interaction.hpp"
 #include "surface/surface_interaction.hpp"

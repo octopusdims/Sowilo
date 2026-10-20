@@ -1,5 +1,5 @@
 #include "geometry/mesh.hpp"
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
 #include "film_snapshot.hpp"
 #include "renderer/path_renderer.hpp"
@@ -79,7 +79,7 @@ HostScene environment_plane() {
     scene.environment = std::move(environment);
     return scene;
 }
-PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
+PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GeometryResources &scene,
                                    unsigned width, unsigned height, const RenderSettings &settings) {
     const auto resources = prepare_render_resources(device, host, settings);
     const PreparationObserver observer = [&](std::string_view phase, std::optional<double> ms, bool) {
@@ -94,7 +94,7 @@ PathRenderer make_integrator(const runes::Device &device, const HostScene &host,
     };
     return PathRenderer{device, scene, resources, width, height, settings, observer};
 }
-PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GpuScene &scene,
+PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GeometryResources &scene,
                                    unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
 }

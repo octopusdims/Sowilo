@@ -12,4 +12,4 @@ add_library(sowilo_path_renderer STATIC path_renderer.cpp)
 target_link_libraries(sowilo_path_renderer PUBLIC sowilo_integrator sowilo_render_resources)
 
 add_library(sowilo_aov STATIC aov.cpp)
-target_link_libraries(sowilo_aov PUBLIC sowilo_gpu_scene)
+target_link_libraries(sowilo_aov PUBLIC sowilo_geometry_upload)

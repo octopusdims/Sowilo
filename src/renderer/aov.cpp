@@ -3,7 +3,7 @@
 #include "core/runes.hpp"
 #include <utility>
 namespace sowilo {
-AovImage render_aovs(const runes::Device &device, const GpuScene &scene, const Camera &camera, std::uint32_t width,
+AovImage render_aovs(const runes::Device &device, const GeometryResources &scene, const Camera &camera, std::uint32_t width,
                      std::uint32_t height) {
     const auto count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || count > std::numeric_limits<std::uint32_t>::max())

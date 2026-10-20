@@ -1,0 +1,31 @@
+#pragma once
+#include "geometry/resources.hpp"
+#include "geometry/ray_state.hpp"
+
+namespace sowilo::gpu {
+inline Hit trace_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
+    if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+    HitState result{scene.accel->trace_closest(ray)};
+    for (const auto &moving : scene.moving) {
+        Var<float> time = 0.f;
+        if (shutter) time.store(*shutter);
+        Var<float> limit = ray.t_max;
+        if_(result.hit.load(), [&] { limit.store(result.t.load()); });
+        const auto offset =
+            scale(Float3{runes::float3{moving.velocity[0], moving.velocity[1], moving.velocity[2]}}, time.load());
+        const auto hit = moving.accel->trace_closest(Ray{ray.origin - offset, ray.direction, ray.t_min, limit.load()});
+        if_(hit.hit, [&] {
+            result.store(hit);
+            result.instance_index.store(moving.index);
+        });
+    }
+    return result.load();
+}
+inline Bool occluded_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
+    if (!scene.accel.valid()) return Bool{false};
+    if (scene.moving.empty()) {
+        return scene.accel->occluded(ray);
+    }
+    return trace_scene(scene, ray, shutter).hit;
+}
+} // namespace sowilo::gpu

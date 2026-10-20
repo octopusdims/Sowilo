@@ -3,8 +3,6 @@
 #include "core/math.hpp"
 #include <vector>
 #include <runes/raytracing.hpp>
-#include "core/dsl_math.hpp"
-#include "geometry/ray_state.hpp"
 
 namespace sowilo {
 
@@ -17,11 +15,12 @@ enum GeometryFlag : std::uint32_t {
 };
 // Stored affine rows per instance. Row buffers and the instance-count limit use this stride.
 inline constexpr unsigned affine_rows = 3;
-// Integer stored in GpuScene::normals.w. Bit 0 is an authored normal; bit 1 is an authored UV.
+// Integer stored in GeometryResources::normals.w. Bit 0 is an authored normal; bit 1 is an authored UV.
 inline constexpr unsigned authored_normal_bit = 1u;
 inline constexpr unsigned authored_uv_bit = 2u;
 
-struct GpuScene {
+// Geometry resources owned by the selected Runes device.
+struct GeometryResources {
     runes::raytracing::Accel accel;
     std::vector<runes::raytracing::TriangleMesh> meshes;
     // Each mesh contributes its local vertices and indices exactly once.
@@ -49,31 +48,3 @@ struct GpuScene {
 };
 
 } // namespace sowilo
-
-namespace sowilo::gpu {
-inline Hit trace_scene(const GpuScene &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
-    if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
-    HitState result{scene.accel->trace_closest(ray)};
-    for (const auto &moving : scene.moving) {
-        Var<float> time = 0.f;
-        if (shutter) time.store(*shutter);
-        Var<float> limit = ray.t_max;
-        if_(result.hit.load(), [&] { limit.store(result.t.load()); });
-        const auto offset =
-            scale(Float3{runes::float3{moving.velocity[0], moving.velocity[1], moving.velocity[2]}}, time.load());
-        const auto hit = moving.accel->trace_closest(Ray{ray.origin - offset, ray.direction, ray.t_min, limit.load()});
-        if_(hit.hit, [&] {
-            result.store(hit);
-            result.instance_index.store(moving.index);
-        });
-    }
-    return result.load();
-}
-inline Bool occluded_scene(const GpuScene &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
-    if (!scene.accel.valid()) return Bool{false};
-    if (scene.moving.empty()) {
-        return scene.accel->occluded(ray);
-    }
-    return trace_scene(scene, ray, shutter).hit;
-}
-} // namespace sowilo::gpu

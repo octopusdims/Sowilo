@@ -1,4 +1,4 @@
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
 #include "renderer/aov.hpp"
 #include "geometry/ray_offset.hpp"
@@ -210,7 +210,7 @@ HostScene transformed_scene() {
     }
     return scene;
 }
-void offsets(const runes::Device &device, const GpuScene &scene, const HostScene &host) {
+void offsets(const runes::Device &device, const GeometryResources &scene, const HostScene &host) {
     using namespace runes;
     using namespace sowilo::gpu;
     const auto mesh = triangles(host);
@@ -312,7 +312,7 @@ void save(const AovImage &image, const std::filesystem::path &directory, const s
     write_png(directory / (name + "-normal.png"), Film{image.width, image.height, std::move(normals), 1u});
     write_png(directory / (name + "-uv.png"), Film{image.width, image.height, std::move(uv), 1u});
 }
-void invalid_inputs(const runes::Device &device, const GpuScene &scene, Camera camera) {
+void invalid_inputs(const runes::Device &device, const GeometryResources &scene, Camera camera) {
     const Camera canonical{{0, 0, 2}, {0, 0, 0}, {0, 1, 0}, 60.f};
     const auto canonical_data = perspective_data(canonical);
     near(canonical_data[2][0], -1., "camera right is negative world X when looking down -Z");

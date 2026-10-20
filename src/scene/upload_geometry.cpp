@@ -1,5 +1,5 @@
 #include "scene/scene.hpp"
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "core/runes.hpp"
 #include <runes/algorithms/host.hpp>
 #include "geometry/bounds.hpp"
@@ -127,7 +127,7 @@ float packed_vertex_attributes(const Vertex &vertex) {
 }
 } // namespace
 
-GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
+GeometryResources upload_geometry(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
     StartupTimer validation{metrics, "geometry_validation"};
     valid(!scene.meshes.empty() && !scene.instances.empty(), "meshes and instances must be nonempty");
@@ -215,7 +215,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
         traversal.push_back(pack_vector(traversal_error));
     }
     instance_prepare.finish();
-    GpuScene result;
+    GeometryResources result;
     if (!std::isfinite(scene.camera.shutter_open) || !std::isfinite(scene.camera.shutter_close) ||
         scene.camera.shutter_close < scene.camera.shutter_open)
         throw std::invalid_argument("motion shutter must be finite and ordered");
@@ -282,7 +282,7 @@ GpuScene upload_geometry(const runes::Device &device, const HostScene &scene, St
     return result;
 }
 
-GpuScene upload_scene(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
+GeometryResources upload_scene(const runes::Device &device, const HostScene &scene, StartupMetrics *metrics) {
     if (scene.instances.empty() && !scene.volumes.empty()) return {};
     const auto start = std::chrono::steady_clock::now();
     auto rt = check_gpu(runes::raytracing::create_device(device), "create native ray tracing extension");

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "geometry/gpu_geometry.hpp"
+#include "geometry/resources.hpp"
 #include "integrator/statistics.hpp"
 #include "integrator/path_samples.hpp"
 #include "integrator/volume_lighting.hpp"
@@ -18,7 +18,7 @@ using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 
 struct PathContext {
-    GpuScene scene_template;
+    GeometryResources scene_template;
     PathResources resources;
     RenderSettings settings;
     std::uint32_t width, height;
@@ -33,7 +33,7 @@ struct PathContext {
 // These aggregates only borrow objects created by trace_paths. Constructing
 // them records no nodes, loads, allocations or sampler draws.
 struct PathStateRefs {
-    const GpuScene &scene;
+    const GeometryResources &scene;
     Sampler &sampler;
     Var<std::uint32_t> &invalid;
     Var<std::uint32_t> &medium;
@@ -103,7 +103,7 @@ void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sa
 // Shared emitter-connection seeds and radiance. Surface and volume keep their
 // own branch conditions, weights, diagnostics, and statistics.
 template <class Add>
-void connect_emission_radiance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+void connect_emission_radiance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                                V3 origin, V3 wi, F cone_width, F cone_spread, UInt medium,
                                Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
                                volume::QueryStatistics *statistics,

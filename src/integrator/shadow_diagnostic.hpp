@@ -1,4 +1,5 @@
 #pragma once
+#include "geometry/ray_query.hpp"
 #include "geometry/interaction.hpp"
 #include "surface/surface_interaction.hpp"
 
@@ -27,7 +28,7 @@ struct ShadowDiagnostic {
     Var<runes::float3> color = runes::float3{};
     runes::Buffer<std::uint32_t> boundaries;
 };
-inline void record_shadow(const GpuScene &scene, const Surface &surface, const Ray &ray, ShadowDiagnostic &debug,
+inline void record_shadow(const GeometryResources &scene, const Surface &surface, const Ray &ray, ShadowDiagnostic &debug,
                           const runes::Float *shutter = nullptr) {
     if (!debug.enabled) return;
     if_(debug.bounce.load() == 0u, [&] {

@@ -3,7 +3,7 @@
 #include "film/gpu_film.hpp"
 #include "scene/render_settings.hpp"
 #include "core/preparation.hpp"
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "integrator/statistics.hpp"
 #include "renderer/batch_statistics.hpp"
 #include <memory>
@@ -22,7 +22,7 @@ class PathRenderer {
     [[nodiscard]] Film download_film(const runes::Buffer<runes::float3> &, const runes::Buffer<runes::float3> &) const;
 
   public:
-    PathRenderer(const runes::Device &, const GpuScene &, const RenderResources &, std::uint32_t width,
+    PathRenderer(const runes::Device &, const GeometryResources &, const RenderResources &, std::uint32_t width,
                        std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
     ~PathRenderer();
     PathRenderer(PathRenderer &&) noexcept;

@@ -120,7 +120,7 @@ def main() -> int:
     # Query/recording APIs must never acquire parsing or upload implementations transitively.
     query_roots = [p for p in graph if p.endswith(".hpp") and
                    (p.startswith(("scene/query/", "field/runtime", "medium/runtime", "light/runtime", "integrator/", "phasefunction/"))
-                    or p in {"geometry/gpu_geometry.hpp", "surface/gpu_materials.hpp", "texture/gpu_images.hpp", "texture/gpu_textures.hpp"})]
+                    or p in {"geometry/resources.hpp", "geometry/ray_query.hpp", "surface/gpu_materials.hpp", "texture/gpu_images.hpp", "texture/gpu_textures.hpp"})]
     forbidden = {"scene/scene.hpp", "scene/volume_table_cursor.hpp", "texture/prepare_images.hpp",
                  "texture/upload_batch.hpp", "texture/upload_images.hpp", "texture/program.hpp",
                  "texture/upload_textures.hpp", "surface/prepare_materials.hpp", "light/prepare_lights.hpp",

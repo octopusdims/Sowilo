@@ -11,7 +11,7 @@
 #include "core/numerical_checks.hpp"
 #include "core/path.hpp"
 #include "core/runes.hpp"
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
 #include "sowilo_version.hpp"
@@ -180,7 +180,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         });
         log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
         std::cout << device->name() << " / " << o.backend << '\n';
-        GpuScene gpu_scene;
+        GeometryResources geometry;
         RenderResources resources;
         std::unique_ptr<PathRenderer> renderer;
         const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds,
@@ -201,12 +201,12 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                 const RenderSettings &settings = o;
                 {
                     PreparationPhase phase{observe, "upload_scene_and_build"};
-                    gpu_scene = upload_scene(*device, host, &startup);
+                    geometry = upload_scene(*device, host, &startup);
                 }
                 resources = prepare_render_resources(*device, host, settings, observe, &startup);
                 configuration["volume_direct_sampling_effective"] = "collision";
                 log.record("INFO", "volume_sampling", configuration.dump());
-                renderer = std::make_unique<PathRenderer>(*device, gpu_scene, resources, o.width, o.height,
+                renderer = std::make_unique<PathRenderer>(*device, geometry, resources, o.width, o.height,
                                                                 settings, observe);
             };
             if (preview && o.backend == "cpu") {
@@ -221,8 +221,8 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         });
         log.record("INFO", "startup", startup_diagnostics(startup).dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
-        const Json preparation{{"scene_upload_build_cpu_ms", gpu_scene.upload_build_ms},
-                               {"as_build_cpu_ms", gpu_scene.as_build_ms},
+        const Json preparation{{"scene_upload_build_cpu_ms", geometry.upload_build_ms},
+                               {"as_build_cpu_ms", geometry.as_build_ms},
                                {"kernel_compile_cpu_ms", renderer->compile_ms()}};
         log.record("INFO", "prepare_details", preparation.dump());
         SessionResult session_result;

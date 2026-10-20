@@ -5,7 +5,7 @@ namespace sowilo::gpu {
 // Receiver support, diagnostics, phase/BSDF evaluation and arithmetic order are
 // caller-owned. Only the shared visibility/transmittance connection lives here.
 template<class Add>
-void connect_direct_radiance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+void connect_direct_radiance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                             const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed, UInt volume_seed,
                             UInt medium, Var<std::uint32_t> &invalid, volume::TransmittanceMethod method,
                             const volume::TransmittanceOptions &options, const runes::Float *shutter, Add &&add) {

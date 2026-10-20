@@ -1,5 +1,5 @@
 #include "scene/build_lights.hpp"
-#include "scene/gpu_scene.hpp"
+#include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
 #include "integrator/light_sampling.hpp"
 #include "reference/finite_light_endpoint.hpp"
@@ -704,7 +704,7 @@ void analytic_lights(Device &device) {
             reference.position.store(gpu::make_float3(0.f, 0.f, -cast<float>(i) * 2.f));
             reference.ng.store(float3{0, 0, 1});
             Var<std::uint32_t> invalid = 0u;
-            const auto sample = gpu::sample_light(lights, sampler, GpuScene{}, reference, UInt{0u}, Float{.5f},
+            const auto sample = gpu::sample_light(lights, sampler, GeometryResources{}, reference, UInt{0u}, Float{.5f},
                                                   Float{.5f}, Float{.5f}, invalid);
             out.write(i, gpu::pack(sample.radiance.load(), sample.pdf.value.load()));
             if_(!sample.valid.load() | !gpu::has_measure(sample.pdf.load(), gpu::PdfMeasure::Discrete) |
@@ -747,7 +747,7 @@ void analytic_lights(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
-        const auto sample = gpu::sample_volume_light(lights, sampler, GpuScene{}, input->read(i), UInt{0u}, Float{.5f},
+        const auto sample = gpu::sample_volume_light(lights, sampler, GeometryResources{}, input->read(i), UInt{0u}, Float{.5f},
                                                      Float{.5f}, Float{.5f}, invalid);
         out.write(i, extract<0>(sample.radiance.load()));
     };

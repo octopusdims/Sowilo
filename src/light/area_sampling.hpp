@@ -2,7 +2,8 @@
 #include "surface/emission.hpp"
 #include "light/area.hpp"
 #include "geometry/ray_offset.hpp"
-#include "geometry/gpu_geometry.hpp"
+#include "geometry/resources.hpp"
+#include "geometry/ray_state.hpp"
 #include "core/pdf.hpp"
 #include "geometry/interaction.hpp"
 
@@ -25,7 +26,7 @@ struct AreaSample {
         hit.store(other.hit.load());
     }
 };
-inline AreaSample sample_area(const GpuAreaLights &lights, const GpuScene &scene, U choice, F u, F v,
+inline AreaSample sample_area(const GpuAreaLights &lights, const GeometryResources &scene, U choice, F u, F v,
                               const runes::Float *shutter = nullptr) {
     AreaSample result{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}}, area_pdf(Float{0.f}),
                       Bool{false}};

@@ -4,7 +4,7 @@
 
 namespace sowilo::gpu {
 // A boundary's sides follow geometry, never interpolated or mapped normals.
-inline Float3 boundary_normal(const GpuScene &scene, const Hit &hit, const runes::Float *shutter = nullptr) {
+inline Float3 boundary_normal(const GeometryResources &scene, const Hit &hit, const runes::Float *shutter = nullptr) {
     const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
     Var<runes::float3> n = triangle.normal();
     const auto flags = scene.instance_flags->read(hit.instance_index);
@@ -14,7 +14,7 @@ inline Float3 boundary_normal(const GpuScene &scene, const Hit &hit, const runes
     return n.load();
 }
 
-inline UInt medium_on_side(const GpuScene &scene, const Hit &hit, V3 n, V3 direction, UInt current) {
+inline UInt medium_on_side(const GeometryResources &scene, const Hit &hit, V3 n, V3 direction, UInt current) {
     Var<std::uint32_t> result = current;
     if (scene.has_medium_interfaces) {
         const auto b = scene.instance_media->read(hit.instance_index);
@@ -26,7 +26,7 @@ inline UInt medium_on_side(const GpuScene &scene, const Hit &hit, V3 n, V3 direc
     return result.load();
 }
 
-inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface &surface, V3 wi, UInt current) {
+inline UInt outgoing_medium(const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 wi, UInt current) {
     Var<std::uint32_t> result = current;
     if (scene.has_medium_interfaces)
         if_(dot3(surface.ng.load(), surface.wo.load()) * dot3(surface.ng.load(), wi) < 0.f,
@@ -38,7 +38,7 @@ inline UInt outgoing_medium(const GpuScene &scene, const Hit &hit, const Surface
 // zero; trace_t_min only excludes self intersections and must not shorten it.
 // Consumers retain their own stopping rule and response to an opaque boundary.
 template <class Continue, class Segment, class Blocked>
-void visit_straight_medium_segments(const GpuScene &scene, const GpuMaterials &materials, V3 origin, V3 direction,
+void visit_straight_medium_segments(const GeometryResources &scene, const GpuMaterials &materials, V3 origin, V3 direction,
                                     F limit, F trace_t_min, F cone_width, F cone_spread, Var<std::uint32_t> cutout_seed,
                                     Var<std::uint32_t> medium, Var<std::uint32_t> &invalid,
                                     const runes::Float *shutter, Continue &&keep_going, Segment &&segment,
@@ -69,7 +69,7 @@ void visit_straight_medium_segments(const GpuScene &scene, const GpuMaterials &m
            });
 }
 
-inline Float3 connection_transmittance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+inline Float3 connection_transmittance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                                        const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed,
                                        Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
                                        volume::TransmittanceMethod method = {},

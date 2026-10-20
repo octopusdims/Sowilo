@@ -42,7 +42,7 @@ struct PathRenderer::Impl {
     }
 };
 
-PathRenderer::PathRenderer(const runes::Device &device, const GpuScene &scene,
+PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources &scene,
                                        const RenderResources &resources, std::uint32_t width, std::uint32_t height,
                                        const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {

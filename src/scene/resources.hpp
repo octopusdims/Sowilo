@@ -7,7 +7,7 @@
 namespace sowilo {
 struct HostScene;
 class StartupMetrics;
-// Immutable scene shading resources. Geometry/acceleration is owned by GpuScene.
+// Immutable scene shading resources. Geometry/acceleration is owned by GeometryResources.
 // Renderer-owned camera, film, filter and sample sequences are kept separately.
 struct SceneResources {
     GpuMaterials materials;

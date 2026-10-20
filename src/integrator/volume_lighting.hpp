@@ -6,7 +6,7 @@
 namespace sowilo::gpu {
 // Integrate all directly reachable emission along the sampled direction.
 // The sampled point only proposes a direction; it is not a shadow endpoint.
-inline Float3 volume_light_radiance(const GpuScene &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+inline Float3 volume_light_radiance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
                                     V3 origin, V3 direction, F cone_width, F cone_spread, UInt cutout_seed,
                                     Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
                                     volume::QueryStatistics *statistics = nullptr,

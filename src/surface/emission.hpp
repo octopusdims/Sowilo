@@ -11,7 +11,7 @@ inline UInt area_id(const GpuSurfaceEmission &lights, const Hit &hit) {
     }
     return result.load();
 }
-inline Float3 area_emission(const GpuSurfaceEmission &lights, const GpuScene &scene, const Hit &hit, V3 toward,
+inline Float3 area_emission(const GpuSurfaceEmission &lights, const GeometryResources &scene, const Hit &hit, V3 toward,
                             const runes::Float *shutter = nullptr) {
     Var<runes::float3> radiance = runes::float3{};
     if (!lights.count) return radiance.load();

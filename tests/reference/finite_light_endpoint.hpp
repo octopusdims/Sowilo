@@ -43,7 +43,7 @@ struct FiniteLightEndpoint {
 };
 
 inline FiniteLightEndpoint sample_finite_light_endpoint(const GpuLightSet &lights, const GpuLightSampler &sampler,
-                                                        const GpuScene &scene, V3 selection_reference, U selection, F u,
+                                                        const GeometryResources &scene, V3 selection_reference, U selection, F u,
                                                         F v, const runes::Float *shutter = nullptr) {
     FiniteLightEndpoint result;
     if (!lights.count) return result;

@@ -5,7 +5,7 @@ namespace sowilo::gpu {
 struct TriangleNormals {
     Float3 ng, ns, raw_ns, n0, n1, n2;
 };
-inline TriangleNormals triangle_normals(const GpuScene &scene, U instance, const WorldTriangle &triangle, F b1, F b2) {
+inline TriangleNormals triangle_normals(const GeometryResources &scene, U instance, const WorldTriangle &triangle, F b1, F b2) {
     const auto flags = scene.instance_flags->read(instance);
     const auto reverse = (flags & ReverseOrientation) != 0u;
     const auto source_orientation = (flags & SourceOrientation) != 0u;
@@ -43,7 +43,7 @@ inline TriangleNormals triangle_normals(const GpuScene &scene, U instance, const
         [&] { if_else(source_orientation, [&] { ng.store(-ng.load()); }, [&] { ns.store(-ns.load()); }); });
     return {ng.load(), ns.load(), raw_ns, n0, n1, n2};
 }
-inline Float3 geometric_normal(const GpuScene &scene, U instance, const WorldTriangle &triangle, F b1, F b2) {
+inline Float3 geometric_normal(const GeometryResources &scene, U instance, const WorldTriangle &triangle, F b1, F b2) {
     const auto flags = scene.instance_flags->read(instance);
     Var<runes::float3> ng = triangle.normal();
     if_else((flags & SourceOrientation) != 0u,

@@ -1,6 +1,6 @@
 #pragma once
 #include "camera/camera.hpp"
-#include "geometry/gpu_geometry.hpp"
+#include "geometry/ray_query.hpp"
 #include "camera/perspective.hpp"
 #include "core/runes.hpp"
 #include "geometry/interaction.hpp"
@@ -11,7 +11,7 @@
 #include <optional>
 
 namespace sowilo {
-inline auto record_primary_aov_kernel(const GpuScene &scene, const runes::Buffer<runes::float4> &camera_buffer,
+inline auto record_primary_aov_kernel(const GeometryResources &scene, const runes::Buffer<runes::float4> &camera_buffer,
                                const Camera &settings, std::uint32_t width, std::uint32_t height) {
     using namespace gpu;
     return Kernel1D{[scene_template = scene, camera_buffer, settings, width,
