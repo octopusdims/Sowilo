@@ -136,7 +136,7 @@ void diagnostics_tests() {
     compiled.cpu_effective_vector_width = 1;
     const auto widths = sowilo::kernel_diagnostics(recorded, compiled).at("backend_compile_stages");
     check(widths.at("cpu_selected_vector_width") == 16 && widths.at("cpu_effective_vector_width") == 1,
-          "requested packet width and scalar fallback must remain distinct");
+          "selected packet width and scalar fallback must remain distinct");
     compiled.spirv_codegen_and_validation_ms = 0.;
     compiled.native_pipeline_creation_ms = 8.;
     compiled.specialization_cache_hit = false;

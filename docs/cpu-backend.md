@@ -37,20 +37,14 @@ cooperative kernels retain their scalar barrier scheduler. Unsupported Embree
 packet widths fall back to scalar queries inside the same kernel.
 
 Sowilo keeps pixel ownership, global sample seeds, compensated accumulation and
-adaptive sample batches unchanged. Ray dispatch, sample layout and trigonometry
-accuracy retain their existing contracts.
+adaptive sample batches unchanged. There are no renderer switches for execution
+mode, ray dispatch, sample layout or approximate trigonometry.
 Strict scalar libm remains the reference for trigonometry; enabling SIMD does not
 enable fast math. Shared vector-ABI libm helpers bound call-site code growth.
-`--cpu-vector-width 0` retains ISA selection (the default). Explicit values
-`1`, `4`, `8`, and `16` support reproducible comparisons; scalar-only kernels still
-fall back to one lane. Render JSON records both the requested width and the
-integrator's selected/effective compilation widths, including cache hits.
-Native width is a compiler policy, not a guarantee of speedup. The paired benchmark
-accepts `--reference-width` and `--candidate-width` to compare the same executable
-at different widths, preserving separate caches and the exact-image check.
-`--cpu-cache-mode both` measures disabled caching and verified hits separately;
-`cold` or `cached` can select one condition for follow-up investigations. Use
-`--candidate-first` on the second round to balance the alternating start order.
+Execution width is selected internally, without a public override. Render JSON
+records the integrator's ISA-selected and effective compilation widths, including
+cache hits, so scalar fallbacks remain visible. Native width is a compiler policy,
+not a guarantee of speedup.
 Vectorizing private-array kernels currently increases compilation and execution
 cost in the volume regression workloads, so this optimization excludes them.
 Compare both startup and steady rendering cost; the existing object cache can

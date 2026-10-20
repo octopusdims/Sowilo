@@ -21,8 +21,7 @@ bool allows_backend_fallback(runes::ErrorCode code) {
     return code == runes::ErrorCode::backend_unavailable || code == runes::ErrorCode::unsupported;
 }
 }
-void register_native_backends(runes::Context &context, unsigned cpu_threads,
-                              const std::filesystem::path &cpu_cache, unsigned cpu_vector_width) {
+void register_native_backends(runes::Context &context, unsigned cpu_threads, const std::filesystem::path &cpu_cache) {
     const auto add = [&](const char *name, runes::Context::DeviceFactory factory) {
         const auto result = context.register_backend(name, std::move(factory));
         if (!result) throw std::logic_error(result.error().describe());
@@ -36,14 +35,12 @@ void register_native_backends(runes::Context &context, unsigned cpu_threads,
 #endif
     (void)add;
 #ifdef SOWILO_HAS_CPU
-    add("cpu", [cpu_threads, cpu_cache, cpu_vector_width] {
-        return runes::cpu::create_device({.worker_threads = cpu_threads, .cache_directory = cpu_cache,
-                                          .vector_width = cpu_vector_width});
+    add("cpu", [cpu_threads, cpu_cache] {
+        return runes::cpu::create_device({.worker_threads = cpu_threads, .cache_directory = cpu_cache});
     });
 #endif
     (void)cpu_threads;
     (void)cpu_cache;
-    (void)cpu_vector_width;
 }
 std::string_view backend_name(const runes::Device &device) {
     switch (device.implementation()->kind()) {

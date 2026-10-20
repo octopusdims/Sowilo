@@ -46,8 +46,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"volume_sampling", volume_sampling_name(o.volume_sampling)},
                        {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
     const auto requested_volume = volume_sampling_metadata(o.volume_direct_sampling, o.volume_direction_guide);
-    configuration["cpu"] = {{"requested_threads", o.cpu_threads}, {"requested_vector_width", o.cpu_vector_width},
-                            {"cache_directory", utf8_path(o.cpu_cache)}};
+    configuration["cpu"] = {{"requested_threads", o.cpu_threads}, {"cache_directory", utf8_path(o.cpu_cache)}};
     configuration["volume_direct_sampling_requested"] = requested_volume.direct_sampling_requested;
     configuration["volume_direct_sampling_effective"] = nullptr;
     configuration["volume_direction_guide"] = requested_volume.direction_guide;

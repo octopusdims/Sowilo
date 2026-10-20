@@ -69,12 +69,7 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("cases", type=Path, help="same case manifest as check_render_parity.py")
     parser.add_argument("output", type=Path, help="new evidence directory")
-    parser.add_argument("--candidate-first", action="store_true",
-                        help="Reverse alternating order to balance the starts across two rounds")
     parser.add_argument("--samples", type=int, default=7)
-    parser.add_argument("--cpu-cache-mode", choices=("both", "cold", "cached"), default="both")
-    parser.add_argument("--reference-width", type=int, choices=(0, 1, 4, 8, 16), default=0)
-    parser.add_argument("--candidate-width", type=int, choices=(0, 1, 4, 8, 16), default=0)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--backend", choices=("cpu", "vulkan", "metal"), default="cpu")
     parser.add_argument("--size", nargs=2, type=int, default=[128, 96], metavar=("WIDTH", "HEIGHT"))
@@ -91,10 +86,6 @@ def main():
         parser.error("CPU thread count must be positive")
     if min(args.size) < 1 or args.spp < 1:
         parser.error("image dimensions and sample count must be positive")
-    if args.backend != "cpu" and args.cpu_cache_mode != "both":
-        parser.error("CPU cache mode requires --backend cpu")
-    if args.backend != "cpu" and (args.reference_width or args.candidate_width):
-        parser.error("vector width options require --backend cpu")
     if args.backend != "cpu" and (args.cpu_affinity is not None or args.cpu_priority != "normal"):
         parser.error("CPU scheduling options require --backend cpu")
     try:
@@ -110,27 +101,21 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     binaries = {name: getattr(args, name).resolve() for name in ("reference", "candidate")}
-    groups = ("driver-warm",)
-    cache_policy = "Fresh process/pipeline per run; driver cache is opaque and warmed, not cleared or claimed cold"
-    if args.backend == "cpu":
-        groups = ("cold", "cached") if args.cpu_cache_mode == "both" else (args.cpu_cache_mode,)
-        cache_policy = {"both": "CPU object cache disabled / verified hits, separate cache per binary",
-                        "cold": "CPU object cache disabled",
-                        "cached": "Verified CPU object cache hits, separate cache per binary"}[args.cpu_cache_mode]
+    groups = ("cold", "cached") if args.backend == "cpu" else ("driver-warm",)
     report = {"format": "sowilo.render-pair-performance", "passed": False,
               "binaries": {name: {"path": str(path), "sha256": digest(path)} for name, path in binaries.items()},
               "settings": {"image_comparison": args.image_comparison,
-                           "first_measured_variant": "candidate" if args.candidate_first else "reference",
                            "absolute_tolerance": 1e-6, "relative_tolerance": 1e-5,
-                           "requested_vector_widths": {name: getattr(args, name + "_width")
-                                                      for name in ("reference", "candidate")},
                            "size": args.size, "spp": args.spp, "depth": 4, "seed": 20261013,
                            "backend": args.backend, "cpu_threads": args.threads if args.backend == "cpu" else None,
                            "cpu_affinity_mask": hex(args.cpu_affinity) if args.cpu_affinity is not None else None,
                            "cpu_priority": args.cpu_priority if args.backend == "cpu" else None,
                            "validation_environment": {key: os.environ.get(key) for key in (
                                "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
-                           "groups": list(groups), "cache_policy": cache_policy},
+                           "groups": list(groups), "cache_policy": (
+                               "CPU object cache disabled / verified hits, separate cache per binary"
+                               if args.backend == "cpu" else
+                               "Fresh process/pipeline per run; driver cache is opaque and warmed, not cleared or claimed cold")},
               "inputs": {str(Path(path).resolve()): digest(Path(path)) for case in cases
                          for path in [case["scene"], *case.get("dependencies", [])]},
               "runs": [], "comparisons": [], "investigate": []}
@@ -141,7 +126,7 @@ def main():
                 rows = {name: [] for name in binaries}
                 # One warmup per binary/group, then seven alternating measured pairs.
                 for sample in range(-1, args.samples):
-                    order = list(binaries) if (sample % 2 == 0) != args.candidate_first else list(reversed(binaries))
+                    order = list(binaries) if sample % 2 == 0 else list(reversed(binaries))
                     for name in order:
                         folder = args.output / f"{case['name']}-{group}-{sample + 1}-{name}"
                         folder.mkdir()
@@ -153,9 +138,6 @@ def main():
                             command += ["--cpu-cache", str(args.output / f"cache-{case['name']}-{name}")]
                         if args.backend == "cpu":
                             command += ["--cpu-threads", str(args.threads)]
-                            width = getattr(args, name + "_width")
-                            if width:
-                                command += ["--cpu-vector-width", str(width)]
                         start, peak = time.perf_counter(), None
                         with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
                             process = subprocess.Popen(command, stdout=stdout, stderr=stderr,
@@ -182,19 +164,10 @@ def main():
                         hit = kernel["backend_compile_stages"]["cpu_object_cache_hit"] if args.backend == "cpu" else None
                         if args.backend == "cpu" and sample >= 0 and hit != cached:
                             raise RuntimeError(f"unexpected object cache status: {folder}")
-                        stages = kernel["backend_compile_stages"]
-                        requested_width = getattr(args, name + "_width")
-                        if args.backend == "cpu" and requested_width and (
-                                record["cpu"].get("requested_vector_width") != requested_width or
-                                stages.get("cpu_selected_vector_width") != requested_width or
-                                stages.get("cpu_effective_vector_width") not in (1, requested_width)):
-                            raise RuntimeError(f"requested CPU width was not applied: {folder}")
                         row = {"case": case["name"], "group": group, "binary": name, "sample": sample,
                                "command": command, "record": str(folder / "image.json"),
                                "device": record["device"],
                                "cpu_settings": record["cpu"],
-                               "selected_vector_width": stages.get("cpu_selected_vector_width"),
-                               "effective_vector_width": stages.get("cpu_effective_vector_width"),
                                "wall_ms": (time.perf_counter() - start) * 1000,
                                "peak_working_set_bytes": peak,
                                "render_ms": sum(value["elapsed_ms"] for value in timing["submissions"]),
