@@ -6,7 +6,7 @@
 #include "assets/vdb/nano_reader.hpp"
 #include <memory>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 transformed(const Mat4 &m, V3 p, bool point) {
     auto row = [&](unsigned r) {
         Var<float> v = extract<0>(p) * m(r, 0) + extract<1>(p) * m(r, 1) + extract<2>(p) * m(r, 2);
@@ -147,4 +147,4 @@ inline Coefficients coefficients_at(const GpuVolume &region, V3 local, F density
         result.emission.store(emission_from_absorption(region, local, density, result.absorption.load()));
     return result;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

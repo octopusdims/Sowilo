@@ -239,8 +239,8 @@ void recording_capabilities(Device &device, Fixture &fixture) {
             if (variant == 0) tables.recording = VolumeRecordingCapabilities{};
             const auto output = device.create_buffer<uint4>(points * rows);
             Kernel1D kernel = [=](BufferWrite<uint4> out) {
-                using namespace sowilo::gpu;
-                using namespace sowilo::gpu::volume;
+                using namespace sowilo::dsl;
+                using namespace sowilo::dsl::volume;
                 const auto id = dispatch_id().x;
                 const auto local = make_float3(.125f + cast<float>(id) * .25f, Float{.5f}, Float{.5f});
                 TableRegion region(tables, UInt{0u});
@@ -434,8 +434,8 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
         if (variant == 0) tables.recording.field_opcode_mask = ~0u;
         const auto output = device.create_buffer<uint4>(points * rows);
         Kernel1D kernel = [=](BufferWrite<uint4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             Var<runes::float3> local = make_float3(.125f + cast<float>(id) * .25f, Float{.5f}, Float{.5f});
             if_(id == 3u, [&] { local.store(float3{3e10f, 3e10f, 3e10f}); });
@@ -583,8 +583,8 @@ void field_node_capabilities(Device &device, unsigned node_count) {
         if (variant == 0u) tables.recording.max_field_nodes = volume_field_node_limit;
         const auto output = device.create_buffer<uint4>(points * rows);
         Kernel1D kernel = [=](BufferWrite<uint4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             Var<runes::float3> local = make_float3(.125f + cast<float>(id) * .25f, Float{.5f}, Float{.5f});
             if_(id == 3u, [&] { local.store(float3{3e10f, 3e10f, 3e10f}); });
@@ -669,8 +669,8 @@ void runtime_program(Device &device, Fixture &fixture) {
         const auto tables = upload_volume_tables(device, host);
         const auto output = device.create_buffer<float4>(count * 6);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             TableRegion region(tables, id);
             const auto local = Float3{float3{1.25f, .5f, .5f}};
@@ -731,8 +731,8 @@ void homogeneous_background(Device &device, Fixture &fixture) {
     const auto tables = upload_volume_tables(device, host);
     const auto output = device.create_buffer<float4>(1);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         TableRegion region(tables, UInt{0u});
         const auto p = Float3{float3{.5f, .5f, .5f}};
         out.write(0u, pack(runtime_extinction(region, p, Float{1.f}), cast<float>(region.cell_count)));

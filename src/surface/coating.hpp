@@ -9,7 +9,7 @@
 #include "surface/conductor.hpp"
 #include "surface/matte.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 // Dielectric interface over an opaque substrate, separated by a unit-extinction
 // medium. Thickness is optical depth; albedo controls scattering versus absorption.
@@ -255,4 +255,4 @@ inline Scatter sample(const BsdfParameters &m, const Surface &surface, F compone
 }
 
 } // namespace coating
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -5,7 +5,7 @@
 #include "core/pcg.hpp"
 #include "core/numerical_diagnostics.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float open_random(Var<std::uint32_t> &state) {
     return (cast<float>(sampling::pcg_step(state) >> 9u) + .5f) * 0x1p-23f;
 }
@@ -89,4 +89,4 @@ inline Float3 transmittance_event_weight(V3 residual, F rate, Var<std::uint32_t>
     }
     return weight.load();
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

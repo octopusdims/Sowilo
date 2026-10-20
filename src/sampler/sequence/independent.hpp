@@ -3,7 +3,7 @@
 #include "core/pcg.hpp"
 #include <runes/dsl.hpp>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 class IndependentSampler {
     runes::Var<std::uint32_t> state_;
@@ -16,4 +16,4 @@ class IndependentSampler {
     [[nodiscard]] runes::UInt next_raw() { return sampling::pcg_step(state_); }
 };
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

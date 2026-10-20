@@ -3,7 +3,7 @@
 #include "assets/vdb/nano_layout.hpp"
 #include <runes/runtime.hpp>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 class NanoAccessor {
     runes::Buffer<std::uint32_t> words;
     std::uint32_t root;
@@ -126,4 +126,4 @@ class NanoAccessor {
         return result.load();
     }
 };
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

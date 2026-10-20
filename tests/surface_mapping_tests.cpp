@@ -57,14 +57,14 @@ void mapping_values(Device &device) {
     auto output = device.create_buffer<float4>(count * 4);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
-        gpu::Hit hit{Bool{true}, Float{1.f}, i / material_count, UInt{0u}, Float2{float2{.375f, .375f}}};
-        auto surface = gpu::surface_interaction(scene, hit, Float3{float3{0, 0, 1}}, Float{0.f}, true);
+        sowilo::dsl::Hit hit{Bool{true}, Float{1.f}, i / material_count, UInt{0u}, Float2{float2{.375f, .375f}}};
+        auto surface = sowilo::dsl::surface_interaction(scene, hit, Float3{float3{0, 0, 1}}, Float{0.f}, true);
         const auto before = surface.ng.load();
-        gpu::map_surface(materials, i % material_count, surface);
-        out.write(i * 4u, gpu::pack(surface.ns.load(), gpu::dot3(before, surface.ng.load())));
-        out.write(i * 4u + 1u, gpu::pack(surface.dpdu.load(), Float{0.f}));
-        out.write(i * 4u + 2u, gpu::pack(surface.dpdv.load(), Float{0.f}));
-        out.write(i * 4u + 3u, gpu::pack(surface.raw_ns.load(), Float{0.f}));
+        sowilo::dsl::map_surface(materials, i % material_count, surface);
+        out.write(i * 4u, sowilo::dsl::pack(surface.ns.load(), sowilo::dsl::dot3(before, surface.ng.load())));
+        out.write(i * 4u + 1u, sowilo::dsl::pack(surface.dpdu.load(), Float{0.f}));
+        out.write(i * 4u + 2u, sowilo::dsl::pack(surface.dpdv.load(), Float{0.f}));
+        out.write(i * 4u + 3u, sowilo::dsl::pack(surface.raw_ns.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

@@ -10,11 +10,11 @@ int main() {
             const auto filter=prepare_filter(device,settings);
             auto output=device.create_buffer<float4>(4096);
             Kernel1D kernel=[&](BufferWrite<float4> out) {
-                using namespace gpu;
+                using namespace sowilo::dsl;
                 const auto u=(cast<float>(dispatch_id().x)+.5f)/4096.f;
                 const auto x=(u*2.f-1.f)*2.5f;
                 const auto sample=sample_filter(filter,u);
-                out.write(dispatch_id().x,make_float4(x,gpu::filter_value(settings,x),sample.offset,sample.weight));
+                out.write(dispatch_id().x,make_float4(x,sowilo::dsl::filter_value(settings,x),sample.offset,sample.weight));
             };
             auto pipeline=check_gpu(device.compile(kernel));CommandEncoder commands;
             check_gpu(commands.dispatch(pipeline(output),4096u));

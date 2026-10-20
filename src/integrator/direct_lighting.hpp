@@ -1,7 +1,7 @@
 #pragma once
 #include "integrator/medium_boundary.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Receiver support, diagnostics, phase/BSDF evaluation and arithmetic order are
 // caller-owned. Only the shared visibility/transmittance connection lives here.
 template<class Add>
@@ -13,4 +13,4 @@ void connect_direct_radiance(const GeometryResources &scene, const GpuMaterials 
                                              cutout_seed, volume_seed, medium, invalid, method, options, shutter);
     if_(volume::absolute_max_component(tr) > 0.f, [&] { add(tr); });
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

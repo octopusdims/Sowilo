@@ -125,7 +125,7 @@ void sampling_contract(Device &device, unsigned count) {
         const auto start_time = std::chrono::steady_clock::now();
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status,
                               Uniform<std::uint32_t> offset) {
-            using namespace sowilo::gpu;
+            using namespace sowilo::dsl;
             const auto id = dispatch_id().x + offset.value();
             const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};
             Var<std::uint32_t> invalid = 0u;
@@ -207,7 +207,7 @@ void phase_contract(Device &device, unsigned count) {
     const auto thin = test_upload_volumes(device, thin_media, thin_regions);
     auto output = device.create_buffer<float3>(count * 5);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> state = sampling::pcg_hash(id + 7719u);
         const Float3 w = float3{1, 0, 0}, origin = float3{0, 3, 3};
@@ -277,7 +277,7 @@ void source_and_fast_paths(Device &device) {
     check(white.field_bytes == 0 && black.field_bytes == 0, "constant materials must allocate no attribute buffer");
     auto output = device.create_buffer<float3>(5);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const Float3 p = float3{4, 3, 3};
         out.write(0u, volume::emission_at(white.regions[0], p, Float{1.f}));
         out.write(1u, volume::emission_at(black.regions[0], p, Float{1.f}));
@@ -352,7 +352,7 @@ void scaled_material_support(Device &device) {
 
     const auto output = device.create_buffer<float3>(6);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0}, point = float3{4, 3, 3};
         const volume::MediumRayQuery query(scattering, origin, direction, Float{8.f});
         volume::TrackingCursor cursor(query);

@@ -4,7 +4,7 @@
 #include "surface/scene_feature.hpp"
 #include "surface/material_kind.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float scattering_broadening(std::uint32_t features, const BsdfParameters &material) {
     Var<float> result = 1.f;
@@ -42,4 +42,4 @@ inline void scatter_ray_cone(Var<float> &width, Var<float> &spread, const Surfac
                      continuous_broadening);
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

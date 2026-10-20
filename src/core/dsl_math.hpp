@@ -7,7 +7,7 @@
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 using namespace runes::dsl;
 using F = Value<float>;
@@ -15,7 +15,7 @@ using V2 = Value<runes::float2>;
 using V3 = Value<runes::float3>;
 using V4 = Value<runes::float4>;
 using U = Value<std::uint32_t>;
-// GPU counterpart of sampling::unit_float; keep the same conversion order.
+// DSL counterpart of sampling::unit_float; keep the same conversion order.
 inline Float unit_float(U raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
 inline Float random(Var<std::uint32_t> &state) { return unit_float(sampling::pcg_step(state)); }
 inline constexpr float pi = 3.14159265358979323846f;
@@ -63,4 +63,4 @@ struct Frame {
     }
 };
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -223,8 +223,8 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
                                   BufferRead<unsigned> identities, BufferRead<float> begins, Uniform<unsigned> stride,
                                   BufferReadWrite<unsigned> visited, BufferWrite<float2> intervals,
                                   BufferWrite<uint2> costs) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const auto query = dispatch_id().x;
         const auto origin = origins.read(query), direction = directions.read(query);
         const auto medium = identities.read(query);
@@ -401,8 +401,8 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
     Kernel1D kernel = [aggregate](BufferRead<float4> origins, BufferRead<float4> directions,
                                   BufferRead<unsigned> identities, BufferRead<float> begins, BufferWrite<uint4> costs,
                                   BufferWrite<float> distance) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const auto query = dispatch_id().x;
         const auto origin = origins.read(query), direction = directions.read(query);
         Var<float> nearest = extract<3>(origin);
@@ -455,8 +455,8 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
 void groups_and_empty(Device &device) {
     const auto default_output = device.create_buffer<unsigned>(1u);
     Kernel1D default_kernel = [](BufferWrite<unsigned> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         Var<std::uint32_t> callbacks = 0u;
         const GpuVolumeAggregate absent;
         visit_aggregate_ray(absent, Float3{float3{}}, Float3{float3{1, 0, 0}}, Float{1.f}, UInt{0u},
@@ -662,8 +662,8 @@ void conservative_local_frames(Device &device) {
         const auto output = device.create_buffer<uint4>(1u);
         const auto distances = device.create_buffer<float4>(1u);
         Kernel1D kernel = [=](BufferWrite<uint4> out, BufferWrite<float4> recorded) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const Float3 origin = (test.origin), direction = (test.direction);
             auto local = [&](V3 p, bool point) {
                 auto row = [&](unsigned r) {
@@ -727,8 +727,8 @@ void conservative_local_frames(Device &device) {
     const auto aggregate = upload_volume_aggregate(device, make_volume_aggregate(fallback, 0u));
     const auto output = device.create_buffer<unsigned>(1u);
     Kernel1D fallback_kernel = [=](BufferWrite<unsigned> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         Var<std::uint32_t> count = 0u;
         visit_aggregate_point(aggregate, Float3{float3{100, 100, 100}}, UInt{0u},
                               [&](UInt) { count.store(count.load() + (1u)); });
@@ -803,8 +803,8 @@ void conservative_clip_edges(Device &device) {
     // One data-driven kernel covers every axis and exceptional value. Scene
     // variations must not create another copy of the clipping shader.
     Kernel1D kernel = [](BufferRead<float4> data, BufferWrite<uint3> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const auto id = dispatch_id().x;
         const auto origin = data.read(id * 3u), direction = data.read(id * 3u + 1u), options = data.read(id * 3u + 2u);
         const auto interval =

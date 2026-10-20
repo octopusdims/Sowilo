@@ -12,7 +12,7 @@
 namespace {
 using namespace sowilo;
 using namespace runes;
-using namespace sowilo::gpu;
+using namespace sowilo::dsl;
 using sowilo::test::require;
 unsigned checks{};
 void check(bool ok, const char *message) {

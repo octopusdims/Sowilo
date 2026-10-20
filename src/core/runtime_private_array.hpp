@@ -7,7 +7,7 @@
 #include <utility>
 #include <variant>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Select a power-of-two physical bucket up to the caller's 64-entry cap.
 // Two-lobe users can explicitly double the result to select the 128 bucket.
 inline unsigned runtime_storage_capacity(std::uint32_t count) {
@@ -77,4 +77,4 @@ template <typename T> class RuntimePrivateArray {
             storage_);
     }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

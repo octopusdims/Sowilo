@@ -47,7 +47,7 @@ int main() {
             // Both use this consumer's directory, without importing scene layout.
             auto record_material = [&](bool domain_api) {
                 return Kernel1D{[&](BufferWrite<uint4> out) {
-                    using namespace gpu; using namespace gpu::volume;
+                    using namespace sowilo::dsl; using namespace sowilo::dsl::volume;
                     const UInt flags{volume_table::Material}, material_id=dispatch_id().x, zero{0};
                     const MediumDataView medium{tables,flags,material_id,zero,zero,zero,zero,zero};
                     if (domain_api) out.write(0u,medium.material(1));
@@ -65,7 +65,7 @@ int main() {
                 throw std::runtime_error("material directory changed recording order");
             auto output=device.create_buffer<float4>(4);
             Kernel1D kernel=[&](BufferWrite<float4> out) {
-                using namespace gpu; using namespace gpu::volume;
+                using namespace sowilo::dsl; using namespace sowilo::dsl::volume;
                 const UInt flags{volume_table::Material}, material_id{id}, zero{0};
                 const MediumDataView medium{tables,flags,material_id,zero,zero,zero,zero,zero};
                 const auto result=runtime_coefficients(medium,Float3{float3{}},Float{1.f},false);

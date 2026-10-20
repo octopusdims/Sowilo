@@ -2,7 +2,7 @@
 #include "phasefunction/phase.hpp"
 #include "phasefunction/model.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // A local physical lobe. Dual HG expands into two HG closures; mixture masses
 // belong to the prepared event, independently of this angular distribution.
 struct PhaseClosure {
@@ -51,4 +51,4 @@ inline PhaseFirstMoment phase_first_moment(const PhaseClosure &closure, V3 incom
     const auto known = (closure.kind == unsigned(PhaseKind::Hg)) | (closure.kind == unsigned(PhaseKind::Rayleigh));
     return {scale(incoming, mean.load()), known};
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

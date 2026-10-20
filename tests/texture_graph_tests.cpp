@@ -21,7 +21,6 @@ using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
 using Json = nlohmann::json;
-namespace gpu = sowilo::gpu;
 unsigned checks{};
 void check(bool condition, const std::string &message) {
     ++checks;
@@ -128,13 +127,13 @@ void run(Device &device) {
     check(require(table.textures.images.pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
-        gpu::Surface surface;
+        sowilo::dsl::Surface surface;
         surface.uv.store(float2{.25f, .5f});
         surface.footprint_u.store(0.f);
         surface.footprint_v.store(0.f);
         if_(dispatch_id().x == 10u, [&] { surface.uv.store(float2{.5f, .5f}); });
-        const auto m = gpu::material_parameters(table, dispatch_id().x, surface);
-        out.write(dispatch_id().x, gpu::pack(m.color.load(), m.alpha.load()));
+        const auto m = sowilo::dsl::material_parameters(table, dispatch_id().x, surface);
+        out.write(dispatch_id().x, sowilo::dsl::pack(m.color.load(), m.alpha.load()));
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -319,8 +318,8 @@ void packed_images(Device &device) {
         const auto uv = make_float2(extract<1>(q), extract<2>(q));
         const auto index = cast<std::uint32_t>(extract<0>(q));
         const auto fp = extract<3>(q);
-        out.write(i * 2u, gpu::image_sample(encoded, index, uv, fp, fp));
-        out.write(i * 2u + 1u, gpu::image_sample(reference, index, uv, fp, fp));
+        out.write(i * 2u, sowilo::dsl::image_sample(encoded, index, uv, fp, fp));
+        out.write(i * 2u + 1u, sowilo::dsl::image_sample(reference, index, uv, fp, fp));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

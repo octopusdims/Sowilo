@@ -15,27 +15,27 @@ void contracts(Device &device) {
     }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
-        gpu::BsdfParameters m{UInt{5u},  gpu::xyz(in.read(i * 6u)), Float3{float3{}}, Float{0.f}, Float{1.f},
+        sowilo::dsl::BsdfParameters m{UInt{5u},  sowilo::dsl::xyz(in.read(i * 6u)), Float3{float3{}}, Float{0.f}, Float{1.f},
                               Float{0.f}};
         m.transmittance.store(float3{.8f, .4f, .1f});
-        const gpu::Surface surface{Float3{float3{}},
-                                   gpu::xyz(in.read(i * 6u + 1u)),
-                                   gpu::xyz(in.read(i * 6u + 2u)),
-                                   gpu::xyz(in.read(i * 6u + 3u)),
+        const sowilo::dsl::Surface surface{Float3{float3{}},
+                                   sowilo::dsl::xyz(in.read(i * 6u + 1u)),
+                                   sowilo::dsl::xyz(in.read(i * 6u + 2u)),
+                                   sowilo::dsl::xyz(in.read(i * 6u + 3u)),
                                    Float2{float2{}},
                                    Float{0.f},
                                    Float{0.f}};
-        const auto wi = gpu::xyz(in.read(i * 6u + 4u));
+        const auto wi = sowilo::dsl::xyz(in.read(i * 6u + 4u));
         const auto p = in.read(i * 6u + 5u);
-        const auto e = gpu::evaluate_bsdf(~0u, m, surface, wi);
-        const auto adjoint = gpu::evaluate_bsdf(~0u, m, surface, wi, gpu::TransportMode::Importance);
-        const auto s = gpu::sample_bsdf(~0u, m, surface, extract<0>(p), extract<1>(p), extract<2>(p));
-        const auto se = gpu::evaluate_bsdf(~0u, m, surface, s.wi.load());
-        out.write(i * 6u, gpu::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 6u + 1u, gpu::pack(adjoint.f.load(), adjoint.pdf.value.load()));
-        out.write(i * 6u + 2u, gpu::pack(s.wi.load(), s.pdf.value.load()));
-        out.write(i * 6u + 3u, gpu::pack(s.weight.load(), s.eta.load()));
-        out.write(i * 6u + 4u, gpu::pack(se.f.load(), se.pdf.value.load()));
+        const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, surface, wi);
+        const auto adjoint = sowilo::dsl::evaluate_bsdf(~0u, m, surface, wi, sowilo::dsl::TransportMode::Importance);
+        const auto s = sowilo::dsl::sample_bsdf(~0u, m, surface, extract<0>(p), extract<1>(p), extract<2>(p));
+        const auto se = sowilo::dsl::evaluate_bsdf(~0u, m, surface, s.wi.load());
+        out.write(i * 6u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 6u + 1u, sowilo::dsl::pack(adjoint.f.load(), adjoint.pdf.value.load()));
+        out.write(i * 6u + 2u, sowilo::dsl::pack(s.wi.load(), s.pdf.value.load()));
+        out.write(i * 6u + 3u, sowilo::dsl::pack(s.weight.load(), s.eta.load()));
+        out.write(i * 6u + 4u, sowilo::dsl::pack(se.f.load(), se.pdf.value.load()));
         out.write(i * 6u + 5u, make_float4(cast<float>(s.flags.load()), cast<float>(s.pdf.measure.load()), 0.f, 0.f));
     };
     const auto output = run(device, kernel, data, unsigned(inputs.size()), 6);
@@ -65,7 +65,7 @@ void contracts(Device &device) {
             check(reflection_hemisphere(c, wi) == (c.component < pr),
                   "sample retains geometric hemisphere classification");
             near(output[i * 6 + 5][0], c.component < pr ? 1 : 2, "reflection/transmission event flags");
-            near(output[i * 6 + 5][1], double(gpu::PdfMeasure::SolidAngle), "diffuse event is continuous");
+            near(output[i * 6 + 5][1], double(sowilo::dsl::PdfMeasure::SolidAngle), "diffuse event is continuous");
             for (unsigned axis = 0; axis < 3; ++axis)
                 near(output[i * 6 + 3][axis], output[i * 6 + 4][axis] * std::abs(dot(c.ns, wi)) / direction[3],
                      "complete throughput multiplier");
@@ -78,10 +78,10 @@ void furnace(Device &device) {
     Kernel1D kernel = [=](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x, variant = i / count;
         const auto parameters = in.read(variant);
-        gpu::BsdfParameters m{UInt{5u},  gpu::splat(extract<0>(parameters)), Float3{float3{}}, Float{0.f}, Float{1.f},
+        sowilo::dsl::BsdfParameters m{UInt{5u},  sowilo::dsl::splat(extract<0>(parameters)), Float3{float3{}}, Float{0.f}, Float{1.f},
                               Float{0.f}};
-        m.transmittance.store(gpu::splat(extract<1>(parameters)));
-        const gpu::Surface surface{Float3{float3{}},
+        m.transmittance.store(sowilo::dsl::splat(extract<1>(parameters)));
+        const sowilo::dsl::Surface surface{Float3{float3{}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
@@ -89,8 +89,8 @@ void furnace(Device &device) {
                                    Float{0.f},
                                    Float{0.f}};
         const auto component = (cast<float>(i % count) + .5f) / float(count);
-        const auto s = gpu::sample_bsdf(~0u, m, surface, component, Float{.37f}, Float{.29f});
-        out.write(i, gpu::pack(s.weight.load(), s.pdf.value.load()));
+        const auto s = sowilo::dsl::sample_bsdf(~0u, m, surface, component, Float{.37f}, Float{.29f});
+        out.write(i, sowilo::dsl::pack(s.weight.load(), s.pdf.value.load()));
     };
     const std::vector<float4> cases{{.2f, .6f, 0, 0}, {0, .8f, 0, 0}, {.7f, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 0, 0}};
     const auto output = run(device, kernel, cases, count * unsigned(cases.size()), 1);

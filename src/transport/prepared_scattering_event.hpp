@@ -5,7 +5,7 @@
 #include "phasefunction/distribution.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Prepared only at a real scattering point. Physical RGB weights and scalar
 // proposal masses use the same complete region set and local phase closures.
 class PreparedScatteringEvent {
@@ -212,4 +212,4 @@ class PreparedScatteringEvent {
         return result.load();
     }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

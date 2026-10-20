@@ -3,7 +3,7 @@
 #include "surface/scattering.hpp"
 #include "core/warp.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Evaluation evaluate_matte(const BsdfParameters &m, const Surface &surface, V3 wi,
                                  TransportMode mode = TransportMode::Radiance) {
@@ -32,4 +32,4 @@ inline Scatter sample_matte(const BsdfParameters &m, const Surface &surface, F u
     return result;
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

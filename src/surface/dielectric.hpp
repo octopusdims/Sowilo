@@ -3,7 +3,7 @@
 #include "surface/fresnel.hpp"
 #include "surface/microfacet.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &surface, V3 wi,
                                       TransportMode mode = TransportMode::Radiance) {
@@ -151,4 +151,4 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
     return result;
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

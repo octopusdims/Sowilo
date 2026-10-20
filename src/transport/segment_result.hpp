@@ -2,7 +2,7 @@
 #include "transport/delta_tracking.hpp"
 #include "transport/statistics.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 enum class MediumEvent : unsigned { Escape, Scatter, Terminated };
 struct MediumContinuation {
     Var<std::uint32_t> event = static_cast<unsigned>(MediumEvent::Escape);
@@ -43,4 +43,4 @@ inline MediumSegmentResult sample_collision_segment(const GpuVolumes &volumes, V
     result.continuation.store(medium_continuation(collision, beta.load()));
     return result;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

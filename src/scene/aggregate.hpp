@@ -41,7 +41,7 @@ inline constexpr unsigned aggregate_pending_limit = 64;
 inline constexpr float uncullable_ray_bias = std::numeric_limits<float>::max();
 } // namespace sowilo
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 struct AggregateInterval {
     Var<float> begin = 0.f, end = 0.f;
     Var<bool> hit = false;
@@ -317,4 +317,4 @@ void visit_aggregate_point(const GpuVolumeAggregate &aggregate, V3 position, U m
         aggregate, position, Float3{runes::float3{}}, Float{0.f}, medium, [&](UInt id, F, F) { visitor(id); },
         bounds_tests, leaf_visits);
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -19,7 +19,6 @@ namespace {
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
-namespace gpu = sowilo::gpu;
 std::size_t checks = 0;
 void check(bool value, const std::string &message) {
     ++checks;
@@ -116,11 +115,11 @@ void receiver_reference_contracts(Device &device) {
     std::array<std::size_t, 2> nodes{}, allocations{};
     for (unsigned borrow = 0; borrow < 2; ++borrow) {
         Kernel1D kernel = [=](BufferWrite<float3> out) {
-            gpu::Surface surface;
+            sowilo::dsl::Surface surface;
             const Float3 position = float3{1, 2, 3};
             if (borrow) {
-                const auto surface_view = gpu::surface_light_reference(surface);
-                const auto volume_view = gpu::volume_light_reference(position);
+                const auto surface_view = sowilo::dsl::surface_light_reference(surface);
+                const auto volume_view = sowilo::dsl::volume_light_reference(position);
                 (void)surface_view;
                 (void)volume_view;
             }
@@ -148,17 +147,17 @@ void receiver_reference_contracts(Device &device) {
             Var<unsigned> invalid = 0u;
             const auto sample = [&] {
                 if (borrowed)
-                    return gpu::sample_volume_light(lights, sampler, geometry, position, sampling::pcg_hash(id),
+                    return sowilo::dsl::sample_volume_light(lights, sampler, geometry, position, sampling::pcg_hash(id),
                                                      Float{.3f}, Float{.25f}, Float{.75f}, invalid);
-                const gpu::Surface legacy{position, Float3{float3{}}, Float3{float3{}}, Float3{float3{}},
+                const sowilo::dsl::Surface legacy{position, Float3{float3{}}, Float3{float3{}}, Float3{float3{}},
                                           Float2{float2{}}, Float{0.f}, Float{0.f}};
-                return gpu::sample_light(lights, sampler, geometry, legacy, sampling::pcg_hash(id),
+                return sowilo::dsl::sample_light(lights, sampler, geometry, legacy, sampling::pcg_hash(id),
                                         Float{.3f}, Float{.25f}, Float{.75f}, invalid);
             }();
-            out.write(id * rows, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
-            out.write(id * rows + 1u, gpu::pack(sample.radiance.load(), cast<float>(sample.valid.load())));
-            out.write(id * rows + 2u, gpu::pack(sample.shadow.origin.load(), sample.shadow.t_min.load()));
-            out.write(id * rows + 3u, gpu::pack(sample.shadow.direction.load(), sample.shadow.t_max.load()));
+            out.write(id * rows, sowilo::dsl::pack(sample.wi.load(), sample.pdf.value.load()));
+            out.write(id * rows + 1u, sowilo::dsl::pack(sample.radiance.load(), cast<float>(sample.valid.load())));
+            out.write(id * rows + 2u, sowilo::dsl::pack(sample.shadow.origin.load(), sample.shadow.t_min.load()));
+            out.write(id * rows + 3u, sowilo::dsl::pack(sample.shadow.direction.load(), sample.shadow.t_max.load()));
             out.write(id * rows + 4u, make_float4(cast<float>(sample.finite.load()), cast<float>(invalid.load()),
                                                 cast<float>(sample.endpoint.hit.load()), sample.endpoint.t.load()));
             out.write(id * rows + 5u, make_float4(extract<0>(sample.endpoint.barycentrics.load()),
@@ -283,22 +282,22 @@ void sampled_values(Device &device, bool native) {
         const auto i = dispatch_id().x;
         const auto draw = in.read(i);
         const auto light =
-            gpu::sample_area(lights, scene, cast<std::uint32_t>(extract<0>(draw)), extract<1>(draw), extract<2>(draw));
-        out.write(i * 6u, gpu::pack(light.position.load(), light.pdf.value.load()));
-        out.write(i * 6u + 1u, gpu::pack(light.normal.load(), cast<float>(light.pdf.measure.load())));
-        out.write(i * 6u + 2u, gpu::pack(light.radiance.load(), cast<float>(light.double_sided.load())));
+            sowilo::dsl::sample_area(lights, scene, cast<std::uint32_t>(extract<0>(draw)), extract<1>(draw), extract<2>(draw));
+        out.write(i * 6u, sowilo::dsl::pack(light.position.load(), light.pdf.value.load()));
+        out.write(i * 6u + 1u, sowilo::dsl::pack(light.normal.load(), cast<float>(light.pdf.measure.load())));
+        out.write(i * 6u + 2u, sowilo::dsl::pack(light.radiance.load(), cast<float>(light.double_sided.load())));
         // Original endpoints give distance^2=4 and cos_light=1. The selected
         // density therefore includes the full source mixture factor 1/4.
-        const auto conditional = gpu::area_to_solid_angle(light.pdf.load(), Float{4.f}, Float{1.f});
-        const auto selected = gpu::selected_light_pdf(conditional, probability);
-        const auto wrong_units = gpu::selected_light_pdf(light.pdf.load(), probability);
+        const auto conditional = sowilo::dsl::area_to_solid_angle(light.pdf.load(), Float{4.f}, Float{1.f});
+        const auto selected = sowilo::dsl::selected_light_pdf(conditional, probability);
+        const auto wrong_units = sowilo::dsl::selected_light_pdf(light.pdf.load(), probability);
         out.write(i * 6u + 3u,
                   make_float4(conditional.value, selected.value, cast<float>(selected.measure), wrong_units.value));
-        const auto empty = gpu::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
-        out.write(i * 6u + 4u, gpu::pack(empty.radiance.load(), empty.pdf.value.load()));
+        const auto empty = sowilo::dsl::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
+        out.write(i * 6u + 4u, sowilo::dsl::pack(empty.radiance.load(), empty.pdf.value.load()));
         out.write(i * 6u + 5u,
-                  gpu::pack(gpu::area_emission(GpuAreaLights{}, scene,
-                                               gpu::Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{}}},
+                  sowilo::dsl::pack(sowilo::dsl::area_emission(GpuAreaLights{}, scene,
+                                               sowilo::dsl::Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{}}},
                                                light.normal.load()),
                             Float{0.f}));
     };
@@ -330,14 +329,14 @@ void sampled_values(Device &device, bool native) {
             }
         }
         near(position[3], 1. / triangle.area, "conditional area PDF");
-        check(normal[3] == float(gpu::PdfMeasure::Area), "surface sampling keeps Area measure");
+        check(normal[3] == float(sowilo::dsl::PdfMeasure::Area), "surface sampling keeps Area measure");
         near(color[0], triangle.radiance[0], "sample radiance R");
         near(color[1], triangle.radiance[1], "sample radiance G");
         near(color[2], triangle.radiance[2], "sample radiance B");
         near(color[3], triangle.double_sided ? 1 : 0, "sample two-sided flag");
         near(pdf[0], 4. / triangle.area, "area-to-solid-angle Jacobian");
         near(pdf[1], 1. / triangle.area, "joint light PDF includes source PMF once");
-        check(pdf[2] == float(gpu::PdfMeasure::SolidAngle) && pdf[3] == 0, "selected light PDF requires SolidAngle");
+        check(pdf[2] == float(sowilo::dsl::PdfMeasure::SolidAngle) && pdf[3] == 0, "selected light PDF requires SolidAngle");
         for (const auto &v : {actual[i * 6 + 4], actual[i * 6 + 5]})
             for (unsigned k = 0; k < 4; ++k) check(v[k] == 0, "disabled area source must not access empty buffers");
     }
@@ -355,13 +354,13 @@ void sampled_values(Device &device, bool native) {
     Kernel1D emission_kernel = [&](BufferWrite<float4> out) {
         const auto triangle = dispatch_id().x;
         const auto record = hit_buffer->read(triangle);
-        const gpu::Hit hit{Bool{true}, Float{1.f}, extract<0>(record), extract<1>(record), Float2{float2{}}};
-        const auto geometry = gpu::world_triangle(scene, hit.instance_index, hit.primitive_index);
+        const sowilo::dsl::Hit hit{Bool{true}, Float{1.f}, extract<0>(record), extract<1>(record), Float2{float2{}}};
+        const auto geometry = sowilo::dsl::world_triangle(scene, hit.instance_index, hit.primitive_index);
         const auto normal = geometry.normal();
-        out.write(triangle * 3u, gpu::pack(gpu::area_emission(lights, scene, hit, normal), Float{0.f}));
-        out.write(triangle * 3u + 1u, gpu::pack(gpu::area_emission(lights, scene, hit, -normal), Float{0.f}));
-        const auto tangent = gpu::normalized(geometry.e1);
-        out.write(triangle * 3u + 2u, gpu::pack(gpu::area_emission(lights, scene, hit, tangent), Float{0.f}));
+        out.write(triangle * 3u, sowilo::dsl::pack(sowilo::dsl::area_emission(lights, scene, hit, normal), Float{0.f}));
+        out.write(triangle * 3u + 1u, sowilo::dsl::pack(sowilo::dsl::area_emission(lights, scene, hit, -normal), Float{0.f}));
+        const auto tangent = sowilo::dsl::normalized(geometry.e1);
+        out.write(triangle * 3u + 2u, sowilo::dsl::pack(sowilo::dsl::area_emission(lights, scene, hit, tangent), Float{0.f}));
     };
     const auto emission_pipeline = require(device.compile(emission_kernel));
     CommandEncoder emission_commands;
@@ -406,18 +405,18 @@ void shadow_segments(Device &device) {
         if_(i != 0u, [&] { first_triangle.store(3u * i - 1u); });
         const auto point = make_float3(x, Float{0.f}, Float{0.f});
         const auto endpoint = make_float3(x, Float{0.f}, Float{2.f});
-        const auto shadow = gpu::area_shadow_ray(
+        const auto shadow = sowilo::dsl::area_shadow_ray(
             point, Float3{float3{0, 0, 1}}, endpoint, Float3{float3{0, 0, -1}}, Float3{float3{0, 0, 1}},
-            gpu::triangle_position_error(scene, first_triangle.load(),
-                                         gpu::world_triangle(scene, first_triangle.load(), UInt{0u}), point),
-            gpu::triangle_position_error(scene, first_triangle.load() + 1u,
-                                         gpu::world_triangle(scene, first_triangle.load() + 1u, UInt{0u}), endpoint),
+            sowilo::dsl::triangle_position_error(scene, first_triangle.load(),
+                                         sowilo::dsl::world_triangle(scene, first_triangle.load(), UInt{0u}), point),
+            sowilo::dsl::triangle_position_error(scene, first_triangle.load() + 1u,
+                                         sowilo::dsl::world_triangle(scene, first_triangle.load() + 1u, UInt{0u}), endpoint),
             scene.traversal_error->read(first_triangle.load() + 1u));
         const auto hit = scene.accel->occluded(shadow);
         const auto unbounded = scene.accel->occluded(Ray{shadow.origin, shadow.direction, Float{0.f}, Float{10.f}});
         out.write(i * 3u, make_float4(cast<float>(hit), cast<float>(unbounded), shadow.t_min, shadow.t_max));
-        out.write(i * 3u + 1u, gpu::pack(shadow.origin, Float{0.f}));
-        out.write(i * 3u + 2u, gpu::pack(shadow.direction, Float{0.f}));
+        out.write(i * 3u + 1u, sowilo::dsl::pack(shadow.origin, Float{0.f}));
+        out.write(i * 3u + 2u, sowilo::dsl::pack(shadow.direction, Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -465,9 +464,9 @@ void source_selection(Device &device) {
         const auto word = in.read(i);
         for (unsigned c = 0; c < counts.size(); ++c) {
             const auto count = counts[c];
-            out.write(i * unsigned(counts.size()) + c, gpu::select_uniform_light(count, word));
+            out.write(i * unsigned(counts.size()) + c, sowilo::dsl::select_uniform_light(count, word));
         }
-        high.write(i, gpu::multiply_high(word, UInt{0xffffffffu}));
+        high.write(i, sowilo::dsl::multiply_high(word, UInt{0xffffffffu}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -502,11 +501,11 @@ void source_selection(Device &device) {
     // BSDF/roulette dimensions or change any later bounce's raw source draw.
     auto snapshots = device.create_buffer<std::uint32_t>(5);
     Kernel1D independence = [&](BufferWrite<std::uint32_t> out) {
-        gpu::Sampler a{gpu::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}},
-            b{gpu::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}};
+        sowilo::dsl::Sampler a{sowilo::dsl::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}},
+            b{sowilo::dsl::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}};
         const auto first = path_sampling::sample_bounce(a);
         const auto other_first = path_sampling::sample_bounce(b);
-        const auto selected = gpu::select_uniform_light(3u, UInt{0u});
+        const auto selected = sowilo::dsl::select_uniform_light(3u, UInt{0u});
         const auto next = path_sampling::sample_bounce(a), other_next = path_sampling::sample_bounce(b);
         out.write(0u, first.selection_raw);
         out.write(1u, other_first.selection_raw);
@@ -553,11 +552,11 @@ void weighted_sources(Device &device) {
             Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<float> pmfs) {
                 const auto i = dispatch_id().x;
                 const Float3 point = float3{1, 2, 3};
-                const auto selected = gpu::sample_light_source(sources, point, sampling::pcg_hash(UInt{i}));
-                const auto queried = gpu::light_source_pmf(sources, selected.id, point);
+                const auto selected = sowilo::dsl::sample_light_source(sources, point, sampling::pcg_hash(UInt{i}));
+                const auto queried = sowilo::dsl::light_source_pmf(sources, selected.id, point);
                 out.write(i, make_float4(cast<float>(selected.id), selected.pmf, queried,
-                                         gpu::light_source_pmf(sources, UInt{invalid_light_id}, point)));
-                if_(i < sources.count, [&] { pmfs.write(i, gpu::light_source_pmf(sources, i, point)); });
+                                         sowilo::dsl::light_source_pmf(sources, UInt{invalid_light_id}, point)));
+                if_(i < sources.count, [&] { pmfs.write(i, sowilo::dsl::light_source_pmf(sources, i, point)); });
             };
             const auto pipeline = require(device.compile(kernel));
             CommandEncoder commands;
@@ -641,16 +640,16 @@ void reordered_light_dispatch(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto id = dispatch_id().x;
         const Float3 point = float3{1, 2, 10}, normal = float3{0, 0, 1};
-        const gpu::Surface reference{point, normal, normal, normal, Float2{float2{}}, Float{0.f}, Float{0.f}};
+        const sowilo::dsl::Surface reference{point, normal, normal, normal, Float2{float2{}}, Float{0.f}, Float{0.f}};
         Var<std::uint32_t> invalid = 0u;
         // Four equal-width integer buckets select each explicit light ID.
         const auto raw = id * 0x40000000u + 0x20000000u;
         const auto light =
-            gpu::sample_light(lights, sampler, scene, reference, raw, Float{.2f}, Float{.25f}, Float{.5f}, invalid);
-        out.write(id * 3u, gpu::pack(light.radiance.load(), light.pdf.value.load()));
-        out.write(id * 3u + 1u, gpu::pack(light.wi.load(), cast<float>(light.valid.load())));
+            sowilo::dsl::sample_light(lights, sampler, scene, reference, raw, Float{.2f}, Float{.25f}, Float{.5f}, invalid);
+        out.write(id * 3u, sowilo::dsl::pack(light.radiance.load(), light.pdf.value.load()));
+        out.write(id * 3u + 1u, sowilo::dsl::pack(light.wi.load(), cast<float>(light.valid.load())));
         out.write(id * 3u + 2u, make_float4(cast<float>(invalid.load()),
-                                            gpu::environment_light_pdf(lights, sampler, point, light.wi.load()).value,
+                                            sowilo::dsl::environment_light_pdf(lights, sampler, point, light.wi.load()).value,
                                             cast<float>(light.pdf.measure.load()), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -686,7 +685,7 @@ void reordered_light_dispatch(Device &device) {
             near(direction[axis], expected_direction[axis], "reordered light direction");
         check(direction[3] == 1.f && metadata[0] == 0.f, "reordered light produces a valid finite sample");
         near(metadata[1], environment_density, "environment MIS uses its explicit light ID");
-        check(metadata[2] == static_cast<float>(gpu::PdfMeasure::SolidAngle),
+        check(metadata[2] == static_cast<float>(sowilo::dsl::PdfMeasure::SolidAngle),
               "light facade returns solid-angle density");
     }
 }
@@ -700,14 +699,14 @@ void analytic_lights(Device &device) {
         auto output = device.create_buffer<float4>(4);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
-            gpu::Surface reference;
-            reference.position.store(gpu::make_float3(0.f, 0.f, -cast<float>(i) * 2.f));
+            sowilo::dsl::Surface reference;
+            reference.position.store(sowilo::dsl::make_float3(0.f, 0.f, -cast<float>(i) * 2.f));
             reference.ng.store(float3{0, 0, 1});
             Var<std::uint32_t> invalid = 0u;
-            const auto sample = gpu::sample_light(lights, sampler, GeometryResources{}, reference, UInt{0u}, Float{.5f},
+            const auto sample = sowilo::dsl::sample_light(lights, sampler, GeometryResources{}, reference, UInt{0u}, Float{.5f},
                                                   Float{.5f}, Float{.5f}, invalid);
-            out.write(i, gpu::pack(sample.radiance.load(), sample.pdf.value.load()));
-            if_(!sample.valid.load() | !gpu::has_measure(sample.pdf.load(), gpu::PdfMeasure::Discrete) |
+            out.write(i, sowilo::dsl::pack(sample.radiance.load(), sample.pdf.value.load()));
+            if_(!sample.valid.load() | !sowilo::dsl::has_measure(sample.pdf.load(), sowilo::dsl::PdfMeasure::Discrete) |
                     (invalid.load() != 0u),
                 [&] { out.write(i, float4{-1, -1, -1, -1}); });
         };
@@ -747,7 +746,7 @@ void analytic_lights(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
-        const auto sample = gpu::sample_volume_light(lights, sampler, GeometryResources{}, input->read(i), UInt{0u}, Float{.5f},
+        const auto sample = sowilo::dsl::sample_volume_light(lights, sampler, GeometryResources{}, input->read(i), UInt{0u}, Float{.5f},
                                                      Float{.5f}, Float{.5f}, invalid);
         out.write(i, extract<0>(sample.radiance.load()));
     };
@@ -788,21 +787,21 @@ void deferred_finite_endpoints(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         const auto id = dispatch_id().x;
         const Float3 selection_reference = float3{0, 0, -2}, receiver = float3{0, 0, 2};
-        const auto endpoint = gpu::reference::sample_finite_light_endpoint(lights, sampler, scene, selection_reference,
+        const auto endpoint = sowilo::dsl::reference::sample_finite_light_endpoint(lights, sampler, scene, selection_reference,
                                                                 input->read(id), Float{.25f}, Float{.5f});
         Var<std::uint32_t> invalid = 0u;
-        const auto front = gpu::reference::evaluate_finite_endpoint(receiver, endpoint, invalid);
-        const auto back = gpu::reference::evaluate_finite_endpoint(selection_reference, endpoint, invalid);
-        const auto coincident = gpu::reference::evaluate_finite_endpoint(endpoint.position.load(), endpoint, invalid);
-        const auto old = gpu::sample_volume_light(lights, sampler, scene, selection_reference, input->read(id),
+        const auto front = sowilo::dsl::reference::evaluate_finite_endpoint(receiver, endpoint, invalid);
+        const auto back = sowilo::dsl::reference::evaluate_finite_endpoint(selection_reference, endpoint, invalid);
+        const auto coincident = sowilo::dsl::reference::evaluate_finite_endpoint(endpoint.position.load(), endpoint, invalid);
+        const auto old = sowilo::dsl::sample_volume_light(lights, sampler, scene, selection_reference, input->read(id),
                                                   Float{.2f}, Float{.25f}, Float{.5f}, invalid);
         out.write(id * 5u, make_float4(cast<float>(endpoint.source_id.load()), endpoint.source_pmf.load(),
                                        cast<float>(endpoint.valid.load()), cast<float>(front.valid.load())));
-        out.write(id * 5u + 1u, gpu::pack(front.radiance.load(), front.pdf.value.load()));
+        out.write(id * 5u + 1u, sowilo::dsl::pack(front.radiance.load(), front.pdf.value.load()));
         out.write(id * 5u + 2u, make_float4(cast<float>(back.valid.load()), cast<float>(old.finite.load()),
                                             cast<float>(coincident.valid.load()), cast<float>(invalid.load())));
-        out.write(id * 5u + 3u, gpu::pack(endpoint.position.load(), cast<float>(front.pdf.measure.load())));
-        out.write(id * 5u + 4u, gpu::pack(front.shadow.origin.load(), front.shadow.t_max.load()));
+        out.write(id * 5u + 3u, sowilo::dsl::pack(endpoint.position.load(), cast<float>(front.pdf.measure.load())));
+        out.write(id * 5u + 4u, sowilo::dsl::pack(front.shadow.origin.load(), front.shadow.t_max.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -837,12 +836,12 @@ void deferred_finite_endpoints(Device &device) {
             near(point[1], .25, "area endpoint sampled independently of receiver Y");
             near(radiance[0], 4., "area endpoint retains emission");
             near(radiance[3], .2 * distance_squared / cosine, "endpoint area Jacobian uses actual receiver");
-            near(point[3], unsigned(gpu::PdfMeasure::SolidAngle), "area endpoint uses solid-angle measure");
+            near(point[3], unsigned(sowilo::dsl::PdfMeasure::SolidAngle), "area endpoint uses solid-angle measure");
             near(shadow[3], std::nextafter(1.f, 0.f), "area shadow keeps unit-segment parameterization");
         } else {
             near(radiance[0], 2., "analytic endpoint applies receiver inverse-square falloff");
             near(radiance[3], .2, "analytic endpoint preserves discrete source PMF");
-            near(point[3], unsigned(gpu::PdfMeasure::Discrete), "analytic endpoint uses discrete measure");
+            near(point[3], unsigned(sowilo::dsl::PdfMeasure::Discrete), "analytic endpoint uses discrete measure");
             near(shadow[3], std::nextafter(2.f, 0.f), "point shadow is capped before selected endpoint");
         }
     }
@@ -860,22 +859,22 @@ void frozen_source_reference(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         const auto id = dispatch_id().x;
         const Float3 origin = float3{-20, 1, 10}, receiver = float3{20, 2, 8};
-        const auto endpoint = gpu::reference::sample_finite_light_endpoint(lights, sampler, scene, origin, sampling::pcg_hash(id),
+        const auto endpoint = sowilo::dsl::reference::sample_finite_light_endpoint(lights, sampler, scene, origin, sampling::pcg_hash(id),
                                                                 Float{.25f}, Float{.5f});
         Var<std::uint32_t> invalid = 0u;
-        const auto evaluated = gpu::reference::evaluate_finite_endpoint(receiver, endpoint, invalid);
-        gpu::Surface emitter;
+        const auto evaluated = sowilo::dsl::reference::evaluate_finite_endpoint(receiver, endpoint, invalid);
+        sowilo::dsl::Surface emitter;
         emitter.position.store(endpoint.position.load());
         emitter.ng.store(endpoint.normal.load());
         const auto frozen =
-            gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, origin, invalid);
+            sowilo::dsl::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, origin, invalid);
         const auto local =
-            gpu::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, invalid);
+            sowilo::dsl::surface_light_pdf(lights, sampler, scene, endpoint.hit.load(), emitter, receiver, invalid);
         out.write(id * 2u,
                   make_float4(evaluated.pdf.value.load(), frozen.value, local.value, cast<float>(invalid.load())));
         out.write(id * 2u + 1u, make_float4(endpoint.source_pmf.load(),
-                                            gpu::light_source_pmf(sampler, endpoint.source_id.load(), origin),
-                                            gpu::light_source_pmf(sampler, endpoint.source_id.load(), receiver),
+                                            sowilo::dsl::light_source_pmf(sampler, endpoint.source_id.load(), origin),
+                                            sowilo::dsl::light_source_pmf(sampler, endpoint.source_id.load(), receiver),
                                             cast<float>(evaluated.valid.load())));
     };
     const auto pipeline = require(device.compile(kernel));

@@ -65,7 +65,7 @@ void support_test(Device &device) {
         Case{{0, 0, 0}, {1, 0, 0}, 0, 1, {0, 0, 0}}};
     auto output = device.create_buffer<float3>(cases.size());
     Kernel1D kernel = [=](BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         for (unsigned i = 0; i < cases.size(); ++i) {
             const auto &c = cases[i];
             const volume::reference::MediumRayQuery query(volumes, Float3{c.origin}, Float3{c.direction},
@@ -93,7 +93,7 @@ void homogeneous_test(Device &device) {
     auto input = require(device.create_buffer<float>(times));
     auto output = device.create_buffer<float3>(times.size() * fields);
     Kernel1D kernel = [=](BufferRead<float> in, BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         const auto t = in.read(id);
         const Float3 origin = float3{0, 0, 0}, direction = float3{1, 0, 0};
@@ -176,7 +176,7 @@ void independent_cursor_test(Device &device) {
     constexpr unsigned count = 16, fields = 16;
     auto output = device.create_buffer<float3>(count * fields);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         const auto t = .25f + cast<float>(id) * .875f, other = 14.5f - t;
         const Float3 origin = float3{0, 3, 3}, direction = float3{1, 0, 0};

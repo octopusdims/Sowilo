@@ -3,7 +3,7 @@
 #include "scene/gpu_volume_tables.hpp"
 #include <utility>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // These wrappers remove only flags absent from every uploaded region.
 // Conservative manual summaries record the original runtime branch.
 template <class Visitor>
@@ -18,4 +18,4 @@ inline void runtime_region_capability_branch(const TableRegion &region, unsigned
     else
         fallback();
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

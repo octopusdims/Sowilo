@@ -29,12 +29,12 @@ struct BounceSamples {
     [[nodiscard]] const runes::Float &operator[](std::size_t index) const { return values[index]; }
 };
 
-[[nodiscard]] inline BounceSamples sample_bounce(gpu::Sampler &sampler, bool cutouts = false) {
+[[nodiscard]] inline BounceSamples sample_bounce(sowilo::dsl::Sampler &sampler, bool cutouts = false) {
     sampler.event("bounce");
     // Source selection retains all 32 bits of the same first draw. Any rejection
     // retries belong to a separate substream and must not shift path dimensions.
     const auto raw = sampler.next_raw();
-    BounceSamples result{{gpu::unit_float(raw), sampler.next_1d(), sampler.next_1d(), sampler.next_1d(),
+    BounceSamples result{{sowilo::dsl::unit_float(raw), sampler.next_1d(), sampler.next_1d(), sampler.next_1d(),
                           sampler.next_1d(), sampler.next_1d(), sampler.next_1d(), sampler.next_1d()},
                          raw,
                          runes::UInt{0u},

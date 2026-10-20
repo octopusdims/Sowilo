@@ -13,7 +13,7 @@ int main() {
                 const auto id = dispatch_id().x;
                 auto cursor = sequence.create(id, UInt{7u});
                 const auto a = cursor.next_raw(), b = cursor.next_raw(), c = cursor.next_raw(), d = cursor.next_raw();
-                out.write(id, dsl::make_uint4(a, b, c, d));
+                out.write(id, runes::dsl::make_uint4(a, b, c, d));
             };
             auto pipeline = check_gpu(device.compile(kernel)); CommandEncoder commands;
             check_gpu(commands.dispatch(pipeline(output), 32u));

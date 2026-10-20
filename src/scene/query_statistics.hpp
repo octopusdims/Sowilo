@@ -10,11 +10,11 @@ struct QueryCounters {
 };
 } // namespace sowilo
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Scene query counts. Extinction, interval, and emission reads stay distinct.
 struct QueryStatistics {
     runes::Var<std::uint32_t> extinction_queries = 0u;
     runes::Var<std::uint32_t> intervals = 0u;
     runes::Var<std::uint32_t> emission_queries = 0u;
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

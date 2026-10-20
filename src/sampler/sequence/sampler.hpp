@@ -9,7 +9,7 @@
 #include <functional>
 #include <string_view>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 // Algorithm dispatch happens while recording the kernel. Only the selected
 // algorithm contributes state and instructions to the generated program.
@@ -33,7 +33,7 @@ class Sampler {
         if (observer_) observer_(event_, value);
         return value;
     }
-    [[nodiscard]] runes::Float next_1d() { return gpu::unit_float(next_raw()); }
+    [[nodiscard]] runes::Float next_1d() { return sowilo::dsl::unit_float(next_raw()); }
     [[nodiscard]] runes::Float2 next_2d() {
         const auto x = next_1d();
         const auto y = next_1d();
@@ -41,7 +41,7 @@ class Sampler {
     }
 };
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl
 
 namespace sowilo {
 
@@ -55,12 +55,12 @@ class PreparedSampler {
     friend PreparedSampler prepare_sampler(const runes::Device &, SamplerKind, std::uint64_t);
 
   public:
-    [[nodiscard]] gpu::Sampler create(runes::UInt pixel, runes::UInt sample) const {
+    [[nodiscard]] sowilo::dsl::Sampler create(runes::UInt pixel, runes::UInt sample) const {
         const auto low = static_cast<std::uint32_t>(seed_);
         const auto high = static_cast<std::uint32_t>(seed_ >> 32);
         if (kind_ == SamplerKind::Sobol)
-            return gpu::Sampler{gpu::SobolSampler{runes::UInt{low}, pixel, sample, high, directions_}};
-        return gpu::Sampler{gpu::IndependentSampler{runes::UInt{low}, pixel, sample, high}};
+            return sowilo::dsl::Sampler{sowilo::dsl::SobolSampler{runes::UInt{low}, pixel, sample, high, directions_}};
+        return sowilo::dsl::Sampler{sowilo::dsl::IndependentSampler{runes::UInt{low}, pixel, sample, high}};
     }
 };
 

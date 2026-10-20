@@ -4,7 +4,7 @@
 #include "field/arena_nano_reader.hpp"
 #include "field/field.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Bool table_contains(V3 lower, V3 upper, V3 point) {
     return (extract<0>(point) >= extract<0>(lower)) & (extract<0>(point) <= extract<0>(upper)) &
            (extract<1>(point) >= extract<1>(lower)) & (extract<1>(point) <= extract<1>(upper)) &
@@ -103,4 +103,4 @@ inline Float3 runtime_field_lower(const FieldTableView &tables, U field_id) {
 inline Float3 runtime_field_upper(const FieldTableView &tables, U field_id) {
     return xyz(tables.values->read(extract<2>(table_field(tables, field_id)) + 1u));
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

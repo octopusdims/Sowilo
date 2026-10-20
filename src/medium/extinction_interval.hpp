@@ -1,7 +1,7 @@
 #pragma once
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Physical extinction bounds. Proposal rates and residual control stay with transport.
 struct GridExtinctionBounds {
     Var<runes::float3> heterogeneous_extinction_bound = runes::float3{};
@@ -11,4 +11,4 @@ struct GridExtinctionBounds {
 struct HomogeneousExtinction {
     Var<runes::float3> homogeneous_extinction = runes::float3{};
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

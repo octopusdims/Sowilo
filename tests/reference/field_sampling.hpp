@@ -45,7 +45,7 @@ GpuField upload_field(const VolumeFieldRef &, FieldUploadCache &);
 GpuField bind_field(const GpuField &, const Mat4 &query_to_material);
 } // namespace sowilo
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 field_transformed(const Mat4 &m, V3 p) {
     auto row = [&](unsigned r) {
         return extract<0>(p) * m(r, 0) + extract<1>(p) * m(r, 1) + extract<2>(p) * m(r, 2) + m(r, 3);
@@ -137,4 +137,4 @@ inline Float field_scalar(const GpuField &field, V3 material_point) {
     if (field.type != VolumeFieldType::Scalar) throw std::invalid_argument("GPU volume field is not scalar");
     return Float{extract<0>(field_value(field, material_point))};
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -2,7 +2,7 @@
 #include "geometry/resources.hpp"
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Float3 abs3(V3 v) {
     return make_float3(absolute(extract<0>(v)), absolute(extract<1>(v)), absolute(extract<2>(v)));
 }
@@ -71,4 +71,4 @@ inline Float3 triangle_position_error(const GeometryResources &scene, U instance
                       t.transform.abs_vector(splat(extent * gamma(3)) + scale(abs3(inverse.translation()), gamma(4)));
     return base + scale(scene.traversal_error->read(instance), absolute_max(position));
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

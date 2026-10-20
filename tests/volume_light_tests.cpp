@@ -77,7 +77,7 @@ void directional_pdf(Device &device, unsigned count) {
     auto output = device.create_buffer<float4>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 731u);
         const Float3 outside = float3{.5f, .5f, -1.f};
@@ -115,10 +115,10 @@ void directional_pdf(Device &device, unsigned count) {
     const auto overlap = test_upload_volumes(device, host.media, host.volumes);
     auto pdfs = device.create_buffer<float4>(count);
     Kernel1D normalization = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 31u);
-        const auto u = gpu::random(state), v = gpu::random(state);
+        const auto u = sowilo::dsl::random(state), v = sowilo::dsl::random(state);
         const auto w = volume::sample_phase(Float3{float3{0, 0, 1}}, Float{0.f}, u, v);
         const Float3 o = float3{.5f, .5f, .5f};
         const auto a = volume::emission_direction_pdf(volumes, o, w, invalid);
@@ -177,7 +177,7 @@ void octree_pdf(Device &device) {
     auto values = device.create_buffer<float>(origins.size());
     auto status = device.create_buffer<std::uint32_t>(origins.size());
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         out.write(id, volume::reference::emission_direction_pdf(volumes, o->read(id), d->read(id), invalid).value);
@@ -216,7 +216,7 @@ void scale_invariance(Device &device) {
     auto output = device.create_buffer<float>(3);
     auto status = device.create_buffer<std::uint32_t>(1);
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         Var<std::uint32_t> invalid = 0u;
         for (unsigned i = 0; i < 3; ++i)
             out.write(i, volume::emission_direction_pdf(volumes[i],
@@ -259,7 +259,7 @@ void sheared_pdf(Device &device) {
     auto output = device.create_buffer<float>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         for (unsigned i = 0; i < count; ++i) {
             Var<std::uint32_t> invalid = 0u;
             out.write(
@@ -291,7 +291,7 @@ void anisotropic_pdf(Device &device) {
     auto output = device.create_buffer<float>(1);
     auto status = device.create_buffer<std::uint32_t>(1);
     Kernel1D kernel = [=](BufferWrite<float> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         Var<std::uint32_t> invalid = 0u;
         out.write(
             0u, volume::emission_direction_pdf(volumes, Float3{float3{0, 0, -1e-10f}}, Float3{float3{0, 0, 1}}, invalid)
@@ -332,7 +332,7 @@ void mis_energy(Device &device, unsigned count, float size, bool phase) {
     auto output = device.create_buffer<float4>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> state = sampling::pcg_hash(id + 917u), invalid = 0u;
         const Float3 origin = float3{};
@@ -347,7 +347,7 @@ void mis_energy(Device &device, unsigned count, float size, bool phase) {
             nee.store(extract<0>(emitted) * scatter_pdf.value / light.pdf.value.load());
             mis.store(nee.load() * power_heuristic(light.pdf.load(), scatter_pdf));
         });
-        const auto u = gpu::random(state), v = gpu::random(state);
+        const auto u = sowilo::dsl::random(state), v = sowilo::dsl::random(state);
         const auto w =
             phase ? volume::sample_phase(Float3{float3{0, 0, 1}}, Float{0.f}, u, v) : cosine_hemisphere(u, v);
         const auto p = solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : extract<2>(w) / pi);
@@ -463,7 +463,7 @@ void native_integration(Device &device) {
     auto output = device.create_buffer<float3>(1);
     auto errors = device.create_buffer<std::uint32_t>(1);
     Kernel1D blocked = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         Var<std::uint32_t> invalid = 0u;
         out.write(0u, volume_light_radiance(geometry, resources.materials, resources.volumes, Float3{float3{0, 0, 1}},
                                             Float3{float3{0, 0, 1}}, Float{0.f}, Float{0.f}, UInt{7u}, UInt{8u},
@@ -602,7 +602,7 @@ void grid_sources(Device &device, unsigned count) {
     auto output = device.create_buffer<float4>(count);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 133u);
         const Float3 w = float3{0, 0, 1};

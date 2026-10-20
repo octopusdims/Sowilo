@@ -4,7 +4,7 @@
 #include <runes/runtime.hpp>
 #include <array>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 class ArenaNanoAccessor {
     runes::Buffer<std::uint32_t> words;
     UInt base, root;
@@ -145,4 +145,4 @@ class ArenaNanoAccessor {
         return result.load();
     }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

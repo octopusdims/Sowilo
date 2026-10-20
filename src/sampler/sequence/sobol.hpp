@@ -82,7 +82,7 @@ inline std::uint32_t sobol_word(std::uint64_t seed, std::uint32_t pixel, std::ui
 }
 } // namespace sowilo::sampling
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 class SobolSampler {
     runes::Var<std::uint32_t> seed_, pixel_, sample_, dimension_{0u};
@@ -115,4 +115,4 @@ class SobolSampler {
     }
 };
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

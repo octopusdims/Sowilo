@@ -28,7 +28,7 @@ struct MediumTableView {
     operator FieldTableView() const { return {words, meta, values, recording, layout.fields}; }
 };
 } // namespace sowilo
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Borrow only already-loaded local-medium metadata. Identity, placement and
 // activation stay with the scene query; the caller owns these snapshots.
 struct MediumDataView {
@@ -71,4 +71,4 @@ struct MediumDataView {
     }
     Bool emission_constant() const { return !has(volume_table::Grid | volume_table::EmissionVarying); }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -5,7 +5,7 @@
 #include "medium/extinction_interval.hpp"
 #include "transport/proposal_interval.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 template <class Region>
 inline void note_grid_variation(const Region &region, bool transport, bool emission, IntervalFlags &result) {
     if (transport)
@@ -119,4 +119,4 @@ inline void add_homogeneous_tracking_rates(const HomogeneousExtinction &extincti
     if_((rates.candidate_rate.load() > 0.f) | (h > 0.f),
         [&] { rates.candidate_rate.store(next_float_up(rates.candidate_rate.load() + h)); });
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

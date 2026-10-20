@@ -25,7 +25,7 @@ inline std::array<runes::float4, 5> perspective_data(const Camera &camera) {
 }
 } // namespace sowilo
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Float2 concentric_lens(F u, F v) {
     const auto x = 2.f * u - 1.f, y = 2.f * v - 1.f;
     Var<float> radius = 0.f, phi = 0.f;
@@ -106,4 +106,4 @@ inline CameraSample camera_ray(CameraKind kind, BufferRead<runes::float4> camera
     }
     return {{origin.load(), direction.load(), Float{0.f}, Float{ray_max}}, spread.load(), cone_width.load()};
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -6,7 +6,7 @@
 #include "sampler/light/bvh.hpp"
 #include <type_traits>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 struct SelectedLight {
     UInt id;
     Float pmf;
@@ -48,4 +48,4 @@ inline Float light_source_pmf(const GpuLightSampler &sampler, U id, V3 position)
     });
     return probability.load();
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -1,7 +1,7 @@
 #pragma once
 #include "integrator/light_sampling.hpp"
 
-namespace sowilo::gpu::reference {
+namespace sowilo::dsl::reference {
 // Retained solely as a deferred-endpoint test oracle; production samples at its receiver.
 // A source and endpoint are selected before a receiver along a volume segment
 // is known. Keep the selection PMF at that segment's reference point; facing,
@@ -158,4 +158,4 @@ inline DirectLightSample evaluate_finite_endpoint(V3 receiver, const FiniteLight
     return evaluate_finite_endpoint(reference, endpoint, invalid);
 }
 
-} // namespace sowilo::gpu::reference
+} // namespace sowilo::dsl::reference

@@ -24,7 +24,7 @@ struct FieldTableView {
     FieldTableLayout layout;
 };
 } // namespace sowilo
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 table_transform(const FieldTableView &tables, U row, V3 p, bool point = true) {
     const auto x = tables.values->read(row), y = tables.values->read(row + 1u), z = tables.values->read(row + 2u);
     auto dot = [&](V4 r) {
@@ -41,4 +41,4 @@ inline UInt4 table_asset(const FieldTableView &tables, U id) {
 inline UInt4 table_field(const FieldTableView &tables, U id) {
     return tables.meta->read(tables.layout.fields.read(tables.meta) + id);
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -2,7 +2,7 @@
 
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 enum class PdfMeasure : std::uint32_t { None, SolidAngle, Area, Discrete };
 
@@ -69,4 +69,4 @@ inline Float power_heuristic(const Pdf &sampled, const Pdf &other) {
     return weight.load();
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

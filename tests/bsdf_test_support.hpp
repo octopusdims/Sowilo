@@ -14,7 +14,6 @@
 
 using namespace runes;
 using sowilo::test::require;
-namespace gpu = sowilo::gpu;
 
 namespace {
 std::size_t checks = 0;

@@ -2,7 +2,7 @@
 #include "core/dsl_math.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float emission_max_abs(V3 v) {
     return maximum(absolute(extract<0>(v)), maximum(absolute(extract<1>(v)), absolute(extract<2>(v))));
 }
@@ -21,4 +21,4 @@ struct EmissionDirectionSample {
     Var<runes::float3> wi = runes::float3{};
     PdfState pdf{solid_angle_pdf(Float{0.f})};
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -3,7 +3,7 @@
 #include <array>
 #include <memory>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline constexpr unsigned runtime_active_capacity = volume_table::logical_region_limit;
 
 // Mutable active-set, interval certificates and density accessor state. One
@@ -230,4 +230,4 @@ class RuntimeRayQueryState {
         return result.load();
     }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

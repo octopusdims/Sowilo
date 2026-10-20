@@ -2,7 +2,7 @@
 
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float square_wave_integral(F x) {
     auto periods = floor(x * .5f);
@@ -36,4 +36,4 @@ inline Float3 checker(V2 uv, F width_u, F width_v, V3 even, V3 odd) {
     return scale(even, 1.f - weight) + scale(odd, weight);
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

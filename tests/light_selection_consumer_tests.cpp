@@ -14,7 +14,7 @@ int main() {
             const auto sampler = prepare_light_sampler(device,input,kind);
             auto output = device.create_buffer<float4>(4096);
             Kernel1D kernel = [&](BufferWrite<float4> out) {
-                using namespace gpu;
+                using namespace sowilo::dsl;
                 const auto id=dispatch_id().x;
                 const auto selected=sample_light_source(sampler,Float3{float3{0,0,2}},sampling::pcg_hash(id));
                 out.write(id,make_float4(cast<float>(selected.id),selected.pmf,

@@ -17,7 +17,6 @@ namespace {
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
-namespace gpu = sowilo::gpu;
 unsigned checks = 0;
 void check(bool value, const std::string &message) {
     ++checks;
@@ -246,14 +245,14 @@ void device_values(Device &device) {
         const auto record = in.read(i * 2u), direction = in.read(i * 2u + 1u);
         const Hit hit{Bool{true}, Float{1.f}, cast<std::uint32_t>(extract<0>(record)), UInt{0u},
                       make_float2(extract<2>(record), extract<3>(record))};
-        const auto surface = gpu::surface_interaction(scene, hit, gpu::xyz(direction), extract<3>(direction));
-        const auto material = gpu::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
-        out.write(i * 5u, gpu::pack(surface.position.load(), surface.footprint_u.load()));
-        out.write(i * 5u + 1u, gpu::pack(surface.ng.load(), surface.footprint_v.load()));
+        const auto surface = sowilo::dsl::surface_interaction(scene, hit, sowilo::dsl::xyz(direction), extract<3>(direction));
+        const auto material = sowilo::dsl::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
+        out.write(i * 5u, sowilo::dsl::pack(surface.position.load(), surface.footprint_u.load()));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(surface.ng.load(), surface.footprint_v.load()));
         out.write(i * 5u + 2u, make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()),
                                            material.alpha.load(), material.eta.load()));
-        out.write(i * 5u + 3u, gpu::pack(material.color.load(), cast<float>(material.kind.load())));
-        out.write(i * 5u + 4u, gpu::pack(material.absorption.load(), material.thickness.load()));
+        out.write(i * 5u + 3u, sowilo::dsl::pack(material.color.load(), cast<float>(material.kind.load())));
+        out.write(i * 5u + 4u, sowilo::dsl::pack(material.absorption.load(), material.thickness.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -314,9 +313,9 @@ void image_values(Device &device) {
     auto output = device.create_buffer<float3>(uv.size());
     Kernel1D kernel = [&](BufferRead<float2> in, BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
-        gpu::Surface surface;
+        sowilo::dsl::Surface surface;
         surface.uv.store(in.read(i));
-        out.write(i, gpu::material_parameters(table, UInt{0u}, surface).color.load());
+        out.write(i, sowilo::dsl::material_parameters(table, UInt{0u}, surface).color.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -377,8 +376,8 @@ void mip_values(Device &device) {
     Kernel1D kernel = [materials](BufferRead<float2> requests, BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         const auto request = requests.read(i);
-        const auto value = gpu::image_sample(materials.textures.images, cast<std::uint32_t>(extract<0>(request)),
-                                             gpu::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
+        const auto value = sowilo::dsl::image_sample(materials.textures.images, cast<std::uint32_t>(extract<0>(request)),
+                                             sowilo::dsl::make_float2(.375f, .625f), extract<1>(request), extract<1>(request));
         out.write(i, extract<0>(value));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -410,16 +409,16 @@ void transmission_values(Device &device) {
     auto output = device.create_buffer<float4>(4);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
-        const gpu::Surface surface{Float3{float3{}},
+        const sowilo::dsl::Surface surface{Float3{float3{}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float2{float2{}},
                                    Float{0.f},
                                    Float{0.f}};
-        const auto m = gpu::material_parameters(materials, i, surface);
-        out.write(i * 2u, gpu::pack(m.color.load(), cast<float>(m.kind.load())));
-        out.write(i * 2u + 1u, gpu::pack(m.transmittance.load(), Float{0.f}));
+        const auto m = sowilo::dsl::material_parameters(materials, i, surface);
+        out.write(i * 2u, sowilo::dsl::pack(m.color.load(), cast<float>(m.kind.load())));
+        out.write(i * 2u + 1u, sowilo::dsl::pack(m.transmittance.load(), Float{0.f}));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -470,11 +469,11 @@ void layered_values(Device &device) {
     auto output = device.create_buffer<float4>(9);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
-        const auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
-        const auto m = gpu::material_parameters(materials, i, surface);
-        out.write(i * 3u, gpu::pack(m.color.load(), m.alpha.load()));
-        out.write(i * 3u + 1u, gpu::pack(m.absorption.load(), m.substrate_alpha.load()));
-        out.write(i * 3u + 2u, gpu::pack(m.layer_albedo.load(), m.phase_g.load()));
+        const auto surface = sowilo::dsl::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        const auto m = sowilo::dsl::material_parameters(materials, i, surface);
+        out.write(i * 3u, sowilo::dsl::pack(m.color.load(), m.alpha.load()));
+        out.write(i * 3u + 1u, sowilo::dsl::pack(m.absorption.load(), m.substrate_alpha.load()));
+        out.write(i * 3u + 2u, sowilo::dsl::pack(m.layer_albedo.load(), m.phase_g.load()));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -516,15 +515,15 @@ void extended_materials(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto u = (cast<float>(i) + .5f) / 4096.f;
-        auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
-        const auto m = gpu::material_parameters(materials, UInt{0u}, surface);
-        const auto thin = gpu::material_parameters(materials, UInt{1u}, surface);
-        const auto event = gpu::sample_thin_dielectric(thin, surface, u);
-        const auto branch = gpu::resolve_material(materials, UInt{2u}, surface, u);
-        const auto wm = gpu::normalized(gpu::make_float3(.4f, .2f, 1.f));
-        out.write(i, gpu::make_float4(gpu::ggx_D(wm, m.alpha.load(), gpu::alpha_y(m)), event.pdf.value.load(),
+        auto surface = sowilo::dsl::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        const auto m = sowilo::dsl::material_parameters(materials, UInt{0u}, surface);
+        const auto thin = sowilo::dsl::material_parameters(materials, UInt{1u}, surface);
+        const auto event = sowilo::dsl::sample_thin_dielectric(thin, surface, u);
+        const auto branch = sowilo::dsl::resolve_material(materials, UInt{2u}, surface, u);
+        const auto wm = sowilo::dsl::normalized(sowilo::dsl::make_float3(.4f, .2f, 1.f));
+        out.write(i, sowilo::dsl::make_float4(sowilo::dsl::ggx_D(wm, m.alpha.load(), sowilo::dsl::alpha_y(m)), event.pdf.value.load(),
                                       extract<2>(event.wi.load()), cast<float>(branch)));
-        if_(!gpu::valid_scatter_pdf(event) | (event.eta.load() != 1.f) | (extract<0>(event.weight.load()) != 1.f),
+        if_(!sowilo::dsl::valid_scatter_pdf(event) | (event.eta.load() != 1.f) | (extract<0>(event.weight.load()) != 1.f),
             [&] { out.write(i, float4{-1, -1, 0, 0}); });
     };
     const auto pipeline = require(device.compile(kernel));
@@ -555,8 +554,8 @@ void anisotropic_normal_moments(Device &device) {
         const auto i = dispatch_id().x;
         const auto u = cast<float>(sowilo::sampling::pcg_hash(i * 2u) >> 8u) * 0x1p-24f;
         const auto v = cast<float>(sowilo::sampling::pcg_hash(i * 2u + 1u) >> 8u) * 0x1p-24f;
-        const auto normal = gpu::ggx_visible_normal(Float3{float3{0, 0, 1}}, Float{.2f}, Float{.7f}, u, v);
-        out.write(i, gpu::pack(normal * normal, extract<2>(normal)));
+        const auto normal = sowilo::dsl::ggx_visible_normal(Float3{float3{0, 0, 1}}, Float{.2f}, Float{.7f}, u, v);
+        out.write(i, sowilo::dsl::pack(normal * normal, extract<2>(normal)));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -603,25 +602,25 @@ void material_dispatch_contract(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out, BufferWrite<float4> reference, BufferWrite<uint2> labels) {
         const auto i = dispatch_id().x, root = i / 2u;
         const auto draw = (cast<float>(i % 2u) + .25f) * .5f;
-        auto surface = gpu::coating::bottom_surface(Float3{float3{0, 0, 1}});
-        const auto leaf = gpu::resolve_material(materials, root, surface, draw);
-        const auto material = gpu::material_parameters(materials, leaf, surface);
-        labels.write(i, gpu::make_uint2(leaf, material.kind.load()));
-        const auto wi = gpu::normalized(Float3{float3{.2f, .1f, 1.f}});
-        auto store = [&](auto &target, const gpu::Evaluation &evaluation, const gpu::Scatter &scatter) {
-            target.write(i * rows, gpu::pack(evaluation.f.load(), evaluation.pdf.value.load()));
-            target.write(i * rows + 1u, gpu::pack(scatter.wi.load(), scatter.pdf.value.load()));
-            target.write(i * rows + 2u, gpu::pack(scatter.weight.load(), scatter.eta.load()));
-            target.write(i * rows + 3u, gpu::make_float4(cast<float>(evaluation.pdf.measure.load()),
+        auto surface = sowilo::dsl::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        const auto leaf = sowilo::dsl::resolve_material(materials, root, surface, draw);
+        const auto material = sowilo::dsl::material_parameters(materials, leaf, surface);
+        labels.write(i, sowilo::dsl::make_uint2(leaf, material.kind.load()));
+        const auto wi = sowilo::dsl::normalized(Float3{float3{.2f, .1f, 1.f}});
+        auto store = [&](auto &target, const sowilo::dsl::Evaluation &evaluation, const sowilo::dsl::Scatter &scatter) {
+            target.write(i * rows, sowilo::dsl::pack(evaluation.f.load(), evaluation.pdf.value.load()));
+            target.write(i * rows + 1u, sowilo::dsl::pack(scatter.wi.load(), scatter.pdf.value.load()));
+            target.write(i * rows + 2u, sowilo::dsl::pack(scatter.weight.load(), scatter.eta.load()));
+            target.write(i * rows + 3u, sowilo::dsl::make_float4(cast<float>(evaluation.pdf.measure.load()),
                                                          cast<float>(scatter.pdf.measure.load()),
                                                          cast<float>(scatter.flags.load()), 0.f));
         };
-        store(out, gpu::evaluate_bsdf(materials.features, material, surface, wi),
-              gpu::sample_bsdf(materials.features, material, surface, draw, Float{.3f}, Float{.7f}));
+        store(out, sowilo::dsl::evaluate_bsdf(materials.features, material, surface, wi),
+              sowilo::dsl::sample_bsdf(materials.features, material, surface, draw, Float{.3f}, Float{.7f}));
         // Select the reference algorithm from the host fixture, independently of
         // the uploaded tag. Existing tests retain each algorithm's numeric oracle.
         auto direct = [&](MaterialKind kind) {
-            using namespace gpu;
+            using namespace sowilo::dsl;
             const auto mode = TransportMode::Radiance;
             const Float u{.3f}, v{.7f};
             Evaluation evaluation{Float3{float3{}}, solid_angle_pdf(Float{0.f})};

@@ -3,7 +3,7 @@
 #include "core/pcg.hpp"
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 // Exact high half of a uint32 product using only portable uint32 operations.
 inline UInt multiply_high(U a, U b) {
@@ -31,4 +31,4 @@ inline UInt sample_uniform_index(std::uint32_t count, U first_raw) {
            });
     return result.load();
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

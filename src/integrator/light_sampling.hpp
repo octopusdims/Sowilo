@@ -9,7 +9,7 @@
 #include "light/analytic_sampling.hpp"
 #include "light/environment_sampling.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 // The light layer combines discrete light selection and conditional direction
 // sampling. Extended lights use solid-angle PDFs; analytic lights use discrete
@@ -168,4 +168,4 @@ inline Pdf surface_light_pdf(const GpuLightSet &lights, const GpuLightSampler &s
     return surface_light_pdf(lights, sampler, scene, hit, surface, reference, reference, invalid);
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -67,7 +67,7 @@ void empty_proposal(Device &device) {
     auto output = device.create_buffer<unsigned>(2);
     Kernel1D kernel = [volumes](BufferWrite<unsigned> out) {
         Var<unsigned> source = 37u, invalid = 0u;
-        const auto proposal = gpu::volume::sample_emission_direction(volumes, Float3{float3{}}, source, invalid);
+        const auto proposal = sowilo::dsl::volume::sample_emission_direction(volumes, Float3{float3{}}, source, invalid);
         out.write(0u, source.load());
         out.write(1u, cast<unsigned>(proposal.valid.load()) | invalid.load());
     };

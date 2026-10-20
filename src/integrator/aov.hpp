@@ -13,7 +13,7 @@
 namespace sowilo {
 inline auto record_primary_aov_kernel(const GeometryResources &scene, const runes::Buffer<runes::float4> &camera_buffer,
                                const Camera &settings, std::uint32_t width, std::uint32_t height) {
-    using namespace gpu;
+    using namespace sowilo::dsl;
     return Kernel1D{[scene_template = scene, camera_buffer, settings, width,
                      height](BufferWrite<runes::float4> positions, BufferWrite<runes::float3> geometric_normals,
                              BufferWrite<runes::float3> shading_normals, BufferWrite<runes::float2> texcoords,

@@ -1,7 +1,7 @@
 #pragma once
 #include "scene/query/traversal_cursor.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 class MediumTraversal {
     MediumRayQuery query_;
     MediumTraversalCursor cursor_;
@@ -12,4 +12,4 @@ class MediumTraversal {
     const MediumRayQuery &query() const { return query_; }
     MediumTraversalCursor &cursor() { return cursor_; }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -5,7 +5,7 @@
 #include <memory>
 #include <vector>
 
-namespace sowilo::gpu::volume::reference {
+namespace sowilo::dsl::volume::reference {
 // Frozen descriptor-based reference adapter; production uses runtime tables.
 // Immutable geometry for one complete physical ray segment. It contains no
 // density accessor or control-cell cache, so independent traversal cursors may
@@ -52,4 +52,4 @@ class MediumRayQuery {
         return result;
     }
 };
-} // namespace sowilo::gpu::volume::reference
+} // namespace sowilo::dsl::volume::reference

@@ -19,7 +19,7 @@ struct GpuImages {
 
 } // namespace sowilo
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float4 image_texel(const GpuImages &images, U offset, U encoding) {
     Var<runes::float4> result = runes::float4{};
@@ -84,4 +84,4 @@ inline Float3 image_color(const GpuImages &images, U index, V2 uv, F footprint_u
     return xyz(image_sample(images, index, uv, footprint_u, footprint_v));
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

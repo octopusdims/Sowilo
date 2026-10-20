@@ -2,7 +2,7 @@
 #include "medium/cell_record.hpp"
 #include "medium/extinction_interval.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 runtime_add_upper(V3 a, V3 b) {
     auto component = [](F x, F y) {
         Var<float> result = x;
@@ -48,4 +48,4 @@ template <class Region>
 inline void add_homogeneous_extinction(HomogeneousExtinction &result, const Region &region) {
     result.homogeneous_extinction.store(result.homogeneous_extinction.load() + (region.extinction_proxy()));
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

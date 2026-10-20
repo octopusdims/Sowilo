@@ -2,7 +2,7 @@
 #include "transport/tracking_segment.hpp"
 #include "transport/settings.hpp"
 
-namespace sowilo::gpu::volume::detail {
+namespace sowilo::dsl::volume::detail {
 inline Float3 tracking_transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
                                      Var<std::uint32_t> &invalid, UInt medium, TransmittanceKind estimator,
                                      const TransmittanceOptions &options) {
@@ -46,4 +46,4 @@ inline Float3 tracking_transmittance(const GpuVolumes &volumes, V3 origin, V3 di
     check_tracking_weight(tr.load(), invalid);
     return tr.load();
 }
-} // namespace sowilo::gpu::volume::detail
+} // namespace sowilo::dsl::volume::detail

@@ -2,7 +2,7 @@
 #include "geometry/resources.hpp"
 #include "geometry/ray_state.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Hit trace_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
     HitState result{scene.accel->trace_closest(ray)};
@@ -28,4 +28,4 @@ inline Bool occluded_scene(const GeometryResources &scene, const Ray &ray, const
     }
     return trace_scene(scene, ray, shutter).hit;
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -14,7 +14,7 @@ struct GpuTextures {
 };
 } // namespace sowilo
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Float3 checker_color(const GpuTextures &textures, U index, V2 uv, F footprint_u, F footprint_v) {
     const auto transform = textures.checker_transforms->read(index);
     const auto scale_u = extract<0>(transform), scale_v = extract<1>(transform);
@@ -62,4 +62,4 @@ inline Float3 texture_value(const GpuTextures &textures, U offset, U count, V2 u
     });
     return values.read(count - 1u);
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

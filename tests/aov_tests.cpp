@@ -212,7 +212,7 @@ HostScene transformed_scene() {
 }
 void offsets(const runes::Device &device, const GeometryResources &scene, const HostScene &host) {
     using namespace runes;
-    using namespace sowilo::gpu;
+    using namespace sowilo::dsl;
     const auto mesh = triangles(host);
     std::vector<float4> inputs;
     std::vector<D> expected_positions, expected_normals;

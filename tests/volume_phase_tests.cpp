@@ -84,7 +84,7 @@ void overlap_contract(Device &device, unsigned count) {
     check(volumes.field_bytes == 0 && volumes.regions.size() == 2, "constant phase creates extra assets or regions");
     const auto output = device.create_buffer<float4>(count * 3);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         const Float3 w = float3{0, 0, 1};
         const volume::reference::PhaseMixture phase(volumes, Float3{float3{0, 0, 0}});
@@ -153,7 +153,7 @@ void spatial_phase_contract(Device &device) {
     check(volumes.field_bytes == asset->nano.words.size() * 4, "dual phase does not share its field asset");
     const auto output = device.create_buffer<float4>(3);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const Float3 w = float3{0, 0, 1};
         for (unsigned i = 0; i < 3; ++i) {
             const float position = i == 0 ? 0.f : i == 1 ? 2.f : 8.f;
@@ -209,7 +209,7 @@ void dilute_phase_contract(Device &device) {
     constexpr unsigned stride = 5;
     const auto output = device.create_buffer<float4>(uploaded.size() * stride);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const Float3 w = float3{0, 0, 1};
         for (unsigned i = 0; i < uploaded.size(); ++i) {
             const volume::reference::PhaseMixture mixture(uploaded[i], Float3{float3{0, 0, 0}});
@@ -304,7 +304,7 @@ void rayleigh_contract(Device &device, unsigned regions_count, unsigned count) {
     const auto volumes = upload_compact_volumes(device, media, regions);
     const auto output = device.create_buffer<float4>(count * 3u);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         const Float3 w = float3{0, 0, 1};
         volume::PhaseMixture event(volumes, Float3{float3{}}, UInt{0u}, true);

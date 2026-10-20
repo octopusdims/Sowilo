@@ -5,7 +5,7 @@
 #include "core/pcg.hpp"
 #include "surface/gpu_materials.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float cutout_coverage(const GeometryResources &scene, const GpuMaterials &materials, const Hit &hit, F cone_width,
                              F cone_spread, const Ray &ray, const runes::Float *shutter = nullptr) {
@@ -36,7 +36,7 @@ inline Hit trace_accepted(const GeometryResources &scene, const GpuMaterials &ma
         while_([&] { return hit.hit.load(); },
                [&] {
                    const auto raw = sampling::pcg_step(state);
-                   const auto u = gpu::unit_float(raw);
+                   const auto u = sowilo::dsl::unit_float(raw);
                    const auto coverage = cutout_coverage(scene, materials, hit.load(), cone_width, cone_spread, ray, shutter);
                    if_(u < coverage, [&] { break_(); });
                    // Keep progress at t=0 even when the ray unit flushes subnormals.
@@ -61,4 +61,4 @@ inline Bool unoccluded(const GeometryResources &scene, const GpuMaterials &mater
     return !hit.hit;
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -3,7 +3,7 @@
 #include "light/emitter_sampling.hpp"
 #include "transport/emission_tracking.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Integrate all directly reachable emission along the sampled direction.
 // The sampled point only proposes a direction; it is not a shadow endpoint.
 inline Float3 volume_light_radiance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
@@ -24,4 +24,4 @@ inline Float3 volume_light_radiance(const GeometryResources &scene, const GpuMat
         [] {});
     return emitted.load();
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

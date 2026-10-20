@@ -2,7 +2,7 @@
 #include "medium/data_view.hpp"
 #include "field/field_runtime.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 runtime_material_field_value(const MediumTableView &tables, U field_id, V3 point,
                                            volume_table::MaterialFieldRole role) {
     // field_id must be the current material's field for this role. The upload
@@ -61,4 +61,4 @@ inline Float3 runtime_scattering(const MediumDataView &region, V3 local, F densi
         });
     return result.load();
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

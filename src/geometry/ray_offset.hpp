@@ -2,7 +2,7 @@
 
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float offset_component(F point, F normal, F distance) {
     Var<float> result = point + normal * distance;
@@ -23,4 +23,4 @@ inline Float3 offset_ray_origin(V3 point, V3 ng, V3 outgoing, V3 position_error)
                        offset_component(extract<2>(point), extract<2>(normal.load()), distance));
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

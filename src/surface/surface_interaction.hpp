@@ -2,7 +2,7 @@
 #include "geometry/interaction.hpp"
 #include "surface/scattering.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // The cone width is a full world-space diameter at this vertex. UV gradients
 // turn its conservative tangent-plane footprint into the checker box widths.
 inline Surface surface_interaction(const GeometryResources &scene, const Hit &hit, V3 wo, F cone_width,
@@ -43,4 +43,4 @@ inline Surface surface_interaction(const GeometryResources &scene, const Hit &hi
     }
     return result;
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

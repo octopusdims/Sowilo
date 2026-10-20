@@ -3,7 +3,7 @@
 #include "core/dsl_math.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 struct Surface {
     Var<runes::float3> position;
@@ -219,4 +219,4 @@ inline Float shading_correction(const Surface &surface, V3 wi, TransportMode mod
     return result.load();
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

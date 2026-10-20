@@ -2,7 +2,7 @@
 
 #include "surface/scattering.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float dielectric_fresnel(F cosine, F eta) {
     auto c = clamp(cosine, 0.f, 1.f);
@@ -51,4 +51,4 @@ inline Float3 conductor_fresnel(F cosine, V3 eta, V3 k) {
                        conductor_fresnel_channel(cosine, extract<2>(eta), extract<2>(k)));
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

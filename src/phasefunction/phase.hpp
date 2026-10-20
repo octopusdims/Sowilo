@@ -1,7 +1,7 @@
 #pragma once
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 safe_divide(V3 numerator, V3 denominator) {
     auto component = [&](F n, F d) {
         Var<float> v = 0.f;
@@ -25,4 +25,4 @@ inline Float3 sample_phase(V3 w, F g, F u, F v) {
     const auto s = sqrt(maximum(1.f - c * c, 0.f)), phi = 2.f * pi * v;
     return normalized(Frame{w}.world(make_float3(s * cos(phi), s * sin(phi), c)));
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

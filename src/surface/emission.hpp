@@ -2,7 +2,7 @@
 #include "surface/emission_resources.hpp"
 #include "geometry/interaction.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline UInt area_id(const GpuSurfaceEmission &lights, const Hit &hit) {
     Var<std::uint32_t> result = ~0u;
     if (lights.count) {
@@ -26,4 +26,4 @@ inline Float3 area_emission(const GpuSurfaceEmission &lights, const GeometryReso
     return radiance.load();
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

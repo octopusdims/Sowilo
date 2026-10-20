@@ -5,7 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
     const auto lower = segment.heterogeneous_extinction_minimum.load();
     const auto bound = segment.heterogeneous_extinction_bound.load();
@@ -57,4 +57,4 @@ inline Float3 checked_residual(Walker &walker, const Interval &segment, const Va
 
     return residual;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

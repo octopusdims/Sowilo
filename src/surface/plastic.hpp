@@ -4,7 +4,7 @@
 #include "surface/microfacet.hpp"
 #include "core/warp.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float substrate_probability(const BsdfParameters &m, F cosine_o) {
     auto fresnel = dielectric_fresnel(cosine_o, m.eta.load());
@@ -80,4 +80,4 @@ inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F
     return result;
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

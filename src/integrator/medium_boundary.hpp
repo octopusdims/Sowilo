@@ -2,7 +2,7 @@
 #include "integrator/visibility.hpp"
 #include "transport/transmittance.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // A boundary's sides follow geometry, never interpolated or mapped normals.
 inline Float3 boundary_normal(const GeometryResources &scene, const Hit &hit, const runes::Float *shutter = nullptr) {
     const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
@@ -109,4 +109,4 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Gpu
         [&] { tr.store(runes::float3{}); });
     return tr.load();
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

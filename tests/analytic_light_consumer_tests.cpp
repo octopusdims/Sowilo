@@ -13,7 +13,7 @@ int main() {
                     for (bool hard : {false, true}) {
                         const float outer=.5f, inner=hard ? outer : .9f;
                         Kernel1D kernel = [&](BufferWrite<float4> out) {
-                            using namespace gpu;
+                            using namespace sowilo::dsl;
                             Var<bool> valid=false, finite=false;
                             Var<float3> wi=float3{}, radiance=float3{};
                             sample_analytic_light(Float{float(kind)},Float4{float4{0,0,0,float(kind)}},

@@ -15,7 +15,7 @@ struct VolumeStatistics {
 };
 } // namespace sowilo
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 struct ConnectionStatistics {
     runes::Var<std::uint32_t> direct_connections = 0u;
 };
@@ -26,4 +26,4 @@ struct VolumeRecords {
     TrackingEventStatistics events;
     ConnectionStatistics connections;
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

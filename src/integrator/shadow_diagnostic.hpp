@@ -3,7 +3,7 @@
 #include "geometry/interaction.hpp"
 #include "surface/surface_interaction.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Float3 shadow_diagnostic_color(runes::Value<bool> normal_mismatch, runes::Value<bool> blocked,
                                       runes::Value<bool> same_instance, runes::Value<bool> near_origin,
                                       runes::Value<bool> backface, runes::Value<bool> boundary) {
@@ -51,4 +51,4 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
                                                   hit.hit, same.load(), near.load(), backface.load(), boundary.load()));
     });
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

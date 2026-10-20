@@ -2,7 +2,7 @@
 #include "surface/scattering.hpp"
 #include "core/warp.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Float diffuse_reflection_probability(const BsdfParameters &m) {
     const auto r = maximum_component(m.color.load()), t = maximum_component(m.transmittance.load());
     Var<float> probability = 0.f;
@@ -45,4 +45,4 @@ inline Scatter sample_diffuse_transmission(const BsdfParameters &m, const Surfac
     });
     return result;
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

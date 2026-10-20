@@ -5,7 +5,7 @@
 #include "transport/interval.hpp"
 #include "transport/interval_control.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Estimator rates and proposal support are assembled over the scene cursor.
 class TrackingCursor : public MediumTraversalCursor {
     void accumulate_grid_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
@@ -97,4 +97,4 @@ class Walker {
     Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }
     Float3 grid_emission(F t) { return cursor_.grid_emission(t); }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -2,7 +2,7 @@
 
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // A normalized two-component sum. The low component survives dispatch and
 // replay boundaries; resolving after each batch must not replace this state.
 // Requires the Runes default strict arithmetic (fast_math = false).
@@ -30,4 +30,4 @@ struct FilmSum {
         return valid;
     }
 };
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

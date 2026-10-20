@@ -4,7 +4,7 @@
 
 int main(int argc, char **argv) {
     using namespace sowilo;
-    using namespace sowilo::gpu;
+    using namespace sowilo::dsl;
     using sowilo::test::require;
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");

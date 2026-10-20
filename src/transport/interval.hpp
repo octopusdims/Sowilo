@@ -2,7 +2,7 @@
 #include "medium/extinction_interval.hpp"
 #include "transport/proposal_interval.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Transport interval. The end is the traversal cursor's; extinction and proposal
 // pieces stay with their owners and keep the original initialization order.
 struct IntervalEnd {
@@ -16,4 +16,4 @@ struct Interval : IntervalEnd,
                   HomogeneousExtinction,
                   HomogeneousProposal,
                   IntervalFlags {};
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

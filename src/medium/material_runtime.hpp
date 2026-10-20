@@ -3,7 +3,7 @@
 #include "medium/blackbody.hpp"
 #include "phasefunction/distribution.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 struct RuntimeCoefficients {
     Var<runes::float3> extinction = runes::float3{}, scattering = runes::float3{};
     Var<runes::float3> absorption = runes::float3{}, emission = runes::float3{};
@@ -103,4 +103,4 @@ inline PhaseParameters runtime_phase(const MediumDataView &region, V3 local) {
     });
     return {kind.load(), g1.load(), g2.load(), weight.load()};
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

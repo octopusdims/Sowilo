@@ -53,9 +53,9 @@ void rays(runes::Device &device) {
                     const auto id = dispatch_id().x;
                     const auto s = random.read(id);
                     const auto ray =
-                        gpu::perspective_ray(buffer, id % width, (id / width) % height, UInt{width}, UInt{height},
+                        sowilo::dsl::perspective_ray(buffer, id % width, (id / width) % height, UInt{width}, UInt{height},
                                              extract<0>(s), extract<1>(s), lens, extract<2>(s), extract<3>(s));
-                    origin.write(id, gpu::pack(ray.ray.origin, ray.cone_spread));
+                    origin.write(id, sowilo::dsl::pack(ray.ray.origin, ray.cone_spread));
                     direction.write(id, ray.ray.direction);
                 };
                 const auto pipeline = require(device.compile(kernel));
@@ -130,9 +130,9 @@ void projections(runes::Device &device) {
         Kernel1D kernel = [&](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
             const auto sample =
-                gpu::camera_ray(kind, buffer, i % 4u, i / 4u, UInt{4u}, UInt{2u}, Float{.5f}, Float{.5f});
-            out.write(2u * i, gpu::pack(sample.ray.origin, sample.cone_width));
-            out.write(2u * i + 1u, gpu::pack(sample.ray.direction, sample.cone_spread));
+                sowilo::dsl::camera_ray(kind, buffer, i % 4u, i / 4u, UInt{4u}, UInt{2u}, Float{.5f}, Float{.5f});
+            out.write(2u * i, sowilo::dsl::pack(sample.ray.origin, sample.cone_width));
+            out.write(2u * i + 1u, sowilo::dsl::pack(sample.ray.direction, sample.cone_spread));
         };
         const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
@@ -175,8 +175,8 @@ void filters(runes::Device &device) {
         auto output = device.create_buffer<float2>(count);
         Kernel1D kernel = [&](BufferWrite<float2> out) {
             const auto i = dispatch_id().x;
-            const auto sample = gpu::sample_filter(filter, (cast<float>(i) + .5f) / float(count));
-            out.write(i, gpu::make_float2(sample.offset - .5f, sample.weight));
+            const auto sample = sowilo::dsl::sample_filter(filter, (cast<float>(i) + .5f) / float(count));
+            out.write(i, sowilo::dsl::make_float2(sample.offset - .5f, sample.weight));
         };
         const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;

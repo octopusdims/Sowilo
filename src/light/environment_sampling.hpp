@@ -4,7 +4,7 @@
 #include "light/equal_area.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 namespace environment_detail {
 inline Float3 rotate(const std::array<float, 9> &r, V3 v, bool transpose) {
     const auto x = extract<0>(v), y = extract<1>(v), z = extract<2>(v);
@@ -88,4 +88,4 @@ inline EnvironmentSample environment_sample(const GpuEnvironment &env, F u_index
     const auto value = environment_detail::lookup(env, world);
     return {world, xyz(value), solid_angle_pdf(extract<3>(value))};
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

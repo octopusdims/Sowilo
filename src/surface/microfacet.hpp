@@ -3,7 +3,7 @@
 #include "core/dsl_math.hpp"
 #include <limits>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline Float ggx_D(V3 wm, F alpha, F alpha_y) {
     auto sx = extract<0>(wm) / alpha;
@@ -44,4 +44,4 @@ inline Float ggx_D(V3 wm, F alpha) { return ggx_D(wm, alpha, alpha); }
 inline Float ggx_lambda(V3 w, F alpha) { return ggx_lambda(w, alpha, alpha); }
 inline Float3 ggx_visible_normal(V3 wo, F alpha, F u, F v) { return ggx_visible_normal(wo, alpha, alpha, u, v); }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

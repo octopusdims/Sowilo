@@ -27,7 +27,7 @@ float probe(Device &device, const sowilo::DensityGrid &grid, int3 coordinate) {
     auto data = require(device.create_buffer<std::uint32_t>(grid.nano.words));
     auto output = device.create_buffer<float>(1);
     Kernel1D kernel = [=](BufferWrite<float> out) {
-        sowilo::gpu::NanoAccessor reader(data, grid.nano.root_byte);
+        sowilo::dsl::NanoAccessor reader(data, grid.nano.root_byte);
         out.write(0u, reader.get(Int3{coordinate}));
     };
     const auto pipeline = require(device.compile(kernel));
@@ -287,7 +287,7 @@ void reader(Device &device) {
     auto output = device.create_buffer<float>(points.size() * 2);
     // One lane deliberately jumps among all node levels to exercise cache replacement.
     Kernel1D kernel = [=](BufferWrite<float> out) {
-        sowilo::gpu::NanoAccessor cached(data, grid.nano.root_byte);
+        sowilo::dsl::NanoAccessor cached(data, grid.nano.root_byte);
         for_(std::uint32_t(points.size()), [&](UInt i) {
             const auto p = input->read(i);
             out.write(i * 2u, cached.get(cast<int3>(floor(p))));

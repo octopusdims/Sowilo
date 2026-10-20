@@ -2,7 +2,7 @@
 
 #include "surface/gpu_materials.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline void map_surface(const GpuMaterials &materials, U index, Surface &surface) {
     if (!has_feature(materials.features, SceneFeature::SurfaceMapping)) return;
@@ -50,4 +50,4 @@ inline void map_surface(const GpuMaterials &materials, U index, Surface &surface
     });
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

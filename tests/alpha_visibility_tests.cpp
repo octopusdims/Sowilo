@@ -18,7 +18,7 @@
 namespace {
 using namespace runes;
 using namespace sowilo;
-using namespace sowilo::gpu;
+using namespace sowilo::dsl;
 
 void check(bool value, const std::string &message) {
     if (!value) throw std::runtime_error(message);

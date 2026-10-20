@@ -7,7 +7,7 @@
 #include "core/pdf.hpp"
 #include "geometry/interaction.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 struct AreaSample {
     Var<runes::float3> position, normal, radiance;
     PdfState pdf;
@@ -63,4 +63,4 @@ inline Ray area_shadow_ray(V3 point, V3 geometric_normal, V3 light_position, V3 
     const auto endpoint = offset_ray_origin(light_position, light_normal, -wi, error);
     return Ray{origin, endpoint - origin, Float{0.f}, next_float_down(Float{1.f})};
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

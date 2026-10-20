@@ -26,9 +26,9 @@ void checker_values(Device &device) {
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
-        const auto color = gpu::checker(make_float2(extract<0>(x), extract<1>(x)), extract<2>(x), extract<3>(x),
+        const auto color = sowilo::dsl::checker(make_float2(extract<0>(x), extract<1>(x)), extract<2>(x), extract<3>(x),
                                         Float3{float3{.1f, .2f, .4f}}, Float3{float3{.9f, .6f, .3f}});
-        out.write(i, gpu::pack(color, gpu::odd_fraction(extract<0>(x), extract<2>(x))));
+        out.write(i, sowilo::dsl::pack(color, sowilo::dsl::odd_fraction(extract<0>(x), extract<2>(x))));
     };
     const auto actual = run(device, kernel, inputs, static_cast<std::uint32_t>(inputs.size()), 1);
     for (unsigned k = 0; k < inputs.size(); ++k) {

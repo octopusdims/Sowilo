@@ -31,9 +31,9 @@ FilmStatistics::FilmStatistics(const runes::Device &device, GpuFilmView view, co
         std::tuple{write_view(workspace.luminance), write_view(workspace.invalid)}, [=](Float3 sum) {
             const auto i = dispatch_id().x;
             const auto residual = residuals.empty() ? Float3{float3{}} : residuals->read(i);
-            const auto x = gpu::resolve_channel(extract<0>(sum), extract<0>(residual), Float{spp}, Float{low});
-            const auto y = gpu::resolve_channel(extract<1>(sum), extract<1>(residual), Float{spp}, Float{low});
-            const auto z = gpu::resolve_channel(extract<2>(sum), extract<2>(residual), Float{spp}, Float{low});
+            const auto x = sowilo::dsl::resolve_channel(extract<0>(sum), extract<0>(residual), Float{spp}, Float{low});
+            const auto y = sowilo::dsl::resolve_channel(extract<1>(sum), extract<1>(residual), Float{spp}, Float{low});
+            const auto z = sowilo::dsl::resolve_channel(extract<2>(sum), extract<2>(residual), Float{spp}, Float{low});
             const auto bad = (!isfinite(x)) | (!isfinite(y)) | (!isfinite(z)) |
                              (status.empty() ? Bool{false} : status->read(i) != 0u);
             Var<float> luminance = 0.f;

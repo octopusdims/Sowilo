@@ -15,7 +15,7 @@
 
 using namespace runes;
 using namespace sowilo;
-using namespace sowilo::gpu;
+using namespace sowilo::dsl;
 using sowilo::test::require;
 namespace {
 void check(bool value, const char *message) {

@@ -2,7 +2,7 @@
 #include "transport/tracking_common.hpp"
 #include "transport/traversal.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Unbiased source integral on a fixed direction, with extinction (including
 // scattering) in the transmittance. No phase direction is sampled on this ray.
 // beta is retained across null mesh interfaces by the integrator.
@@ -55,4 +55,4 @@ inline Float3 emission_integral(const GpuVolumes &volumes, V3 origin, V3 directi
     check_tracking_weight(emitted.load(), invalid);
     return emitted.load();
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

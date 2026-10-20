@@ -1,7 +1,7 @@
 #pragma once
 #include "geometry/normals.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 // Geometric facts of a triangle hit shared by shading and visibility: world
 // position, geometric normal, UVs and the tangent-plane UV gradients that turn
@@ -63,4 +63,4 @@ inline TriangleData triangle_hit_data(const GeometryResources &scene, const Hit 
     return result;
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

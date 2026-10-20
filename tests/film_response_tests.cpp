@@ -41,7 +41,7 @@ void response_tests(runes::Device &device) {
         const auto response = prepare_film_response(settings);
         Kernel1D kernel = [&](BufferRead<float3> in, BufferWrite<float3> out) {
             const auto id = dispatch_id().x;
-            out.write(id, gpu::film_response(response, in.read(id)));
+            out.write(id, sowilo::dsl::film_response(response, in.read(id)));
         };
         const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
@@ -115,7 +115,7 @@ void accumulation_tests(runes::Device &device) {
         const auto pixel = dispatch_id().x;
         const auto bounds = range.value();
         const auto first = extract<0>(bounds), samples = extract<1>(bounds);
-        gpu::FilmSum total{sums.read(pixel), residuals.read(pixel)};
+        sowilo::dsl::FilmSum total{sums.read(pixel), residuals.read(pixel)};
         Var<std::uint32_t> invalid = 0u;
         for_(0u, samples, 1u, [&](UInt i) {
             const auto valid = total.add(input.read(pixel * count + first + i));
@@ -168,7 +168,7 @@ void accumulation_tests(runes::Device &device) {
     auto bad_flags = device.create_buffer<std::uint32_t>(2);
     Kernel1D bad = [](BufferRead<float3> values, BufferWrite<float3> output, BufferWrite<std::uint32_t> flags) {
         const auto i = dispatch_id().x;
-        gpu::FilmSum total{Float3{float3{std::numeric_limits<float>::max(), 0, 0}}, Float3{float3{0, 1, 0}}};
+        sowilo::dsl::FilmSum total{Float3{float3{std::numeric_limits<float>::max(), 0, 0}}, Float3{float3{0, 1, 0}}};
         const auto valid = total.add(values.read(i));
         Var<std::uint32_t> status = 0u;
         if_(!valid, [&] { status.store(1u); });

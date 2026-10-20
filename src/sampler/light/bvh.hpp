@@ -4,7 +4,7 @@
 #include "core/dsl_math.hpp"
 #include <utility>
 
-namespace sowilo::gpu::light_sampler_detail {
+namespace sowilo::dsl::light_sampler_detail {
 inline Float bvh_importance(const GpuBvhLightSampler &sampler, U node, V3 position) {
     const auto lower = sampler.lower_power->read(node), upper = sampler.upper->read(node);
     const auto point = scale(position, 1.f / sampler.coordinate_scale);
@@ -36,7 +36,7 @@ inline Float bvh_left_probability(const GpuBvhLightSampler &sampler, U node, V3 
 }
 inline std::pair<UInt, Float> sample_bvh_light(const GpuBvhLightSampler &sampler, V3 position, U raw) {
     Var<std::uint32_t> node = sampler.root;
-    Var<float> probability = 1.f, u = gpu::unit_float(raw);
+    Var<float> probability = 1.f, u = sowilo::dsl::unit_float(raw);
     while_([&] { return extract<3>(sampler.links->read(node.load())) == invalid_light_id; },
            [&] {
                const auto links = sampler.links->read(node.load());
@@ -72,4 +72,4 @@ inline Float bvh_light_pmf(const GpuBvhLightSampler &sampler, U id, V3 position)
            });
     return probability.load();
 }
-} // namespace sowilo::gpu::light_sampler_detail
+} // namespace sowilo::dsl::light_sampler_detail

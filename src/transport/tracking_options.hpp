@@ -3,7 +3,7 @@
 #include "transport/settings.hpp"
 #include <stdexcept>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 enum class ResidualControl { Paper, Minimum, Average };
 class TransmittanceMethod {
     TransmittanceKind kind_;
@@ -21,4 +21,4 @@ struct TransmittanceOptions {
     bool roulette = true;
     QueryStatistics *statistics = nullptr;
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

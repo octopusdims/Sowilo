@@ -1,7 +1,7 @@
 #pragma once
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Directionless proposal rates. These are not physical extinction.
 struct MajorantRates {
     Var<float> extinction_majorant = 0.f, candidate_rate = 0.f;
@@ -22,4 +22,4 @@ struct IntervalFlags {
     Var<bool> heterogeneous = false;
     Var<bool> scattering_varying = false, emission_varying = false;
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -14,7 +14,7 @@ int main() {
         const std::array<float, cases> weights{0.f, .25f, 1.f, 1e-20f, .5f};
         auto output = device.create_buffer<float4>(count * cases);
         Kernel1D kernel = [&](BufferWrite<float4> out) {
-            using namespace gpu;
+            using namespace sowilo::dsl;
             const auto i = dispatch_id().x;
             Var<std::uint32_t> random_state = sampling::pcg_hash(i + 193u);
             const auto component = random(random_state), u = random(random_state), v = random(random_state);

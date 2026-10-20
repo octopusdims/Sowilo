@@ -55,7 +55,7 @@ inline std::uint32_t equal_area_texel(int x, int y, std::uint32_t width, std::ui
     return static_cast<std::uint32_t>(y) * width + static_cast<std::uint32_t>(x);
 }
 
-namespace gpu {
+namespace dsl {
 inline Float signed_magnitude(F magnitude, F sign) {
     Var<float> result = absolute(magnitude);
     if_(sign < 0.f, [&] { result.store(-result.load()); });
@@ -104,5 +104,5 @@ inline UInt equal_area_texel(Var<std::int32_t> x, Var<std::int32_t> y, std::uint
     });
     return cast<std::uint32_t>(y.load()) * width + cast<std::uint32_t>(x.load());
 }
-} // namespace gpu
+} // namespace sowilo::dsl
 } // namespace sowilo

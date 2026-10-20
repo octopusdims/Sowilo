@@ -1,7 +1,7 @@
 #pragma once
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Receiver adapters borrow existing variables/values. Construction performs no
 // DSL loads, arithmetic, private allocations or random draws.
 template<class Position, class Normal, class Error> struct LightSampleReference {
@@ -42,4 +42,4 @@ auto borrow_light_sample(Sample &sample) {
     return BorrowedLightSample<decltype((sample.wi)), decltype((sample.pdf)), decltype((sample.valid))>{
         sample.wi, sample.pdf, sample.valid};
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

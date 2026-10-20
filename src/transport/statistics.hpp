@@ -8,9 +8,9 @@ struct TrackingCounters {
 };
 } // namespace sowilo
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Distance candidates only. Independent connection transmittance is not included.
 struct TrackingEventStatistics {
     runes::Var<std::uint32_t> direct_tracking_events = 0u;
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

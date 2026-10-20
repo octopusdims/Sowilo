@@ -1,7 +1,7 @@
 #pragma once
 #include "geometry/triangle.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 struct TriangleNormals {
     Float3 ng, ns, raw_ns, n0, n1, n2;
 };
@@ -51,4 +51,4 @@ inline Float3 geometric_normal(const GeometryResources &scene, U instance, const
             [&] { if_((flags & ReverseOrientation) != 0u, [&] { ng.store(-ng.load()); }); });
     return ng.load();
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

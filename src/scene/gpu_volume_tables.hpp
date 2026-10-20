@@ -23,7 +23,7 @@ struct GpuVolumeTables {
     operator MediumTableView() const { return {words, meta, values, recording, scene_volume_layout}; }
 };
 } // namespace sowilo
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // This view is entirely addressed by expressions. It never contains or
 // dispatches over captured host GpuVolume objects.
 struct TableRegion {
@@ -79,4 +79,4 @@ struct TableRegion {
     Bool emission_constant() const { return local_medium().emission_constant(); }
 
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

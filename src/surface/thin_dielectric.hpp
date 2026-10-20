@@ -1,7 +1,7 @@
 #pragma once
 #include "surface/fresnel.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Sum the infinite internal-reflection series for a lossless parallel sheet.
 // Both sides border the same medium: transmission is straight, with eta=1.
 inline Float thin_dielectric_reflectance(F cosine, F eta) {
@@ -28,4 +28,4 @@ inline Scatter sample_thin_dielectric(const BsdfParameters &m, const Surface &su
         });
     return result;
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

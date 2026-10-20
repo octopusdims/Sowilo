@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 class MediumTraversalCursor {
     RuntimeRayQueryState state_;
   protected:
@@ -98,4 +98,4 @@ class MediumTraversalCursor {
         return result.load();
     }
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

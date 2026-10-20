@@ -2,7 +2,7 @@
 #include "sampler/filter/distribution.hpp"
 #include "film/filter_evaluation.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 struct FilterSample {
     Float offset, weight;
 };
@@ -38,4 +38,4 @@ inline FilterSample sample_filter(const GpuFilter &filter, F u) {
     const auto density = mass * (GpuFilter::bins / (2.f * s.radius));
     return {Float{.5f + sign.load() * x}, Float{value.load() / (density * filter.integral)}};
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

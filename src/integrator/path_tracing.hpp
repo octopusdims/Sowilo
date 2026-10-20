@@ -13,7 +13,7 @@
 #include <runes/compute.hpp>
 
 namespace sowilo::path_tracing {
-using namespace gpu;
+using namespace sowilo::dsl;
 using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 

@@ -4,7 +4,7 @@
 #include "transport/statistics.hpp"
 #include <memory>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Distance is meaningful only for a real scattering event. beta is the weighted
 // scattering/escape contribution, not a transmittance estimate or distance PDF.
 struct Collision {
@@ -107,4 +107,4 @@ inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F li
     if (radiance && volumes.emissive()) check_tracking_weight(radiance->load(), invalid);
     return result;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

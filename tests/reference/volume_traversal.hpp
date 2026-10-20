@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 
-namespace sowilo::gpu::volume::reference {
+namespace sowilo::dsl::volume::reference {
 struct RegionTraversalCursor {
     const RayRegionGeometry &geometry;
     const GpuVolume *const region;
@@ -336,4 +336,4 @@ class Walker {
     Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }
     Float3 grid_emission(F t) { return cursor_.grid_emission(t); }
 };
-} // namespace sowilo::gpu::volume::reference
+} // namespace sowilo::dsl::volume::reference

@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 
-namespace sowilo::gpu::volume::reference {
+namespace sowilo::dsl::volume::reference {
 // Cache scattering coefficients once per real event, and evaluate the full RGB
 // phase mixture and the full scalar proposal PDF for every sampled direction.
 class PhaseMixture {
@@ -123,4 +123,4 @@ class PhaseMixture {
         return sample_phase(w, g.load(), u, v);
     }
 };
-} // namespace sowilo::gpu::volume::reference
+} // namespace sowilo::dsl::volume::reference

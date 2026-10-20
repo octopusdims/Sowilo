@@ -6,7 +6,7 @@
 #include "transport/tracking_common.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu::volume::reference {
+namespace sowilo::dsl::volume::reference {
 
 // Marginalize the sampled source position along the entire ray:
 // q_omega(w) = integral q_V(x+t*w) t^2 dt.
@@ -129,4 +129,4 @@ inline EmissionDirectionSample sample_emission_direction(const LegacyGpuVolumes 
     });
     return result;
 }
-} // namespace sowilo::gpu::volume::reference
+} // namespace sowilo::dsl::volume::reference

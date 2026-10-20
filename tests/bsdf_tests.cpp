@@ -105,25 +105,25 @@ void bsdf_values(Device &device) {
         const auto c = in.read(i * 7u), a = in.read(i * 7u + 1u), ng = in.read(i * 7u + 2u);
         const auto ns = in.read(i * 7u + 3u), wo = in.read(i * 7u + 4u), wi = in.read(i * 7u + 5u);
         const auto v = in.read(i * 7u + 6u);
-        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
-                                    gpu::xyz(c),
-                                    gpu::xyz(a),
+        const sowilo::dsl::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
+                                    sowilo::dsl::xyz(c),
+                                    sowilo::dsl::xyz(a),
                                     extract<3>(a),
                                     extract<3>(ng),
                                     extract<3>(ns)};
-        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo),
+        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
                              Float2{float2{}}, Float{0.f},   Float{0.f}};
-        const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
-        const auto importance = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
-        const auto sample = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
-        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 5u + 1u, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
-        out.write(i * 5u + 2u, gpu::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
-        out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
-                                           gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
-                                           cast<float>(e.pdf.measure.load()), gpu::diffuse_fresnel(m.eta.load())));
-        const auto co = gpu::absolute(gpu::dot3(s.wo.load(), s.ns.load()));
-        out.write(i * 5u + 4u, make_float4(gpu::dielectric_fresnel(co, m.eta.load()), gpu::substrate_probability(m, co),
+        const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi));
+        const auto importance = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+        const auto sample = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
+        out.write(i * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(sample.wi.load(), sample.pdf.value.load()));
+        out.write(i * 5u + 2u, sowilo::dsl::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
+        out.write(i * 5u + 3u, make_float4(sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi)),
+                                           sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance),
+                                           cast<float>(e.pdf.measure.load()), sowilo::dsl::diffuse_fresnel(m.eta.load())));
+        const auto co = sowilo::dsl::absolute(sowilo::dsl::dot3(s.wo.load(), s.ns.load()));
+        out.write(i * 5u + 4u, make_float4(sowilo::dsl::dielectric_fresnel(co, m.eta.load()), sowilo::dsl::substrate_probability(m, co),
                                            importance.pdf.value.load(), extract<0>(importance.f.load())));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
@@ -136,11 +136,11 @@ void bsdf_values(Device &device) {
         const auto label = "plastic/dispatch " + std::to_string(k);
         if (!reflection_hemisphere(c, c.wi))
             check(got[0] == 0.f && got[1] == 0.f && got[2] == 0.f && got[3] == 0.f &&
-                      extras[2] == float(gpu::PdfMeasure::None),
+                      extras[2] == float(sowilo::dsl::PdfMeasure::None),
                   label + " geometric transmission must have zero f and no PDF");
         for (unsigned channel = 0; channel < 3; ++channel) near(got[channel], expected.f[channel], label + " eval f");
         near(got[3], expected.pdf, label + " mixture pdf");
-        check(extras[2] == (expected.pdf > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)),
+        check(extras[2] == (expected.pdf > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
               label + " eval measure");
         near(extras[0], correction(c, c.wi), label + " radiance correction");
         near(extras[1], correction(c, c.wi, true), label + " importance correction");
@@ -159,7 +159,7 @@ void bsdf_values(Device &device) {
         if (dot(reference_direction, reference_direction) == 0.)
             check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
                       sampled_weight[0] == 0.f && sampled_weight[1] == 0.f && sampled_weight[2] == 0.f &&
-                      sampled_weight[3] == float(gpu::PdfMeasure::None),
+                      sampled_weight[3] == float(sowilo::dsl::PdfMeasure::None),
                   label + " rejected proposal must remain a null sample");
         else
             check(reflection_hemisphere(c, direction),
@@ -176,7 +176,7 @@ void bsdf_values(Device &device) {
             near(sampled_weight[channel], weight, label + " sample/evaluate throughput weight", 2e-3);
         }
         near(sampled[3], reference_sample.pdf, label + " sample/evaluate pdf", 2e-3);
-        check(sampled_weight[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)),
+        check(sampled_weight[3] == (sampled[3] > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
               label + " sample measure");
         if (sampled[3] == 0)
             ++rejected;
@@ -197,9 +197,9 @@ void microfacet_boundaries(Device &device) {
         const auto x = in.read(i);
         const auto alpha = extract<0>(x), eta = extract<1>(x);
         out.write(i,
-                  make_float4(gpu::ggx_D(Float3{float3{0, 0, 1}}, alpha),
-                              1.f / (1.f + gpu::ggx_lambda(Float3{float3{1, 0, 0}}, alpha)),
-                              gpu::dielectric_fresnel(Float{1.f}, eta), gpu::ggx_D(Float3{float3{0, 0, -1}}, alpha)));
+                  make_float4(sowilo::dsl::ggx_D(Float3{float3{0, 0, 1}}, alpha),
+                              1.f / (1.f + sowilo::dsl::ggx_lambda(Float3{float3{1, 0, 0}}, alpha)),
+                              sowilo::dsl::dielectric_fresnel(Float{1.f}, eta), sowilo::dsl::ggx_D(Float3{float3{0, 0, -1}}, alpha)));
     };
     const auto actual = run(device, kernel, input, 2, 1);
     for (unsigned k = 0; k < input.size(); ++k) {
@@ -237,13 +237,13 @@ void energy_conservation(Device &device) {
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto draws = in.read(i * 2u), outgoing = in.read(i * 2u + 1u);
-        const gpu::BsdfParameters m{UInt{1u},          Float3{float3{1, 1, 1}}, Float3{float3{}},
+        const sowilo::dsl::BsdfParameters m{UInt{1u},          Float3{float3{1, 1, 1}}, Float3{float3{}},
                                     extract<3>(draws), extract<3>(outgoing),    Float{1.f}};
-        const gpu::Surface s{Float3{float3{}},   Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
-                             gpu::xyz(outgoing), Float2{float2{}},        Float{0.f},
+        const sowilo::dsl::Surface s{Float3{float3{}},   Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
+                             sowilo::dsl::xyz(outgoing), Float2{float2{}},        Float{0.f},
                              Float{0.f}};
-        const auto scattering = gpu::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
-        out.write(i, gpu::pack(scattering.weight.load(), cast<float>(gpu::valid_scatter_pdf(scattering))));
+        const auto scattering = sowilo::dsl::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
+        out.write(i, sowilo::dsl::pack(scattering.weight.load(), cast<float>(sowilo::dsl::valid_scatter_pdf(scattering))));
     };
     const auto output = run(device, kernel, input, static_cast<std::uint32_t>(materials.size() * samples), 1);
     for (unsigned material = 0; material < materials.size(); ++material) {
@@ -314,7 +314,7 @@ DeltaSample sample_conductor_ref(const Case &c) {
     const V f{conductor_channel(cosine, c.color.x, c.absorption.x),
               conductor_channel(cosine, c.color.y, c.absorption.y),
               conductor_channel(cosine, c.color.z, c.absorption.z)};
-    return {wi, f, 1., 1., unsigned(gpu::ScatterFlags::Reflection), true};
+    return {wi, f, 1., 1., unsigned(sowilo::dsl::ScatterFlags::Reflection), true};
 }
 
 DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
@@ -322,21 +322,21 @@ DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
     auto eta = c.eta;
     if (dot(c.wo, c.ng) < 0.) eta = 1. / eta;
     if (dot(c.wo, n) < 0.) n = n * -1.;
-    if (eta == 1.) return {c.wo * -1., {1, 1, 1}, 1., 1., unsigned(gpu::ScatterFlags::Transmission), true};
+    if (eta == 1.) return {c.wo * -1., {1, 1, 1}, 1., 1., unsigned(sowilo::dsl::ScatterFlags::Transmission), true};
     const auto cosine = std::clamp(dot(c.wo, n), 0., 1.);
     if (cosine <= 0.) return {};
     const auto r = fresnel(cosine, eta);
     if (c.component < r || r >= 1.) {
         const auto wi = norm(n * (2. * cosine) - c.wo);
         if (!reflection_hemisphere(c, wi)) return {};
-        return {wi, {1, 1, 1}, r, 1., unsigned(gpu::ScatterFlags::Reflection), true};
+        return {wi, {1, 1, 1}, r, 1., unsigned(sowilo::dsl::ScatterFlags::Reflection), true};
     }
     const auto sin2_t = std::max(0., 1. - cosine * cosine) / (eta * eta);
     if (sin2_t >= 1.) return {};
     const auto wi = norm(c.wo * (-1. / eta) + n * (cosine / eta - std::sqrt(1. - sin2_t)));
     if (dot(c.ng, c.wo) * dot(c.ng, wi) >= 0.) return {};
     const auto scale = radiance ? 1. / (eta * eta) : 1.;
-    return {wi, {scale, scale, scale}, 1. - r, eta, unsigned(gpu::ScatterFlags::Transmission), true};
+    return {wi, {scale, scale, scale}, 1. - r, eta, unsigned(sowilo::dsl::ScatterFlags::Transmission), true};
 }
 
 void conductor_dielectric_values(Device &device) {
@@ -408,25 +408,25 @@ void conductor_dielectric_values(Device &device) {
         const auto i = dispatch_id().x;
         const auto c = in.read(i * 6u), a = in.read(i * 6u + 1u), ng = in.read(i * 6u + 2u);
         const auto ns = in.read(i * 6u + 3u), wo = in.read(i * 6u + 4u), wi = in.read(i * 6u + 5u);
-        const gpu::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
-                                    gpu::xyz(c),
-                                    gpu::xyz(a),
+        const sowilo::dsl::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
+                                    sowilo::dsl::xyz(c),
+                                    sowilo::dsl::xyz(a),
                                     extract<3>(a),
                                     extract<3>(ng),
                                     extract<3>(ns)};
-        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo),
+        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
                              Float2{float2{}}, Float{0.f},   Float{0.f}};
-        const auto e = gpu::evaluate_bsdf(~0u, m, s, gpu::xyz(wi));
-        const auto radiance = gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
+        const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi));
+        const auto radiance = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
         const auto importance =
-            gpu::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, gpu::TransportMode::Importance);
-        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 5u + 1u, gpu::pack(radiance.wi.load(), radiance.pdf.value.load()));
-        out.write(i * 5u + 2u, gpu::pack(radiance.weight.load(), radiance.eta.load()));
+            sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, sowilo::dsl::TransportMode::Importance);
+        out.write(i * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(radiance.wi.load(), radiance.pdf.value.load()));
+        out.write(i * 5u + 2u, sowilo::dsl::pack(radiance.weight.load(), radiance.eta.load()));
         out.write(i * 5u + 3u,
                   make_float4(cast<float>(radiance.flags.load()), cast<float>(radiance.pdf.measure.load()),
-                              cast<float>(gpu::is_delta(radiance)), cast<float>(gpu::transmits(radiance))));
-        out.write(i * 5u + 4u, gpu::pack(importance.weight.load(), importance.eta.load()));
+                              cast<float>(sowilo::dsl::is_delta(radiance)), cast<float>(sowilo::dsl::transmits(radiance))));
+        out.write(i * 5u + 4u, sowilo::dsl::pack(importance.weight.load(), importance.eta.load()));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     unsigned reflections = 0, transmissions = 0, inside_tir = 0;
@@ -455,11 +455,11 @@ void conductor_dielectric_values(Device &device) {
         near(weight[3], expected.eta, label + " relative IOR");
         near(importance_weight[3], importance.eta, label + " importance relative IOR");
         check(meta[0] == float(expected.flags), label + " event flags");
-        check(meta[1] == float(gpu::PdfMeasure::Discrete), label + " discrete measure");
+        check(meta[1] == float(sowilo::dsl::PdfMeasure::Discrete), label + " discrete measure");
         check(meta[2] == 1.f, label + " delta classification follows the PDF measure");
-        check(meta[3] == float(expected.flags == unsigned(gpu::ScatterFlags::Transmission)),
+        check(meta[3] == float(expected.flags == unsigned(sowilo::dsl::ScatterFlags::Transmission)),
               label + " transmission flag");
-        if (expected.flags == unsigned(gpu::ScatterFlags::Transmission)) {
+        if (expected.flags == unsigned(sowilo::dsl::ScatterFlags::Transmission)) {
             check(dot(c.ng, c.wo) * dot(c.ng, direction) < 0.,
                   label + " transmission must cross the geometric surface");
             ++transmissions;

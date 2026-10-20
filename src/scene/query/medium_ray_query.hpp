@@ -4,7 +4,7 @@
 #include "scene/gpu_volumes.hpp"
 #include <stdexcept>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline const RuntimeVolumes &require_runtime_volumes(const GpuVolumes &volumes) {
     if (!volumes.runtime) throw std::invalid_argument("production volume queries require compact runtime tables");
     return *volumes.runtime;
@@ -77,4 +77,4 @@ class MediumRayQuery {
     }
 };
 
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

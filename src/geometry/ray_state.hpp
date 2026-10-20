@@ -3,7 +3,7 @@
 #include <runes/raytracing/hit.hpp>
 #include <runes/raytracing/ray.hpp>
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Ray queries return immutable snapshots. Traversal/retry owners explicitly
 // store the chosen hit or updated ray, rather than rebinding a value handle.
 struct HitState {
@@ -43,4 +43,4 @@ struct RayState {
     }
     void store(const RayState &v) { store(v.load()); }
 };
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

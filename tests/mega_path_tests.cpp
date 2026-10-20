@@ -385,7 +385,7 @@ void specular_path_regression(runes::Device &device) {
 }
 void self_intersection_regression(runes::Device &device) {
     using namespace runes;
-    using namespace sowilo::gpu;
+    using namespace sowilo::dsl;
     const auto host = environment_plane();
     const auto scene = upload_scene(device, host);
     const auto env = upload_environment(device, make_environment_distribution(*host.environment));
@@ -400,7 +400,7 @@ void self_intersection_regression(runes::Device &device) {
         const auto jx = sampler.next_1d(), jy = sampler.next_1d();
         const auto ray = perspective_ray(camera, pixel % 16u, pixel / 16u, UInt{16u}, UInt{16u}, jx, jy).ray;
         const auto random = path_sampling::sample_bounce(sampler);
-        const auto light = gpu::environment_sample(env, random[1], random[2], random[3]);
+        const auto light = sowilo::dsl::environment_sample(env, random[1], random[2], random[3]);
         const auto hit = scene.accel->trace_closest(ray);
         Var<runes::float4> ledger = float4{};
         if_(hit.hit, [&] {
@@ -454,7 +454,7 @@ void self_intersection_regression(runes::Device &device) {
 }
 void geometric_scale_regression(runes::Device &device) {
     using namespace runes;
-    using namespace sowilo::gpu;
+    using namespace sowilo::dsl;
     for (unsigned scenario = 0; scenario != 3; ++scenario) {
         auto host = environment_plane();
         if (scenario == 0)
@@ -764,7 +764,7 @@ void shadow_palette(runes::Device &device) {
     auto out = device.create_buffer<float3>(7);
     Kernel1D kernel = [](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
-        out.write(i, gpu::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u), i == 5u));
+        out.write(i, sowilo::dsl::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u), i == 5u));
     };
     const auto pipeline = check_gpu(device.compile(kernel));
     CommandEncoder commands;
@@ -780,7 +780,7 @@ void shadow_palette(runes::Device &device) {
     const auto boundaries = check_gpu(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     Kernel1D trace = [=](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
-        gpu::Surface surface;
+        sowilo::dsl::Surface surface;
         surface.position.store(float3{0, 0, 0});
         surface.ng.store(float3{0, 0, 1});
         surface.ns.store(float3{0, 0, 1});
@@ -795,11 +795,11 @@ void shadow_palette(runes::Device &device) {
         if_(i == 5u, [&] { origin.store(float3{-.99f, 0, -1}); });
         // Non-near probes originate a tiny offset from their source surface.
         if_(i != 3u, [&] { surface.position.store(origin.load() + Float3{float3{0, 0, 1e-6f}}); });
-        gpu::ShadowDiagnostic debug;
+        sowilo::dsl::ShadowDiagnostic debug;
         debug.enabled = true;
         debug.boundaries = boundaries;
         if_(i == 2u, [&] { debug.instance.store(1u); });
-        gpu::record_shadow(scene, surface, Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
+        sowilo::dsl::record_shadow(scene, surface, Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
         out.write(i, debug.color.load());
     };
     const auto trace_pipeline = check_gpu(device.compile(trace));

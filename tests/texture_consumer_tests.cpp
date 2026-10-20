@@ -38,7 +38,7 @@ int main() {
             const auto textures = upload_textures(device, programs);
             const Kernel1D kernel = [&](BufferWrite<float3> out) {
                 for (unsigned i = 0; i < roots.size(); ++i)
-                    out.write(i, gpu::texture_value(textures, UInt{roots[i].first}, UInt{roots[i].second},
+                    out.write(i, sowilo::dsl::texture_value(textures, UInt{roots[i].first}, UInt{roots[i].second},
                                                     Float2{float2{.25f, .25f}}, Float{0.f}, Float{0.f}));
             };
             auto output = device.create_buffer<float3>(roots.size());

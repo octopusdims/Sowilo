@@ -4,7 +4,7 @@
 
 // Disabled checks do not evaluate arguments or record diagnostic expressions.
 #if SOWILO_ENABLE_NUMERICAL_CHECKS
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline Bool numerical_failure_if(Var<bool> &status, const Bool &failed) {
     status.store(status.load() | failed);
     return failed;
@@ -16,9 +16,9 @@ inline Bool numerical_failure_if(Var<std::uint32_t> &status, NumericalFailure re
     });
     return failed;
 }
-} // namespace sowilo::gpu
-#define SOWILO_NUMERICAL_FAILURE_IF(...) ::sowilo::gpu::numerical_failure_if(__VA_ARGS__)
+} // namespace sowilo::dsl
+#define SOWILO_NUMERICAL_FAILURE_IF(...) ::sowilo::dsl::numerical_failure_if(__VA_ARGS__)
 #else
 #define SOWILO_NUMERICAL_FAILURE_IF(...)                                                                               \
-    ::sowilo::gpu::Bool { false }
+    ::sowilo::dsl::Bool { false }
 #endif

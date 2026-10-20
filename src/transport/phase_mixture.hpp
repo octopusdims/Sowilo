@@ -2,7 +2,7 @@
 #include "scene/query/medium_ray_query.hpp"
 #include "transport/prepared_scattering_event.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Production uses runtime tables exclusively. The descriptor implementation
 // is retained in tests/reference/volume_phase.hpp as an independent oracle.
 class PhaseMixture : public PreparedScatteringEvent {
@@ -14,4 +14,4 @@ class PhaseMixture : public PreparedScatteringEvent {
         : PreparedScatteringEvent(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
                                   position, medium, nullptr, moment) {}
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -10,7 +10,7 @@
 #include "surface/diffuse_transmission.hpp"
 #include "surface/thin_dielectric.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 
 inline constexpr auto coating_features = mask_of({SceneFeature::CoatedDiffuse, SceneFeature::CoatedConductor});
 inline constexpr auto non_matte_features =
@@ -89,4 +89,4 @@ inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &materia
     return result;
 }
 
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

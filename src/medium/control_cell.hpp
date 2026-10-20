@@ -1,7 +1,7 @@
 #pragma once
 #include "medium/data_view.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 struct RuntimeControlCell {
     Var<std::uint32_t> index = 0u;
     Var<runes::float3> lower = runes::float3{}, upper = runes::float3{};
@@ -63,4 +63,4 @@ inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, V3 
            });
     return result;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 inline Float runtime_geometry_nan() { return Float{std::numeric_limits<float>::quiet_NaN()}; }
 inline Float3 runtime_geometry_nan3() { return splat(runtime_geometry_nan()); }
 struct RuntimeRayRegionGeometry {
@@ -118,4 +118,4 @@ void visit_runtime_point_regions(const GpuVolumeTables &tables, const GpuVolumeA
     });
 }
 
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

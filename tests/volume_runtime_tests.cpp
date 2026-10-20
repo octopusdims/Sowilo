@@ -27,13 +27,13 @@
 using namespace runes;
 using namespace sowilo;
 using sowilo::test::require;
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 using RuntimePhaseMixture = PreparedScatteringEvent;
 }
 namespace {
-using Query = gpu::volume::MediumRayQuery;
-using QueryState = gpu::volume::RuntimeRayQueryState;
-using QueryCursor = gpu::volume::TrackingCursor;
+using Query = sowilo::dsl::volume::MediumRayQuery;
+using QueryState = sowilo::dsl::volume::RuntimeRayQueryState;
+using QueryCursor = sowilo::dsl::volume::TrackingCursor;
 static_assert(std::is_constructible_v<QueryState, const Query &>);
 static_assert(std::is_constructible_v<QueryCursor, const Query &>);
 static_assert(!std::is_constructible_v<QueryState, Query &&>);
@@ -42,7 +42,7 @@ static_assert(!std::is_constructible_v<QueryCursor, Query &&>);
 static_assert(!std::is_constructible_v<QueryCursor, const Query &&>);
 static_assert(!std::is_copy_constructible_v<QueryState> && !std::is_move_constructible_v<QueryState>);
 static_assert(!std::is_copy_constructible_v<QueryCursor>);
-using PreparedEvent = gpu::volume::PreparedScatteringEvent;
+using PreparedEvent = sowilo::dsl::volume::PreparedScatteringEvent;
 static_assert(!std::is_copy_constructible_v<PreparedEvent> && !std::is_move_constructible_v<PreparedEvent>);
 static_assert(!std::is_copy_assignable_v<PreparedEvent> && !std::is_move_assignable_v<PreparedEvent>);
 void check(bool value, const char *message) {
@@ -144,8 +144,8 @@ void parity(Device &device) {
     for (unsigned group = 0; group < 5; ++group) {
         std::cout << "runtime parity group=" << group << " recording" << std::endl;
         Kernel1D kernel = [=](BufferRead<float> time, BufferWrite<float4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             const auto t = time.read(id);
             const Float3 origin = float3{0, 1.5f, 1.5f}, direction = float3{1, 0, 0};
@@ -271,8 +271,8 @@ void overflow(Device &device) {
     const RuntimeScene scene(device, media, regions);
     const auto output = device.create_buffer<float4>(4);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const Float3 origin = float3{0, .5f, .5f}, direction = float3{1, 0, 0};
         MediumRayQuery query(scene.tables, scene.aggregate, origin, direction, Float{2.f});
         TrackingCursor cursor(query);
@@ -299,7 +299,7 @@ void overflow(Device &device) {
     near(values[1][1], 96 * .003f, 2e-6f, "overflow active set lost green scattering");
     check(values[0][3] == 96.f && values[1][3] == 1.f && values[3][0] == 1.f && values[3][1] == 64.f,
           "active/phase overflow did not stream every region");
-    const float peak = (1.f + .35f) / (4.f * sowilo::gpu::pi * (1.f - .35f) * (1.f - .35f));
+    const float peak = (1.f + .35f) / (4.f * sowilo::dsl::pi * (1.f - .35f) * (1.f - .35f));
     near(values[2][0], peak, 2e-6f, "overflow RGB phase not normalized");
     near(values[2][1], peak, 2e-6f, "overflow RGB phase not normalized");
     near(values[2][2], 0.f, 0.f, "phase created scattering in a zero channel");
@@ -334,8 +334,8 @@ void query_cache_geometry(Device &device) {
     for (unsigned variant = 0; variant < 2; ++variant) {
         const auto output = device.create_buffer<uint4>(times.size() * 2u * 2u);
         Kernel1D kernel = [=](BufferRead<float> positions, BufferWrite<uint4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             Var<std::uint32_t> medium = 0u;
             if_(id == 1u, [&] { medium.store(2u); });
@@ -407,8 +407,8 @@ void prepared_event_ownership(Device &device, unsigned count) {
     const RuntimeScene scene(device, std::array{medium}, regions);
     const auto output = device.create_buffer<uint4>(9u);
     Kernel1D kernel = [=](BufferWrite<uint4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         Var<runes::float3> origin = float3{0, .5f, .5f};
         const Float3 incoming = float3{1, 0, 0}, outgoing = float3{0, 1, 0};
         VolumeRecords statistics;
@@ -484,8 +484,8 @@ void cursor_ownership(Device &device) {
     const RuntimeScene scene(device, std::array{medium}, std::array{region});
     const auto output = device.create_buffer<float4>(5u);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                           Float3{float3{1, 0, 0}}, Float{2.f});
         TrackingCursor a(query), b(query);
@@ -548,8 +548,8 @@ void query_roles(Device &device) {
     std::array<std::size_t, 2> nodes{};
     for (unsigned role = 0; role < 2u; ++role) {
         Kernel1D kernel = [=](BufferWrite<float4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             // Even an emission-enabled shared query must not make a shadow
             // cursor prepare source/scattering metadata or vary its fast path.
             const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
@@ -624,8 +624,8 @@ void query_cache(Device &device) {
     for (unsigned variant = 0; variant < 2; ++variant) {
         const auto output = device.create_buffer<uint4>(times.size() * 2u * 2u);
         Kernel1D kernel = [=](BufferRead<float> positions, BufferWrite<uint4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             Var<std::uint32_t> medium = 0u;
             if_(id == 1u, [&] { medium.store(2u); });
@@ -750,8 +750,8 @@ void query_cache_overflow(Device &device) {
     const RuntimeScene scene(device, media, regions);
     const auto output = device.create_buffer<float4>(2u);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
                                     Float{2.f});
         TrackingCursor cursor(query);
@@ -809,8 +809,8 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
         if (variant == 0) tables.recording = VolumeRecordingCapabilities{};
         const auto aggregate = scene.aggregate;
         Kernel1D kernel = [=](BufferRead<float4> ray_data, BufferWrite<uint4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             const auto base = id * rows;
             const auto origin = ray_data.read(id * 2u), direction = ray_data.read(id * 2u + 1u);
@@ -938,8 +938,8 @@ void constant_physical_coefficients(Device &device) {
     const RuntimeScene scene(device, media, regions);
     const auto output = device.create_buffer<uint4>(2);
     Kernel1D kernel = [=](BufferWrite<uint4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         Walker walker(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
                              Float{1.f});
         const auto interval = walker.interval(Float{0.f}, Float{1.f});
@@ -1012,8 +1012,8 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         const unsigned repetitions = interpreter ? 1u : 4u;
         const auto output = device.create_buffer<float4>(query_count);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                         Float3{float3{1, 0, 0}}, Float{2.f});
             TrackingCursor cursor(query);
@@ -1086,8 +1086,8 @@ void large_thin_geometry(Device &device) {
     const auto legacy = upload_volumes(device, media, regions);
     const auto output = device.create_buffer<float4>(3);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const Float3 o = float3{1000000, 2000000, 3000000}, d = float3{0, 1, 0};
         Walker a(scene.tables, scene.aggregate, o, d, Float{1.f / 1024});
         reference::Walker b(legacy, o, d, Float{1.f / 1024});
@@ -1116,8 +1116,8 @@ void emitter_parity(Device &device) {
     const auto legacy = upload_volumes(device, fixture.media, fixture.regions, nullptr, control_settings());
     const auto output = device.create_buffer<float4>(16);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const auto id = dispatch_id().x;
         const Float3 reference = float3{-2, 1.5f, 1.5f};
         Var<std::uint32_t> state = id + 7u, old_state = id + 7u, invalid = 0u, old_invalid = 0u;
@@ -1139,8 +1139,8 @@ void emitter_parity(Device &device) {
 
     const auto failures = device.create_buffer<uint4>(6);
     Kernel1D invalid_kernel = [=](BufferWrite<uint4> out) {
-        using namespace sowilo::gpu;
-        using namespace sowilo::gpu::volume;
+        using namespace sowilo::dsl;
+        using namespace sowilo::dsl::volume;
         const auto id = dispatch_id().x;
         Var<runes::float3> reference = float3{-2, 1.5f, 1.5f}, wi = float3{1, 0, 0};
         const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
@@ -1223,8 +1223,8 @@ void robust_phase(Device &device, unsigned only_case = ~0u) {
         const RuntimeScene scene(device, media, regions);
         const auto output = device.create_buffer<float4>(5);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const Float3 origin = float3{0, .5f, .5f}, direction = float3{1, 0, 0};
             RuntimePhaseMixture phase(scene.tables, scene.aggregate,
                                       RayPoint{origin, direction, Float{.5f}, Float{2.f}});
@@ -1343,8 +1343,8 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
         if (variant == 0) tables.recording.dual_hg = true;
         const auto output = device.create_buffer<uint4>(points * rows);
         Kernel1D kernel = [=](BufferWrite<uint4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const auto id = dispatch_id().x;
             Var<runes::float3> origin = float3{0.f, .5f, .5f};
             const Float3 direction = float3{1.f, 0.f, 0.f};
@@ -1411,7 +1411,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
         const unsigned expected_regions = configuration == 1u ? 64u : configuration == 0u && point == 1u ? 1u : 2u;
         check(metadata[0] == expected_regions && metadata[1] == unsigned(configuration == 1u) && metadata[2] == 0u,
               "phase fixture lost cached/overflow or active identity behavior");
-        check(metadata[3] == unsigned(sowilo::gpu::PdfMeasure::SolidAngle),
+        check(metadata[3] == unsigned(sowilo::dsl::PdfMeasure::SolidAngle),
               "valid phase lost its solid-angle PDF measure");
         check(std::isfinite(std::bit_cast<float>(results[1][base][3])) &&
                   std::bit_cast<float>(results[1][base][3]) > 0.f,
@@ -1433,7 +1433,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
           "phase geometry diagnostics must follow the compile option");
     if constexpr (numerical_checks) {
         check(results[1][invalid_base + 3u][0] == 0u && results[1][invalid_base + 3u][1] == 0u &&
-                  results[1][invalid_base + 3u][3] == unsigned(sowilo::gpu::PdfMeasure::None),
+                  results[1][invalid_base + 3u][3] == unsigned(sowilo::dsl::PdfMeasure::None),
               "phase summary changed invalid PDF measure");
         check(results[1][invalid_base][3] == 0u, "failed phase PDF must retain the generic zero-density contract");
         for (unsigned row = 0; row < 3u; ++row)
@@ -1457,7 +1457,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
     if (overflow_capability)
         check(region_count == 7u || region_count == 64u || region_count == 96u,
               "unknown overflow recording capability fixture");
-    using sowilo::gpu::volume::runtime_storage_capacity;
+    using sowilo::dsl::volume::runtime_storage_capacity;
     for (unsigned input = 0; input <= 130u; ++input) {
         unsigned expected = 1u;
         while (expected < 64u && expected < input) expected *= 2u;
@@ -1573,8 +1573,8 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                   "capability parity variant changed an unrelated recording summary");
             const auto output = device.create_buffer<uint4>(points * (family == 0u ? query_rows : phase_rows));
             Kernel1D kernel = [=](BufferWrite<uint4> out) {
-                using namespace sowilo::gpu;
-                using namespace sowilo::gpu::volume;
+                using namespace sowilo::dsl;
+                using namespace sowilo::dsl::volume;
                 const auto id = dispatch_id().x;
                 Var<runes::float3> origin = float3{.5f, .5f, .5f};
                 const Float3 direction = float3{1.f, 0.f, 0.f};
@@ -1743,7 +1743,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
               "storage bucket changed complete active visits, logical cache overflow, reset or activation");
         check(phase[base + 4u][0] == std::min(expected_scatterers, 64u) &&
                   phase[base + 4u][1] == unsigned(region_count > 64u) && phase[base + 4u][2] == 0u &&
-                  phase[base + 4u][3] == unsigned(sowilo::gpu::PdfMeasure::SolidAngle),
+                  phase[base + 4u][3] == unsigned(sowilo::dsl::PdfMeasure::SolidAngle),
               "storage bucket truncated the complete phase cache/overflow mixture");
         const Vec3 expected = region_count == 1u ? legacy.sigma_s
                               : region_count == 7u
@@ -1766,7 +1766,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
         }
         const auto pdf = std::bit_cast<float>(phase[base][3]), sample_pdf = std::bit_cast<float>(phase[base + 1u][3]);
         check(pdf > 0.f && sample_pdf > 0.f && std::isfinite(pdf) && std::isfinite(sample_pdf) &&
-                  phase[base + 6u][2] == unsigned(sowilo::gpu::PdfMeasure::SolidAngle),
+                  phase[base + 6u][2] == unsigned(sowilo::dsl::PdfMeasure::SolidAngle),
               "full cached/overflow sample has no finite full PDF");
         const auto sampled = phase[base + 1u];
         // Independent FP64 reference includes both RGB components and both
@@ -1830,8 +1830,8 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                           "failed geometry returned finite physical/sample RGB");
         }
         check(results[1][1][invalid_base][3] == 0u && results[1][1][invalid_base + 1u][3] == 0u &&
-                  results[1][1][invalid_base + 4u][3] == unsigned(sowilo::gpu::PdfMeasure::None) &&
-                  results[1][1][invalid_base + 6u][2] == unsigned(sowilo::gpu::PdfMeasure::None),
+                  results[1][1][invalid_base + 4u][3] == unsigned(sowilo::dsl::PdfMeasure::None) &&
+                  results[1][1][invalid_base + 6u][2] == unsigned(sowilo::dsl::PdfMeasure::None),
               "failed geometry retained a valid sampled/evaluated PDF");
     }
     std::cout
@@ -1892,8 +1892,8 @@ void geometry_failures(Device &device) {
     for (unsigned group = 0; group < 4; ++group) {
         std::cout << "runtime geometry group=" << group << " recording" << std::endl;
         Kernel1D kernel = [=](BufferWrite<float4> out) {
-            using namespace sowilo::gpu;
-            using namespace sowilo::gpu::volume;
+            using namespace sowilo::dsl;
+            using namespace sowilo::dsl::volume;
             const Float3 origin = float3{1e33f, 0, 0}, direction = float3{-1, 0, 0};
             const Float limit = 1e33f;
             if (group == 0) {

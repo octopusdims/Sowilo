@@ -84,7 +84,7 @@ void transport(Device &device, unsigned count) {
     auto output = device.create_buffer<float3>(count * 9);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> error) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{0, 0, -1}, direction = float3{0, 0, 1};
@@ -166,7 +166,7 @@ void stratified_distance(Device &device) {
     auto input = require(device.create_buffer<std::uint32_t>(seeds));
     auto output = device.create_buffer<float4>(seeds.size());
     Kernel1D kernel = [volumes](BufferRead<std::uint32_t> raw, BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         Var<runes::float3> beta = float3{1, 1, 1};
@@ -242,7 +242,7 @@ void residual_tracking(Device &device, unsigned count) {
         std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u << " recording"
                   << std::endl;
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferReadWrite<std::uint32_t> errors) {
-            using namespace sowilo::gpu;
+            using namespace sowilo::dsl;
             const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 719u);
             Var<std::uint32_t> invalid = 0u;
             if (group != 0u) invalid.store(errors.read(id));
@@ -346,7 +346,7 @@ void shadow_roulette(Device &device, unsigned count) {
     auto output = device.create_buffer<float3>(count * 2);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         for (unsigned method = 0; method < 2; ++method)
@@ -426,7 +426,7 @@ void paper_control(Device &device, unsigned count) {
                                           : " ratio");
         std::cout << stage << " recording samples=" << count << std::endl;
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> stats) {
-            using namespace sowilo::gpu;
+            using namespace sowilo::dsl;
             const auto id = dispatch_id().x, seed = sampling::pcg_hash(id + 34819u);
             {
                 Var<std::uint32_t> invalid = 0u;
@@ -446,7 +446,7 @@ void paper_control(Device &device, unsigned count) {
                 out.write(id * fields + method, value);
                 stats.write(
                     id * fields + method,
-                    dsl::make_uint3(queries.extinction_queries.load(), queries.intervals.load(),
+                    runes::dsl::make_uint3(queries.extinction_queries.load(), queries.intervals.load(),
                                     invalid.load() + cast<unsigned>(maximum_component(abs(value - plain)) > 0.f)));
             }
         };
@@ -519,10 +519,10 @@ void paper_control(Device &device, unsigned count) {
 void hg(Device &device, unsigned count) {
     auto output = device.create_buffer<float3>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> state = sampling::pcg_hash(id);
-        const auto u = gpu::random(state), v = gpu::random(state);
+        const auto u = sowilo::dsl::random(state), v = sowilo::dsl::random(state);
         const Float3 w = float3{0, 0, 1};
         out.write(id, make_float3(extract<2>(volume::sample_phase(w, Float{-.85f}, u, v)),
                                   extract<2>(volume::sample_phase(w, Float{0.f}, u, v)),
@@ -548,11 +548,11 @@ void phase_mixture(Device &device, unsigned count) {
     const auto volumes = test_upload_volumes(device, host.media, host.volumes);
     auto output = device.create_buffer<float4>(count);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> state = sampling::pcg_hash(id);
         volume::PhaseMixture mixture(volumes, Float3{float3{0, 0, 1}});
-        const auto component = gpu::random(state), u = gpu::random(state), v = gpu::random(state);
+        const auto component = sowilo::dsl::random(state), u = sowilo::dsl::random(state), v = sowilo::dsl::random(state);
         const Float3 w = float3{0, 0, 1};
         const auto wi = mixture.sample(w, component, u, v);
         const auto evaluation = mixture.evaluate(w, wi);
@@ -620,7 +620,7 @@ void majorant_violation(Device &device) {
         std::cout << "majorant group=" << group << " rows=" << group * 3u << ".." << group * 3u + 2u << " recording"
                   << std::endl;
         Kernel1D kernel = [=](BufferWrite<std::uint32_t> out) {
-            using namespace sowilo::gpu;
+            using namespace sowilo::dsl;
             const auto id = dispatch_id().x;
             Var<std::uint32_t> invalid = 0u;
             if (group == 0u) {
@@ -724,7 +724,7 @@ void tracking_contracts(Device &device) {
     auto output = device.create_buffer<float3>(2);
     auto errors = device.create_buffer<std::uint32_t>(6);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const Float3 origin = float3{2, 2, 2}, direction = float3{0, 0, 1};
         unsigned index = 0;
         for (const auto &volumes : {source, mixed}) {
@@ -819,7 +819,7 @@ void traversal_intervals(Device &device) {
     auto trace = device.create_buffer<float3>(cases.size() * max_steps);
     auto counts = device.create_buffer<std::uint32_t>(cases.size());
     Kernel1D kernel = [=](BufferRead<float3> rays, BufferWrite<float3> out, BufferWrite<std::uint32_t> count) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         volume::reference::Walker walker(volumes, rays.read(id * 2u), rays.read(id * 2u + 1u), Float{4.f});
         Var<float> t = 0.f;
@@ -861,7 +861,7 @@ void density_queries(Device &device) {
     auto input = require(device.create_buffer<float3>(points));
     auto output = device.create_buffer<float3>(points.size());
     Kernel1D kernel = [=](BufferRead<float3> positions, BufferWrite<float3> out) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         const auto p = positions.read(id);
         const auto &region = volumes.regions.front();
@@ -1200,7 +1200,7 @@ void mesh_boundaries(Device &device) {
     auto out = device.create_buffer<float3>(3);
     auto errors = device.create_buffer<std::uint32_t>(3);
     Kernel1D shadows = [=](BufferWrite<float3> output, BufferWrite<std::uint32_t> error) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<float> magnitude = 1.f;
         if_(id == 1u, [&] { magnitude.store(7.f); });
@@ -1394,7 +1394,7 @@ void volume_emission(Device &device, unsigned count) {
         auto output = device.create_buffer<float3>(count * 4);
         auto status = device.create_buffer<std::uint32_t>(count);
         Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
-            using namespace sowilo::gpu;
+            using namespace sowilo::dsl;
             const auto id = dispatch_id().x;
             Var<std::uint32_t> invalid = 0u;
             const Float3 direction = float3{0, 0, 1};
@@ -1447,7 +1447,7 @@ void emission_independent_transport(Device &device) {
     auto output = device.create_buffer<float3>(count * fields * 2);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{3, 3, 1}, direction = float3{0, 0, 1};
@@ -1503,7 +1503,7 @@ void signed_collision_and_emission(Device &device) {
     auto output = device.create_buffer<float3>(count * fields);
     auto status = device.create_buffer<uint2>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<uint2> flags) {
-        using namespace sowilo::gpu;
+        using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{2, 2, 2}, direction = float3{0, 0, 1};

@@ -348,7 +348,7 @@ void equal_area_mapping(runes::Device &device) {
     auto output = device.create_buffer<float3>(seams.size());
     Kernel1D kernel = [&](BufferRead<float2> uv, BufferWrite<float3> result) {
         const auto id = dispatch_id().x;
-        result.write(id, sowilo::gpu::environment_eval(env, sowilo::gpu::equal_area_direction(uv.read(id))));
+        result.write(id, sowilo::dsl::environment_eval(env, sowilo::dsl::equal_area_direction(uv.read(id))));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -383,7 +383,7 @@ void latitude_reconstruction(runes::Device &device) {
     auto output = device.create_buffer<float3>(uv.size());
     Kernel1D kernel = [&](BufferRead<float3> in, BufferWrite<float3> out) {
         const auto id = dispatch_id().x;
-        out.write(id, sowilo::gpu::environment_eval(env, in.read(id)));
+        out.write(id, sowilo::dsl::environment_eval(env, in.read(id)));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -415,9 +415,9 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
     Kernel1D sample = [&](BufferRead<float3> input, BufferWrite<float4> wi_pdf, BufferWrite<float4> radiance_measure) {
         const auto id = dispatch_id().x;
         const auto uv = input.read(id);
-        const auto value = sowilo::gpu::environment_sample(env, extract<0>(uv), extract<1>(uv), extract<2>(uv));
-        wi_pdf.write(id, sowilo::gpu::pack(value.wi, value.pdf.value));
-        radiance_measure.write(id, sowilo::gpu::pack(value.radiance, cast<float>(value.pdf.measure)));
+        const auto value = sowilo::dsl::environment_sample(env, extract<0>(uv), extract<1>(uv), extract<2>(uv));
+        wi_pdf.write(id, sowilo::dsl::pack(value.wi, value.pdf.value));
+        radiance_measure.write(id, sowilo::dsl::pack(value.radiance, cast<float>(value.pdf.measure)));
     };
     auto pipeline = require(device.compile(sample));
     CommandEncoder commands;
@@ -429,7 +429,7 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
         near({wi_pdf[i][0], wi_pdf[i][1], wi_pdf[i][2]}, expected.wi, "device environment sample direction", 4e-5);
         near(wi_pdf[i][3], expected.pdf, "device conditional PDF");
         near({emitted[i][0], emitted[i][1], emitted[i][2]}, expected.radiance, "device radiance");
-        check(emitted[i][3] == static_cast<float>(sowilo::gpu::PdfMeasure::SolidAngle),
+        check(emitted[i][3] == static_cast<float>(sowilo::dsl::PdfMeasure::SolidAngle),
               "environment PDF lost solid-angle measure");
     }
     std::vector<float3> lookup_directions;
@@ -444,7 +444,7 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
         const auto id = dispatch_id().x;
         const auto wi = input.read(id);
         output.write(
-            id, sowilo::gpu::pack(sowilo::gpu::environment_eval(env, wi), sowilo::gpu::environment_pdf(env, wi).value));
+            id, sowilo::dsl::pack(sowilo::dsl::environment_eval(env, wi), sowilo::dsl::environment_pdf(env, wi).value));
     };
     auto lookup_pipeline = require(device.compile(evaluate));
     CommandEncoder lookup;
@@ -463,13 +463,13 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
     const sowilo::GpuEnvironment disabled;
     auto edge_output = device.create_buffer<float4>(3u);
     Kernel1D edge_cases = [&](BufferWrite<float4> output) {
-        const auto black = sowilo::gpu::environment_sample(dark, Float{0.f}, Float{0.f}, Float{0.f});
-        output.write(0u, sowilo::gpu::pack(black.radiance, black.pdf.value));
+        const auto black = sowilo::dsl::environment_sample(dark, Float{0.f}, Float{0.f}, Float{0.f});
+        output.write(0u, sowilo::dsl::pack(black.radiance, black.pdf.value));
         const auto end =
-            sowilo::gpu::environment_sample(dark, Float{0x1.fffffep-1f}, Float{0x1.fffffep-1f}, Float{0x1.fffffep-1f});
-        output.write(1u, sowilo::gpu::pack(end.radiance, end.pdf.value));
-        const auto none = sowilo::gpu::environment_sample(disabled, Float{.5f}, Float{.5f}, Float{.5f});
-        output.write(2u, sowilo::gpu::pack(none.radiance, cast<float>(none.pdf.measure)));
+            sowilo::dsl::environment_sample(dark, Float{0x1.fffffep-1f}, Float{0x1.fffffep-1f}, Float{0x1.fffffep-1f});
+        output.write(1u, sowilo::dsl::pack(end.radiance, end.pdf.value));
+        const auto none = sowilo::dsl::environment_sample(disabled, Float{.5f}, Float{.5f}, Float{.5f});
+        output.write(2u, sowilo::dsl::pack(none.radiance, cast<float>(none.pdf.measure)));
     };
     auto edge_pipeline = require(device.compile(edge_cases));
     CommandEncoder edge_commands;
@@ -559,7 +559,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
     Kernel1D kernel = [&](BufferRead<float3> uniforms, BufferWrite<float2> radiance) {
         const auto id = dispatch_id().x;
         const auto u = uniforms.read(id);
-        const auto sampled = sowilo::gpu::environment_sample(environment, extract<0>(u), extract<1>(u), extract<2>(u));
+        const auto sampled = sowilo::dsl::environment_sample(environment, extract<0>(u), extract<1>(u), extract<2>(u));
         radiance.write(id, make_float2(extract<0>(sampled.radiance), sampled.pdf.value));
     };
     const auto pipeline = require(device.compile(kernel));

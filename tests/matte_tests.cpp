@@ -28,19 +28,19 @@ void matte_values(Device &device) {
         const auto i = dispatch_id().x;
         const auto color = in.read(i * 5u), ng = in.read(i * 5u + 1u), ns = in.read(i * 5u + 2u);
         const auto wo = in.read(i * 5u + 3u), wi = in.read(i * 5u + 4u);
-        const gpu::BsdfParameters m{UInt{0u}, gpu::xyz(color), Float3{float3{}}, Float{.2f}, Float{1.5f}, Float{1.f}};
-        const gpu::Surface s{Float3{float3{}}, gpu::xyz(ng), gpu::xyz(ns), gpu::xyz(wo),
+        const sowilo::dsl::BsdfParameters m{UInt{0u}, sowilo::dsl::xyz(color), Float3{float3{}}, Float{.2f}, Float{1.5f}, Float{1.f}};
+        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
                              Float2{float2{}}, Float{0.f},   Float{0.f}};
-        const auto e = gpu::evaluate_matte(m, s, gpu::xyz(wi));
-        const auto importance = gpu::evaluate_matte(m, s, gpu::xyz(wi), gpu::TransportMode::Importance);
-        const auto sample = gpu::sample_matte(m, s, extract<3>(wo), extract<3>(wi));
-        out.write(i * 5u, gpu::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 5u + 1u, gpu::pack(sample.wi.load(), sample.pdf.value.load()));
-        out.write(i * 5u + 2u, gpu::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
-        out.write(i * 5u + 3u, make_float4(gpu::shading_correction(s, gpu::xyz(wi)),
-                                           gpu::shading_correction(s, gpu::xyz(wi), gpu::TransportMode::Importance),
+        const auto e = sowilo::dsl::evaluate_matte(m, s, sowilo::dsl::xyz(wi));
+        const auto importance = sowilo::dsl::evaluate_matte(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+        const auto sample = sowilo::dsl::sample_matte(m, s, extract<3>(wo), extract<3>(wi));
+        out.write(i * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(sample.wi.load(), sample.pdf.value.load()));
+        out.write(i * 5u + 2u, sowilo::dsl::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
+        out.write(i * 5u + 3u, make_float4(sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi)),
+                                           sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance),
                                            cast<float>(e.pdf.measure.load()), importance.pdf.value.load()));
-        out.write(i * 5u + 4u, gpu::pack(importance.f.load(), cast<float>(sample.flags.load())));
+        out.write(i * 5u + 4u, sowilo::dsl::pack(importance.f.load(), cast<float>(sample.flags.load())));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     for (unsigned k = 0; k < inputs.size(); ++k) {
@@ -51,7 +51,7 @@ void matte_values(Device &device) {
         const auto label = "matte " + std::to_string(k);
         if (!reflection_hemisphere(c, c.wi))
             check(got[0] == 0.f && got[1] == 0.f && got[2] == 0.f && got[3] == 0.f &&
-                      extras[2] == float(gpu::PdfMeasure::None),
+                      extras[2] == float(sowilo::dsl::PdfMeasure::None),
                   label + " geometric transmission must have zero f and no PDF");
         for (unsigned channel = 0; channel < 3; ++channel) {
             near(got[channel], expected.f[channel], label + " eval f");
@@ -60,7 +60,7 @@ void matte_values(Device &device) {
         }
         near(got[3], expected.pdf, label + " cosine pdf", 3e-4, 1e-11);
         near(extras[3], expected.pdf, label + " mode-independent PDF", 3e-4, 1e-11);
-        check(extras[2] == (expected.pdf > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)),
+        check(extras[2] == (expected.pdf > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
               label + " eval measure");
         near(extras[0], correction(c, c.wi), label + " radiance correction");
         near(extras[1], correction(c, c.wi, true), label + " importance correction");
@@ -72,7 +72,7 @@ void matte_values(Device &device) {
         if (dot(reference_direction, reference_direction) == 0.)
             check(sampled[0] == 0.f && sampled[1] == 0.f && sampled[2] == 0.f && sampled[3] == 0.f &&
                       sampled_weight[0] == 0.f && sampled_weight[1] == 0.f && sampled_weight[2] == 0.f &&
-                      sampled_weight[3] == float(gpu::PdfMeasure::None),
+                      sampled_weight[3] == float(sowilo::dsl::PdfMeasure::None),
                   label + " rejected proposal must remain a null sample");
         else
             check(reflection_hemisphere(c, direction),
@@ -87,9 +87,9 @@ void matte_values(Device &device) {
             near(sampled_weight[channel], weight, label + " sample/evaluate throughput weight");
         }
         near(sampled[3], reference_sample.pdf, label + " sample/evaluate pdf");
-        check(sampled_weight[3] == (sampled[3] > 0 ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)),
+        check(sampled_weight[3] == (sampled[3] > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
               label + " sample measure");
-        check(importance[3] == (sampled[3] > 0 ? float(gpu::ScatterFlags::Reflection) : float(gpu::ScatterFlags::None)),
+        check(importance[3] == (sampled[3] > 0 ? float(sowilo::dsl::ScatterFlags::Reflection) : float(sowilo::dsl::ScatterFlags::None)),
               label + " matte reflection event flags");
         if (sampled[3] > 0) {
             for (unsigned channel = 0; channel < 3; ++channel)
@@ -108,14 +108,14 @@ void pdf_values(Device &device) {
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
-        const auto a = gpu::solid_angle_pdf(extract<0>(x)), b = gpu::solid_angle_pdf(extract<1>(x));
-        const auto area = gpu::area_pdf(extract<1>(x));
-        const auto discrete = gpu::discrete_pdf(extract<1>(x));
-        const auto converted = gpu::area_to_solid_angle(area, Float{4.f}, Float{.5f});
-        const auto invalid = gpu::area_to_solid_angle(a, Float{4.f}, Float{.5f});
-        const auto grazing = gpu::area_to_solid_angle(area, Float{4.f}, Float{0.f});
-        out.write(i * 2u, make_float4(gpu::power_heuristic(a, b), gpu::power_heuristic(a, area),
-                                      gpu::power_heuristic(a, discrete), cast<float>(a.measure)));
+        const auto a = sowilo::dsl::solid_angle_pdf(extract<0>(x)), b = sowilo::dsl::solid_angle_pdf(extract<1>(x));
+        const auto area = sowilo::dsl::area_pdf(extract<1>(x));
+        const auto discrete = sowilo::dsl::discrete_pdf(extract<1>(x));
+        const auto converted = sowilo::dsl::area_to_solid_angle(area, Float{4.f}, Float{.5f});
+        const auto invalid = sowilo::dsl::area_to_solid_angle(a, Float{4.f}, Float{.5f});
+        const auto grazing = sowilo::dsl::area_to_solid_angle(area, Float{4.f}, Float{0.f});
+        out.write(i * 2u, make_float4(sowilo::dsl::power_heuristic(a, b), sowilo::dsl::power_heuristic(a, area),
+                                      sowilo::dsl::power_heuristic(a, discrete), cast<float>(a.measure)));
         out.write(i * 2u + 1u,
                   make_float4(converted.value, cast<float>(converted.measure), invalid.value, grazing.value));
     };
@@ -125,10 +125,10 @@ void pdf_values(Device &device) {
         near(actual[k * 2][0], valid ? .2 : 0., "compatible PDF MIS");
         near(actual[k * 2][1], valid ? 1. : 0., "area PDF must not compete with directional PDF");
         near(actual[k * 2][2], valid ? 1. : 0., "discrete PDF must not compete with directional PDF");
-        near(actual[k * 2][3], valid ? double(gpu::PdfMeasure::SolidAngle) : double(gpu::PdfMeasure::None),
+        near(actual[k * 2][3], valid ? double(sowilo::dsl::PdfMeasure::SolidAngle) : double(sowilo::dsl::PdfMeasure::None),
              "PDF invalid density measure");
         near(actual[k * 2 + 1][0], double(input[k][1]) * 8., "area to solid-angle Jacobian");
-        near(actual[k * 2 + 1][1], double(gpu::PdfMeasure::SolidAngle), "converted PDF measure");
+        near(actual[k * 2 + 1][1], double(sowilo::dsl::PdfMeasure::SolidAngle), "converted PDF measure");
         check(actual[k * 2 + 1][2] == 0 && actual[k * 2 + 1][3] == 0, "invalid PDF conversion accepted");
     }
 }
@@ -145,40 +145,40 @@ void scattering_contract(Device &device) {
         const auto i = dispatch_id().x;
         const auto probability = extract<0>(in.read(i));
         const Float3 direction = float3{0, .6f, .8f}, coefficient = float3{.2f, .4f, .8f};
-        const gpu::Surface surface{Float3{float3{}},
+        const sowilo::dsl::Surface surface{Float3{float3{}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float2{float2{}},
                                    Float{0.f},
                                    Float{0.f}};
-        const auto delta = gpu::discrete_scatter(direction, coefficient, probability, gpu::ScatterFlags::Reflection);
-        const gpu::Evaluation evaluation{coefficient, gpu::solid_angle_pdf(probability)};
-        const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
-        const auto rejected = gpu::continuous_scatter(gpu::Evaluation{coefficient, gpu::discrete_pdf(probability)},
-                                                      surface, direction, gpu::ScatterFlags::Reflection);
-        const auto null = gpu::null_scatter();
+        const auto delta = sowilo::dsl::discrete_scatter(direction, coefficient, probability, sowilo::dsl::ScatterFlags::Reflection);
+        const sowilo::dsl::Evaluation evaluation{coefficient, sowilo::dsl::solid_angle_pdf(probability)};
+        const auto continuous = sowilo::dsl::continuous_scatter(evaluation, surface, direction, sowilo::dsl::ScatterFlags::Reflection);
+        const auto rejected = sowilo::dsl::continuous_scatter(sowilo::dsl::Evaluation{coefficient, sowilo::dsl::discrete_pdf(probability)},
+                                                      surface, direction, sowilo::dsl::ScatterFlags::Reflection);
+        const auto null = sowilo::dsl::null_scatter();
         const auto transmission =
-            gpu::discrete_scatter(-direction, coefficient, Float{1.f}, gpu::ScatterFlags::Transmission);
-        const gpu::Scatter area_sample{direction, coefficient, gpu::area_pdf(Float{.5f}),
-                                       UInt{static_cast<std::uint32_t>(gpu::ScatterFlags::Reflection)}, Float{1.f}};
-        const auto light_pdf = gpu::solid_angle_pdf(Float{.5f});
-        out.write(i * 8u, gpu::pack(delta.weight.load(), delta.pdf.value.load()));
-        out.write(i * 8u + 1u, gpu::pack(continuous.weight.load(), continuous.pdf.value.load()));
+            sowilo::dsl::discrete_scatter(-direction, coefficient, Float{1.f}, sowilo::dsl::ScatterFlags::Transmission);
+        const sowilo::dsl::Scatter area_sample{direction, coefficient, sowilo::dsl::area_pdf(Float{.5f}),
+                                       UInt{static_cast<std::uint32_t>(sowilo::dsl::ScatterFlags::Reflection)}, Float{1.f}};
+        const auto light_pdf = sowilo::dsl::solid_angle_pdf(Float{.5f});
+        out.write(i * 8u, sowilo::dsl::pack(delta.weight.load(), delta.pdf.value.load()));
+        out.write(i * 8u + 1u, sowilo::dsl::pack(continuous.weight.load(), continuous.pdf.value.load()));
         out.write(i * 8u + 2u, make_float4(cast<float>(delta.flags.load()), cast<float>(delta.pdf.measure.load()),
-                                           cast<float>(gpu::valid_scatter_pdf(delta)),
-                                           gpu::power_heuristic(delta.pdf.load(), light_pdf)));
+                                           cast<float>(sowilo::dsl::valid_scatter_pdf(delta)),
+                                           sowilo::dsl::power_heuristic(delta.pdf.load(), light_pdf)));
         out.write(i * 8u + 3u,
                   make_float4(cast<float>(continuous.flags.load()), cast<float>(continuous.pdf.measure.load()),
-                              cast<float>(gpu::valid_scatter_pdf(continuous)),
-                              gpu::power_heuristic(light_pdf, delta.pdf.load())));
-        out.write(i * 8u + 4u, gpu::pack(null.weight.load(), cast<float>(gpu::valid_scatter_pdf(null))));
-        out.write(i * 8u + 5u, gpu::pack(rejected.weight.load(), cast<float>(rejected.pdf.measure.load())));
+                              cast<float>(sowilo::dsl::valid_scatter_pdf(continuous)),
+                              sowilo::dsl::power_heuristic(light_pdf, delta.pdf.load())));
+        out.write(i * 8u + 4u, sowilo::dsl::pack(null.weight.load(), cast<float>(sowilo::dsl::valid_scatter_pdf(null))));
+        out.write(i * 8u + 5u, sowilo::dsl::pack(rejected.weight.load(), cast<float>(rejected.pdf.measure.load())));
         out.write(i * 8u + 6u,
-                  make_float4(cast<float>(gpu::valid_scatter_pdf(area_sample)), cast<float>(gpu::is_delta(continuous)),
-                              cast<float>(gpu::transmits(transmission)), cast<float>(gpu::is_delta(transmission))));
+                  make_float4(cast<float>(sowilo::dsl::valid_scatter_pdf(area_sample)), cast<float>(sowilo::dsl::is_delta(continuous)),
+                              cast<float>(sowilo::dsl::transmits(transmission)), cast<float>(sowilo::dsl::is_delta(transmission))));
         out.write(i * 8u + 7u, make_float4(extract<0>(null.wi.load()), cast<float>(null.flags.load()),
-                                           cast<float>(gpu::is_delta(null)), cast<float>(gpu::is_delta(delta))));
+                                           cast<float>(sowilo::dsl::is_delta(null)), cast<float>(sowilo::dsl::is_delta(delta))));
     };
     const auto values = run(device, kernel, input, static_cast<std::uint32_t>(input.size()), 8);
     for (unsigned i = 0; i < input.size(); ++i) {
@@ -198,13 +198,13 @@ void scattering_contract(Device &device) {
         }
         near(delta[3], delta_valid ? probability : 0., "delta probability range");
         near(continuous[3], density_valid ? probability : 0., "solid-angle density can exceed one");
-        check(delta_meta[0] == (delta_valid ? float(gpu::ScatterFlags::Reflection) : 0.f) &&
-                  delta_meta[1] == (delta_valid ? float(gpu::PdfMeasure::Discrete) : float(gpu::PdfMeasure::None)) &&
+        check(delta_meta[0] == (delta_valid ? float(sowilo::dsl::ScatterFlags::Reflection) : 0.f) &&
+                  delta_meta[1] == (delta_valid ? float(sowilo::dsl::PdfMeasure::Discrete) : float(sowilo::dsl::PdfMeasure::None)) &&
                   delta_meta[2] == float(delta_valid),
               "delta reflection retains its flag and discrete probability");
         check(continuous_meta[0] == (density_valid ? 1.f : 0.f) &&
                   continuous_meta[1] ==
-                      (density_valid ? float(gpu::PdfMeasure::SolidAngle) : float(gpu::PdfMeasure::None)) &&
+                      (density_valid ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)) &&
                   continuous_meta[2] == float(density_valid),
               "continuous flags require a solid-angle density");
         near(delta_meta[3], delta_valid ? 1. : 0., "delta event does not compete with a continuous light PDF");
@@ -226,21 +226,21 @@ void scatter_eta(Device &device) {
         const auto i = dispatch_id().x;
         const auto eta = extract<0>(in.read(i));
         const Float3 direction = float3{0, .6f, .8f}, coefficient = float3{.2f, .4f, .8f};
-        const gpu::Surface surface{Float3{float3{}},
+        const sowilo::dsl::Surface surface{Float3{float3{}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float3{float3{0, 0, 1}},
                                    Float2{float2{}},
                                    Float{0.f},
                                    Float{0.f}};
-        const gpu::Evaluation evaluation{coefficient, gpu::solid_angle_pdf(Float{.5f})};
+        const sowilo::dsl::Evaluation evaluation{coefficient, sowilo::dsl::solid_angle_pdf(Float{.5f})};
         const auto reflection =
-            gpu::discrete_scatter(direction, coefficient, Float{.4f}, gpu::ScatterFlags::Reflection);
+            sowilo::dsl::discrete_scatter(direction, coefficient, Float{.4f}, sowilo::dsl::ScatterFlags::Reflection);
         const auto transmission =
-            gpu::discrete_scatter(-direction, coefficient, Float{.6f}, gpu::ScatterFlags::Transmission, eta);
-        const auto continuous = gpu::continuous_scatter(evaluation, surface, direction, gpu::ScatterFlags::Reflection);
+            sowilo::dsl::discrete_scatter(-direction, coefficient, Float{.6f}, sowilo::dsl::ScatterFlags::Transmission, eta);
+        const auto continuous = sowilo::dsl::continuous_scatter(evaluation, surface, direction, sowilo::dsl::ScatterFlags::Reflection);
         const auto invalid =
-            gpu::discrete_scatter(direction, coefficient, Float{0.f}, gpu::ScatterFlags::Transmission, eta);
+            sowilo::dsl::discrete_scatter(direction, coefficient, Float{0.f}, sowilo::dsl::ScatterFlags::Transmission, eta);
         out.write(
             i, make_float4(reflection.eta.load(), transmission.eta.load(), continuous.eta.load(), invalid.eta.load()));
     };

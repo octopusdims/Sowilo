@@ -37,9 +37,9 @@ void exact_limits(Device &device) {
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
         auto p = in.read(id);
-        const gpu::BsdfParameters m{
+        const sowilo::dsl::BsdfParameters m{
             UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, extract<0>(p), extract<1>(p), extract<2>(p)};
-        gpu::Surface surface{Float3{float3{}},
+        sowilo::dsl::Surface surface{Float3{float3{}},
                              Float3{float3{0, 0, 1}},
                              Float3{float3{0, 0, 1}},
                              Float3{float3{.6f, 0, .8f}},
@@ -48,14 +48,14 @@ void exact_limits(Device &device) {
                              Float{0.f}};
         surface.scattering_seed.store(id);
         auto wi = Float3{float3{-.8f, 0, .6f}};
-        auto e = gpu::coating::evaluate(m, surface, wi, gpu::TransportMode::Radiance, false, true);
-        auto s = gpu::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, gpu::TransportMode::Radiance,
+        auto e = sowilo::dsl::coating::evaluate(m, surface, wi, sowilo::dsl::TransportMode::Radiance, false, true);
+        auto s = sowilo::dsl::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, sowilo::dsl::TransportMode::Radiance,
                                       false, true);
-        auto se = gpu::coating::evaluate(m, surface, s.wi.load(), gpu::TransportMode::Radiance, false, true);
-        out.write(id * 4u, gpu::pack(e.f.load(), e.pdf.value.load()));
-        out.write(id * 4u + 1u, gpu::pack(s.wi.load(), s.pdf.value.load()));
-        out.write(id * 4u + 2u, gpu::pack(s.weight.load(), s.eta.load()));
-        out.write(id * 4u + 3u, gpu::pack(se.f.load(), cast<float>(s.pdf.measure.load())));
+        auto se = sowilo::dsl::coating::evaluate(m, surface, s.wi.load(), sowilo::dsl::TransportMode::Radiance, false, true);
+        out.write(id * 4u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
+        out.write(id * 4u + 1u, sowilo::dsl::pack(s.wi.load(), s.pdf.value.load()));
+        out.write(id * 4u + 2u, sowilo::dsl::pack(s.weight.load(), s.eta.load()));
+        out.write(id * 4u + 3u, sowilo::dsl::pack(se.f.load(), cast<float>(s.pdf.measure.load())));
     };
     std::vector<float4> inputs;
     for (float alpha : {0.f, 1e-6f, 1e-4f, .001f, .1f, .6f})
@@ -71,7 +71,7 @@ void exact_limits(Device &device) {
             near(weight[c], se[c] * std::abs(direction[2]) / direction[3], "true marginal PDF throughput", 1e-5);
         }
         near(weight[3], 1., "opaque layered material keeps exterior medium");
-        near(se[3], double(gpu::PdfMeasure::SolidAngle), "coating proposal uses solid angle");
+        near(se[3], double(sowilo::dsl::PdfMeasure::SolidAngle), "coating proposal uses solid angle");
         near(dot(unpack(direction), unpack(direction)), 1., "sampled direction normalized");
         if (inputs[i][1] == 1.f) {
             for (unsigned c = 0; c != 3; ++c) {
@@ -92,13 +92,13 @@ void smooth_limit_and_depth(Device &device) {
         if_((id / per_eta) % 2u == 1u, [&] { eta.store(1.5f); });
         Var<float> alpha = .001f;
         if_(id >= 2u * per_eta, [&] { alpha.store(0.f); });
-        const gpu::BsdfParameters m{
+        const sowilo::dsl::BsdfParameters m{
             UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, alpha.load(), eta.load(), Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
-        auto short_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 2);
-        auto long_f = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance, 10);
-        out.write(id * 2u, gpu::pack(long_f, Float{0.f}));
-        out.write(id * 2u + 1u, gpu::pack(short_f, Float{0.f}));
+        auto short_f = sowilo::dsl::coating::value(m, wo, wi, id, sowilo::dsl::TransportMode::Radiance, 2);
+        auto long_f = sowilo::dsl::coating::value(m, wo, wi, id, sowilo::dsl::TransportMode::Radiance, 10);
+        out.write(id * 2u, sowilo::dsl::pack(long_f, Float{0.f}));
+        out.write(id * 2u + 1u, sowilo::dsl::pack(short_f, Float{0.f}));
     };
     auto output = run(device, kernel, std::vector<float4>{{}}, count, 2);
     std::array<std::array<double, 3>, 4> sum{}, first{};
@@ -123,21 +123,21 @@ void reciprocity_and_energy(Device &device) {
     constexpr unsigned count = 8192;
     Kernel1D kernel = [](BufferRead<float4>, BufferWrite<float4> out) {
         auto id = dispatch_id().x;
-        const gpu::BsdfParameters m{
+        const sowilo::dsl::BsdfParameters m{
             UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, Float{.31622777f}, Float{1.5f}, Float{.01f}};
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
-        auto forward = gpu::coating::value(m, wo, wi, id, gpu::TransportMode::Radiance);
-        auto reverse = gpu::coating::value(m, wi, wo, id + 0x71c3u, gpu::TransportMode::Radiance);
-        gpu::Surface surface{
+        auto forward = sowilo::dsl::coating::value(m, wo, wi, id, sowilo::dsl::TransportMode::Radiance);
+        auto reverse = sowilo::dsl::coating::value(m, wi, wo, id + 0x71c3u, sowilo::dsl::TransportMode::Radiance);
+        sowilo::dsl::Surface surface{
             Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, wo, Float2{float2{}}, Float{0.f},
             Float{0.f}};
         surface.scattering_seed.store(id + 0x31415926u);
         Var<std::uint32_t> rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
-        auto component = gpu::random(rng), u = gpu::random(rng), v = gpu::random(rng);
-        auto sample = gpu::coating::sample(m, surface, component, u, v, gpu::TransportMode::Radiance, false, true);
-        out.write(id * 3u, gpu::pack(forward, Float{0.f}));
-        out.write(id * 3u + 1u, gpu::pack(reverse, Float{0.f}));
-        out.write(id * 3u + 2u, gpu::pack(sample.weight.load(), sample.pdf.value.load()));
+        auto component = sowilo::dsl::random(rng), u = sowilo::dsl::random(rng), v = sowilo::dsl::random(rng);
+        auto sample = sowilo::dsl::coating::sample(m, surface, component, u, v, sowilo::dsl::TransportMode::Radiance, false, true);
+        out.write(id * 3u, sowilo::dsl::pack(forward, Float{0.f}));
+        out.write(id * 3u + 1u, sowilo::dsl::pack(reverse, Float{0.f}));
+        out.write(id * 3u + 2u, sowilo::dsl::pack(sample.weight.load(), sample.pdf.value.load()));
     };
     auto output = run(device, kernel, std::vector<float4>{{}}, count, 3);
     std::array<double, 3> forward{}, reverse{}, energy{};

@@ -2,7 +2,7 @@
 #include "phasefunction/phase_closure.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 // Evaluated local angular parameters. No fields, regions or physical coefficients.
 struct PhaseParameters {
     UInt kind;
@@ -57,4 +57,4 @@ inline PhaseFirstMoment phase_first_moment(const PhaseParameters &p, V3 incoming
     });
     return {mean.load(), valid.load()};
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

@@ -1,7 +1,7 @@
 #pragma once
 #include "core/dsl_math.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 struct Coefficients {
     Var<runes::float3> extinction = runes::float3{}, scattering = runes::float3{};
     Var<runes::float3> absorption = runes::float3{}, emission = runes::float3{};
@@ -15,4 +15,4 @@ struct ScatteringSupport {
     Var<bool> valid = false;
     Var<float> begin = 0.f, end = 0.f;
 };
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

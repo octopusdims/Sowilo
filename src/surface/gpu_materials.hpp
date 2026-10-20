@@ -36,7 +36,7 @@ struct GpuMaterials {
 };
 } // namespace sowilo
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 inline UInt resolve_material(const GpuMaterials &materials, U root, const Surface &surface, F random) {
     Var<std::uint32_t> index = root;
     if (!materials.mix_depth) return index.load();
@@ -179,4 +179,4 @@ inline BsdfParameters material_parameters(const GpuMaterials &materials, U index
         });
     return result;
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

@@ -5,7 +5,7 @@
 #include "light/emitter_query_types.hpp"
 #include "core/numerical_diagnostics.hpp"
 
-namespace sowilo::gpu::volume {
+namespace sowilo::dsl::volume {
 struct TableEmitter {
     const GpuVolumeTables &tables;
     Var<std::uint32_t> nodes, node_count, value_base;
@@ -166,4 +166,4 @@ inline EmissionDirectionSample runtime_sample_emission_direction(const GpuVolume
     });
     return result;
 }
-} // namespace sowilo::gpu::volume
+} // namespace sowilo::dsl::volume

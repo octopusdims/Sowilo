@@ -201,7 +201,7 @@ struct MaterialPreparation::Impl {
             result.transmission = check_gpu(device.create_buffer<runes::float4>(transmission));
             result.transmission_roots = check_gpu(device.create_buffer<runes::uint2>(transmission_roots));
         }
-        if (result.features & gpu::coating_features) {
+        if (result.features & sowilo::dsl::coating_features) {
             result.layer_albedo_phase = check_gpu(device.create_buffer<runes::float4>(layer_albedo_phase));
             result.substrates = check_gpu(device.create_buffer<runes::float2>(substrates));
         }

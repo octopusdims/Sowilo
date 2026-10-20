@@ -1,7 +1,7 @@
 #pragma once
 #include "film/filter.hpp"
 #include "core/dsl_math.hpp"
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Positive-half kernel, with the caller guaranteeing 0 <= x <= radius. Kept
 // separately so sampling retains exactly its original arithmetic and IR.
 inline void evaluate_filter_positive(const FilterSettings &s, F x, Var<float> &value) {
@@ -37,4 +37,4 @@ inline Float filter_value(const FilterSettings &settings, F coordinate) {
     if_(x < settings.radius, [&] { evaluate_filter_positive(settings, x, value); });
     return value.load();
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

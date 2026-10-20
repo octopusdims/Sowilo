@@ -3,7 +3,7 @@
 #include "core/dsl_math.hpp"
 #include "core/pdf.hpp"
 
-namespace sowilo::gpu {
+namespace sowilo::dsl {
 // Borrowed output avoids allocating a second state when composing a path sample.
 struct AnalyticSampleOutput {
     Var<bool> &valid, &finite;
@@ -53,4 +53,4 @@ inline void sample_analytic_light(F kind, V4 p, V4 d, V4 intensity, Position &&p
             });
         });
 }
-} // namespace sowilo::gpu
+} // namespace sowilo::dsl

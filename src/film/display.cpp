@@ -14,7 +14,7 @@ auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::F
     Var<float> result = 0.f;
     // Correct the quotient using both the accumulated residual and the exact
     // uint32 sample count's residual, without requiring native FP64 support.
-    const auto average = gpu::resolve_channel(sum, residual, spp, spp_residual);
+    const auto average = sowilo::dsl::resolve_channel(sum, residual, spp, spp_residual);
     if_(average > 0.f, [&] {
         // Log space avoids overflowing the exposure scale or the HDR product.
         // Values outside this range already quantize to black or white.
@@ -55,16 +55,16 @@ struct Display::Impl {
                 const auto sum = sums.read(y * width + x);
                 const auto low = residuals.read(y * width + x);
                 const auto options = settings.value();
-                const auto spp = dsl::extract<0>(options), ev = dsl::extract<1>(options);
-                const auto spp_low = dsl::extract<3>(options);
-                const auto reinhard = dsl::extract<2>(options) != 0.f;
+                const auto spp = runes::dsl::extract<0>(options), ev = runes::dsl::extract<1>(options);
+                const auto spp_low = runes::dsl::extract<3>(options);
+                const auto reinhard = runes::dsl::extract<2>(options) != 0.f;
                 const auto threshold = noise.read((y % blue_noise::size) * blue_noise::size + x % blue_noise::size);
                 image.write(
-                    dsl::make_uint2(x, y),
-                    dsl::make_float4(
-                        channel(dsl::extract<0>(sum), dsl::extract<0>(low), spp, spp_low, ev, reinhard, threshold),
-                        channel(dsl::extract<1>(sum), dsl::extract<1>(low), spp, spp_low, ev, reinhard, threshold),
-                        channel(dsl::extract<2>(sum), dsl::extract<2>(low), spp, spp_low, ev, reinhard, threshold),
+                    runes::dsl::make_uint2(x, y),
+                    runes::dsl::make_float4(
+                        channel(runes::dsl::extract<0>(sum), runes::dsl::extract<0>(low), spp, spp_low, ev, reinhard, threshold),
+                        channel(runes::dsl::extract<1>(sum), runes::dsl::extract<1>(low), spp, spp_low, ev, reinhard, threshold),
+                        channel(runes::dsl::extract<2>(sum), runes::dsl::extract<2>(low), spp, spp_low, ev, reinhard, threshold),
                         1.f));
             });
         };
