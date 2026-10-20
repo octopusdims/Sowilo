@@ -2,7 +2,7 @@
 // Descriptor resources belong exclusively to the test reference implementation.
 #include "scene/placed_volume.hpp"
 #include "reference/field_sampling.hpp"
-#include "reference/gpu_phase.hpp"
+#include "reference/phase.hpp"
 #include "scene/render_settings.hpp"
 #include <runes/runtime.hpp>
 #include <algorithm>
@@ -12,7 +12,7 @@
 namespace sowilo {
 class StartupMetrics;
 
-struct GpuVolume {
+struct ReferenceVolume {
     Mat4 world_to_local = runes::identity_matrix<4>();
     VolumeBounds bounds;
     VolumeBounds control_bounds; // Octree extent; physical support remains bounds.
@@ -22,9 +22,9 @@ struct GpuVolume {
     // upload, avoiding a lossy index -> material -> index round trip at runtime.
     Vec3 sigma_t{}, scattering_upper{}, absorption_upper{};
     Mat4 local_to_material = runes::identity_matrix<4>();
-    GpuField albedo, anisotropy;
-    GpuPhase phase;
-    GpuField extinction_field;
+    ReferenceField albedo, anisotropy;
+    ReferencePhase phase;
+    ReferenceField extinction_field;
     Vec3 extinction_lower{}, extinction_average{}, extinction_control{};
     // Three RGB entries/node: upper, lower, mean.
     runes::Buffer<runes::float3> composed_extinction_bounds;
@@ -50,7 +50,7 @@ struct GpuVolume {
     bool temperature_varying{};
     VolumeBounds temperature_bounds;
 };
-struct LegacyGpuVolumes {
+struct ReferenceVolumes {
     struct Emitter {
         Mat4 unit_to_world = runes::identity_matrix<4>(), world_to_unit = runes::identity_matrix<4>();
         // Global CDF interval, unit-volume PDF, and first child (bitcast uint).
@@ -59,7 +59,7 @@ struct LegacyGpuVolumes {
         float cdf_begin{}, cdf_end{};
         float volume_scale{}; // Cube root of world volume, computed in FP64 at upload.
     };
-    std::vector<GpuVolume> regions;
+    std::vector<ReferenceVolume> regions;
     std::vector<Emitter> emitters;
     std::uint64_t density_bytes{}, majorant_bytes{};
     std::uint64_t emitter_bytes{};
@@ -72,29 +72,29 @@ struct LegacyGpuVolumes {
     [[nodiscard]] bool empty() const { return region_count() == 0; }
     [[nodiscard]] bool has_emitters() const { return emitter_count() != 0; }
 };
-inline Vec3 volume_extinction(const GpuVolume &v) { return v.material ? v.sigma_t : v.sigma_a + v.sigma_s; }
-inline Vec3 volume_scattering_bound(const GpuVolume &v) { return v.material ? v.scattering_upper : v.sigma_s; }
-inline Vec3 volume_absorption_bound(const GpuVolume &v) { return v.material ? v.absorption_upper : v.sigma_a; }
+inline Vec3 volume_extinction(const ReferenceVolume &v) { return v.material ? v.sigma_t : v.sigma_a + v.sigma_s; }
+inline Vec3 volume_scattering_bound(const ReferenceVolume &v) { return v.material ? v.scattering_upper : v.sigma_s; }
+inline Vec3 volume_absorption_bound(const ReferenceVolume &v) { return v.material ? v.absorption_upper : v.sigma_a; }
 // Support is a logical property of the factors. Their per-unit FP32 product
 // may underflow even when multiplying extinction by grid density first yields
 // a representable physical scattering/absorption coefficient.
-inline bool volume_has_scattering(const GpuVolume &v) {
+inline bool volume_has_scattering(const ReferenceVolume &v) {
     if (!v.material) return std::max({v.sigma_s[0], v.sigma_s[1], v.sigma_s[2]}) > 0.f;
     return (v.sigma_t[0] > 0.f && v.albedo.upper[0] > 0.f) || (v.sigma_t[1] > 0.f && v.albedo.upper[1] > 0.f) ||
            (v.sigma_t[2] > 0.f && v.albedo.upper[2] > 0.f);
 }
-inline bool volume_has_absorption(const GpuVolume &v) {
+inline bool volume_has_absorption(const ReferenceVolume &v) {
     if (!v.material) return std::max({v.sigma_a[0], v.sigma_a[1], v.sigma_a[2]}) > 0.f;
     return (v.sigma_t[0] > 0.f && v.albedo.lower[0] < 1.f) || (v.sigma_t[1] > 0.f && v.albedo.lower[1] < 1.f) ||
            (v.sigma_t[2] > 0.f && v.albedo.lower[2] < 1.f);
 }
-inline bool volume_extinction_constant(const GpuVolume &v) { return !v.grid && !v.extinction_varying; }
-inline bool volume_scattering_constant(const GpuVolume &v) {
+inline bool volume_extinction_constant(const ReferenceVolume &v) { return !v.grid && !v.extinction_varying; }
+inline bool volume_scattering_constant(const ReferenceVolume &v) {
     return volume_extinction_constant(v) && !v.scattering_varying;
 }
-inline bool volume_emission_constant(const GpuVolume &v) { return !v.grid && !v.emission_varying; }
+inline bool volume_emission_constant(const ReferenceVolume &v) { return !v.grid && !v.emission_varying; }
 // Upload effective regions, sharing buffers for each distinct density asset.
-[[nodiscard]] LegacyGpuVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
+[[nodiscard]] ReferenceVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
                                               StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

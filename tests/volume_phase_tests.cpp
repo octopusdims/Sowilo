@@ -1,4 +1,4 @@
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "transport/phase_mixture.hpp"
 #include "reference/volume_phase.hpp"
 #include "medium/density_grid.hpp"
@@ -194,7 +194,7 @@ void dilute_phase_contract(Device &device) {
     descriptor->g1 = field_constant(g);
     descriptor->g2 = field_constant(-g);
     descriptor->weight = field_constant(weight);
-    std::array<LegacyGpuVolumes, 2> uploaded;
+    std::array<ReferenceVolumes, 2> uploaded;
     constexpr std::array<float, 2> coefficients{1e-30f, 1e30f};
     for (unsigned i = 0; i < uploaded.size(); ++i) {
         auto material = std::make_shared<MediumMaterial>();

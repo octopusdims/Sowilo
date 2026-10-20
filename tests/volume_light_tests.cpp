@@ -3,7 +3,7 @@
 #include "scene/scene.hpp"
 #include "transport/phase_mixture.hpp"
 #include "transport/delta_tracking.hpp"
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "integrator/volume_lighting.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
@@ -158,7 +158,7 @@ void octree_pdf(Device &device) {
     p.unit_to_world(2, 2) = .5f;
     p.unit_to_world(0, 1) = .4f;
     p.unit_to_world(2, 3) = 2;
-    LegacyGpuVolumes volumes;
+    ReferenceVolumes volumes;
     upload_volume_emitters(device, std::span{&p, 1}, volumes);
     std::vector<float3> origins, directions;
     for (float z : {-.5f, 0.f, .25f, .5f, .75f, 1.f, 1.5f})
@@ -201,7 +201,7 @@ void octree_pdf(Device &device) {
 }
 
 void scale_invariance(Device &device) {
-    std::array<GpuVolumes, 3> volumes;
+    std::array<VolumeResources, 3> volumes;
     constexpr std::array scales{1e-25f, 1.f, 1e20f};
     for (unsigned i = 0; i < 3; ++i) {
         HostScene host;
@@ -235,7 +235,7 @@ void sheared_pdf(Device &device) {
     // to the same value. Exercise each cofactor, both signs, and a ray rate
     // that would round the matrix coefficients before the compensated products.
     constexpr unsigned count = 12;
-    std::array<GpuVolumes, count> volumes;
+    std::array<VolumeResources, count> volumes;
     std::array<float3, count> origins{}, directions{};
     std::array<float, count> expected{};
     for (unsigned i = 0; i < count; ++i) {
@@ -389,7 +389,7 @@ void native_integration(Device &device) {
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer full(device, geometry, resources, 4, 4, settings),
         split(device, geometry, resources, 4, 4, settings);
@@ -417,7 +417,7 @@ void native_integration(Device &device) {
     host.environment = environment;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer mixed(device, geometry, resources, 4, 4, settings);
     (void)mixed.render_batch(512);
@@ -440,7 +440,7 @@ void native_integration(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     check(test_volume_emitter_count(resources.volumes) == 1, "mesh homogeneous source lacks a finite proposal");
     PathRenderer boundary(device, geometry, resources, 4, 4, settings);
@@ -458,7 +458,7 @@ void native_integration(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     auto output = device.create_buffer<float3>(1);
     auto errors = device.create_buffer<std::uint32_t>(1);
@@ -476,7 +476,7 @@ void native_integration(Device &device) {
     settings.depth = 1;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer delta(device, geometry, resources, 2, 2, settings);
     (void)delta.render_batch(4);
@@ -519,7 +519,7 @@ void boundary_thermal_material_proposal(Device &device) {
                               .medium_interface = MediumInterface{0u, ~0u}});
     const auto resources = prepare_render_resources(device, host, RenderSettings{});
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive(),
           "thermal-only homogeneous boundary material must retain its physical source");
@@ -553,7 +553,7 @@ void boundary_thermal_material_proposal(Device &device) {
     host.media[0].material = white;
     const auto conservative = prepare_render_resources(device, host, RenderSettings{});
     check(bool(conservative.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     check(!conservative.volumes.emissive() && test_volume_emitter_count(conservative.volumes) == 0 &&
               test_volume_region_count(conservative.volumes) == 1,
@@ -606,7 +606,7 @@ void grid_sources(Device &device, unsigned count) {
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 133u);
         const Float3 w = float3{0, 0, 1};
-        auto integral = [&](const GpuVolumes &v, V3 o, F length) {
+        auto integral = [&](const VolumeResources &v, V3 o, F length) {
             Var<runes::float3> beta = float3{1, 1, 1};
             return volume::emission_integral(v, o, w, length, beta, sampling::pcg_step(state), invalid);
         };
@@ -640,7 +640,7 @@ void scattering_integration(Device &device) {
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer render(device, geometry, resources, 4, 4, settings);
     (void)render.render_batch(2048);

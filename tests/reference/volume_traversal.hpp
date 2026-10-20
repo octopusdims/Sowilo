@@ -10,7 +10,7 @@
 namespace sowilo::dsl::volume::reference {
 struct RegionTraversalCursor {
     const RayRegionGeometry &geometry;
-    const GpuVolume *const region;
+    const ReferenceVolume *const region;
     const Float3 &origin, &direction;
     const Var<float> &enter, &exit;
     const Var<bool> &intersects;
@@ -234,7 +234,7 @@ class RegionRay : public RegionTraversalCursor {
         : RegionTraversalCursor(*geometry), owned_geometry_(std::move(geometry)) {}
 
   public:
-    RegionRay(const GpuVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
+    RegionRay(const ReferenceVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
         : RegionRay(std::make_unique<const RayRegionGeometry>(v, o, d, limit, medium)) {}
 };
 
@@ -321,7 +321,7 @@ class Walker {
     MediumTraversalCursor cursor_;
 
   public:
-    Walker(const LegacyGpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
+    Walker(const ReferenceVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
            QueryStatistics *stats = nullptr, bool control = true)
         : query_(volumes, o, d, limit, medium, emission), cursor_(query_, stats, control) {}
     Walker(const Walker &) = delete;

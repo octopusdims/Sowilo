@@ -15,7 +15,7 @@ struct Collision {
         distance.store(other.distance.load());
     }
 };
-inline Collision sample(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
+inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
                         UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
                         Var<runes::float3> *radiance = nullptr, QueryStatistics *queries = nullptr,
                         TrackingEventStatistics *events = nullptr, bool stratified_first = false) {

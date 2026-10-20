@@ -14,7 +14,7 @@ struct VolumeRecordingCapabilities : MediumRecordingCapabilities {
 // Scene owns the immutable shared buffers; domain views borrow them without
 // extra uploads or recording work. Offsets use rows, NanoVDB addresses bytes.
 inline constexpr MediumTableLayout scene_volume_layout{{{1u, 0u}, {1u, 2u}}, {0u, 2u}, {2u, 2u}};
-struct GpuVolumeTables {
+struct VolumeTables {
     runes::Buffer<std::uint32_t> words;
     runes::Buffer<runes::uint4> meta;
     runes::Buffer<runes::float4> values;
@@ -25,21 +25,21 @@ struct GpuVolumeTables {
 } // namespace sowilo
 namespace sowilo::dsl::volume {
 // This view is entirely addressed by expressions. It never contains or
-// dispatches over captured host GpuVolume objects.
+// dispatches over captured host ReferenceVolume objects.
 struct TableRegion {
-    const GpuVolumeTables &tables;
+    const VolumeTables &tables;
     UInt id, flags, medium_id, material_id, density_asset, cells, cell_count, value_base, temperature_asset;
 
   private:
     struct Metadata {
         UInt4 identity, storage;
     };
-    static Metadata read_metadata(const GpuVolumeTables &tables, U index) {
+    static Metadata read_metadata(const VolumeTables &tables, U index) {
         const auto header = tables.meta->read(0u);
         const auto base = extract<0>(header) + index * volume_table::region_meta_stride;
         return {tables.meta->read(base), tables.meta->read(base + 1u)};
     }
-    TableRegion(const GpuVolumeTables &tables, U index, const Metadata &meta)
+    TableRegion(const VolumeTables &tables, U index, const Metadata &meta)
         : tables(tables), id(index), flags(extract<0>(meta.identity)), medium_id(extract<1>(meta.identity)),
           material_id(extract<2>(meta.identity)), density_asset(extract<3>(meta.identity)),
           cells(extract<0>(meta.storage)), cell_count(extract<1>(meta.storage)), value_base(extract<2>(meta.storage)),
@@ -48,7 +48,7 @@ struct TableRegion {
   public:
     // Every metadata value is read exactly once at construction. Copies retain
     // those snapshots and record no metadata loads or writable device locals.
-    explicit TableRegion(const GpuVolumeTables &tables, U index)
+    explicit TableRegion(const VolumeTables &tables, U index)
         : TableRegion(tables, index, read_metadata(tables, index)) {}
     MediumDataView local_medium() const {
         return {static_cast<MediumTableView>(tables), flags, material_id, density_asset,

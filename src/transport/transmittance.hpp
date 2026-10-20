@@ -3,7 +3,7 @@
 #include "transport/residual_ratio_tracking.hpp"
 
 namespace sowilo::dsl::volume {
-inline Float3 transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
+inline Float3 transmittance(const VolumeResources &volumes, V3 origin, V3 direction, F limit, UInt seed,
                             Var<std::uint32_t> &invalid, UInt medium = UInt{0u}, TransmittanceMethod method = {},
                             const TransmittanceOptions &options = {}) {
     const auto estimator = method.kind();

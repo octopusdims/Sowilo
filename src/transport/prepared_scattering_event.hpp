@@ -123,7 +123,7 @@ class PreparedScatteringEvent {
         else
             cached();
     }
-    PreparedScatteringEvent(const GpuVolumeTables &tables, MediumRayQuery query, RayPoint point, U medium,
+    PreparedScatteringEvent(const VolumeTables &tables, MediumRayQuery query, RayPoint point, U medium,
                             QueryStatistics *statistics, bool moment)
         : query_(std::move(query)), state_(query_, QueryRole::Transport, false), point_(point), medium_(medium),
           statistics_(statistics), dual_hg_(tables.recording.dual_hg), rayleigh_(tables.recording.rayleigh),
@@ -145,12 +145,12 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent &operator=(const PreparedScatteringEvent &) = delete;
     PreparedScatteringEvent(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent &operator=(PreparedScatteringEvent &&) = delete;
-    PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, const RayPoint &point,
+    PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate, const RayPoint &point,
                             U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(
               tables, MediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
               point, medium, statistics, moment) {}
-    PreparedScatteringEvent(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
+    PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 position,
                             U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(tables, MediumRayQuery{tables, aggregate, position, medium},
                                   RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium,

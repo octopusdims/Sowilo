@@ -1,10 +1,10 @@
-#include "scene/gpu_volumes.hpp"
+#include "scene/volume_resources.hpp"
 
 namespace sowilo {
-GpuVolumes upload_compact_volumes(const runes::Device &device, std::span<const Medium> media,
+VolumeResources upload_compact_volumes(const runes::Device &device, std::span<const Medium> media,
                                   std::span<const Volume> regions, StartupMetrics *metrics,
                                   VolumeControlSettings settings) {
-    GpuVolumes result;
+    VolumeResources result;
     result.runtime =
         std::make_shared<RuntimeVolumes>(upload_runtime_volumes(device, media, regions, settings, metrics));
     return result;

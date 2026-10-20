@@ -9,7 +9,7 @@ namespace sowilo::dsl::volume::reference {
 // Frozen descriptor-based reference adapter; production uses runtime tables.
 // Immutable geometry for one complete physical ray segment. It contains no
 // density accessor or control-cell cache, so independent traversal cursors may
-// safely visit the segment in different orders. GPU volumes must outlive it.
+// safely visit the segment in different orders. Reference volumes must outlive it.
 class MediumRayQuery {
     std::vector<std::unique_ptr<const RayRegionGeometry>> rays_;
     Float3 origin_, direction_;
@@ -17,7 +17,7 @@ class MediumRayQuery {
     bool include_emission_;
 
   public:
-    MediumRayQuery(const LegacyGpuVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
+    MediumRayQuery(const ReferenceVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
         : origin_(o), direction_(d), limit_(limit), include_emission_(emission) {
         for (const auto &v : volumes.regions) {
             const auto extinction = volume_extinction(v);

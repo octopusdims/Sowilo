@@ -1,4 +1,4 @@
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "scene/query/traversal.hpp"
 #include "reference/volume_traversal.hpp"
 #include "medium/density_grid.hpp"
@@ -20,10 +20,10 @@ void near(float value, float expected, float tolerance, const std::string &why) 
     check(std::isfinite(value) && std::abs(value - expected) <= tolerance,
           why + ": " + std::to_string(value) + " != " + std::to_string(expected));
 }
-LegacyGpuVolumes slabs() {
-    LegacyGpuVolumes result;
-    auto add = [&](float lo, float hi, Vec3 absorption, Vec3 scattering, Vec3 emission = {}) -> GpuVolume & {
-        GpuVolume region;
+ReferenceVolumes slabs() {
+    ReferenceVolumes result;
+    auto add = [&](float lo, float hi, Vec3 absorption, Vec3 scattering, Vec3 emission = {}) -> ReferenceVolume & {
+        ReferenceVolume region;
         region.bounds = {{lo, -1, -1}, {hi, 1, 1}};
         region.sigma_a = absorption;
         region.sigma_s = scattering;

@@ -2,7 +2,7 @@
 #include "transport/tracking_segment.hpp"
 
 namespace sowilo::dsl::volume {
-inline Float3 residual_ratio_transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
+inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, V3 origin, V3 direction, F limit, UInt seed,
                                            Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
                                            const TransmittanceOptions &options = {}, float rate_scale = 1.f) {
     Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, true, QueryRole::Extinction);

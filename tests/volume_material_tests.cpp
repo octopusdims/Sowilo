@@ -1,4 +1,4 @@
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "reference/density_sampling.hpp"
 #include "field/field.hpp"
 #include "medium/density_grid.hpp"
@@ -83,12 +83,12 @@ struct Fixture {
         medium.temperature_scale = 3000;
         medium.emission_scale = 1e-5f;
     }
-    GpuVolumes upload(Device &device) const {
+    VolumeResources upload(Device &device) const {
         const std::array media{medium};
         const std::array regions{region};
         return test_upload_volumes(device, media, regions);
     }
-    LegacyGpuVolumes upload_legacy(Device &device) const {
+    ReferenceVolumes upload_legacy(Device &device) const {
         return upload_volumes(device, std::array{medium}, std::array{region});
     }
 };

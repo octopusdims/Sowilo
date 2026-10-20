@@ -1,7 +1,7 @@
 #pragma once
 #include "surface/material_resources.hpp"
 #include "light/light_set.hpp"
-#include "scene/gpu_volumes.hpp"
+#include "scene/volume_resources.hpp"
 #include "medium/control_settings.hpp"
 
 namespace sowilo {
@@ -12,7 +12,7 @@ class StartupMetrics;
 struct SceneResources {
     MaterialResources materials;
     LightResources lights;
-    GpuVolumes volumes;
+    VolumeResources volumes;
     runes::Buffer<std::uint32_t> boundaries;
 };
 struct PreparedSceneResources {

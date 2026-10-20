@@ -228,7 +228,7 @@ void recording_capabilities(Device &device, Fixture &fixture) {
               fallback.nonconstant_material_fields == std::array{true, true, true, true, true},
           "manually assembled volume tables do not conservatively record every capability");
     const std::array regions{Volume{.bounds = {{0, 0, 0}, {1, 1, 1}}}};
-    auto verify = [&](const char *name, const HostVolumeTables &host, const GpuVolumeTables &uploaded) {
+    auto verify = [&](const char *name, const HostVolumeTables &host, const VolumeTables &uploaded) {
         // Both variants retain the same uploaded buffers. Record and execute
         // separately so the generic reference cannot inflate one combined IR.
         constexpr unsigned points = 4, rows = 5;

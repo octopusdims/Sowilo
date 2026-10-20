@@ -1,6 +1,6 @@
 #pragma once
 #include "scene/region_record.hpp"
-#include "scene/gpu_volume_tables.hpp"
+#include "scene/volume_tables.hpp"
 #include <utility>
 
 namespace sowilo::dsl::volume {

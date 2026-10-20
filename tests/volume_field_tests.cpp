@@ -30,7 +30,7 @@ template <class F> void rejects(F &&call, const char *message) {
     }
     check(rejected, message);
 }
-std::vector<float3> evaluate(Device &device, const GpuField &field, const std::vector<float3> &positions) {
+std::vector<float3> evaluate(Device &device, const ReferenceField &field, const std::vector<float3> &positions) {
     const auto input = require(device.create_buffer<float3>(positions));
     const auto output = device.create_buffer<float3>(positions.size());
     Kernel1D kernel = [=](BufferWrite<float3> out) {

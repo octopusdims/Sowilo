@@ -1,7 +1,7 @@
 # Runtime volume tables and aggregates
 
 The renderer uploads volume assets, fields, materials and regions into a fixed
-resource set. `GpuVolumes::runtime` owns three pooled buffers (NanoVDB words,
+resource set. `VolumeResources::runtime` owns three pooled buffers (NanoVDB words,
 uint4 metadata and float4 values), a two-buffer physical aggregate, and a
 separate two-buffer emitter aggregate. Scene instance count changes uploaded
 rows rather than the number of descriptors or the recorded traversal loops.

@@ -182,10 +182,10 @@ void validate_volume_aggregate(const HostVolumeAggregate &host) {
         throw std::invalid_argument("incomplete volume aggregate tables");
 }
 } // namespace
-GpuVolumeAggregate upload_volume_aggregate(const runes::Device &device, const HostVolumeAggregate &host) {
+VolumeAggregateResources upload_volume_aggregate(const runes::Device &device, const HostVolumeAggregate &host) {
     if (host.meta.empty()) return {};
     validate_volume_aggregate(host);
-    GpuVolumeAggregate result;
+    VolumeAggregateResources result;
     result.meta = check_runes(device.create_buffer<runes::uint4>(host.meta), "upload volume aggregate metadata");
     // The recorded traversal still captures bounds when every runtime root is
     // empty. Keep a valid fixed resource set for all-unbounded scenes too.

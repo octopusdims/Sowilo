@@ -32,7 +32,7 @@ The hierarchy remains available to algorithms that traverse it. Rebuilding it
 uses `rebuild_density_hierarchy` directly and returns only `DensityHierarchy`,
 leaving the original voxel storage and default hierarchy unchanged.
 
-`scene/gpu_volumes.hpp` exposes an immutable shared runtime owner
+`scene/volume_resources.hpp` exposes an immutable shared runtime owner
 and a span-based upload interface, with validation, shared asset uploads and
 metrics implemented in `sowilo_volume_assembly`.
 Renderer preparation uses `upload_compact_volumes`: `volume_arena.cpp` packs
@@ -43,12 +43,15 @@ transport entry points. Region count changes table rows rather than descriptor
 count or recorded loops. The captured-region uploader and its field/phase/density
 helpers live in `tests/reference/` and the test-only `sowilo_volume_reference`
 library for independent HG/dual-HG comparisons. Production headers expose no
-legacy GPU descriptors. `region_plan.hpp` provides CPU-only region metadata for
+legacy resource descriptors. `region_plan.hpp` provides CPU-only region metadata for
 arena cells, flags and the shared emission proposal planner. Representation, addressing and
 overflow behavior are documented in [volume-aggregate.md](volume-aggregate.md).
 The renderer passes only media and regions. Light bounds and upload share CPU
 region queries while retaining their existing validation policies and transform
 evaluation order.
+
+Startup resource counts report the total volume allocation as
+`volume_device_bytes`.
 
 Device-side `scene/query/medium_ray_query.hpp` separates immutable local transforms
 from cursor-owned active sets, density caches and numerical failure state. `transport/traversal.hpp` assembles estimator intervals over scene cursors and sums

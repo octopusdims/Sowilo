@@ -1,6 +1,6 @@
 # The descriptor uploader and DSL oracle are test-only. Production consumers
 # see only runtime tables and the CPU region/emission planners.
-add_library(sowilo_volume_reference STATIC reference/gpu_volumes.cpp
+add_library(sowilo_volume_reference STATIC reference/volumes.cpp
     reference/emitter_distribution.cpp reference/field_sampling.cpp)
 target_include_directories(sowilo_volume_reference PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sowilo_volume_reference PUBLIC sowilo_volume_assembly PRIVATE sowilo_volume_data)
@@ -35,8 +35,8 @@ set(volume_headers
     renderer/resources.hpp
     renderer/path_renderer.hpp
     scene/aggregate.hpp
-    scene/gpu_volume_tables.hpp
-    scene/gpu_volumes.hpp
+    scene/volume_tables.hpp
+    scene/volume_resources.hpp
     scene/placed_volume.hpp
     scene/region.hpp
     scene/region_plan.hpp

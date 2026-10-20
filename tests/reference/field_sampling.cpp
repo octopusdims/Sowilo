@@ -70,9 +70,9 @@ void FieldUploadCache::register_asset(const FieldAsset &asset, runes::Buffer<std
     const auto [it, inserted] = assets.try_emplace(&asset, std::move(buffer));
     if (inserted) bytes += asset.nano.words.size() * sizeof(std::uint32_t);
 }
-GpuField upload_field(const VolumeFieldRef &field, FieldUploadCache &cache) {
+ReferenceField upload_field(const VolumeFieldRef &field, FieldUploadCache &cache) {
     validate_volume_field(field);
-    GpuField result;
+    ReferenceField result;
     result.type = field->type;
     result.lower = field->lower;
     result.upper = field->upper;
@@ -111,12 +111,12 @@ GpuField upload_field(const VolumeFieldRef &field, FieldUploadCache &cache) {
     }
     return result;
 }
-GpuField bind_field(const GpuField &field, const Mat4 &query_to_material) {
+ReferenceField bind_field(const ReferenceField &field, const Mat4 &query_to_material) {
     (void)inverse_affine(query_to_material);
     if (field.constant) return field;
-    if (!field.expression) throw std::invalid_argument("GPU volume field has no prepared expression");
+    if (!field.expression) throw std::invalid_argument("reference volume field has no prepared expression");
     if (query_to_material.columns == field.expression->query_to_material.columns) return field;
-    GpuField result = field;
+    ReferenceField result = field;
     auto rebound = std::make_shared<PreparedVolumeField>(*field.expression);
     for (auto &node : rebound->nodes)
         if (node.source->op == VolumeFieldOp::Grid && !node.source->constant()) {

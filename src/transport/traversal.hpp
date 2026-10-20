@@ -78,11 +78,11 @@ class Walker {
     TrackingCursor cursor_;
 
   public:
-    Walker(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
+    Walker(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
                   U medium = UInt{0u}, bool emission = false, QueryStatistics *statistics = nullptr,
                   bool control = true, QueryRole role = QueryRole::Transport)
         : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, control, role) {}
-    Walker(const GpuVolumes &volumes, V3 o, V3 d, F limit, U medium = UInt{0u}, bool emission = false,
+    Walker(const VolumeResources &volumes, V3 o, V3 d, F limit, U medium = UInt{0u}, bool emission = false,
            QueryStatistics *statistics = nullptr, bool control = true, QueryRole role = QueryRole::Transport)
         : Walker(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
                  o, d, limit, medium, emission, statistics, control, role) {}

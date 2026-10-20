@@ -68,14 +68,14 @@ VolumeRecordingCapabilities recording_capabilities(const HostVolumeTables &table
     return recording;
 }
 } // namespace
-GpuVolumeTables upload_volume_tables(const runes::Device &device, const ValidatedHostVolumeTables &validated) {
+VolumeTables upload_volume_tables(const runes::Device &device, const ValidatedHostVolumeTables &validated) {
     const auto &owned = validated.tables();
     const auto recording = recording_capabilities(owned);
     return {check_runes(device.create_buffer<std::uint32_t>(owned.words), "upload volume NanoVDB arena"),
             check_runes(device.create_buffer<runes::uint4>(owned.meta), "upload volume index tables"),
             check_runes(device.create_buffer<runes::float4>(owned.values), "upload volume value tables"), recording};
 }
-GpuVolumeTables upload_volume_tables(const runes::Device &device, HostVolumeTables tables) {
+VolumeTables upload_volume_tables(const runes::Device &device, HostVolumeTables tables) {
     return upload_volume_tables(device, ValidatedHostVolumeTables(std::move(tables)));
 }
 } // namespace sowilo

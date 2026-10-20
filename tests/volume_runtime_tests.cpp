@@ -1,4 +1,4 @@
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "scene/volume_arena.hpp"
 #include "transport/traversal.hpp"
 #include "reference/volume_traversal.hpp"
@@ -59,8 +59,8 @@ VolumeControlSettings control_settings() {
 }
 struct RuntimeScene {
     HostVolumeTables host;
-    GpuVolumeTables tables;
-    GpuVolumeAggregate aggregate, emitters;
+    VolumeTables tables;
+    VolumeAggregateResources aggregate, emitters;
     RuntimeScene(Device &device, std::span<const Medium> media, std::span<const Volume> regions,
                  VolumeControlSettings control = {})
         : host(pack_volume_tables(media, regions, control)), tables(upload_volume_tables(device, host)),
@@ -1067,7 +1067,7 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         std::cout << "runtime regions=" << count << " IR_nodes=" << nodes << " captures=" << captures
                   << " bounds_tests=" << result[0] << " leaf_visits=" << result[1] << " active=" << result[2]
                   << " table_bytes=" << table_bytes << " aggregate_bytes=" << scene.aggregate.bytes
-                  << " gpu_bytes=" << (table_bytes + scene.aggregate.bytes + scene.emitters.bytes)
+                  << " device_bytes=" << (table_bytes + scene.aggregate.bytes + scene.emitters.bytes)
                   << " compile_ms=" << compile_ms << " queries=" << query_count
                   << " mean_gpu_ms=" << (gpu_timing && repetitions > 1 ? gpu_ms / double(repetitions - 1) : -1.)
                   << '\n';

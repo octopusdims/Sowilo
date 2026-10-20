@@ -33,7 +33,7 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
     result.tables = upload_volume_tables(device, validated);
     result.aggregate = upload_volume_aggregate(device, aggregate);
     result.emitter_aggregate = upload_volume_aggregate(device, emitters);
-    result.gpu_bytes = result.table_bytes + result.aggregate.bytes + result.emitter_aggregate.bytes;
+    result.device_bytes = result.table_bytes + result.aggregate.bytes + result.emitter_aggregate.bytes;
     if (metrics) {
         metrics->count("volume_regions", result.region_count);
         metrics->count("volume_emitters", result.emitter_count);
@@ -44,7 +44,7 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
         metrics->count("volume_table_bytes", result.table_bytes);
         metrics->count("volume_aggregate_bytes", result.aggregate.bytes);
         metrics->count("volume_emitter_aggregate_bytes", result.emitter_aggregate.bytes);
-        metrics->count("volume_gpu_bytes", result.gpu_bytes);
+        metrics->count("volume_device_bytes", result.device_bytes);
         metrics->count("volume_resource_count", 7u);
         metrics->peak("volume_aggregate_depth", aggregate.maximum_depth);
     }

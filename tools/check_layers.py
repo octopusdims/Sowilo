@@ -111,7 +111,7 @@ def main() -> int:
                 if family not in {"sequence", "light", "filter"} or not permitted:
                     errors.append(f"sampler domain boundary: {rel} -> {dependency}")
             if domain == "light" and dep == "scene" and dependency not in {
-                "scene/gpu_volume_tables.hpp", "scene/aggregate.hpp"
+                "scene/volume_tables.hpp", "scene/aggregate.hpp"
             } and not dependency.startswith("scene/query/"):
                 errors.append(f"light depends on scene construction: {rel} -> {dependency}")
             if rel.startswith("scene/query/") and dep in {"transport", "integrator", "renderer", "app"}:

@@ -1,4 +1,4 @@
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "scene/region.hpp"
 #include "medium/blackbody.hpp"
 #include "reference/emitter_distribution.hpp"
@@ -85,8 +85,8 @@ Vec3 midpoint(Vec3 lo, Vec3 hi) {
 struct ComposedBuffers {
     runes::Buffer<runes::float3> bounds, control;
 };
-ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density, const GpuVolume &v,
-                                       double diagonal, LegacyGpuVolumes &result) {
+ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density, const ReferenceVolume &v,
+                                       double diagonal, ReferenceVolumes &result) {
     std::vector<runes::float3> bounds(density.nodes.size() * 3), control(density.nodes.size());
     const float lo[]{v.extinction_lower[0], v.extinction_lower[1], v.extinction_lower[2]};
     const float hi[]{v.sigma_t[0], v.sigma_t[1], v.sigma_t[2]};
@@ -116,11 +116,11 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
 }
 } // namespace
 
-LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Medium> media,
+ReferenceVolumes upload_volumes(const runes::Device &device, std::span<const Medium> media,
                                 std::span<const Volume> regions, StartupMetrics *metrics,
                                 VolumeControlSettings settings) {
     StartupTimer timer{metrics, "volume_upload"};
-    LegacyGpuVolumes result;
+    ReferenceVolumes result;
     std::map<const DensityGrid *, GridBuffers> shared;
     FieldUploadCache fields(device);
     using ControlKey = std::tuple<const DensityGrid *, double, double, double, double>;
@@ -153,7 +153,7 @@ LegacyGpuVolumes upload_volumes(const runes::Device &device, std::span<const Med
         const bool thermal = medium.temperature_grid && medium.emission_scale > 0.f && has_absorption;
         const bool emissive = std::max({medium.emission[0], medium.emission[1], medium.emission[2]}) > 0.f || thermal;
         if (extinction == 0.f && !emissive) return;
-        GpuVolume v;
+        ReferenceVolume v;
         v.emissive = emissive;
         v.world_to_local = inverse_affine(region.object_to_world);
         v.bounds = region.bounds;

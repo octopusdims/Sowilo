@@ -69,7 +69,7 @@ void visit_straight_medium_segments(const GeometryResources &scene, const Materi
            });
 }
 
-inline Float3 connection_transmittance(const GeometryResources &scene, const MaterialResources &materials, const GpuVolumes &volumes,
+inline Float3 connection_transmittance(const GeometryResources &scene, const MaterialResources &materials, const VolumeResources &volumes,
                                        const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed,
                                        Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
                                        volume::TransmittanceMethod method = {},

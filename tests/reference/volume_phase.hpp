@@ -16,7 +16,7 @@ class PhaseMixture {
     Var<float> proposal_scale = 0.f, proposal_total = 0.f;
     Var<float> proposal_moment = 0.f;
     bool prepare_proposal_moment_;
-    void add(const GpuVolume &v, V3 local, F density) {
+    void add(const ReferenceVolume &v, V3 local, F density) {
         const auto coefficient = scattering_at(v, local, density);
         total.store(total.load() + coefficient);
         proposal_scale.store(maximum(proposal_scale.load(), maximum_component(coefficient)));
@@ -56,7 +56,7 @@ class PhaseMixture {
   public:
     // Use a RayPoint for sampled events so distance weights and phase support
     // share exactly the same coordinate arithmetic and half-open ray interval.
-    PhaseMixture(const LegacyGpuVolumes &volumes, const RayPoint &point, const UInt &medium = UInt{0u},
+    PhaseMixture(const ReferenceVolumes &volumes, const RayPoint &point, const UInt &medium = UInt{0u},
                  bool prepare_proposal_moment = false)
         : prepare_proposal_moment_(prepare_proposal_moment) {
         for (const auto &v : volumes.regions) {
@@ -66,7 +66,7 @@ class PhaseMixture {
         }
         prepare_proposal();
     }
-    PhaseMixture(const LegacyGpuVolumes &volumes, V3 position, const UInt &medium = UInt{0u},
+    PhaseMixture(const ReferenceVolumes &volumes, V3 position, const UInt &medium = UInt{0u},
                  bool prepare_proposal_moment = false)
         : prepare_proposal_moment_(prepare_proposal_moment) {
         for (const auto &v : volumes.regions) {

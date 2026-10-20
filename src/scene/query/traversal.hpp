@@ -6,7 +6,7 @@ class MediumTraversal {
     MediumRayQuery query_;
     MediumTraversalCursor cursor_;
   public:
-    MediumTraversal(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u},
+    MediumTraversal(const VolumeResources &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u},
                     bool emission = false, QueryStatistics *statistics = nullptr, QueryRole role = QueryRole::Transport)
         : query_(volumes, origin, direction, limit, medium, emission), cursor_(query_, statistics, true, role) {}
     const MediumRayQuery &query() const { return query_; }

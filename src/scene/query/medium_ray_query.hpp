@@ -1,11 +1,11 @@
 #pragma once
 #include "scene/query/region_geometry.hpp"
 #include "scene/query/ray_query_types.hpp"
-#include "scene/gpu_volumes.hpp"
+#include "scene/volume_resources.hpp"
 #include <stdexcept>
 
 namespace sowilo::dsl::volume {
-inline const RuntimeVolumes &require_runtime_volumes(const GpuVolumes &volumes) {
+inline const RuntimeVolumes &require_runtime_volumes(const VolumeResources &volumes) {
     if (!volumes.runtime) throw std::invalid_argument("production volume queries require compact runtime tables");
     return *volumes.runtime;
 }
@@ -18,8 +18,8 @@ enum class QueryRole { Extinction, Transport };
 // prepared events own independent RuntimeRayQueryState objects; sharing this
 // descriptor never shares caches or numerical failure state.
 class MediumRayQuery {
-    const GpuVolumeTables &tables_;
-    const GpuVolumeAggregate &aggregate_;
+    const VolumeTables &tables_;
+    const VolumeAggregateResources &aggregate_;
     Float3 origin_, direction_;
     Float limit_;
     UInt medium_;
@@ -27,23 +27,23 @@ class MediumRayQuery {
     Var<bool> geometry_failed_ = false;
 
   public:
-    MediumRayQuery(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u}, bool emission = false)
+    MediumRayQuery(const VolumeResources &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u}, bool emission = false)
         : MediumRayQuery(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
                          origin, direction, limit, medium, emission) {}
-    MediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
+    MediumRayQuery(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
                           U medium = UInt{0u}, bool emission = false)
         : tables_(tables), aggregate_(aggregate), origin_(o), direction_(d), limit_(limit), medium_(medium),
           include_emission_(emission) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(o) | !finite3(d) | !isfinite(limit) | (limit < 0.f));
     }
-    MediumRayQuery(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
+    MediumRayQuery(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 position,
                           U medium = UInt{0u}, bool emission = false)
         : tables_(tables), aggregate_(aggregate), origin_(position), direction_(runes::float3{}), limit_(0.f),
           medium_(medium), include_emission_(emission), point_query_(true) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(position));
     }
-    const GpuVolumeTables &tables() const { return tables_; }
-    const GpuVolumeAggregate &aggregate() const { return aggregate_; }
+    const VolumeTables &tables() const { return tables_; }
+    const VolumeAggregateResources &aggregate() const { return aggregate_; }
     const Float3 &origin() const { return origin_; }
     const Float3 &direction() const { return direction_; }
     const Float &limit() const { return limit_; }

@@ -15,7 +15,7 @@ double determinant(const Mat4 &m) {
 }
 } // namespace
 
-VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v, const Medium &medium) {
+VolumeEmissionProposal make_volume_emission_proposal(const ReferenceVolume &v, const Medium &medium) {
     VolumeRegionPlan plan;
     plan.world_to_local = v.world_to_local;
     plan.bounds = v.bounds;
@@ -35,7 +35,7 @@ VolumeEmissionProposal make_volume_emission_proposal(const GpuVolume &v, const M
 }
 
 void upload_volume_emitters(const runes::Device &device, std::span<const VolumeEmissionProposal> proposals,
-                            LegacyGpuVolumes &volumes) {
+                            ReferenceVolumes &volumes) {
     double total = 0.;
     for (const auto &p : proposals)
         if (!p.mass.empty()) total += p.mass[0];

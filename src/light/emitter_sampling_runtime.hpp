@@ -1,15 +1,15 @@
 #pragma once
 #include "light/emitter_record.hpp"
-#include "scene/gpu_volume_tables.hpp"
+#include "scene/volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "light/emitter_query_types.hpp"
 #include "core/numerical_diagnostics.hpp"
 
 namespace sowilo::dsl::volume {
 struct TableEmitter {
-    const GpuVolumeTables &tables;
+    const VolumeTables &tables;
     Var<std::uint32_t> nodes, node_count, value_base;
-    TableEmitter(const GpuVolumeTables &t, U id) : tables(t), nodes(0u), node_count(0u), value_base(0u) {
+    TableEmitter(const VolumeTables &t, U id) : tables(t), nodes(0u), node_count(0u), value_base(0u) {
         const auto header = tables.meta->read(2u);
         const auto row = tables.meta->read(extract<0>(header) + id);
         nodes.store(extract<0>(row));
@@ -26,7 +26,7 @@ struct TableEmitter {
 // additive root zero. Physical boundary activation never restricts q_V: its
 // marginal includes every proposed emitter, including unbounded boundary media
 // carrying finite proposal boxes and independent source-only regions.
-inline Pdf runtime_emission_direction_pdf(const GpuVolumeTables &tables, const GpuVolumeAggregate &emitter_aggregate,
+inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const VolumeAggregateResources &emitter_aggregate,
                                           V3 reference, V3 wi, Var<std::uint32_t> &invalid) {
     Var<float> pdf = 0.f;
     const auto emitters = extract<1>(tables.meta->read(2u));
@@ -113,8 +113,8 @@ inline Pdf runtime_emission_direction_pdf(const GpuVolumeTables &tables, const G
     return solid_angle_pdf(pdf.load());
 }
 
-inline EmissionDirectionSample runtime_sample_emission_direction(const GpuVolumeTables &tables,
-                                                                 const GpuVolumeAggregate &emitter_aggregate,
+inline EmissionDirectionSample runtime_sample_emission_direction(const VolumeTables &tables,
+                                                                 const VolumeAggregateResources &emitter_aggregate,
                                                                  V3 reference, Var<std::uint32_t> &state,
                                                                  Var<std::uint32_t> &invalid) {
     EmissionDirectionSample result;

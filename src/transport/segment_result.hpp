@@ -31,7 +31,7 @@ inline MediumContinuation medium_continuation(const Collision &collision, V3 bet
         });
     return result;
 }
-inline MediumSegmentResult sample_collision_segment(const GpuVolumes &volumes, V3 origin, V3 direction, F limit,
+inline MediumSegmentResult sample_collision_segment(const VolumeResources &volumes, V3 origin, V3 direction, F limit,
                                                     V3 incident, UInt seed, Var<std::uint32_t> &invalid, UInt medium,
                                                     QueryStatistics *queries = nullptr,
                                                     TrackingEventStatistics *events = nullptr,

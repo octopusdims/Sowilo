@@ -12,7 +12,7 @@ namespace sowilo::dsl::volume::reference {
 // q_omega(w) = integral q_V(x+t*w) t^2 dt.
 // Every overlapping cell/emitter contributes. Neither a sampled endpoint PDF
 // nor q_V*r^2 at one point is a solid-angle PDF suitable for angular MIS.
-inline Pdf emission_direction_pdf(const LegacyGpuVolumes &volumes, V3 reference, V3 wi, Var<std::uint32_t> &invalid) {
+inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, V3 reference, V3 wi, Var<std::uint32_t> &invalid) {
     Var<float> pdf = 0.f;
     for (const auto &emitter : volumes.emitters) {
         const auto origin = transformed(emitter.world_to_unit, reference, true);
@@ -92,7 +92,7 @@ inline Pdf emission_direction_pdf(const LegacyGpuVolumes &volumes, V3 reference,
     return solid_angle_pdf(pdf.load());
 }
 
-inline EmissionDirectionSample sample_emission_direction(const LegacyGpuVolumes &volumes, V3 reference,
+inline EmissionDirectionSample sample_emission_direction(const ReferenceVolumes &volumes, V3 reference,
                                                          Var<std::uint32_t> &state, Var<std::uint32_t> &invalid) {
     EmissionDirectionSample result;
     const auto choice = random(state), x = random(state), y = random(state), z = random(state);

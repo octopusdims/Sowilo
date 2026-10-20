@@ -170,7 +170,7 @@ try:
         if "volume_asset_bytes" in counts:
             required = ("volume_asset_bytes", "volume_field_program_bytes", "volume_cell_bytes",
                         "volume_table_bytes", "volume_aggregate_bytes", "volume_emitter_aggregate_bytes",
-                        "volume_emitter_bytes", "volume_gpu_bytes")
+                        "volume_emitter_bytes", "volume_device_bytes")
             assert all(key in counts for key in required), "compact upload omitted resource costs"
             assert all(isinstance(counts[key], int) and counts[key] >= 0 for key in required)
             assert counts["volume_asset_bytes"] > 0 and counts["volume_cell_bytes"] > 0

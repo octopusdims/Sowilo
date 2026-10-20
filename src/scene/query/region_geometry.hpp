@@ -2,7 +2,7 @@
 #include "core/numerical_diagnostics.hpp"
 #include "medium/density_runtime.hpp"
 #include "scene/aggregate.hpp"
-#include "scene/gpu_volume_tables.hpp"
+#include "scene/volume_tables.hpp"
 #include <limits>
 #include <utility>
 
@@ -82,7 +82,7 @@ struct RuntimeRayRegionGeometry {
 // The narrowed interval is also used at every BVH branch, so off-point regions
 // are pruned before their field/density/region metadata is consulted.
 template <class Visitor>
-void visit_runtime_aggregate_window(const GpuVolumeAggregate &aggregate, V3 origin, V3 direction, F lower, F upper,
+void visit_runtime_aggregate_window(const VolumeAggregateResources &aggregate, V3 origin, V3 direction, F lower, F upper,
                                     U medium, bool active_only, Visitor &&visitor,
                                     Var<std::uint32_t> *bounds_tests = nullptr,
                                     Var<std::uint32_t> *leaf_visits = nullptr, const Var<float> *nearest = nullptr) {
@@ -90,7 +90,7 @@ void visit_runtime_aggregate_window(const GpuVolumeAggregate &aggregate, V3 orig
                         std::forward<Visitor>(visitor), bounds_tests, leaf_visits, lower, nearest);
 }
 template <class Visitor>
-void visit_runtime_ray_regions(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 o, V3 d, F limit,
+void visit_runtime_ray_regions(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
                                U medium, Visitor &&visitor) {
     visit_runtime_aggregate_window(aggregate, o, d, Float{0.f}, limit, medium, false, [&](UInt id, F, F) {
         RuntimeRayRegionGeometry ray(TableRegion{tables, id}, o, d, limit, medium);
@@ -98,7 +98,7 @@ void visit_runtime_ray_regions(const GpuVolumeTables &tables, const GpuVolumeAgg
     });
 }
 template <class Visitor>
-void visit_runtime_ray_point(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 origin,
+void visit_runtime_ray_point(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 origin,
                              V3 direction, F limit, F distance, U medium, Visitor &&visitor) {
     visit_aggregate_ray(
         aggregate, origin, direction, distance, medium,
@@ -109,7 +109,7 @@ void visit_runtime_ray_point(const GpuVolumeTables &tables, const GpuVolumeAggre
         nullptr, nullptr, distance);
 }
 template <class Visitor>
-void visit_runtime_point_regions(const GpuVolumeTables &tables, const GpuVolumeAggregate &aggregate, V3 position,
+void visit_runtime_point_regions(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 position,
                                  U medium, Visitor &&visitor) {
     visit_aggregate_point(aggregate, position, medium, [&](UInt id) {
         RuntimeRayRegionGeometry ray(TableRegion{tables, id}, position, Float3{runes::float3{}}, Float{0.f}, medium,

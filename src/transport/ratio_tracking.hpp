@@ -3,7 +3,7 @@
 #include "transport/settings.hpp"
 
 namespace sowilo::dsl::volume::detail {
-inline Float3 tracking_transmittance(const GpuVolumes &volumes, V3 origin, V3 direction, F limit, UInt seed,
+inline Float3 tracking_transmittance(const VolumeResources &volumes, V3 origin, V3 direction, F limit, UInt seed,
                                      Var<std::uint32_t> &invalid, UInt medium, TransmittanceKind estimator,
                                      const TransmittanceOptions &options) {
     Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, false, QueryRole::Extinction);

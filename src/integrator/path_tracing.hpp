@@ -92,7 +92,7 @@ inline void apply_path_roulette(const Var<std::uint32_t> &bounce, const path_sam
 // Callbacks retain the different phase/BSDF support, origin and medium rules.
 // Sampling stays inside the caller's original host and DSL conditions.
 template <typename Connect>
-void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sampler, Var<std::uint32_t> &invalid,
+void connect_volume_emitters(const VolumeResources &volumes, V3 position, Sampler &sampler, Var<std::uint32_t> &invalid,
                              Connect connect) {
     sampler.event("emission-connection");
     Var<std::uint32_t> source_state = sampler.next_raw();
@@ -103,7 +103,7 @@ void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sa
 // Shared emitter-connection seeds and radiance. Surface and volume keep their
 // own branch conditions, weights, diagnostics, and statistics.
 template <class Add>
-void connect_emission_radiance(const GeometryResources &scene, const MaterialResources &materials, const GpuVolumes &volumes,
+void connect_emission_radiance(const GeometryResources &scene, const MaterialResources &materials, const VolumeResources &volumes,
                                V3 origin, V3 wi, F cone_width, F cone_spread, UInt medium,
                                Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
                                volume::QueryStatistics *statistics,

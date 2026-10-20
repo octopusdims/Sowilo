@@ -3,7 +3,7 @@
 #include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
 #include "film_snapshot.hpp"
-#include "reference/gpu_volumes.hpp"
+#include "reference/volumes.hpp"
 #include "reference/density_sampling.hpp"
 #include "transport/delta_tracking.hpp"
 #include "transport/transmittance.hpp"
@@ -691,7 +691,7 @@ void majorant_violation(Device &device) {
     const auto resources = prepare_render_resources(device, host, settings);
     std::cout << "majorant production resources-complete" << std::endl;
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     std::cout << "majorant production constructor-start" << std::endl;
     PathRenderer invalid_render(device, geometry, resources, 1, 1, settings);
@@ -785,14 +785,14 @@ void traversal_intervals(Device &device) {
     std::vector<uint4> nodes{{std::bit_cast<std::uint32_t>(2.f), 1u, 0u, 0u}};
     for (unsigned child = 0; child < 8; ++child)
         nodes.push_back({std::bit_cast<std::uint32_t>(child < 4 ? 1.f : 2.f), 0u, 0u, 0u});
-    GpuVolume region;
+    ReferenceVolume region;
     region.grid = true;
     region.bounds = {{0, 0, 0}, {2, 2, 2}};
     region.sigma_a = {1, 1, 1};
     region.control_bounds = region.bounds;
     region.majorants = require(device.create_buffer<uint4>(nodes));
     region.residual_control = require(device.create_buffer<float3>(std::vector<float3>(nodes.size())));
-    const LegacyGpuVolumes volumes{.regions = {region}};
+    const ReferenceVolumes volumes{.regions = {region}};
     struct Case {
         float3 origin, direction;
         std::vector<float> ends, majorants;
@@ -908,7 +908,7 @@ void inactive_regions(Device &device) {
     }
 }
 void upload_contract(Device &device) {
-    GpuVolumes handle;
+    VolumeResources handle;
     check(handle.empty() && !handle.emissive() && !handle.scattering(), "default handle capabilities");
     {
         auto source = slab();
@@ -1004,7 +1004,7 @@ void renders(Device &device, bool native) {
     check(!geometry.accel.valid(), "pure volume scene built an acceleration structure");
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer full(device, geometry, resources, 2, 2, settings);
     (void)full.render_batch(4);
@@ -1022,7 +1022,7 @@ void renders(Device &device, bool native) {
     host.camera.target = {0, 0, 2};
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer inside(device, geometry, resources, 1, 1, settings);
     (void)inside.render_batch(1);
@@ -1030,7 +1030,7 @@ void renders(Device &device, bool native) {
     host.volumes[0].object_to_world(2, 2) = 2.f;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer scaled(device, geometry, resources, 1, 1, settings);
     (void)scaled.render_batch(1);
@@ -1045,7 +1045,7 @@ void renders(Device &device, bool native) {
     settings.depth = 16;
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer furnace(device, geometry, resources, 4, 4, settings);
     const auto timing = furnace.render_batch(native ? 512 : 32);
@@ -1065,7 +1065,7 @@ void renders(Device &device, bool native) {
         settings.depth = 0;
         resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+        static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                       "renderer resources retained legacy volume descriptors");
         PathRenderer mixed(device, geometry, resources, 2, 2, settings);
         (void)mixed.render_batch(2);
@@ -1085,7 +1085,7 @@ void renders(Device &device, bool native) {
         resources = prepare_render_resources(device, host, settings);
         check(resources.volumes.empty() && !resources.volumes.runtime,
               "clear renderer allocated volume transport resources");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+        static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                       "renderer resources retained legacy volume descriptors");
         PathRenderer clear(device, geometry, resources, 4, 4, settings);
         (void)clear.render_batch(256);
@@ -1094,7 +1094,7 @@ void renders(Device &device, bool native) {
         host.volumes.push_back({.name = "slab", .medium_index = 0, .bounds = {{-20, -20, 1}, {20, 20, 2}}});
         resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+        static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                       "renderer resources retained legacy volume descriptors");
         PathRenderer filtered(device, geometry, resources, 4, 4, settings);
         (void)filtered.render_batch(256);
@@ -1124,7 +1124,7 @@ void absorption_primary(Device &device) {
             .seed = 7541, .depth = 0, .transmittance = estimator, .volume_sampling = VolumeSamplingKind::Collision};
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+        static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                       "renderer resources retained legacy volume descriptors");
         PathRenderer integrator(device, geometry, resources, 32, 32, settings);
         (void)integrator.render_batch(1);
@@ -1164,7 +1164,7 @@ void mesh_boundaries(Device &device) {
     auto render = [&] {
         auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+        static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                       "renderer resources retained legacy volume descriptors");
         PathRenderer integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
@@ -1195,7 +1195,7 @@ void mesh_boundaries(Device &device) {
     expected(render(), 2, 2, "mirrored boundary and misleading shading normals");
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     auto out = device.create_buffer<float3>(3);
     auto errors = device.create_buffer<std::uint32_t>(3);
@@ -1245,7 +1245,7 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer glass(device, geometry, resources, 4, 4, settings);
     (void)glass.render_batch(4096);
@@ -1298,7 +1298,7 @@ void mesh_boundaries(Device &device) {
     geometry = upload_scene(device, host);
     resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-    static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+    static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
     PathRenderer clipped(device, geometry, resources, 4, 4, settings);
     (void)clipped.render_batch(4096);
@@ -1329,7 +1329,7 @@ void volume_emission(Device &device, unsigned count) {
     auto render = [&] {
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
-        static_assert(!test_has_legacy_volume_descriptors<GpuVolumes>,
+        static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                       "renderer resources retained legacy volume descriptors");
         PathRenderer integrator(device, geometry, resources, 2, 2, settings);
         (void)integrator.render_batch(2);
@@ -1398,7 +1398,7 @@ void volume_emission(Device &device, unsigned count) {
             const auto id = dispatch_id().x;
             Var<std::uint32_t> invalid = 0u;
             const Float3 direction = float3{0, 0, 1};
-            auto integrate = [&](const GpuVolumes &volumes, V3 origin, F distance) {
+            auto integrate = [&](const VolumeResources &volumes, V3 origin, F distance) {
                 Var<runes::float3> beta = float3{1, 1, 1}, emitted = float3{};
 
                 (void)volume::sample(volumes, origin, direction, distance, beta, sampling::pcg_hash(id), invalid,
@@ -1451,7 +1451,7 @@ void emission_independent_transport(Device &device) {
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
         const Float3 origin = float3{3, 3, 1}, direction = float3{0, 0, 1};
-        auto evaluate = [&](const GpuVolumes &volumes, unsigned side) {
+        auto evaluate = [&](const VolumeResources &volumes, unsigned side) {
             const auto index = (id * 2u + side) * fields;
             const auto seed = sampling::pcg_hash(id);
             out.write(index, volume::transmittance(volumes, origin, direction, Float{5.f}, seed, invalid));

@@ -9,8 +9,8 @@ inline constexpr unsigned runtime_active_capacity = volume_table::logical_region
 // Mutable active-set, interval certificates and density accessor state. One
 // owner per traversal cursor/event; methods cannot mutate a const query.
 class RuntimeRayQueryState {
-    const GpuVolumeTables &tables_;
-    const GpuVolumeAggregate &aggregate_;
+    const VolumeTables &tables_;
+    const VolumeAggregateResources &aggregate_;
     const Float3 &origin_, &direction_;
     const Float &limit_;
     const UInt &medium_;

@@ -27,13 +27,13 @@ struct HostVolumeAggregate {
     std::vector<runes::float4> bounds;
     std::uint32_t region_count{}, node_count{}, maximum_depth{};
 };
-struct GpuVolumeAggregate {
+struct VolumeAggregateResources {
     runes::Buffer<runes::uint4> meta;
     runes::Buffer<runes::float4> bounds;
     std::uint64_t bytes{};
 };
 [[nodiscard]] HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion>, std::uint32_t medium_count);
-[[nodiscard]] GpuVolumeAggregate upload_volume_aggregate(const runes::Device &, const HostVolumeAggregate &);
+[[nodiscard]] VolumeAggregateResources upload_volume_aggregate(const runes::Device &, const HostVolumeAggregate &);
 // Branch nodes store this sentinel instead of a region id. It is also the uint32 index limit.
 inline constexpr std::uint32_t aggregate_branch = ~std::uint32_t{0};
 // Near-first traversal keeps one pending far child per level. Upload rejects deeper trees.
@@ -189,7 +189,7 @@ inline AggregateInterval aggregate_interval(V3 origin, V3 direction, F limit, V3
 // The broad phase is closed and rounded outwards; the region query retains its
 // original local-frame arithmetic and half-open physical support contract.
 template <class Visitor>
-void visit_aggregate_ray(const GpuVolumeAggregate &aggregate, V3 origin, V3 direction, F limit, U medium,
+void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V3 direction, F limit, U medium,
                          Visitor &&visitor, Var<std::uint32_t> *bounds_tests = nullptr,
                          Var<std::uint32_t> *leaf_visits = nullptr, F begin = Float{0.f},
                          const Var<float> *nearest = nullptr) {
@@ -311,7 +311,7 @@ void visit_aggregate_ray(const GpuVolumeAggregate &aggregate, V3 origin, V3 dire
     });
 }
 template <class Visitor>
-void visit_aggregate_point(const GpuVolumeAggregate &aggregate, V3 position, U medium, Visitor &&visitor,
+void visit_aggregate_point(const VolumeAggregateResources &aggregate, V3 position, U medium, Visitor &&visitor,
                            Var<std::uint32_t> *bounds_tests = nullptr, Var<std::uint32_t> *leaf_visits = nullptr) {
     visit_aggregate_ray(
         aggregate, position, Float3{runes::float3{}}, Float{0.f}, medium, [&](UInt id, F, F) { visitor(id); },

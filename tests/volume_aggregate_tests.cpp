@@ -458,7 +458,7 @@ void groups_and_empty(Device &device) {
         using namespace sowilo::dsl;
         using namespace sowilo::dsl::volume;
         Var<std::uint32_t> callbacks = 0u;
-        const GpuVolumeAggregate absent;
+        const VolumeAggregateResources absent;
         visit_aggregate_ray(absent, Float3{float3{}}, Float3{float3{1, 0, 0}}, Float{1.f}, UInt{0u},
                             [&](UInt, F, F) { callbacks.store(callbacks.load() + (1u)); });
         visit_aggregate_point(absent, Float3{float3{}}, UInt{0u},

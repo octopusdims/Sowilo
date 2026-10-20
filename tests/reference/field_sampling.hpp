@@ -19,7 +19,7 @@ struct PreparedVolumeField {
     std::vector<Node> nodes; // Topological order; shared inputs are evaluated once.
     Mat4 query_to_material = runes::identity_matrix<4>();
 };
-struct GpuField {
+struct ReferenceField {
     VolumeFieldType type = VolumeFieldType::Scalar;
     Vec3 lower{}, upper{};
     bool constant = true;
@@ -30,7 +30,7 @@ class FieldUploadCache {
     const runes::Device &device;
     std::map<const FieldAsset *, runes::Buffer<std::uint32_t>> assets;
     std::map<const VolumeField *, std::shared_ptr<const PreparedVolumeField>> fields;
-    friend GpuField upload_field(const VolumeFieldRef &, FieldUploadCache &);
+    friend ReferenceField upload_field(const VolumeFieldRef &, FieldUploadCache &);
 
   public:
     std::uint64_t bytes{};
@@ -38,11 +38,11 @@ class FieldUploadCache {
     runes::Buffer<std::uint32_t> asset_buffer(const FieldAsset &);
     void register_asset(const FieldAsset &, runes::Buffer<std::uint32_t>);
 };
-GpuField upload_field(const VolumeFieldRef &, FieldUploadCache &);
+ReferenceField upload_field(const VolumeFieldRef &, FieldUploadCache &);
 // Select an absolute query -> material frame. Compose all original transforms
 // in FP64 before storing a device matrix, retaining subvoxel placement offsets
-// near large translations. This shares every immutable GPU buffer.
-GpuField bind_field(const GpuField &, const Mat4 &query_to_material);
+// near large translations. This shares every immutable device buffer.
+ReferenceField bind_field(const ReferenceField &, const Mat4 &query_to_material);
 } // namespace sowilo
 
 namespace sowilo::dsl::volume {
@@ -86,10 +86,10 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
 // Material-local coordinates by default, or the query frame selected by
 // bind_field(). Region/field/grid transforms are kept
 // explicit, and attribute backgrounds remain valid outside their active voxels.
-inline Float3 field_value(const GpuField &field, V3 material_point) {
+inline Float3 field_value(const ReferenceField &field, V3 material_point) {
     if (field.constant) return Float3{(field.constant_value)};
     if (!field.expression || field.expression->nodes.empty())
-        throw std::invalid_argument("GPU volume field has no prepared expression");
+        throw std::invalid_argument("reference volume field has no prepared expression");
     std::vector<Float3> values;
     values.reserve(field.expression->nodes.size());
     for (const auto &node : field.expression->nodes) {
@@ -133,8 +133,8 @@ inline Float3 field_value(const GpuField &field, V3 material_point) {
     }
     return values.back();
 }
-inline Float field_scalar(const GpuField &field, V3 material_point) {
-    if (field.type != VolumeFieldType::Scalar) throw std::invalid_argument("GPU volume field is not scalar");
+inline Float field_scalar(const ReferenceField &field, V3 material_point) {
+    if (field.type != VolumeFieldType::Scalar) throw std::invalid_argument("reference volume field is not scalar");
     return Float{extract<0>(field_value(field, material_point))};
 }
 } // namespace sowilo::dsl::volume

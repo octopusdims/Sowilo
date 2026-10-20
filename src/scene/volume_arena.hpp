@@ -1,6 +1,6 @@
 #pragma once
 #include "core/table_encoding.hpp"
-#include "scene/gpu_volume_tables.hpp"
+#include "scene/volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/placed_volume.hpp"
 #include "medium/control_settings.hpp"
@@ -31,6 +31,6 @@ class ValidatedHostVolumeTables {
     }
     [[nodiscard]] const HostVolumeTables &tables() const { return tables_; }
 };
-[[nodiscard]] GpuVolumeTables upload_volume_tables(const runes::Device &, const ValidatedHostVolumeTables &);
-[[nodiscard]] GpuVolumeTables upload_volume_tables(const runes::Device &, HostVolumeTables);
+[[nodiscard]] VolumeTables upload_volume_tables(const runes::Device &, const ValidatedHostVolumeTables &);
+[[nodiscard]] VolumeTables upload_volume_tables(const runes::Device &, HostVolumeTables);
 } // namespace sowilo

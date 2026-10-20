@@ -26,7 +26,7 @@ template <typename Material> auto purely_specular_material(const Material &mater
 void direct_contribution(const GeometryResources &scene, const MaterialResources &materials, const Surface &surface, V3 throughput,
                          const Evaluation &bsdf, V3 wi, V3 emitted, const Pdf &light_pdf, const Ray &shadow,
                          F cone_width, F cone_spread, UInt cutout_seed, Var<runes::float3> &radiance,
-                         Var<std::uint32_t> &invalid, ShadowDiagnostic &debug, const GpuVolumes &volumes,
+                         Var<std::uint32_t> &invalid, ShadowDiagnostic &debug, const VolumeResources &volumes,
                          UInt volume_seed, UInt medium, volume::TransmittanceMethod method,
                          const volume::TransmittanceOptions &options, const runes::Float *shutter = nullptr) {
     const auto failed = SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,

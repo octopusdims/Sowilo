@@ -11,7 +11,7 @@ namespace sowilo {
 class StartupMetrics;
 
 // Production resource handle: only the runtime table representation is admitted.
-struct GpuVolumes {
+struct VolumeResources {
     std::shared_ptr<const RuntimeVolumes> runtime;
     [[nodiscard]] bool emissive() const { return runtime && runtime->emissive; }
     [[nodiscard]] bool scattering() const { return runtime && runtime->scattering; }
@@ -21,7 +21,7 @@ struct GpuVolumes {
     [[nodiscard]] bool has_emitters() const { return emitter_count() != 0; }
 };
 // Runtime tables and aggregates capture a fixed resource count.
-[[nodiscard]] GpuVolumes upload_compact_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
+[[nodiscard]] VolumeResources upload_compact_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
                                                 StartupMetrics * = nullptr, VolumeControlSettings = {});
 
 } // namespace sowilo

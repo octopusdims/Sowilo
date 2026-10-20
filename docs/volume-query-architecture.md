@@ -1,17 +1,17 @@
 # Volume queries and prepared events
 
-Production upload returns `GpuVolumes`, which holds one shared immutable runtime
+Production upload returns `VolumeResources`, which holds one shared immutable runtime
 resource. Capability summaries are read from that owner. Production query,
 traversal, phase and emitter interfaces
-use those tables directly. Descriptor-based GPU algorithms live in
-`tests/reference/` and receive `LegacyGpuVolumes`; they remain independent HG/
+use those tables directly. Descriptor-based reference algorithms live in
+`tests/reference/` and receive `ReferenceVolumes`; they remain independent HG/
 dual-HG regression oracles and do not acquire new phase models.
 
 The descriptor structs, uploader, field evaluator and emitter uploader are
 compiled only by the `sowilo_volume_reference` test library. Production public
 headers do not include that library's headers. The arena owns `VolumeRegionPlan`;
 domain encoders borrow `MediumLocalPlan` and their own table cursors, while the
-emission planner receives explicit placement. Neither needs legacy GPU resources.
+emission planner receives explicit placement. Neither needs legacy resource descriptors.
 The reference emitter adapter copies the relevant CPU fields without
 changing their arithmetic. Its phase uploader still rejects Rayleigh explicitly.
 This describes the source boundary; build and Vulkan validation results are
@@ -27,7 +27,7 @@ rendering operation; use these implementation boundaries for changes:
 | Responsibility | Implementation |
 | --- | --- |
 | Scene fields and CPU preparation | `field/`, `medium/`, `scene/volume_arena*` |
-| Packed layout and device access | `scene/gpu_volume_tables.hpp`, `field/arena_nano_reader.hpp` |
+| Packed layout and device access | `scene/volume_tables.hpp`, `field/arena_nano_reader.hpp` |
 | Pointwise fields and materials | `field/field_runtime.hpp`, `medium/material_runtime.hpp` |
 | Region geometry and aggregate visitors | `scene/query/region_geometry.hpp` |
 | Immutable ray description and query role | `scene/query/medium_ray_query.hpp` |
