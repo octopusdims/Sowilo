@@ -30,5 +30,6 @@ struct PreparedLightSampler {
 
 // BVH preparation requires environment_id to be invalid_light_id or the index
 // of an Environment entry. The environment may appear anywhere in the set.
-[[nodiscard]] PreparedLightSampler prepare_light_sampler(const runes::Device &, const LightSelectionInput &, LightSamplerKind);
+[[nodiscard]] PreparedLightSampler prepare_light_sampler(const runes::Device &, const LightSelectionInput &,
+                                                         LightSamplerKind);
 } // namespace sowilo

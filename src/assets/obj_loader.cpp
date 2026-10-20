@@ -131,7 +131,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
                     fail(where, "each triangle must consistently supply normals and UVs");
             const auto a = positions[keys[0].position], b = positions[keys[1].position],
                        c = positions[keys[2].position];
-            // No area epsilon: the GPU upload separately requires a positive,
+            // No area epsilon: the device upload separately requires a positive,
             // representable FP32 world area after the instance transform.
             if (degenerate_triangle(a, b, c))
                 fail(where, "degenerate OBJ triangle has zero area; use an explicit asset repair before loading");

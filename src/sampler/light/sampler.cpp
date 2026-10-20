@@ -147,7 +147,8 @@ BvhLightDistribution prepare_bvh(const runes::Device &device, const LightSelecti
 }
 } // namespace
 
-PreparedLightSampler prepare_light_sampler(const runes::Device &device, const LightSelectionInput &lights, LightSamplerKind kind) {
+PreparedLightSampler prepare_light_sampler(const runes::Device &device, const LightSelectionInput &lights,
+                                           LightSamplerKind kind) {
     const auto count = static_cast<std::uint32_t>(lights.lights.size());
     switch (kind) {
     case LightSamplerKind::Uniform:

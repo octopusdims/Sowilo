@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
         std::vector<Vec3> sums(count), low(count,Vec3{.01f,-.02f,.03f});
         for (std::size_t i=0;i<count;++i) sums[i]={float(i%197+1),float(i%67+1),float(i%43+1)};
         Film film{static_cast<unsigned>(count),1,std::move(sums),7,std::move(low)};
-        auto view=DeviceFilmView::upload(device,film);
+        auto view = DeviceFilmView::upload(device, film);
         auto workspace=FilmStatisticsWorkspace::create(device,count);
         auto start=Clock::now();
         FilmStatistics statistics{device,view,workspace};

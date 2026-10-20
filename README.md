@@ -114,7 +114,7 @@ or newer and a device reporting ray-tracing support. Installed dependencies can
 be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
 For Vulkan, check `sowilo --device-info --backend vulkan`; the GPU must support
 acceleration structures, ray queries and buffer device addresses.
-`--validate scenes/cornell_box/scene.json` checks a scene without creating GPU resources.
+`--validate scenes/cornell_box/scene.json` checks a scene without creating device resources.
 The Cornell and Shaderball fixtures are included; see [scene contracts](docs/scenes.md)
 and the assets' source/license records. JSON parsing uses pinned nlohmann/json 3.12.0.
 
@@ -269,7 +269,7 @@ Keep lasting usage, contracts and validation methods in Git. Store experiment
 records, logs and result images in the independent local `archive/` repository,
 which this repository ignores; generated working outputs may remain in `out/`.
 
-Develop generic GPU capabilities in Runes; implement scene and transport policy
+Develop generic backend capabilities in Runes; implement scene and transport policy
 in Sowilo. Commit and verify Runes changes before updating the submodule pointer.
 Until a referenced Runes commit is published, its Sowilo checkpoint is only
 reproducible where that commit is available locally.
@@ -281,7 +281,7 @@ The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
 `renderer`, `integrator`, `film` and `app`. `HostScene` owns validated CPU data.
 `prepare_scene_resources` assembles materials, volumes and physical lights;
 `prepare_render_resources` adds camera, film and sampling resources.
-`PathRenderer` owns execution of the recorded path kernel. GPU resources are
+`PathRenderer` owns execution of the recorded path kernel. Device resources are
 created and used through Runes. Algorithmic helpers remain independent of the
 mega-kernel's path state and scheduling.
 
@@ -312,7 +312,7 @@ files in that directory scope to preserve relative source paths.
 `scene/io/` contains private JSON and section parsers. `SceneParser` owns the
 scene, reference tables and shared asset caches, and exposes only the ordered
 `parse()` operation. Keep file/schema policy there and public CPU data in
-`scene/scene.hpp`; GPU upload remains in `scene/gpu_scene.cpp`.
+`scene/scene.hpp`; device upload remains in `scene/upload_geometry.cpp`.
 
 `app/render_options.hpp` defines application configuration independently of CLI
 parsing. `app/options.cpp` parses arguments and formats help. After the scene
@@ -324,7 +324,7 @@ shares file-name validation and UTF-8 path serialization.
 `app/main.cpp` dispatches commands, `app/render.cpp` coordinates a render, and
 `app/render_session.cpp` schedules submissions and preview. `app/render_record.cpp`
 serializes configuration and compiler diagnostics from CPU values, so its
-contracts can be tested without creating a GPU device. Shared path serialization
+contracts can be tested without creating a Runes device. Shared path serialization
 uses `core/path.hpp` to preserve UTF-8 in JSON and diagnostics.
 
 Apply the root `.clang-format` to changed C++ files. Include headers for the

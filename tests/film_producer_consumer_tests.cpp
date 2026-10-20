@@ -17,10 +17,10 @@ int main() {
         DeviceFilmView retained;
         {
             const std::vector<float3> pixels{{2,4,6}};
-            auto sums=check_runes(device.create_buffer<float3>(std::span{pixels}));
+            auto sums = check_runes(device.create_buffer<float3>(std::span{pixels}));
             const std::vector<float3> zeros(1);
-            auto residuals=check_runes(device.create_buffer<float3>(std::span{zeros}));
-            FilmPublication producer{sums,residuals,1,1};
+            auto residuals = check_runes(device.create_buffer<float3>(std::span{zeros}));
+            FilmPublication producer{sums, residuals, 1, 1};
             rejects([&]{(void)producer.view();});
             rejects([&]{producer.publish_completed(0);});
             producer.publish_completed(2);
@@ -41,14 +41,14 @@ int main() {
             check(!second.valid(),"replacement publication invalidates previous view");
             retained=producer.view();
             const std::vector<std::uint32_t> errors{1};
-            auto status=check_runes(device.create_buffer<std::uint32_t>(std::span{errors}));
-            FilmPublication failed{sums,residuals,1,1,status};
+            auto status = check_runes(device.create_buffer<std::uint32_t>(std::span{errors}));
+            FilmPublication failed{sums, residuals, 1, 1, status};
             failed.publish_completed(1);
             rejects([&]{(void)failed.view().download();});
             failed.invalidate();
             rejects([&]{(void)failed.view();});
-            rejects([&]{FilmPublication no_residuals{sums,{},1,1};});
-            rejects([&]{FilmPublication wrong{sums,residuals,2,1};});
+            rejects([&] { FilmPublication no_residuals{sums, {}, 1, 1}; });
+            rejects([&] { FilmPublication wrong{sums, residuals, 2, 1}; });
         }
         check(retained.valid() && retained.download().average(0)[2]==3,"view retains published storage");
         std::cout<<"Independent Film producer lifecycle passed\n";

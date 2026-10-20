@@ -68,7 +68,7 @@ struct HostScene {
     std::vector<std::shared_ptr<const MediumMaterial>> volume_materials;
 };
 
-// Reads and validates a sowilo.scene document; performs no GPU work.
+// Reads and validates a sowilo.scene document; performs no device work.
 [[nodiscard]] HostScene load_scene(const std::filesystem::path &path, StartupMetrics *metrics = nullptr);
 
 } // namespace sowilo

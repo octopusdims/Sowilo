@@ -177,12 +177,10 @@ struct MaterialPreparation::Impl {
         result.kinds = check_runes(device.create_buffer<std::uint32_t>(kinds));
         result.checker_indices = check_runes(device.create_buffer<std::uint32_t>(checkers));
         result.textures = upload_textures(device, *programs, metrics);
-        if (!textures.images.empty())
-            result.image_indices = check_runes(device.create_buffer<std::uint32_t>(images));
+        if (!textures.images.empty()) result.image_indices = check_runes(device.create_buffer<std::uint32_t>(images));
         const bool has_texture_graph = !programs->nodes().empty();
         enable(has_texture_graph, SceneFeature::TextureGraph);
-        if (has_texture_graph)
-            result.texture_roots = check_runes(device.create_buffer<runes::uint4>(roots));
+        if (has_texture_graph) result.texture_roots = check_runes(device.create_buffer<runes::uint4>(roots));
         if (has_texture_graph || has_feature(result.features, SceneFeature::Anisotropic))
             result.roughness_remaps = check_runes(device.create_buffer<std::uint32_t>(remaps));
         if (has_feature(result.features, SceneFeature::Anisotropic)) {
@@ -221,7 +219,5 @@ void MaterialPreparation::add_alpha_program(std::optional<FloatTextureRef> chose
     impl_->alpha_roots.push_back({program.first, program.second});
     impl_->enable(program.second != 0u, SceneFeature::Cutouts);
 }
-MaterialResources MaterialPreparation::upload(const runes::Device &device) && {
-    return impl_->upload(device);
-}
+MaterialResources MaterialPreparation::upload(const runes::Device &device) && { return impl_->upload(device); }
 } // namespace sowilo

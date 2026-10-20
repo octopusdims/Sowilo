@@ -47,7 +47,7 @@ inline Vec3 transform_normal_unnormalized(const Mat4 &world_to_object, Vec3 n) {
 inline Vec3 transform_normal(const Mat4 &world_to_object, Vec3 n) {
     return checked_normalize(transform_normal_unnormalized(world_to_object, n));
 }
-// GPU scene and volume tables store the first three rows explicitly. Never
+// Device geometry and volume tables store the first three rows explicitly. Never
 // reinterpret the column-major public matrix as a packed row-major payload.
 inline std::array<runes::float4, 3> pack_affine_rows(const Mat4 &m) {
     return {runes::float4{m(0,0), m(0,1), m(0,2), m(0,3)},

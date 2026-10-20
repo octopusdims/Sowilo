@@ -4,9 +4,9 @@
 #include "core/numerical_status.hpp"
 
 namespace sowilo {
-DeviceFilmView::DeviceFilmView(runes::Buffer<runes::float3> sums, std::shared_ptr<Validity> validity, std::uint32_t width,
-                         std::uint32_t height, std::uint32_t spp, runes::Buffer<std::uint32_t> status,
-                         runes::Buffer<runes::float3> residuals)
+DeviceFilmView::DeviceFilmView(runes::Buffer<runes::float3> sums, std::shared_ptr<Validity> validity,
+                               std::uint32_t width, std::uint32_t height, std::uint32_t spp,
+                               runes::Buffer<std::uint32_t> status, runes::Buffer<runes::float3> residuals)
     : sums_{std::move(sums)}, residuals_{std::move(residuals)}, numerical_status_{std::move(status)},
       validity_{std::move(validity)}, width_{width}, height_{height}, spp_{spp} {}
 void DeviceFilmView::require_valid() const {
@@ -15,7 +15,7 @@ void DeviceFilmView::require_valid() const {
 DeviceFilmView DeviceFilmView::upload(const runes::Device &device, const Film &film) {
     auto sums = check_runes(device.create_buffer<runes::float3>(film.sums()));
     auto residuals = film.residuals().empty() ? device.create_buffer<runes::float3>(film.sums().size())
-        : check_runes(device.create_buffer<runes::float3>(film.residuals()));
+                                              : check_runes(device.create_buffer<runes::float3>(film.residuals()));
     return {std::move(sums), std::make_shared<Validity>(), film.width(), film.height(),
             film.samples_per_pixel(), {}, std::move(residuals)};
 }
@@ -36,7 +36,7 @@ Film DeviceFilmView::download() const {
 }
 
 FilmPublication::FilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
-                                       std::uint32_t width, std::uint32_t height, runes::Buffer<std::uint32_t> status)
+                                 std::uint32_t width, std::uint32_t height, runes::Buffer<std::uint32_t> status)
     : film_(std::move(sums), {}, width, height, 0, std::move(status), std::move(residuals)) {
     const auto count = std::uint64_t(width) * height;
     if (!width || !height || !within_image_encoder_limits(width, height) || film_.sums_.size() != count ||

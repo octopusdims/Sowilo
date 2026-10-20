@@ -8,12 +8,11 @@ namespace detail {
 // Internal entry point: callers validate pixels before reaching here, and keep
 // the scene unchanged until all preparation tasks and uploads have joined.
 ImageResources upload_validated_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
-                                         std::uint32_t bank_size, StartupMetrics *metrics,
-                                         UploadBatchOptions options) {
+                                       std::uint32_t bank_size, StartupMetrics *metrics, UploadBatchOptions options) {
     ImageResources result;
     if (textures.empty()) return result;
     auto valid = [](bool ok, const char *message) {
-        if (!ok) throw std::invalid_argument(std::string{"GPU images: "} + message);
+        if (!ok) throw std::invalid_argument(std::string{"images: "} + message);
     };
     valid(bank_size && bank_size <= (1u << 27), "invalid packed bank size");
     result.bank_size = bank_size;
@@ -56,7 +55,7 @@ ImageResources upload_validated_images(const runes::Device &device, const std::v
     }
     TextureUploadBatch uploads{device, metrics, options};
     // Fixed allowance includes queue nodes, command objects, alignment and the
-    // process-wide quantization tables. Image source assets and GPU destination
+    // process-wide quantization tables. Image source assets and device destination
     // atlases are persistent scene memory, not preparation temporaries.
     const auto metadata_bytes = (info.capacity() + levels.capacity()) * sizeof(runes::uint4) +
                                 transforms.capacity() * sizeof(runes::float4) +
@@ -129,8 +128,7 @@ ImageResources upload_validated_images(const runes::Device &device, const std::v
 } // namespace detail
 
 ImageResources upload_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
-                               std::uint32_t bank_size, StartupMetrics *metrics,
-                               UploadBatchOptions options) {
+                             std::uint32_t bank_size, StartupMetrics *metrics, UploadBatchOptions options) {
     (void)prepare_image_statistics(textures, metrics);
     return detail::upload_validated_images(device, textures, bank_size, metrics, options);
 }

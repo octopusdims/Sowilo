@@ -4,5 +4,5 @@
 
 namespace sowilo {
 [[nodiscard]] TextureResources upload_textures(const runes::Device &, const TexturePrograms &,
-                                          StartupMetrics * = nullptr);
+                                               StartupMetrics * = nullptr);
 } // namespace sowilo

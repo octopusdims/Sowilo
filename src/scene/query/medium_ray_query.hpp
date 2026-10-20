@@ -27,17 +27,18 @@ class MediumRayQuery {
     Var<bool> geometry_failed_ = false;
 
   public:
-    MediumRayQuery(const VolumeResources &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u}, bool emission = false)
-        : MediumRayQuery(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate,
-                         origin, direction, limit, medium, emission) {}
+    MediumRayQuery(const VolumeResources &volumes, V3 origin, V3 direction, F limit, U medium = UInt{0u},
+                   bool emission = false)
+        : MediumRayQuery(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate, origin,
+                         direction, limit, medium, emission) {}
     MediumRayQuery(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
-                          U medium = UInt{0u}, bool emission = false)
+                   U medium = UInt{0u}, bool emission = false)
         : tables_(tables), aggregate_(aggregate), origin_(o), direction_(d), limit_(limit), medium_(medium),
           include_emission_(emission) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(o) | !finite3(d) | !isfinite(limit) | (limit < 0.f));
     }
     MediumRayQuery(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 position,
-                          U medium = UInt{0u}, bool emission = false)
+                   U medium = UInt{0u}, bool emission = false)
         : tables_(tables), aggregate_(aggregate), origin_(position), direction_(runes::float3{}), limit_(0.f),
           medium_(medium), include_emission_(emission), point_query_(true) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(position));

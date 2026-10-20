@@ -15,7 +15,8 @@ int main() {
                 const auto a = cursor.next_raw(), b = cursor.next_raw(), c = cursor.next_raw(), d = cursor.next_raw();
                 out.write(id, runes::dsl::make_uint4(a, b, c, d));
             };
-            auto pipeline = check_runes(device.compile(kernel)); CommandEncoder commands;
+            auto pipeline = check_runes(device.compile(kernel));
+            CommandEncoder commands;
             check_runes(commands.dispatch(pipeline(output), 32u));
             check_runes(check_runes(device.submit(std::move(commands))).wait());
             const auto values = check_runes(output.download());

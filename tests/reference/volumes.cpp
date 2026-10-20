@@ -85,8 +85,8 @@ Vec3 midpoint(Vec3 lo, Vec3 hi) {
 struct ComposedBuffers {
     runes::Buffer<runes::float3> bounds, control;
 };
-ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density, const ReferenceVolume &v,
-                                       double diagonal, ReferenceVolumes &result) {
+ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBuffers &density,
+                                       const ReferenceVolume &v, double diagonal, ReferenceVolumes &result) {
     std::vector<runes::float3> bounds(density.nodes.size() * 3), control(density.nodes.size());
     const float lo[]{v.extinction_lower[0], v.extinction_lower[1], v.extinction_lower[2]};
     const float hi[]{v.sigma_t[0], v.sigma_t[1], v.sigma_t[2]};

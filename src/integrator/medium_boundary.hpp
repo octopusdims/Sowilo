@@ -38,11 +38,11 @@ inline UInt outgoing_medium(const GeometryResources &scene, const Hit &hit, cons
 // zero; trace_t_min only excludes self intersections and must not shorten it.
 // Consumers retain their own stopping rule and response to an opaque boundary.
 template <class Continue, class Segment, class Blocked>
-void visit_straight_medium_segments(const GeometryResources &scene, const MaterialResources &materials, V3 origin, V3 direction,
-                                    F limit, F trace_t_min, F cone_width, F cone_spread, Var<std::uint32_t> cutout_seed,
-                                    Var<std::uint32_t> medium, Var<std::uint32_t> &invalid,
-                                    const runes::Float *shutter, Continue &&keep_going, Segment &&segment,
-                                    Blocked &&blocked) {
+void visit_straight_medium_segments(const GeometryResources &scene, const MaterialResources &materials, V3 origin,
+                                    V3 direction, F limit, F trace_t_min, F cone_width, F cone_spread,
+                                    Var<std::uint32_t> cutout_seed, Var<std::uint32_t> medium,
+                                    Var<std::uint32_t> &invalid, const runes::Float *shutter, Continue &&keep_going,
+                                    Segment &&segment, Blocked &&blocked) {
     Var<float> start = 0.f, tmin = trace_t_min;
     while_([&] { return keep_going(tmin.load()) & (invalid.load() == 0u); },
            [&] {
@@ -69,10 +69,10 @@ void visit_straight_medium_segments(const GeometryResources &scene, const Materi
            });
 }
 
-inline Float3 connection_transmittance(const GeometryResources &scene, const MaterialResources &materials, const VolumeResources &volumes,
-                                       const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed,
-                                       Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
-                                       volume::TransmittanceMethod method = {},
+inline Float3 connection_transmittance(const GeometryResources &scene, const MaterialResources &materials,
+                                       const VolumeResources &volumes, const Ray &shadow, F cone_width, F cone_spread,
+                                       UInt cutout_seed, Var<std::uint32_t> volume_seed, UInt medium,
+                                       Var<std::uint32_t> &invalid, volume::TransmittanceMethod method = {},
                                        const volume::TransmittanceOptions &options = {},
                                        const runes::Float *shutter = nullptr) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};

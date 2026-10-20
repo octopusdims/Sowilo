@@ -34,5 +34,5 @@ struct LightResources {
 };
 
 [[nodiscard]] LightResources upload_light_set(const runes::Device &, const HostLightSet &,
-                                           const EnvironmentDistribution &);
+                                              const EnvironmentDistribution &);
 } // namespace sowilo

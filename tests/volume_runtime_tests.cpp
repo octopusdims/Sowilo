@@ -689,7 +689,7 @@ void query_cache(Device &device) {
                 "cached density differs from official NanoVDB interpolation at t=" + std::to_string(t) +
                 " medium=" + std::to_string(medium) + " actual_bits=" + std::to_string(results[1][row][0]) +
                 " expected_bits=" + std::to_string(std::bit_cast<unsigned>(expected));
-            // Official NanoVDB uses nested lerps; the GPU reader sums eight corner
+            // Official NanoVDB uses nested lerps; the device reader sums eight corner
             // weights. The nonnegative fixture admits a small FP32 rounding
             // difference (the t=4.75 overlap differs by two ULPs). Cold/cache
             // parity above stays bit-exact, and exact zero remains exact here.
@@ -1404,7 +1404,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
         check(nodes[1] < nodes[0], "single HG summary did not reduce recorded IR");
     else
         check(nodes[1] == nodes[0], "dual HG summary must retain the conservative graph");
-    check(captures[1] <= captures[0], "phase kind summary added a GPU resource capture");
+    check(captures[1] <= captures[0], "phase kind summary added a device resource capture");
     for (unsigned point = 0; point < 2u; ++point) {
         const auto base = point * rows;
         const auto &metadata = results[1][base + 3u];
@@ -1700,14 +1700,14 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
         }
         if (overflow_capability) {
             check(captures[0] == captures[1] && private_elements[0] == private_elements[1],
-                  "overflow branch pruning changed GPU resources or physical private-array storage");
+                  "overflow branch pruning changed device resources or physical private-array storage");
             if (region_count <= 64u)
                 check(nodes[1] < nodes[0], "certified nonoverflow table did not remove the recorded overflow branch");
             else
                 check(nodes[1] == nodes[0], "large table changed conservative complete overflow recording");
         } else {
             check(nodes[0] == nodes[1] && captures[0] == captures[1],
-                  "physical bucket changed IR nodes or GPU resource captures");
+                  "physical bucket changed IR nodes or device resource captures");
             if (region_count < 64u)
                 check(private_elements[1] < private_elements[0],
                       "small global region bound did not reduce actual IR private-array elements");

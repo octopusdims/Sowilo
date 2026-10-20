@@ -82,16 +82,16 @@ struct RuntimeRayRegionGeometry {
 // The narrowed interval is also used at every BVH branch, so off-point regions
 // are pruned before their field/density/region metadata is consulted.
 template <class Visitor>
-void visit_runtime_aggregate_window(const VolumeAggregateResources &aggregate, V3 origin, V3 direction, F lower, F upper,
-                                    U medium, bool active_only, Visitor &&visitor,
+void visit_runtime_aggregate_window(const VolumeAggregateResources &aggregate, V3 origin, V3 direction, F lower,
+                                    F upper, U medium, bool active_only, Visitor &&visitor,
                                     Var<std::uint32_t> *bounds_tests = nullptr,
                                     Var<std::uint32_t> *leaf_visits = nullptr, const Var<float> *nearest = nullptr) {
     visit_aggregate_ray(aggregate, origin, direction, active_only ? lower : upper, medium,
                         std::forward<Visitor>(visitor), bounds_tests, leaf_visits, lower, nearest);
 }
 template <class Visitor>
-void visit_runtime_ray_regions(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
-                               U medium, Visitor &&visitor) {
+void visit_runtime_ray_regions(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d,
+                               F limit, U medium, Visitor &&visitor) {
     visit_runtime_aggregate_window(aggregate, o, d, Float{0.f}, limit, medium, false, [&](UInt id, F, F) {
         RuntimeRayRegionGeometry ray(TableRegion{tables, id}, o, d, limit, medium);
         if_(ray.intersects.load(), [&] { visitor(ray); });

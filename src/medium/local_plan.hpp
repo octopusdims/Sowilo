@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace sowilo {
-// CPU-only input to arena cell/flag and emission-proposal construction. No GPU
+// CPU-only input to arena cell/flag and emission-proposal construction. No device
 // descriptor or field program is needed to plan conservative region metadata.
 struct MediumLocalPlan {
     VolumeBounds bounds;

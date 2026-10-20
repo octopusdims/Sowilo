@@ -112,7 +112,7 @@ void invalid_geometry(const Device &device) {
         } catch (const std::invalid_argument &) {
             rejected = true;
         }
-        check(rejected, "malformed geometry must fail before GPU upload");
+        check(rejected, "malformed geometry must fail before device upload");
     };
     auto bad = source;
     bad.meshes[0].triangles[0][2] = 3;

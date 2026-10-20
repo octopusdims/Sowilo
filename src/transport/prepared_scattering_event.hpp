@@ -145,11 +145,12 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent &operator=(const PreparedScatteringEvent &) = delete;
     PreparedScatteringEvent(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent &operator=(PreparedScatteringEvent &&) = delete;
-    PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate, const RayPoint &point,
-                            U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
-        : PreparedScatteringEvent(
-              tables, MediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
-              point, medium, statistics, moment) {}
+    PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate,
+                            const RayPoint &point, U medium = UInt{0u}, QueryStatistics *statistics = nullptr,
+                            bool moment = false)
+        : PreparedScatteringEvent(tables,
+                                  MediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
+                                  point, medium, statistics, moment) {}
     PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 position,
                             U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
         : PreparedScatteringEvent(tables, MediumRayQuery{tables, aggregate, position, medium},

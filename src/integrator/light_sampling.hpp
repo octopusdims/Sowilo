@@ -44,10 +44,11 @@ struct DirectLightSample {
     HitState endpoint{Bool{false}, Float{0.f}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
 };
 
-template<class Position, class Normal, class Error>
-inline DirectLightSample sample_light(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
-                                      const LightSampleReference<Position, Normal, Error> &reference, U selection, F index, F u, F v,
-                                      Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
+template <class Position, class Normal, class Error>
+inline DirectLightSample
+sample_light(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
+             const LightSampleReference<Position, Normal, Error> &reference, U selection, F index, F u, F v,
+             Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
     DirectLightSample result;
     if (!lights.count) return result;
     const auto selected = sample_light_source(sampler, reference.position.load(), selection);
@@ -118,9 +119,9 @@ inline DirectLightSample sample_light(const LightResources &lights, const Prepar
     return result;
 }
 
-inline DirectLightSample sample_light(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
-                                      const Surface &surface, U selection, F index, F u, F v,
-                                      Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
+inline DirectLightSample sample_light(const LightResources &lights, const PreparedLightSampler &sampler,
+                                      const GeometryResources &scene, const Surface &surface, U selection, F index, F u,
+                                      F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
     return sample_light(lights, sampler, scene, surface_light_reference(surface), selection, index, u, v, invalid, shutter);
 }
 
@@ -129,8 +130,8 @@ inline Float3 environment_radiance(const LightResources &lights, V3 direction) {
 }
 
 inline DirectLightSample sample_volume_light(const LightResources &lights, const PreparedLightSampler &sampler,
-                                             const GeometryResources &scene, V3 position, U selection, F index, F u, F v,
-                                             Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
+                                             const GeometryResources &scene, V3 position, U selection, F index, F u,
+                                             F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
     const auto reference = volume_light_reference(position);
     return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid, shutter);
 }
@@ -144,9 +145,9 @@ inline Float3 surface_radiance(const LightResources &lights, const GeometryResou
                                const runes::Float *shutter = nullptr) {
     return area_emission(lights.area, scene, hit, toward, shutter);
 }
-inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
-                             const Hit &hit, const Surface &surface, V3 reference, V3 selection_reference,
-                             Var<std::uint32_t> &invalid) {
+inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler,
+                             const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 reference,
+                             V3 selection_reference, Var<std::uint32_t> &invalid) {
     PdfState result{solid_angle_pdf(Float{0.f})};
     if (!lights.area.count) return result.load();
     const auto triangle = area_id(lights.area, hit);
@@ -163,8 +164,9 @@ inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSa
     });
     return result.load();
 }
-inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
-                             const Hit &hit, const Surface &surface, V3 reference, Var<std::uint32_t> &invalid) {
+inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler,
+                             const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 reference,
+                             Var<std::uint32_t> &invalid) {
     return surface_light_pdf(lights, sampler, scene, hit, surface, reference, reference, invalid);
 }
 

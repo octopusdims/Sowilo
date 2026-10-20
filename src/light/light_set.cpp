@@ -111,7 +111,7 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
 }
 
 LightResources upload_light_set(const runes::Device &device, const HostLightSet &host,
-                             const EnvironmentDistribution &environment) {
+                                const EnvironmentDistribution &environment) {
     if (environment.enabled != (host.environment_id != invalid_light_id))
         throw std::invalid_argument("environment does not match prepared light set");
     LightResources result;

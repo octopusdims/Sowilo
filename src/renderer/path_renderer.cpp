@@ -133,7 +133,7 @@ void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize grou
         runes::CommandEncoder commands;
         check_runes(commands.update(impl_->batch, runes::uint2{pending.first, pending.count}));
         check_runes(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
-                                    runes::DispatchSize::two(impl_->width, impl_->height), group));
+                                      runes::DispatchSize::two(impl_->width, impl_->height), group));
         pending.submission = check_runes(impl_->device.submit(std::move(commands)));
     } catch (...) {
         impl_->pending.reset();

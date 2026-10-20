@@ -10,8 +10,9 @@ inline constexpr bool test_has_legacy_volume_descriptors =
 // Production transport contracts always consume the runtime table representation.
 // Descriptor-only fixtures deliberately call upload_volumes directly instead.
 [[nodiscard]] inline VolumeResources test_upload_volumes(const runes::Device &device, std::span<const Medium> media,
-                                                    std::span<const Volume> regions, StartupMetrics *metrics = nullptr,
-                                                    VolumeControlSettings control = {}) {
+                                                         std::span<const Volume> regions,
+                                                         StartupMetrics *metrics = nullptr,
+                                                         VolumeControlSettings control = {}) {
     auto result = upload_compact_volumes(device, media, regions, metrics, control);
     if (!result.runtime) throw std::runtime_error("volume test requires runtime tables");
     return result;

@@ -2,7 +2,8 @@
 #include "texture/upload_images.hpp"
 
 namespace sowilo {
-TextureResources upload_textures(const runes::Device &device, const TexturePrograms &programs, StartupMetrics *metrics) {
+TextureResources upload_textures(const runes::Device &device, const TexturePrograms &programs,
+                                 StartupMetrics *metrics) {
     TextureResources result;
     const auto &input = programs.inputs();
     std::vector<runes::float3> even, odd;
@@ -10,7 +11,7 @@ TextureResources upload_textures(const runes::Device &device, const TextureProgr
     for (const auto &checker : input.checkers) {
         if (!finite(checker.even) || !finite(checker.odd) ||
             !finite(checker.uv_scale) || !finite(checker.uv_offset))
-            throw std::invalid_argument("GPU textures: checker values and UV transform must be finite");
+            throw std::invalid_argument("textures: checker values and UV transform must be finite");
         even.push_back((checker.even));
         odd.push_back((checker.odd));
         transforms.push_back({checker.uv_scale[0], checker.uv_scale[1], checker.uv_offset[0], checker.uv_offset[1]});

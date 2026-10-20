@@ -103,11 +103,10 @@ void connect_volume_emitters(const VolumeResources &volumes, V3 position, Sample
 // Shared emitter-connection seeds and radiance. Surface and volume keep their
 // own branch conditions, weights, diagnostics, and statistics.
 template <class Add>
-void connect_emission_radiance(const GeometryResources &scene, const MaterialResources &materials, const VolumeResources &volumes,
-                               V3 origin, V3 wi, F cone_width, F cone_spread, UInt medium,
-                               Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
-                               volume::QueryStatistics *statistics,
-                               const runes::Float *shutter, Add &&add) {
+void connect_emission_radiance(const GeometryResources &scene, const MaterialResources &materials,
+                               const VolumeResources &volumes, V3 origin, V3 wi, F cone_width, F cone_spread,
+                               UInt medium, Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
+                               volume::QueryStatistics *statistics, const runes::Float *shutter, Add &&add) {
     const auto cutout_seed = sampling::pcg_step(source_state);
     const auto source_seed = sampling::pcg_step(source_state);
     const auto emitted =

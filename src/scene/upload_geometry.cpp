@@ -65,7 +65,7 @@ struct MeshEqual {
     }
 };
 void valid(bool condition, const std::string &message) {
-    if (!condition) throw std::invalid_argument("GPU scene: " + message);
+    if (!condition) throw std::invalid_argument("geometry upload: " + message);
 }
 Vec3 abs_product(const Mat4 &m, Vec3 p) {
     return {std::abs(m(0, 0)) * p[0] + std::abs(m(0, 1)) * p[1] + std::abs(m(0, 2)) * p[2],
@@ -83,12 +83,12 @@ struct MeshRange {
     double min_area{INFINITY}, max_edge{}, max_normal{};
 };
 // Bound instance arithmetic using mesh statistics instead of revisiting every
-// triangle of every instance. Edges are transformed as vectors on the GPU so
+// triangle of every instance. Edges are transformed as vectors on the device so
 // translations cannot collapse small triangles through vertex subtraction.
 MeshRange validate_mesh(const Mesh &mesh) {
     const auto label = "mesh '" + mesh.name + "'";
     const auto check = [&](bool condition, const char *reason) {
-        if (!condition) throw std::invalid_argument("GPU scene: " + label + reason);
+        if (!condition) throw std::invalid_argument("geometry upload: " + label + reason);
     };
     check(!mesh.vertices.empty() && !mesh.triangles.empty(), " is empty");
     MeshRange range;

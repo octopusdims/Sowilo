@@ -19,7 +19,7 @@ AovImage render_aovs(const runes::Device &device, const GeometryResources &scene
     const auto shader = check_runes(device.compile(kernel));
     runes::CommandEncoder commands;
     check_runes(commands.dispatch(shader(positions, geometric_normals, shading_normals, texcoords, identifiers),
-                                static_cast<std::uint32_t>(count), 64u));
+                                  static_cast<std::uint32_t>(count), 64u));
     const auto p_readback = check_runes(commands.download(positions));
     const auto ng_readback = check_runes(commands.download(geometric_normals));
     const auto ns_readback = check_runes(commands.download(shading_normals));

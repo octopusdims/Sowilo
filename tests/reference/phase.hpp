@@ -9,7 +9,8 @@ struct ReferencePhase {
     ReferenceField g1, g2;
     ReferenceField weight{.lower = {1, 1, 1}, .upper = {1, 1, 1}, .constant_value = {1, 1, 1}};
 };
-inline ReferencePhase upload_phase(const MediumMaterial &material, FieldUploadCache &cache, const Mat4 &query_to_material) {
+inline ReferencePhase upload_phase(const MediumMaterial &material, FieldUploadCache &cache,
+                                   const Mat4 &query_to_material) {
     MediumPhase legacy;
     legacy.g1 = material.anisotropy;
     const auto &phase = material.phase ? *material.phase : legacy;

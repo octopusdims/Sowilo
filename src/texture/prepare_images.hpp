@@ -127,7 +127,7 @@ void prepare_image(const ImageTexture &image, std::span<const runes::uint4> leve
     }
 }
 
-// Two producer tasks feed one GPU-owning consumer. Workspace admission and
+// Two producer tasks feed one device-owning consumer. Workspace admission and
 // queued/consumer-held data have separate fixed budgets, so producers holding
 // row caches can always publish their next chunk. Neither budget grows to fit
 // a texture. Cancellation wakes both admission and queue waits before joining.

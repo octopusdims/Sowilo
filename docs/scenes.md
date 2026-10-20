@@ -131,7 +131,7 @@ include the asset filename and line; PFM diagnostics identify the image path.
 
 ## Host representation and geometry
 
-`load_scene()` returns an owning `HostScene`; it performs no GPU work. Meshes
+`load_scene()` returns an owning `HostScene`; it performs no device work. Meshes
 contain indexed `Vertex` values and triangle indices. OBJ position, normal and
 UV indices are combined into a shared vertex key, preserving seams and source
 attribute values. Positive and negative OBJ indices are accepted. Faces must
@@ -148,7 +148,7 @@ Other properties, ASCII/big-endian files and polygons are rejected explicitly.
 PLY uses the same `normal` modes as OBJ. Optional `"degenerate":"discard"`
 removes strictly zero-area triangles; the default is `"reject"`. Discard uses
 an exact FP32-coordinate area predicate, preserving arbitrarily thin nonzero
-triangles. GPU upload separately checks representable transformed area bounds.
+triangles. Device upload separately checks representable transformed area bounds.
 The source file is unchanged, and all-zero geometry is rejected. Binary reads
 use bounded staging chunks and validate payload length before allocation.
 
@@ -161,7 +161,7 @@ when source normals are absent or cancel. `"reverse_orientation":true` reverses
 the surface, including authored normals. Hit shading and single-sided area
 emission share these rules; UV gradients remain tied to the original edges.
 
-GPU shading and native acceleration structures share each mesh's local vertex
+Device shading and native acceleration structures share each mesh's local vertex
 and index data across instances. Hits resolve an instance and primitive pair,
 then transform positions, edges, normals and ray error bounds in the shader.
 Only unique geometry needs uint32 vertex/triangle addressing; the implied
@@ -264,7 +264,7 @@ pixels for odd dimensions. Anisotropic image filtering is not implemented.
 PNG textures retain RGBA8 storage at their original resolution. Filtering and
 mip construction operate in linear RGB; mip levels are encoded back to 8 bits
 and therefore have bounded storage quantization. Alpha always remains linear.
-Large atlases use separate GPU buffers and bounded staging transfers. PFM, EXR
+Large atlases use separate device buffers and bounded staging transfers. PFM, EXR
 and programmatic float textures retain floating-point texels and mip levels.
 
 `dielectric` surfaces take a positive `ior` (default 1.5) and optional
@@ -348,7 +348,7 @@ Scalar image nodes select `channel` (`r`, `g`, `b`, `luminance`, `alpha` or `ave
 The `alpha` channel requires a PNG or EXR that contains an alpha plane.
 Color PNG defaults to sRGB decoding; scalar PNG defaults to linear decoding.
 An explicit `encoding` selects `srgb` or `linear` for PNG. Identical image
-paths with the same encoding share decoded pixels and GPU texels while
+paths with the same encoding share decoded pixels and device texels while
 retaining each texture's UV mapping. Alpha remains linear regardless of RGB encoding.
 
 Any surface or instance may reference a float `alpha_texture` in

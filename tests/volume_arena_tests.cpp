@@ -482,7 +482,7 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
                   "opcode summary changed physical coefficient/phase raw bits");
         }
     check(nodes[1] < nodes[0], "field opcode summary did not reduce recorded IR");
-    check(captures[1] <= captures[0], "field opcode summary added a GPU resource capture");
+    check(captures[1] <= captures[0], "field opcode summary added a device resource capture");
     check(result[1][4][0] == unsigned(configuration == 1u), "field fixture lost its single/dual HG kind");
     check(result[1][0][3] == std::bit_cast<unsigned>(1.f), "attribute grid was treated as physical density");
     for (unsigned point = 0; point < points; ++point)

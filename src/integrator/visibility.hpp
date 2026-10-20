@@ -7,8 +7,8 @@
 
 namespace sowilo::dsl {
 
-inline Float cutout_coverage(const GeometryResources &scene, const MaterialResources &materials, const Hit &hit, F cone_width,
-                             F cone_spread, const Ray &ray, const runes::Float *shutter = nullptr) {
+inline Float cutout_coverage(const GeometryResources &scene, const MaterialResources &materials, const Hit &hit,
+                             F cone_width, F cone_spread, const Ray &ray, const runes::Float *shutter = nullptr) {
     const auto roots = materials.alpha_roots->read(hit.instance_index);
     Var<float> coverage = 1.f;
     if_(extract<1>(roots) != 0u, [&] {
@@ -27,8 +27,8 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
 // Closest hit along the ray under the scene's cutout program, if any. The seed
 // feeds a PCG substream so retries never consume the path's main sampler
 // dimensions. Advance by one representable t to preserve nearby occluders.
-inline Hit trace_accepted(const GeometryResources &scene, const MaterialResources &materials, Ray ray, F cone_width, F cone_spread,
-                          UInt cutout_seed, const runes::Float *shutter = nullptr) {
+inline Hit trace_accepted(const GeometryResources &scene, const MaterialResources &materials, Ray ray, F cone_width,
+                          F cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
     HitState hit{trace_scene(scene, ray, shutter)};
     if (has_feature(materials.features, SceneFeature::Cutouts)) {
@@ -53,8 +53,8 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
 
 // Shadow occlusion with the same cutout semantics: rejection lets the ray pass
 // to the next candidate, so an occluder only blocks when its coverage wins.
-inline Bool unoccluded(const GeometryResources &scene, const MaterialResources &materials, Ray shadow, F cone_width, F cone_spread,
-                       UInt cutout_seed, const runes::Float *shutter = nullptr) {
+inline Bool unoccluded(const GeometryResources &scene, const MaterialResources &materials, Ray shadow, F cone_width,
+                       F cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return Bool{true};
     if (!has_feature(materials.features, SceneFeature::Cutouts)) return !occluded_scene(scene, shadow, shutter);
     const auto hit = trace_accepted(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter);

@@ -296,10 +296,11 @@ void sampled_values(Device &device, bool native) {
         const auto empty = sowilo::dsl::sample_area(AreaLightResources{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
         out.write(i * 6u + 4u, sowilo::dsl::pack(empty.radiance.load(), empty.pdf.value.load()));
         out.write(i * 6u + 5u,
-                  sowilo::dsl::pack(sowilo::dsl::area_emission(AreaLightResources{}, scene,
-                                               sowilo::dsl::Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{}}},
-                                               light.normal.load()),
-                            Float{0.f}));
+                  sowilo::dsl::pack(sowilo::dsl::area_emission(
+                                        AreaLightResources{}, scene,
+                                        sowilo::dsl::Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{}}},
+                                        light.normal.load()),
+                                    Float{0.f}));
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

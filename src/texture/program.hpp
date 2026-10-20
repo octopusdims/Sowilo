@@ -31,7 +31,7 @@ public:
     [[nodiscard]] const auto &values() const noexcept { return values_; }
     // Only graph/type constraints live here; reflectance and other use-site
     // bounds belong to the material or other consumer of the texture result.
-    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> compile(
-        std::uint32_t root, TextureValue type, const std::string &context = "GPU textures");
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> compile(std::uint32_t root, TextureValue type,
+                                                                  const std::string &context = "textures");
 };
 } // namespace sowilo

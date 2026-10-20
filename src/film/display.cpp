@@ -105,10 +105,11 @@ const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &co
         impl_->statistics.downloaded_bytes = pixels.size() * sizeof(runes::float3) * 2;
         impl_->statistics.uploaded_bytes = pixels.size() * sizeof(runes::float4);
     } else {
-        check_runes(commands.update(impl_->settings, runes::float4{static_cast<float>(film.spp_), settings.exposure_ev,
-                                                                 settings.mapping == ToneMapping::Reinhard ? 1.f : 0.f,
-                                                                 static_cast<float>(static_cast<double>(film.spp_) -
-                                                                                    static_cast<float>(film.spp_))}));
+        check_runes(commands.update(
+            impl_->settings,
+            runes::float4{static_cast<float>(film.spp_), settings.exposure_ev,
+                          settings.mapping == ToneMapping::Reinhard ? 1.f : 0.f,
+                          static_cast<float>(static_cast<double>(film.spp_) - static_cast<float>(film.spp_))}));
         check_runes(
             commands.dispatch(impl_->pipeline(film.sums_, film.residuals_, impl_->image, impl_->settings, impl_->noise),
                               runes::DispatchSize::two(film.width(), film.height()), {8, 8, 1}));

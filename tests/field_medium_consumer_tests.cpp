@@ -36,9 +36,9 @@ int main() {
             storage.meta[layout.materials.row][layout.materials.component]=material_base;
             storage.meta[layout.blackbody.row][layout.blackbody.component]=999;
             const std::vector<std::uint32_t> dummy{0};
-            auto words=check_runes(device.create_buffer<std::uint32_t>(std::span{dummy}));
-            auto meta=check_runes(device.create_buffer<uint4>(std::span{storage.meta}));
-            auto values=check_runes(device.create_buffer<float4>(std::span{storage.values}));
+            auto words = check_runes(device.create_buffer<std::uint32_t>(std::span{dummy}));
+            auto meta = check_runes(device.create_buffer<uint4>(std::span{storage.meta}));
+            auto values = check_runes(device.create_buffer<float4>(std::span{storage.values}));
             MediumRecordingCapabilities recording;
             recording.region_flags=volume_table::Material;
             recording.nonconstant_fields=false;
@@ -76,10 +76,11 @@ int main() {
                                        cast<float>(tables.layout.blackbody.read(tables.meta)),
                                        extract<0>(phase_first_moment(runtime_phase(medium,Float3{float3{}}),Float3{float3{0,0,1}}).direction),Float{0.f}));
             };
-            auto pipeline=check_runes(device.compile(kernel));CommandEncoder commands;
-            check_runes(commands.dispatch(pipeline(output),1u));
+            auto pipeline = check_runes(device.compile(kernel));
+            CommandEncoder commands;
+            check_runes(commands.dispatch(pipeline(output), 1u));
             check_runes(check_runes(device.submit(std::move(commands))).wait());
-            const auto actual=check_runes(output.download());
+            const auto actual = check_runes(output.download());
             const std::array<float4,4> expected{{{2,4,6,0},{.5f,2,4.5f,0},{1.5f,2,1.5f,0},{777,999,0,0}}};
             for(unsigned i=0;i<4;++i) for(unsigned c=0;c<4;++c)
                 if(std::abs(actual[i][c]-expected[i][c])>1e-6f)

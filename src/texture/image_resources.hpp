@@ -47,7 +47,8 @@ inline Float4 image_texel(const ImageResources &images, U offset, U encoding) {
 // Image rows are top-down; PBRT UV coordinates put (0,0) at the bottom-left
 // corner. The ray-cone footprints select the LOD: a footprint of one source
 // texel lands on level 0, doubling per level.
-inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt width, UInt height, U encoding, F u, F v) {
+inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt width, UInt height, U encoding, F u,
+                                 F v) {
     const auto x = (u - floor(u)) * cast<float>(width) - .5f;
     const auto y = (v - floor(v)) * cast<float>(height) - .5f;
     const auto fx = x - floor(x), fy = y - floor(y);

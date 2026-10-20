@@ -4,7 +4,7 @@ namespace sowilo {
 TexturePrograms::TexturePrograms(TextureInputs inputs, StartupMetrics *metrics) : inputs_{inputs} {
     if (inputs.images.size() > std::numeric_limits<std::uint32_t>::max() ||
         inputs.checkers.size() > std::numeric_limits<std::uint32_t>::max())
-        throw std::invalid_argument("GPU textures: resource count exceeds uint32 indexing");
+        throw std::invalid_argument("textures: resource count exceeds uint32 indexing");
     for (std::uint32_t i = 0; i < inputs.images.size(); ++i) (void)image_pixel_owner(inputs.images, i);
     image_statistics_ = prepare_image_statistics(inputs.images, metrics);
     StartupTimer graph{metrics, "texture_graph_prepare"};

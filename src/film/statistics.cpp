@@ -12,7 +12,8 @@ FilmStatisticsWorkspace FilmStatisticsWorkspace::create(const runes::Device &dev
             device.create_buffer<std::uint32_t>(scratch),
             device.create_buffer<std::uint32_t>(1)};
 }
-FilmStatistics::FilmStatistics(const runes::Device &device, DeviceFilmView view, const FilmStatisticsWorkspace &workspace)
+FilmStatistics::FilmStatistics(const runes::Device &device, DeviceFilmView view,
+                               const FilmStatisticsWorkspace &workspace)
     : view_(std::move(view)) {
     using namespace runes;
     using namespace runes::algorithms;
@@ -41,9 +42,9 @@ FilmStatistics::FilmStatistics(const runes::Device &device, DeviceFilmView view,
             return std::tuple{luminance.load(), cast<std::uint32_t>(bad)};
         }));
     luminance_ = check_runes(prepare_reduce_sum(device, read_view(workspace.luminance),
-                                              write_view(workspace.luminance_sum), workspace.luminance_scratch));
+                                                write_view(workspace.luminance_sum), workspace.luminance_scratch));
     invalid_ = check_runes(prepare_reduce_sum(device, read_view(workspace.invalid), write_view(workspace.invalid_count),
-                                            workspace.invalid_scratch));
+                                              workspace.invalid_scratch));
 }
 std::expected<void, runes::Error> FilmStatistics::encode(runes::CommandEncoder &commands) const {
     if (!view_.valid())

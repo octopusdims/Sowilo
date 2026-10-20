@@ -164,8 +164,8 @@ void mixed_paths(runes::Device &device) {
 }
 void batch_and_group(runes::Device &device) {
     const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
-    const auto gpu = upload_scene(device, host);
-    auto whole = make_integrator(device, host, gpu, 24, 24, 541, 6);
+    const auto geometry = upload_scene(device, host);
+    auto whole = make_integrator(device, host, geometry, 24, 24, 541, 6);
     check(whole.completed_spp() == 0, "new integrator has completed samples");
     rejects([&] { (void)whole.film(); }, "zero-spp film accepted");
     rejects([&] { (void)whole.film_view(); }, "zero-spp device film accepted");
@@ -180,12 +180,12 @@ void batch_and_group(runes::Device &device) {
     const auto complete = whole.film();
     sowilo::test::snapshot_film("surface-batch", complete);
     same(complete, whole.film_view().download());
-    auto checked = make_integrator(device, host, gpu, 24, 24, RenderSettings{.seed = 541, .depth = 6});
+    auto checked = make_integrator(device, host, geometry, 24, 24, RenderSettings{.seed = 541, .depth = 6});
     (void)checked.render_batch(7);
     same(complete, checked.film());
     const auto mean = average(complete);
     check(finite(mean) && mean[0] > 0 && mean[1] > 0 && mean[2] > 0, "Cornell area-light image is black or invalid");
-    auto split = make_integrator(device, host, gpu, 24, 24, 541, 6);
+    auto split = make_integrator(device, host, geometry, 24, 24, 541, 6);
     (void)split.render_batch(3, {4, 16, 1});
     const auto old_view = split.film_view();
     split.submit_batch(4, {8, 8, 1});
@@ -204,11 +204,11 @@ void batch_and_group(runes::Device &device) {
     check(second.elapsed_ms >= 0 && std::isfinite(second.elapsed_ms), "invalid completion timing");
     rejects([&] { (void)split.poll_batch(); }, "completion was published twice");
     rejects([&] { (void)split.wait_batch_for(std::chrono::milliseconds{5}); }, "wait published completion twice");
-    check(!old_view.valid(), "later batch left a stale GPU view valid");
+    check(!old_view.valid(), "later batch left a stale device view valid");
     rejects([&] { (void)old_view.download(); }, "stale device view downloaded newer sums");
     check(second.first_sample == 3 && second.completed_spp == 7, "global sample index reset in second batch");
     same(complete, split.film());
-    auto individual = make_integrator(device, host, gpu, 24, 24, 541, 6);
+    auto individual = make_integrator(device, host, geometry, 24, 24, 541, 6);
     for (unsigned i = 1; i <= 7; ++i) {
         const auto sample = individual.render_batch(1);
         check(sample.first_sample == i - 1 && sample.completed_spp == i, "single-sample interval");
@@ -282,14 +282,14 @@ void film_response_paths(runes::Device &device) {
 
 void depth_one_reference(runes::Device &device) {
     auto host = environment_plane();
-    const auto gpu = upload_scene(device, host);
+    const auto geometry = upload_scene(device, host);
     const Vec3 expected{.4f, 1.2f, .4f};
-    auto zero = make_integrator(device, host, gpu, 4, 4, 23, 0);
+    auto zero = make_integrator(device, host, geometry, 4, 4, 23, 0);
     (void)zero.render_batch(1);
     near(average(zero.film()), {}, 0.f, "depth zero must not scatter off matte");
     std::optional<Film> first_depth;
     for (const unsigned depth : {1u, 2u}) {
-        auto integrator = make_integrator(device, host, gpu, 16, 16, 23, depth);
+        auto integrator = make_integrator(device, host, geometry, 16, 16, 23, depth);
         (void)integrator.render_batch(256);
         const auto film = integrator.film();
         const auto result = average(film);
@@ -306,7 +306,7 @@ void depth_one_reference(runes::Device &device) {
                   << '\n';
     }
     host.environment->projection = EnvironmentProjection::EqualArea;
-    auto equal_area = make_integrator(device, host, gpu, 16, 16, 23, 1);
+    auto equal_area = make_integrator(device, host, geometry, 16, 16, 23, 1);
     (void)equal_area.render_batch(256);
     near(average(equal_area.film()), expected, .02f, "equal-area Lambert integral with both MIS strategies");
 }
@@ -516,18 +516,18 @@ void finite_failure(runes::Device &device) {
     host.materials[0].color = {1, 1, 1};
     const float extreme = std::numeric_limits<float>::max();
     host.environment->image.pixels[0] = {extreme, extreme, extreme};
-    const auto gpu = upload_scene(device, host);
-    rejects([&] { auto bad = make_integrator(device, host, gpu, 8, 8, 11, ~0u); },
+    const auto geometry = upload_scene(device, host);
+    rejects([&] { auto bad = make_integrator(device, host, geometry, 8, 8, 11, ~0u); },
             "terminal ray depth overflow accepted");
-    auto normal = make_integrator(device, host, gpu, 8, 8, 11, 1);
+    auto normal = make_integrator(device, host, geometry, 8, 8, 11, 1);
     (void)normal.render_batch(2);
     (void)normal.render_batch(2);
     check(normal.numerical_failure_pixels() > 0u, "normal rendering lost numerical failures");
-    auto normal_split = make_integrator(device, host, gpu, 8, 8, 11, 1);
+    auto normal_split = make_integrator(device, host, geometry, 8, 8, 11, 1);
     for (unsigned i = 0; i < 4; ++i) (void)normal_split.render_batch(1);
     check(normal.numerical_failure_pixels() == normal_split.numerical_failure_pixels(),
           "batch size changed numerical failure reporting");
-    auto integrator = make_integrator(device, host, gpu, 8, 8, RenderSettings{.seed = 11, .depth = 1});
+    auto integrator = make_integrator(device, host, geometry, 8, 8, RenderSettings{.seed = 11, .depth = 1});
     (void)integrator.render_batch(2);
     (void)integrator.render_batch(2);
     const auto preview = integrator.film_view();
@@ -571,7 +571,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
         rejected = true;
     }
     check(rejected, "overflowing area-to-solid-angle density was silently discarded as a null light event");
-    check(integrator.completed_spp() == 1u, "completion must track GPU work independently of numerical validation");
+    check(integrator.completed_spp() == 1u, "completion must track device work independently of numerical validation");
     rejects([&] { (void)integrator.film(); }, "area PDF overflow produced a usable film");
     rejects([&] { (void)integrator.render_batch(1); }, "area PDF overflow resumed a partial sum");
     host.emitters.push_back({.name = "receiver emission", .radiance = {2, 3, 4}, .double_sided = true});

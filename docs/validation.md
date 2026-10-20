@@ -270,7 +270,7 @@ checkpoint reports numeric failure.
 CLI checks cover JSON v2, removed-option diagnostics and cancellation output
 against an equivalent uninterrupted render, without assuming a fixed group size.
 
-With numerical checks enabled, failures are recorded per pixel on the GPU without a readback during
+With numerical checks enabled, failures are recorded per pixel on the device without a readback during
 sampling. Checkpoints and exports reject output with a failing pixel location. Normal
 rendering stops a failed path while preserving earlier contributions.
 A failed light PDF terminates the path before its MIS weight can
@@ -411,10 +411,10 @@ control objects, quantizer tables and alignment. `texture_preparation_peak_bytes
 adds transfer copies to that reservation; it is a conservative upper bound,
 not a sampled process-memory peak. The 256 MiB limit never grows to fit an
 image. Task admission and queue backpressure bound memory; an unrepresentable
-minimum row workspace fails before GPU allocation. A further two-copy batch
+minimum row workspace fails before device allocation. A further two-copy batch
 reservation covers Vulkan's completion worker releasing command/staging storage
 just after signaling completion (`texture_upload_retirement_reserve_bytes`).
-Original scene assets, GPU destination atlases and allocator caches are
+Original scene assets, device destination atlases and allocator caches are
 outside this transient-data budget; record process RSS/private commit separately.
 
 `texture_linear_unpack`, `mip_filter` and `mip_encode` accumulate worker-local

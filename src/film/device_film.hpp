@@ -18,7 +18,7 @@ class DeviceFilmView {
     std::shared_ptr<Validity> validity_;
     std::uint32_t width_{}, height_{}, spp_{};
     DeviceFilmView(runes::Buffer<runes::float3>, std::shared_ptr<Validity>, std::uint32_t, std::uint32_t, std::uint32_t,
-                runes::Buffer<std::uint32_t>, runes::Buffer<runes::float3>);
+                   runes::Buffer<std::uint32_t>, runes::Buffer<runes::float3>);
     void require_valid() const;
     friend class FilmPublication;
     friend class Display;
@@ -41,12 +41,13 @@ class DeviceFilmView {
 // Calls and reads must be serialized; the last published view survives its owner.
 class FilmPublication {
     DeviceFilmView film_;
-public:
+
+  public:
     FilmPublication() = default;
     // Residuals are required for the same view to work with device display.
     // An uncompensated producer supplies an explicit zero plane.
-    FilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals,
-                       std::uint32_t width, std::uint32_t height, runes::Buffer<std::uint32_t> status = {});
+    FilmPublication(runes::Buffer<runes::float3> sums, runes::Buffer<runes::float3> residuals, std::uint32_t width,
+                    std::uint32_t height, runes::Buffer<std::uint32_t> status = {});
     FilmPublication(const FilmPublication &) = delete;
     FilmPublication &operator=(const FilmPublication &) = delete;
     FilmPublication(FilmPublication &&) = default;

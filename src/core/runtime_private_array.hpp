@@ -17,7 +17,7 @@ inline unsigned runtime_storage_capacity(std::uint32_t count) {
 }
 // Only the selected host alternative constructs a Runes Array. Monostate
 // prevents a default alternative from recording an extra private allocation.
-// std::visit dispatches while recording, never in the generated GPU program.
+// std::visit dispatches while recording, never in the generated device program.
 template <typename T> class RuntimePrivateArray {
     using Storage = std::variant<std::monostate, Array<T, 1>, Array<T, 2>, Array<T, 4>, Array<T, 8>, Array<T, 16>,
                                  Array<T, 32>, Array<T, 64>, Array<T, 128>>;

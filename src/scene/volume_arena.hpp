@@ -15,7 +15,7 @@ struct HostVolumeTables : PackedTableStorage {
     std::vector<AggregateRegion> emitter_regions; // Finite proposals, dense emitter IDs.
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};
 };
-// Packs and validates host data without allocating any GPU resources. Tables
+// Packs and validates host data without allocating any device resources. Tables
 // own all their storage and no longer depend on host field/medium lifetimes.
 [[nodiscard]] HostVolumeTables pack_volume_tables(std::span<const Medium>, std::span<const Volume>,
                                                   VolumeControlSettings = {});

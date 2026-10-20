@@ -28,10 +28,10 @@ struct TextureNode {
 };
 
 // Each material evaluates only its reachable nodes. Large scenes may have any
-// number of roots; the explicit per-root limit bounds per-lane GPU scratch.
+// number of roots; the explicit per-root limit bounds per-lane device scratch.
 inline constexpr std::uint32_t texture_program_capacity = 64;
 
-// Each GPU instruction is {op, a, b, meta}; meta holds the image channel
+// Each texture instruction is {op, a, b, meta}; meta holds the image channel
 // in bits 0..7 and the scalar flag in bit 8.
 inline constexpr std::uint32_t texture_meta_scalar_bit = 8;
 inline constexpr std::uint32_t texture_meta_channel_mask = 0xffu;

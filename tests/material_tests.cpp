@@ -480,7 +480,7 @@ void layered_values(Device &device) {
     require(commands.dispatch(pipeline(output), 3u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
-    near(values[0][3], 0, "smooth coated diffuse stays delta at GPU upload");
+    near(values[0][3], 0, "smooth coated diffuse stays delta at device upload");
     for (unsigned c = 0; c < 3; ++c) {
         near(values[2][c], .2 * (c + 1), "RGB layer albedo upload");
         near(values[3][c], .2 * (c + 1), "conductor eta relative to interface IOR");

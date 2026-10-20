@@ -45,7 +45,7 @@ struct Material {
     std::optional<FloatTextureRef> mix_texture;
 };
 
-// The bound is also the maximum number of stochastic branch selections on GPU.
+// The bound is also the maximum number of stochastic branch selections on the device.
 inline unsigned validate_material_graph(const std::vector<Material> &materials) {
     std::vector<unsigned> depth(materials.size()), state(materials.size());
     auto visit = [&](auto &&self, std::uint32_t id, unsigned nesting) -> unsigned {

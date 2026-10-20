@@ -9,7 +9,7 @@ namespace sowilo {
 inline constexpr double render_batch_budget(bool preview) { return preview ? 16. : 100.; }
 struct SessionCallbacks {
     std::function<void(std::uint32_t)> submit;
-    // Returns successful GPU completion, waking early when ready; no result on timeout.
+    // Returns successful backend completion, waking early when ready; no result on timeout.
     std::function<std::optional<BatchStatistics>(std::chrono::milliseconds)> wait;
     std::function<bool()> cancelled;
     // False requests cancellation; called even while sampling is in flight.

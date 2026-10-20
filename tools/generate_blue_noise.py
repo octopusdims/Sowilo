@@ -1,7 +1,7 @@
 """Generate Sowilo's original periodic void-and-cluster rank tile (NumPy only).
 
 Run from any directory; generation is offline and is not part of the build.
-The checked-in tile lets CPU export and GPU preview share exact thresholds.
+The checked-in tile lets CPU export and device preview share exact thresholds.
 """
 
 from pathlib import Path
