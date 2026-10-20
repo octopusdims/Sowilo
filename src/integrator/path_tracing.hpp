@@ -103,7 +103,7 @@ void connect_volume_emitters(const GpuVolumes &volumes, V3 position, Sampler &sa
 // Shared emitter-connection seeds and radiance. Surface and volume keep their
 // own branch conditions, weights, diagnostics, and statistics.
 template <class Add>
-void connect_emission_radiance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+void connect_emission_radiance(const GeometryResources &scene, const MaterialResources &materials, const GpuVolumes &volumes,
                                V3 origin, V3 wi, F cone_width, F cone_spread, UInt medium,
                                Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
                                volume::QueryStatistics *statistics,

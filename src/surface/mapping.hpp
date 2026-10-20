@@ -1,10 +1,10 @@
 #pragma once
 
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 
 namespace sowilo::dsl {
 
-inline void map_surface(const GpuMaterials &materials, U index, Surface &surface) {
+inline void map_surface(const MaterialResources &materials, U index, Surface &surface) {
     if (!has_feature(materials.features, SceneFeature::SurfaceMapping)) return;
     const auto roots = materials.mapping_roots->read(index);
     surface.mapping_branch.store(0u);

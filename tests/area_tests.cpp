@@ -293,10 +293,10 @@ void sampled_values(Device &device, bool native) {
         const auto wrong_units = sowilo::dsl::selected_light_pdf(light.pdf.load(), probability);
         out.write(i * 6u + 3u,
                   make_float4(conditional.value, selected.value, cast<float>(selected.measure), wrong_units.value));
-        const auto empty = sowilo::dsl::sample_area(GpuAreaLights{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
+        const auto empty = sowilo::dsl::sample_area(AreaLightResources{}, scene, UInt{0u}, Float{0.f}, Float{0.f});
         out.write(i * 6u + 4u, sowilo::dsl::pack(empty.radiance.load(), empty.pdf.value.load()));
         out.write(i * 6u + 5u,
-                  sowilo::dsl::pack(sowilo::dsl::area_emission(GpuAreaLights{}, scene,
+                  sowilo::dsl::pack(sowilo::dsl::area_emission(AreaLightResources{}, scene,
                                                sowilo::dsl::Hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{}}},
                                                light.normal.load()),
                             Float{0.f}));

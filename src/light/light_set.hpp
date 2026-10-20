@@ -22,10 +22,10 @@ struct HostLightSet {
     Vec3 scene_lower{}, scene_upper{};
     std::vector<runes::float4> analytic_position, analytic_direction, analytic_intensity;
 };
-struct GpuLightSet {
+struct LightResources {
     std::uint32_t count{}, environment_id{invalid_light_id};
-    GpuAreaLights area;
-    GpuEnvironment environment;
+    AreaLightResources area;
+    EnvironmentResources environment;
     // Light ID -> {LightKind, index within that kind}; area record -> light ID.
     runes::Buffer<runes::uint2> references;
     runes::Buffer<std::uint32_t> triangle_lights;
@@ -33,6 +33,6 @@ struct GpuLightSet {
     runes::Buffer<runes::float4> analytic_position, analytic_direction, analytic_intensity;
 };
 
-[[nodiscard]] GpuLightSet upload_light_set(const runes::Device &, const HostLightSet &,
+[[nodiscard]] LightResources upload_light_set(const runes::Device &, const HostLightSet &,
                                            const EnvironmentDistribution &);
 } // namespace sowilo

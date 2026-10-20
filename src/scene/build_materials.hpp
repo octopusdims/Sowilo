@@ -1,9 +1,9 @@
 #pragma once
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 
 namespace sowilo {
 struct HostScene;
 class StartupMetrics;
-[[nodiscard]] GpuMaterials upload_scene_materials(const runes::Device &, const HostScene &,
+[[nodiscard]] MaterialResources upload_scene_materials(const runes::Device &, const HostScene &,
                                                  StartupMetrics * = nullptr);
 } // namespace sowilo

@@ -4,7 +4,7 @@
 #include "integrator/visibility.hpp"
 #include "renderer/resources.hpp"
 #include "scene/upload_geometry.hpp"
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 #include "geometry/mesh.hpp"
 #include "integrator/light_sampling.hpp"
 #include "test_device.hpp"

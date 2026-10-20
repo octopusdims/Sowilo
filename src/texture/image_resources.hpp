@@ -6,7 +6,7 @@
 
 namespace sowilo {
 
-struct GpuImages {
+struct ImageResources {
     // Views: {base width, base height, first level, level count}.
     // Levels: {width, height, first texel, encoding: 0=float, 1=linear8, 2=sRGB8;
     // bit 2 marks a packed alpha plane, otherwise coverage is one}.
@@ -21,7 +21,7 @@ struct GpuImages {
 
 namespace sowilo::dsl {
 
-inline Float4 image_texel(const GpuImages &images, U offset, U encoding) {
+inline Float4 image_texel(const ImageResources &images, U offset, U encoding) {
     Var<runes::float4> result = runes::float4{};
     if (!images.pixels.empty()) if_(encoding == 0u, [&] { result.store(images.pixels->read(offset)); });
     if (!images.packed.empty())
@@ -47,7 +47,7 @@ inline Float4 image_texel(const GpuImages &images, U offset, U encoding) {
 // Image rows are top-down; PBRT UV coordinates put (0,0) at the bottom-left
 // corner. The ray-cone footprints select the LOD: a footprint of one source
 // texel lands on level 0, doubling per level.
-inline Float4 image_level_sample(const GpuImages &images, UInt offset, UInt width, UInt height, U encoding, F u, F v) {
+inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt width, UInt height, U encoding, F u, F v) {
     const auto x = (u - floor(u)) * cast<float>(width) - .5f;
     const auto y = (v - floor(v)) * cast<float>(height) - .5f;
     const auto fx = x - floor(x), fy = y - floor(y);
@@ -60,7 +60,7 @@ inline Float4 image_level_sample(const GpuImages &images, UInt offset, UInt widt
     const auto d = image_texel(images, offset + y1 * width + x1, encoding);
     return scale(scale(a, 1.f - fx) + scale(b, fx), 1.f - fy) + scale(scale(c, 1.f - fx) + scale(d, fx), fy);
 }
-inline Float4 image_sample(const GpuImages &images, U index, V2 uv, F footprint_u, F footprint_v) {
+inline Float4 image_sample(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {
     const auto info = images.info->read(index);
     const auto transform = images.transforms->read(index);
     const auto width = extract<0>(info), height = extract<1>(info);
@@ -80,7 +80,7 @@ inline Float4 image_sample(const GpuImages &images, U index, V2 uv, F footprint_
     const auto sample1 = image_level_sample(images, extract<2>(b), extract<0>(b), extract<1>(b), extract<3>(b), u, v);
     return scale(sample0, 1.f - (lod - lod0)) + scale(sample1, lod - lod0);
 }
-inline Float3 image_color(const GpuImages &images, U index, V2 uv, F footprint_u, F footprint_v) {
+inline Float3 image_color(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {
     return xyz(image_sample(images, index, uv, footprint_u, footprint_v));
 }
 

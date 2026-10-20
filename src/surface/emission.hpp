@@ -3,7 +3,7 @@
 #include "geometry/interaction.hpp"
 
 namespace sowilo::dsl {
-inline UInt area_id(const GpuSurfaceEmission &lights, const Hit &hit) {
+inline UInt area_id(const SurfaceEmissionResources &lights, const Hit &hit) {
     Var<std::uint32_t> result = ~0u;
     if (lights.count) {
         const auto first = lights.instance_offsets->read(hit.instance_index);
@@ -11,7 +11,7 @@ inline UInt area_id(const GpuSurfaceEmission &lights, const Hit &hit) {
     }
     return result.load();
 }
-inline Float3 area_emission(const GpuSurfaceEmission &lights, const GeometryResources &scene, const Hit &hit, V3 toward,
+inline Float3 area_emission(const SurfaceEmissionResources &lights, const GeometryResources &scene, const Hit &hit, V3 toward,
                             const runes::Float *shutter = nullptr) {
     Var<runes::float3> radiance = runes::float3{};
     if (!lights.count) return radiance.load();

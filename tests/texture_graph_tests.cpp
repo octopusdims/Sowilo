@@ -4,7 +4,7 @@
 #include "texture/prepare_images.hpp"
 #include "texture/adopt_image.hpp"
 #include "scene/scene.hpp"
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 #include "test_device.hpp"
 #include "assets/image_loader.hpp"
 #include "mip_reference.hpp"

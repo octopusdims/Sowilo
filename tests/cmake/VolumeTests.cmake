@@ -15,7 +15,7 @@ set(volume_headers
     sampler/light/selection.hpp
     sampler/filter/sampling.hpp
     light/prepare_lights.hpp
-    texture/gpu_textures.hpp
+    texture/resources.hpp
     texture/upload_textures.hpp
     surface/prepare_materials.hpp
     phasefunction/distribution.hpp
@@ -26,11 +26,11 @@ set(volume_headers
     integrator/direct_lighting.hpp
     geometry/resources.hpp
     geometry/ray_query.hpp
-    surface/gpu_materials.hpp
+    surface/material_resources.hpp
     surface/emission_resources.hpp
     light/light_sample_reference.hpp
     light/light_set.hpp
-    texture/gpu_images.hpp
+    texture/image_resources.hpp
     texture/upload_images.hpp
     renderer/resources.hpp
     renderer/path_renderer.hpp

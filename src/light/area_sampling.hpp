@@ -26,7 +26,7 @@ struct AreaSample {
         hit.store(other.hit.load());
     }
 };
-inline AreaSample sample_area(const GpuAreaLights &lights, const GeometryResources &scene, U choice, F u, F v,
+inline AreaSample sample_area(const AreaLightResources &lights, const GeometryResources &scene, U choice, F u, F v,
                               const runes::Float *shutter = nullptr) {
     AreaSample result{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}}, area_pdf(Float{0.f}),
                       Bool{false}};

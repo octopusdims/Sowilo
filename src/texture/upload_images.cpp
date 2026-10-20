@@ -7,10 +7,10 @@ namespace sowilo {
 namespace detail {
 // Internal entry point: callers validate pixels before reaching here, and keep
 // the scene unchanged until all preparation tasks and uploads have joined.
-GpuImages upload_validated_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
+ImageResources upload_validated_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
                                          std::uint32_t bank_size, StartupMetrics *metrics,
                                          UploadBatchOptions options) {
-    GpuImages result;
+    ImageResources result;
     if (textures.empty()) return result;
     auto valid = [](bool ok, const char *message) {
         if (!ok) throw std::invalid_argument(std::string{"GPU images: "} + message);
@@ -128,7 +128,7 @@ GpuImages upload_validated_images(const runes::Device &device, const std::vector
 }
 } // namespace detail
 
-GpuImages upload_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
+ImageResources upload_images(const runes::Device &device, const std::vector<ImageTexture> &textures,
                                std::uint32_t bank_size, StartupMetrics *metrics,
                                UploadBatchOptions options) {
     (void)prepare_image_statistics(textures, metrics);

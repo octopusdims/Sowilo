@@ -1,5 +1,5 @@
 #pragma once
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 #include "light/light_set.hpp"
 #include "scene/gpu_volumes.hpp"
 #include "medium/control_settings.hpp"
@@ -10,8 +10,8 @@ class StartupMetrics;
 // Immutable scene shading resources. Geometry/acceleration is owned by GeometryResources.
 // Renderer-owned camera, film, filter and sample sequences are kept separately.
 struct SceneResources {
-    GpuMaterials materials;
-    GpuLightSet lights;
+    MaterialResources materials;
+    LightResources lights;
     GpuVolumes volumes;
     runes::Buffer<std::uint32_t> boundaries;
 };

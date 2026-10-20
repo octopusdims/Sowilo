@@ -10,8 +10,8 @@ if(SOWILO_CPU_DESCRIPTIONS_ONLY)
     return()
 endif()
 
-add_library(sowilo_gpu_images STATIC upload_images.cpp)
-target_link_libraries(sowilo_gpu_images PUBLIC sowilo_core Runes::Runtime)
+add_library(sowilo_image_upload STATIC upload_images.cpp)
+target_link_libraries(sowilo_image_upload PUBLIC sowilo_core Runes::Runtime)
 
-add_library(sowilo_gpu_textures STATIC upload_textures.cpp)
-target_link_libraries(sowilo_gpu_textures PUBLIC sowilo_texture_program sowilo_gpu_images Runes::Runtime)
+add_library(sowilo_texture_upload STATIC upload_textures.cpp)
+target_link_libraries(sowilo_texture_upload PUBLIC sowilo_texture_program sowilo_image_upload Runes::Runtime)

@@ -1,13 +1,13 @@
 #pragma once
 #include "texture/graph.hpp"
 #include "texture/checker_sampling.hpp"
-#include "texture/gpu_images.hpp"
+#include "texture/image_resources.hpp"
 
 namespace sowilo {
-struct GpuTextures {
+struct TextureResources {
     runes::Buffer<runes::float3> checker_even, checker_odd;
     runes::Buffer<runes::float4> checker_transforms;
-    GpuImages images;
+    ImageResources images;
     runes::Buffer<runes::uint4> nodes;
     runes::Buffer<runes::float3> values;
     bool has_checkers{}, has_images{};
@@ -15,7 +15,7 @@ struct GpuTextures {
 } // namespace sowilo
 
 namespace sowilo::dsl {
-inline Float3 checker_color(const GpuTextures &textures, U index, V2 uv, F footprint_u, F footprint_v) {
+inline Float3 checker_color(const TextureResources &textures, U index, V2 uv, F footprint_u, F footprint_v) {
     const auto transform = textures.checker_transforms->read(index);
     const auto scale_u = extract<0>(transform), scale_v = extract<1>(transform);
     const auto mapped =
@@ -23,7 +23,7 @@ inline Float3 checker_color(const GpuTextures &textures, U index, V2 uv, F footp
     return checker(mapped, footprint_u * absolute(scale_u), footprint_v * absolute(scale_v),
                    textures.checker_even->read(index), textures.checker_odd->read(index));
 }
-inline Float3 texture_value(const GpuTextures &textures, U offset, U count, V2 uv, F footprint_u, F footprint_v) {
+inline Float3 texture_value(const TextureResources &textures, U offset, U count, V2 uv, F footprint_u, F footprint_v) {
     runes::Array<runes::float3, texture_program_capacity> values;
     for_(0u, count, 1u, [&](UInt slot) {
         const auto instruction = textures.nodes->read(offset + slot);

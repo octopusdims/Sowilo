@@ -1,6 +1,6 @@
 #include "texture/upload_textures.hpp"
 #include "surface/prepare_materials.hpp"
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 #include "texture/ranges.hpp"
 #include "surface/validation.hpp"
 #include <limits>
@@ -9,7 +9,7 @@
 namespace sowilo {
 namespace {
 void valid(bool condition, const std::string &where, const char *message) {
-    if (!condition) throw std::invalid_argument("GPU materials: " + where + ": " + message);
+    if (!condition) throw std::invalid_argument("materials: " + where + ": " + message);
 }
 
 } // namespace
@@ -18,7 +18,7 @@ struct MaterialPreparation::Impl {
     const std::vector<Material> &materials;
     TextureInputs textures;
     StartupMetrics *metrics;
-    GpuMaterials result;
+    MaterialResources result;
     std::optional<TexturePrograms> programs;
     std::vector<runes::uint4> roots, mapping_roots;
     std::vector<runes::uint2> transmission_roots;
@@ -59,7 +59,7 @@ struct MaterialPreparation::Impl {
                     validate_reflectance(checker.odd, "checker colors");
                 }
             } catch (const std::invalid_argument &error) {
-                throw std::invalid_argument("GPU materials: " + std::string(error.what()));
+                throw std::invalid_argument("materials: " + std::string(error.what()));
             }
         }
         for (const auto &checker : textures.checkers)
@@ -71,7 +71,7 @@ struct MaterialPreparation::Impl {
         valid(root < textures.nodes.size(), where, "texture root index is out of range");
         valid(textures.nodes[root].value_type == type, where, "texture root has the wrong value type");
         valid(!bounded || reflectance(programs->bounds(root).upper), where, "texture root must stay in [0,1]");
-        return programs->compile(root, type, "GPU materials: " + where);
+        return programs->compile(root, type, "materials: " + where);
     }
 
     void pack() {
@@ -170,7 +170,7 @@ struct MaterialPreparation::Impl {
         enable(!textures.checkers.empty(), SceneFeature::Checkers);
         enable(!textures.images.empty(), SceneFeature::Images);
     }
-    GpuMaterials upload(const runes::Device &device) {
+    MaterialResources upload(const runes::Device &device) {
         result.colors = check_runes(device.create_buffer<runes::float3>(colors));
         result.absorption_thickness = check_runes(device.create_buffer<runes::float4>(absorption_thickness));
         result.alpha_eta = check_runes(device.create_buffer<runes::float2>(alpha_eta));
@@ -221,7 +221,7 @@ void MaterialPreparation::add_alpha_program(std::optional<FloatTextureRef> chose
     impl_->alpha_roots.push_back({program.first, program.second});
     impl_->enable(program.second != 0u, SceneFeature::Cutouts);
 }
-GpuMaterials MaterialPreparation::upload(const runes::Device &device) && {
+MaterialResources MaterialPreparation::upload(const runes::Device &device) && {
     return impl_->upload(device);
 }
 } // namespace sowilo

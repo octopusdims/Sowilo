@@ -460,7 +460,7 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
     dark_source.image.pixels.assign(48, {});
     dark_source.projection = projection;
     const auto dark = sowilo::upload_environment(device, sowilo::make_environment_distribution(dark_source));
-    const sowilo::GpuEnvironment disabled;
+    const sowilo::EnvironmentResources disabled;
     auto edge_output = device.create_buffer<float4>(3u);
     Kernel1D edge_cases = [&](BufferWrite<float4> output) {
         const auto black = sowilo::dsl::environment_sample(dark, Float{0.f}, Float{0.f}, Float{0.f});

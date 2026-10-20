@@ -38,7 +38,7 @@ inline UInt outgoing_medium(const GeometryResources &scene, const Hit &hit, cons
 // zero; trace_t_min only excludes self intersections and must not shorten it.
 // Consumers retain their own stopping rule and response to an opaque boundary.
 template <class Continue, class Segment, class Blocked>
-void visit_straight_medium_segments(const GeometryResources &scene, const GpuMaterials &materials, V3 origin, V3 direction,
+void visit_straight_medium_segments(const GeometryResources &scene, const MaterialResources &materials, V3 origin, V3 direction,
                                     F limit, F trace_t_min, F cone_width, F cone_spread, Var<std::uint32_t> cutout_seed,
                                     Var<std::uint32_t> medium, Var<std::uint32_t> &invalid,
                                     const runes::Float *shutter, Continue &&keep_going, Segment &&segment,
@@ -69,7 +69,7 @@ void visit_straight_medium_segments(const GeometryResources &scene, const GpuMat
            });
 }
 
-inline Float3 connection_transmittance(const GeometryResources &scene, const GpuMaterials &materials, const GpuVolumes &volumes,
+inline Float3 connection_transmittance(const GeometryResources &scene, const MaterialResources &materials, const GpuVolumes &volumes,
                                        const Ray &shadow, F cone_width, F cone_spread, UInt cutout_seed,
                                        Var<std::uint32_t> volume_seed, UInt medium, Var<std::uint32_t> &invalid,
                                        volume::TransmittanceMethod method = {},

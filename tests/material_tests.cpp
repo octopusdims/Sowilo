@@ -1,7 +1,7 @@
 #include "scene/build_materials.hpp"
 #include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
-#include "surface/gpu_materials.hpp"
+#include "surface/material_resources.hpp"
 #include "mip_reference.hpp"
 #include "geometry/interaction.hpp"
 #include "surface/surface_interaction.hpp"

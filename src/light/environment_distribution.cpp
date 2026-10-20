@@ -173,8 +173,8 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
     return env;
 }
 
-GpuEnvironment upload_environment(const runes::Device &device, const EnvironmentDistribution &env) {
-    GpuEnvironment result;
+EnvironmentResources upload_environment(const runes::Device &device, const EnvironmentDistribution &env) {
+    EnvironmentResources result;
     if (!env.enabled) return result;
     result.enabled = true;
     result.width = env.width;

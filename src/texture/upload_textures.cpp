@@ -2,8 +2,8 @@
 #include "texture/upload_images.hpp"
 
 namespace sowilo {
-GpuTextures upload_textures(const runes::Device &device, const TexturePrograms &programs, StartupMetrics *metrics) {
-    GpuTextures result;
+TextureResources upload_textures(const runes::Device &device, const TexturePrograms &programs, StartupMetrics *metrics) {
+    TextureResources result;
     const auto &input = programs.inputs();
     std::vector<runes::float3> even, odd;
     std::vector<runes::float4> transforms;

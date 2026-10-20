@@ -19,7 +19,7 @@ struct EnvironmentDistribution {
     std::vector<std::uint32_t> alias;
     double integral{}; // Integral of scaled luminance over the sphere.
 };
-struct GpuEnvironment {
+struct EnvironmentResources {
     bool enabled{};
     std::uint32_t width{}, height{}, alias_count{};
     std::array<float, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -34,7 +34,7 @@ struct EnvironmentSample {
 };
 
 [[nodiscard]] EnvironmentDistribution make_environment_distribution(const Environment &);
-[[nodiscard]] GpuEnvironment upload_environment(const runes::Device &, const EnvironmentDistribution &);
+[[nodiscard]] EnvironmentResources upload_environment(const runes::Device &, const EnvironmentDistribution &);
 [[nodiscard]] Vec3 environment_eval(const EnvironmentDistribution &, Vec3 world_direction);
 [[nodiscard]] float environment_pdf(const EnvironmentDistribution &, Vec3 world_direction);
 // Three independent uniforms in [0,1): bucket selection, alias coin/phi jitter,

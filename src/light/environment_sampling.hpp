@@ -13,7 +13,7 @@ inline Float3 rotate(const std::array<float, 9> &r, V3 v, bool transpose) {
                            r[2] * x + r[5] * y + r[8] * z);
     return make_float3(r[0] * x + r[1] * y + r[2] * z, r[3] * x + r[4] * y + r[5] * z, r[6] * x + r[7] * y + r[8] * z);
 }
-inline Float2 image_position(const GpuEnvironment &env, V3 world) {
+inline Float2 image_position(const EnvironmentResources &env, V3 world) {
     const auto local = normalized(rotate(env.rotation, normalized(world), true));
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto uv = equal_area_uv(local);
@@ -24,7 +24,7 @@ inline Float2 image_position(const GpuEnvironment &env, V3 world) {
     return make_float2(phi.load() * (float(env.width) / (2.f * pi)),
                        acos(clamp(extract<1>(local), -1.f, 1.f)) * (float(env.height) / pi));
 }
-inline Float4 lookup(const GpuEnvironment &env, V3 world) {
+inline Float4 lookup(const EnvironmentResources &env, V3 world) {
     if (!env.enabled) return Float4{runes::float4{}};
     const auto position = image_position(env, world);
     const auto u = extract<0>(position), v = extract<1>(position);
@@ -47,10 +47,10 @@ inline Float4 lookup(const GpuEnvironment &env, V3 world) {
 }
 } // namespace environment_detail
 
-inline Float3 environment_eval(const GpuEnvironment &env, V3 world) {
+inline Float3 environment_eval(const EnvironmentResources &env, V3 world) {
     return xyz(environment_detail::lookup(env, world));
 }
-inline Pdf environment_pdf(const GpuEnvironment &env, V3 world) {
+inline Pdf environment_pdf(const EnvironmentResources &env, V3 world) {
     return solid_angle_pdf(extract<3>(environment_detail::lookup(env, world)));
 }
 struct EnvironmentSample {
@@ -58,7 +58,7 @@ struct EnvironmentSample {
     Float3 radiance;
     Pdf pdf;
 };
-inline EnvironmentSample environment_sample(const GpuEnvironment &env, F u_index, F u_alias_phi, F v_cos) {
+inline EnvironmentSample environment_sample(const EnvironmentResources &env, F u_index, F u_alias_phi, F v_cos) {
     if (!env.enabled) return {Float3{runes::float3{}}, Float3{runes::float3{}}, solid_angle_pdf(Float{0.f})};
     const auto position = u_index * static_cast<float>(env.alias_count);
     Var<std::uint32_t> index = cast<std::uint32_t>(minimum(position, static_cast<float>(env.alias_count - 1)));

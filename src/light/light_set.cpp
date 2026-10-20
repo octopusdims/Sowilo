@@ -110,11 +110,11 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
     return std::move(result_);
 }
 
-GpuLightSet upload_light_set(const runes::Device &device, const HostLightSet &host,
+LightResources upload_light_set(const runes::Device &device, const HostLightSet &host,
                              const EnvironmentDistribution &environment) {
     if (environment.enabled != (host.environment_id != invalid_light_id))
         throw std::invalid_argument("environment does not match prepared light set");
-    GpuLightSet result;
+    LightResources result;
     result.count = static_cast<std::uint32_t>(host.lights.size());
     result.environment_id = host.environment_id;
     result.environment = upload_environment(device, environment);

@@ -3,19 +3,19 @@
 #include "surface/material.hpp"
 #include "surface/scene_feature.hpp"
 #include "surface/bsdf.hpp"
-#include "texture/gpu_textures.hpp"
+#include "texture/resources.hpp"
 #include <limits>
 
 namespace sowilo {
 class StartupMetrics;
 
-struct GpuMaterials {
+struct MaterialResources {
     runes::Buffer<runes::float3> colors;
     runes::Buffer<runes::float4> absorption_thickness;
     runes::Buffer<runes::float2> alpha_eta;
     runes::Buffer<std::uint32_t> kinds, checker_indices;
     runes::Buffer<std::uint32_t> image_indices;
-    GpuTextures textures;
+    TextureResources textures;
     runes::Buffer<runes::uint4> texture_roots;
     runes::Buffer<runes::uint4> mapping_roots; // Normal and bump {offset, count} pairs.
     runes::Buffer<runes::float4> transmission; // RGB transmittance, W diffuse scale.
@@ -37,7 +37,7 @@ struct GpuMaterials {
 } // namespace sowilo
 
 namespace sowilo::dsl {
-inline UInt resolve_material(const GpuMaterials &materials, U root, const Surface &surface, F random) {
+inline UInt resolve_material(const MaterialResources &materials, U root, const Surface &surface, F random) {
     Var<std::uint32_t> index = root;
     if (!materials.mix_depth) return index.load();
     Var<float> draw = random;
@@ -64,7 +64,7 @@ inline UInt resolve_material(const GpuMaterials &materials, U root, const Surfac
     });
     return index.load();
 }
-inline BsdfParameters material_parameters(const GpuMaterials &materials, U index, const Surface &surface) {
+inline BsdfParameters material_parameters(const MaterialResources &materials, U index, const Surface &surface) {
     Var<runes::float3> color = materials.colors->read(index);
     if (materials.color_checkers) {
         const auto checker_index = materials.checker_indices->read(index);
