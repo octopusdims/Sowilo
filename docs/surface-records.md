@@ -48,5 +48,7 @@ material and surface values as inputs.
 BSDF suites and `sowilo.path_sample_trace` cover the interface on Interpreter
 and enabled native backends. The standalone CPU consumer checks data headers
 and defaults without Runtime. Paired linear RGB captures use
-`1e-6 + 1e-5 * abs(reference)` per component; passing these checks does not
-establish a performance improvement.
+`1e-6 + 1e-5 * abs(reference)` per component. Material dispatch and optimization
+comparisons require exact PDF, sampled direction, measure, flags and state bits
+on each backend; there is no native-backend ULP allowance. Passing these checks
+does not establish a performance improvement.

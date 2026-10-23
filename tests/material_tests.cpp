@@ -39,19 +39,13 @@ template <class Pipeline> void precision_dump(const Pipeline &pipeline, const st
     std::ofstream(base.string() + ".ir") << ir::dump(*pipeline.prepared_ir());
     std::ofstream(base.string() + ".source") << pipeline.generated_source();
 }
-bool parity_value(float actual, float expected, bool color, bool native_float = false) {
+bool parity_value(float actual, float expected, bool color) {
     if (std::bit_cast<std::uint32_t>(actual) == std::bit_cast<std::uint32_t>(expected)) return true;
     if (!std::isfinite(actual) || !std::isfinite(expected) || actual == 0.f || expected == 0.f) return false;
     if (color)
         return std::abs(static_cast<double>(actual) - expected) <=
                1e-6 + 1e-5 * std::abs(static_cast<double>(expected));
-    if (!native_float || std::signbit(actual) != std::signbit(expected)) return false;
-    // These fixtures contain native sqrt/division approximations. Their
-    // density/direction checks allow eight ULP; measure, flags, zero signs,
-    // exception states and random choices remain exact.
-    const auto a = static_cast<std::int64_t>(std::bit_cast<std::uint32_t>(actual));
-    const auto b = static_cast<std::int64_t>(std::bit_cast<std::uint32_t>(expected));
-    return std::abs(a - b) <= 8;
+    return false;
 }
 template <typename Function> void rejects(Function &&function, const std::string &expected) {
     try {
@@ -723,9 +717,7 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
     }
     for (unsigned i = 0; i < a.size(); ++i)
         for (unsigned lane = 0; lane < 4; ++lane)
-            check(parity_value(a[i][lane], b[i][lane], (i % rows == 0 || i % rows == 2) && lane < 3,
-                               device.implementation()->kind() != runes::detail::BackendKind::interpreter &&
-                                   (i % rows == 1 || (i % rows == 0 && lane == 3))),
+            check(parity_value(a[i][lane], b[i][lane], (i % rows == 0 || i % rows == 2) && lane < 3),
                   "uploaded material BSDF dispatch: row=" + std::to_string(i) + " lane=" + std::to_string(lane));
 }
 
@@ -821,9 +813,7 @@ void plastic_absorption_contract(Device &device) {
                                          " lane=" + std::to_string(c) +
                                          " actual_bits=" + std::to_string(std::bit_cast<std::uint32_t>(a)) +
                                          " expected_bits=" + std::to_string(std::bit_cast<std::uint32_t>(b));
-                    if (!parity_value(a, b, (row == 0 || row == 2) && c < 3,
-                                      device.implementation()->kind() != runes::detail::BackendKind::interpreter &&
-                                          (row == 1 || (row == 0 && c == 3)))) {
+                    if (!parity_value(a, b, (row == 0 || row == 2) && c < 3)) {
                         ++parity_failures;
                         std::cerr << message << '\n';
                     }
