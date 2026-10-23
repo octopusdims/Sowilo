@@ -1,6 +1,7 @@
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
 add_test(NAME sowilo.film_statistics.${backend} COMMAND sowilo_film_statistics_tests ${backend})
 add_test(NAME sowilo.path_sample_trace.${backend} COMMAND sowilo_path_sample_trace_tests ${backend})
+add_test(NAME sowilo.material_candidates.${backend} COMMAND sowilo_material_tests ${backend} candidates)
 foreach(suite IN ITEMS film_response camera sampling matte bsdf conductor dielectric coated_diffuse
         coating diffuse_transmission checker environment area material texture_graph surface_mapping
         shared_geometry aov mega_path alpha_visibility)

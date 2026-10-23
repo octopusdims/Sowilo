@@ -89,7 +89,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
     DirectLightSample result;
     result.finite.store(endpoint.valid.load());
     if_(endpoint.valid.load(), [&] {
-        const auto delta = endpoint.position.load() - receiver.position.load();
+        const auto delta = endpoint.position.load() - receiver.position;
         const auto distance_squared = dot3(delta, delta);
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
         if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
@@ -108,10 +108,10 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                             selected_light_pdf(checked_light_area_pdf(endpoint.conditional_area_pdf.load(),
                                                                       distance_squared, absolute(cosine), invalid),
                                                endpoint.source_pmf.load()));
-                        result.shadow.store(
-                            area_shadow_ray(receiver.position.load(), receiver.ng.load(), endpoint.position.load(),
-                                            endpoint.normal.load(), result.wi.load(), receiver.position_error.load(),
-                                            endpoint.position_error.load(), endpoint.traversal_error.load()));
+                        result.shadow.store(area_shadow_ray(receiver.position, receiver.ng, endpoint.position.load(),
+                                                            endpoint.normal.load(), result.wi.load(),
+                                                            receiver.position_error, endpoint.position_error.load(),
+                                                            endpoint.traversal_error.load()));
                     });
                 },
                 [&] {
@@ -135,8 +135,8 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                     result.valid.store(falloff.load() > 0.f);
                     result.pdf.store(discrete_pdf(endpoint.source_pmf.load()));
                     result.radiance.store(scale(endpoint.radiance.load(), falloff.load() / distance_squared));
-                    const auto origin = offset_ray_origin(receiver.position.load(), receiver.ng.load(),
-                                                          result.wi.load(), receiver.position_error.load());
+                    const auto origin =
+                        offset_ray_origin(receiver.position, receiver.ng, result.wi.load(), receiver.position_error);
                     const auto connection = endpoint.position.load() - origin;
                     const auto shadow_distance = sqrt(dot3(connection, connection));
                     result.shadow.store(Ray{origin, scale(connection, 1.f / shadow_distance), Float{0.f},

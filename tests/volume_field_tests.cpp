@@ -83,11 +83,14 @@ void host_contracts() {
     auto empty = nanovdb::tools::createNanoGrid(background, nanovdb::tools::StatsMode::Disable);
     const auto constant = prepare_field_asset(empty, runes::identity_matrix<4>());
     check(constant.constant() && constant.background == -.25f, "signed constant background rejected");
-    rejects([&] { prepare_density_grid(empty, runes::identity_matrix<4>()); }, "attribute background accepted as density");
+    rejects([&] { prepare_density_grid(empty, runes::identity_matrix<4>()); },
+            "attribute background accepted as density");
     background.getAccessor().setValue({0, 0, 0}, -1.f);
     background.getAccessor().setValue({1, 0, 0}, 1.f);
     const auto range_grid = nanovdb::tools::createNanoGrid(background, nanovdb::tools::StatsMode::Disable);
-    const auto signal = field_grid({std::make_shared<const FieldAsset>(prepare_field_asset(range_grid, runes::identity_matrix<4>())), runes::identity_matrix<4>()});
+    const auto signal =
+        field_grid({std::make_shared<const FieldAsset>(prepare_field_asset(range_grid, runes::identity_matrix<4>())),
+                    runes::identity_matrix<4>()});
     const auto reversed = field_remap(signal, -2.f, 1.f);
     check(reversed->lower == Vec3{-1, -1, -1} && reversed->upper == Vec3{3, 3, 3},
           "negative remap must reverse and order input bounds");
@@ -109,7 +112,8 @@ void host_contracts() {
         nanovdb::tools::build::FloatGrid source(0.f);
         source.tree().root().addTile<1>({0, 0, 0}, invalid, false);
         auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
-        rejects([&] { prepare_field_asset(handle, runes::identity_matrix<4>()); }, "nonfinite inactive attribute tile accepted");
+        rejects([&] { prepare_field_asset(handle, runes::identity_matrix<4>()); },
+                "nonfinite inactive attribute tile accepted");
     }
 }
 void attributes_and_expressions(Device &device) {
@@ -154,8 +158,7 @@ void attributes_and_expressions(Device &device) {
     const std::vector<float3> index_points{{0, 0, 0},          {.25f, .25f, .25f}, {1.25f, .5f, .5f},
                                            {-200, -200, -200}, {4200, .25f, .25f}, {1000, 1000, 1000}};
     std::vector<float3> points;
-    for (const auto p : index_points)
-        points.push_back((transform_point(placement * index_to_object, (p))));
+    for (const auto p : index_points) points.push_back((transform_point(placement * index_to_object, (p))));
     auto native = handle.grid<float>()->getAccessor();
     nanovdb::math::SampleFromVoxels<decltype(native), 1, false> sample(native);
     const auto results = evaluate(device, prepared, points);
@@ -250,8 +253,7 @@ void attributes_and_expressions(Device &device) {
     const auto vdb_import = load_vdb_field(vdb_path, "attribute");
     check(vdb_import->background == -.2f && vdb_import->range_min == -.8f && vdb_import->range_max == 1.f,
           "OpenVDB attribute import loses signed range");
-    check(vdb_import->index_to_object.values == index_to_object.values,
-          "OpenVDB attribute import loses original transform");
+    check(vdb_import->index_to_object == index_to_object, "OpenVDB attribute import loses original transform");
     const auto vdb_prepared = upload_field(field_grid({vdb_import, runes::identity_matrix<4>()}), uploads);
     const auto vdb_values = evaluate(device, vdb_prepared, {{4, 0, -3}, {36, 0, -3}, {2004, 500, 997}});
     check(vdb_values[0][0] == 1.f && vdb_values[1][0] == -.8f && vdb_values[2][0] == -.2f,

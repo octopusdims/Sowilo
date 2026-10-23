@@ -1,41 +1,21 @@
 #pragma once
 
 #include "core/dsl_math.hpp"
+#include "core/pdf_types.hpp"
 
 namespace sowilo::dsl {
 
-enum class PdfMeasure : std::uint32_t { None, SolidAngle, Area, Discrete };
+using ::sowilo::PdfMeasure;
 
 // A density must retain its measure through sampling and MIS. Read value only
 // after checking the relevant measure, or for the final f*cos/pdf throughput.
-struct Pdf {
-    Float value;
-    UInt measure;
-};
-
-// Mutable accumulation/selection storage. Crossing an interface is explicit:
-// load() takes one immutable snapshot; store() records device state writes.
-struct PdfState {
-    Var<float> value{0.f};
-    Var<std::uint32_t> measure{static_cast<std::uint32_t>(PdfMeasure::None)};
-    PdfState() = default;
-    PdfState(const Pdf &pdf) : value(pdf.value), measure(pdf.measure) {}
-    Pdf load() const { return {value.load(), measure.load()}; }
-    void store(const Pdf &pdf) {
-        value.store(pdf.value);
-        measure.store(pdf.measure);
-    }
-    void store(const PdfState &pdf) { store(pdf.load()); }
-};
+using Pdf = Value<sowilo::Pdf>;
+using PdfState = Var<sowilo::Pdf>;
 
 inline Pdf measured_pdf(F value, PdfMeasure measure) {
-    Var<float> density = 0.f;
-    Var<std::uint32_t> unit = static_cast<std::uint32_t>(PdfMeasure::None);
-    if_((value > 0.f) & isfinite(value), [&] {
-        density.store(value);
-        unit.store(static_cast<std::uint32_t>(measure));
-    });
-    return {density.load(), unit.load()};
+    Var<sowilo::Pdf> result;
+    if_((value > 0.f) & isfinite(value), [&] { result.store(Pdf{value, static_cast<std::uint32_t>(measure)}); });
+    return result.load();
 }
 inline Pdf solid_angle_pdf(F value) { return measured_pdf(value, PdfMeasure::SolidAngle); }
 inline Pdf area_pdf(F value) { return measured_pdf(value, PdfMeasure::Area); }

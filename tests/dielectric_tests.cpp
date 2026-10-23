@@ -60,20 +60,26 @@ std::vector<float4> evaluate_cases(Device &device, const std::vector<Case> &inpu
         const auto wo = in.read(i * 5u), ns = in.read(i * 5u + 1u), ng = in.read(i * 5u + 2u);
         const auto wi = in.read(i * 5u + 3u), draws = in.read(i * 5u + 4u);
         const sowilo::dsl::BsdfParameters m{UInt{3u},       Float3{float3{}}, Float3{float3{}},
-                                    extract<3>(wo), extract<3>(ns),   Float{0.f}};
-        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
-                             Float2{float2{}}, Float{0.f},   Float{0.f}};
+                                            extract<3>(wo), extract<3>(ns),   Float{0.f}};
+        const sowilo::dsl::Surface s{Float3{float3{}},
+                                     sowilo::dsl::xyz(ng),
+                                     sowilo::dsl::xyz(ns),
+                                     sowilo::dsl::xyz(wo),
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
         const auto e = sowilo::dsl::evaluate_dielectric(m, s, sowilo::dsl::xyz(wi));
-        const auto ei = sowilo::dsl::evaluate_dielectric(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+        const auto ei =
+            sowilo::dsl::evaluate_dielectric(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
         const auto sample = sowilo::dsl::sample_dielectric(m, s, extract<3>(ng), extract<3>(wi), extract<0>(draws));
         const auto importance = sowilo::dsl::sample_dielectric(m, s, extract<3>(ng), extract<3>(wi), extract<0>(draws),
-                                                       sowilo::dsl::TransportMode::Importance);
-        out.write(i * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 5u + 1u, sowilo::dsl::pack(ei.f.load(), ei.pdf.value.load()));
-        out.write(i * 5u + 2u, sowilo::dsl::pack(sample.wi.load(), sample.pdf.value.load()));
-        out.write(i * 5u + 3u, sowilo::dsl::pack(sample.weight.load(), sample.eta.load()));
-        out.write(i * 5u + 4u, make_float4(extract<0>(importance.weight.load()), cast<float>(sample.flags.load()),
-                                           cast<float>(sample.pdf.measure.load()), importance.eta.load()));
+                                                               sowilo::dsl::TransportMode::Importance);
+        out.write(i * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(ei.f, ei.pdf.value));
+        out.write(i * 5u + 2u, sowilo::dsl::pack(sample.wi, sample.pdf.value));
+        out.write(i * 5u + 3u, sowilo::dsl::pack(sample.weight, sample.eta));
+        out.write(i * 5u + 4u, make_float4(extract<0>(importance.weight), cast<float>(sample.flags),
+                                           cast<float>(sample.pdf.measure), importance.eta));
     };
     return run(device, kernel, data, static_cast<unsigned>(inputs.size()), 5);
 }
@@ -135,7 +141,8 @@ void numerical_values(Device &device) {
         near(values[5 * i + 1][3], e.pdf, label + " mode independent density", .001);
         if (sample[3] == 0) {
             ++rejected;
-            check(weight[0] == 0 && meta[1] == 0 && meta[2] == float(sowilo::dsl::PdfMeasure::None), label + " null event");
+            check(weight[0] == 0 && meta[1] == 0 && meta[2] == float(sowilo::dsl::PdfMeasure::None),
+                  label + " null event");
             near(weight[3], 1., label + " null eta");
             continue;
         }
@@ -147,7 +154,8 @@ void numerical_values(Device &device) {
         near(meta[0], ref_i.f.x * std::abs(dot(input.ns, direction)) / ref.pdf, label + " importance throughput", .004);
         check(meta[2] == float(sowilo::dsl::PdfMeasure::SolidAngle), label + " continuous event");
         const bool transmission = !reflection_hemisphere(input, direction);
-        check(meta[1] == float(transmission ? sowilo::dsl::ScatterFlags::Transmission : sowilo::dsl::ScatterFlags::Reflection),
+        check(meta[1] ==
+                  float(transmission ? sowilo::dsl::ScatterFlags::Transmission : sowilo::dsl::ScatterFlags::Reflection),
               label + " geometric event type");
         const auto eta = transmission ? (dot(input.ng, input.wo) < 0 ? 1. / input.eta : input.eta) : 1.;
         near(weight[3], eta, label + " relative IOR");

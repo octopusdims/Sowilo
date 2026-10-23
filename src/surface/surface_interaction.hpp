@@ -12,16 +12,16 @@ inline Surface surface_interaction(const GeometryResources &scene, const Hit &hi
     const auto normals = triangle_normals(scene, hit.instance_index, data.triangle, b1, b2);
     const auto ns = normals.ns;
     const auto width = cone_width / maximum(absolute(dot3(normals.ng, wo)), 1e-6f);
-    Surface result{data.position,
-                   normals.ng,
-                   ns,
-                   Float3{wo},
-                   data.uv,
-                   width * sqrt(dot3(data.grad_u, data.grad_u)),
-                   width * sqrt(dot3(data.grad_v, data.grad_v)),
-                   triangle_position_error(scene, hit.instance_index, data.triangle, data.position),
-                   scene.traversal_error->read(hit.instance_index),
-                   normals.raw_ns};
+    Var<sowilo::Surface> result{data.position,
+                                normals.ng,
+                                ns,
+                                Float3{wo},
+                                data.uv,
+                                width * sqrt(dot3(data.grad_u, data.grad_u)),
+                                width * sqrt(dot3(data.grad_v, data.grad_v)),
+                                triangle_position_error(scene, hit.instance_index, data.triangle, data.position),
+                                scene.traversal_error->read(hit.instance_index),
+                                normals.raw_ns};
     if (derivatives) {
         // Source normal maps use an orthogonal, right-handed shading frame.
         result.dpdv.store(cross3(ns, data.dpdu.load()));
@@ -41,6 +41,6 @@ inline Surface surface_interaction(const GeometryResources &scene, const Hit &hi
             result.dndv.store(-result.dndv.load());
         });
     }
-    return result;
+    return result.load();
 }
 } // namespace sowilo::dsl

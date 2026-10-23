@@ -51,12 +51,12 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
              Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
     DirectLightSample result;
     if (!lights.count) return result;
-    const auto selected = sample_light_source(sampler, reference.position.load(), selection);
+    const auto selected = sample_light_source(sampler, Float3{reference.position}, selection);
     const auto source = lights.references->read(selected.id);
     auto area = [&] {
         result.finite.store(true);
         const auto light = sample_area(lights.area, scene, extract<1>(source), u, v, shutter);
-        const auto delta = light.position.load() - reference.position.load();
+        const auto delta = light.position.load() - Float3{reference.position};
         const auto distance_squared = dot3(delta, delta);
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
         if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
@@ -72,8 +72,8 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                     checked_light_area_pdf(light.pdf.load(), distance_squared, absolute(cosine), invalid),
                     selected.pmf));
                 result.shadow.store(area_shadow_ray(
-                    reference.position.load(), reference.ng.load(), light.position.load(), light.normal.load(), wi,
-                    reference.position_error.load(), light.position_error.load(), light.traversal_error.load()));
+                    Float3{reference.position}, Float3{reference.ng}, light.position.load(), light.normal.load(), wi,
+                    Float3{reference.position_error}, light.position_error.load(), light.traversal_error.load()));
             });
         });
     };
@@ -83,8 +83,8 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
         result.wi.store(light.wi);
         result.radiance.store(light.radiance);
         result.pdf.store(selected_light_pdf(light.pdf, selected.pmf));
-        result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(), light.wi,
-                                                  reference.position_error.load()),
+        result.shadow.store(Ray{offset_ray_origin(Float3{reference.position}, Float3{reference.ng}, light.wi,
+                                                  Float3{reference.position_error}),
                                 light.wi, Float{0.f}, Float{ray_max}});
     };
     if (lights.area.count) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Area), area);
@@ -97,19 +97,20 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
             const auto intensity = lights.analytic_intensity->read(id);
             const auto kind = extract<3>(p);
             result.pdf.store(discrete_pdf(selected.pmf));
-            sample_analytic_light(kind, p, d, intensity, [&] { return reference.position.load(); },
+            sample_analytic_light(
+                kind, p, d, intensity, [&] { return Float3{reference.position}; },
                 {result.valid, result.finite, result.wi, result.radiance},
                 [&](F distance2) {
                     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance2));
                 },
                 [&] {
-                    result.shadow.store(Ray{offset_ray_origin(reference.position.load(), reference.ng.load(),
-                                                              result.wi.load(), reference.position_error.load()),
+                    result.shadow.store(Ray{offset_ray_origin(Float3{reference.position}, Float3{reference.ng},
+                                                              result.wi.load(), Float3{reference.position_error}),
                                             result.wi.load(), Float{0.f}, Float{ray_max}});
                 },
                 [&] {
-                    const auto origin = offset_ray_origin(reference.position.load(), reference.ng.load(),
-                                                          result.wi.load(), reference.position_error.load());
+                    const auto origin = offset_ray_origin(Float3{reference.position}, Float3{reference.ng},
+                                                          result.wi.load(), Float3{reference.position_error});
                     const auto connection = xyz(p) - origin;
                     const auto distance = sqrt(dot3(connection, connection));
                     result.shadow.store(
@@ -122,7 +123,8 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
 inline DirectLightSample sample_light(const LightResources &lights, const PreparedLightSampler &sampler,
                                       const GeometryResources &scene, const Surface &surface, U selection, F index, F u,
                                       F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
-    return sample_light(lights, sampler, scene, surface_light_reference(surface), selection, index, u, v, invalid, shutter);
+    return sample_light(lights, sampler, scene, surface_light_reference(surface), selection, index, u, v, invalid,
+                        shutter);
 }
 
 inline Float3 environment_radiance(const LightResources &lights, V3 direction) {
@@ -151,14 +153,14 @@ inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSa
     PdfState result{solid_angle_pdf(Float{0.f})};
     if (!lights.area.count) return result.load();
     const auto triangle = area_id(lights.area, hit);
-    const auto delta = surface.position.load() - reference;
+    const auto delta = surface.position - reference;
     const auto distance_squared = dot3(delta, delta);
     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
     if_((triangle != ~0u) & (distance_squared > 0.f) & isfinite(distance_squared), [&] {
         const auto toward_reference = scale(-delta, 1.f / sqrt(distance_squared));
         const auto conditional =
             checked_light_area_pdf(area_pdf(lights.area.inverse_area->read(triangle)), distance_squared,
-                                   absolute(dot3(surface.ng.load(), toward_reference)), invalid);
+                                   absolute(dot3(surface.ng, toward_reference)), invalid);
         result.store(selected_light_pdf(
             conditional, light_source_pmf(sampler, lights.triangle_lights->read(triangle), selection_reference)));
     });

@@ -2,6 +2,45 @@
 #include "bsdf_test_support.hpp"
 
 namespace {
+void named_record_contract(Device &device) {
+    Kernel1D kernel = [](BufferRead<float4>, BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto id = dispatch_id().x;
+        Var<sowilo::BsdfParameters> material{UInt{0u}, Float3{float3{.2f, .4f, .8f}}};
+        Var<sowilo::Surface> surface{coating::bottom_surface(Float3{float3{0, 0, 1}})};
+        const auto original_material = material.load();
+        const auto original_surface = surface.load();
+        const DispatchCandidates candidates{std::array{0u}};
+        const Float u{.3f}, v{.7f};
+        const auto first =
+            sample_bsdf(0u, original_material, original_surface, u, u, v, TransportMode::Radiance, candidates);
+        material.color.store(float3{.8f, .1f, .2f});
+        surface.ns.store(float3{0, 0, -1});
+        const auto repeated =
+            sample_bsdf(0u, original_material, original_surface, u, u, v, TransportMode::Radiance, candidates);
+        const auto direct = sample_matte(original_material, original_surface, u, v);
+        out.write(id * 6u, sowilo::dsl::pack(first.weight, first.pdf.value));
+        out.write(id * 6u + 1u, sowilo::dsl::pack(repeated.weight, repeated.pdf.value));
+        out.write(id * 6u + 2u, sowilo::dsl::pack(direct.weight, direct.pdf.value));
+        material.kind.store(999u);
+        const auto missing =
+            sample_bsdf(0u, material.load(), surface.load(), u, u, v, TransportMode::Radiance, candidates);
+        const auto evaluation =
+            evaluate_bsdf(0u, material.load(), surface.load(), first.wi, TransportMode::Radiance, candidates);
+        out.write(id * 6u + 3u, sowilo::dsl::pack(missing.weight, missing.eta));
+        out.write(id * 6u + 4u, make_float4(missing.pdf.value, cast<float>(missing.pdf.measure),
+                                            cast<float>(missing.flags), evaluation.pdf.value));
+        out.write(id * 6u + 5u, sowilo::dsl::pack(evaluation.f, cast<float>(evaluation.pdf.measure)));
+    };
+    const auto values = run(device, kernel, {{}}, 1u, 6u);
+    for (unsigned lane = 0; lane != 4; ++lane) {
+        check(values[0][lane] == values[1][lane], "later material/normal updates changed a saved BSDF value");
+        check(values[1][lane] == values[2][lane], "named callable changed matte throughput or PDF");
+        check(values[3][lane] == (lane == 3 ? 1.f : 0.f), "unknown BSDF tag changed null scatter defaults");
+        check(values[4][lane] == 0.f && values[5][lane] == 0.f, "unknown BSDF tag acquired a PDF or evaluation");
+    }
+}
+
 // Independent FP64 reference for dielectric Fresnel, GGX VNDF and coated diffuse scattering.
 double fresnel(double c, double eta) {
     c = std::clamp(c, 0., 1.);
@@ -106,25 +145,33 @@ void bsdf_values(Device &device) {
         const auto ns = in.read(i * 7u + 3u), wo = in.read(i * 7u + 4u), wi = in.read(i * 7u + 5u);
         const auto v = in.read(i * 7u + 6u);
         const sowilo::dsl::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
-                                    sowilo::dsl::xyz(c),
-                                    sowilo::dsl::xyz(a),
-                                    extract<3>(a),
-                                    extract<3>(ng),
-                                    extract<3>(ns)};
-        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
-                             Float2{float2{}}, Float{0.f},   Float{0.f}};
+                                            sowilo::dsl::xyz(c),
+                                            sowilo::dsl::xyz(a),
+                                            extract<3>(a),
+                                            extract<3>(ng),
+                                            extract<3>(ns)};
+        const sowilo::dsl::Surface s{Float3{float3{}},
+                                     sowilo::dsl::xyz(ng),
+                                     sowilo::dsl::xyz(ns),
+                                     sowilo::dsl::xyz(wo),
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
         const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi));
-        const auto importance = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+        const auto importance =
+            sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
         const auto sample = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
-        out.write(i * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 5u + 1u, sowilo::dsl::pack(sample.wi.load(), sample.pdf.value.load()));
-        out.write(i * 5u + 2u, sowilo::dsl::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
+        out.write(i * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(sample.wi, sample.pdf.value));
+        out.write(i * 5u + 2u, sowilo::dsl::pack(sample.weight, cast<float>(sample.pdf.measure)));
         out.write(i * 5u + 3u, make_float4(sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi)),
-                                           sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance),
-                                           cast<float>(e.pdf.measure.load()), sowilo::dsl::diffuse_fresnel(m.eta.load())));
-        const auto co = sowilo::dsl::absolute(sowilo::dsl::dot3(s.wo.load(), s.ns.load()));
-        out.write(i * 5u + 4u, make_float4(sowilo::dsl::dielectric_fresnel(co, m.eta.load()), sowilo::dsl::substrate_probability(m, co),
-                                           importance.pdf.value.load(), extract<0>(importance.f.load())));
+                                           sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi),
+                                                                           sowilo::dsl::TransportMode::Importance),
+                                           cast<float>(e.pdf.measure), sowilo::dsl::diffuse_fresnel(m.eta)));
+        const auto co = sowilo::dsl::absolute(sowilo::dsl::dot3(s.wo, s.ns));
+        out.write(i * 5u + 4u,
+                  make_float4(sowilo::dsl::dielectric_fresnel(co, m.eta), sowilo::dsl::substrate_probability(m, co),
+                              importance.pdf.value, extract<0>(importance.f)));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     unsigned rejected = 0, diffuse = 0, glossy = 0;
@@ -140,7 +187,8 @@ void bsdf_values(Device &device) {
                   label + " geometric transmission must have zero f and no PDF");
         for (unsigned channel = 0; channel < 3; ++channel) near(got[channel], expected.f[channel], label + " eval f");
         near(got[3], expected.pdf, label + " mixture pdf");
-        check(extras[2] == (expected.pdf > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
+        check(extras[2] == (expected.pdf > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle)
+                                             : float(sowilo::dsl::PdfMeasure::None)),
               label + " eval measure");
         near(extras[0], correction(c, c.wi), label + " radiance correction");
         near(extras[1], correction(c, c.wi, true), label + " importance correction");
@@ -176,7 +224,8 @@ void bsdf_values(Device &device) {
             near(sampled_weight[channel], weight, label + " sample/evaluate throughput weight", 2e-3);
         }
         near(sampled[3], reference_sample.pdf, label + " sample/evaluate pdf", 2e-3);
-        check(sampled_weight[3] == (sampled[3] > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
+        check(sampled_weight[3] ==
+                  (sampled[3] > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle) : float(sowilo::dsl::PdfMeasure::None)),
               label + " sample measure");
         if (sampled[3] == 0)
             ++rejected;
@@ -196,10 +245,10 @@ void microfacet_boundaries(Device &device) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
         const auto alpha = extract<0>(x), eta = extract<1>(x);
-        out.write(i,
-                  make_float4(sowilo::dsl::ggx_D(Float3{float3{0, 0, 1}}, alpha),
-                              1.f / (1.f + sowilo::dsl::ggx_lambda(Float3{float3{1, 0, 0}}, alpha)),
-                              sowilo::dsl::dielectric_fresnel(Float{1.f}, eta), sowilo::dsl::ggx_D(Float3{float3{0, 0, -1}}, alpha)));
+        out.write(i, make_float4(sowilo::dsl::ggx_D(Float3{float3{0, 0, 1}}, alpha),
+                                 1.f / (1.f + sowilo::dsl::ggx_lambda(Float3{float3{1, 0, 0}}, alpha)),
+                                 sowilo::dsl::dielectric_fresnel(Float{1.f}, eta),
+                                 sowilo::dsl::ggx_D(Float3{float3{0, 0, -1}}, alpha)));
     };
     const auto actual = run(device, kernel, input, 2, 1);
     for (unsigned k = 0; k < input.size(); ++k) {
@@ -238,12 +287,17 @@ void energy_conservation(Device &device) {
         const auto i = dispatch_id().x;
         const auto draws = in.read(i * 2u), outgoing = in.read(i * 2u + 1u);
         const sowilo::dsl::BsdfParameters m{UInt{1u},          Float3{float3{1, 1, 1}}, Float3{float3{}},
-                                    extract<3>(draws), extract<3>(outgoing),    Float{1.f}};
-        const sowilo::dsl::Surface s{Float3{float3{}},   Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
-                             sowilo::dsl::xyz(outgoing), Float2{float2{}},        Float{0.f},
-                             Float{0.f}};
-        const auto scattering = sowilo::dsl::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
-        out.write(i, sowilo::dsl::pack(scattering.weight.load(), cast<float>(sowilo::dsl::valid_scatter_pdf(scattering))));
+                                            extract<3>(draws), extract<3>(outgoing),    Float{1.f}};
+        const sowilo::dsl::Surface s{Float3{float3{}},
+                                     Float3{float3{0, 0, 1}},
+                                     Float3{float3{0, 0, 1}},
+                                     sowilo::dsl::xyz(outgoing),
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
+        const auto scattering =
+            sowilo::dsl::sample_plastic(m, s, extract<0>(draws), extract<1>(draws), extract<2>(draws));
+        out.write(i, sowilo::dsl::pack(scattering.weight, cast<float>(sowilo::dsl::valid_scatter_pdf(scattering))));
     };
     const auto output = run(device, kernel, input, static_cast<std::uint32_t>(materials.size() * samples), 1);
     for (unsigned material = 0; material < materials.size(); ++material) {
@@ -409,24 +463,29 @@ void conductor_dielectric_values(Device &device) {
         const auto c = in.read(i * 6u), a = in.read(i * 6u + 1u), ng = in.read(i * 6u + 2u);
         const auto ns = in.read(i * 6u + 3u), wo = in.read(i * 6u + 4u), wi = in.read(i * 6u + 5u);
         const sowilo::dsl::BsdfParameters m{cast<std::uint32_t>(extract<3>(c)),
-                                    sowilo::dsl::xyz(c),
-                                    sowilo::dsl::xyz(a),
-                                    extract<3>(a),
-                                    extract<3>(ng),
-                                    extract<3>(ns)};
-        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
-                             Float2{float2{}}, Float{0.f},   Float{0.f}};
+                                            sowilo::dsl::xyz(c),
+                                            sowilo::dsl::xyz(a),
+                                            extract<3>(a),
+                                            extract<3>(ng),
+                                            extract<3>(ns)};
+        const sowilo::dsl::Surface s{Float3{float3{}},
+                                     sowilo::dsl::xyz(ng),
+                                     sowilo::dsl::xyz(ns),
+                                     sowilo::dsl::xyz(wo),
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
         const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi));
         const auto radiance = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
-        const auto importance =
-            sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f}, sowilo::dsl::TransportMode::Importance);
-        out.write(i * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
-        out.write(i * 5u + 1u, sowilo::dsl::pack(radiance.wi.load(), radiance.pdf.value.load()));
-        out.write(i * 5u + 2u, sowilo::dsl::pack(radiance.weight.load(), radiance.eta.load()));
-        out.write(i * 5u + 3u,
-                  make_float4(cast<float>(radiance.flags.load()), cast<float>(radiance.pdf.measure.load()),
-                              cast<float>(sowilo::dsl::is_delta(radiance)), cast<float>(sowilo::dsl::transmits(radiance))));
-        out.write(i * 5u + 4u, sowilo::dsl::pack(importance.weight.load(), importance.eta.load()));
+        const auto importance = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f},
+                                                         sowilo::dsl::TransportMode::Importance);
+        out.write(i * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
+        out.write(i * 5u + 1u, sowilo::dsl::pack(radiance.wi, radiance.pdf.value));
+        out.write(i * 5u + 2u, sowilo::dsl::pack(radiance.weight, radiance.eta));
+        out.write(i * 5u + 3u, make_float4(cast<float>(radiance.flags), cast<float>(radiance.pdf.measure),
+                                           cast<float>(sowilo::dsl::is_delta(radiance)),
+                                           cast<float>(sowilo::dsl::transmits(radiance))));
+        out.write(i * 5u + 4u, sowilo::dsl::pack(importance.weight, importance.eta));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
     unsigned reflections = 0, transmissions = 0, inside_tir = 0;
@@ -479,6 +538,7 @@ void conductor_dielectric_values(Device &device) {
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        named_record_contract(device);
         bsdf_values(device);
         microfacet_boundaries(device);
         energy_conservation(device);

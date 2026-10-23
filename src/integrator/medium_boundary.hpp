@@ -26,11 +26,12 @@ inline UInt medium_on_side(const GeometryResources &scene, const Hit &hit, V3 n,
     return result.load();
 }
 
-inline UInt outgoing_medium(const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 wi, UInt current) {
+inline UInt outgoing_medium(const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 wi,
+                            UInt current) {
     Var<std::uint32_t> result = current;
     if (scene.has_medium_interfaces)
-        if_(dot3(surface.ng.load(), surface.wo.load()) * dot3(surface.ng.load(), wi) < 0.f,
-            [&] { result.store(medium_on_side(scene, hit, surface.ng.load(), wi, current)); });
+        if_(dot3(surface.ng, surface.wo) * dot3(surface.ng, wi) < 0.f,
+            [&] { result.store(medium_on_side(scene, hit, surface.ng, wi, current)); });
     return result.load();
 }
 
@@ -59,7 +60,8 @@ void visit_straight_medium_segments(const GeometryResources &scene, const Materi
                        blocked();
                        break_();
                    });
-                   medium.store(medium_on_side(scene, hit, boundary_normal(scene, hit, shutter), direction, medium.load()));
+                   medium.store(
+                       medium_on_side(scene, hit, boundary_normal(scene, hit, shutter), direction, medium.load()));
                    start.store(end.load());
                    tmin.store(maximum(next_float_up(end.load()), 0x1p-126f));
                } else {

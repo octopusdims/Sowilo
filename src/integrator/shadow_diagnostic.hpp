@@ -28,8 +28,8 @@ struct ShadowDiagnostic {
     Var<runes::float3> color = runes::float3{};
     runes::Buffer<std::uint32_t> boundaries;
 };
-inline void record_shadow(const GeometryResources &scene, const Surface &surface, const Ray &ray, ShadowDiagnostic &debug,
-                          const runes::Float *shutter = nullptr) {
+inline void record_shadow(const GeometryResources &scene, const Surface &surface, const Ray &ray,
+                          ShadowDiagnostic &debug, const runes::Float *shutter = nullptr) {
     if (!debug.enabled) return;
     if_(debug.bounce.load() == 0u, [&] {
         const auto hit = trace_scene(scene, ray, shutter);
@@ -37,18 +37,18 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
         if_(hit.hit, [&] {
             same.store(hit.instance_index == debug.instance.load());
             const auto blocker = surface_interaction(scene, hit, -ray.direction, Float{0.f}, false, shutter);
-            backface.store(dot3(blocker.ng.load(), -ray.direction) <= 0.f);
+            backface.store(dot3(blocker.ng, -ray.direction) <= 0.f);
             // Compare world distances; area shadow rays have non-unit directions.
-            const auto offset = ray.origin - surface.position.load();
+            const auto offset = ray.origin - surface.position;
             near.store(hit.t * sqrt(dot3(ray.direction, ray.direction)) < 16.f * sqrt(dot3(offset, offset)));
             const auto mask = debug.boundaries->read(triangle_index(scene, hit));
             const auto u = extract<0>(hit.barycentrics), v = extract<1>(hit.barycentrics);
             boundary.store((((mask & 1u) != 0u) & (v <= .02f)) | (((mask & 2u) != 0u) & (1.f - u - v <= .02f)) |
                            (((mask & 4u) != 0u) & (u <= .02f)));
         });
-        debug.color.store(shadow_diagnostic_color((dot3(surface.ns.load(), ray.direction) > 0.f) &
-                                                      (dot3(surface.ng.load(), ray.direction) <= 0.f),
-                                                  hit.hit, same.load(), near.load(), backface.load(), boundary.load()));
+        debug.color.store(
+            shadow_diagnostic_color((dot3(surface.ns, ray.direction) > 0.f) & (dot3(surface.ng, ray.direction) <= 0.f),
+                                    hit.hit, same.load(), near.load(), backface.load(), boundary.load()));
     });
 }
 } // namespace sowilo::dsl

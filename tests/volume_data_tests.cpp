@@ -107,9 +107,10 @@ void density_statistics() {
         if (node.children) {
             const auto mid = (bounds.min + bounds.max) * .5f;
             for (unsigned c = 0; c < 8; ++c)
-                self(self, node.children + c,
-                     {{c & 4 ? mid[0] : bounds.min[0], c & 2 ? mid[1] : bounds.min[1], c & 1 ? mid[2] : bounds.min[2]},
-                      {c & 4 ? bounds.max[0] : mid[0], c & 2 ? bounds.max[1] : mid[1], c & 1 ? bounds.max[2] : mid[2]}});
+                self(
+                    self, node.children + c,
+                    {{c & 4 ? mid[0] : bounds.min[0], c & 2 ? mid[1] : bounds.min[1], c & 1 ? mid[2] : bounds.min[2]},
+                     {c & 4 ? bounds.max[0] : mid[0], c & 2 ? bounds.max[1] : mid[1], c & 1 ? bounds.max[2] : mid[2]}});
             return;
         }
         // Every interpolated value is a convex combination of these corners.
@@ -130,7 +131,8 @@ void density_statistics() {
 }
 
 void same_density_geometry(const sowilo::DensityGrid &a, const sowilo::DensityGrid &b) {
-    check(a.index_to_object.columns == b.index_to_object.columns && a.object_to_index.columns == b.object_to_index.columns,
+    check(a.index_to_object.columns == b.index_to_object.columns &&
+              a.object_to_index.columns == b.object_to_index.columns,
           "density affine maps differ");
     for (unsigned i = 0; i < 8; ++i) {
         const auto p = sowilo::volume_corner(a.hierarchy.bounds, i), q = sowilo::volume_corner(b.hierarchy.bounds, i);
@@ -368,13 +370,12 @@ void file_roundtrip(Device &device) {
         compressed.setCompression(compression);
         compressed.write(openvdb::GridPtrVec{source});
         const auto roundtrip = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
-        check(probe(device, *roundtrip, int3{-1, 2, 3}) == .7f,
-              "compressed OpenVDB roundtrip lost density");
+        check(probe(device, *roundtrip, int3{-1, 2, 3}) == .7f, "compressed OpenVDB roundtrip lost density");
     }
     openvdb::io::File(path.string()).write(openvdb::GridPtrVec{source});
     const auto loaded = sowilo::make_density_grid(sowilo::load_vdb_grid(path));
     check(loaded->index_to_object(0, 0) == .125f, "OpenVDB affine transform lost");
-    check(loaded->hierarchy.bounds.max.x > 256.f, "inactive nonzero tile lost");
+    check(loaded->hierarchy.bounds.max[0] > 256.f, "inactive nonzero tile lost");
     check(!loaded->empty(), "VDB density disappeared");
     for (const auto c : std::array<int3, 3>{{{-1, 2, 3}, {256, 0, 0}, {1000, 1000, 1000}}})
         check(probe(device, *loaded, c) == source->tree().getValue({c[0], c[1], c[2]}),

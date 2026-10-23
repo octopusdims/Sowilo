@@ -69,12 +69,12 @@ void many_instances(const Device &device) {
         });
         const Hit hit{Bool{true}, Float{1.f}, instance.load(), primitive.load(), Float2{float2{.25f, .5f}}};
         const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
-        out.write(i * 4u, pack(surface.position.load(), surface.footprint_u.load()));
-        out.write(i * 4u + 1u, pack(surface.ng.load(), surface.footprint_v.load()));
-        out.write(i * 4u + 2u, pack(surface_radiance(lights, geometry, hit, surface.wo.load()),
+        out.write(i * 4u, pack(surface.position, surface.footprint_u));
+        out.write(i * 4u + 1u, pack(surface.ng, surface.footprint_v));
+        out.write(i * 4u + 2u, pack(surface_radiance(lights, geometry, hit, surface.wo),
                                     cast<float>(area_id(lights.area, hit) == ~0u)));
-        out.write(i * 4u + 3u, make_float4(extract<0>(surface.uv.load()), extract<1>(surface.uv.load()),
-                                           extract<0>(surface.dpdu.load()), extract<1>(surface.dpdv.load())));
+        out.write(i * 4u + 3u, make_float4(extract<0>(surface.uv), extract<1>(surface.uv), extract<0>(surface.dpdu),
+                                           extract<1>(surface.dpdv)));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -170,12 +170,12 @@ void source_orientation(const Device &device) {
         const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{1.f}, true);
         const auto data = triangle_hit_data(geometry, hit, true);
         const auto light = sample_area(lights.area, geometry, i, Float{.5625f}, Float{2.f / 3.f});
-        out.write(i * 5u, pack(surface.ng.load(), extract<0>(surface.uv.load())));
-        out.write(i * 5u + 1u, pack(surface.ns.load(), extract<1>(surface.uv.load())));
+        out.write(i * 5u, pack(surface.ng, extract<0>(surface.uv)));
+        out.write(i * 5u + 1u, pack(surface.ns, extract<1>(surface.uv)));
         out.write(i * 5u + 2u,
-                  pack(light.normal.load(), extract<0>(area_emission(lights.area, geometry, hit, surface.wo.load()))));
-        out.write(i * 5u + 3u, pack(data.grad_u, surface.footprint_u.load()));
-        out.write(i * 5u + 4u, pack(data.grad_v, surface.footprint_v.load()));
+                  pack(light.normal.load(), extract<0>(area_emission(lights.area, geometry, hit, surface.wo))));
+        out.write(i * 5u + 3u, pack(data.grad_u, surface.footprint_u));
+        out.write(i * 5u + 4u, pack(data.grad_v, surface.footprint_v));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -263,8 +263,8 @@ void mesh_build_inputs(const Device &device) {
         const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
         out.write(i * 3u, make_float4(hit.t, cast<float>(hit.instance_index), cast<float>(hit.primitive_index),
                                       cast<float>(hit.hit & occluded_scene(geometry, ray))));
-        out.write(i * 3u + 1u, pack(surface.position.load(), extract<0>(surface.uv.load())));
-        out.write(i * 3u + 2u, pack(surface.ns.load(), extract<1>(surface.uv.load())));
+        out.write(i * 3u + 1u, pack(surface.position, extract<0>(surface.uv)));
+        out.write(i * 3u + 2u, pack(surface.ns, extract<1>(surface.uv)));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

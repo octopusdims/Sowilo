@@ -50,7 +50,8 @@ D point(const Mat4 &m, Vec3 p) {
 }
 D normal(const Mat4 &m, Vec3 n, bool preserve_magnitude = false) {
     const D a{m(0, 0), m(1, 0), m(2, 0)}, b{m(0, 1), m(1, 1), m(2, 1)}, c{m(0, 2), m(1, 2), m(2, 2)};
-    const auto transformed = (cross(b, c) * n[0] + cross(c, a) * n[1] + cross(a, b) * n[2]) * (1. / dot(a, cross(b, c)));
+    const auto transformed =
+        (cross(b, c) * n[0] + cross(c, a) * n[1] + cross(a, b) * n[2]) * (1. / dot(a, cross(b, c)));
     return preserve_magnitude ? transformed : norm(transformed);
 }
 void near(Vec3 actual, D expected, const std::string &message) {
@@ -240,7 +241,7 @@ void offsets(const runes::Device &device, const GeometryResources &scene, const 
         Var<float> status = -1.f;
         if_(hit.hit, [&] {
             const auto s = surface_interaction(scene, hit, -ray.direction, Float{0.f});
-            moved.store(offset_ray_origin(s.position.load(), s.ng.load(), outgoing, s.position_error.load()));
+            moved.store(offset_ray_origin(s.position, s.ng, outgoing, s.position_error));
             status.store(cast<float>(scene.accel->occluded(Ray{moved.load(), outgoing, Float{0.f}, Float{.01f}})));
         });
         out.write(i, pack(moved.load(), status.load()));

@@ -119,18 +119,25 @@ void numerical_values(Device &device) {
         const auto index = dispatch_id().x;
         const auto eta = in.read(index * 6u), k = in.read(index * 6u + 1u), ng = in.read(index * 6u + 2u);
         const auto ns = in.read(index * 6u + 3u), wo = in.read(index * 6u + 4u), wi = in.read(index * 6u + 5u);
-        const sowilo::dsl::BsdfParameters m{UInt{2u}, sowilo::dsl::xyz(eta), sowilo::dsl::xyz(k), extract<3>(eta), Float{1.f}, Float{0.f}};
-        const sowilo::dsl::Surface s{Float3{float3{}}, sowilo::dsl::xyz(ng), sowilo::dsl::xyz(ns), sowilo::dsl::xyz(wo),
-                             Float2{float2{}}, Float{0.f},   Float{0.f}};
+        const sowilo::dsl::BsdfParameters m{
+            UInt{2u}, sowilo::dsl::xyz(eta), sowilo::dsl::xyz(k), extract<3>(eta), Float{1.f}, Float{0.f}};
+        const sowilo::dsl::Surface s{Float3{float3{}},
+                                     sowilo::dsl::xyz(ng),
+                                     sowilo::dsl::xyz(ns),
+                                     sowilo::dsl::xyz(wo),
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
         const auto e = sowilo::dsl::evaluate_conductor(m, s, sowilo::dsl::xyz(wi));
-        const auto importance = sowilo::dsl::evaluate_conductor(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+        const auto importance =
+            sowilo::dsl::evaluate_conductor(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
         const auto sample = sowilo::dsl::sample_conductor(m, s, Float{.7f}, extract<3>(k), extract<3>(ng));
-        out.write(index * 5u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
-        out.write(index * 5u + 1u, sowilo::dsl::pack(importance.f.load(), importance.pdf.value.load()));
-        out.write(index * 5u + 2u, sowilo::dsl::pack(sample.wi.load(), sample.pdf.value.load()));
-        out.write(index * 5u + 3u, sowilo::dsl::pack(sample.weight.load(), cast<float>(sample.pdf.measure.load())));
-        out.write(index * 5u + 4u, make_float4(cast<float>(sample.flags.load()), sample.eta.load(),
-                                               cast<float>(sowilo::dsl::is_delta(sample)), cast<float>(e.pdf.measure.load())));
+        out.write(index * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
+        out.write(index * 5u + 1u, sowilo::dsl::pack(importance.f, importance.pdf.value));
+        out.write(index * 5u + 2u, sowilo::dsl::pack(sample.wi, sample.pdf.value));
+        out.write(index * 5u + 3u, sowilo::dsl::pack(sample.weight, cast<float>(sample.pdf.measure)));
+        out.write(index * 5u + 4u, make_float4(cast<float>(sample.flags), sample.eta,
+                                               cast<float>(sowilo::dsl::is_delta(sample)), cast<float>(e.pdf.measure)));
     };
     const auto values = run(device, kernel, data, static_cast<unsigned>(inputs.size()), 5);
     unsigned nulls = 0, valid = 0;
@@ -170,7 +177,8 @@ void numerical_values(Device &device) {
         const auto direction = unpack(sampled);
         near(dot(direction, direction), 1., label + " normalized sample");
         check(reflection_hemisphere(input, direction), label + " sample stays on geometric hemisphere");
-        check(meta[0] == float(sowilo::dsl::ScatterFlags::Reflection) && weight[3] == float(sowilo::dsl::PdfMeasure::SolidAngle),
+        check(meta[0] == float(sowilo::dsl::ScatterFlags::Reflection) &&
+                  weight[3] == float(sowilo::dsl::PdfMeasure::SolidAngle),
               label + " reflection classification");
         const auto at_sample = reference(input, direction);
         near(sampled[3], at_sample.pdf, label + " sample PDF", 2e-3);
@@ -204,11 +212,15 @@ void integrated_energy_and_density(Device &device) {
         const sowilo::dsl::BsdfParameters m{
             UInt{2u},  Float3{float3{.2f, .9f, 1.1f}}, Float3{float3{3.f, 2.f, 1.5f}}, extract<2>(draws), Float{1.f},
             Float{0.f}};
-        const sowilo::dsl::Surface s{Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}},
-                             sowilo::dsl::xyz(wo),     Float2{float2{}},        Float{0.f},
-                             Float{0.f}};
+        const sowilo::dsl::Surface s{Float3{float3{}},
+                                     Float3{float3{0, 0, 1}},
+                                     Float3{float3{0, 0, 1}},
+                                     sowilo::dsl::xyz(wo),
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
         const auto sample = sowilo::dsl::sample_conductor(m, s, Float{.5f}, extract<0>(draws), extract<1>(draws));
-        out.write(i, sowilo::dsl::pack(sample.weight.load(), cast<float>(sowilo::dsl::valid_scatter_pdf(sample))));
+        out.write(i, sowilo::dsl::pack(sample.weight, cast<float>(sowilo::dsl::valid_scatter_pdf(sample))));
     };
     const auto result = run(device, kernel, data, static_cast<unsigned>(materials.size()) * samples, 1);
     for (unsigned k = 0; k != materials.size(); ++k) {

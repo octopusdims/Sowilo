@@ -112,8 +112,7 @@ void run(Device &device) {
     check(stbi_write_png(png_path.string().c_str(), 1, 1, 3, gray, 3) != 0, "write scalar PNG fixture");
     const unsigned char rgba[] = {64, 128, 192, 96};
     check(stbi_write_png((temp.path / "rgb.png").string().c_str(), 1, 1, 4, rgba, 4) != 0, "write RGB average fixture");
-    near(adopt_image(load_image_file(png_path), false).pixel(0)[0], 128.f / 255.f,
-         "linear PNG keeps data values");
+    near(adopt_image(load_image_file(png_path), false).pixel(0)[0], 128.f / 255.f, "linear PNG keeps data values");
     near(adopt_image(load_image_file(png_path), true).pixel(0)[0], .2158605f, "color PNG decodes sRGB");
     write_scene(path, original);
     auto scene = load_scene(path);
@@ -124,16 +123,17 @@ void run(Device &device) {
     check(has_feature(table.features, MaterialFeature::TextureGraph), "graph feature enabled");
     check(has_feature(table.features, MaterialFeature::SurfaceMapping), "mapping feature enabled");
     check(scene.materials[8].normal_texture && scene.materials[9].bump_texture, "mapping roots loaded");
-    check(require(table.textures.images.pixels.download()).size() == 3, "shared image uploaded once with its mip chain");
+    check(require(table.textures.images.pixels.download()).size() == 3,
+          "shared image uploaded once with its mip chain");
     auto output = device.create_buffer<float4>(scene.materials.size());
     Kernel1D kernel = [&](BufferWrite<float4> out) {
-        sowilo::dsl::Surface surface;
+        Var<sowilo::Surface> surface;
         surface.uv.store(float2{.25f, .5f});
         surface.footprint_u.store(0.f);
         surface.footprint_v.store(0.f);
         if_(dispatch_id().x == 10u, [&] { surface.uv.store(float2{.5f, .5f}); });
-        const auto m = sowilo::dsl::material_parameters(table, dispatch_id().x, surface);
-        out.write(dispatch_id().x, sowilo::dsl::pack(m.color.load(), m.alpha.load()));
+        const auto m = sowilo::dsl::material_parameters(table, dispatch_id().x, surface.load());
+        out.write(dispatch_id().x, sowilo::dsl::pack(m.color, m.alpha));
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

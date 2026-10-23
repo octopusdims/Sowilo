@@ -24,6 +24,8 @@ emission fields and temperature-driven fire; see [volume rendering](docs/volumes
 
 See the [validation methods and current limits](docs/validation.md) and
 [measurement protocol](docs/validation.md#measurement-methods).
+The [surface and BSDF record interface](docs/surface-records.md) describes
+typed values, mutable state and Runes call boundaries.
 
 ## Build
 

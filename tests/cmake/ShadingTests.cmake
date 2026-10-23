@@ -34,6 +34,7 @@ add_executable(sowilo_area_tests area_tests.cpp)
 target_link_libraries(sowilo_area_tests PRIVATE sowilo_scene_lights sowilo_geometry_upload sowilo_light_sampler sowilo_sampler sowilo_scene Runes::Interpreter
     sowilo_device)
 add_executable(sowilo_material_tests material_tests.cpp)
+add_test(NAME sowilo.material_candidates.interpreter COMMAND sowilo_material_tests interpreter candidates)
 target_link_libraries(sowilo_material_tests PRIVATE sowilo_scene_materials sowilo_geometry_upload Runes::Interpreter
     sowilo_device)
 add_executable(sowilo_texture_graph_tests texture_graph_tests.cpp)

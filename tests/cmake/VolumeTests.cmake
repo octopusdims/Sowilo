@@ -8,6 +8,11 @@ target_link_libraries(sowilo_volume_reference PUBLIC sowilo_volume_assembly PRIV
 # Keep the migrated table and query headers self-contained without inheriting
 # NanoVDB/OpenVDB include directories from scene assembly or test consumers.
 set(volume_headers
+    core/pdf_types.hpp
+    core/pdf.hpp
+    surface/scattering_types.hpp
+    surface/scattering.hpp
+    surface/bsdf.hpp
     light/analytic_sampling.hpp
     film/filter_evaluation.hpp
     film/device_film.hpp

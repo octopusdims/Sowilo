@@ -1,0 +1,52 @@
+# Surface and BSDF records
+
+`core/pdf_types.hpp` and `surface/scattering_types.hpp` declare the ordinary
+C++ records `Pdf`, `Surface`, `BsdfParameters`, `Evaluation` and `Scatter` in
+`sowilo`. They register their fields with Runes and can be included by CPU
+consumers without Runtime, scene construction or asset loading.
+
+In `sowilo::dsl`, `Surface`, `BsdfParameters`, `Pdf`, `Evaluation` and `Scatter`
+are convenient aliases of `runes::Value<sowilo::Surface>` and the corresponding
+domain records. Algorithms can keep signatures such as `Evaluation
+evaluate_matte(const BsdfParameters &, const Surface &, V3)`. Qualify names at
+CPU/DSL boundaries, and use `runes::Var<sowilo::Surface>` when mutation is needed.
+Local results usually use `auto`.
+Read named fields directly (`evaluation.f`, `sample.pdf.value`). Keep the PDF
+measure with its value; continuous and discrete samples still use different
+measures for MIS. Use `runes::Var<T>` only where device control flow changes a
+record, and load the complete value at an algorithm boundary:
+
+```cpp
+runes::Var<sowilo::Surface> mapped{surface_interaction(scene, hit, wo, footprint)};
+map_surface(materials, index, mapped);
+const auto surface = mapped.load();
+const auto parameters = material_parameters(materials, index, surface);
+const auto result = evaluate_bsdf(materials.features, parameters, surface, wi,
+                                  sowilo::dsl::TransportMode::Radiance,
+                                  materials.bsdf_candidates);
+// result.f and result.pdf are immutable snapshots.
+```
+
+Runes handles whole copies, default members, nested PDFs and typed Callable
+arguments and results. There is no separate BSDF tuple encoding. Field order
+is declared once in `RUNES_STRUCT`; an omitted trailing initializer retains the
+C++ member default, including `Scatter::eta == 1` and isotropic `alpha_v == -1`.
+An empty `Scatter{}` is the null event. Aggregate construction accepts host
+literals alongside DSL fields and keeps omitted defaults, so helpers need not
+spell out zero UVs, footprints or optical thickness. `state.store(value)` writes
+the complete snapshot; mutation remains explicit rather than using assignment
+to hide recording or ownership changes.
+
+The material implementation set is a `DispatchCandidates` registry; an unknown
+tag returns a null evaluation or scatter. Capabilities retain their rendering
+responsibilities, including derivative reconstruction and optional coating RNG
+draws. Fresnel/BSDF formulas, transport corrections, sampling order and PDF
+measures remain in Sowilo. Cached Callables contain algorithms and accept
+material and surface values as inputs.
+
+`sowilo.bsdf`, `sowilo.material`, `sowilo.material_candidates`, the individual
+BSDF suites and `sowilo.path_sample_trace` cover the interface on Interpreter
+and enabled native backends. The standalone CPU consumer checks data headers
+and defaults without Runtime. Paired linear RGB captures use
+`1e-6 + 1e-5 * abs(reference)` per component; passing these checks does not
+establish a performance improvement.

@@ -80,7 +80,7 @@ HostScene environment_plane() {
     return scene;
 }
 PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GeometryResources &scene,
-                                   unsigned width, unsigned height, const RenderSettings &settings) {
+                             unsigned width, unsigned height, const RenderSettings &settings) {
     const auto resources = prepare_render_resources(device, host, settings);
     const PreparationObserver observer = [&](std::string_view phase, std::optional<double> ms, bool) {
         if (settings.aovs) {
@@ -95,7 +95,7 @@ PathRenderer make_integrator(const runes::Device &device, const HostScene &host,
     return PathRenderer{device, scene, resources, width, height, settings, observer};
 }
 PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GeometryResources &scene,
-                                   unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
+                             unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
 }
 void analytic_paths(runes::Device &device) {
@@ -405,15 +405,14 @@ void self_intersection_regression(runes::Device &device) {
         Var<runes::float4> ledger = float4{};
         if_(hit.hit, [&] {
             const auto surface = surface_interaction(scene, hit, -ray.direction, Float{0.f});
-            const auto cosine = dot3(surface.ng.load(), light.wi);
+            const auto cosine = dot3(surface.ng, light.wi);
             if_(cosine > 0.f, [&] {
-                const auto magnitude = maximum(absolute_max(surface.position.load()), 1.f);
+                const auto magnitude = maximum(absolute_max(surface.position), 1.f);
                 const auto distance = magnitude * (32.f * 0x1p-23f);
                 const auto legacy_error = make_float3(distance, distance, distance);
-                const auto old_origin =
-                    offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi, legacy_error);
-                const auto new_origin = offset_ray_origin(surface.position.load(), surface.ng.load(), light.wi,
-                                                          surface.position_error.load());
+                const auto old_origin = offset_ray_origin(surface.position, surface.ng, light.wi, legacy_error);
+                const auto new_origin =
+                    offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
                 const auto old_hit =
                     scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
                 const auto new_hit =
@@ -460,8 +459,8 @@ void geometric_scale_regression(runes::Device &device) {
         if (scenario == 0)
             for (auto &vertex : host.meshes[0].vertices) vertex.position = vertex.position * 1e-7f;
         if (scenario == 2)
-            host.instances[0].object_to_world = runes::matrix_from_rows<4>({-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f,
-                                                        .2f,    -.1f, 2.f,  17.f,   0,    0,   0,   1});
+            host.instances[0].object_to_world = runes::matrix_from_rows<4>(
+                {-1.25f, .35f, .15f, 1200.f, .25f, .7f, 0.f, -300.f, .2f, -.1f, 2.f, 17.f, 0, 0, 0, 1});
         const auto scene = upload_scene(device, host);
         const auto &m = host.instances[0].object_to_world;
         const auto &vertices = host.meshes[0].vertices;
@@ -475,22 +474,21 @@ void geometric_scale_regression(runes::Device &device) {
         auto output = device.create_buffer<float4>(4);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
-            const auto hit = scene.accel->trace_closest(
-                Ray{Float3{incoming}, Float3{(-n)}, Float{0.f}, Float{2.f * separation}});
+            const auto hit =
+                scene.accel->trace_closest(Ray{Float3{incoming}, Float3{(-n)}, Float{0.f}, Float{2.f * separation}});
             Var<runes::float4> result = float4{-2, 0, 0, 0};
             if_(hit.hit, [&] {
                 const auto surface = surface_interaction(scene, hit, Float3{(n)}, Float{0.f});
                 Var<float> side = 1.f, grazing = 0.f;
                 if_(i >= 2u, [&] { side.store(-1.f); });
                 if_(i % 2u != 0u, [&] { grazing.store(1000.f); });
-                const auto outgoing = normalized(scale(surface.ng.load(), side.load()) +
-                                                 scale(Float3{(tangent)}, grazing.load()));
-                const auto moved = offset_ray_origin(surface.position.load(), surface.ng.load(), outgoing,
-                                                     surface.position_error.load());
+                const auto outgoing =
+                    normalized(scale(surface.ng, side.load()) + scale(Float3{(tangent)}, grazing.load()));
+                const auto moved = offset_ray_origin(surface.position, surface.ng, outgoing, surface.position_error);
                 const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
-                const auto distance = dot3(moved - surface.position.load(), scale(surface.ng.load(), side.load()));
+                const auto distance = dot3(moved - surface.position, scale(surface.ng, side.load()));
                 result.store(make_float4(cast<float>(blocked), distance,
-                                         sqrt(dot3(moved - surface.position.load(), moved - surface.position.load())),
+                                         sqrt(dot3(moved - surface.position, moved - surface.position)),
                                          Float{separation}));
             });
             out.write(i, result.load());
@@ -764,7 +762,8 @@ void shadow_palette(runes::Device &device) {
     auto out = device.create_buffer<float3>(7);
     Kernel1D kernel = [](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
-        out.write(i, sowilo::dsl::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u), i == 5u));
+        out.write(i, sowilo::dsl::shadow_diagnostic_color(i == 0u, i != 1u, i >= 3u, i == 3u, (i >= 4u) & (i <= 5u),
+                                                          i == 5u));
     };
     const auto pipeline = check_runes(device.compile(kernel));
     CommandEncoder commands;
@@ -780,7 +779,7 @@ void shadow_palette(runes::Device &device) {
     const auto boundaries = check_runes(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     Kernel1D trace = [=](BufferWrite<float3> out) {
         const auto i = dispatch_id().x;
-        sowilo::dsl::Surface surface;
+        Var<sowilo::Surface> surface;
         surface.position.store(float3{0, 0, 0});
         surface.ng.store(float3{0, 0, 1});
         surface.ns.store(float3{0, 0, 1});
@@ -799,7 +798,8 @@ void shadow_palette(runes::Device &device) {
         debug.enabled = true;
         debug.boundaries = boundaries;
         if_(i == 2u, [&] { debug.instance.store(1u); });
-        sowilo::dsl::record_shadow(scene, surface, Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
+        sowilo::dsl::record_shadow(scene, surface.load(),
+                                   Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
         out.write(i, debug.color.load());
     };
     const auto trace_pipeline = check_runes(device.compile(trace));

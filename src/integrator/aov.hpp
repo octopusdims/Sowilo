@@ -12,7 +12,7 @@
 
 namespace sowilo {
 inline auto record_primary_aov_kernel(const GeometryResources &scene, const runes::Buffer<runes::float4> &camera_buffer,
-                               const Camera &settings, std::uint32_t width, std::uint32_t height) {
+                                      const Camera &settings, std::uint32_t width, std::uint32_t height) {
     using namespace sowilo::dsl;
     return Kernel1D{[scene_template = scene, camera_buffer, settings, width,
                      height](BufferWrite<runes::float4> positions, BufferWrite<runes::float3> geometric_normals,
@@ -28,8 +28,8 @@ inline auto record_primary_aov_kernel(const GeometryResources &scene, const rune
         }
         auto sample = camera_ray(settings.kind, camera_buffer, index % width, index / width, UInt{width}, UInt{height},
                                  Float{.5f}, Float{.5f});
-        const Ray ray{sample.ray.origin + Float3{(settings.velocity * time)}, sample.ray.direction,
-                      sample.ray.t_min, sample.ray.t_max};
+        const Ray ray{sample.ray.origin + Float3{(settings.velocity * time)}, sample.ray.direction, sample.ray.t_min,
+                      sample.ray.t_max};
         const auto hit = trace_scene(scene_template, ray, shutter);
         positions.write(index, pack(Float3{runes::float3{}}, hit.t));
         geometric_normals.write(index, runes::float3{});
@@ -38,10 +38,10 @@ inline auto record_primary_aov_kernel(const GeometryResources &scene, const rune
         identifiers.write(index, make_uint2(hit.instance_index, hit.primitive_index));
         if_(hit.hit, [&] {
             const auto surface = surface_interaction(scene_template, hit, -ray.direction, Float{0.f}, false, shutter);
-            positions.write(index, pack(surface.position.load(), hit.t));
-            geometric_normals.write(index, surface.ng.load());
-            shading_normals.write(index, surface.ns.load());
-            texcoords.write(index, surface.uv.load());
+            positions.write(index, pack(surface.position, hit.t));
+            geometric_normals.write(index, surface.ng);
+            shading_normals.write(index, surface.ns);
+            texcoords.write(index, surface.uv);
         });
     }};
 }

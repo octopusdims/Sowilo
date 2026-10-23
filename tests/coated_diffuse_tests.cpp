@@ -39,23 +39,25 @@ void exact_limits(Device &device) {
         auto p = in.read(id);
         const sowilo::dsl::BsdfParameters m{
             UInt{4u}, Float3{float3{.2f, .5f, .8f}}, Float3{float3{}}, extract<0>(p), extract<1>(p), extract<2>(p)};
-        sowilo::dsl::Surface surface{Float3{float3{}},
-                             Float3{float3{0, 0, 1}},
-                             Float3{float3{0, 0, 1}},
-                             Float3{float3{.6f, 0, .8f}},
-                             Float2{float2{}},
-                             Float{0.f},
-                             Float{0.f}};
+        Var<sowilo::Surface> surface{Float3{float3{}},
+                                     Float3{float3{0, 0, 1}},
+                                     Float3{float3{0, 0, 1}},
+                                     Float3{float3{.6f, 0, .8f}},
+                                     Float2{float2{}},
+                                     Float{0.f},
+                                     Float{0.f}};
         surface.scattering_seed.store(id);
         auto wi = Float3{float3{-.8f, 0, .6f}};
-        auto e = sowilo::dsl::coating::evaluate(m, surface, wi, sowilo::dsl::TransportMode::Radiance, false, true);
-        auto s = sowilo::dsl::coating::sample(m, surface, Float{.8f}, Float{.37f}, Float{.19f}, sowilo::dsl::TransportMode::Radiance,
-                                      false, true);
-        auto se = sowilo::dsl::coating::evaluate(m, surface, s.wi.load(), sowilo::dsl::TransportMode::Radiance, false, true);
-        out.write(id * 4u, sowilo::dsl::pack(e.f.load(), e.pdf.value.load()));
-        out.write(id * 4u + 1u, sowilo::dsl::pack(s.wi.load(), s.pdf.value.load()));
-        out.write(id * 4u + 2u, sowilo::dsl::pack(s.weight.load(), s.eta.load()));
-        out.write(id * 4u + 3u, sowilo::dsl::pack(se.f.load(), cast<float>(s.pdf.measure.load())));
+        auto e =
+            sowilo::dsl::coating::evaluate(m, surface.load(), wi, sowilo::dsl::TransportMode::Radiance, false, true);
+        auto s = sowilo::dsl::coating::sample(m, surface.load(), Float{.8f}, Float{.37f}, Float{.19f},
+                                              sowilo::dsl::TransportMode::Radiance, false, true);
+        auto se =
+            sowilo::dsl::coating::evaluate(m, surface.load(), s.wi, sowilo::dsl::TransportMode::Radiance, false, true);
+        out.write(id * 4u, sowilo::dsl::pack(e.f, e.pdf.value));
+        out.write(id * 4u + 1u, sowilo::dsl::pack(s.wi, s.pdf.value));
+        out.write(id * 4u + 2u, sowilo::dsl::pack(s.weight, s.eta));
+        out.write(id * 4u + 3u, sowilo::dsl::pack(se.f, cast<float>(s.pdf.measure)));
     };
     std::vector<float4> inputs;
     for (float alpha : {0.f, 1e-6f, 1e-4f, .001f, .1f, .6f})
@@ -128,16 +130,17 @@ void reciprocity_and_energy(Device &device) {
         auto wo = Float3{float3{.6f, 0, .8f}}, wi = Float3{float3{-.8f, 0, .6f}};
         auto forward = sowilo::dsl::coating::value(m, wo, wi, id, sowilo::dsl::TransportMode::Radiance);
         auto reverse = sowilo::dsl::coating::value(m, wi, wo, id + 0x71c3u, sowilo::dsl::TransportMode::Radiance);
-        sowilo::dsl::Surface surface{
+        Var<sowilo::Surface> surface{
             Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, wo, Float2{float2{}}, Float{0.f},
             Float{0.f}};
         surface.scattering_seed.store(id + 0x31415926u);
         Var<std::uint32_t> rng = sowilo::sampling::pcg_hash(id + 0xc1542u);
         auto component = sowilo::dsl::random(rng), u = sowilo::dsl::random(rng), v = sowilo::dsl::random(rng);
-        auto sample = sowilo::dsl::coating::sample(m, surface, component, u, v, sowilo::dsl::TransportMode::Radiance, false, true);
+        auto sample = sowilo::dsl::coating::sample(m, surface.load(), component, u, v,
+                                                   sowilo::dsl::TransportMode::Radiance, false, true);
         out.write(id * 3u, sowilo::dsl::pack(forward, Float{0.f}));
         out.write(id * 3u + 1u, sowilo::dsl::pack(reverse, Float{0.f}));
-        out.write(id * 3u + 2u, sowilo::dsl::pack(sample.weight.load(), sample.pdf.value.load()));
+        out.write(id * 3u + 2u, sowilo::dsl::pack(sample.weight, sample.pdf.value));
     };
     auto output = run(device, kernel, std::vector<float4>{{}}, count, 3);
     std::array<double, 3> forward{}, reverse{}, energy{};

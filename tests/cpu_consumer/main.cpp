@@ -7,6 +7,7 @@
 #include "renderer/session.hpp"
 #include "scene/scene.hpp"
 #include "surface/validation.hpp"
+#include "surface/scattering_types.hpp"
 #include "texture/adopt_image.hpp"
 #include "transport/settings.hpp"
 #include "integrator/settings.hpp"
@@ -17,28 +18,43 @@ namespace {
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
-}
+} // namespace
 int main() {
     using namespace sowilo;
     try {
+        static_assert(runes::RegisteredStruct<Surface> && runes::RegisteredStruct<BsdfParameters> &&
+                      runes::RegisteredStruct<Pdf> && runes::RegisteredStruct<Evaluation> &&
+                      runes::RegisteredStruct<Scatter>);
+        check(BsdfParameters{}.alpha_v == -1.f && BsdfParameters{}.substrate_alpha == .1f && Scatter{}.eta == 1.f &&
+                  Pdf{}.measure == static_cast<unsigned>(PdfMeasure::None),
+              "scattering record defaults remain available without Runtime");
         Material surface;
         validate_material(surface, 0, 0);
         bool rejected_surface = false;
         surface.roughness = 2;
-        try { validate_material(surface, 0, 0); }
-        catch (const std::invalid_argument &) { rejected_surface = true; }
+        try {
+            validate_material(surface, 0, 0);
+        } catch (const std::invalid_argument &) {
+            rejected_surface = true;
+        }
         check(rejected_surface, "standalone surface validation");
         validate_volume_direct_sampling(TransportSettings{});
         TransportSettings bad_transport;
         bad_transport.volume_sampling = static_cast<VolumeSamplingKind>(99);
         bool rejected_transport = false;
-        try { validate_volume_direct_sampling(bad_transport); }
-        catch (const std::invalid_argument &) { rejected_transport = true; }
+        try {
+            validate_volume_direct_sampling(bad_transport);
+        } catch (const std::invalid_argument &) {
+            rejected_transport = true;
+        }
         check(rejected_transport, "standalone transport validation");
         validate_configured_path_depth(max_path_depth);
         bool rejected_depth = false;
-        try { validate_configured_path_depth(max_path_depth + 1); }
-        catch (const std::invalid_argument &) { rejected_depth = true; }
+        try {
+            validate_configured_path_depth(max_path_depth + 1);
+        } catch (const std::invalid_argument &) {
+            rejected_depth = true;
+        }
         check(rejected_depth, "configured depth boundary");
         ImageFile file;
         file.width = file.height = 1;
@@ -73,9 +89,11 @@ int main() {
         const auto signed_field = field_constant(-2.f);
         const auto id = encode_field(field_cursor, signed_field, runes::identity_matrix<4>());
         check(storage.values.at(fields.at(id)[2])[0] == -2.f, "signed field encoding");
-        check(encode_field(field_cursor, field_constant(-2.f), runes::identity_matrix<4>()) == id, "constant encoding deduplication");
+        check(encode_field(field_cursor, field_constant(-2.f), runes::identity_matrix<4>()) == id,
+              "constant encoding deduplication");
         MediumMaterial material{.extinction = {.2f, .3f, .4f}};
-        check(encode_material(material_cursor, material, runes::identity_matrix<4>()) == 0u, "independent material encoding");
+        check(encode_material(material_cursor, material, runes::identity_matrix<4>()) == 0u,
+              "independent material encoding");
         check(materials.size() == volume_table::material_meta_stride, "material record layout");
         std::map<CellKey, std::pair<std::uint32_t, std::uint32_t>> cells;
         CellTableCursor cell_cursor{storage, cells, cell_bytes};
