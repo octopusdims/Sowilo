@@ -82,9 +82,7 @@ int main() {
                       detailed.find(description, after) != std::string::npos,
                   "long help labels stay separated from their descriptions");
         };
-        separated("--volume-direct-sampling NAME", "collision");
-        separated("--volume-direction-guide NAME", "phase");
-        separated("--volume-control-grid bounds", "Bounds-fitted");
+        separated("--volume-statistics", "Record volume coefficient");
         for (const auto flag : {"--batch-spp", "--batch-spp=8"}) {
             bool migration = false;
             try {
@@ -161,15 +159,10 @@ int main() {
               "delta tracking option");
         check(parse({"a.json", "--transmittance", "rrt"}).transmittance == sowilo::TransmittanceKind::ResidualRatio,
               "residual ratio tracking option");
-        const auto baseline = parse({"a.json", "--volume-sampling", "collision", "--volume-direct-sampling",
-                                     "collision", "--volume-direction-guide", "phase", "--volume-control", "constant",
-                                     "--volume-control-grid", "bounds", "--volume-statistics"});
-        check(baseline.volume_statistics && baseline.volume_sampling == sowilo::VolumeSamplingKind::Collision &&
-                  baseline.volume_direct_sampling == sowilo::VolumeDirectSamplingKind::Collision &&
-                  baseline.volume_direction_guide == sowilo::VolumeDirectionGuideKind::Phase &&
-                  baseline.volume_control.kind == sowilo::VolumeControlKind::Constant &&
-                  baseline.volume_control.grid == sowilo::VolumeControlGrid::Bounds,
-              "baseline compatibility selectors");
+        check(parse({"a.json", "--volume-statistics"}).volume_statistics, "volume statistics option");
+        for (const auto option : {"--volume-sampling", "--volume-direct-sampling", "--volume-direction-guide",
+                                  "--volume-control", "--volume-control-grid"})
+            rejects({"a.json", option, "collision"});
         for (const auto value : {"rdt", "rm-midpoint", "rm-jittered", "ps-single", "ps-truncated", "ps-recursive",
                                  "ps-cmf", "ps-cmf-majorant", "urm", "urm-biased", "bad"})
             rejects({"a.json", "--transmittance", value});

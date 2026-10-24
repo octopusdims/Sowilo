@@ -44,16 +44,6 @@ int main() {
             rejected_surface = true;
         }
         check(rejected_surface, "standalone surface validation");
-        validate_volume_direct_sampling(TransportSettings{});
-        TransportSettings bad_transport;
-        bad_transport.volume_sampling = static_cast<VolumeSamplingKind>(99);
-        bool rejected_transport = false;
-        try {
-            validate_volume_direct_sampling(bad_transport);
-        } catch (const std::invalid_argument &) {
-            rejected_transport = true;
-        }
-        check(rejected_transport, "standalone transport validation");
         validate_configured_path_depth(max_path_depth);
         bool rejected_depth = false;
         try {

@@ -21,7 +21,6 @@ struct SessionCallbacks {
     // Optional final-frame retry hooks. Hidden windows do not delay completion.
     std::function<bool()> presentation_visible;
     std::function<void(std::chrono::milliseconds)> idle;
-    std::function<bool()> cancel_pending;
 };
 struct SessionResult {
     std::uint32_t submitted_spp{}, completed_spp{}, displayed_spp{};

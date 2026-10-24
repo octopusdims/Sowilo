@@ -40,7 +40,6 @@ int main() {
         check(renderer.completed_spp() == 0, "submission published uncompleted samples");
         rejects([&] { renderer.submit_batch(1); });
         rejects([&] { (void)renderer.film(); });
-        check(!renderer.cancel_pending_batch(), "ordinary submission was cancelled unsafely");
         while (!renderer.wait_batch_for(std::chrono::milliseconds{5})) {}
         check(renderer.completed_spp() == 2, "completed sample count differs");
         const auto first = renderer.film();
@@ -62,7 +61,7 @@ int main() {
                       p.t == std::numeric_limits<float>::max() && p.position[0] == 0.f,
                   "primary AOV miss contract changed");
         rejects([&] { (void)render_aovs(device, geometry, host.camera, 0, 2); });
-        std::cout << "renderer batch, cancellation, move, snapshot and primary AOV contracts passed\n";
+        std::cout << "renderer batch, move, snapshot and primary AOV contracts passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

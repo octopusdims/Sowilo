@@ -176,10 +176,7 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
 
 } // namespace
 
-HostVolumeTables pack_volume_tables(std::span<const Medium> media, std::span<const Volume> regions,
-                                    VolumeControlSettings control) {
-    if (control.kind != VolumeControlKind::Constant || control.grid != VolumeControlGrid::Bounds)
-        throw std::invalid_argument("volume upload only supports constant control with bounds cells");
+HostVolumeTables pack_volume_tables(std::span<const Medium> media, std::span<const Volume> regions) {
     VolumeTableCursor cursor;
     return assemble_volume_tables(cursor, media, regions);
 }

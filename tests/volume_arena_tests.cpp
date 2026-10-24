@@ -78,10 +78,6 @@ struct Fixture {
         medium.density_scale = 2.f;
     }
 };
-VolumeControlSettings controls() {
-    VolumeControlSettings result;
-    return result;
-}
 void record_roundtrip(Device &device, Fixture &fixture) {
     for (bool empty : {false, true}) {
         const auto host =
@@ -116,7 +112,7 @@ void packing_and_validation(Fixture &fixture) {
     const std::array media{fixture.medium};
     std::vector<Volume> regions(1);
     regions[0].medium_index = 0;
-    const auto first = pack_volume_tables(media, regions, controls());
+    const auto first = pack_volume_tables(media, regions);
     check(first.region_records.size() == 1 && first.assets.size() == 2,
           "arena did not keep density and signed attribute as unique assets");
     const auto asset_bytes = first.asset_bytes, field_bytes = first.field_bytes, cell_bytes = first.cell_bytes;
@@ -125,7 +121,7 @@ void packing_and_validation(Fixture &fixture) {
         regions[i].object_to_world(1, 3) = float(i) * 4.f;
         regions[i].medium_index = 0;
     }
-    const auto many = pack_volume_tables(media, regions, controls());
+    const auto many = pack_volume_tables(media, regions);
     check(many.asset_bytes == asset_bytes && many.words.size() == first.words.size(),
           "instances duplicated NanoVDB arena storage");
     check(many.field_bytes == field_bytes && many.cell_bytes == cell_bytes,
@@ -356,7 +352,7 @@ void recording_capabilities(Device &device, Fixture &fixture) {
               constant_result[3][3] == std::bit_cast<unsigned>(.6f) && constant_result[4][0] == 1u,
           "constant material role shortcut lost dual-HG raw parameters");
 
-    const auto variable_host = pack_volume_tables(std::array{fixture.medium}, regions, controls());
+    const auto variable_host = pack_volume_tables(std::array{fixture.medium}, regions);
     const auto variable_tables = upload_volume_tables(device, variable_host);
     check(region_flags(variable_host) ==
               (volume_table::Grid | volume_table::Material | volume_table::ExtinctionVarying |
@@ -672,7 +668,7 @@ void runtime_program(Device &device, Fixture &fixture) {
     for (const unsigned count : std::array{1u, 8u, 64u, 256u}) {
         std::vector<Volume> regions(count);
         for (unsigned i = 0; i < count; ++i) regions[i].object_to_world(1, 3) = float(i) * 4.f;
-        const auto host = pack_volume_tables(media, regions, controls());
+        const auto host = pack_volume_tables(media, regions);
         const auto tables = upload_volume_tables(device, host);
         check(tables.programs.fields.words.state()->is_immutable() &&
                   !tables.programs.fields.words.state()->has_immutable_contents() &&

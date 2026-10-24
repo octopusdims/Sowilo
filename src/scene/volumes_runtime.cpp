@@ -5,12 +5,11 @@
 
 namespace sowilo {
 RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<const Medium> media,
-                                      std::span<const Volume> regions, VolumeControlSettings control,
-                                      StartupMetrics *metrics) {
+                                      std::span<const Volume> regions, StartupMetrics *metrics) {
     if (media.size() >= std::numeric_limits<std::uint32_t>::max())
         throw std::length_error("volume medium identities exceed uint32 capacity");
     StartupTimer timer{metrics, "volume_tables_prepare"};
-    auto packed = pack_volume_tables(media, regions, control);
+    auto packed = pack_volume_tables(media, regions);
     const ValidatedHostVolumeTables validated(std::move(packed));
     const auto &host = validated.tables();
     const auto aggregate = make_volume_aggregate(host.regions, static_cast<std::uint32_t>(media.size()));

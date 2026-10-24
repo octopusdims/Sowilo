@@ -8,7 +8,6 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
                                          const RenderSettings &settings, const PreparationObserver &observer,
                                          StartupMetrics *metrics) {
     PreparationPhase phase{observer, "prepare_render_resources"};
-    validate_volume_direct_sampling(settings);
     RenderResources result;
     const auto camera_data = perspective_data(host.camera);
     result.camera = check_runes(device.create_immutable_buffer<runes::float4>(std::span{camera_data}));
@@ -17,7 +16,7 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     result.film = prepare_film_response(host.film);
     result.filter = prepare_filter(device, host.film.filter);
     if (host.camera.medium_index) result.camera_medium = *host.camera.medium_index + 1u;
-    auto scene = prepare_scene_resources(device, host, settings.volume_control,
+    auto scene = prepare_scene_resources(device, host,
                                          (settings.aovs & aov_bit(Aov::Shadow)) != 0, metrics);
     static_cast<SceneResources &>(result) = std::move(scene.resources);
     StartupTimer lighting{metrics, "sampler_prepare"};

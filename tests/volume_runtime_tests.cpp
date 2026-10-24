@@ -53,17 +53,12 @@ void near(float value, float expected, float tolerance, const char *message) {
         throw std::runtime_error(std::string(message) + ": " + std::to_string(value) + " expected " +
                                  std::to_string(expected));
 }
-VolumeControlSettings control_settings() {
-    VolumeControlSettings value;
-    return value;
-}
 struct RuntimeScene {
     HostVolumeTables host;
     VolumeTables tables;
     VolumeAggregateResources aggregate, emitters;
-    RuntimeScene(Device &device, std::span<const Medium> media, std::span<const Volume> regions,
-                 VolumeControlSettings control = {})
-        : host(pack_volume_tables(media, regions, control)), tables(upload_volume_tables(device, host)),
+    RuntimeScene(Device &device, std::span<const Medium> media, std::span<const Volume> regions)
+        : host(pack_volume_tables(media, regions)), tables(upload_volume_tables(device, host)),
           aggregate(upload_volume_aggregate(device, make_volume_aggregate(host.regions, unsigned(media.size())))),
           emitters(upload_volume_aggregate(device, make_volume_aggregate(host.emitter_regions, 0u))) {}
 };
@@ -136,8 +131,8 @@ struct MixedFixture {
 };
 void parity(Device &device) {
     const MixedFixture fixture;
-    const RuntimeScene runtime(device, fixture.media, fixture.regions, control_settings());
-    const auto legacy = upload_volumes(device, fixture.media, fixture.regions, nullptr, control_settings());
+    const RuntimeScene runtime(device, fixture.media, fixture.regions);
+    const auto legacy = upload_volumes(device, fixture.media, fixture.regions, nullptr);
     const std::vector<float> times{0.f, .25f, .8f, 1.f, 1.9f, 3.f, 4.125f, 6.99f, 7.f, 3.3f, .5f};
     const auto input = require(device.create_buffer<float>(times));
     constexpr unsigned fields = 15;
@@ -1001,7 +996,7 @@ void constant_physical_coefficients(Device &device) {
     source.emission_grid =
         std::make_shared<DensityGrid>(prepare_density_grid(source_handle, runes::identity_matrix<4>()));
     const std::array source_media{source};
-    const RuntimeScene source_scene(device, source_media, regions, control_settings());
+    const RuntimeScene source_scene(device, source_media, regions);
     const auto source_flags = source_scene.host.region_records[0].medium.flags;
     check(source_scene.host.region_records.size() == 1u && (source_flags & volume_table::Grid) != 0u &&
               (source_flags & volume_table::Emissive) != 0u &&
@@ -1144,8 +1139,8 @@ void large_thin_geometry(Device &device) {
 }
 void emitter_parity(Device &device) {
     const MixedFixture fixture;
-    const RuntimeScene scene(device, fixture.media, fixture.regions, control_settings());
-    const auto legacy = upload_volumes(device, fixture.media, fixture.regions, nullptr, control_settings());
+    const RuntimeScene scene(device, fixture.media, fixture.regions);
+    const auto legacy = upload_volumes(device, fixture.media, fixture.regions, nullptr);
     const auto output = device.create_buffer<float4>(16);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::dsl;

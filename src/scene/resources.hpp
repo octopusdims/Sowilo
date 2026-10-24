@@ -2,7 +2,6 @@
 #include "surface/material_resources.hpp"
 #include "light/light_set.hpp"
 #include "scene/volume_resources.hpp"
-#include "medium/control_settings.hpp"
 
 namespace sowilo {
 struct HostScene;
@@ -20,5 +19,6 @@ struct PreparedSceneResources {
     HostLightSet light_selection_input;
 };
 [[nodiscard]] PreparedSceneResources prepare_scene_resources(const runes::Device &, const HostScene &,
-    VolumeControlSettings = {}, bool shadow_boundaries = false, StartupMetrics * = nullptr);
+                                                             bool shadow_boundaries = false,
+                                                             StartupMetrics * = nullptr);
 } // namespace sowilo

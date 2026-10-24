@@ -753,12 +753,7 @@ void test_scene_render(const std::filesystem::path &temp) {
           {"depth", 2},
           {"seed", 7},
           {"sampler", "sobol"},
-          {"transmittance", "rrt"},
-          {"volume_sampling", "collision"},
-          {"volume_direct_sampling", "collision"},
-          {"volume_direction_guide", "phase"},
-          {"volume_control", "constant"},
-          {"volume_control_grid", "bounds"}}},
+          {"transmittance", "rrt"}}},
         {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
         {"media",
          Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}}})},
@@ -778,7 +773,8 @@ void test_scene_render(const std::filesystem::path &temp) {
     const auto clean = document;
     for (const auto key :
          {"mnee", "manifold_seed_points", "manifold_method", "sms_trial_batch", "manifold_statistics", "ray_steps",
-          "series_order", "urm_capacity", "functional_guide", "volume_control_resolution"}) {
+          "series_order", "urm_capacity", "functional_guide", "volume_control_resolution", "volume_sampling",
+          "volume_direct_sampling", "volume_direction_guide", "volume_control", "volume_control_grid"}) {
         document = clean;
         document["integrator"][key] = false;
         write_text(path, document.dump());

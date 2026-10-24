@@ -72,7 +72,6 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         assert (root / target).read_bytes().startswith(b"P6\n2 2\n255\n")
         record = json.loads((root / target).with_suffix(".json").read_text(encoding="utf-8"))
         assert record["tone_mapping"] == "standard" and record["exposure_ev"] == 0
-        assert record["volume_direct_sampling"] == "collision"
         assert "stages_cpu_ms" in record["timing"] and "Stage timings" not in result.stdout
         assert "Render time:" in result.stdout and "ETA" in result.stderr
         assert "\x1b" not in result.stderr and "\r" not in result.stderr

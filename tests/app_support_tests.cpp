@@ -1,6 +1,5 @@
 #include "app/progress.hpp"
 #include "app/run_log.hpp"
-#include "app/volume_metadata.hpp"
 #include "core/preparation.hpp"
 #include "core/startup_metrics.hpp"
 #include <fstream>
@@ -144,33 +143,6 @@ int main() {
         check(snapshot.counts.at("bytes") == 12 && snapshot.counts.at("peak") == 8 &&
                   snapshot.cpu_ms.contains("decode") && snapshot.cpu_ms.contains("failure"),
               "startup aggregates must retain repeated and interrupted operations");
-        const auto requested_volume =
-            volume_sampling_metadata(VolumeDirectSamplingKind::Collision, VolumeDirectionGuideKind::Phase);
-        check(requested_volume.direct_sampling_requested == "collision" &&
-                  !requested_volume.direct_sampling_effective && requested_volume.direction_guide == "phase",
-              "preparation must not invent an effective direct sampling choice");
-        const auto default_volume =
-            volume_sampling_metadata(RenderSettings{}.volume_direct_sampling, RenderSettings{}.volume_direction_guide,
-                                     VolumeDirectSamplingKind::Collision);
-        check(default_volume.direct_sampling_requested == "collision" &&
-                  default_volume.direct_sampling_effective == "collision" && default_volume.direction_guide == "phase",
-              "default metadata must retain collision plus phase");
-        const auto invalid_volume_metadata = [](VolumeDirectSamplingKind requested, VolumeDirectionGuideKind guide,
-                                                std::optional<VolumeDirectSamplingKind> effective) {
-            bool rejected = false;
-            try {
-                (void)volume_sampling_metadata(requested, guide, effective);
-            } catch (const std::invalid_argument &) {
-                rejected = true;
-            }
-            check(rejected, "inconsistent volume sampling metadata accepted");
-        };
-        invalid_volume_metadata(static_cast<VolumeDirectSamplingKind>(~0u), VolumeDirectionGuideKind::Phase,
-                                std::nullopt);
-        invalid_volume_metadata(VolumeDirectSamplingKind::Collision, static_cast<VolumeDirectionGuideKind>(~0u),
-                                std::nullopt);
-        invalid_volume_metadata(VolumeDirectSamplingKind::Collision, VolumeDirectionGuideKind::Phase,
-                                static_cast<VolumeDirectSamplingKind>(~0u));
         std::cout << "app progress and log tests passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

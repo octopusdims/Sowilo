@@ -66,9 +66,7 @@ def capture(options):
             target = options.output / name
             command = [str(options.binary), str(scene), "--backend", options.backend,
                        "--size", "24", "16", "--spp", "4", "--depth", "4", "--seed", "20261013",
-                       "--volume-sampling", "collision", "--volume-direct-sampling", "collision",
-                       "--volume-direction-guide", "phase", "--volume-control", "constant",
-                       "--volume-control-grid", "bounds", *arguments,
+                       *arguments,
                        "--film", "pfm", "--aov", "shadow,ng,ns,ns-raw", "--path", str(target),
                        "--out", "image", "--log", str(options.output / (name + ".log"))]
             row = {"command": command, "arguments": arguments, "inputs": {

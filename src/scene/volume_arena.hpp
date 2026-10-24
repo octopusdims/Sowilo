@@ -3,7 +3,6 @@
 #include "scene/volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/placed_volume.hpp"
-#include "medium/control_settings.hpp"
 #include <span>
 #include <utility>
 #include <vector>
@@ -19,8 +18,7 @@ struct HostVolumeTables : HostMediumTables {
 };
 // Packs and validates host data without allocating any device resources. Tables
 // own all their storage and no longer depend on host field/medium lifetimes.
-[[nodiscard]] HostVolumeTables pack_volume_tables(std::span<const Medium>, std::span<const Volume>,
-                                                  VolumeControlSettings = {});
+[[nodiscard]] HostVolumeTables pack_volume_tables(std::span<const Medium>, std::span<const Volume>);
 void validate_volume_tables(const HostVolumeTables &);
 // Owns the host tables that passed validation. Callers keep a separate mutable
 // table when they want to construct an illegal case.

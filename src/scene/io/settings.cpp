@@ -46,9 +46,7 @@ void SceneParser::parse_integrator() {
     const auto &integrator = required(document, "integrator", root);
     const auto where = root + "/integrator";
     fields(integrator,
-           {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_sampling",
-            "volume_direct_sampling", "volume_direction_guide", "volume_statistics", "volume_control",
-            "volume_control_grid"},
+           {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_statistics"},
            where);
     if (word(integrator, "type", where) != "path") fail(where, "only path integrator is supported");
     auto &settings = scene.settings;
@@ -70,25 +68,8 @@ void SceneParser::parse_integrator() {
     if (integrator.contains("transmittance"))
         settings.transmittance = json_choice(integrator, "transmittance", transmittance_choices, where);
 
-    if (integrator.contains("volume_sampling"))
-        settings.volume_sampling = json_choice(integrator, "volume_sampling", volume_sampling_choices, where);
-    if (integrator.contains("volume_direct_sampling"))
-        settings.volume_direct_sampling =
-            json_choice(integrator, "volume_direct_sampling", volume_direct_sampling_choices, where);
-    if (integrator.contains("volume_direction_guide"))
-        settings.volume_direction_guide =
-            json_choice(integrator, "volume_direction_guide", volume_direction_guide_choices, where);
     if (integrator.contains("volume_statistics"))
         settings.volume_statistics = flag(integrator, "volume_statistics", false, where);
-
-    if (integrator.contains("volume_control"))
-        settings.volume_control.kind = json_choice(integrator, "volume_control", volume_control_choices, where);
-
-    if (integrator.contains("volume_control_grid"))
-        settings.volume_control.grid =
-            json_choice(integrator, "volume_control_grid", volume_control_grid_choices, where);
-
-    guarded([&] { validate_volume_direct_sampling(settings); }, where);
 }
 
 void SceneParser::parse_camera() {

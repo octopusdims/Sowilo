@@ -222,8 +222,7 @@ def verify(directory):
         compile_ms = record["timing"]["kernel_compile_cpu_ms"]
         assert math.isfinite(compile_ms) and compile_ms >= 0
         costs.append({"name": name, "spp": spp, "backend": record["backend"], "device": record["device"],
-                      "volume_sampling": record["volume_sampling"], "transmittance": record["transmittance"],
-                      "volume_direct_sampling": record["volume_direct_sampling"],
+                      "transmittance": record["transmittance"],
                       "sampling_gpu_ms": gpu_ms if gpu_available else None,
                       "kernel_compile_cpu_ms": compile_ms,
                       "upload_schema": schema, "immutable_asset_and_program_bytes": immutable,
@@ -244,8 +243,7 @@ def verify(directory):
         return beauty, record
 
     collision, baseline = render("material-collision")
-    assert baseline["volume_sampling"] == "collision" and baseline["transmittance"] == "rrt"
-    assert baseline["volume_direct_sampling"] == "collision"
+    assert baseline["transmittance"] == "rrt"
     extras = ("--volume-statistics", "--aov", "shadow,ng,ns,ns-raw")
     counted, record = render("material-collision-counted-aov", extras)
     assert counted == collision, "statistics or AOV recording changed spatial-material beauty"

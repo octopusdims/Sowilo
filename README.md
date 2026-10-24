@@ -27,6 +27,20 @@ See the [validation methods and current limits](docs/validation.md) and
 The [surface and BSDF record interface](docs/surface-records.md) describes
 typed values, mutable state and Runes call boundaries.
 
+## Responsibility boundary
+
+| Owner | Responsibility |
+| --- | --- |
+| Sowilo | Scene and asset interpretation, texture/material/light semantics, sampling and transport algorithms, Film, rendering schedules and output. |
+| Runes | Typed values and storage layouts, IR validation and optimization, CPU/GPU code generation, buffer upload ownership, command resource uses, dependencies, synchronization and resource lifetime. |
+
+Sowilo expresses rendering through the portable DSL and typed runtime resources.
+Generic compiler, math, storage or execution fixes belong in Runes; renderer
+modules do not encode vendor commands, device addresses or backend workarounds.
+Texture reachability and Environment constraints remain rendering domain logic.
+Stopping a render drains its active Runes submission before saving completed
+samples. The module boundary checker enforces the production include/link layers.
+
 ## Build
 
 Runes and OpenVDB/NanoVDB are pinned Git submodules. Fresh builds download

@@ -233,7 +233,7 @@ def verify(options, directory):
             scene_rows = []
 
             def render(label, arguments=(), current=None, expected_regions=1, counted=False, preview=False,
-                       sampling="collision", transmittance="rrt", direct="collision"):
+                       transmittance="rrt"):
                 name = case + "-" + label
                 scene = directory / f"{name}.scene.json"
                 write_json(scene, document if current is None else current)
@@ -248,8 +248,7 @@ def verify(options, directory):
                 record = json.loads(record_path.read_text(encoding="utf-8"))
                 gpu_ms, cpu_ms, compile_ms = validate_submissions(record)
                 check(record["backend"] == options.backend and record["seed"] == SEED, "backend or sampling seed changed")
-                check(record["volume_sampling"] == sampling and record["transmittance"] == transmittance and
-                      record["volume_direct_sampling"] == direct, "CLI estimator metadata differs from the requested mode")
+                check(record["transmittance"] == transmittance, "CLI estimator metadata differs from the requested mode")
                 counts = record["timing"]["startup"]["counts"]
                 schema, assets = validate_upload(counts, kind, expected_regions)
                 if counted:
@@ -265,7 +264,7 @@ def verify(options, directory):
                 row = {
                     "name": name, "scene_case": case, "medium_kind": kind, "phase": phase,
                     "backend": record["backend"], "device": record["device"], "spp": SPP,
-                    "volume_sampling": sampling, "transmittance": transmittance, "volume_direct_sampling": direct,
+                    "transmittance": transmittance,
                     "sampling_gpu_ms": gpu_ms, "sampling_cpu_ms": cpu_ms, "wall_ms": wall_ms,
                     "kernel_compile_cpu_ms": compile_ms,
                     "upload_schema": schema, "asset_upload_bytes": assets,
@@ -282,7 +281,7 @@ def verify(options, directory):
                 summary["records"].append(row)
                 write_json(summary_path, summary)
                 print("coefficient_render_cost=" + json.dumps({key: row[key] for key in (
-                    "name", "volume_sampling", "transmittance", "volume_direct_sampling", "wall_ms",
+                    "name", "transmittance", "wall_ms",
                     "kernel_compile_cpu_ms", "sampling_gpu_ms", "sampling_cpu_ms", "asset_upload_bytes", "upload_bytes")},
                     separators=(",", ":"), allow_nan=False), flush=True)
                 return images, record

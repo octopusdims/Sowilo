@@ -46,7 +46,7 @@ Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
 }
 
 PreparedSceneResources prepare_scene_resources(const runes::Device &device, const HostScene &host,
-    VolumeControlSettings control, bool shadow_boundaries, StartupMetrics *metrics) {
+                                                bool shadow_boundaries, StartupMetrics *metrics) {
     PreparedSceneResources prepared;
     auto &result = prepared.resources;
     auto &lights = prepared.light_selection_input;
@@ -66,7 +66,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
     boundary_media.erase(~0u);
     for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id));
     if (!regions.empty())
-        result.volumes = upload_compact_volumes(device, host.media, regions, metrics, control);
+        result.volumes = upload_compact_volumes(device, host.media, regions, metrics);
     StartupTimer lighting{metrics, "lighting_prepare"};
     const auto environment =
         host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};

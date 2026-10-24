@@ -44,8 +44,6 @@ void configuration_tests() {
     options.cpu_threads = 3;
     options.width = 320;
     options.height = 240;
-    options.volume_direct_sampling = VolumeDirectSamplingKind::Collision;
-    options.volume_direction_guide = VolumeDirectionGuideKind::Phase;
     options.preview = true;
     options.tone.exposure_ev = 2.f;
     HostScene scene;
@@ -60,12 +58,12 @@ void configuration_tests() {
                           .aovs = {{Aov::Shadow, "out/shadow.exr"}, {Aov::NsRaw, "out/ns-raw.exr"}}};
     const auto config = render_configuration(options, scene, plan);
     for (const auto key : {"manifold_method", "manifold_seed_points", "sms_trial_batch", "sms_allocation_probes",
-                           "transmittance_parameters", "functional_sampling", "ir_optimization"})
+                           "transmittance_parameters", "functional_sampling", "ir_optimization", "volume_sampling",
+                           "volume_direct_sampling", "volume_direction_guide", "volume_control",
+                           "volume_direct_sampling_requested", "volume_direct_sampling_effective"})
         check(!config.contains(key), "baseline record exposes experiment-only configuration");
     check(config.at("cpu") == nlohmann::json{{"requested_threads", 3}},
           "CPU configuration must retain threads without experimental cache settings");
-    check(config.at("volume_control") == nlohmann::json{{"kind", "constant"}, {"grid", "bounds"}},
-          "baseline control metadata must retain its fixed semantics without experimental fields");
     const auto path_bytes = std::filesystem::absolute(options.scene).generic_u8string();
     check(config.at("scene") == std::string(path_bytes.begin(), path_bytes.end()), "scene path loses UTF-8 bytes");
     check(config.at("width") == 320 && config.at("height") == 240 &&
@@ -76,9 +74,6 @@ void configuration_tests() {
               config.at("camera").at("type") == "orthographic" &&
               config.at("camera").at("velocity") == nlohmann::json::array({1.f, 2.f, 3.f}),
           "source Film and camera metadata changed");
-    check(config.at("volume_direct_sampling_requested") == "collision" &&
-              config.at("volume_direct_sampling_effective").is_null() && config.at("volume_direction_guide") == "phase",
-          "configuration must keep unresolved sampling choices pending");
     check(config.at("aov") == nlohmann::json::array({"shadow", "ns-raw"}) && config.at("exposure_ev") == 2.f &&
               config.at("scheduling").at("target_ms") == render_batch_budget(true),
           "output choices or preview scheduling metadata changed");

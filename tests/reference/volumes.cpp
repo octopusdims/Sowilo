@@ -51,7 +51,7 @@ struct GridBuffers {
     std::vector<MajorantNode> nodes;
     VolumeBounds bounds;
 };
-GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid, VolumeControlSettings settings,
+GridBuffers upload_density(const runes::Device &device, const DensityGrid &grid,
                            FieldUploadCache &fields) {
     const auto &tree = grid.hierarchy.majorants;
     std::vector<runes::uint4> nodes;
@@ -117,8 +117,7 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
 } // namespace
 
 ReferenceVolumes upload_volumes(const runes::Device &device, std::span<const Medium> media,
-                                std::span<const Volume> regions, StartupMetrics *metrics,
-                                VolumeControlSettings settings) {
+                                std::span<const Volume> regions, StartupMetrics *metrics) {
     StartupTimer timer{metrics, "volume_upload"};
     ReferenceVolumes result;
     std::map<const DensityGrid *, GridBuffers> shared;
@@ -132,7 +131,7 @@ ReferenceVolumes upload_volumes(const runes::Device &device, std::span<const Med
     auto buffers = [&](const DensityGrid &grid) -> const GridBuffers & {
         auto [it, inserted] = shared.try_emplace(&grid);
         if (inserted) {
-            it->second = upload_density(device, grid, settings, fields);
+            it->second = upload_density(device, grid, fields);
             result.density_bytes += grid.nano.words.size() * 4;
             result.majorant_bytes += it->second.nodes.size() * sizeof(runes::uint4);
         }

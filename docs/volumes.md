@@ -223,7 +223,7 @@ uniform azimuth use the same direction random dimensions as HG. See
 self-contained scene. HG, dual HG and Rayleigh can overlap; RGB physical weights
 and scalar proposal weights remain distinct and all lobes enter the marginal PDF.
 The prepared proposal also exposes its first-moment vector. The renderer uses
-physical phase sampling; `--volume-direction-guide` accepts only `phase`.
+physical phase sampling.
 
 ```json
 {
@@ -538,10 +538,11 @@ estimators using shared candidate events, while `rt` multiplies fractional
 survival weights. The option specializes the kernel at recording time and is
 saved in render JSON.
 
-The compatibility selectors `--volume-sampling collision`,
-`--volume-direct-sampling collision`, `--volume-direction-guide phase`,
-`--volume-control constant` and `--volume-control-grid bounds` accept the
-baseline behavior. Experimental values and experimental options are rejected.
+Collision distance sampling, collision direct lighting, physical phase sampling,
+constant residual control and bounds-fitted cells are fixed algorithms. The
+five former CLI selectors and matching integrator JSON properties have been
+removed; delete them from saved commands/scenes. They no longer appear as
+configuration or requested/effective choices in render records.
 Volume continuation uses weighted delta collisions and physical phase sampling;
 `--transmittance` affects shadows and pure absorption.
 

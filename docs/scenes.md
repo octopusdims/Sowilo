@@ -16,10 +16,9 @@ are documented in [volume rendering](volumes.md).
 
 `integrator` accepts the render setup otherwise supplied by command-line flags:
 `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `transmittance`,
-`volume_sampling`, `volume_direct_sampling`, `volume_direction_guide`,
-`volume_statistics`, `volume_control` and `volume_control_grid`.
-Transmittance accepts `dt`, `rt` or `rrt`. The compatibility selectors accept
-`collision`, `collision`, `phase`, `constant` and `bounds`, respectively.
+`volume_statistics`. Transmittance accepts `dt`, `rt` or `rrt`. Volume collision
+sampling, phase directions and bounds-fitted constant control are fixed; the
+former single-value properties are rejected and should be removed from scenes.
 Unsupported values and properties are errors, including disabled experimental
 properties. Omitted fields keep the command-line defaults. A present
 command-line flag replaces the scene value.

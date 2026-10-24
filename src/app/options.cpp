@@ -37,12 +37,7 @@ constexpr std::array options{
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
     Option{"--transmittance", "NAME", "rrt (default), dt or rt", 1, true},
-    Option{"--volume-sampling", "NAME", "collision distance sampling", 1, true},
-    Option{"--volume-direct-sampling", "NAME", "collision direct lighting", 1, true},
-    Option{"--volume-direction-guide", "NAME", "physical phase sampling", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
-    Option{"--volume-control", "NAME", "constant residual control", 1, true},
-    Option{"--volume-control-grid", "bounds", "Bounds-fitted density hierarchy", 1, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
     Option{"--out", "NAME", "Output base name (no directories)", 1, true},
@@ -105,27 +100,9 @@ void apply_render_option(RenderOptions &o, std::string_view arg, std::span<const
     } else if (arg == "--transmittance") {
         o.transmittance = parse_choice(take(), transmittance_choices, "--transmittance must be dt, rt or rrt");
         o.specified |= cli_transmittance;
-    } else if (arg == "--volume-sampling") {
-        o.volume_sampling = parse_choice(take(), volume_sampling_choices, "--volume-sampling only supports collision");
-        o.specified |= cli_volume_sampling;
-    } else if (arg == "--volume-direct-sampling") {
-        o.volume_direct_sampling =
-            parse_choice(take(), volume_direct_sampling_choices, "--volume-direct-sampling only supports collision");
-        o.specified |= cli_volume_direct;
-    } else if (arg == "--volume-direction-guide") {
-        o.volume_direction_guide =
-            parse_choice(take(), volume_direction_guide_choices, "--volume-direction-guide only supports phase");
-        o.specified |= cli_volume_guide;
     } else if (arg == "--volume-statistics") {
         o.volume_statistics = true;
         o.specified |= cli_volume_statistics;
-    } else if (arg == "--volume-control") {
-        o.volume_control.kind = parse_choice(take(), volume_control_choices, "--volume-control only supports constant");
-        o.specified |= cli_volume_control;
-    } else if (arg == "--volume-control-grid") {
-        o.volume_control.grid =
-            parse_choice(take(), volume_control_grid_choices, "--volume-control-grid only supports bounds");
-        o.specified |= cli_volume_control_grid;
     } else if (arg == "--sampler") {
         o.sampler = parse_choice(take(), sampler_choices, "--sampler must be independent or sobol");
         o.specified |= cli_sampler;
@@ -232,7 +209,6 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         throw std::invalid_argument("--depth " + std::string(error.what()));
     }
 
-    validate_volume_direct_sampling(o);
     if (o.output_name && !is_file_name(*o.output_name))
         throw std::invalid_argument("--out requires a file name without directories; use --path DIR --out NAME");
     return cli;

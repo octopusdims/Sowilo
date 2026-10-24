@@ -36,7 +36,6 @@ class PathRenderer {
     [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout);
     [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
                                                runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
-    bool cancel_pending_batch();
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;

@@ -173,10 +173,7 @@ void build_majorants(DensityHierarchy &hierarchy, const nanovdb::NanoGrid<float>
 }
 } // namespace
 
-DensityHierarchy build_density_hierarchy(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle,
-                                         VolumeControlSettings settings) {
-    if (settings.kind != VolumeControlKind::Constant || settings.grid != VolumeControlGrid::Bounds)
-        throw std::invalid_argument("density hierarchy only supports constant control with bounds cells");
+DensityHierarchy build_density_hierarchy(const nanovdb::GridHandle<nanovdb::HostBuffer> &handle) {
     const auto *source = handle.grid<float>();
     if (!source || handle.gridCount() != 1) bad("expected one FP32 grid");
     if (source->tree().root().background() != 0.f) bad("background must be zero");

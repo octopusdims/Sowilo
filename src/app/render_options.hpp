@@ -29,19 +29,14 @@ inline constexpr std::uint32_t cli_depth = 1u << 1;
 inline constexpr std::uint32_t cli_seed = 1u << 2;
 inline constexpr std::uint32_t cli_sampler = 1u << 3;
 inline constexpr std::uint32_t cli_light_sampler = 1u << 4;
-inline constexpr std::uint32_t cli_transmittance = 1u << 6;
-inline constexpr std::uint32_t cli_volume_sampling = 1u << 9;
-inline constexpr std::uint32_t cli_volume_direct = 1u << 10;
-inline constexpr std::uint32_t cli_volume_guide = 1u << 11;
-inline constexpr std::uint32_t cli_volume_statistics = 1u << 12;
-inline constexpr std::uint32_t cli_volume_control = 1u << 16;
-inline constexpr std::uint32_t cli_volume_control_grid = 1u << 18;
-inline constexpr std::uint32_t cli_exposure = 1u << 19;
-inline constexpr std::uint32_t cli_tone = 1u << 20;
-inline constexpr std::uint32_t cli_aov = 1u << 21;
-inline constexpr std::uint32_t cli_film = 1u << 22;
-inline constexpr std::uint32_t cli_path = 1u << 23;
-inline constexpr std::uint32_t cli_out = 1u << 24;
+inline constexpr std::uint32_t cli_transmittance = 1u << 5;
+inline constexpr std::uint32_t cli_volume_statistics = 1u << 6;
+inline constexpr std::uint32_t cli_exposure = 1u << 7;
+inline constexpr std::uint32_t cli_tone = 1u << 8;
+inline constexpr std::uint32_t cli_aov = 1u << 9;
+inline constexpr std::uint32_t cli_film = 1u << 10;
+inline constexpr std::uint32_t cli_path = 1u << 11;
+inline constexpr std::uint32_t cli_out = 1u << 12;
 inline constexpr std::array film_format_choices{Choice{"ppm", FilmFormat::Ppm}, Choice{"pfm", FilmFormat::Pfm},
                                                 Choice{"exr", FilmFormat::Exr}, Choice{"png", FilmFormat::Png}};
 [[nodiscard]] inline std::string_view film_name(FilmFormat format) {

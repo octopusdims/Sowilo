@@ -7,7 +7,6 @@
 #include "app/render_record.hpp"
 #include "app/render_loop.hpp"
 #include "app/run_log.hpp"
-#include "app/volume_metadata.hpp"
 #include "core/numerical_checks.hpp"
 #include "core/path.hpp"
 #include "core/runes.hpp"
@@ -178,7 +177,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             require_render_capabilities(device->capabilities(), o.preview, !host.instances.empty());
             if (o.preview) preview = std::make_unique<Preview>(*device, o.width, o.height);
         });
-        log.record("INFO", "device", std::string(device->name()) + " / " + o.backend);
+        log.record("INFO", "device", Json{{"name", std::string(device->name())}, {"backend", o.backend}}.dump());
         std::cout << device->name() << " / " << o.backend << '\n';
         GeometryResources geometry;
         RenderResources resources;
@@ -204,8 +203,6 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                     geometry = upload_scene(*device, host, &startup);
                 }
                 resources = prepare_render_resources(*device, host, settings, observe, &startup);
-                configuration["volume_direct_sampling_effective"] = "collision";
-                log.record("INFO", "volume_sampling", configuration.dump());
                 renderer = std::make_unique<PathRenderer>(*device, geometry, resources, o.width, o.height,
                                                                 settings, observe);
             };
@@ -259,7 +256,6 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                            },
                                        .presentation_visible = [&] { return preview && preview->drawable_available(); },
                                        .idle = [](auto delay) { std::this_thread::sleep_for(delay); }};
-            callbacks.cancel_pending = [&] { return renderer->cancel_pending_batch(); };
             session_result = RenderLoop{o.spp, bool(preview), std::move(callbacks)}.run();
             // The final CPU frame is handed off at completion and has no next
             // session tick. Give event polling a chance to paint it before exit.

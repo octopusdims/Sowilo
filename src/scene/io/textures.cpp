@@ -127,7 +127,6 @@ void SceneParser::parse_textures() {
             image.uv_offset = mapping.offset;
             node.operation = TextureOperation::Image;
             node.first = index(scene.images.size(), where);
-            insert(image_names, image.name, scene.images.size(), where);
             scene.images.push_back(std::move(image));
         } else {
             fields(texture, {"id", "type", "value_type", "dimensions", "even", "odd", "coordinates"}, where);
@@ -152,7 +151,6 @@ void SceneParser::parse_textures() {
             checker.uv_offset = mapping.offset;
             node.operation = TextureOperation::Checker;
             node.first = index(scene.checkers.size(), where);
-            insert(checker_names, checker.name, scene.checkers.size(), where);
             scene.checkers.push_back(checker);
         }
         scene.textures.push_back(node);

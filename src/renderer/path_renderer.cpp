@@ -46,7 +46,6 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
                            const RenderResources &resources, std::uint32_t width, std::uint32_t height,
                            const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {
-    validate_volume_direct_sampling(settings);
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || !within_image_encoder_limits(width, height) || !within_pixel_index_limits(width, height))
@@ -161,12 +160,6 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
         impl_->pending.reset();
         throw;
     }
-}
-
-bool PathRenderer::cancel_pending_batch() {
-    (void)active();
-    // Ordinary submissions finish before cancellation saves the completed Film.
-    return false;
 }
 
 BatchStatistics PathRenderer::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {

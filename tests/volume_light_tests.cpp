@@ -386,7 +386,7 @@ void native_integration(Device &device) {
     host.materials.push_back({.name = "matte", .kind = MaterialKind::Matte, .color = {1, 1, 1}});
     host.meshes.push_back(make_quad_mesh({-5, -5, 0}, {5, -5, 0}, {5, 5, 0}, {-5, 5, 0}));
     host.instances.push_back({.mesh_index = 0, .material_index = 0});
-    RenderSettings settings{.seed = 711, .depth = 1, .volume_sampling = VolumeSamplingKind::Collision};
+    RenderSettings settings{.seed = 711, .depth = 1};
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
@@ -626,7 +626,7 @@ void scattering_integration(Device &device) {
     host.media.push_back({.name = "fog", .kind = MediumKind::Homogeneous, .sigma_s = {.6f, .6f, .6f}});
     const VolumeBounds fog{{-1, -1, -1}, {1, 1, 1}};
     host.volumes.push_back({.medium_index = 1, .bounds = fog});
-    RenderSettings settings{.seed = 918, .depth = 1, .volume_sampling = VolumeSamplingKind::Collision};
+    RenderSettings settings{.seed = 918, .depth = 1};
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");

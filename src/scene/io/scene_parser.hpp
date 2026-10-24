@@ -23,7 +23,7 @@ class SceneParser {
     const std::string &root;
     HostScene scene;
     StartupMetrics *metrics;
-    Names medium_names, checker_names, image_names, texture_names;
+    Names medium_names, texture_names;
     Names material_names, emitter_names, mesh_names, instance_names;
     Names volume_field_names, volume_material_names;
     std::vector<std::uint8_t> volume_field_states;

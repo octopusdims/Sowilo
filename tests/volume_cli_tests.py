@@ -154,7 +154,7 @@ try:
         phase = f"render {len(render_calls)}/{max_renders} {name}"
         scene.write_text(json.dumps(document), encoding="utf-8")
         render_begin = time.monotonic()
-        execute([binary, scene, "--backend", backend, "--volume-sampling", "collision", "--size", "24", "24", "--spp", "8", "--depth", "5",
+        execute([binary, scene, "--backend", backend, "--size", "24", "24", "--spp", "8", "--depth", "5",
                  "--seed", "128", "--film", "exr", "--path", directory, "--out", name,
                  "--time", *extra], phase=phase, process_seconds=options.process_seconds)
         process_wall_ms = (time.monotonic() - render_begin) * 1000.0
@@ -162,8 +162,7 @@ try:
         assert record["spp"] == record["submitted_spp"] == record["requested_spp"] == 8
         assert record["numerics"]["failed_pixels"] == 0
         assert record["width"] == record["height"] == 24 and record["film"] == "exr"
-        assert record["volume_sampling"] == "collision" and record["transmittance"] == "rrt"
-        assert record["volume_direct_sampling"] == "collision"
+        assert record["transmittance"] == "rrt"
         assert record["backend"] == backend and not record["cancelled"]
         counts = record["timing"]["startup"]["counts"]
         assert counts["volume_regions"] == 1
@@ -186,8 +185,7 @@ try:
         compile_ms = record["timing"]["kernel_compile_cpu_ms"]
         assert math.isfinite(compile_ms) and compile_ms >= 0
         costs.append({"name": name, "backend": backend, "device": record["device"],
-                      "volume_sampling": record["volume_sampling"], "transmittance": record["transmittance"],
-                      "volume_direct_sampling": record["volume_direct_sampling"],
+                      "transmittance": record["transmittance"],
                       "sampling_gpu_ms": sum(gpu_times) if all(value is not None for value in gpu_times) else None,
                       "kernel_compile_cpu_ms": compile_ms, "process_wall_ms": process_wall_ms, "upload_schema": schema,
                       "upload_bytes": {key: value for key, value in counts.items()

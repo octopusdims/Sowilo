@@ -1,6 +1,5 @@
 #include "app/render_record.hpp"
 #include "app/render_loop.hpp"
-#include "app/volume_metadata.hpp"
 #include "core/path.hpp"
 #include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
@@ -42,16 +41,8 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"film", film_name(o.film)},
                        {"sampler", sampler_name(o.sampler)},
                        {"light_sampler", light_sampler_name(o.light_sampler)},
-                       {"transmittance", transmittance_name(o.transmittance)},
-                       {"volume_sampling", volume_sampling_name(o.volume_sampling)},
-                       {"volume_direct_sampling", volume_direct_sampling_name(o.volume_direct_sampling)}};
-    const auto requested_volume = volume_sampling_metadata(o.volume_direct_sampling, o.volume_direction_guide);
+                       {"transmittance", transmittance_name(o.transmittance)}};
     configuration["cpu"] = {{"requested_threads", o.cpu_threads}};
-    configuration["volume_direct_sampling_requested"] = requested_volume.direct_sampling_requested;
-    configuration["volume_direct_sampling_effective"] = nullptr;
-    configuration["volume_direction_guide"] = requested_volume.direction_guide;
-    configuration["volume_control"] = {{"kind", volume_control_name(o.volume_control.kind)},
-                                       {"grid", volume_control_grid_name(o.volume_control.grid)}};
     configuration["scene_film"] = {
         {"iso", host.film.iso}, {"white_balance", host.film.white_balance}, {"max_component", nullptr}};
     if (std::isfinite(host.film.max_component)) configuration["scene_film"]["max_component"] = host.film.max_component;

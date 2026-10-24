@@ -1,6 +1,5 @@
 #pragma once
 #include "medium/bounds.hpp"
-#include "medium/control_settings.hpp"
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -26,7 +25,6 @@ struct DensityHierarchy {
 };
 
 // Validate density semantics and build conservative bounds over the source grid.
-DensityHierarchy build_density_hierarchy(const nanovdb::GridHandle<nanovdb::HostBuffer> &,
-                                         VolumeControlSettings settings = {});
+DensityHierarchy build_density_hierarchy(const nanovdb::GridHandle<nanovdb::HostBuffer> &);
 
 } // namespace sowilo

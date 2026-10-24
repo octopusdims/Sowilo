@@ -683,7 +683,7 @@ void majorant_violation(Device &device) {
     }
     std::cout << "majorant classification-complete" << std::endl;
     host.camera = {{2, 2, 1}, {2, 2, 6}, {0, 1, 0}, .01f};
-    RenderSettings settings{.seed = 42, .depth = 0, .volume_sampling = VolumeSamplingKind::Collision};
+    RenderSettings settings{.seed = 42, .depth = 0};
     std::cout << "majorant production geometry-upload-start" << std::endl;
     const auto geometry = upload_scene(device, host);
     std::cout << "majorant production geometry-upload-complete" << std::endl;
@@ -999,7 +999,7 @@ void renders(Device &device, bool native) {
     Environment env;
     env.image = {1, 1, {{1, 1, 1}}};
     host.environment = env;
-    RenderSettings settings{.seed = 42, .depth = 0, .volume_sampling = VolumeSamplingKind::Collision};
+    RenderSettings settings{.seed = 42, .depth = 0};
     auto geometry = upload_scene(device, host);
     check(!geometry.accel.valid(), "pure volume scene built an acceleration structure");
     auto resources = prepare_render_resources(device, host, settings);
@@ -1121,7 +1121,7 @@ void absorption_primary(Device &device) {
     for (const auto estimator :
          {TransmittanceKind::Delta, TransmittanceKind::Ratio, TransmittanceKind::ResidualRatio}) {
         RenderSettings settings{
-            .seed = 7541, .depth = 0, .transmittance = estimator, .volume_sampling = VolumeSamplingKind::Collision};
+            .seed = 7541, .depth = 0, .transmittance = estimator};
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
         static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
@@ -1159,7 +1159,7 @@ void mesh_boundaries(Device &device) {
         {.name = "outer", .mesh_index = 0, .reverse_orientation = true, .medium_interface = MediumInterface{0u, ~0u}});
     host.instances.push_back(
         {.name = "inner", .mesh_index = 1, .reverse_orientation = true, .medium_interface = MediumInterface{1u, 0u}});
-    RenderSettings settings{.seed = 53, .depth = 0, .volume_sampling = VolumeSamplingKind::Collision};
+    RenderSettings settings{.seed = 53, .depth = 0};
     auto geometry = upload_scene(device, host);
     auto render = [&] {
         auto resources = prepare_render_resources(device, host, settings);
@@ -1325,7 +1325,7 @@ void volume_emission(Device &device, unsigned count) {
     host.media[0].sigma_s = {};
     host.media[0].emission = {.4f, .2f, .1f};
     const auto geometry = upload_scene(device, host);
-    RenderSettings settings{.seed = 7, .depth = 0, .volume_sampling = VolumeSamplingKind::Collision};
+    RenderSettings settings{.seed = 7, .depth = 0};
     auto render = [&] {
         const auto resources = prepare_render_resources(device, host, settings);
         check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");

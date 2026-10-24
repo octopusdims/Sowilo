@@ -95,6 +95,6 @@ inline bool volume_scattering_constant(const ReferenceVolume &v) {
 inline bool volume_emission_constant(const ReferenceVolume &v) { return !v.grid && !v.emission_varying; }
 // Upload effective regions, sharing buffers for each distinct density asset.
 [[nodiscard]] ReferenceVolumes upload_volumes(const runes::Device &, std::span<const Medium>, std::span<const Volume>,
-                                              StartupMetrics * = nullptr, VolumeControlSettings = {});
+                                              StartupMetrics * = nullptr);
 
 } // namespace sowilo

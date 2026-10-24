@@ -171,7 +171,7 @@ void independent_cursor_test(Device &device) {
                                   .sigma_s = {.3f, .2f, .1f}}};
     const std::array regions{Volume{.name = "grid", .medium_index = 0}, Volume{.name = "source", .medium_index = 1},
                              Volume{.name = "homogeneous", .medium_index = 2, .bounds = {{0, 0, 0}, {15, 7, 7}}}};
-    const auto volumes = upload_volumes(device, media, regions, nullptr, {});
+    const auto volumes = upload_volumes(device, media, regions);
     constexpr unsigned count = 16, fields = 16;
     auto output = device.create_buffer<float3>(count * fields);
     Kernel1D kernel = [=](BufferWrite<float3> out) {
