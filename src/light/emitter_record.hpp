@@ -1,8 +1,16 @@
 #pragma once
-
-namespace sowilo::volume_table {
-inline constexpr unsigned emitter_value_stride = 7;
-// Emitter meta: node value base/count, emitter value base, region ID.
-// Emitter values: unit_to_world[3], world_to_unit[3], CDFlo/hi/volume scale.
-// Emitter node: CDFlo/hi/unit PDF/bitcast(local child index).
-} // namespace sowilo::volume_table
+#include <runes/struct.hpp>
+namespace sowilo {
+struct EmissionNode {
+    float cdf_lower{}, cdf_upper{}, unit_pdf{};
+    std::uint32_t children{}; // Local octree index; zero denotes a leaf.
+};
+struct VolumeEmitter {
+    std::uint32_t nodes{}, node_count{}, region{};
+    runes::float4x4 unit_to_world{}, world_to_unit{};
+    float cdf_lower{}, cdf_upper{}, volume_scale{};
+};
+} // namespace sowilo
+RUNES_STRUCT(sowilo::EmissionNode, cdf_lower, cdf_upper, unit_pdf, children);
+RUNES_STRUCT(sowilo::VolumeEmitter, nodes, node_count, region, unit_to_world, world_to_unit, cdf_lower, cdf_upper,
+             volume_scale);

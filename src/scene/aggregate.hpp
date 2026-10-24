@@ -28,8 +28,8 @@ struct HostVolumeAggregate {
     std::uint32_t region_count{}, node_count{}, maximum_depth{};
 };
 struct VolumeAggregateResources {
-    runes::Buffer<runes::uint4> meta;
-    runes::Buffer<runes::float4> bounds;
+    runes::ImmutableBuffer<runes::uint4> meta;
+    runes::ImmutableBuffer<runes::float4> bounds;
     std::uint64_t bytes{};
 };
 [[nodiscard]] HostVolumeAggregate make_volume_aggregate(std::span<const AggregateRegion>, std::uint32_t medium_count);
@@ -173,7 +173,7 @@ inline void clip_widening_cone(AggregateInterval &result, V3 origin, V3 directio
         },
         [&] { result.hit.store(result.hit.load() & (result.begin.load() <= result.end.load())); });
 }
-}
+} // namespace detail
 inline AggregateInterval aggregate_interval(V3 origin, V3 direction, F limit, V3 lower, V3 upper, F begin = Float{0.f},
                                             F k = Float{0.f}, F bias = Float{0.f}) {
     AggregateInterval result;

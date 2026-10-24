@@ -8,23 +8,20 @@ struct PhaseParameters {
     UInt kind;
     Float g1, g2, weight;
 };
-template <class Visitor>
-void for_each_phase_lobe(const PhaseParameters &p, bool dual_hg, Visitor &&visitor) {
+template <class Visitor> void for_each_phase_lobe(const PhaseParameters &p, Visitor &&visitor) {
     auto single = [&] { visitor(PhaseClosure{p.kind, p.g1}, Float{1.f}); };
-    if (dual_hg)
-        if_else(
-            p.kind == unsigned(PhaseKind::DualHg),
-            [&] {
-                visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
-                visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
-            }, single);
-    else
-        single();
+    if_else(
+        p.kind == unsigned(PhaseKind::DualHg),
+        [&] {
+            visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
+            visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
+        },
+        single);
 }
 inline Float evaluate_phase(const PhaseParameters &p, V3 incoming, V3 outgoing) {
     Var<float> result = 0.f;
-    for_each_phase_lobe(p, true, [&](const PhaseClosure &lobe, F weight) {
-        result.store(result.load() + weight * evaluate_phase(lobe, incoming, outgoing, true));
+    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, F weight) {
+        result.store(result.load() + weight * evaluate_phase(lobe, incoming, outgoing));
     });
     return result.load();
 }
@@ -37,7 +34,7 @@ inline Float3 sample_phase(const PhaseParameters &p, V3 incoming, F component, F
     Var<float> selection = component, g = p.g1;
     Var<std::uint32_t> kind = p.kind;
     Var<bool> chosen = false;
-    for_each_phase_lobe(p, true, [&](const PhaseClosure &lobe, F weight) {
+    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, F weight) {
         if_(!chosen.load() & (weight > 0.f), [&] {
             g.store(lobe.g);
             kind.store(lobe.kind);
@@ -45,13 +42,13 @@ inline Float3 sample_phase(const PhaseParameters &p, V3 incoming, F component, F
             selection.store(selection.load() - weight);
         });
     });
-    return sample_phase(PhaseClosure{kind.load(), g.load()}, incoming, u, v, true);
+    return sample_phase(PhaseClosure{kind.load(), g.load()}, incoming, u, v);
 }
 inline PhaseFirstMoment phase_first_moment(const PhaseParameters &p, V3 incoming) {
     Var<runes::float3> mean = runes::float3{};
     Var<bool> valid = true;
-    for_each_phase_lobe(p, true, [&](const PhaseClosure &lobe, F weight) {
-        const auto moment = phase_first_moment(lobe, incoming, true);
+    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, F weight) {
+        const auto moment = phase_first_moment(lobe, incoming);
         mean.store(mean.load() + scale(moment.direction, weight));
         valid.store(valid.load() & ((weight == 0.f) | moment.valid));
     });

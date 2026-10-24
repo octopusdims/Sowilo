@@ -6,7 +6,7 @@
 
 namespace sowilo::dsl::volume {
 class ArenaNanoAccessor {
-    runes::Buffer<std::uint32_t> words;
+    runes::ImmutableBuffer<std::uint32_t> words;
     UInt base, root;
     Var<std::uint32_t> nodes[3]{0u, 0u, 0u};
     Var<runes::uint3> keys[3]{runes::uint3{}, runes::uint3{}, runes::uint3{}};
@@ -30,7 +30,7 @@ class ArenaNanoAccessor {
 
   public:
     using State = std::array<UInt4, 3>;
-    ArenaNanoAccessor(runes::Buffer<std::uint32_t> buffer, U base_byte, U root_byte,
+    ArenaNanoAccessor(runes::ImmutableBuffer<std::uint32_t> buffer, U base_byte, U root_byte,
                       Var<std::uint32_t> *searches = nullptr)
         : words(buffer), base(base_byte), root(root_byte), root_searches(searches) {}
     void restore(const State &state) {

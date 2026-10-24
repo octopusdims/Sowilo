@@ -20,14 +20,14 @@ inline Float runtime_forward(F p, F d) {
 }
 inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, V3 origin, V3 direction, F t) {
     RuntimeControlCell result;
-    result.lower.store(xyz(region.control_min()));
-    result.upper.store(xyz(region.control_max()));
+    result.lower.store(region.medium.control_lower);
+    result.upper.store(region.medium.control_upper);
     const auto p = origin + scale(direction, t);
     const auto q = make_float3(runtime_forward(extract<0>(p), extract<0>(direction)),
                                runtime_forward(extract<1>(p), extract<1>(direction)),
                                runtime_forward(extract<2>(p), extract<2>(direction)));
-    Var<runes::uint4> node = region.cell(result.index.load());
-    while_([&] { return extract<0>(node.load()) != 0u; },
+    Var<MediumCell> node = region.cell(result.index.load());
+    while_([&] { return node.children != 0u; },
            [&] {
                const auto mid = scale(result.lower.load() + result.upper.load(), .5f);
                Var<std::uint32_t> child = 0u;
@@ -58,7 +58,7 @@ inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, V3 
                    [&] { hz.store(extract<2>(mid)); });
                result.lower.store(make_float3(lx.load(), ly.load(), lz.load()));
                result.upper.store(make_float3(hx.load(), hy.load(), hz.load()));
-               result.index.store(extract<0>(node.load()) + child.load());
+               result.index.store(node.children + child.load());
                node.store(region.cell(result.index.load()));
            });
     return result;

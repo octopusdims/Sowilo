@@ -50,7 +50,8 @@ void submit(Device &device, const auto &kernel, unsigned count, const auto &...b
 // reference and deterministic cubature of illumination.
 std::pair<double, double> intersect(Vec3 o, Vec3 d, VolumeBounds b) {
     double lo = 0., hi = 1e100;
-    const double p[]{o[0], o[1], o[2]}, w[]{d[0], d[1], d[2]}, a[]{b.min[0], b.min[1], b.min[2]}, z[]{b.max[0], b.max[1], b.max[2]};
+    const double p[]{o[0], o[1], o[2]}, w[]{d[0], d[1], d[2]}, a[]{b.min[0], b.min[1], b.min[2]},
+        z[]{b.max[0], b.max[1], b.max[2]};
     for (unsigned i = 0; i < 3; ++i) {
         if (w[i] == 0.) {
             if (p[i] < a[i] || p[i] > z[i]) return {};
@@ -391,8 +392,7 @@ void native_integration(Device &device) {
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
     static_assert(!test_has_legacy_volume_descriptors<VolumeResources>,
                   "renderer resources retained legacy volume descriptors");
-    PathRenderer full(device, geometry, resources, 4, 4, settings),
-        split(device, geometry, resources, 4, 4, settings);
+    PathRenderer full(device, geometry, resources, 4, 4, settings), split(device, geometry, resources, 4, 4, settings);
     (void)full.render_batch(256);
     (void)split.render_batch(97);
     (void)split.render_batch(159);
@@ -406,7 +406,8 @@ void native_integration(Device &device) {
         const auto rx = a.residual(i), ry = b.residual(i);
         check(rx[0] == ry[0] && rx[1] == ry[1] && rx[2] == ry[2], "emissive MIS compensation changed with batching");
         const auto ax = a.average(i), ay = b.average(i);
-        check(ax[0] == ay[0] && ax[1] == ay[1] && ax[2] == ay[2], "emissive MIS resolved average changed with batching");
+        check(ax[0] == ay[0] && ax[1] == ay[1] && ax[2] == ay[2],
+              "emissive MIS resolved average changed with batching");
         mean += a.average(i)[0] / a.sums().size();
     }
     near(mean, reference_illumination(host), .025 * reference_illumination(host),
@@ -523,24 +524,15 @@ void boundary_thermal_material_proposal(Device &device) {
                   "renderer resources retained legacy volume descriptors");
     check(test_volume_region_count(resources.volumes) == 1 && resources.volumes.emissive(),
           "thermal-only homogeneous boundary material must retain its physical source");
-    const auto metadata = require(resources.volumes.runtime->tables.meta.download());
-    check(metadata.size() >= volume_table::header_rows && metadata[0][0] < metadata.size(),
-          "thermal-only homogeneous boundary material has invalid runtime metadata");
-    const auto flags = metadata[metadata[0][0]][0];
+    const auto regions = require(resources.volumes.runtime->tables.regions.download());
+    check(regions.size() == 1, "thermal-only homogeneous boundary material has invalid runtime records");
+    const auto flags = regions[0].medium.flags;
     check((flags & volume_table::Thermal) != 0 && (flags & volume_table::Unbounded) != 0,
           "thermal-only homogeneous boundary material lost thermal or unbounded support");
-    check(test_volume_emitter_count(resources.volumes) == 1,
+    const auto emitters = require(resources.volumes.runtime->tables.emitters.download());
+    check(emitters.size() == 1 && test_volume_emitter_count(resources.volumes) == 1,
           "thermal-only homogeneous boundary material lacks finite emitter proposal");
-    check(metadata[2][0] < metadata.size() && metadata[2][1] == 1,
-          "thermal boundary proposal is absent from runtime emitter metadata");
-    const auto emitter_value_base = metadata[metadata[2][0]][2];
-    const auto values = require(resources.volumes.runtime->tables.values.download());
-    check(std::uint64_t(emitter_value_base) + 3 <= values.size(),
-          "thermal boundary proposal has an invalid matrix span");
-    Mat4 unit_to_world = runes::identity_matrix<4>();
-    for (unsigned row = 0; row < 3; ++row)
-        for (unsigned column = 0; column < 4; ++column)
-            unit_to_world(row, column) = values[emitter_value_base + row][column];
+    const auto unit_to_world = emitters[0].unit_to_world;
     for (unsigned c = 0; c < 8; ++c) {
         const Vec3 unit{c & 4 ? 1.f : 0.f, c & 2 ? 1.f : 0.f, c & 1 ? 1.f : 0.f};
         const auto expected = transform_point(placement, unit * 3.f);
@@ -558,11 +550,9 @@ void boundary_thermal_material_proposal(Device &device) {
     check(!conservative.volumes.emissive() && test_volume_emitter_count(conservative.volumes) == 0 &&
               test_volume_region_count(conservative.volumes) == 1,
           "white albedo must suppress both thermal source and emitter proposal");
-    const auto conservative_metadata = require(conservative.volumes.runtime->tables.meta.download());
-    check(conservative_metadata.size() >= volume_table::header_rows &&
-              conservative_metadata[0][0] < conservative_metadata.size(),
-          "white-albedo runtime region is missing");
-    check((conservative_metadata[conservative_metadata[0][0]][0] & volume_table::Thermal) == 0,
+    const auto conservative_regions = require(conservative.volumes.runtime->tables.regions.download());
+    check(conservative_regions.size() == 1, "white-albedo runtime region is missing");
+    check((conservative_regions[0].medium.flags & volume_table::Thermal) == 0,
           "white albedo retained a thermal runtime source");
 
     host.media[0].material.reset();

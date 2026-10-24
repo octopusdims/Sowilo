@@ -15,30 +15,29 @@ inline void note_grid_variation(const Region &region, bool transport, bool emiss
         runtime_if_region_capability(region, volume_table::Emissive, [&] { result.emission_varying.store(true); });
 }
 template <class Region, class Value>
-inline void accumulate_grid_scattering_guide(const Region &region, const Value &hi, const Value &mean, bool transport,
+inline void accumulate_grid_scattering_guide(const Region &region, const Value &cell, bool transport,
                                              ProposalSupport &result) {
     if (transport) {
-        Var<runes::float3> guide = scale(xyz(region.sigma_s()), extract<3>(mean) * extract<3>(region.support_min()));
+        Var<runes::float3> guide = scale(region.medium.sigma_s, cell.density_mean * region.medium.density_scale);
         runtime_if_region_capability(region, volume_table::Material, [&] {
-            guide.store(xyz(hi) * runtime_field_upper(region.tables, extract<1>(region.material())));
+            guide.store(cell.extinction_upper * runtime_field_upper(region.tables, region.material().albedo));
         });
         result.scattering_average.store(result.scattering_average.load() + (guide.load()));
     }
 }
 template <class Region, class Value>
-inline void accumulate_grid_source_bound(const Region &region, const Value &hi, bool emission,
+inline void accumulate_grid_source_bound(const Region &region, const Value &cell, bool emission,
                                          ProposalSupport &result) {
     if (emission)
         runtime_if_region_capability(region, volume_table::Emissive, [&] {
             result.grid_source_bound.store(result.grid_source_bound.load() +
-                                           (extract<3>(hi) * extract<3>(region.support_min())));
+                                           (cell.density_upper * region.medium.density_scale));
         });
 }
 template <class Region, class Cell>
 inline void accumulate_grid_residual_control(const Region &region, const Cell &cell, ResidualControlValue &result) {
-    result.heterogeneous_extinction_control.store(
-        result.heterogeneous_extinction_control.load() +
-        (xyz(region.cell_value(cell.index.load(), volume_table::cell_residual_control))));
+    result.heterogeneous_extinction_control.store(result.heterogeneous_extinction_control.load() +
+                                                  (region.cell(cell.index.load()).residual_control));
 }
 inline void raise_extinction_majorant(MajorantRates &result, Var<float> &rate) {
     if_(rate.load() > 0.f,
@@ -50,10 +49,9 @@ inline void raise_candidate_rate(MajorantRates &result, Var<float> &rate) {
 }
 template <class Region, class Upper>
 inline void accumulate_uniform_varying_control(const Region &region, const Upper &upper, ResidualControlValue &residual,
-                                              MajorantRates &rates) {
-    residual.heterogeneous_extinction_control.store(
-        residual.heterogeneous_extinction_control.load() +
-        (xyz(region.cell_value(UInt{0u}, volume_table::cell_residual_control))));
+                                               MajorantRates &rates) {
+    residual.heterogeneous_extinction_control.store(residual.heterogeneous_extinction_control.load() +
+                                                    (region.cell(UInt{0u}).residual_control));
     const auto rate = maximum_component(upper);
     if_(rate > 0.f, [&] {
         rates.extinction_majorant.store(next_float_up(rates.extinction_majorant.load() + rate));
@@ -65,13 +63,13 @@ inline void accumulate_uniform_scattering(const Region &region, const Upper &upp
                                           ProposalSupport &support, IntervalFlags &flags,
                                           HomogeneousProposal &homogeneous) {
     if (transport) {
-        Var<runes::float3> scattering = xyz(region.sigma_s());
+        Var<runes::float3> scattering = region.medium.sigma_s;
         runtime_if_region_capability(region, volume_table::Material, [&] {
             Var<runes::float3> extinction = region.extinction_proxy();
             runtime_if_region_capability(region, volume_table::ExtinctionVarying, [&] { extinction.store(upper); });
             // A conservative bound is a support proxy, not the physical
             // coefficient of a constant medium.
-            scattering.store(extinction.load() * runtime_field_upper(region.tables, extract<1>(region.material())));
+            scattering.store(extinction.load() * runtime_field_upper(region.tables, region.material().albedo));
         });
         support.scattering_average.store(support.scattering_average.load() + (scattering.load()));
         runtime_region_capability_branch(
@@ -81,7 +79,8 @@ inline void accumulate_uniform_scattering(const Region &region, const Upper &upp
                 flags.heterogeneous.store(true);
             },
             [&] {
-                homogeneous.homogeneous_scattering.store(homogeneous.homogeneous_scattering.load() + (scattering.load()));
+                homogeneous.homogeneous_scattering.store(homogeneous.homogeneous_scattering.load() +
+                                                         (scattering.load()));
             });
     }
 }
@@ -107,7 +106,7 @@ inline void accumulate_uniform_emission(const Region &region, const Ray &ray, F 
                     },
                     [&] {
                         homogeneous.homogeneous_emission.store(homogeneous.homogeneous_emission.load() +
-                                                              (xyz(region.emission())));
+                                                               (region.medium.emission));
                     });
             });
     }

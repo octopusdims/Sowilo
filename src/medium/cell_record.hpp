@@ -1,12 +1,11 @@
 #pragma once
-
-namespace sowilo::volume_table {
-inline constexpr unsigned cell_value_stride = 4;
-inline constexpr unsigned cell_extinction_upper = 0;
-inline constexpr unsigned cell_extinction_lower = 1;
-inline constexpr unsigned cell_extinction_mean = 2;
-inline constexpr unsigned cell_residual_control = 3;
-// Cell meta: children local index (zero=leaf), value base, reserved x2.
-// Cell values: extinction upper/lower/mean (w=density max/min/mean),
-// constant residual control.
-} // namespace sowilo::volume_table
+#include <runes/struct.hpp>
+namespace sowilo {
+struct MediumCell {
+    std::uint32_t children{}; // Local octree index; zero denotes a leaf.
+    runes::float3 extinction_upper{}, extinction_lower{}, extinction_mean{}, residual_control{};
+    float density_upper{}, density_lower{}, density_mean{};
+};
+} // namespace sowilo
+RUNES_STRUCT(sowilo::MediumCell, children, extinction_upper, extinction_lower, extinction_mean, residual_control,
+             density_upper, density_lower, density_mean);

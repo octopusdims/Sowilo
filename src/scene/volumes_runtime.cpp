@@ -16,10 +16,10 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
     const auto aggregate = make_volume_aggregate(host.regions, static_cast<std::uint32_t>(media.size()));
     const auto emitters = make_volume_aggregate(host.emitter_regions, 0u);
     RuntimeVolumes result;
-    result.region_count = host.meta[0][1];
-    result.emitter_count = host.meta[2][1];
+    result.region_count = index(host.region_records.size());
+    result.emitter_count = index(host.emitters.size());
     for (std::uint32_t i = 0; i < result.region_count; ++i) {
-        const auto flags = host.meta[host.meta[0][0] + i * volume_table::region_meta_stride][0];
+        const auto flags = host.region_records[i].medium.flags;
         result.scattering |= (flags & volume_table::ScatteringSupport) != 0;
         result.emissive |= (flags & volume_table::Emissive) != 0;
         result.heterogeneous |= (flags & (volume_table::Grid | volume_table::ExtinctionVarying)) != 0;
@@ -28,9 +28,8 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
     result.field_bytes = host.field_bytes;
     result.cell_bytes = host.cell_bytes;
     result.emitter_bytes = host.emitter_bytes;
-    result.table_bytes = host.words.size() * sizeof(std::uint32_t) + host.meta.size() * sizeof(runes::uint4) +
-                         host.values.size() * sizeof(runes::float4);
     result.tables = upload_volume_tables(device, validated);
+    result.table_bytes = result.tables.size_bytes();
     result.aggregate = upload_volume_aggregate(device, aggregate);
     result.emitter_aggregate = upload_volume_aggregate(device, emitters);
     result.device_bytes = result.table_bytes + result.aggregate.bytes + result.emitter_aggregate.bytes;
@@ -45,7 +44,7 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
         metrics->count("volume_aggregate_bytes", result.aggregate.bytes);
         metrics->count("volume_emitter_aggregate_bytes", result.emitter_aggregate.bytes);
         metrics->count("volume_device_bytes", result.device_bytes);
-        metrics->count("volume_resource_count", 7u);
+        metrics->count("volume_resource_count", 15u);
         metrics->peak("volume_aggregate_depth", aggregate.maximum_depth);
     }
     return result;

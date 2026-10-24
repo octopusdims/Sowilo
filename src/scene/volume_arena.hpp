@@ -9,9 +9,11 @@
 #include <vector>
 
 namespace sowilo {
-using PackedVolumeRegion = AggregateRegion;
-struct HostVolumeTables : PackedTableStorage {
-    std::vector<PackedVolumeRegion> regions;
+struct HostVolumeTables : HostMediumTables {
+    std::vector<VolumeRegion> region_records;
+    std::vector<VolumeEmitter> emitters;
+    std::vector<EmissionNode> emitter_nodes;
+    std::vector<AggregateRegion> regions;
     std::vector<AggregateRegion> emitter_regions; // Finite proposals, dense emitter IDs.
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};
 };

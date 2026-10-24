@@ -1,17 +1,6 @@
 #pragma once
-#include <cstdint>
-
+#include <runes/struct.hpp>
 namespace sowilo::volume_table {
-// Region value rows. A named matrix index is the first of three rows.
-inline constexpr unsigned region_support_min = 3; // xyz bounds, w = density scale
-inline constexpr unsigned region_support_max = 4; // xyz bounds, w = emission proposal rate
-inline constexpr unsigned region_control_min = 8;
-inline constexpr unsigned region_control_max = 9;
-inline constexpr unsigned region_sigma_a = 10;
-inline constexpr unsigned region_sigma_s = 11;
-inline constexpr unsigned region_emission = 12; // xyz emission, w = legacy anisotropy
-inline constexpr unsigned region_local_to_temperature = 13;
-inline constexpr unsigned region_temperature = 16; // scale, offset, emission scale
 enum RegionFlag : std::uint32_t {
     Grid = 1u,
     Material = 2u,
@@ -25,3 +14,18 @@ enum RegionFlag : std::uint32_t {
     ScatteringSupport = 1024u,
 };
 } // namespace sowilo::volume_table
+
+namespace sowilo {
+struct MediumInstance {
+    std::uint32_t flags{}, material{~0u}, density_asset{~0u}, cells{}, cell_count{}, temperature_asset{~0u};
+    runes::float3 support_lower{}, support_upper{};
+    float density_scale{1.f}, emission_sampling_rate{};
+    runes::float3 control_lower{}, control_upper{}, sigma_a{}, sigma_s{}, emission{};
+    float anisotropy{};
+    runes::float4x4 to_temperature{};
+    float temperature_scale{}, temperature_offset{}, emission_scale{};
+};
+} // namespace sowilo
+RUNES_STRUCT(sowilo::MediumInstance, flags, material, density_asset, cells, cell_count, temperature_asset,
+             support_lower, support_upper, density_scale, emission_sampling_rate, control_lower, control_upper, sigma_a,
+             sigma_s, emission, anisotropy, to_temperature, temperature_scale, temperature_offset, emission_scale);

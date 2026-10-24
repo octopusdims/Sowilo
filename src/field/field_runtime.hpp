@@ -21,73 +21,70 @@ inline Float3 table_clamp(V3 value, V3 lower, V3 upper) {
                        minimum(maximum(extract<1>(value), extract<1>(lower)), extract<1>(upper)),
                        minimum(maximum(extract<2>(value), extract<2>(lower)), extract<2>(upper)));
 }
-// The recorded program contains only opcode branches allowed by the validated
-// upload summary and two runtime loops. Its IR/resource count is independent of the number of scene fields,
-// their nodes, ramps, grids and instances. All input slots precede consumers.
+// The recorded program is shared by every field. Immutable typed records let
+// the compiler remove unreachable opcode paths without scene-specific summaries.
+// All input slots precede consumers; loops and resource count stay bounded.
 inline Float3 runtime_field_value(const FieldTableView &tables, U field_id, V3 query_point) {
     const auto field = table_field(tables, field_id);
-    const auto begin = extract<0>(field), count = extract<1>(field), bounds = extract<2>(field);
-    Var<runes::float3> result = xyz(tables.values->read(bounds));
-    if (!tables.recording.nonconstant_fields) return result.load();
-    if_((extract<3>(field) & volume_table::Constant) == 0u, [&] {
-        RuntimePrivateArray<runes::float3> values(runtime_storage_capacity(tables.recording.max_field_nodes));
+    const auto begin = field.begin, count = field.count;
+    Var<runes::float3> result = field.lower;
+    if_((field.flags & volume_table::Constant) == 0u, [&] {
+        PrivateArray<runes::float3> values(runtime_storage_capacity(tables.recording.max_field_nodes),
+                                           "field_vm_values");
         for_(count, [&](UInt i) {
-            const auto a = tables.meta->read(begin + i * volume_table::field_node_meta_stride);
-            const auto b = tables.meta->read(begin + i * volume_table::field_node_meta_stride + 1u);
-            const auto op = extract<0>(a), row = extract<0>(b);
-            const auto lower = xyz(tables.values->read(row)), upper = xyz(tables.values->read(row + 1u));
-            const auto params = tables.values->read(row + 2u);
-            Var<runes::float3> value = xyz(params);
-            if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::Grid)))
-                if_(op == unsigned(VolumeFieldOp::Grid), [&] {
-                    const auto asset = table_asset(tables, extract<1>(b));
-                    const auto asset_value = tables.values->read(extract<3>(asset));
-                    value.store(splat(extract<0>(asset_value)));
-                    const auto p = table_transform(tables, row + 3u, query_point);
-                    const auto safe = runtime_nano_index_safe(p);
-                    if_(safe, [&] {
-                        ArenaNanoAccessor reader(tables.words, extract<0>(asset), extract<1>(asset));
-                        value.store(splat(reader.trilinear(p)));
-                    });
+            const auto node = tables.programs.instructions->read(begin + i);
+            const auto op = node.operation;
+            const auto lower = node.lower, upper = node.upper, parameters = node.parameters;
+            Var<runes::float3> value = parameters;
+            auto grid = [&] {
+                const auto asset = table_asset(tables, node.asset);
+                value = splat(asset.background);
+                const auto p = table_transform(node.to_index, query_point);
+                const auto safe = runtime_nano_index_safe(p);
+                if_(safe, [&] {
+                    ArenaNanoAccessor reader(tables.programs.words, asset.base_byte, asset.root_byte);
+                    value.store(splat(reader.trilinear(p)));
                 });
-            if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::Remap)))
-                if_(op == unsigned(VolumeFieldOp::Remap), [&] {
-                    value.store(
-                        splat(extract<0>(values.read(extract<1>(a))) * extract<0>(params) + extract<1>(params)));
-                });
-            if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::ScalarRamp)) ||
-                tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::ColorRamp)))
-                if_((op == unsigned(VolumeFieldOp::ScalarRamp)) | (op == unsigned(VolumeFieldOp::ColorRamp)), [&] {
-                    const auto input = extract<0>(values.read(extract<1>(a)));
-                    const auto points = extract<2>(b), points_count = extract<3>(b);
-                    const auto first = tables.values->read(points);
-                    value.store(make_float3(extract<1>(first), extract<2>(first), extract<3>(first)));
-                    for_(points_count - 1u, [&](UInt point) {
-                        const auto left = tables.values->read(points + point),
-                                   right = tables.values->read(points + point + 1u);
-                        const auto lo = extract<0>(left), hi = extract<0>(right);
-                        const auto a_rgb = make_float3(extract<1>(left), extract<2>(left), extract<3>(left));
-                        const auto b_rgb = make_float3(extract<1>(right), extract<2>(right), extract<3>(right));
-                        if_((input > lo) & (input < hi), [&] {
-                            // Half coordinates for crossing spans prevent hi-lo
-                            // overflow, just as the legacy host-prepared evaluator.
-                            Var<float> width = hi - lo, numerator = input - lo;
-                            if_(!isfinite(width.load()), [&] {
-                                width.store(hi * .5f - lo * .5f);
-                                numerator.store(input * .5f - lo * .5f);
-                            });
-                            const auto t = clamp(numerator.load() / width.load(), 0.f, 1.f);
-                            value.store(scale(a_rgb, 1.f - t) + scale(b_rgb, t));
+            };
+            auto remap = [&] {
+                value.store(
+                    splat(extract<0>(values.read(node.first)) * extract<0>(parameters) + extract<1>(parameters)));
+            };
+            auto ramp = [&] {
+                const auto input = extract<0>(values.read(node.first));
+                const auto points = node.ramp_begin, points_count = node.ramp_count;
+                const auto first = tables.programs.ramps->read(points);
+                value.store(first.value);
+                for_(points_count - 1u, [&](UInt point) {
+                    const auto left = tables.programs.ramps->read(points + point),
+                               right = tables.programs.ramps->read(points + point + 1u);
+                    const auto lo = left.position, hi = right.position;
+                    const auto a_rgb = left.value;
+                    const auto b_rgb = right.value;
+                    if_((input > lo) & (input < hi), [&] {
+                        // Half coordinates for crossing spans prevent hi-lo
+                        // overflow, just as the legacy host-prepared evaluator.
+                        Var<float> width = hi - lo, numerator = input - lo;
+                        if_(!isfinite(width.load()), [&] {
+                            width.store(hi * .5f - lo * .5f);
+                            numerator.store(input * .5f - lo * .5f);
                         });
-                        if_(input >= hi, [&] { value.store(b_rgb); });
+                        const auto t = clamp(numerator.load() / width.load(), 0.f, 1.f);
+                        value.store(scale(a_rgb, 1.f - t) + scale(b_rgb, t));
                     });
+                    if_(input >= hi, [&] { value.store(b_rgb); });
                 });
-            if (tables.recording.may_have_field_opcode(unsigned(VolumeFieldOp::Rgb)))
-                if_(op == unsigned(VolumeFieldOp::Rgb), [&] {
-                    value.store(make_float3(extract<0>(values.read(extract<1>(a))),
-                                            extract<0>(values.read(extract<2>(a))),
-                                            extract<0>(values.read(extract<3>(a)))));
-                });
+            };
+            auto rgb = [&] {
+                value.store(make_float3(extract<0>(values.read(node.first)), extract<0>(values.read(node.second)),
+                                        extract<0>(values.read(node.third))));
+            };
+            dispatch(
+                op, [] {}, dispatch_case(unsigned(VolumeFieldOp::Grid), grid),
+                dispatch_case(unsigned(VolumeFieldOp::Remap), remap),
+                dispatch_case(unsigned(VolumeFieldOp::ScalarRamp), ramp),
+                dispatch_case(unsigned(VolumeFieldOp::ColorRamp), ramp),
+                dispatch_case(unsigned(VolumeFieldOp::Rgb), rgb));
             result.store(table_clamp(value.load(), lower, upper));
             values.write(i, result.load());
         });
@@ -98,9 +95,9 @@ inline Float runtime_field_scalar(const FieldTableView &tables, U field_id, V3 p
     return Float{extract<0>(runtime_field_value(tables, field_id, point))};
 }
 inline Float3 runtime_field_lower(const FieldTableView &tables, U field_id) {
-    return xyz(tables.values->read(extract<2>(table_field(tables, field_id))));
+    return table_field(tables, field_id).lower;
 }
 inline Float3 runtime_field_upper(const FieldTableView &tables, U field_id) {
-    return xyz(tables.values->read(extract<2>(table_field(tables, field_id)) + 1u));
+    return table_field(tables, field_id).upper;
 }
 } // namespace sowilo::dsl::volume

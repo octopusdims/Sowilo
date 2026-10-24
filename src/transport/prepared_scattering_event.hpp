@@ -18,10 +18,10 @@ class PreparedScatteringEvent {
     RayPoint point_;
     UInt medium_;
     QueryStatistics *statistics_;
-    bool dual_hg_, rayleigh_, may_overflow_, prepare_moment_;
-    RuntimePrivateArray<runes::float3> scattering_;
-    RuntimePrivateArray<float> g_, lobe_weight_, mass_;
-    std::unique_ptr<RuntimePrivateArray<std::uint32_t>> kind_;
+    bool may_overflow_, prepare_moment_;
+    runes::PrivateArray<runes::float3> scattering_;
+    runes::PrivateArray<float> g_, lobe_weight_, mass_;
+    runes::PrivateArray<std::uint32_t> kind_;
     Var<std::uint32_t> region_count_ = 0u, lobe_count_ = 0u;
     Var<bool> overflow_ = false, moment_valid_ = true;
     Var<bool> geometry_failed_ = false;
@@ -51,7 +51,7 @@ class PreparedScatteringEvent {
         Var<bool> failed = geometry_failed_.load();
         auto cached = [&] {
             for_(lobe_count_.load(), [&](UInt i) {
-                const auto kind = kind_ ? kind_->read(i) : UInt{unsigned(PhaseKind::Hg)};
+                const auto kind = kind_.read(i);
                 visitor(scattering_.read(i), PhaseClosure{kind, g_.read(i)}, lobe_weight_.read(i), mass_.read(i));
             });
         };
@@ -64,7 +64,7 @@ class PreparedScatteringEvent {
             [&] {
                 const auto traversal_failed = visit_physical([&](V3 coefficient, const PhaseParameters &p) {
                     const auto normalized = safe_divide(coefficient, total_.load());
-                    for_each_phase_lobe(p, dual_hg_, [&](const PhaseClosure &closure, F weight) {
+                    for_each_phase_lobe(p, [&](const PhaseClosure &closure, F weight) {
                         visitor(normalized, closure, weight, proposal_mass(coefficient, weight));
                     });
                 });
@@ -78,7 +78,7 @@ class PreparedScatteringEvent {
         if (prepare_moment_) {
             // Built-in closures are rotationally symmetric; keep their axial
             // moment internally, expose the direction vector at the boundary.
-            const auto moment = phase_first_moment(closure, Float3{runes::float3{0, 0, 1}}, rayleigh_);
+            const auto moment = phase_first_moment(closure, Float3{runes::float3{0, 0, 1}});
             moment_valid_.store(moment_valid_.load() & ((mass == 0.f) | moment.valid));
             axial_moment_.store(axial_moment_.load() + mass * extract<2>(moment.direction));
         }
@@ -89,11 +89,11 @@ class PreparedScatteringEvent {
             scale_.store(maximum(scale_.load(), maximum_component(coefficient)));
             const auto fits = region_count_.load() < region_capacity;
             if_(!fits, [&] { overflow_.store(true); });
-            for_each_phase_lobe(p, dual_hg_, [&](const PhaseClosure &closure, F weight) {
+            for_each_phase_lobe(p, [&](const PhaseClosure &closure, F weight) {
                 if_(fits, [&] {
                     scattering_.write(lobe_count_.load(), coefficient);
                     g_.write(lobe_count_.load(), closure.g);
-                    if (kind_) kind_->write(lobe_count_.load(), closure.kind);
+                    kind_.write(lobe_count_.load(), closure.kind);
                     lobe_weight_.write(lobe_count_.load(), weight);
                     lobe_count_.store(lobe_count_.load() + 1u);
                 });
@@ -107,7 +107,7 @@ class PreparedScatteringEvent {
                 const auto mass = proposal_mass(coefficient, lobe_weight_.read(i));
                 scattering_.write(i, safe_divide(coefficient, total_.load()));
                 mass_.write(i, mass);
-                const auto kind = kind_ ? kind_->read(i) : UInt{unsigned(PhaseKind::Hg)};
+                const auto kind = kind_.read(i);
                 add_proposal(PhaseClosure{kind, g_.read(i)}, mass);
             });
         };
@@ -126,15 +126,12 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent(const VolumeTables &tables, MediumRayQuery query, RayPoint point, U medium,
                             QueryStatistics *statistics, bool moment)
         : query_(std::move(query)), state_(query_, QueryRole::Transport, false), point_(point), medium_(medium),
-          statistics_(statistics), dual_hg_(tables.recording.dual_hg), rayleigh_(tables.recording.rayleigh),
-          may_overflow_(tables.recording.may_overflow_region_cache), prepare_moment_(moment),
+          statistics_(statistics), may_overflow_(tables.recording.may_overflow_region_cache), prepare_moment_(moment),
           scattering_(2u * runtime_storage_capacity(tables.recording.region_count)),
           g_(2u * runtime_storage_capacity(tables.recording.region_count)),
           lobe_weight_(2u * runtime_storage_capacity(tables.recording.region_count)),
-          mass_(2u * runtime_storage_capacity(tables.recording.region_count)) {
-        if (rayleigh_)
-            kind_ = std::make_unique<RuntimePrivateArray<std::uint32_t>>(
-                2u * runtime_storage_capacity(tables.recording.region_count));
+          mass_(2u * runtime_storage_capacity(tables.recording.region_count)),
+          kind_(2u * runtime_storage_capacity(tables.recording.region_count)) {
         prepare();
     }
 
@@ -185,7 +182,7 @@ class PreparedScatteringEvent {
         Var<runes::float3> value = runes::float3{};
         Var<float> density = 0.f, pdf = 0.f;
         const auto failed = visit_prepared([&](V3 scattering, const PhaseClosure &closure, F weight, F mass) {
-            const auto angular = evaluate_phase(closure, incoming, outgoing, rayleigh_);
+            const auto angular = evaluate_phase(closure, incoming, outgoing);
             value.store(value.load() + scale(scale(scattering, angular), weight));
             density.store(density.load() + mass * angular);
         });
@@ -208,7 +205,7 @@ class PreparedScatteringEvent {
                 selection.store(selection.load() - mass);
             });
         });
-        Var<runes::float3> result = sample_phase(PhaseClosure{kind.load(), g.load()}, incoming, u, v, rayleigh_);
+        Var<runes::float3> result = sample_phase(PhaseClosure{kind.load(), g.load()}, incoming, u, v);
         if_(failed, [&] { result.store(runtime_geometry_nan3()); });
         return result.load();
     }

@@ -52,30 +52,9 @@ VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 ex
     return v;
 }
 
-std::uint32_t append_region_values(VolumeTableCursor &cursor, const VolumeRegionPlan &v, const Mat4 &local_to_world, VolumeBounds world) {
-    using namespace volume_table;
-    auto &out = cursor.out;
-    const auto value = index(out.values.size());
-    add_matrix(cursor.out, v.world_to_local);
-    out.values.push_back(row(v.bounds.min, v.density_scale));
-    out.values.push_back(row(v.bounds.max, v.emission_sampling_rate));
-    add_matrix(cursor.out, local_to_world);
-    out.values.push_back(row(v.control_bounds.min));
-    out.values.push_back(row(v.control_bounds.max));
-    out.values.push_back(row(v.sigma_a));
-    out.values.push_back(row(v.sigma_s));
-    out.values.push_back(row(v.emission, v.g));
-    add_matrix(cursor.out, v.local_to_temperature);
-    out.values.push_back({v.temperature_scale, v.temperature_offset, v.emission_scale, 0});
-    out.values.push_back(row(world.min));
-    out.values.push_back(row(world.max));
-    return value;
-}
-
 void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m) {
     using namespace volume_table;
     auto &out = cursor.out;
-    auto &region_rows = cursor.region_rows;
     auto &total_bound = cursor.total_bound;
     auto &blackbody = cursor.blackbody;
     auto &proposals = cursor.proposals;
@@ -90,13 +69,15 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     const auto local_to_world = inverse_affine(v.world_to_local);
     const auto world = world_bounds(inverse_double(v.world_to_local), v.bounds);
     const auto [ray_k, ray_bias] = ray_error(v.world_to_local);
-    const auto density = v.grid ? encode_asset(cursor, *m.grid, std::array{m.grid->bounds().min, m.grid->bounds().max}) : invalid;
+    const auto density =
+        v.grid ? encode_asset(cursor, *m.grid, std::array{m.grid->bounds().min, m.grid->bounds().max}) : invalid;
     const auto material = m.material ? encode_material(cursor, *m.material, v.local_to_material) : invalid;
     std::uint32_t temperature = invalid;
     if (thermal) {
-        temperature = encode_asset(cursor, *m.temperature_grid, std::array{m.temperature_grid->bounds().min, m.temperature_grid->bounds().max});
-        v.local_to_temperature = rounded(
-            multiply(inverse_double(m.temperature_grid->index_to_object), double_matrix(v.local_to_material)));
+        temperature = encode_asset(cursor, *m.temperature_grid,
+                                   std::array{m.temperature_grid->bounds().min, m.temperature_grid->bounds().max});
+        v.local_to_temperature =
+            rounded(multiply(inverse_double(m.temperature_grid->index_to_object), double_matrix(v.local_to_material)));
         v.temperature_scale = m.temperature_scale;
         v.temperature_offset = m.temperature_offset;
         v.emission_scale = m.emission_scale;
@@ -105,8 +86,10 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
         v.emission_varying = v.temperature_varying || v.scattering_varying;
         blackbody = true;
     }
-    const auto cell = v.grid ? encode_density_cells(cursor, m, v, diameter(local_to_world, v.control_bounds), residual_control)
-                             : encode_homogeneous_cell(cursor, v, extinction, v.unbounded ? 1. : diameter(local_to_world, v.bounds), residual_control);
+    const auto cell =
+        v.grid ? encode_density_cells(cursor, m, v, diameter(local_to_world, v.control_bounds), residual_control)
+               : encode_homogeneous_cell(cursor, v, extinction, v.unbounded ? 1. : diameter(local_to_world, v.bounds),
+                                         residual_control);
     double bound = maximum_extinction(m) * (v.grid ? double(m.grid->maximum()) * m.density_scale : 1.);
     if (v.grid && emissive) {
         const auto extent = source_proposal_extent(local_to_world, v.bounds);
@@ -122,28 +105,42 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     if (!(total_bound < std::numeric_limits<float>::max() / majorant_sum_headroom))
         throw std::invalid_argument("volume arena majorant sum exceeds FP32");
     const auto id = index(out.regions.size());
-    const auto value = append_region_values(cursor, v, local_to_world, world);
     std::uint32_t flags =
         (v.grid ? Grid : 0u) | (v.material ? Material : 0u) | (v.unbounded ? Unbounded : 0u) |
         (emissive ? Emissive : 0u) | (thermal ? Thermal : 0u) | (v.extinction_varying ? ExtinctionVarying : 0u) |
         (v.scattering_varying ? ScatteringVarying : 0u) | (v.emission_varying ? EmissionVarying : 0u) |
         (v.temperature_varying ? TemperatureVarying : 0u) | (volume_has_scattering(v) ? ScatteringSupport : 0u);
-    region_rows.push_back({flags, v.medium_id, material, density});
-    region_rows.push_back({cell.first, cell.second, value, temperature});
-    region_rows.push_back({invalid, 0, 0, 0});
+    out.region_records.push_back({.medium_id = v.medium_id,
+                                  .medium = {.flags = flags,
+                                             .material = material,
+                                             .density_asset = density,
+                                             .cells = cell.first,
+                                             .cell_count = cell.second,
+                                             .temperature_asset = temperature,
+                                             .support_lower = v.bounds.min,
+                                             .support_upper = v.bounds.max,
+                                             .density_scale = v.density_scale,
+                                             .emission_sampling_rate = v.emission_sampling_rate,
+                                             .control_lower = v.control_bounds.min,
+                                             .control_upper = v.control_bounds.max,
+                                             .sigma_a = v.sigma_a,
+                                             .sigma_s = v.sigma_s,
+                                             .emission = v.emission,
+                                             .anisotropy = v.g,
+                                             .to_temperature = v.local_to_temperature,
+                                             .temperature_scale = v.temperature_scale,
+                                             .temperature_offset = v.temperature_offset,
+                                             .emission_scale = v.emission_scale},
+                                  .world_to_local = v.world_to_local,
+                                  .local_to_world = local_to_world});
     out.regions.push_back({world, v.medium_id, v.unbounded, id, ray_k, ray_bias});
     if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m, v.world_to_local));
 }
 
 HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<const Medium> media,
-                                             std::span<const Volume> regions) {
+                                        std::span<const Volume> regions) {
     using namespace volume_table;
     auto &out = cursor.out;
-    auto &region_rows = cursor.region_rows;
-    auto &material_rows = cursor.material_rows;
-    auto &asset_rows = cursor.asset_rows;
-    auto &field_rows = cursor.field_rows;
-    auto &emitter_rows = cursor.emitter_rows;
     auto &blackbody = cursor.blackbody;
     for (const auto &r : regions) {
         if (r.medium_index >= media.size()) throw std::invalid_argument("volume arena medium index out of range");
@@ -164,34 +161,16 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
             add_region(cursor, r, source);
         }
     }
-    encode_emitters(static_cast<EmitterTableCursor>(cursor), [&](unsigned id, unsigned emitter, const Mat4 &world_to_unit) {
-        const auto [ray_k, ray_bias] = ray_error(world_to_unit);
-        out.emitter_regions.push_back({world_bounds(inverse_double(world_to_unit), {{0, 0, 0}, {1, 1, 1}}), 0u,
-                                       false, emitter, ray_k, ray_bias});
-        region_rows[id * region_meta_stride + 2][0] = emitter;
-    });
-    const auto rb = index(out.meta.size());
-    out.meta.insert(out.meta.end(), region_rows.begin(), region_rows.end());
-    const auto mb = index(out.meta.size());
-    out.meta.insert(out.meta.end(), material_rows.begin(), material_rows.end());
-    const auto ab = index(out.meta.size());
-    out.meta.insert(out.meta.end(), asset_rows.begin(), asset_rows.end());
-    const auto fb = index(out.meta.size());
-    out.meta.insert(out.meta.end(), field_rows.begin(), field_rows.end());
-    const auto eb = index(out.meta.size());
-    out.meta.insert(out.meta.end(), emitter_rows.begin(), emitter_rows.end());
-    std::uint32_t bb = invalid;
-    if (blackbody) {
-        bb = index(out.values.size());
+    encode_emitters(
+        static_cast<EmitterTableCursor>(cursor), [&](unsigned id, unsigned emitter, const Mat4 &world_to_unit) {
+            const auto [ray_k, ray_bias] = ray_error(world_to_unit);
+            out.emitter_regions.push_back({world_bounds(inverse_double(world_to_unit), {{0, 0, 0}, {1, 1, 1}}), 0u,
+                                           false, emitter, ray_k, ray_bias});
+            out.region_records[id].emitter = emitter;
+        });
+    if (blackbody)
         for (unsigned i = 0; i <= blackbody_lut_resolution; ++i)
-            out.values.push_back(row(blackbody_rgb(maximum_blackbody_temperature * i / blackbody_lut_resolution)));
-    }
-    out.meta[0] = {rb, index(region_rows.size() / region_meta_stride), mb,
-                   index(material_rows.size() / material_meta_stride)};
-    out.meta[1] = {ab, index(asset_rows.size()), fb, index(field_rows.size())};
-    out.meta[2] = {eb, index(emitter_rows.size()), bb, 0};
-    if (out.words.empty()) out.words.push_back(0);
-    if (out.values.empty()) out.values.push_back({});
+            out.blackbody.push_back(blackbody_rgb(maximum_blackbody_temperature * i / blackbody_lut_resolution));
     return std::move(out);
 }
 

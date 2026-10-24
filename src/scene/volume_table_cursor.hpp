@@ -103,7 +103,6 @@ inline double source_proposal_extent(const Mat4 &local_to_world, VolumeBounds bo
 
 struct VolumeTableCursor {
     HostVolumeTables out;
-    std::vector<runes::uint4> region_rows, material_rows, asset_rows, field_rows, emitter_rows;
     std::map<const FieldAsset *, std::uint32_t> assets;
     std::map<FieldKey, std::uint32_t> fields;
     std::map<std::array<std::uint32_t, 4>, std::uint32_t> constants;
@@ -112,12 +111,11 @@ struct VolumeTableCursor {
     std::vector<std::pair<std::uint32_t, VolumeEmissionProposal>> proposals;
     double total_bound = 0.;
     bool blackbody = false;
-    operator AssetTableCursor() { return {out, asset_rows, assets, out.asset_bytes}; }
-    operator FieldTableCursor() { return {out, field_rows, fields, constants, out.field_bytes, *this}; }
-    operator MaterialTableCursor() { return {out, material_rows, materials, *this}; }
+    operator AssetTableCursor() { return {out, assets, out.asset_bytes}; }
+    operator FieldTableCursor() { return {out, fields, constants, out.field_bytes, *this}; }
+    operator MaterialTableCursor() { return {out, materials, *this}; }
     operator CellTableCursor() { return {out, cells, out.cell_bytes}; }
-    operator EmitterTableCursor() { return {out, proposals, emitter_rows, out.emitter_bytes}; }
-    VolumeTableCursor() { out.meta.resize(volume_table::header_rows); }
+    operator EmitterTableCursor() { return {out.emitters, out.emitter_nodes, proposals, out.emitter_bytes}; }
 };
 
 } // namespace sowilo

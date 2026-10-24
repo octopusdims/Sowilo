@@ -24,18 +24,17 @@ class TrackingCursor : public MediumTraversalCursor {
              extract<1>(cell.upper.load()));
         axis(extract<2>(ray.origin), extract<2>(ray.direction), extract<2>(cell.lower.load()),
              extract<2>(cell.upper.load()));
-        const auto hi = v.cell_value(cell.index.load(), volume_table::cell_extinction_upper);
-        const auto lo = v.cell_value(cell.index.load(), volume_table::cell_extinction_lower);
-        const auto mean = v.cell_value(cell.index.load(), volume_table::cell_extinction_mean);
-        accumulate_grid_scattering_guide(v, hi, mean, role_ == QueryRole::Transport, result);
-        accumulate_grid_source_bound(v, hi, includes_emission(), result);
+        const auto record = v.cell(cell.index.load());
+        const auto hi = record.extinction_upper, lo = record.extinction_lower, mean = record.extinction_mean;
+        accumulate_grid_scattering_guide(v, record, role_ == QueryRole::Transport, result);
+        accumulate_grid_source_bound(v, record, includes_emission(), result);
         add_grid_extinction_bounds(result, hi, lo, mean);
         accumulate_grid_residual_control(v, cell, result);
-        Var<float> rate = maximum_component(xyz(hi));
+        Var<float> rate = maximum_component(hi);
         raise_extinction_majorant(result, rate);
         if (includes_emission()) {
-            const auto emission_rate = extract<3>(v.support_max());
-            if_((emission_rate > 0.f) & (extract<3>(hi) > 0.f) & (rate.load() == 0.f),
+            const auto emission_rate = v.medium.emission_sampling_rate;
+            if_((emission_rate > 0.f) & (record.density_upper > 0.f) & (rate.load() == 0.f),
                 [&] { rate.store(emission_rate); });
         }
         raise_candidate_rate(result, rate);

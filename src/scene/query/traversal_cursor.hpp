@@ -9,6 +9,7 @@
 namespace sowilo::dsl::volume {
 class MediumTraversalCursor {
     RuntimeRayQueryState state_;
+
   protected:
     const MediumRayQuery &query;
     QueryRole role_;
@@ -18,20 +19,24 @@ class MediumTraversalCursor {
         if (role_ != QueryRole::Transport)
             throw std::logic_error("transport coefficients requested from an extinction-only cursor");
     }
+
   public:
-    explicit MediumTraversalCursor(const MediumRayQuery &q, QueryStatistics *stats = nullptr,
-                                   bool control = true, QueryRole role = QueryRole::Transport)
+    explicit MediumTraversalCursor(const MediumRayQuery &q, QueryStatistics *stats = nullptr, bool control = true,
+                                   QueryRole role = QueryRole::Transport)
         : state_(q, role, true), query(q), role_(role), statistics(stats) {}
-    MediumTraversalCursor(MediumRayQuery &&, QueryStatistics * = nullptr, bool = true, QueryRole = QueryRole::Transport) = delete;
-    MediumTraversalCursor(const MediumRayQuery &&, QueryStatistics * = nullptr, bool = true, QueryRole = QueryRole::Transport) = delete;
+    MediumTraversalCursor(MediumRayQuery &&, QueryStatistics * = nullptr, bool = true,
+                          QueryRole = QueryRole::Transport) = delete;
+    MediumTraversalCursor(const MediumRayQuery &&, QueryStatistics * = nullptr, bool = true,
+                          QueryRole = QueryRole::Transport) = delete;
     MediumTraversalCursor(const MediumTraversalCursor &) = delete;
     MediumTraversalCursor &operator=(const MediumTraversalCursor &) = delete;
     void reset() { state_.reset(); }
     Float next_entry(F t, F limit, Var<std::uint32_t> *bounds = nullptr, Var<std::uint32_t> *leaves = nullptr) {
         return state_.next_entry(t, limit, bounds, leaves);
     }
-    template<class Visitor>
-    void for_each_active(F t, Visitor &&visitor, Var<std::uint32_t> *bounds = nullptr, Var<std::uint32_t> *leaves = nullptr) {
+    template <class Visitor>
+    void for_each_active(F t, Visitor &&visitor, Var<std::uint32_t> *bounds = nullptr,
+                         Var<std::uint32_t> *leaves = nullptr) {
         state_.for_each_active(t, std::forward<Visitor>(visitor), bounds, leaves);
     }
     Bool geometry_failed() const { return state_.geometry_failed(); }
@@ -82,17 +87,15 @@ class MediumTraversalCursor {
         if (statistics) statistics->emission_queries.store(statistics->emission_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            if (ray.region.tables.recording.may_have_region(volume_table::Grid | volume_table::EmissionVarying) &&
-                ray.region.tables.recording.may_have_region(volume_table::Emissive))
-                if_(ray.region.has(volume_table::Grid | volume_table::EmissionVarying) &
-                        ray.region.has(volume_table::Emissive),
-                    [&] {
-                        const auto density = ray.density(t);
-                        const auto local = ray.local(t);
-                        const auto absorption = runtime_absorption(ray.region, local, density);
-                        result.store(result.load() +
-                                     (runtime_emission_from_absorption(ray.region, local, density, absorption)));
-                    });
+            if_(ray.region.has(volume_table::Grid | volume_table::EmissionVarying) &
+                    ray.region.has(volume_table::Emissive),
+                [&] {
+                    const auto density = ray.density(t);
+                    const auto local = ray.local(t);
+                    const auto absorption = runtime_absorption(ray.region, local, density);
+                    result.store(result.load() +
+                                 (runtime_emission_from_absorption(ray.region, local, density, absorption)));
+                });
         });
         if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
         return result.load();

@@ -15,10 +15,10 @@ class RuntimeRayQueryState {
     const Float &limit_;
     const UInt &medium_;
     bool include_emission_, point_query_;
-    RuntimePrivateArray<std::uint32_t> cached_ids;
-    RuntimePrivateArray<runes::float3> cached_origins, cached_directions;
-    RuntimePrivateArray<runes::float2> cached_ranges;
-    std::array<std::unique_ptr<RuntimePrivateArray<runes::uint4>>, 3> density_levels;
+    runes::PrivateArray<std::uint32_t> cached_ids;
+    runes::PrivateArray<runes::float3> cached_origins, cached_directions;
+    runes::PrivateArray<runes::float2> cached_ranges;
+    std::array<std::unique_ptr<runes::PrivateArray<runes::uint4>>, 3> density_levels;
     Var<std::uint32_t> count = 0u;
     Var<bool> ready = false, overflow = false;
     Var<bool> geometry_failed_ = false;
@@ -134,8 +134,7 @@ class RuntimeRayQueryState {
                 // tracker still receives its original contributing entry.
                 if_(!geometry_failed_.load() & ray.intersects.load() & (ray.enter.load() > t),
                     [&] { certified_end.store(minimum(certified_end.load(), ray.enter.load())); });
-                if_(!geometry_failed_.load() & ray.intersects.load() & contributes(ray.region) &
-                        (ray.enter.load() > t),
+                if_(!geometry_failed_.load() & ray.intersects.load() & contributes(ray.region) & (ray.enter.load() > t),
                     [&] { result.store(minimum(result.load(), ray.enter.load())); });
             },
             bounds_tests, leaf_visits, &result);
@@ -152,8 +151,7 @@ class RuntimeRayQueryState {
         : tables_(query.tables()), aggregate_(query.aggregate()), origin_(query.origin()),
           direction_(query.direction()), limit_(query.limit()), medium_(query.medium()),
           include_emission_(role == QueryRole::Transport && query.includes_emission()),
-          point_query_(query.is_point_query()),
-          cached_ids(runtime_storage_capacity(tables_.recording.region_count)),
+          point_query_(query.is_point_query()), cached_ids(runtime_storage_capacity(tables_.recording.region_count)),
           cached_origins(runtime_storage_capacity(tables_.recording.region_count)),
           cached_directions(runtime_storage_capacity(tables_.recording.region_count)),
           cached_ranges(runtime_storage_capacity(tables_.recording.region_count)) {
@@ -172,9 +170,9 @@ class RuntimeRayQueryState {
     // Only traversal cursors request persistent density state. Event-local
     // phase/support queries retain their original storage and short-lived reader.
     void enable_density_cache() {
-        if (!point_query_ && !density_levels[0] && tables_.recording.may_have_region(volume_table::Grid)) {
+        if (!point_query_ && !density_levels[0]) {
             const auto capacity = runtime_storage_capacity(tables_.recording.region_count);
-            for (auto &level : density_levels) level = std::make_unique<RuntimePrivateArray<runes::uint4>>(capacity);
+            for (auto &level : density_levels) level = std::make_unique<runes::PrivateArray<runes::uint4>>(capacity);
             // A cursor may be attached after a geometry-only query filled slots.
             ready.store(false);
         }

@@ -36,10 +36,12 @@ leaving the original voxel storage and default hierarchy unchanged.
 and a span-based upload interface, with validation, shared asset uploads and
 metrics implemented in `sowilo_volume_assembly`.
 Renderer preparation uses `upload_compact_volumes`: `volume_arena.cpp` packs
-shared scalar assets, field/material programs and placed regions into three
-pooled buffers. `volumes_runtime.cpp` adds separate two-buffer physical and
-emitter BVHs. `runtime_*` queries consume those tables through the existing
-transport entry points. Region count changes table rows rather than descriptor
+shared scalar assets, field/material programs and placed regions as ordinary
+registered records. Publication uploads eleven immutable resources directly;
+Runes owns layout, conversion and bounded immutable facts. No packed shadow
+table or split field columns remain. `volumes_runtime.cpp` adds separate
+two-buffer physical and emitter BVHs. `runtime_*` queries read named records
+through the existing transport entry points. Region count changes table rows rather than descriptor
 count or recorded loops. The captured-region uploader and its field/phase/density
 helpers live in `tests/reference/` and the test-only `sowilo_volume_reference`
 library for independent HG/dual-HG comparisons. Production headers expose no
@@ -184,8 +186,8 @@ are deferred. A pure volume scene
 can omit geometry, instances and surfaces; no triangle acceleration structure
 is created, and the application does not require hardware ray tracing for them.
 Empty and vacuum regions produce no physical transport records. The compact
-runtime retains its fixed buffers with minimal dummy storage even when no
-physical records survive validation.
+runtime retains zero logical elements in its typed resources when no physical
+records survive validation. Backend allocation requirements are handled by Runes.
 
 ## Spatial volume materials
 
@@ -276,11 +278,12 @@ attributes build no density majorant/control hierarchy.
 
 Transport queries distinguish constant extinction, scattering and source terms.
 Changing albedo or phase does not change shadow transmittance or its control
-field. Shadow point queries evaluate only density and extinction; interval
-traversal still reads albedo range metadata for its scattering proxy. Scattering
+field. Shadow point queries and their extinction-only interval traversal evaluate
+only density and extinction, omitting albedo range metadata and scattering proxies. Scattering
 queries omit phase; real event phase evaluation caches local lobes and RGB scattering weights. Both
 distance sampling and phase use the same ray-local coordinate arithmetic.
-Constant materials retain specialized evaluation without attribute buffers.
+Constant-field flags remain runtime data. Runes can prove their values from the
+immutable metadata and remove unnecessary field evaluation and reads.
 
 Composed extinction acceleration is derived from the verified field range.
 With density, each hierarchy node conservatively combines density minimum/maximum

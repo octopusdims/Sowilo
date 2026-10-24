@@ -48,15 +48,18 @@ set(volume_headers
     scene/region_record.hpp
     scene/volumes_runtime.hpp
     scene/volume_arena.hpp
-    scene/volume_package_layout.hpp
     scene/volume_table_cursor.hpp
     light/emitter_table.hpp
     field/table_view.hpp
+    field/field_record.hpp
+    field/upload_fields.hpp
     field/field_runtime.hpp
     medium/control_cell.hpp
     transport/interval.hpp
     transport/traversal.hpp
     medium/data_view.hpp
+    medium/material_record.hpp
+    medium/upload_programs.hpp
     medium/density_runtime.hpp
     medium/material_runtime.hpp
     medium/extinction_interval.hpp

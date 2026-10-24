@@ -17,7 +17,8 @@ target_link_libraries(sowilo_cpu_headers PRIVATE sowilo_core)
 target_include_directories(sowilo_cpu_headers PRIVATE "${sowilo_root}/src/runes/include")
 set_target_properties(sowilo_cpu_headers PROPERTIES UNITY_BUILD OFF DISABLE_PRECOMPILE_HEADERS ON)
 foreach(header IN ITEMS surface/validation.hpp surface/scattering_types.hpp surface/material_types.hpp
-        core/pdf_types.hpp texture/program_types.hpp
+        core/pdf_types.hpp texture/program_types.hpp scene/region_record.hpp light/emitter_record.hpp
+        assets/asset_record.hpp field/field_record.hpp medium/material_record.hpp medium/cell_record.hpp
         transport/settings.hpp integrator/settings.hpp
         sampler/sequence/settings.hpp sampler/light/settings.hpp light/selection_input.hpp
         texture/adopt_image.hpp texture/program.hpp texture/image_asset.hpp film/filter.hpp

@@ -1,214 +1,196 @@
 #include "scene/volume_arena.hpp"
 #include "medium/blackbody.hpp"
 #include "medium/majorant_tree.hpp"
-#include <bit>
 #include <cmath>
 #include <stdexcept>
 
 namespace sowilo {
 namespace {
 using namespace volume_table;
-
-// Validation borrows the tables for this call only. Storage and descriptor
-// ranges must be checked before any section follows references into them.
+bool finite_value(float x) { return std::isfinite(x); }
+bool finite_value(runes::float3 x) { return finite(x); }
+bool finite_value(const runes::float4x4 &m) {
+    for (const auto &column : m.columns)
+        for (float x : column.data)
+            if (!std::isfinite(x)) return false;
+    return true;
+}
+template <class... T> void finite_values(const T &...values) {
+    if (!(finite_value(values) && ...)) throw std::invalid_argument("volume table contains nonfinite value");
+}
+template <class T> void span(const std::vector<T> &items, unsigned begin, std::uint64_t count) {
+    if (std::uint64_t(begin) + count > items.size()) throw std::invalid_argument("volume record range out of bounds");
+}
 class TableValidator {
     const HostVolumeTables &tables;
-
-    void meta_span(unsigned base, std::uint64_t count) const {
-        if (std::uint64_t(base) + count > tables.meta.size())
-            throw std::invalid_argument("volume meta range out of bounds");
-    }
-    void value_span(unsigned base, std::uint64_t count) const {
-        if (std::uint64_t(base) + count > tables.values.size())
-            throw std::invalid_argument("volume value range out of bounds");
-    }
     void validate_storage() const {
-        if (tables.meta.size() < header_rows || tables.values.empty() || tables.words.empty() ||
-            tables.words.size() * 4ull >= std::uint64_t(invalid))
-            throw std::invalid_argument("volume tables have invalid header/storage");
-        const auto &region_header = tables.meta[0];
-        const auto &field_header = tables.meta[1];
-        const auto &emitter_header = tables.meta[2];
-        meta_span(region_header[0], std::uint64_t(region_header[1]) * region_meta_stride);
-        meta_span(region_header[2], std::uint64_t(region_header[3]) * material_meta_stride);
-        meta_span(field_header[0], field_header[1]);
-        meta_span(field_header[2], field_header[3]);
-        meta_span(emitter_header[0], emitter_header[1]);
-        for (const auto &v : tables.values)
-            for (unsigned c = 0; c < 4; ++c)
-                if (!std::isfinite(v[c])) throw std::invalid_argument("volume table contains nonfinite value");
+        if (tables.words.size() * 4ull >= std::uint64_t(invalid))
+            throw std::invalid_argument("volume NanoVDB arena exceeds portable 32-bit byte addressing");
+        for (auto size : {tables.assets.size(), tables.fields.size(), tables.instructions.size(), tables.ramps.size(),
+                          tables.materials.size(), tables.cells.size(), tables.region_records.size(),
+                          tables.emitters.size(), tables.emitter_nodes.size(), tables.blackbody.size()})
+            (void)index(size);
+        for (const auto &a : tables.assets)
+            finite_values(a.background, a.minimum, a.maximum, a.support_lower, a.support_upper);
+        for (const auto &f : tables.fields) finite_values(f.lower, f.upper);
+        for (const auto &n : tables.instructions) finite_values(n.lower, n.upper, n.parameters, n.to_index);
+        for (const auto &p : tables.ramps) finite_values(p.position, p.value);
+        for (const auto &m : tables.materials) finite_values(m.extinction_lower, m.extinction_upper, m.extinction_mean);
+        for (const auto &c : tables.cells)
+            finite_values(c.extinction_upper, c.extinction_lower, c.extinction_mean, c.residual_control,
+                          c.density_upper, c.density_lower, c.density_mean);
+        for (const auto &r : tables.region_records) {
+            const auto &m = r.medium;
+            finite_values(r.world_to_local, r.local_to_world, m.support_lower, m.support_upper, m.density_scale,
+                          m.emission_sampling_rate, m.control_lower, m.control_upper, m.sigma_a, m.sigma_s, m.emission,
+                          m.anisotropy, m.to_temperature, m.temperature_scale, m.temperature_offset, m.emission_scale);
+        }
+        for (const auto &e : tables.emitters)
+            finite_values(e.unit_to_world, e.world_to_unit, e.cdf_lower, e.cdf_upper, e.volume_scale);
+        for (const auto &n : tables.emitter_nodes) finite_values(n.cdf_lower, n.cdf_upper, n.unit_pdf);
+        for (const auto &c : tables.blackbody) finite_values(c);
     }
-
     void validate_assets() const {
-        const auto &field_header = tables.meta[1];
-        for (unsigned i = 0; i < field_header[1]; ++i) {
-            const auto &a = tables.meta[field_header[0] + i];
-            value_span(a[3], 3);
-            if (a[0] % 32 || a[1] % 4 || std::uint64_t(a[0]) + std::uint64_t(a[2]) * 4 > tables.words.size() * 4ull ||
-                a[1] >= std::uint64_t(a[2]) * 4)
+        for (const auto &a : tables.assets) {
+            if (a.base_byte % 32 || a.root_byte % 4 ||
+                std::uint64_t(a.base_byte) + std::uint64_t(a.word_count) * 4 > tables.words.size() * 4ull ||
+                a.root_byte >= std::uint64_t(a.word_count) * 4)
                 throw std::invalid_argument("volume asset byte range invalid");
-            const auto &v = tables.values[a[3]];
-            if (v[1] > v[2] || v[0] < v[1] || v[0] > v[2])
+            if (a.minimum > a.maximum || a.background < a.minimum || a.background > a.maximum)
                 throw std::invalid_argument("volume asset verified range invalid");
         }
     }
-
     void validate_fields() const {
-        const auto &field_header = tables.meta[1];
-        for (unsigned i = 0; i < field_header[3]; ++i) {
-            const auto &f = tables.meta[field_header[2] + i];
-            value_span(f[2], 2);
-            if ((f[3] & ~(Scalar | Constant)) || f[1] > volume_field_node_limit || (!(f[3] & Constant) && f[1] == 0) ||
-                ((f[3] & Constant) && f[1] != 0))
+        for (const auto &f : tables.fields) {
+            if ((f.flags & ~(Scalar | Constant)) || f.count > volume_field_node_limit ||
+                (!(f.flags & Constant) && f.count == 0) || ((f.flags & Constant) && f.count != 0))
                 throw std::invalid_argument("volume field exceeds private node capacity");
             for (unsigned c = 0; c < 3; ++c)
-                if (tables.values[f[2]][c] > tables.values[f[2] + 1][c] ||
-                    ((f[3] & Constant) && tables.values[f[2]][c] != tables.values[f[2] + 1][c]))
+                if (f.lower[c] > f.upper[c] || ((f.flags & Constant) && f.lower[c] != f.upper[c]))
                     throw std::invalid_argument("volume field verified range invalid");
-            meta_span(f[0], std::uint64_t(f[1]) * field_node_meta_stride);
-            for (unsigned j = 0; j < f[1]; ++j) {
-                const auto node = f[0] + j * field_node_meta_stride;
-                const auto &a = tables.meta[node], &b = tables.meta[node + 1];
-                value_span(b[0], field_node_value_stride);
+            span(tables.instructions, f.begin, f.count);
+            for (unsigned j = 0; j < f.count; ++j) {
+                const auto &n = tables.instructions[f.begin + j];
                 for (unsigned c = 0; c < 3; ++c)
-                    if (tables.values[b[0]][c] > tables.values[b[0] + 1][c])
-                        throw std::invalid_argument("volume field node range invalid");
-                if (a[0] > unsigned(VolumeFieldOp::Rgb)) throw std::invalid_argument("volume field has unknown opcode");
-                const auto op = VolumeFieldOp(a[0]);
-                if (op == VolumeFieldOp::Grid && b[1] >= field_header[1])
+                    if (n.lower[c] > n.upper[c]) throw std::invalid_argument("volume field node range invalid");
+                if (n.operation > unsigned(VolumeFieldOp::Rgb))
+                    throw std::invalid_argument("volume field has unknown opcode");
+                const auto op = VolumeFieldOp(n.operation);
+                if (op == VolumeFieldOp::Grid && n.asset >= tables.assets.size())
                     throw std::invalid_argument("volume field asset index invalid");
                 if ((op == VolumeFieldOp::Remap || op == VolumeFieldOp::ScalarRamp || op == VolumeFieldOp::ColorRamp ||
                      op == VolumeFieldOp::Rgb) &&
-                    a[1] >= j)
+                    n.first >= j)
                     throw std::invalid_argument("volume field input is not topologically ordered");
-                if (op == VolumeFieldOp::Rgb && (a[2] >= j || a[3] >= j))
+                if (op == VolumeFieldOp::Rgb && (n.second >= j || n.third >= j))
                     throw std::invalid_argument("volume RGB input index invalid");
                 if (op == VolumeFieldOp::ScalarRamp || op == VolumeFieldOp::ColorRamp) {
-                    if (b[3] < 2 || b[3] > volume_field_node_limit)
+                    if (n.ramp_count < 2 || n.ramp_count > volume_field_node_limit)
                         throw std::invalid_argument("volume ramp count invalid");
-                    value_span(b[2], b[3]);
-                    for (unsigned k = 1; k < b[3]; ++k)
-                        if (!(tables.values[b[2] + k][0] > tables.values[b[2] + k - 1][0]))
+                    span(tables.ramps, n.ramp_begin, n.ramp_count);
+                    for (unsigned k = 1; k < n.ramp_count; ++k)
+                        if (!(tables.ramps[n.ramp_begin + k].position > tables.ramps[n.ramp_begin + k - 1].position))
                             throw std::invalid_argument("volume ramp positions invalid");
                 }
             }
         }
     }
-
     void validate_materials() const {
-        const auto &region_header = tables.meta[0];
-        const auto &field_header = tables.meta[1];
-        for (unsigned i = 0; i < region_header[3]; ++i) {
-            const auto material = region_header[2] + i * material_meta_stride;
-            const auto &a = tables.meta[material], &b = tables.meta[material + 1];
-            value_span(b[3], material_value_stride);
-            if (a[0] >= field_header[3] || a[1] >= field_header[3] || a[2] >= field_header[3] ||
-                b[0] >= field_header[3] || b[1] > unsigned(PhaseKind::Rayleigh) ||
-                (b[1] == unsigned(PhaseKind::DualHg) && a[3] >= field_header[3]))
+        for (const auto &m : tables.materials)
+            if (m.extinction >= tables.fields.size() || m.albedo >= tables.fields.size() ||
+                m.g1 >= tables.fields.size() || m.weight >= tables.fields.size() ||
+                m.phase > unsigned(PhaseKind::Rayleigh) ||
+                (m.phase == unsigned(PhaseKind::DualHg) && m.g2 >= tables.fields.size()))
                 throw std::invalid_argument("volume material field reference invalid");
-        }
     }
-
     void validate_regions() const {
-        const auto &region_header = tables.meta[0];
-        const auto &field_header = tables.meta[1];
-        const auto &emitter_header = tables.meta[2];
-        if (tables.regions.size() != region_header[1])
+        if (tables.regions.size() != tables.region_records.size())
             throw std::invalid_argument("volume BVH metadata count differs from region table");
-        for (unsigned i = 0; i < region_header[1]; ++i) {
-            const auto region = region_header[0] + i * region_meta_stride;
-            const auto &a = tables.meta[region], &b = tables.meta[region + 1], &c = tables.meta[region + 2];
-            value_span(b[2], region_value_stride);
-            meta_span(b[0], b[1]);
-            if (!b[1]) throw std::invalid_argument("volume region lacks a tracking control cell");
-            if (((a[0] & Grid) && a[3] >= field_header[1]) || ((a[0] & Material) && a[2] >= region_header[3]) ||
-                ((a[0] & Thermal) && b[3] >= field_header[1]) || (c[0] != invalid && c[0] >= emitter_header[1]))
+        for (unsigned i = 0; i < tables.region_records.size(); ++i) {
+            const auto &r = tables.region_records[i];
+            const auto &m = r.medium;
+            span(tables.cells, m.cells, m.cell_count);
+            if (!m.cell_count) throw std::invalid_argument("volume region lacks a tracking control cell");
+            if (((m.flags & Grid) && m.density_asset >= tables.assets.size()) ||
+                ((m.flags & Material) && m.material >= tables.materials.size()) ||
+                ((m.flags & Thermal) && m.temperature_asset >= tables.assets.size()) ||
+                (r.emitter != invalid && r.emitter >= tables.emitters.size()))
                 throw std::invalid_argument("volume region reference invalid");
-            for (unsigned j = 0; j < b[1]; ++j) {
-                const auto &cell = tables.meta[b[0] + j];
-                value_span(cell[1], cell_value_stride);
-                if (cell[0] && (std::uint64_t(cell[0]) + octree_child_count > b[1] || cell[0] <= j))
+            for (unsigned j = 0; j < m.cell_count; ++j) {
+                const auto &cell = tables.cells[m.cells + j];
+                if (cell.children &&
+                    (std::uint64_t(cell.children) + octree_child_count > m.cell_count || cell.children <= j))
                     throw std::invalid_argument("volume cell children invalid");
                 for (unsigned channel = 0; channel < 3; ++channel) {
-                    const auto base = cell[1];
-                    const auto hi = tables.values[base + cell_extinction_upper][channel];
-                    const auto lo = tables.values[base + cell_extinction_lower][channel];
-                    const auto mean = tables.values[base + cell_extinction_mean][channel];
-                    const auto control = tables.values[base + cell_residual_control][channel];
+                    const auto hi = cell.extinction_upper[channel], lo = cell.extinction_lower[channel],
+                               mean = cell.extinction_mean[channel], control = cell.residual_control[channel];
                     if (lo < 0.f || mean < lo || mean > hi || control < lo || control > hi)
                         throw std::invalid_argument("volume cell coefficient/control bounds invalid");
                 }
             }
-            if (tables.regions[i].id != i || tables.regions[i].medium_id != a[1] ||
-                tables.regions[i].unbounded != bool(a[0] & Unbounded))
+            if (tables.regions[i].id != i || tables.regions[i].medium_id != r.medium_id ||
+                tables.regions[i].unbounded != bool(m.flags & Unbounded))
                 throw std::invalid_argument("volume BVH region metadata differs from table");
         }
     }
-
     void validate_emitters() const {
-        const auto &region_header = tables.meta[0];
-        const auto &emitter_header = tables.meta[2];
         float previous = 0.f;
-        for (unsigned i = 0; i < emitter_header[1]; ++i) {
-            const auto &e = tables.meta[emitter_header[0] + i];
-            value_span(e[0], e[1]);
-            value_span(e[2], emitter_value_stride);
-            if (!e[1] || e[3] >= region_header[1]) throw std::invalid_argument("volume emitter reference invalid");
-            const auto &root = tables.values[e[0]];
-            const auto &properties = tables.values[e[2] + emitter_value_stride - 1];
-            if (root[0] != previous || !(root[1] > root[0]) || properties[0] != root[0] ||
-                properties[1] != root[1] || !(properties[2] > 0.f) ||
-                tables.meta[region_header[0] + e[3] * region_meta_stride + 2][0] != i)
+        for (unsigned i = 0; i < tables.emitters.size(); ++i) {
+            const auto &e = tables.emitters[i];
+            span(tables.emitter_nodes, e.nodes, e.node_count);
+            if (!e.node_count || e.region >= tables.region_records.size())
+                throw std::invalid_argument("volume emitter reference invalid");
+            const auto &root = tables.emitter_nodes[e.nodes];
+            if (root.cdf_lower != previous || !(root.cdf_upper > root.cdf_lower) || e.cdf_lower != root.cdf_lower ||
+                e.cdf_upper != root.cdf_upper || !(e.volume_scale > 0.f) ||
+                tables.region_records[e.region].emitter != i)
                 throw std::invalid_argument("volume emitter CDF or region cross-reference invalid");
-            previous = root[1];
-            std::vector<unsigned char> referenced(e[1], 0);
+            previous = root.cdf_upper;
+            std::vector<unsigned char> referenced(e.node_count, 0);
             referenced[0] = 1;
-            for (unsigned j = 0; j < e[1]; ++j) {
-                const auto &n = tables.values[e[0] + j];
-                const auto child = std::bit_cast<unsigned>(n[3]);
-                if (n[0] < 0.f || n[1] < n[0] || n[1] > 1.f || n[2] < 0.f ||
-                    (child && (std::uint64_t(child) + octree_child_count > e[1] || child <= j)))
+            for (unsigned j = 0; j < e.node_count; ++j) {
+                const auto &n = tables.emitter_nodes[e.nodes + j];
+                const auto child = n.children;
+                if (n.cdf_lower < 0.f || n.cdf_upper < n.cdf_lower || n.cdf_upper > 1.f || n.unit_pdf < 0.f ||
+                    (child && (std::uint64_t(child) + octree_child_count > e.node_count || child <= j)))
                     throw std::invalid_argument("volume emitter node invalid");
                 if (child) {
-                    float edge = n[0];
+                    float edge = n.cdf_lower;
                     for (unsigned k = 0; k < octree_child_count; ++k) {
-                        const auto &descendant = tables.values[e[0] + child + k];
-                        if (referenced[child + k] || descendant[0] != edge || descendant[1] > n[1])
+                        const auto &descendant = tables.emitter_nodes[e.nodes + child + k];
+                        if (referenced[child + k] || descendant.cdf_lower != edge || descendant.cdf_upper > n.cdf_upper)
                             throw std::invalid_argument("volume emitter children do not partition parent CDF");
                         referenced[child + k] = 1;
-                        edge = descendant[1];
+                        edge = descendant.cdf_upper;
                     }
-                    if (edge != n[1])
+                    if (edge != n.cdf_upper)
                         throw std::invalid_argument("volume emitter children do not cover parent CDF");
                 }
             }
             for (const auto seen : referenced)
                 if (!seen) throw std::invalid_argument("volume emitter contains unreachable nodes");
         }
-        if (emitter_header[1] && previous != 1.f)
+        if (!tables.emitters.empty() && previous != 1.f)
             throw std::invalid_argument("volume emitter CDF is not normalized");
-        if (tables.emitter_regions.size() != emitter_header[1])
+        if (tables.emitter_regions.size() != tables.emitters.size())
             throw std::invalid_argument("volume emitter BVH metadata count differs from table");
         for (unsigned i = 0; i < tables.emitter_regions.size(); ++i)
             if (tables.emitter_regions[i].id != i || tables.emitter_regions[i].medium_id ||
                 tables.emitter_regions[i].unbounded)
                 throw std::invalid_argument("volume emitter BVH metadata is not a dense finite proposal set");
     }
-
     void validate_blackbody() const {
-        const auto &emitter_header = tables.meta[2];
-        if (emitter_header[2] != invalid) value_span(emitter_header[2], blackbody_lut_resolution + 1u);
-        else {
-            const auto &regions = tables.meta[0];
-            for (unsigned i = 0; i < regions[1]; ++i)
-                if (tables.meta[regions[0] + i * region_meta_stride][0] & Thermal)
+        if (!tables.blackbody.empty()) {
+            if (tables.blackbody.size() != blackbody_lut_resolution + 1u)
+                throw std::invalid_argument("volume record range out of bounds");
+        } else
+            for (const auto &r : tables.region_records)
+                if (r.medium.flags & Thermal)
                     throw std::invalid_argument("thermal volume region lacks a blackbody LUT");
-        }
     }
 
   public:
     explicit TableValidator(const HostVolumeTables &source) : tables(source) {}
-
     void validate() const {
         validate_storage();
         validate_assets();
@@ -220,6 +202,5 @@ class TableValidator {
     }
 };
 } // namespace
-
 void validate_volume_tables(const HostVolumeTables &tables) { TableValidator{tables}.validate(); }
 } // namespace sowilo

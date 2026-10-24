@@ -8,17 +8,12 @@
 #include <vector>
 
 namespace sowilo {
-struct PackedTableStorage {
-    std::vector<std::uint32_t> words;
-    std::vector<runes::uint4> meta;
-    std::vector<runes::float4> values;
-};
 using DMatrix = std::array<double, 16>;
 inline std::uint32_t index(std::size_t size) {
-    if (size >= std::numeric_limits<std::uint32_t>::max()) throw std::invalid_argument("volume table exceeds 32-bit index capacity");
+    if (size >= std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("volume table exceeds 32-bit index capacity");
     return std::uint32_t(size);
 }
-inline runes::float4 row(Vec3 v, float w = 0.f) { return {v[0], v[1], v[2], w}; }
 inline Vec3 midpoint(Vec3 a, Vec3 b) {
     return {float((double(a[0]) + b[0]) * .5), float((double(a[1]) + b[1]) * .5), float((double(a[2]) + b[2]) * .5)};
 }
@@ -66,10 +61,5 @@ inline Mat4 rounded(const DMatrix &m) {
     for (unsigned i = 0; i < 16; ++i) result(i / 4, i % 4) = float(m[i]);
     (void)inverse_affine(result);
     return result;
-}
-inline unsigned add_matrix(PackedTableStorage &out, const Mat4 &m) {
-    const auto base = index(out.values.size());
-    for (const auto &r : pack_affine_rows(m)) out.values.push_back(r);
-    return base;
 }
 } // namespace sowilo

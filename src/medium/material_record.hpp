@@ -1,9 +1,16 @@
 #pragma once
-
-namespace sowilo::volume_table {
-enum class MaterialFieldRole : unsigned { Extinction, Albedo, G1, G2, Weight };
-inline constexpr unsigned material_meta_stride = 2, material_value_stride = 3;
-// Material meta 0: extinction, albedo, g1, g2 field IDs.
-//               1: weight field ID, PhaseKind, reserved, material value base.
-// Material values: extinction lower/upper/midpoint.
-} // namespace sowilo::volume_table
+#include "field/field_record.hpp"
+#include "medium/cell_record.hpp"
+namespace sowilo {
+struct MediumProgram {
+    std::uint32_t extinction{}, albedo{}, g1{}, g2{~0u}, weight{}, phase{};
+    runes::float3 extinction_lower{}, extinction_upper{}, extinction_mean{};
+};
+struct HostMediumTables : HostFieldTables {
+    std::vector<MediumProgram> materials;
+    std::vector<MediumCell> cells;
+    std::vector<runes::float3> blackbody;
+};
+} // namespace sowilo
+RUNES_STRUCT(sowilo::MediumProgram, extinction, albedo, g1, g2, weight, phase, extinction_lower, extinction_upper,
+             extinction_mean);

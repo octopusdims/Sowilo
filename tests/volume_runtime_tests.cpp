@@ -86,12 +86,15 @@ struct MixedFixture {
                    parameter_handle = nanovdb::tools::createNanoGrid(parameter);
         const auto temperature_handle = nanovdb::tools::createNanoGrid(temperature),
                    emission_handle = nanovdb::tools::createNanoGrid(source);
-        const auto density = std::make_shared<DensityGrid>(prepare_density_grid(density_handle, runes::identity_matrix<4>()));
+        const auto density =
+            std::make_shared<DensityGrid>(prepare_density_grid(density_handle, runes::identity_matrix<4>()));
         Mat4 shifted_temperature = runes::identity_matrix<4>();
         shifted_temperature(0, 3) = 1.f;
         const auto heat = std::make_shared<DensityGrid>(prepare_density_grid(temperature_handle, shifted_temperature));
-        const auto emission = std::make_shared<DensityGrid>(prepare_density_grid(emission_handle, runes::identity_matrix<4>()));
-        const auto attribute = std::make_shared<FieldAsset>(prepare_field_asset(parameter_handle, runes::identity_matrix<4>()));
+        const auto emission =
+            std::make_shared<DensityGrid>(prepare_density_grid(emission_handle, runes::identity_matrix<4>()));
+        const auto attribute =
+            std::make_shared<FieldAsset>(prepare_field_asset(parameter_handle, runes::identity_matrix<4>()));
         Mat4 shifted_attribute = runes::identity_matrix<4>();
         shifted_attribute(0, 3) = .25f;
         const auto scalar = field_grid({attribute, shifted_attribute});
@@ -153,8 +156,8 @@ void parity(Device &device) {
                 Var<std::uint32_t> medium = 0u;
                 if_(side != 0u, [&] { medium.store(3u); });
                 const auto base = (id * 2u + side) * fields;
-                Walker current(runtime.tables, runtime.aggregate, origin, direction, Float{8.f}, medium.load(),
-                                      true, nullptr, true);
+                Walker current(runtime.tables, runtime.aggregate, origin, direction, Float{8.f}, medium.load(), true,
+                               nullptr, true);
                 reference::Walker old_walker(legacy, origin, direction, Float{8.f}, medium.load(), true);
                 if (group == 0) {
                     const auto a = current.interval(t, Float{8.f}), b = old_walker.interval(t, Float{8.f});
@@ -339,8 +342,8 @@ void query_cache_geometry(Device &device) {
             const auto id = dispatch_id().x;
             Var<std::uint32_t> medium = 0u;
             if_(id == 1u, [&] { medium.store(2u); });
-            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
-                                        Float3{float3{1, 0, 0}}, Float{4.f}, medium.load());
+            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
+                                 Float{4.f}, medium.load());
             TrackingCursor cursor(query);
             auto &query_state = cursor;
             for_(unsigned(times.size()), [&](UInt index) {
@@ -413,7 +416,8 @@ void prepared_event_ownership(Device &device, unsigned count) {
         const Float3 incoming = float3{1, 0, 0}, outgoing = float3{0, 1, 0};
         VolumeRecords statistics;
         RuntimePhaseMixture first(scene.tables, scene.aggregate,
-                                  RayPoint{origin.load(), incoming, Float{.5f}, Float{2.f}}, UInt{0u}, &statistics.query);
+                                  RayPoint{origin.load(), incoming, Float{.5f}, Float{2.f}}, UInt{0u},
+                                  &statistics.query);
         const auto before = first.evaluate(incoming, outgoing);
         const auto sampled_before = first.sample(incoming, Float{.37f}, Float{.43f}, Float{.61f});
         auto bits = [&](V3 value, F fourth) {
@@ -486,8 +490,8 @@ void cursor_ownership(Device &device) {
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         using namespace sowilo::dsl;
         using namespace sowilo::dsl::volume;
-        const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
-                                          Float3{float3{1, 0, 0}}, Float{2.f});
+        const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
+                                   Float{2.f});
         TrackingCursor a(query), b(query);
         (void)a.interval(Float{.25f}, Float{2.f});
         const auto first = a.coefficients(Float{.25f});
@@ -535,7 +539,9 @@ void query_roles(Device &device) {
     const auto handle = nanovdb::tools::createNanoGrid(attributes);
     auto material = std::make_shared<MediumMaterial>();
     material->extinction = {.4f, .8f, 1.2f};
-    const auto attribute = field_grid({std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>())), runes::identity_matrix<4>()});
+    const auto attribute =
+        field_grid({std::make_shared<FieldAsset>(prepare_field_asset(handle, runes::identity_matrix<4>())),
+                    runes::identity_matrix<4>()});
     material->albedo = field_rgb(attribute, attribute, attribute);
     Medium medium;
     medium.kind = MediumKind::Homogeneous;
@@ -553,7 +559,7 @@ void query_roles(Device &device) {
             // Even an emission-enabled shared query must not make a shadow
             // cursor prepare source/scattering metadata or vary its fast path.
             const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
-                                              Float3{float3{1, 0, 0}}, Float{2.f}, UInt{0u}, true);
+                                       Float3{float3{1, 0, 0}}, Float{2.f}, UInt{0u}, true);
             TrackingCursor cursor(query, nullptr, true, role ? QueryRole::Transport : QueryRole::Extinction);
             const auto interval = cursor.interval(Float{.25f}, Float{2.f});
             const auto base = role * 4u;
@@ -629,8 +635,8 @@ void query_cache(Device &device) {
             const auto id = dispatch_id().x;
             Var<std::uint32_t> medium = 0u;
             if_(id == 1u, [&] { medium.store(2u); });
-            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
-                                        Float3{float3{1, 0, 0}}, Float{14.f}, medium.load());
+            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
+                                 Float{14.f}, medium.load());
             RuntimeRayQueryState query_state(query, QueryRole::Transport, true);
             for_(unsigned(times.size()), [&](UInt index) {
                 const auto t = positions.read(index);
@@ -753,7 +759,7 @@ void query_cache_overflow(Device &device) {
         using namespace sowilo::dsl;
         using namespace sowilo::dsl::volume;
         MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
-                                    Float{2.f});
+                             Float{2.f});
         TrackingCursor cursor(query);
         auto &query_state = cursor;
         for_(2u, [&](UInt index) {
@@ -766,8 +772,13 @@ void query_cache_overflow(Device &device) {
         });
     };
     check(!kernel.build_error(), "overflow cache kernel recording failed");
+    unsigned density_arrays = 0u;
     for (const auto &allocation : kernel.ir_function().private_allocations)
-        check(allocation.element_type != runes::ir::type_of<uint4>(), "fieldless query allocated density-node caches");
+        if (allocation.element_type == runes::ir::type_of<uint4>()) {
+            check(allocation.count == 64u, "density cache exceeds the logical region capacity");
+            ++density_arrays;
+        }
+    check(density_arrays == 3u, "cursor must record three generic density cache levels");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
@@ -806,7 +817,6 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
     std::array<std::size_t, 2> nodes{}, captures{};
     for (unsigned variant = 0; variant < 2; ++variant) {
         auto tables = scene.tables;
-        if (variant == 0) tables.recording = VolumeRecordingCapabilities{};
         const auto aggregate = scene.aggregate;
         Kernel1D kernel = [=](BufferRead<float4> ray_data, BufferWrite<uint4> out) {
             using namespace sowilo::dsl;
@@ -817,7 +827,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const Float t = extract<3>(origin), limit = extract<3>(direction);
             VolumeRecords statistics;
             Walker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query,
-                                 true);
+                          true);
             auto raw = [&](unsigned row, V4 value) {
                 out.write(base + row,
                           make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
@@ -847,11 +857,12 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             rgb(14u, walker.scattering(t));
             rgb(15u, walker.heterogeneous_extinction(t));
             rgb(16u, walker.grid_emission(t));
-            out.write(base + 17u, make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
-                                             statistics.query.emission_queries.load(), 0u));
-            out.write(base + 18u,
-                      make_uint4(statistics.events.direct_tracking_events.load(), statistics.connections.direct_connections.load(),
-                                 walker.cached_count(), cast<unsigned>(walker.cache_overflow())));
+            out.write(base + 17u,
+                      make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
+                                 statistics.query.emission_queries.load(), 0u));
+            out.write(base + 18u, make_uint4(statistics.events.direct_tracking_events.load(),
+                                             statistics.connections.direct_connections.load(), walker.cached_count(),
+                                             cast<unsigned>(walker.cache_overflow())));
             Var<std::uint32_t> invalid = 0u;
             check_interval(t, interval.end.load(), invalid);
             out.write(base + 19u, make_uint4(cast<unsigned>(walker.geometry_failed()), invalid.load(), 0u, 0u));
@@ -862,7 +873,12 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
         std::cout << "runtime capability fixture=" << label << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto compile_begin = std::chrono::steady_clock::now();
-        const auto shader = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        ir::CompilationDiagnostics diagnostics;
+        const auto shader = require(device.compile(kernel, {.fast_math = false,
+                                                            .initial_threadgroup = {64, 1, 1},
+                                                            .optimize_ir = variant != 0u,
+                                                            .diagnostics = &diagnostics}));
+        nodes[variant] = diagnostics.preparation.optimized.nodes;
         const auto compile_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_begin).count();
         CommandEncoder commands;
@@ -940,8 +956,7 @@ void constant_physical_coefficients(Device &device) {
     Kernel1D kernel = [=](BufferWrite<uint4> out) {
         using namespace sowilo::dsl;
         using namespace sowilo::dsl::volume;
-        Walker walker(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
-                             Float{1.f});
+        Walker walker(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}}, Float{1.f});
         const auto interval = walker.interval(Float{0.f}, Float{1.f});
         const auto coefficients = walker.coefficients(Float{.5f});
         out.write(0u, make_uint4(bitcast<unsigned>(extract<0>(interval.homogeneous_scattering.load())),
@@ -984,12 +999,14 @@ void constant_physical_coefficients(Device &device) {
     Medium source;
     source.kind = MediumKind::Homogeneous;
     source.emission = {.2f, .4f, .8f};
-    source.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(source_handle, runes::identity_matrix<4>()));
+    source.emission_grid =
+        std::make_shared<DensityGrid>(prepare_density_grid(source_handle, runes::identity_matrix<4>()));
     const std::array source_media{source};
     const RuntimeScene source_scene(device, source_media, regions, control_settings());
-    check(source_scene.host.meta[0][1] == 1u && source_scene.tables.recording.may_have_region(volume_table::Grid) &&
-              source_scene.tables.recording.may_have_region(volume_table::Emissive) &&
-              !source_scene.tables.recording.may_have_region(volume_table::Material | volume_table::ScatteringSupport),
+    const auto source_flags = source_scene.host.region_records[0].medium.flags;
+    check(source_scene.host.region_records.size() == 1u && (source_flags & volume_table::Grid) != 0u &&
+              (source_flags & volume_table::Emissive) != 0u &&
+              (source_flags & (volume_table::Material | volume_table::ScatteringSupport)) == 0u,
           "independent source capability fixture did not expand to one zero-extinction Grid");
     capability_bit_parity(device, source_scene, "independent zero-extinction source", true);
 }
@@ -1014,8 +1031,8 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             using namespace sowilo::dsl;
             using namespace sowilo::dsl::volume;
-            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
-                                        Float3{float3{1, 0, 0}}, Float{2.f});
+            MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}}, Float3{float3{1, 0, 0}},
+                                 Float{2.f});
             TrackingCursor cursor(query);
             auto &query_state = cursor;
             Var<std::uint32_t> bounds = 0u, leaves = 0u, active = 0u;
@@ -1037,7 +1054,23 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         nodes = kernel.ir_function().nodes.size();
         captures = kernel.captures().size();
         class_nodes[recording_class] = nodes;
-        check(captures == 4, "homogeneous runtime traversal should bind2used tables+2aggregate buffers");
+        // Capture each authoritative record buffer once, independent of instance count.
+        const auto &fields = scene.tables.programs.fields;
+        const std::array expected_resources{fields.words.state().get(),
+                                            fields.assets.state().get(),
+                                            fields.fields.state().get(),
+                                            fields.instructions.state().get(),
+                                            fields.ramps.state().get(),
+                                            scene.tables.programs.materials.state().get(),
+                                            scene.tables.programs.cells.state().get(),
+                                            scene.tables.regions.state().get(),
+                                            scene.aggregate.meta.state().get(),
+                                            scene.aggregate.bounds.state().get()};
+        check(captures == expected_resources.size(), "coefficient traversal changed its record resource set");
+        for (const auto *expected : expected_resources)
+            check(std::any_of(kernel.captures().begin(), kernel.captures().end(),
+                              [&](const auto &capture) { return capture.resource.get() == expected; }),
+                  "coefficient traversal changed its consumed resource set");
         const auto compile_begin = std::chrono::steady_clock::now();
         const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
         const auto compile_ms =
@@ -1062,8 +1095,7 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         check(result[0] <= 2.f * std::ceil(std::log2(float(count))) + 1.f,
               "BVH bounds cost does not follow tree depth/local complexity");
         near(result[3], .1f, 1e-6f, "runtime scaling changes physical extinction");
-        const auto table_bytes = scene.host.words.size() * sizeof(std::uint32_t) +
-                                 scene.host.meta.size() * sizeof(uint4) + scene.host.values.size() * sizeof(float4);
+        const auto table_bytes = scene.tables.size_bytes();
         std::cout << "runtime regions=" << count << " IR_nodes=" << nodes << " captures=" << captures
                   << " bounds_tests=" << result[0] << " leaf_visits=" << result[1] << " active=" << result[2]
                   << " table_bytes=" << table_bytes << " aggregate_bytes=" << scene.aggregate.bytes
@@ -1080,7 +1112,8 @@ void large_thin_geometry(Device &device) {
     const std::array media{m};
     Volume v;
     v.bounds = {{-1.f / 4096, -1, -1}, {1.f / 4096, 1, 1}};
-    v.object_to_world = runes::matrix_from_rows<4>({0, -1, .5f, 1000000, 1, 0, .25f, 2000000, 0, 0, 1, 3000000, 0, 0, 0, 1});
+    v.object_to_world =
+        runes::matrix_from_rows<4>({0, -1, .5f, 1000000, 1, 0, .25f, 2000000, 0, 0, 1, 3000000, 0, 0, 0, 1});
     const std::array regions{v};
     const RuntimeScene scene(device, media, regions);
     const auto legacy = upload_volumes(device, media, regions);
@@ -1293,11 +1326,10 @@ void robust_phase(Device &device, unsigned only_case = ~0u) {
     }
     std::cout << "runtime phase FP64 dilute/HDR/near-endpoint/zero-channel and overflow regressions passed\n";
 }
-// Keep every recording summary except dual_hg equal between variants. This
-// isolates phase-kind pruning without recording unrelated generic field VMs.
+// Compare shared compiler preparation on/off for the same complete phase VM.
+// Finite values, sampling, full-mixture PDFs and counters must retain raw bits.
 void phase_kind_capabilities(Device &device, unsigned configuration) {
     check(configuration < 3u, "unknown phase-kind capability configuration");
-    check(VolumeRecordingCapabilities{}.dual_hg, "manual volume tables must conservatively admit dual HG");
     std::vector<Medium> media;
     std::vector<Volume> regions;
     for (unsigned component = 0; component < 2; ++component) {
@@ -1323,10 +1355,8 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
                                      .boundary_medium = configuration == 0u && component == 1u});
     }
     const RuntimeScene scene(device, media, regions);
-    check(scene.tables.recording.dual_hg == (configuration == 2u),
-          "phase kind summary does not OR all packed materials");
     auto bad = scene.host;
-    bad.meta[bad.meta[0][2] + 1u][1] = unsigned(PhaseKind::Rayleigh) + 1u;
+    bad.materials[0].phase = unsigned(PhaseKind::Rayleigh) + 1u;
     bool rejected = false;
     try {
         (void)upload_volume_tables(device, bad);
@@ -1340,7 +1370,6 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
     for (unsigned variant = 0; variant < 2; ++variant) {
         auto tables = scene.tables;
         const auto aggregate = scene.aggregate;
-        if (variant == 0) tables.recording.dual_hg = true;
         const auto output = device.create_buffer<uint4>(points * rows);
         Kernel1D kernel = [=](BufferWrite<uint4> out) {
             using namespace sowilo::dsl;
@@ -1366,8 +1395,9 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
             out.write(base + 2u, bits(mixture.scattering_coefficient(), Float{0.f}));
             out.write(base + 3u, make_uint4(mixture.cached_regions(), cast<unsigned>(mixture.overflowed()),
                                             cast<unsigned>(mixture.geometry_failed()), evaluation.pdf.measure));
-            out.write(base + 4u, make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
-                                            statistics.query.emission_queries.load(), 0u));
+            out.write(base + 4u,
+                      make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
+                                 statistics.query.emission_queries.load(), 0u));
             out.write(base + 5u, make_uint4(statistics.events.direct_tracking_events.load(),
                                             statistics.connections.direct_connections.load(), 0u, 0u));
         };
@@ -1377,7 +1407,12 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
         std::cout << "phase kind config=" << configuration << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto start = std::chrono::steady_clock::now();
-        const auto shader = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        ir::CompilationDiagnostics diagnostics;
+        const auto shader = require(device.compile(kernel, {.fast_math = false,
+                                                            .initial_threadgroup = {64, 1, 1},
+                                                            .optimize_ir = variant != 0u,
+                                                            .diagnostics = &diagnostics}));
+        nodes[variant] = diagnostics.preparation.optimized.nodes;
         const auto compile_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         std::cout << "phase kind config=" << configuration << " variant=" << variant
@@ -1400,10 +1435,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
             else
                 check(expected == actual, "phase summary changed complete mixture/PDF/sample/stat raw bits");
         }
-    if (configuration < 2u)
-        check(nodes[1] < nodes[0], "single HG summary did not reduce recorded IR");
-    else
-        check(nodes[1] == nodes[0], "dual HG summary must retain the conservative graph");
+    check(nodes[1] < nodes[0], "generic compiler preparation did not reduce phase IR");
     check(captures[1] <= captures[0], "phase kind summary added a device resource capture");
     for (unsigned point = 0; point < 2u; ++point) {
         const auto base = point * rows;
@@ -1459,10 +1491,9 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
               "unknown overflow recording capability fixture");
     using sowilo::dsl::volume::runtime_storage_capacity;
     for (unsigned input = 0; input <= 130u; ++input) {
-        unsigned expected = 1u;
-        while (expected < 64u && expected < input) expected *= 2u;
+        const unsigned expected = std::clamp(input, 1u, 64u);
         check(runtime_storage_capacity(input) == expected,
-              "region storage bucket is not a conservative power of two");
+              "region storage does not preserve the bounded logical extent");
     }
     check(runtime_storage_capacity(std::numeric_limits<unsigned>::max()) == 64u,
           "large global region count changed the logical cache limit");
@@ -1527,7 +1558,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
         }
     }
     const RuntimeScene scene(device, media, regions);
-    check(scene.host.meta[0][1] == region_count && scene.host.regions.size() == region_count &&
+    check(scene.host.region_records.size() == region_count && scene.host.regions.size() == region_count &&
               scene.tables.recording.region_count == region_count,
           "storage summary did not count the complete final region table");
     check(scene.tables.recording.may_overflow_region_cache == bool(region_count > 64u),
@@ -1557,7 +1588,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
     std::array<std::array<std::vector<uint4>, 2>, 2> results;
     const bool point_query = region_count == 7u;
     for (unsigned family = 0; family < 2u; ++family) {
-        std::array<std::size_t, 2> nodes{}, captures{}, private_elements{};
+        std::array<std::size_t, 2> nodes{}, captures{}, private_elements{}, field_scratch{}, traversal_stacks{};
         for (unsigned variant = 0; variant < 2u; ++variant) {
             auto tables = scene.tables;
             const auto aggregate = scene.aggregate;
@@ -1610,8 +1641,9 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                                                         cast<unsigned>(query_state.geometry_failed())));
                         out.write(base + 5u, make_uint4(bounds_tests.load(), leaf_visits.load(), fingerprint.load(),
                                                         statistics.query.extinction_queries.load()));
-                        out.write(base + 6u, make_uint4(statistics.query.intervals.load(), statistics.query.emission_queries.load(),
-                                                        0u, statistics.events.direct_tracking_events.load()));
+                        out.write(base + 6u, make_uint4(statistics.query.intervals.load(),
+                                                        statistics.query.emission_queries.load(), 0u,
+                                                        statistics.events.direct_tracking_events.load()));
                         query_state.reset();
                         Var<std::uint32_t> repeated = 0u;
                         query_state.for_each_active(Float{0.f}, [&](const RuntimeRayRegionGeometry &) {
@@ -1626,7 +1658,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                         evaluate(query);
                     } else {
                         MediumRayQuery query(tables, aggregate, origin.load(), direction, Float{2.f},
-                                                    active_medium.load(), true);
+                                             active_medium.load(), true);
                         evaluate(query);
                     }
                 } else {
@@ -1642,12 +1674,12 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                         out.write(base + 4u,
                                   make_uint4(mixture.cached_regions(), cast<unsigned>(mixture.overflowed()),
                                              cast<unsigned>(mixture.geometry_failed()), evaluation.pdf.measure));
-                        out.write(base + 5u,
-                                  make_uint4(statistics.query.extinction_queries.load(), statistics.query.intervals.load(),
-                                             statistics.query.emission_queries.load(), 0u));
-                        out.write(base + 6u,
-                                  make_uint4(statistics.events.direct_tracking_events.load(),
-                                             statistics.connections.direct_connections.load(), sampled_evaluation.pdf.measure, 0u));
+                        out.write(base + 5u, make_uint4(statistics.query.extinction_queries.load(),
+                                                        statistics.query.intervals.load(),
+                                                        statistics.query.emission_queries.load(), 0u));
+                        out.write(base + 6u, make_uint4(statistics.events.direct_tracking_events.load(),
+                                                        statistics.connections.direct_connections.load(),
+                                                        sampled_evaluation.pdf.measure, 0u));
                         out.write(base + 7u, make_uint4(0u, 0u, 0u, 0u));
                     };
                     if (point_query) {
@@ -1667,18 +1699,42 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
             captures[variant] = kernel.captures().size();
             const auto capacity = !overflow_capability && variant == 0u ? 64u : bucket;
             const auto &allocations = kernel.ir_function().private_allocations;
-            check(allocations.size() == (family == 0u ? 5u : 8u),
-                  "variant constructed an unused private-array alternative");
+            const unsigned cache_arrays = family == 1u ? 9u : point_query ? 4u : 7u;
+            const auto field_capacity = runtime_storage_capacity(tables.recording.max_field_nodes);
+            check(allocations.size() >= cache_arrays + (family == 0u ? 1u : 0u),
+                  "runtime omitted required query or phase cache storage");
             for (unsigned i = 0; i < allocations.size(); ++i) {
-                const auto expected_count = i < 4u ? capacity : family == 0u ? 64u : 2u * capacity;
-                const auto expected_type = i == 0u || family == 0u && i == 4u ? runes::ir::type_of<unsigned>()
-                                           : i == 3u                          ? runes::ir::type_of<float2>()
-                                           : i < 3u || i == 4u                ? runes::ir::type_of<float3>()
-                                                                              : runes::ir::type_of<float>();
-                check(allocations[i].count == expected_count && allocations[i].element_type == expected_type,
-                      "region storage private allocation type/count changed or leaked an alternative");
+                if (i < 4u) {
+                    const auto expected_type = i == 0u   ? runes::ir::type_of<unsigned>()
+                                               : i == 3u ? runes::ir::type_of<float2>()
+                                                         : runes::ir::type_of<float3>();
+                    check(allocations[i].count == capacity && allocations[i].element_type == expected_type,
+                          "query storage did not use the exact logical extent");
+                } else if (family == 1u && i < 9u) {
+                    const auto expected_type = i == 4u   ? runes::ir::type_of<float3>()
+                                               : i == 8u ? runes::ir::type_of<unsigned>()
+                                                         : runes::ir::type_of<float>();
+                    check(allocations[i].count == 2u * capacity && allocations[i].element_type == expected_type,
+                          "phase cache did not preserve two lobes per logical region");
+                } else if (i < cache_arrays) {
+                    check(allocations[i].count == capacity &&
+                              allocations[i].element_type == runes::ir::type_of<runes::uint4>(),
+                          "density cache did not preserve its three levels per logical region");
+                } else if (allocations[i].name == "field_vm_values") {
+                    check(allocations[i].element_type == runes::ir::type_of<runes::float3>() &&
+                              allocations[i].count == field_capacity,
+                          "field interpreter scratch did not use its exact program extent");
+                    ++field_scratch[variant];
+                } else {
+                    check(allocations[i].element_type == runes::ir::type_of<unsigned>() &&
+                              allocations[i].count == sowilo::aggregate_pending_limit,
+                          "unexpected private storage outside query, phase, field VM and traversal");
+                    ++traversal_stacks[variant];
+                }
                 private_elements[variant] += allocations[i].count;
             }
+            check(traversal_stacks[variant] == (family == 0u ? 1u : 0u),
+                  "query/phase fixture changed its nearest-entry traversal stack count");
             std::cout << (overflow_capability ? "overflow capability R=" : "region storage R=") << region_count
                       << " family=" << family << " variant=" << variant << " IR_nodes=" << nodes[variant]
                       << " private_allocations=" << allocations.size()
@@ -1699,8 +1755,15 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                       << " family=" << family << " variant=" << variant << " completed" << std::endl;
         }
         if (overflow_capability) {
-            check(captures[0] == captures[1] && private_elements[0] == private_elements[1],
-                  "overflow branch pruning changed device resources or physical private-array storage");
+            // Each recorded field evaluation owns one temporary VM array.
+            // Removing the streaming branch can remove those call-local arrays,
+            // while query/phase/density caches and traversal stacks stay exact.
+            const auto field_capacity = runtime_storage_capacity(scene.tables.recording.max_field_nodes);
+            check(captures[0] == captures[1] && traversal_stacks[0] == traversal_stacks[1] &&
+                      field_scratch[1] <= field_scratch[0] &&
+                      private_elements[0] - field_scratch[0] * field_capacity ==
+                          private_elements[1] - field_scratch[1] * field_capacity,
+                  "overflow pruning changed storage other than field-call scratch");
             if (region_count <= 64u)
                 check(nodes[1] < nodes[0], "certified nonoverflow table did not remove the recorded overflow branch");
             else
@@ -1897,8 +1960,7 @@ void geometry_failures(Device &device) {
             const Float3 origin = float3{1e33f, 0, 0}, direction = float3{-1, 0, 0};
             const Float limit = 1e33f;
             if (group == 0) {
-                Walker runtime(tiny_scene.tables, tiny_scene.aggregate, origin, direction, limit, UInt{0u},
-                                      true);
+                Walker runtime(tiny_scene.tables, tiny_scene.aggregate, origin, direction, limit, UInt{0u}, true);
                 const auto interval = runtime.interval(Float{0.f}, limit);
                 Var<std::uint32_t> invalid = 0u;
                 check_interval(Float{0.f}, interval.end.load(), invalid);
@@ -1922,12 +1984,10 @@ void geometry_failures(Device &device) {
             if (group == 1) {
                 const float infinity = std::numeric_limits<float>::infinity();
                 const Float3 invalid_position = float3{infinity, 0, 0};
-                Walker invalid_input(tiny_scene.tables, tiny_scene.aggregate, invalid_position, direction,
-                                            Float{1.f});
+                Walker invalid_input(tiny_scene.tables, tiny_scene.aggregate, invalid_position, direction, Float{1.f});
                 const auto invalid_interval = invalid_input.interval(Float{0.f}, Float{1.f});
-                out.write(4u,
-                          make_float4(cast<float>(invalid_input.geometry_failed()), invalid_interval.end.load(),
-                                      extract<0>(invalid_input.coefficients(Float{0.f}).extinction.load()), 0.f));
+                out.write(4u, make_float4(cast<float>(invalid_input.geometry_failed()), invalid_interval.end.load(),
+                                          extract<0>(invalid_input.coefficients(Float{0.f}).extinction.load()), 0.f));
                 RuntimePhaseMixture invalid_point(tiny_scene.tables, tiny_scene.aggregate, invalid_position);
                 const auto invalid_phase = invalid_point.evaluate(direction, direction);
                 out.write(5u, pack(invalid_phase.value, invalid_phase.pdf.value));
@@ -1941,8 +2001,8 @@ void geometry_failures(Device &device) {
             if (group == 2) {
                 const Float3 zero = float3{}, huge_direction = float3{1e20f, 0, 0};
                 const Float huge_limit = 1e30f;
-                Walker local_overflow(unbounded.tables, unbounded.aggregate, zero, huge_direction, huge_limit,
-                                             UInt{1u}, true);
+                Walker local_overflow(unbounded.tables, unbounded.aggregate, zero, huge_direction, huge_limit, UInt{1u},
+                                      true);
                 const auto overflow_coefficients = local_overflow.coefficients(Float{1e29f});
                 const auto overflow_source = local_overflow.grid_emission(Float{1e29f});
                 const auto overflow_extinction = local_overflow.heterogeneous_extinction(Float{1e29f});
@@ -1960,23 +2020,22 @@ void geometry_failures(Device &device) {
             }
             if (group == 3) {
                 const Float3 zero = float3{};
-                Walker direction_overflow(tiny_scene.tables, tiny_scene.aggregate, zero,
-                                                 Float3{float3{1e33f, 0, 0}}, Float{1.f});
+                Walker direction_overflow(tiny_scene.tables, tiny_scene.aggregate, zero, Float3{float3{1e33f, 0, 0}},
+                                          Float{1.f});
                 const auto direction_interval = direction_overflow.interval(Float{0.f}, Float{1.f});
                 out.write(9u, make_float4(direction_interval.end.load(),
                                           cast<float>(direction_overflow.geometry_failed()), 0.f, 0.f));
                 MediumRayQuery background_query(background_scene.tables, background_scene.aggregate,
-                                                       Float3{float3{.5f, .5f, .5f}});
+                                                Float3{float3{.5f, .5f, .5f}});
                 TrackingCursor background_cursor(background_query);
                 out.write(10u, pack(background_cursor.coefficients(Float{0.f}).scattering.load(),
                                     cast<float>(background_cursor.geometry_failed())));
-                Walker off_ray(tiny_scene.tables, tiny_scene.aggregate, origin, Float3{float3{1, 0, 0}},
-                                      Float{1.f});
+                Walker off_ray(tiny_scene.tables, tiny_scene.aggregate, origin, Float3{float3{1, 0, 0}}, Float{1.f});
                 const auto off_interval = off_ray.interval(Float{0.f}, Float{1.f});
                 out.write(11u, make_float4(off_interval.end.load(), cast<float>(off_ray.geometry_failed()),
                                            extract<0>(off_ray.coefficients(Float{0.f}).extinction.load()), 0.f));
                 Walker slab_overflow(wide_scene.tables, wide_scene.aggregate, Float3{float3{-2, .5f, .5f}},
-                                            Float3{float3{1, 0, 0}}, Float{10.f});
+                                     Float3{float3{1, 0, 0}}, Float{10.f});
                 const auto slab = slab_overflow.interval(Float{0.f}, Float{10.f});
                 Var<std::uint32_t> slab_invalid = 0u;
                 check_interval(Float{0.f}, slab.end.load(), slab_invalid);

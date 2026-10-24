@@ -1,7 +1,7 @@
 # Volume queries and prepared events
 
 Production upload returns `VolumeResources`, which holds one shared immutable runtime
-resource. Capability summaries are read from that owner. Production query,
+resource with physical support and capacity bounds. Production query,
 traversal, phase and emitter interfaces
 use those tables directly. Descriptor-based reference algorithms live in
 `tests/reference/` and receive `ReferenceVolumes`; they remain independent HG/
@@ -27,7 +27,9 @@ rendering operation; use these implementation boundaries for changes:
 | Responsibility | Implementation |
 | --- | --- |
 | Scene fields and CPU preparation | `field/`, `medium/`, `scene/volume_arena*` |
-| Packed layout and device access | `scene/volume_tables.hpp`, `field/arena_nano_reader.hpp` |
+| Registered domain records and device access | `field/field_record.hpp`, `medium/*_record.hpp`, `scene/region_record.hpp`, `scene/volume_tables.hpp` |
+| Shared device layout, conversion and immutable facts | Runes registration, typed buffers and lowering |
+| NanoVDB binary input access | `field/arena_nano_reader.hpp` |
 | Pointwise fields and materials | `field/field_runtime.hpp`, `medium/material_runtime.hpp` |
 | Region geometry and aggregate visitors | `scene/query/region_geometry.hpp` |
 | Immutable ray description and query role | `scene/query/medium_ray_query.hpp` |
@@ -107,20 +109,26 @@ anisotropy.
 An empty or purely absorbing event has no normalized scattering proposal and
 reports an invalid moment. A nonempty Rayleigh proposal has a valid zero moment.
 
-## Recording capabilities
+## Compiler-visible records
 
-Upload derives recording capabilities from the validated final tables. In
-particular, heterogeneous extinction can be certified absent only when every
-RGB upper bound in every control cell of every grid or varying-extinction
-region is exactly zero. Positive subnormals, unknown region flags and manually
-assembled resource sets retain the generic path. This certificate does not
-remove source-only regions or imply constant scattering or emission.
+Validated field, material and region metadata is uploaded through immutable
+buffer handles. Runtime predicates carry the physical flags; generic Runes
+preparation decides which paths are unreachable. No host opcode/phase/region
+summary decides the recorded physics. The unused heterogeneous-extinction scan
+has been removed. Physical source-only regions, positive subnormal bounds and
+unknown/invalid data retain their existing validation and runtime contracts.
+
+The renderer retains logical field and region capacity bounds and the complete
+streaming fallback above 64 overlaps. `PrivateArray<T>` records the exact host
+extent; backend lowering chooses its representation. See
+[volume-aggregate.md](volume-aggregate.md) for the typed resources and
+byte accounting.
 
 Runes `Value<T>` members are immutable snapshots. Mutable accumulators, cursors,
-RNGs and loop state use noncopyable `Var<T>` and explicit `load()/store()`.
-Aggregate state updates also call `store`; C++ assignment cannot silently
-rebind a device state handle inside a recorded branch. See the Runes migration
-guide and DSL design notes in the submodule.
+RNGs and loop state use noncopyable `Var<T>`. Assignment writes device state;
+explicit `Value` construction captures a snapshot. The region view loads one
+`VolumeRegion` value and exposes its nested `MediumInstance`. Whole-record
+copies, storage offsets and upload/download conversion are Runes operations.
 
 Render JSON includes `kernel_preparation`: recorded/expanded/optimized IR
 counts, local declarations, copy candidates, stage timings and expansion

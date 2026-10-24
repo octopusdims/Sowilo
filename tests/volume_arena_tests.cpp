@@ -2,6 +2,7 @@
 #include "medium/material_runtime.hpp"
 #include "medium/density_grid.hpp"
 #include "test_device.hpp"
+#include <runes/detail/data_io.hpp>
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/math/SampleFromVoxels.h>
 #include <array>
@@ -17,6 +18,11 @@ using sowilo::test::require;
 namespace {
 void check(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
+}
+unsigned region_flags(const HostVolumeTables &tables) {
+    unsigned flags = 0;
+    for (const auto &region : tables.region_records) flags |= region.medium.flags;
+    return flags;
 }
 void near(float value, float expected, float tolerance, const char *message) {
     if (!std::isfinite(value) || std::abs(value - expected) > tolerance) throw std::runtime_error(message);
@@ -76,12 +82,42 @@ VolumeControlSettings controls() {
     VolumeControlSettings result;
     return result;
 }
+void record_roundtrip(Device &device, Fixture &fixture) {
+    for (bool empty : {false, true}) {
+        const auto host =
+            empty ? pack_volume_tables({}, {}) : pack_volume_tables(std::array{fixture.medium}, std::array{Volume{}});
+        const auto uploaded = upload_volume_tables(device, host);
+        std::uint64_t bytes = 0;
+        const auto compare = [&]<class T>(const ImmutableBuffer<T> &buffer, const std::vector<T> &values) {
+            check(buffer.size() == values.size(), "publication added placeholder records");
+            check(runes::detail::semantic_words<T>(require(buffer.download())) ==
+                      runes::detail::semantic_words<T>(values),
+                  "typed volume publication changed fields");
+            bytes += values.size() * runes::data_layout<T>().size;
+        };
+        const auto &fields = uploaded.programs.fields;
+        compare(fields.words, host.words);
+        compare(fields.assets, host.assets);
+        compare(fields.fields, host.fields);
+        compare(fields.instructions, host.instructions);
+        compare(fields.ramps, host.ramps);
+        compare(uploaded.programs.materials, host.materials);
+        compare(uploaded.programs.cells, host.cells);
+        compare(uploaded.programs.blackbody, host.blackbody);
+        compare(uploaded.regions, host.region_records);
+        compare(uploaded.emitters, host.emitters);
+        compare(uploaded.emitter_nodes, host.emitter_nodes);
+        check(uploaded.size_bytes() == bytes, "volume byte accounting does not use Runes layout");
+        check(fields.words.state()->is_immutable() && !fields.words.state()->has_immutable_contents(),
+              "NanoVDB publication lost opaque immutable semantics");
+    }
+}
 void packing_and_validation(Fixture &fixture) {
     const std::array media{fixture.medium};
     std::vector<Volume> regions(1);
     regions[0].medium_index = 0;
     const auto first = pack_volume_tables(media, regions, controls());
-    check(first.meta[0][1] == 1 && first.meta[1][1] == 2,
+    check(first.region_records.size() == 1 && first.assets.size() == 2,
           "arena did not keep density and signed attribute as unique assets");
     const auto asset_bytes = first.asset_bytes, field_bytes = first.field_bytes, cell_bytes = first.cell_bytes;
     regions.resize(256);
@@ -94,19 +130,20 @@ void packing_and_validation(Fixture &fixture) {
           "instances duplicated NanoVDB arena storage");
     check(many.field_bytes == field_bytes && many.cell_bytes == cell_bytes,
           "instances duplicated shared field programs/control cells");
-    check(many.meta[0][3] == 1 && many.meta[1][3] == first.meta[1][3],
+    check(many.materials.size() == 1 && many.fields.size() == first.fields.size(),
           "instances duplicated bound material descriptors");
-    check(many.meta.size() <= first.meta.size() + 255 * volume_table::region_meta_stride &&
-              many.values.size() <= first.values.size() + 255 * volume_table::region_value_stride,
+    check(many.region_records.size() == first.region_records.size() + 255 &&
+              many.instructions.size() == first.instructions.size() && many.ramps.size() == first.ramps.size() &&
+              many.cells.size() == first.cells.size(),
           "volume instance storage exceeds fixed region table cost");
     auto bad = many;
-    bad.meta[1][0] = std::numeric_limits<unsigned>::max();
+    bad.fields.front().begin = std::numeric_limits<unsigned>::max();
     rejects([&] { validate_volume_tables(bad); }, "arena validator admitted out-of-range descriptor base");
     bad = many;
-    bad.meta[bad.meta[1][0]][0] = 4;
+    bad.assets.front().base_byte = 4;
     rejects([&] { validate_volume_tables(bad); }, "arena validator admitted misaligned NanoVDB asset");
     bad = many;
-    bad.meta[bad.meta[0][0]][2] = bad.meta[0][3];
+    bad.region_records.front().medium.material = unsigned(bad.materials.size());
     rejects([&] { validate_volume_tables(bad); }, "arena validator admitted dangling material ID");
     Medium overflow = fixture.medium;
     overflow.density_scale = std::numeric_limits<float>::max();
@@ -130,26 +167,23 @@ void validation_boundaries(Fixture &fixture) {
         }
         throw std::runtime_error("volume validator admitted malformed tables");
     };
-    rejects_with([](auto &t) { t.meta.resize(volume_table::header_rows - 1); },
-                 "volume tables have invalid header/storage");
-    rejects_with([](auto &t) { t.values.clear(); }, "volume tables have invalid header/storage");
-    rejects_with([](auto &t) { t.words.clear(); }, "volume tables have invalid header/storage");
-    rejects_with([](auto &t) { t.meta[0][1] = volume_table::invalid; }, "volume meta range out of bounds");
-    rejects_with([](auto &t) { t.values[0][0] = std::numeric_limits<float>::infinity(); },
+    rejects_with([](auto &t) { t.fields.front().begin = volume_table::invalid; }, "volume record range out of bounds");
+    rejects_with([](auto &t) { t.words.clear(); }, "volume asset byte range invalid");
+    rejects_with([](auto &t) { t.region_records[0].medium.cells = volume_table::invalid; },
+                 "volume record range out of bounds");
+    rejects_with([](auto &t) { t.fields[0].lower[0] = std::numeric_limits<float>::infinity(); },
                  "volume table contains nonfinite value");
-    rejects_with([](auto &t) { t.meta[t.meta[1][0]][3] = volume_table::invalid; },
-                 "volume value range out of bounds");
-    rejects_with([](auto &t) { t.meta[t.meta[1][2]][2] = volume_table::invalid; },
-                 "volume value range out of bounds");
-    rejects_with([](auto &t) { t.meta[t.meta[0][2]][0] = t.meta[1][3]; },
+    rejects_with([](auto &t) { t.assets[0].word_count = volume_table::invalid; }, "volume asset byte range invalid");
+    rejects_with([](auto &t) { t.fields[0].count = volume_field_node_limit + 1; },
+                 "volume field exceeds private node capacity");
+    rejects_with([](auto &t) { t.materials[0].extinction = unsigned(t.fields.size()); },
                  "volume material field reference invalid");
     rejects_with([](auto &t) { t.regions.clear(); }, "volume BVH metadata count differs from region table");
-    rejects_with([](auto &t) { t.meta[t.meta[0][0] + 1][1] = 0; },
+    rejects_with([](auto &t) { t.region_records[0].medium.cell_count = 0; },
                  "volume region lacks a tracking control cell");
     rejects_with([](auto &t) { t.emitter_regions.push_back({}); },
                  "volume emitter BVH metadata count differs from table");
-    rejects_with([](auto &t) { t.meta[2][2] = static_cast<unsigned>(t.values.size()); },
-                 "volume value range out of bounds");
+    rejects_with([](auto &t) { t.blackbody.push_back({}); }, "volume record range out of bounds");
 }
 void thermal_support(Fixture &fixture) {
     Medium medium;
@@ -160,14 +194,14 @@ void thermal_support(Fixture &fixture) {
     const std::array regions{Volume{.bounds = {{0, 0, 0}, {1, 1, 1}}}};
     auto flags = [&](const Medium &m) {
         const auto host = pack_volume_tables(std::array{m}, regions);
-        return host.meta[host.meta[0][0]][0];
+        return host.region_records[0].medium.flags;
     };
     check((flags(medium) & (volume_table::Thermal | volume_table::Emissive)) == 0,
           "legacy pure scattering advertises absorption-driven thermal support");
     medium.sigma_a = {.1f, 0, 0};
     check((flags(medium) & volume_table::Thermal) != 0, "legacy absorption loses thermal support");
     auto invalid_thermal = pack_volume_tables(std::array{medium}, regions);
-    invalid_thermal.meta[2][2] = volume_table::invalid;
+    invalid_thermal.blackbody.clear();
     rejects([&] { validate_volume_tables(invalid_thermal); }, "thermal region admitted without blackbody LUT");
     auto material = std::make_shared<MediumMaterial>();
     material->extinction = {.3f, .4f, .5f};
@@ -198,35 +232,31 @@ void emitter_cross_references() {
     medium.kind = MediumKind::Homogeneous;
     medium.emission = {1.f, 1.f, 1.f};
     auto host = pack_volume_tables(std::array{medium}, std::array{Volume{.bounds = {{0, 0, 0}, {1, 1, 1}}}});
-    check(host.meta[2][1] == 1, "emitter fixture lacks a proposal");
-    auto &emitter = host.meta[host.meta[2][0]];
-    const auto base = static_cast<unsigned>(host.values.size());
-    emitter[0] = base;
-    emitter[1] = 9;
-    host.values.push_back({0.f, 1.f, 1.f, std::bit_cast<float>(1u)});
-    for (unsigned i = 0; i < 8; ++i) host.values.push_back({i / 8.f, (i + 1) / 8.f, 1.f, 0.f});
+    check(host.emitters.size() == 1, "emitter fixture lacks a proposal");
+    auto &emitter = host.emitters[0];
+    const auto base = static_cast<unsigned>(host.emitter_nodes.size());
+    emitter.nodes = base;
+    emitter.node_count = 9;
+    host.emitter_nodes.push_back({0.f, 1.f, 1.f, 1u});
+    for (unsigned i = 0; i < 8; ++i) host.emitter_nodes.push_back({i / 8.f, (i + 1) / 8.f, 1.f, 0u});
     validate_volume_tables(host);
     auto bad = host;
-    bad.values[base + 2][0] = 0.f;
+    bad.emitter_nodes[base + 2].cdf_lower = 0.f;
     rejects([&] { validate_volume_tables(bad); }, "overlapping sibling CDF admitted");
     bad = host;
-    bad.values[base + 8][1] = .99f;
+    bad.emitter_nodes[base + 8].cdf_upper = .99f;
     rejects([&] { validate_volume_tables(bad); }, "incomplete parent CDF admitted");
     bad = host;
-    bad.values[base][3] = 0.f;
+    bad.emitter_nodes[base].children = 0.f;
     rejects([&] { validate_volume_tables(bad); }, "unreachable emitter nodes admitted");
     bad = host;
-    bad.values[emitter[2] + 6][1] = .5f;
+    bad.emitters[0].cdf_upper = .5f;
     rejects([&] { validate_volume_tables(bad); }, "inconsistent emitter properties admitted");
     bad = host;
-    bad.meta[bad.meta[0][0] + 2][0] = volume_table::invalid;
+    bad.region_records[0].emitter = volume_table::invalid;
     rejects([&] { validate_volume_tables(bad); }, "missing reverse emitter reference admitted");
 }
 void recording_capabilities(Device &device, Fixture &fixture) {
-    const VolumeRecordingCapabilities fallback;
-    check(fallback.region_flags == ~0u && fallback.field_opcode_mask == ~0u && fallback.nonconstant_fields &&
-              fallback.nonconstant_material_fields == std::array{true, true, true, true, true},
-          "manually assembled volume tables do not conservatively record every capability");
     const std::array regions{Volume{.bounds = {{0, 0, 0}, {1, 1, 1}}}};
     auto verify = [&](const char *name, const HostVolumeTables &host, const VolumeTables &uploaded) {
         // Both variants retain the same uploaded buffers. Record and execute
@@ -236,7 +266,6 @@ void recording_capabilities(Device &device, Fixture &fixture) {
         std::array<std::size_t, 2> nodes{}, captures{};
         for (unsigned variant = 0; variant < 2; ++variant) {
             auto tables = uploaded;
-            if (variant == 0) tables.recording = VolumeRecordingCapabilities{};
             const auto output = device.create_buffer<uint4>(points * rows);
             Kernel1D kernel = [=](BufferWrite<uint4> out) {
                 using namespace sowilo::dsl;
@@ -264,8 +293,12 @@ void recording_capabilities(Device &device, Fixture &fixture) {
             captures[variant] = kernel.captures().size();
             std::cout << "arena capabilities case=" << name << " variant=" << (variant ? "derived" : "generic")
                       << " IR_nodes=" << nodes[variant] << " captures=" << captures[variant] << std::endl;
-            const auto shader =
-                require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+            ir::CompilationDiagnostics diagnostics;
+            const auto shader = require(device.compile(kernel, {.fast_math = false,
+                                                                .initial_threadgroup = {64, 1, 1},
+                                                                .optimize_ir = variant != 0u,
+                                                                .diagnostics = &diagnostics}));
+            nodes[variant] = diagnostics.preparation.optimized.nodes;
             CommandEncoder commands;
             require(commands.dispatch(shader(output), points));
             require(require(device.submit(std::move(commands))).wait());
@@ -281,9 +314,9 @@ void recording_capabilities(Device &device, Fixture &fixture) {
                     throw std::runtime_error(std::string("recording capability bit mismatch case=") + name +
                                              " row=" + std::to_string(row) + " component=" + std::to_string(c));
             }
-        check(nodes[1] < nodes[0], "derived volume capabilities did not reduce recorded IR");
+        check(nodes[1] < nodes[0], "generic compiler preparation did not reduce volume IR");
         check(captures[1] <= captures[0], "recording specialization added a buffer capture");
-        check(host.meta[0][1] == 1u, "capability parity fixture must contain one physical region");
+        check(host.region_records.size() == 1u, "capability parity fixture must contain one physical region");
         return result[1];
     };
     Medium legacy;
@@ -294,9 +327,7 @@ void recording_capabilities(Device &device, Fixture &fixture) {
     legacy.emission = {.01f, .02f, .03f};
     const auto legacy_host = pack_volume_tables(std::array{legacy}, regions);
     const auto legacy_tables = upload_volume_tables(device, legacy_host);
-    check(legacy_tables.recording.region_flags == (volume_table::ScatteringSupport | volume_table::Emissive) &&
-              !legacy_tables.recording.nonconstant_fields && legacy_tables.recording.field_opcode_mask == 0u &&
-              legacy_tables.recording.nonconstant_material_fields == std::array{false, false, false, false, false},
+    check(region_flags(legacy_host) == (volume_table::ScatteringSupport | volume_table::Emissive),
           "legacy homogeneous upload advertises nonexistent material, density or thermal capabilities");
     const auto legacy_result = verify("legacy", legacy_host, legacy_tables);
     check(legacy_result[1][3] == std::bit_cast<unsigned>(legacy.g) && legacy_result[2][3] == 0u &&
@@ -316,10 +347,8 @@ void recording_capabilities(Device &device, Fixture &fixture) {
     constant.material = material;
     const auto constant_host = pack_volume_tables(std::array{constant}, regions);
     const auto constant_tables = upload_volume_tables(device, constant_host);
-    check(constant_tables.recording.region_flags ==
-                  (volume_table::Material | volume_table::ScatteringSupport | volume_table::Emissive) &&
-              !constant_tables.recording.nonconstant_fields && constant_tables.recording.field_opcode_mask == 0u &&
-              constant_tables.recording.nonconstant_material_fields == std::array{false, false, false, false, false},
+    check(region_flags(constant_host) ==
+              (volume_table::Material | volume_table::ScatteringSupport | volume_table::Emissive),
           "constant material upload retained nonconstant fields or omitted material support");
     const auto constant_result = verify("constant-material", constant_host, constant_tables);
     check(constant_result[1][3] == std::bit_cast<unsigned>(.3f) &&
@@ -329,16 +358,9 @@ void recording_capabilities(Device &device, Fixture &fixture) {
 
     const auto variable_host = pack_volume_tables(std::array{fixture.medium}, regions, controls());
     const auto variable_tables = upload_volume_tables(device, variable_host);
-    const auto opcode = [](VolumeFieldOp op) { return 1u << unsigned(op); };
-    const auto expected_opcodes = opcode(VolumeFieldOp::Constant) | opcode(VolumeFieldOp::Grid) |
-                                  opcode(VolumeFieldOp::Remap) | opcode(VolumeFieldOp::ColorRamp) |
-                                  opcode(VolumeFieldOp::Rgb);
-    check(variable_tables.recording.region_flags ==
-                  (volume_table::Grid | volume_table::Material | volume_table::ExtinctionVarying |
-                   volume_table::ScatteringVarying | volume_table::ScatteringSupport) &&
-              variable_tables.recording.nonconstant_fields &&
-              variable_tables.recording.field_opcode_mask == expected_opcodes &&
-              variable_tables.recording.nonconstant_material_fields == std::array{true, true, true, false, true},
+    check(region_flags(variable_host) ==
+              (volume_table::Grid | volume_table::Material | volume_table::ExtinctionVarying |
+               volume_table::ScatteringVarying | volume_table::ScatteringSupport),
           "variable material upload failed to distinguish dynamic roles from constant g2");
     const auto variable_result = verify("variable-material", variable_host, variable_tables);
     check(variable_result[1][3] != variable_result[3u * 5u + 1u][3] && variable_result[4][0] == 1u,
@@ -350,11 +372,10 @@ void recording_capabilities(Device &device, Fixture &fixture) {
     source.emission_grid = fixture.density;
     const auto source_host = pack_volume_tables(std::array{source}, regions);
     const auto source_tables = upload_volume_tables(device, source_host);
-    check(source.kind == MediumKind::Homogeneous && source_host.meta[0][1] == 2u &&
-              source_tables.recording.may_have_region(volume_table::Grid) &&
-              source_tables.recording.may_have_region(volume_table::Emissive) &&
-              !source_tables.recording.may_have_region(volume_table::Material) &&
-              !source_tables.recording.nonconstant_fields && source_tables.recording.field_opcode_mask == 0u,
+    check(source.kind == MediumKind::Homogeneous && source_host.region_records.size() == 2u &&
+              ((region_flags(source_host) & (volume_table::Grid)) != 0u) &&
+              ((region_flags(source_host) & (volume_table::Emissive)) != 0u) &&
+              ((region_flags(source_host) & (volume_table::Material)) == 0u),
           "homogeneous input hid its expanded independent emission Grid source capability");
 
     Medium thermal = legacy;
@@ -362,16 +383,15 @@ void recording_capabilities(Device &device, Fixture &fixture) {
     thermal.temperature_offset = -6000.f;
     const auto thermal_host = pack_volume_tables(std::array{thermal}, regions);
     const auto thermal_tables = upload_volume_tables(device, thermal_host);
-    check(thermal_tables.recording.may_have_region(volume_table::Thermal) &&
-              thermal_tables.recording.may_have_region(volume_table::TemperatureVarying) &&
-              !thermal_tables.recording.may_have_region(volume_table::Grid) &&
-              !thermal_tables.recording.may_have_region(volume_table::Material) &&
-              !thermal_tables.recording.nonconstant_fields && thermal_tables.recording.field_opcode_mask == 0u,
+    check(((region_flags(thermal_host) & (volume_table::Thermal)) != 0u) &&
+              ((region_flags(thermal_host) & (volume_table::TemperatureVarying)) != 0u) &&
+              ((region_flags(thermal_host) & (volume_table::Grid)) == 0u) &&
+              ((region_flags(thermal_host) & (volume_table::Material)) == 0u),
           "homogeneous thermal upload conflated temperature assets, density grids and material fields");
     std::cout << "arena upload capabilities, independent source expansion and generic/derived bit parity passed\n";
 }
-// The comparison changes only the opcode recording summary. Uploaded buffers,
-// all other summaries and the physical query body remain identical.
+// Compare generic IR preparation on/off against the same immutable tables and
+// recorded VM. No renderer-side opcode summary participates in either variant.
 void field_opcode_capabilities(Device &device, unsigned configuration) {
     check(configuration < 3u, "unknown field opcode capability configuration");
     nanovdb::tools::build::FloatGrid attribute_grid(-.25f);
@@ -409,20 +429,13 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
     const std::array regions{Volume{.bounds = {{0, 0, 0}, {1, 1, 1}}}};
     const auto host = pack_volume_tables(std::array{medium}, regions);
     const auto uploaded = upload_volume_tables(device, host);
-    const auto opcode = [](VolumeFieldOp op) { return 1u << unsigned(op); };
-    check(uploaded.recording.field_opcode_mask ==
-              (opcode(VolumeFieldOp::Grid) |
-               opcode(configuration < 2u ? VolumeFieldOp::ColorRamp : VolumeFieldOp::ScalarRamp)),
-          "field opcode summary differs from the final nonconstant programs");
-    check(!uploaded.recording.may_have_region(volume_table::Grid | volume_table::Thermal | volume_table::Emissive),
+    check(((region_flags(host) & (volume_table::Grid | volume_table::Thermal | volume_table::Emissive)) == 0u),
           "attribute-only homogeneous fixture advertises density or emission support");
     auto bad = host;
-    for (unsigned i = 0; i < bad.meta[1][3]; ++i) {
-        const auto field = bad.meta[bad.meta[1][2] + i];
-        if (field[1]) {
-            bad.meta[field[0]][0] = unsigned(VolumeFieldOp::Rgb) + 1u;
-            rejects([&] { (void)upload_volume_tables(device, bad); },
-                    "upload admitted an unknown opcode before summary derivation");
+    for (const auto &field : bad.fields) {
+        if (field.count) {
+            bad.instructions[field.begin].operation = unsigned(VolumeFieldOp::Rgb) + 1u;
+            rejects([&] { (void)upload_volume_tables(device, bad); }, "upload admitted an unknown opcode");
             break;
         }
     }
@@ -431,7 +444,6 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
     std::array<std::size_t, 2> nodes{}, captures{};
     for (unsigned variant = 0; variant < 2; ++variant) {
         auto tables = uploaded;
-        if (variant == 0) tables.recording.field_opcode_mask = ~0u;
         const auto output = device.create_buffer<uint4>(points * rows);
         Kernel1D kernel = [=](BufferWrite<uint4> out) {
             using namespace sowilo::dsl;
@@ -461,7 +473,12 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
         std::cout << "field opcode config=" << configuration << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto start = std::chrono::steady_clock::now();
-        const auto shader = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        ir::CompilationDiagnostics diagnostics;
+        const auto shader = require(device.compile(kernel, {.fast_math = false,
+                                                            .initial_threadgroup = {64, 1, 1},
+                                                            .optimize_ir = variant != 0u,
+                                                            .diagnostics = &diagnostics}));
+        nodes[variant] = diagnostics.preparation.optimized.nodes;
         const auto compile_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         std::cout << "field opcode config=" << configuration << " variant=" << variant
@@ -479,10 +496,10 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
                           std::isfinite(std::bit_cast<float>(result[1][row][channel])),
                       "field opcode fixture produced a nonfinite physical coefficient/phase parameter");
             check(result[0][row][channel] == result[1][row][channel],
-                  "opcode summary changed physical coefficient/phase raw bits");
+                  "compiler optimization changed physical coefficient/phase raw bits");
         }
-    check(nodes[1] < nodes[0], "field opcode summary did not reduce recorded IR");
-    check(captures[1] <= captures[0], "field opcode summary added a device resource capture");
+    check(nodes[1] < nodes[0], "generic compiler preparation did not reduce field VM IR");
+    check(captures[1] <= captures[0], "compiler optimization changed recorded resource captures");
     check(result[1][4][0] == unsigned(configuration == 1u), "field fixture lost its single/dual HG kind");
     check(result[1][0][3] == std::bit_cast<unsigned>(1.f), "attribute grid was treated as physical density");
     for (unsigned point = 0; point < points; ++point)
@@ -530,52 +547,42 @@ void field_node_capabilities(Device &device, unsigned node_count) {
     regions[1].medium_index = 1u;
     regions[1].object_to_world(0, 3) = 100.f;
     auto host = pack_volume_tables(media, regions);
-    const auto region_base = host.meta[0][0], material_base = host.meta[0][2];
-    const auto primary_material = host.meta[region_base][2];
-    const auto secondary_material = host.meta[region_base + volume_table::region_meta_stride][2];
-    const auto field_id = host.meta[material_base + secondary_material * volume_table::material_meta_stride][2];
-    // Retain the complete program while removing its last material reference.
-    // The summary must cover fields unrelated to every current material role.
-    host.meta[material_base + secondary_material * volume_table::material_meta_stride][2] =
-        host.meta[material_base + primary_material * volume_table::material_meta_stride][2];
-    const auto fields_base = host.meta[1][2];
-    const auto field = host.meta[fields_base + field_id];
-    check(field[1] == node_count, "packed orphan field has the wrong node count");
-    for (unsigned material = 0; material < host.meta[0][3]; ++material) {
-        const auto a = host.meta[material_base + material * volume_table::material_meta_stride];
-        const auto b = host.meta[material_base + material * volume_table::material_meta_stride + 1u];
-        check(a[0] != field_id && a[1] != field_id && a[2] != field_id && b[0] != field_id &&
-                  (b[1] != unsigned(PhaseKind::DualHg) || a[3] != field_id),
+    const auto primary_material = host.region_records[0].medium.material;
+    const auto secondary_material = host.region_records[1].medium.material;
+    const auto field_id = host.materials[secondary_material].g1;
+    // The capacity must include the complete now-unreferenced program.
+    host.materials[secondary_material].g1 = host.materials[primary_material].g1;
+    const auto field = host.fields[field_id];
+    check(field.count == node_count, "orphan field has the wrong node count");
+    for (const auto &m : host.materials)
+        check(m.extinction != field_id && m.albedo != field_id && m.g1 != field_id && m.weight != field_id &&
+                  (m.phase != unsigned(PhaseKind::DualHg) || m.g2 != field_id),
               "long capacity program is still selected by a material role");
-    }
     validate_volume_tables(host);
     const auto uploaded = upload_volume_tables(device, host);
     check(uploaded.recording.max_field_nodes == node_count, "capacity summary omitted an unrelated packed field");
-    check(!uploaded.recording.may_have_nonconstant_material_field(volume_table::MaterialFieldRole::G1),
-          "orphan field incorrectly changed the material-role summary");
-    check(host.meta[1][1] == 1u && uploaded.recording.nonconstant_fields &&
-              uploaded.recording.may_have_region(volume_table::Material) &&
-              !uploaded.recording.may_have_region(volume_table::Grid | volume_table::Thermal | volume_table::Emissive),
+    check(host.assets.size() == 1u && ((region_flags(host) & (volume_table::Material)) != 0u) &&
+              ((region_flags(host) & (volume_table::Grid | volume_table::Thermal | volume_table::Emissive)) == 0u),
           "capacity fixture lost shared independent attribute support");
     auto bad = host;
-    bad.meta[fields_base + field_id][1] = volume_field_node_limit + 1u;
+    bad.fields[field_id].count = volume_field_node_limit + 1u;
     rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary admitted a65-node program");
     bad = host;
-    bad.meta[field[0] + volume_table::field_node_meta_stride][1] = 1u;
+    bad.instructions[field.begin + 1].first = 1u;
     rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary admitted an unordered input");
     bad = host;
-    bad.values[field[2]][0] = bad.values[field[2] + 1u][0] + 1.f;
+    bad.fields[field_id].lower[0] = bad.fields[field_id].upper[0] + 1.f;
     rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary skipped an unused field range");
     bad = host;
-    bad.values[field[2]][0] = std::numeric_limits<float>::infinity();
+    bad.fields[field_id].lower[0] = std::numeric_limits<float>::infinity();
     rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary admitted a nonfinite unused field");
     bad = host;
-    bad.meta[field[0]][0] = unsigned(VolumeFieldOp::Rgb) + 1u;
+    bad.instructions[field.begin].operation = unsigned(VolumeFieldOp::Rgb) + 1u;
     rejects([&] { (void)upload_volume_tables(device, bad); }, "capacity summary skipped an unused opcode");
     if (node_count == volume_field_node_limit)
         rejects([&] { field_remap(long_field, .9f, .01f); }, "field graph limit no longer rejects65 nodes");
     constexpr unsigned points = 4, rows = 5;
-    const unsigned derived_capacity = node_count == 2u ? 2u : node_count == 7u ? 8u : 64u;
+    const unsigned derived_capacity = node_count;
     std::array<std::vector<uint4>, 2> results;
     std::array<std::size_t, 2> nodes{}, captures{}, allocations{}, elements{};
     for (unsigned variant = 0; variant < 2; ++variant) {
@@ -630,10 +637,10 @@ void field_node_capabilities(Device &device, unsigned node_count) {
         results[variant] = require(output.download());
         std::cout << "field capacity nodes=" << node_count << " variant=" << variant << " completed" << std::endl;
     }
-    check(allocations[0] == allocations[1] && nodes[0] == nodes[1] && captures[0] == captures[1] && captures[1] == 3u,
+    check(allocations[0] == allocations[1] && nodes[0] == nodes[1] && captures[0] == captures[1] && captures[1] == 8u,
           "capacity specialization changed VM count, IR or fixed table resources");
     check(node_count == 64u ? elements[0] == elements[1] : elements[1] < elements[0],
-          "private element cost did not follow the conservative bucket");
+          "private element cost did not follow the exact host extent");
     for (unsigned row = 0; row < points * rows; ++row)
         for (unsigned channel = 0; channel < 4; ++channel) {
             check(std::isfinite(std::bit_cast<float>(results[0][row][channel])) &&
@@ -667,6 +674,10 @@ void runtime_program(Device &device, Fixture &fixture) {
         for (unsigned i = 0; i < count; ++i) regions[i].object_to_world(1, 3) = float(i) * 4.f;
         const auto host = pack_volume_tables(media, regions, controls());
         const auto tables = upload_volume_tables(device, host);
+        check(tables.programs.fields.words.state()->is_immutable() &&
+                  !tables.programs.fields.words.state()->has_immutable_contents() &&
+                  tables.programs.fields.words.state()->immutable_words().empty(),
+              "NanoVDB voxel storage retained a compiler fact mirror");
         const auto output = device.create_buffer<float4>(count * 6);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             using namespace sowilo::dsl;
@@ -680,14 +691,14 @@ void runtime_program(Device &device, Fixture &fixture) {
             out.write(id * 6u, pack(c.extinction.load(), density));
             out.write(id * 6u + 1u, pack(c.scattering.load(), phase.g1));
             out.write(id * 6u + 2u, pack(c.absorption.load(), phase.weight));
-            const auto attr = extract<1>(region.material());
+            const auto attr = region.material().albedo;
             out.write(id * 6u + 3u,
                       pack(runtime_field_value(tables, attr, Float3{float3{3e10f, 3e10f, 3e10f}}), Float{0.f}));
-            out.write(id * 6u + 4u, region.cell_value(UInt{0u}, 0));
-            out.write(id * 6u + 5u, region.cell_value(UInt{0u}, 1));
+            out.write(id * 6u + 4u, pack(region.cell(UInt{0u}).extinction_upper, region.cell(UInt{0u}).density_upper));
+            out.write(id * 6u + 5u, pack(region.cell(UInt{0u}).extinction_lower, region.cell(UInt{0u}).density_lower));
         };
         check(!kernel.build_error(), "runtime arena kernel recording failed");
-        check(kernel.captures().size() == 3, "runtime arena did not use fixed three descriptors");
+        check(kernel.captures().size() == 8, "runtime arena did not use fixed eight record resources");
         if (ir_nodes)
             check(kernel.ir_function().nodes.size() == ir_nodes, "runtime material IR grew with scene instance count");
         ir_nodes = kernel.ir_function().nodes.size();
@@ -735,7 +746,7 @@ void homogeneous_background(Device &device, Fixture &fixture) {
         using namespace sowilo::dsl::volume;
         TableRegion region(tables, UInt{0u});
         const auto p = Float3{float3{.5f, .5f, .5f}};
-        out.write(0u, pack(runtime_extinction(region, p, Float{1.f}), cast<float>(region.cell_count)));
+        out.write(0u, pack(runtime_extinction(region, p, Float{1.f}), cast<float>(region.medium.cell_count)));
     };
     auto shader = require(device.compile(kernel));
     CommandEncoder commands;
@@ -762,6 +773,7 @@ int main(int argc, char **argv) {
         }
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         if (selected == "all" || selected == "original") {
+            record_roundtrip(device, fixture);
             recording_capabilities(device, fixture);
             runtime_program(device, fixture);
             homogeneous_background(device, fixture);

@@ -1,44 +1,37 @@
 #pragma once
-#include "core/dsl_table.hpp"
+#include "core/dsl_math.hpp"
 #include "core/runtime_private_array.hpp"
 #include "field/field_record.hpp"
-#include "assets/asset_record.hpp"
+#include <runes/runtime/buffer.hpp>
 
 namespace sowilo {
 struct FieldRecordingCapabilities {
-    std::uint32_t field_opcode_mask = ~0u;
     std::uint32_t max_field_nodes = 64u;
-    bool nonconstant_fields = true;
-    bool may_have_field_opcode(unsigned opcode) const { return (field_opcode_mask & (1u << opcode)) != 0u; }
 };
-// Borrowed immutable buffers and field-local recording bounds. Constructing this
-// view does not record expressions, load metadata, or allocate device storage.
-struct FieldTableLayout {
-    TableDirectoryEntry assets, fields;
+struct FieldProgramResources {
+    runes::ImmutableBuffer<std::uint32_t> words;
+    runes::ImmutableBuffer<GridStorage> assets;
+    runes::ImmutableBuffer<FieldProgram> fields;
+    runes::ImmutableBuffer<FieldInstruction> instructions;
+    runes::ImmutableBuffer<FieldRampPoint> ramps;
 };
 struct FieldTableView {
-    const runes::Buffer<std::uint32_t> &words;
-    const runes::Buffer<runes::uint4> &meta;
-    const runes::Buffer<runes::float4> &values;
+    const FieldProgramResources &programs;
     const FieldRecordingCapabilities &recording;
-    FieldTableLayout layout;
 };
 } // namespace sowilo
 namespace sowilo::dsl::volume {
-inline Float3 table_transform(const FieldTableView &tables, U row, V3 p, bool point = true) {
-    const auto x = tables.values->read(row), y = tables.values->read(row + 1u), z = tables.values->read(row + 2u);
-    auto dot = [&](V4 r) {
-        Var<float> result =
-            extract<0>(p) * extract<0>(r) + extract<1>(p) * extract<1>(r) + extract<2>(p) * extract<2>(r);
-        if (point) result.store(result.load() + extract<3>(r));
-        return result.load();
+// Preserve the affine dot products and translation order used by ray/field queries.
+inline Float3 table_transform(Value<runes::float4x4> matrix, V3 p, bool point = true) {
+    const auto component = [&]<unsigned Row>() {
+        const auto axis = make_float3(extract<Row>(extract<0>(matrix)), extract<Row>(extract<1>(matrix)),
+                                      extract<Row>(extract<2>(matrix)));
+        const auto linear = dot(p, axis);
+        return point ? linear + extract<Row>(extract<3>(matrix)) : linear;
     };
-    return make_float3(dot(x), dot(y), dot(z));
+    return make_float3(component.template operator()<0>(), component.template operator()<1>(),
+                       component.template operator()<2>());
 }
-inline UInt4 table_asset(const FieldTableView &tables, U id) {
-    return tables.meta->read(tables.layout.assets.read(tables.meta) + id);
-}
-inline UInt4 table_field(const FieldTableView &tables, U id) {
-    return tables.meta->read(tables.layout.fields.read(tables.meta) + id);
-}
+inline auto table_asset(const FieldTableView &tables, U id) { return tables.programs.assets->read(id); }
+inline auto table_field(const FieldTableView &tables, U id) { return tables.programs.fields->read(id); }
 } // namespace sowilo::dsl::volume

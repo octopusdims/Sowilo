@@ -1,10 +1,12 @@
 # Runtime volume tables and aggregates
 
-The renderer uploads volume assets, fields, materials and regions into a fixed
-resource set. `VolumeResources::runtime` owns three pooled buffers (NanoVDB words,
-uint4 metadata and float4 values), a two-buffer physical aggregate, and a
-separate two-buffer emitter aggregate. Scene instance count changes uploaded
-rows rather than the number of descriptors or the recorded traversal loops.
+The renderer publishes ordinary registered records for assets, fields, medium
+programs, control cells, placed regions and emission proposals. `VolumeTables`
+owns eleven immutable buffers: NanoVDB words, grid descriptors, field programs,
+field instructions, ramp points, medium programs, control cells, the blackbody
+LUT, region records, emitter records and emission nodes. The two physical and
+two emitter aggregate buffers bring the resource set to fifteen buffers.
+Instance count changes records, not descriptors or recorded traversal loops.
 The legacy captured-region uploader remains available for low-level contract
 tests; renderer preparation uses `upload_compact_volumes`.
 
@@ -18,33 +20,39 @@ Builds may run in parallel; GPU checks remain sequential.
 FP32 scalar assets retain signed values, background and original transforms.
 Repeated bindings share asset bytes; field/material programs share when their
 query frame matches. Placement-dependent control cells may require distinct
-rows for differently scaled instances. Empty word/value buffers receive a
-dummy row so the fixed resource set is valid even for constant-only scenes.
-NanoVDB byte addresses currently use uint32, so the shared word arena must stay
-below 4 GiB; an oversized upload is rejected. Metadata/value addresses use rows.
+records for differently scaled instances. Empty tables retain zero logical
+elements; Sowilo does not invent dummy field/material/region records. NanoVDB
+byte addresses remain uint32, so the word arena must stay below 4 GiB. Every
+other cross-reference is a logical typed-record index, not a byte or float4-row
+offset. Runes determines alignment, field offsets, matrix layout and stride.
 
 The tables encode the existing six field operations and their verified ranges.
 Field programs have at most 64 nodes, evaluated in topological order using a
-fixed private array. This is the existing scene-field limit, not a limit on
+host-sized `runes::PrivateArray`. This is the existing scene-field limit, not a limit on
 scene assets or regions. Density hierarchies and material-composed extinction,
 control and signed residual bounds occupy separately addressed cell rows.
 Ordinary albedo and phase grids do not require density hierarchies.
 
-The validated, final tables also provide conservative capabilities for C++
-kernel recording: region kinds, field opcodes, constant fields, constant
-material roles and single/dual HG support. Recording omits paths that cannot
-execute, including absent material, density or thermal queries. The summary includes generated source
-regions and all packed materials; it never depends on a representative region.
-Manually assembled table views default to all capabilities. Uploaded tables
-must remain immutable or be uploaded again to recompute the summary.
-The opcode mask ORs every node in every validated field program. Remap and RGB
-branches are recorded only when present; the shared ramp branch remains when
-either scalar or color ramps occur. Dual-HG support similarly ORs every packed
-material, including materials beyond the queried region. Only an all-single-HG
-upload records the original single-lobe path directly. A manual table view
-defaults to all opcode branches and dual-HG support. These recording guards
-change no uploaded buffer count, physical query order, logical query statistics
-or random-stream draws.
+Host construction produces the same `RUNES_STRUCT` records that are published
+to the device. There is no packed metadata/value interchange table, column
+cache or second split-table upload. Region records contain a nested
+`MediumInstance`; the independent field/medium consumer does not import scene
+directories or Runtime into its CPU descriptions. `TableRegion` borrows resources
+and keeps one immutable record snapshot. Domain algorithms read named fields.
+
+Publication uses `create_immutable_buffer` once per resource. NanoVDB words use
+`opaque`; the other records use Runes' existing bounded-fact policy. Read-only
+shader access alone never promises immutable contents. Runes preserves field
+types and row associations, enforces the existing fact budget, and manages
+content-dependent cache reuse/invalidation. Host padding is absent from both
+uploads and cache identity. No renderer-side opcode, role or phase summary
+decides which physical branches exist.
+
+`volume_table_bytes` sums the actual Runes record strides and counts, including
+all eleven buffers. `volume_device_bytes` adds both aggregates. Allocator
+overhead is not included. The removed packed tables and projections contribute
+no bytes. These accounting changes are not a performance claim.
+
 The renderer also omits the volume scattering continuation when the uploaded
 conservative scattering support is empty. This avoids recording phase and
 connection code for purely absorbing media without changing their transport.
@@ -101,8 +109,9 @@ Density queries on a transport cursor retain three NanoVDB node/key cache
 levels per active slot across candidate points. After active-slot sorting or a
 reset, all levels are invalidated, so a new region cannot inherit another
 asset's node offsets. Each slot costs 48 bytes of private lane storage; physical
-allocation follows the existing 1/2/4/8/16/32/64 region buckets. Constant-only
-uploads and event-local phase queries do not allocate this extra storage.
+allocation uses the exact region count, clamped to the logical range 1..64.
+Transport cursors record the cache; event-local phase queries omit it because
+they do not reuse density samples. Dead storage elimination belongs to Runes.
 This trades private memory for fewer tree walks; counters and GPU measurements
 must be inspected separately before claiming an overall speedup.
 
@@ -110,8 +119,9 @@ More than 64 overlaps use complete deterministic streaming, with no truncated
 coefficient sum or substitute PDF. Phase events similarly cache up to 128 lobes
 from 64 scattering regions and stream the entire mixture on overflow. Sample,
 evaluate and PDF consume the same prepared component masses. Recording
-capabilities change allocation buckets and omit impossible branches without
-changing these logical capacities or physical support.
+bounds select exact private-array extents without changing these logical
+capacities or physical support. The compiler may remove unreachable branches
+and unused storage; prepared IR alone is not evidence of a device speedup.
 
 Finite inputs that overflow a required transformed frame, slab boundary
 subtraction or active local point
@@ -124,7 +134,7 @@ that case is distinct from invalid physical geometry.
 ## Emission proposals
 
 Source-only regions retain their independent support and zero-extinction
-capability. Thermal source evaluation uses local absorption. Packed source
+capability. Thermal source evaluation uses local absorption. Typed source
 proposal nodes retain their ordered global CDF intervals and octree masses.
 Sampling still consumes four independent source-stream draws.
 For grid sources with zero local extinction, the fallback collision rate

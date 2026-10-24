@@ -30,22 +30,20 @@ inline Float3 runtime_add_signed(V3 a, V3 b, bool upper) {
 template <class Value>
 inline void add_grid_extinction_bounds(GridExtinctionBounds &result, const Value &hi, const Value &lo,
                                        const Value &mean) {
-    result.heterogeneous_extinction_bound.store(runtime_add_upper(result.heterogeneous_extinction_bound.load(), xyz(hi)));
+    result.heterogeneous_extinction_bound.store(runtime_add_upper(result.heterogeneous_extinction_bound.load(), hi));
     result.heterogeneous_extinction_minimum.store(
-        runtime_add_lower(result.heterogeneous_extinction_minimum.load(), xyz(lo)));
-    result.heterogeneous_extinction_average.store(result.heterogeneous_extinction_average.load() + (xyz(mean)));
+        runtime_add_lower(result.heterogeneous_extinction_minimum.load(), lo));
+    result.heterogeneous_extinction_average.store(result.heterogeneous_extinction_average.load() + (mean));
 }
 template <class Region, class Upper>
 inline void add_uniform_varying_extinction(GridExtinctionBounds &result, const Region &region, const Upper &upper) {
     result.heterogeneous_extinction_bound.store(runtime_add_upper(result.heterogeneous_extinction_bound.load(), upper));
     result.heterogeneous_extinction_minimum.store(
         runtime_add_lower(result.heterogeneous_extinction_minimum.load(), region.extinction_lower()));
-    result.heterogeneous_extinction_average.store(
-        result.heterogeneous_extinction_average.load() +
-        (xyz(region.cell_value(UInt{0u}, volume_table::cell_extinction_mean))));
+    result.heterogeneous_extinction_average.store(result.heterogeneous_extinction_average.load() +
+                                                  (region.cell(UInt{0u}).extinction_mean));
 }
-template <class Region>
-inline void add_homogeneous_extinction(HomogeneousExtinction &result, const Region &region) {
+template <class Region> inline void add_homogeneous_extinction(HomogeneousExtinction &result, const Region &region) {
     result.homogeneous_extinction.store(result.homogeneous_extinction.load() + (region.extinction_proxy()));
 }
 } // namespace sowilo::dsl::volume

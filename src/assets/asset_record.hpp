@@ -1,8 +1,18 @@
 #pragma once
+#include <runes/struct.hpp>
+#include <vector>
 
-namespace sowilo::volume_table {
-inline constexpr unsigned asset_support_min = 1;
-inline constexpr unsigned asset_support_max = 2;
-// Asset meta: arena byte base, relative root byte, word count, value base.
-// Asset values: background/range min/range max, support min/max (density only).
-} // namespace sowilo::volume_table
+namespace sowilo {
+// NanoVDB retains its binary addressing at the asset boundary.
+struct GridStorage {
+    std::uint32_t base_byte{}, root_byte{}, word_count{};
+    float background{}, minimum{}, maximum{};
+    runes::float3 support_lower{}, support_upper{};
+};
+struct HostAssetTables {
+    std::vector<std::uint32_t> words;
+    std::vector<GridStorage> assets;
+};
+} // namespace sowilo
+RUNES_STRUCT(sowilo::GridStorage, base_byte, root_byte, word_count, background, minimum, maximum, support_lower,
+             support_upper);

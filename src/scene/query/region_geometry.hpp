@@ -20,9 +20,10 @@ struct RuntimeRayRegionGeometry {
     RuntimeRayRegionGeometry(const TableRegion &r, V3 o, V3 d, F limit, U medium = UInt{0u}, bool point = false)
         : region(r), origin(r.to_local(o)), direction(r.to_local(d, false)), exit(limit), point_query(point) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, !finite3(origin) | !finite3(direction) | !isfinite(limit));
-        intersects.store(((region.medium_id == 0u) | (region.medium_id == medium)) & !geometry_failed.load());
+        intersects.store(((region.record.medium_id == 0u) | (region.record.medium_id == medium)) &
+                         !geometry_failed.load());
         if_(!geometry_failed.load() & !region.has(volume_table::Unbounded), [&] {
-            const auto lo = xyz(region.support_min()), hi = xyz(region.support_max());
+            const auto lo = region.medium.support_lower, hi = region.medium.support_upper;
             if (point_query)
                 intersects.store(intersects.load() & table_contains(lo, hi, origin));
             else {
