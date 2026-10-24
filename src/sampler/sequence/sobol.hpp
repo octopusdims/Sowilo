@@ -87,11 +87,11 @@ namespace sowilo::dsl {
 class SobolSampler {
     runes::Var<std::uint32_t> seed_, pixel_, sample_, dimension_{0u};
     std::uint32_t high_;
-    runes::Buffer<std::uint32_t> directions_;
+    runes::ImmutableBuffer<std::uint32_t> directions_;
 
   public:
     SobolSampler(runes::UInt seed, runes::UInt pixel, runes::UInt sample, std::uint32_t high,
-                 runes::Buffer<std::uint32_t> directions)
+                 runes::ImmutableBuffer<std::uint32_t> directions)
         : seed_{seed}, pixel_{pixel}, sample_{sample}, high_{high}, directions_{directions} {}
 
     [[nodiscard]] runes::UInt next_raw() {

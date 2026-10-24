@@ -57,9 +57,25 @@ ImageResources upload_validated_images(const runes::Device &device, const std::v
     // Fixed allowance includes queue nodes, command objects, alignment and the
     // process-wide quantization tables. Image source assets and device destination
     // atlases are persistent scene memory, not preparation temporaries.
-    const auto metadata_bytes = (info.capacity() + levels.capacity()) * sizeof(runes::uint4) +
-                                transforms.capacity() * sizeof(runes::float4) +
-                                jobs.capacity() * sizeof(ImagePreparationJob) + (2u << 20);
+    const auto source_metadata_bytes =
+        (info.capacity() + levels.capacity()) * sizeof(runes::uint4) + transforms.capacity() * sizeof(runes::float4);
+    const auto srgb_bytes = packed_count ? srgb_decode_table().size() * sizeof(float) : 0u;
+    const auto metadata_payload =
+        (info.size() + levels.size()) * sizeof(runes::uint4) + transforms.size() * sizeof(runes::float4) + srgb_bytes;
+    const auto largest_metadata = std::max({info.size() * sizeof(runes::uint4), levels.size() * sizeof(runes::uint4),
+                                            transforms.size() * sizeof(runes::float4), srgb_bytes});
+    // Publication retains semantic words, canonical upload storage, command
+    // data and native staging. At most one previous command/staging pair can
+    // still be retiring after wait(). Include the retained words conservatively
+    // even though they become persistent resource data after publication.
+    valid(largest_metadata <= options.transient_bytes / 5 &&
+              metadata_payload <= options.transient_bytes - 5 * largest_metadata,
+          "immutable image metadata exceeds transient budget");
+    const auto publication_reservation = metadata_payload + 5 * largest_metadata;
+    valid(source_metadata_bytes <= options.transient_bytes - publication_reservation,
+          "immutable image metadata exceeds transient budget");
+    const auto metadata_bytes =
+        source_metadata_bytes + publication_reservation + jobs.capacity() * sizeof(ImagePreparationJob) + (2u << 20);
     // Vulkan's serial completion worker signals readiness just before releasing
     // its command/staging storage. Reserve one retiring batch as well: public
     // Submission::wait() guarantees completion, not allocator retirement.
@@ -84,16 +100,15 @@ ImageResources upload_validated_images(const runes::Device &device, const std::v
         std::min(workspace_limit, largest + (options.preparation_tasks == 2 ? second : 0));
     ImagePreparationQueue queue(workspace_reservation, queue_bytes);
     uploads.working_set(metadata_bytes + queue_bytes + workspace_reservation + retirement_reservation);
-    if (metrics) metrics->peak("texture_upload_retirement_reserve_bytes", retirement_reservation);
+    if (metrics) {
+        metrics->peak("texture_upload_retirement_reserve_bytes", retirement_reservation);
+        metrics->peak("texture_metadata_publication_reserve_bytes", publication_reservation);
+    }
     StartupTimer allocate{metrics, "texture_buffer_allocate"};
     for (std::uint64_t i = 0; i < packed_count; i += bank_size)
         result.packed.push_back(
             device.create_buffer<std::uint32_t>(std::min<std::uint64_t>(bank_size, packed_count - i)));
-    if (packed_count) result.srgb = device.create_buffer<float>(srgb_decode_table().size());
     if (float_count) result.pixels = device.create_buffer<runes::float4>(float_count);
-    result.info = device.create_buffer<runes::uint4>(info.size());
-    result.levels = device.create_buffer<runes::uint4>(levels.size());
-    result.transforms = device.create_buffer<runes::float4>(transforms.size());
     allocate.finish();
     queue.run(
         jobs, options.preparation_tasks,
@@ -118,11 +133,16 @@ ImageResources upload_validated_images(const runes::Device &device, const std::v
         },
         metrics);
     uploads.working_set(metadata_bytes + retirement_reservation);
-    uploads.upload(result.info, std::span<const runes::uint4>{info});
-    uploads.upload(result.levels, std::span<const runes::uint4>{levels});
-    uploads.upload(result.transforms, std::span<const runes::float4>{transforms});
-    if (packed_count) uploads.upload(result.srgb, std::span<const float>{srgb_decode_table()});
-    uploads.finish(); // Check every completion before callers can use these buffers.
+    uploads.finish(); // Check every completion before publishing the resources.
+    StartupTimer metadata_upload{metrics, "texture_metadata_upload"};
+    result.info = check_runes(device.create_immutable_buffer<runes::uint4>(info));
+    result.levels = check_runes(device.create_immutable_buffer<runes::uint4>(levels));
+    result.transforms = check_runes(device.create_immutable_buffer<runes::float4>(transforms));
+    if (packed_count) result.srgb = check_runes(device.create_immutable_buffer<float>(srgb_decode_table()));
+    if (metrics)
+        metrics->count("texture_upload_bytes", (info.size() + levels.size()) * sizeof(runes::uint4) +
+                                                   transforms.size() * sizeof(runes::float4) +
+                                                   (packed_count ? srgb_decode_table().size() * sizeof(float) : 0u));
     return result;
 }
 } // namespace detail

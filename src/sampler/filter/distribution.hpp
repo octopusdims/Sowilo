@@ -7,7 +7,7 @@ namespace sowilo {
 struct FilterDistribution {
     FilterSettings settings;
     // Unit interval CDF on the positive half of an even kernel.
-    runes::Buffer<float> cdf;
+    runes::ImmutableBuffer<float> cdf;
     float integral{1.f};
     static constexpr unsigned bins = 1024;
 };
@@ -27,7 +27,7 @@ inline FilterDistribution prepare_filter(const runes::Device &device, const Filt
     }
     for (auto &value : cdf) value = static_cast<float>(value / sum);
     cdf.back() = 1.f;
-    result.cdf = check_runes(device.create_buffer<float>(cdf));
+    result.cdf = check_runes(device.create_immutable_buffer<float>(cdf));
     return result;
 }
 } // namespace sowilo

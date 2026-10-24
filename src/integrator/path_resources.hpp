@@ -15,7 +15,7 @@ namespace sowilo {
 // Prepared once by the renderer. Integrators only consume these resources;
 // neither light identities nor sampler tables belong to a transport algorithm.
 struct PathResources : SceneResources {
-    runes::Buffer<runes::float4> camera;
+    runes::ImmutableBuffer<runes::float4> camera;
     bool thin_lens{};
     FilmResponse film;
     PreparedLightSampler light_sampler;

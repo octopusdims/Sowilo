@@ -50,7 +50,7 @@ namespace sowilo {
 class PreparedSampler {
     SamplerKind kind_{SamplerKind::Independent};
     std::uint64_t seed_{};
-    runes::Buffer<std::uint32_t> directions_;
+    runes::ImmutableBuffer<std::uint32_t> directions_;
 
     friend PreparedSampler prepare_sampler(const runes::Device &, SamplerKind, std::uint64_t);
 

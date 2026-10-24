@@ -265,6 +265,14 @@ void packed_images(Device &device) {
     const auto encoded = upload_images(device, packed, 16, nullptr,
                                        {.batch_bytes = 64, .max_in_flight = 2, .transient_bytes = 4u << 20});
     const auto reference = upload_images(device, floating);
+    check(encoded.info.state()->is_immutable() && encoded.levels.state()->is_immutable() &&
+              encoded.transforms.state()->is_immutable() && encoded.srgb.state()->is_immutable(),
+          "image metadata must be published as immutable resources");
+    check(!encoded.pixels.state()->is_immutable() && encoded.pixels.state()->immutable_words().empty(),
+          "read-only pixel access must not imply immutable content facts");
+    for (const auto &bank : encoded.packed)
+        check(!bank.state()->is_immutable() && bank.state()->immutable_words().empty(),
+              "asynchronously uploaded pixel banks must not carry immutable content facts");
     const auto serial =
         upload_images(device, packed, 16, nullptr,
                       {.batch_bytes = 64, .max_in_flight = 2, .transient_bytes = 4u << 20, .preparation_tasks = 1});
@@ -399,6 +407,23 @@ void packed_images(Device &device) {
                                 {.batch_bytes = (maximum / 4) & ~std::size_t{3}, .transient_bytes = maximum});
         },
         "budget");
+}
+void metadata_budget(Device &device) {
+    // Sharing a single texel does not eliminate per-view immutable metadata.
+    // Its canonical, command and staging copies must fit before any upload.
+    std::vector<ImageTexture> many_views(8192);
+    many_views[0].image = {1, 1, {{.2f, .4f, .6f}}};
+    for (std::size_t i = 1; i < many_views.size(); ++i) many_views[i].shared_pixels = 0;
+    rejects(
+        [&] { (void)upload_images(device, many_views, 16, nullptr, {.batch_bytes = 64, .transient_bytes = 3u << 20}); },
+        "budget");
+    StartupMetrics metrics;
+    const auto views =
+        upload_images(device, many_views, 16, &metrics, {.batch_bytes = 64, .transient_bytes = 4u << 20});
+    check(views.info.size() == many_views.size() && views.pixels.size() == 1,
+          "metadata budgeting changed shared image storage");
+    check(metrics.snapshot().counts.at("texture_preparation_peak_bytes") <= (4u << 20),
+          "immutable metadata publication exceeded the preparation budget");
 }
 void upload_batches(Device &device) {
     StartupMetrics metrics;
@@ -564,6 +589,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         run(device);
         packed_images(device);
+        metadata_budget(device);
         upload_batches(device);
         preparation_queue();
         std::cout << checks << " texture graph checks passed\n";

@@ -61,9 +61,9 @@ PowerLightDistribution prepare_power(const runes::Device &device, const LightSel
         self(self, link[1], probability * (1.f - probabilities[node]));
     };
     accumulate(accumulate, result.root, 1.f);
-    result.links = check_runes(device.create_buffer<runes::uint4>(links));
-    result.left_probability = check_runes(device.create_buffer<float>(probabilities));
-    result.pmf = check_runes(device.create_buffer<float>(pmf));
+    result.links = check_runes(device.create_immutable_buffer<runes::uint4>(links));
+    result.left_probability = check_runes(device.create_immutable_buffer<float>(probabilities));
+    result.pmf = check_runes(device.create_immutable_buffer<float>(pmf));
     return result;
 }
 
@@ -79,7 +79,8 @@ BvhLightDistribution prepare_bvh(const runes::Device &device, const LightSelecti
         {std::abs(lo[0]), std::abs(lo[1]), std::abs(lo[2]), std::abs(hi[0]), std::abs(hi[1]), std::abs(hi[2]), 1e-10f});
     for (const auto &light : lights.lights)
         for (const auto p : {light.lower, light.upper})
-            result.coordinate_scale = std::max({result.coordinate_scale, std::abs(p[0]), std::abs(p[1]), std::abs(p[2])});
+            result.coordinate_scale =
+                std::max({result.coordinate_scale, std::abs(p[0]), std::abs(p[1]), std::abs(p[2])});
     const auto power = normalized_power(lights);
     struct Item {
         Vec3 lower, upper;
@@ -139,10 +140,10 @@ BvhLightDistribution prepare_bvh(const runes::Device &device, const LightSelecti
         return index;
     };
     result.root = build(build, 0, items.size(), invalid_light_id);
-    result.lower_power = check_runes(device.create_buffer<runes::float4>(lower_power));
-    result.upper = check_runes(device.create_buffer<runes::float4>(upper_bounds));
-    result.links = check_runes(device.create_buffer<runes::uint4>(links));
-    result.leaves = check_runes(device.create_buffer<std::uint32_t>(leaves));
+    result.lower_power = check_runes(device.create_immutable_buffer<runes::float4>(lower_power));
+    result.upper = check_runes(device.create_immutable_buffer<runes::float4>(upper_bounds));
+    result.links = check_runes(device.create_immutable_buffer<runes::uint4>(links));
+    result.leaves = check_runes(device.create_immutable_buffer<std::uint32_t>(leaves));
     return result;
 }
 } // namespace

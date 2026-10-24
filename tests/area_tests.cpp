@@ -136,6 +136,15 @@ void receiver_reference_contracts(Device &device) {
     const auto geometry = upload_geometry(device, host);
     const auto light_data = make_scene_light_set(host, {});
     const auto lights = upload_light_set(device, light_data, {});
+    check(lights.references.state()->is_immutable() && lights.triangle_lights.state()->is_immutable() &&
+              lights.area.triangles.state()->is_immutable() && lights.area.instance_offsets.state()->is_immutable() &&
+              lights.area.emission.state()->is_immutable() && lights.area.inverse_area.state()->is_immutable() &&
+              lights.analytic_position.state()->is_immutable() && lights.analytic_direction.state()->is_immutable() &&
+              lights.analytic_intensity.state()->is_immutable(),
+          "prepared lights must publish immutable resources, not just read-only bindings");
+    check(lights.area.emission.state()->immutable_words().size() == light_data.triangle_emission.size() * 4 &&
+              lights.area.inverse_area.state()->immutable_words().size() == light_data.triangle_inverse_area.size(),
+          "small emission and inverse-area tables must retain their compiler facts");
     const auto sampler = prepare_light_sampler(device, light_data, LightSamplerKind::Uniform);
     std::array<std::vector<float4>, 2> values;
     constexpr unsigned count = 64, rows = 6;

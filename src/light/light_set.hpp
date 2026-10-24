@@ -5,7 +5,6 @@
 #include "light/analytic.hpp"
 #include "light/environment_distribution.hpp"
 
-
 namespace sowilo {
 // This is the sole assignment of light IDs. Each nonblack emitting triangle is
 // one area light; nonblack analytic lights have one ID each. An enabled
@@ -27,10 +26,10 @@ struct LightResources {
     AreaLightResources area;
     EnvironmentResources environment;
     // Light ID -> {LightKind, index within that kind}; area record -> light ID.
-    runes::Buffer<runes::uint2> references;
-    runes::Buffer<std::uint32_t> triangle_lights;
+    runes::ImmutableBuffer<runes::uint2> references;
+    runes::ImmutableBuffer<std::uint32_t> triangle_lights;
     std::uint32_t analytic_count{};
-    runes::Buffer<runes::float4> analytic_position, analytic_direction, analytic_intensity;
+    runes::ImmutableBuffer<runes::float4> analytic_position, analytic_direction, analytic_intensity;
 };
 
 [[nodiscard]] LightResources upload_light_set(const runes::Device &, const HostLightSet &,

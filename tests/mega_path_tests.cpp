@@ -604,7 +604,7 @@ void area_pdf_overflow_failure(runes::Device &device) {
     const auto triangles = check_runes(resources.lights.area.triangles.download());
     for (std::size_t i = 0; i < densities.size(); ++i)
         if (triangles[i][0] == 1u) densities[i] = std::numeric_limits<float>::max();
-    resources.lights.area.inverse_area = check_runes(device.create_buffer<float>(densities));
+    resources.lights.area.inverse_area = check_runes(device.create_immutable_buffer<float>(densities));
     PathRenderer failed_pdf{device, reachable_scene, resources, 8, 8, settings};
     (void)failed_pdf.render_batch(4);
     rejects([&] { (void)failed_pdf.film(); }, "failed MIS light PDF was exported");

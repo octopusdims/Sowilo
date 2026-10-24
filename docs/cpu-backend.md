@@ -17,17 +17,17 @@ OpenVDB libraries using `/MD`.
 
 ```sh
 sowilo scenes/cornell_box/scene.json --backend cpu --cpu-threads 8 \
-  --cpu-cache out/cpu-cache --size 640 640 --spp 256 --depth 8 \
+  --size 640 640 --spp 256 --depth 8 \
   --preview --path out/cornell-cpu --film exr
 ```
 
-`--cpu-threads 0` uses hardware concurrency; the default cache path is empty,
-disabling disk caching. The flags also apply when automatic GPU selection falls
-back to CPU. Render records contain the selected backend and CPU configuration.
+`--cpu-threads 0` (the default) uses hardware concurrency. The thread setting also
+applies when automatic GPU selection falls back to CPU. Sowilo does not enable
+the persistent native object cache. Render records contain the selected backend
+and requested CPU thread count.
 LLVM lowering, cache lookup, optimization and native code generation/linking are
-reported separately when available. Verified object-cache hits skip O3 and native
-code generation while preserving optimized LLVM diagnostics. Fast math remains
-disabled by the renderer.
+reported separately when available. Compiler optimization is always enabled and
+fast math remains disabled by the renderer.
 
 Independent CPU kernels without private arrays compile as masked SIMD programs
 automatically. Runes selects the FP32 lane count from the host ISA: 16 for
@@ -50,8 +50,8 @@ cache hits, so scalar fallbacks remain visible. Native width is a compiler polic
 not a guarantee of speedup.
 Vectorizing private-array kernels currently increases compilation and execution
 cost in the volume regression workloads, so this optimization excludes them.
-Compare both startup and steady rendering cost; the existing object cache can
-amortize compilation on repeated identical kernels.
+Compare both startup and steady rendering cost. Runes exposes object caching to
+library consumers, but Sowilo renders use fresh compilation in each process.
 
 ## Preview
 

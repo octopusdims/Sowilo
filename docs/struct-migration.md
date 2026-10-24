@@ -39,3 +39,11 @@ may name `ImmutableBuffer<T>` when ownership/update constraints matter. Content
 specialization remains a separate Runes policy: `opaque` forbids it, budgets stay
 bounded, field facts retain row correlation, and semantic cache identity excludes
 host padding. See [Runes structs](../src/runes/docs/structs.md).
+
+Camera, light and sampling-table resources are published as immutable.
+Image view/mip metadata and the sRGB decode table are immutable;
+pixel banks keep bounded asynchronous uploads and ordinary read-only captures.
+Metadata publication is included in the existing transient-memory budget.
+The application retains `--cpu-threads` and removes the experimental
+`--cpu-cache` and `--ir-optimization` switches. Runes library policy controls
+and its optimization-on/off contract tests remain available.

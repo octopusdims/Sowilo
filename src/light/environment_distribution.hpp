@@ -24,9 +24,9 @@ struct EnvironmentResources {
     std::uint32_t width{}, height{}, alias_count{};
     std::array<float, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
     EnvironmentProjection projection{EnvironmentProjection::LatLong};
-    runes::Buffer<runes::float4> radiance_pdf;
-    runes::Buffer<float> alias_probability;
-    runes::Buffer<std::uint32_t> alias;
+    runes::ImmutableBuffer<runes::float4> radiance_pdf;
+    runes::ImmutableBuffer<float> alias_probability;
+    runes::ImmutableBuffer<std::uint32_t> alias;
 };
 struct EnvironmentSample {
     Vec3 wi{}, radiance{};

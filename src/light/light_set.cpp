@@ -11,7 +11,8 @@ LightSetPreparation::LightSetPreparation() {
     result_.scene_upper = {-inf, -inf, -inf};
 }
 std::uint32_t LightSetPreparation::add_instance(const Mesh &mesh, const Bounds &local_bounds,
-    const Mat4 &object_to_world, Vec3 velocity, float shutter_open, float shutter_close) {
+                                                const Mat4 &object_to_world, Vec3 velocity, float shutter_open,
+                                                float shutter_close) {
     const auto index = static_cast<std::uint32_t>(result_.instance_offsets.size());
     result_.instance_offsets.push_back(invalid_light_id);
     if (!mesh.vertices.empty()) {
@@ -29,8 +30,9 @@ std::uint32_t LightSetPreparation::add_instance(const Mesh &mesh, const Bounds &
     }
     return index;
 }
-void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh &mesh,
-    const Mat4 &object_to_world, Vec3 velocity, float shutter_open, float shutter_close, const AreaEmitter &emitter) {
+void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh &mesh, const Mat4 &object_to_world,
+                                           Vec3 velocity, float shutter_open, float shutter_close,
+                                           const AreaEmitter &emitter) {
     if (!finite(emitter.radiance) || emitter.radiance[0] < 0 || emitter.radiance[1] < 0 || emitter.radiance[2] < 0)
         throw std::invalid_argument("area emitter radiance must be finite and nonnegative");
     const double luminance = sowilo::luminance(emitter.radiance);
@@ -48,14 +50,13 @@ void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh
         if (!(area > 0.f) || !std::isfinite(area) || !std::isfinite(1.f / area))
             throw std::invalid_argument("area emitter has invalid world-space area");
         const auto p = transform_point(m, a), q = transform_point(m, b), r = transform_point(m, c);
-        const auto offset0 = velocity * shutter_open,
-                   offset1 = velocity * shutter_close;
+        const auto offset0 = velocity * shutter_open, offset1 = velocity * shutter_close;
         const auto lo = min(p, min(q, r)) + min(offset0, offset1), hi = max(p, max(q, r)) + max(offset0, offset1);
         const auto light_id = static_cast<std::uint32_t>(result_.lights.size());
         const auto area_index = static_cast<std::uint32_t>(result_.area_triangles.size());
         result_.area_triangles.push_back({instance_id, primitive});
         result_.lights.push_back({LightKind::Area, area_index, lo, hi,
-                                 area * std::numbers::pi * luminance * (emitter.double_sided ? 2. : 1.)});
+                                  area * std::numbers::pi * luminance * (emitter.double_sided ? 2. : 1.)});
         result_.triangle_lights.push_back(light_id);
         result_.triangle_emission.push_back(
             {emitter.radiance[0], emitter.radiance[1], emitter.radiance[2], emitter.double_sided ? 1.f : 0.f});
@@ -69,7 +70,7 @@ void LightSetPreparation::include_volume_corner(Vec3 p) {
     has_bounds_ = true;
 }
 HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
-                                       const EnvironmentDistribution &environment) && {
+                                         const EnvironmentDistribution &environment) && {
     if (!has_bounds_) {
         result_.scene_lower = {-1, -1, -1};
         result_.scene_upper = {1, 1, 1};
@@ -93,7 +94,8 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
         }
         const auto index = static_cast<std::uint32_t>(result_.analytic_position.size());
         result_.lights.push_back({LightKind::Analytic, index, lo, hi, power});
-        result_.analytic_position.push_back({light.position[0], light.position[1], light.position[2], float(light.kind)});
+        result_.analytic_position.push_back(
+            {light.position[0], light.position[1], light.position[2], float(light.kind)});
         result_.analytic_direction.push_back({direction[0], direction[1], direction[2], outer});
         result_.analytic_intensity.push_back({light.intensity[0], light.intensity[1], light.intensity[2], inner});
     }
@@ -104,9 +106,10 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
         const double radius2 = std::max((dx * dx + dy * dy + dz * dz) * .25, 1e-12);
         result_.environment_id = static_cast<std::uint32_t>(result_.lights.size());
         result_.lights.push_back({LightKind::Environment, 0u, result_.scene_lower, result_.scene_upper,
-                                 environment.integral * std::numbers::pi * radius2});
+                                  environment.integral * std::numbers::pi * radius2});
     }
-    if (result_.lights.size() > (1u << 24)) throw std::invalid_argument("light count exceeds supported selection range");
+    if (result_.lights.size() > (1u << 24))
+        throw std::invalid_argument("light count exceeds supported selection range");
     return std::move(result_);
 }
 
@@ -120,26 +123,27 @@ LightResources upload_light_set(const runes::Device &device, const HostLightSet 
     result.environment = upload_environment(device, environment);
     result.analytic_count = static_cast<std::uint32_t>(host.analytic_position.size());
     if (result.analytic_count) {
-        result.analytic_position = check_runes(device.create_buffer<runes::float4>(host.analytic_position));
-        result.analytic_direction = check_runes(device.create_buffer<runes::float4>(host.analytic_direction));
-        result.analytic_intensity = check_runes(device.create_buffer<runes::float4>(host.analytic_intensity));
+        result.analytic_position = check_runes(device.create_immutable_buffer<runes::float4>(host.analytic_position));
+        result.analytic_direction = check_runes(device.create_immutable_buffer<runes::float4>(host.analytic_direction));
+        result.analytic_intensity = check_runes(device.create_immutable_buffer<runes::float4>(host.analytic_intensity));
     }
     result.area.count = static_cast<std::uint32_t>(host.area_triangles.size());
     if (result.area.count) {
-        result.area.instance_offsets = check_runes(device.create_buffer<std::uint32_t>(host.instance_offsets));
-        result.area.triangles = check_runes(device.create_buffer<runes::uint2>(host.area_triangles));
-        result.area.emission = check_runes(device.create_buffer<runes::float4>(host.triangle_emission));
-        result.area.inverse_area = check_runes(device.create_buffer<float>(host.triangle_inverse_area));
+        result.area.instance_offsets =
+            check_runes(device.create_immutable_buffer<std::uint32_t>(host.instance_offsets));
+        result.area.triangles = check_runes(device.create_immutable_buffer<runes::uint2>(host.area_triangles));
+        result.area.emission = check_runes(device.create_immutable_buffer<runes::float4>(host.triangle_emission));
+        result.area.inverse_area = check_runes(device.create_immutable_buffer<float>(host.triangle_inverse_area));
     }
     if (result.count) {
         std::vector<runes::uint2> references;
         references.reserve(host.lights.size());
         for (const auto &light : host.lights)
             references.push_back({static_cast<std::uint32_t>(light.kind), light.index});
-        result.references = check_runes(device.create_buffer<runes::uint2>(references));
+        result.references = check_runes(device.create_immutable_buffer<runes::uint2>(references));
     }
     if (!host.triangle_lights.empty())
-        result.triangle_lights = check_runes(device.create_buffer<std::uint32_t>(host.triangle_lights));
+        result.triangle_lights = check_runes(device.create_immutable_buffer<std::uint32_t>(host.triangle_lights));
     return result;
 }
 } // namespace sowilo

@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
     }
     try {
         runes::Context context;
-        register_native_backends(context, cli.render.cpu_threads, cli.render.cpu_cache);
+        register_native_backends(context, cli.render.cpu_threads);
         switch (cli.command) {
         case Command::Help:
             std::cout << render_usage();

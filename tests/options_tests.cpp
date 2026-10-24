@@ -36,14 +36,23 @@ int main() {
               "explicit automatic backend");
         check(parse({"a.json", "--backend", "metal"}).backend == "metal", "explicit Metal backend");
         check(parse({"a.json", "--backend", "vulkan"}).backend == "vulkan", "explicit Vulkan backend");
-        const auto cpu = parse({"a.json", "--backend", "cpu", "--cpu-threads", "3", "--cpu-cache", "cache/native"});
-        check(cpu.backend == "cpu" && cpu.cpu_threads == 3 && cpu.cpu_cache == "cache/native",
-              "CPU backend and compilation options");
+        const auto cpu = parse({"a.json", "--backend", "cpu", "--cpu-threads", "3"});
+        check(cpu.backend == "cpu" && cpu.cpu_threads == 3, "CPU backend and worker thread count");
         check(parse({"a.json", "--backend", "cpu", "--cpu-threads", "0"}).cpu_threads == 0,
               "CPU options accept automatic thread count");
         rejects({"a.json", "--cpu-threads", "-1"});
         rejects({"a.json", "--cpu-threads", "4294967296"});
-        rejects({"a.json", "--cpu-cache", ""});
+        rejects({"a.json", "--cpu-cache", "cache/native"});
+        rejects({"a.json", "--ir-optimization", "on"});
+        rejects({"a.json", "--ir-optimization", "off"});
+        for (const bool all : {false, true}) {
+            const auto usage = sowilo::render_usage(all);
+            check(usage.find("--cpu-cache") == std::string::npos &&
+                      usage.find("--ir-optimization") == std::string::npos,
+                  "help exposes experimental compiler options");
+        }
+        check(sowilo::render_usage(true).find("--cpu-threads") != std::string::npos,
+              "CPU worker thread option is missing from advanced help");
         check(sowilo::plan_render_output(defaults, {}, "render.log").beauty ==
                   std::filesystem::path("out/scene/scene.ppm"),
               "default output directory");

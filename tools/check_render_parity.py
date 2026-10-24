@@ -17,6 +17,22 @@ def startup_contract_counts(counts):
     return {key: value for key, value in counts.items()
             if key not in {"texture_upload_waits", "texture_upload_budget_waits"}}
 
+def compare_startup_counts(reference, candidate, changes=None):
+    """Accept only documented, exact per-counter transitions; keep all others exact."""
+    previous, current = startup_contract_counts(reference), startup_contract_counts(candidate)
+    for key, change in (changes or {}).items():
+        if (not isinstance(change, dict) or set(change) != {"reference", "candidate", "reason"} or
+                not isinstance(change["reason"], str) or not change["reason"].strip()):
+            raise ValueError(f"{key}: startup change requires exact values and a reason")
+        if key not in previous and key not in current:
+            raise ValueError(f"{key}: startup change names an absent counter")
+        if previous.get(key) != change["reference"] or current.get(key) != change["candidate"]:
+            raise ValueError(f"{key}: startup counts do not match the documented change")
+        previous.pop(key, None)
+        current.pop(key, None)
+    if previous != current:
+        raise ValueError("startup_counts differ from the reference")
+
 
 def compare_manifests(reference, candidate):
     if (reference.get("format") != candidate["format"] or not reference.get("passed") or

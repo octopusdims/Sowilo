@@ -25,7 +25,6 @@ struct Option {
 constexpr std::array options{
     Option{"--backend", "NAME", "auto (default), vulkan, metal or cpu", 1},
     Option{"--cpu-threads", "N", "CPU worker threads (0: automatic)", 1, true},
-    Option{"--cpu-cache", "DIR", "CPU native object cache (disabled by default)", 1, true},
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
     Option{"--depth", "N", "Max scattering events", 1},
@@ -209,8 +208,6 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
                     throw std::invalid_argument("--backend must be auto, vulkan, metal or cpu");
             } else if (arg == "--cpu-threads") {
                 o.cpu_threads = integer(take(), arg, true);
-            } else if (arg == "--cpu-cache") {
-                o.cpu_cache = require_path(arg, take());
             } else {
                 render_option = true;
                 apply_render_option(o, arg, args, i);
@@ -229,8 +226,11 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         throw std::invalid_argument("this diagnostic command does not accept a scene");
     if (!within_pixel_index_limits(o.width, o.height) || !within_image_encoder_limits(o.width, o.height))
         throw std::invalid_argument("image dimensions exceed pixel or encoder limits");
-    try { validate_configured_path_depth(o.depth); }
-    catch (const std::invalid_argument &error) { throw std::invalid_argument("--depth " + std::string(error.what())); }
+    try {
+        validate_configured_path_depth(o.depth);
+    } catch (const std::invalid_argument &error) {
+        throw std::invalid_argument("--depth " + std::string(error.what()));
+    }
 
     validate_volume_direct_sampling(o);
     if (o.output_name && !is_file_name(*o.output_name))

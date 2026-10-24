@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
-from check_render_parity import compare_manifests
+from check_render_parity import compare_manifests, compare_startup_counts
 
 
 class RenderParityContracts(unittest.TestCase):
@@ -45,6 +45,26 @@ class RenderParityContracts(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, key):
                     compare_manifests(self.reference, bad)
 
+    def test_documented_resource_transition_is_exact_and_narrow(self):
+        previous = {"volume_buffers": 3, "volume_bytes": 128, "rng_dimensions": 8}
+        current = {"volume_buffers": 10, "volume_bytes": 240, "rng_dimensions": 8}
+        changes = {
+            "volume_buffers": {"reference": 3, "candidate": 10, "reason": "Seven typed immutable columns"},
+            "volume_bytes": {"reference": 128, "candidate": 240, "reason": "Seven 16-byte singleton rows"}}
+        compare_startup_counts(previous, current, changes)
+        with self.assertRaises(ValueError):
+            compare_startup_counts(previous, dict(current, rng_dimensions=9), changes)
+        with self.assertRaises(ValueError):
+            compare_startup_counts(previous, dict(current, volume_buffers=11), changes)
+        with self.assertRaises(ValueError):
+            compare_startup_counts(previous, current)
+        invalid = copy.deepcopy(changes)
+        invalid["volume_buffers"]["reason"] = ""
+        with self.assertRaises(ValueError):
+            compare_startup_counts(previous, current, invalid)
+        with self.assertRaises(ValueError):
+            compare_startup_counts(previous, current, dict(changes, missing={
+                "reference": None, "candidate": None, "reason": "Not an actual resource"}))
 
 if __name__ == "__main__":
     unittest.main()

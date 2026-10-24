@@ -41,6 +41,7 @@ void configuration_tests() {
     using namespace sowilo;
     RenderOptions options;
     options.scene = std::filesystem::path{u8"scenes/场景.json"};
+    options.cpu_threads = 3;
     options.width = 320;
     options.height = 240;
     options.volume_direct_sampling = VolumeDirectSamplingKind::Collision;
@@ -59,8 +60,10 @@ void configuration_tests() {
                           .aovs = {{Aov::Shadow, "out/shadow.exr"}, {Aov::NsRaw, "out/ns-raw.exr"}}};
     const auto config = render_configuration(options, scene, plan);
     for (const auto key : {"manifold_method", "manifold_seed_points", "sms_trial_batch", "sms_allocation_probes",
-                           "transmittance_parameters", "functional_sampling"})
+                           "transmittance_parameters", "functional_sampling", "ir_optimization"})
         check(!config.contains(key), "baseline record exposes experiment-only configuration");
+    check(config.at("cpu") == nlohmann::json{{"requested_threads", 3}},
+          "CPU configuration must retain threads without experimental cache settings");
     check(config.at("volume_control") == nlohmann::json{{"kind", "constant"}, {"grid", "bounds"}},
           "baseline control metadata must retain its fixed semantics without experimental fields");
     const auto path_bytes = std::filesystem::absolute(options.scene).generic_u8string();

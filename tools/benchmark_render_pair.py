@@ -8,7 +8,7 @@ from pathlib import Path
 import statistics
 import subprocess
 import time
-from check_render_parity import startup_contract_counts
+from check_render_parity import compare_startup_counts
 from compare_pfm import compare as compare_pfm
 
 
@@ -101,7 +101,7 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     binaries = {name: getattr(args, name).resolve() for name in ("reference", "candidate")}
-    groups = ("cold", "cached") if args.backend == "cpu" else ("driver-warm",)
+    groups = ("uncached",) if args.backend == "cpu" else ("driver-warm",)
     report = {"format": "sowilo.render-pair-performance", "passed": False,
               "binaries": {name: {"path": str(path), "sha256": digest(path)} for name, path in binaries.items()},
               "settings": {"image_comparison": args.image_comparison,
@@ -113,7 +113,7 @@ def main():
                            "validation_environment": {key: os.environ.get(key) for key in (
                                "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
                            "groups": list(groups), "cache_policy": (
-                               "CPU object cache disabled / verified hits, separate cache per binary"
+                               "Fresh process per run; CPU object cache disabled"
                                if args.backend == "cpu" else
                                "Fresh process/pipeline per run; driver cache is opaque and warmed, not cleared or claimed cold")},
               "inputs": {str(Path(path).resolve()): digest(Path(path)) for case in cases
@@ -122,7 +122,6 @@ def main():
     try:
         for case in cases:
             for group in groups:
-                cached = group == "cached"
                 rows = {name: [] for name in binaries}
                 # One warmup per binary/group, then seven alternating measured pairs.
                 for sample in range(-1, args.samples):
@@ -134,8 +133,6 @@ def main():
                                    "--size", *map(str, args.size), "--spp", str(args.spp),
                                    "--depth", "4", "--seed", "20261013", *case.get("arguments", []),
                                    "--film", "pfm", "--path", str(folder), "--out", "image"]
-                        if cached:
-                            command += ["--cpu-cache", str(args.output / f"cache-{case['name']}-{name}")]
                         if args.backend == "cpu":
                             command += ["--cpu-threads", str(args.threads)]
                         start, peak = time.perf_counter(), None
@@ -161,8 +158,10 @@ def main():
                                 record["backend"] != args.backend):
                             raise RuntimeError(f"invalid render: {folder}")
                         kernel, timing = record["kernel_preparation"], record["timing"]
+                        if not kernel["optimization_enabled"]:
+                            raise RuntimeError(f"unexpected shared optimization policy: {folder}")
                         hit = kernel["backend_compile_stages"]["cpu_object_cache_hit"] if args.backend == "cpu" else None
-                        if args.backend == "cpu" and sample >= 0 and hit != cached:
+                        if args.backend == "cpu" and hit:
                             raise RuntimeError(f"unexpected object cache status: {folder}")
                         row = {"case": case["name"], "group": group, "binary": name, "sample": sample,
                                "command": command, "record": str(folder / "image.json"),
@@ -175,6 +174,7 @@ def main():
                                              if all(value.get("gpu_ms") is not None for value in timing["submissions"])
                                              else None),
                                "backend_compile_ms": kernel["backend_lowering_and_compile_cpu_ms"],
+                               "compile_ms": timing["preparation_phases_cpu_ms"]["compile_kernel"],
                                "scene_load_ms": timing["scene_load_cpu_ms"],
                                "scene_upload_build_ms": timing["scene_upload_build_cpu_ms"],
                                "prepare_render_resources_ms": timing["preparation_phases_cpu_ms"]["prepare_render_resources"],
@@ -201,11 +201,12 @@ def main():
                 for key in ("device", "numerics", "optimization_enabled"):
                     if len({json.dumps(row[key], sort_keys=True) for values in rows.values() for row in values}) != 1:
                         raise RuntimeError(f"{key} parity failed: {case['name']} {group}")
-                if len({json.dumps(startup_contract_counts(row["startup_counts"]), sort_keys=True)
-                        for values in rows.values() for row in values}) != 1:
-                    raise RuntimeError(f"startup contract counts differ: {case['name']} {group}")
+                for previous in rows["reference"]:
+                    for current in rows["candidate"]:
+                        compare_startup_counts(previous["startup_counts"], current["startup_counts"],
+                                               case.get("startup_changes"))
                 comparison = {"case": case["name"], "group": group, "metrics": {}}
-                for metric in ("render_ms", "device_ms", "backend_compile_ms", "recording_ms", "wall_ms",
+                for metric in ("render_ms", "device_ms", "compile_ms", "backend_compile_ms", "recording_ms", "wall_ms",
                                "first_completed_ms", "peak_working_set_bytes", "scene_load_ms",
                                "scene_upload_build_ms", "prepare_render_resources_ms"):
                     if any(row[metric] is None for values in rows.values() for row in values):
@@ -214,7 +215,8 @@ def main():
                     old = result["reference"]["median"]
                     result["candidate_change_percent"] = (result["candidate"]["median"] / old - 1) * 100 if old else None
                     comparison["metrics"][metric] = result
-                    threshold = {"render_ms": 5, "backend_compile_ms": 10, "first_completed_ms": 10}.get(metric)
+                    threshold = {"render_ms": 5, "compile_ms": 10, "backend_compile_ms": 10,
+                                 "first_completed_ms": 10}.get(metric)
                     if threshold and result["candidate_change_percent"] is not None and result["candidate_change_percent"] > threshold:
                         report["investigate"].append({"case": case["name"], "group": group, "metric": metric,
                                                       "change_percent": result["candidate_change_percent"]})

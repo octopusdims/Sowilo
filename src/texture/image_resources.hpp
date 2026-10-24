@@ -10,10 +10,13 @@ struct ImageResources {
     // Views: {base width, base height, first level, level count}.
     // Levels: {width, height, first texel, encoding: 0=float, 1=linear8, 2=sRGB8;
     // bit 2 marks a packed alpha plane, otherwise coverage is one}.
-    runes::Buffer<runes::uint4> info, levels;
-    runes::Buffer<runes::float4> transforms, pixels;
+    runes::ImmutableBuffer<runes::uint4> info, levels;
+    runes::ImmutableBuffer<runes::float4> transforms;
+    // Pixel banks are initialized through bounded asynchronous upload batches.
+    // Shader consumers bind them read-only; their contents are not compiler facts.
+    runes::Buffer<runes::float4> pixels;
     std::vector<runes::Buffer<std::uint32_t>> packed;
-    runes::Buffer<float> srgb;
+    runes::ImmutableBuffer<float> srgb;
     std::uint32_t bank_size{1u << 27}; // 512 MiB per bank; no multi-GiB descriptor ranges.
 };
 
