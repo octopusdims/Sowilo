@@ -1,12 +1,14 @@
 """Alternate rebuilt baseline/candidate renders under a declared backend/cache policy."""
 import argparse
 import ctypes
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import statistics
 import subprocess
+import sys
 import time
 from check_render_parity import compare_startup_counts
 from compare_pfm import compare as compare_pfm
@@ -16,7 +18,47 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+class MacRusage(ctypes.Structure):
+    # Public Darwin rusage_info_v4 layout, verified against the SDK's sizeof
+    # (296) and ri_lifetime_max_phys_footprint offset (240).
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(name, ctypes.c_uint64) for name in (
+        "user_time system_time pkg_idle_wkups interrupt_wkups pageins wired_size resident_size "
+        "phys_footprint proc_start_abstime proc_exit_abstime child_user_time child_system_time "
+        "child_pkg_idle_wkups child_interrupt_wkups child_pageins child_elapsed_abstime "
+        "diskio_bytesread diskio_byteswritten cpu_time_qos_default cpu_time_qos_maintenance "
+        "cpu_time_qos_background cpu_time_qos_utility cpu_time_qos_legacy cpu_time_qos_user_initiated "
+        "cpu_time_qos_user_interactive billed_system_time serviced_system_time logical_writes "
+        "lifetime_max_phys_footprint instructions cycles billed_energy serviced_energy "
+        "interval_max_phys_footprint runnable_time").split()]
+
+
+@functools.cache
+def mac_rusage_function():
+    library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    function = library.proc_pid_rusage
+    function.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    function.restype = ctypes.c_int
+    return function
+
+
+def can_observe_unreaped_exit():
+    return sys.platform == "darwin" and all(hasattr(os, name) for name in (
+        "waitid", "P_PID", "WEXITED", "WNOHANG", "WNOWAIT"))
+
+
+def process_exited(process):
+    if can_observe_unreaped_exit():
+        # Keep the exited child available for its final lifetime peak query.
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    return process.poll() is not None
+
+
 def peak_memory(process):
+    if sys.platform == "darwin":
+        usage = MacRusage()
+        if mac_rusage_function()(process.pid, 4, ctypes.byref(usage)) == 0:
+            return usage.lifetime_max_phys_footprint
+        return None
     if os.name != "nt":
         return None
 
@@ -110,6 +152,10 @@ def main():
                            "backend": args.backend, "cpu_threads": args.threads if args.backend == "cpu" else None,
                            "cpu_affinity_mask": hex(args.cpu_affinity) if args.cpu_affinity is not None else None,
                            "cpu_priority": args.cpu_priority if args.backend == "cpu" else None,
+                           "memory_measure": ("Windows peak working set" if os.name == "nt" else
+                                              "Darwin lifetime maximum physical footprint" if sys.platform == "darwin"
+                                              else "unavailable"),
+                           "memory_final_unreaped_sample": can_observe_unreaped_exit(),
                            "validation_environment": {key: os.environ.get(key) for key in (
                                "RUNES_VULKAN_VALIDATION", "VK_LAYER_VALIDATE_SYNC", "MTL_DEBUG_LAYER")},
                            "groups": list(groups), "cache_policy": (
@@ -139,10 +185,16 @@ def main():
                         with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
                             process = subprocess.Popen(command, stdout=stdout, stderr=stderr,
                                                        creationflags=creation_flags)
-                            while process.poll() is None:
+                            while True:
                                 value = peak_memory(process)
                                 if value is not None:
                                     peak = max(peak or 0, value)
+                                if process_exited(process):
+                                    value = peak_memory(process)
+                                    if value is not None:
+                                        peak = max(peak or 0, value)
+                                    process.wait()
+                                    break
                                 if time.perf_counter() - start > 300:
                                     process.kill()
                                     process.wait()
@@ -168,18 +220,28 @@ def main():
                                "device": record["device"],
                                "cpu_settings": record["cpu"],
                                "wall_ms": (time.perf_counter() - start) * 1000,
-                               "peak_working_set_bytes": peak,
+                               "peak_working_set_bytes": peak if os.name == "nt" else None,
+                               "peak_phys_footprint_bytes": peak if sys.platform == "darwin" else None,
                                "render_ms": sum(value["elapsed_ms"] for value in timing["submissions"]),
+                               "first_submission_ms": timing["submissions"][0]["elapsed_ms"],
+                               "steady_ms_per_spp": (
+                                   sum(value["elapsed_ms"] for value in timing["submissions"][1:]) /
+                                   sum(value["sample_count"] for value in timing["submissions"][1:])
+                                   if len(timing["submissions"]) > 1 else None),
                                "device_ms": (sum(value["gpu_ms"] for value in timing["submissions"])
                                              if all(value.get("gpu_ms") is not None for value in timing["submissions"])
                                              else None),
                                "backend_compile_ms": kernel["backend_lowering_and_compile_cpu_ms"],
                                "compile_ms": timing["preparation_phases_cpu_ms"]["compile_kernel"],
+                               "cpu_selected_vector_width": kernel["backend_compile_stages"].get("cpu_selected_vector_width"),
+                               "cpu_effective_vector_width": kernel["backend_compile_stages"].get("cpu_effective_vector_width"),
                                "scene_load_ms": timing["scene_load_cpu_ms"],
                                "scene_upload_build_ms": timing["scene_upload_build_cpu_ms"],
                                "prepare_render_resources_ms": timing["preparation_phases_cpu_ms"]["prepare_render_resources"],
                                "first_completed_ms": timing["first_completed_submission_cpu_ms"],
                                "recording_ms": kernel["recording_cpu_ms"], "cache_hit": hit,
+                               "expansion_ms": kernel["expansion_cpu_ms"],
+                               "optimization_ms": kernel["optimization_cpu_ms"],
                                "source": {"sowilo": record["sowilo"], "runes": record["runes"]},
                                "numerics": record["numerics"], "optimization_enabled": kernel["optimization_enabled"],
                                "image_sha256": digest(folder / "image.pfm"),
@@ -207,7 +269,8 @@ def main():
                                                case.get("startup_changes"))
                 comparison = {"case": case["name"], "group": group, "metrics": {}}
                 for metric in ("render_ms", "device_ms", "compile_ms", "backend_compile_ms", "recording_ms", "wall_ms",
-                               "first_completed_ms", "peak_working_set_bytes", "scene_load_ms",
+                               "first_submission_ms", "steady_ms_per_spp", "expansion_ms", "optimization_ms",
+                               "first_completed_ms", "peak_working_set_bytes", "peak_phys_footprint_bytes", "scene_load_ms",
                                "scene_upload_build_ms", "prepare_render_resources_ms"):
                     if any(row[metric] is None for values in rows.values() for row in values):
                         continue

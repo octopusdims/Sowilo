@@ -4,8 +4,8 @@ Usage: volume_coefficient_cli_tests.py BINARY FIXTURE EXTINCTION_SCENE PHASE_SCE
        [--preview] [--output-directory DIRECTORY] [--render-timeout-seconds SECONDS]
        [--fixture-timeout-seconds SECONDS] [--scene-margin-seconds SECONDS] [--total-margin-seconds SECONDS]
 
-Renders run serially at 24x24, 4 spp. Each of two scenes retains all four modes
-and its shared-asset placement comparison: 4 renders with preview, 3 without.
+Renders run serially at 24x24, 4 spp. Each of two scenes checks collision sampling,
+statistics/AOVs and shared assets: 4 renders with preview, 3 without.
 Scene and total deadlines derive from this fixed call count and explicit process
 limits. Costs describe small correctness renders; they do not establish a speedup.
 Importing this file does not launch the renderer.
@@ -205,7 +205,7 @@ def verify(options, directory):
         "deadlines_seconds": {"per_scene": scene_seconds, "total": total_seconds,
             "per_process": options.render_timeout_seconds, "fixture": options.fixture_timeout_seconds,
             "scene_margin": options.scene_margin_seconds, "total_margin": options.total_margin_seconds},
-        "deadline_derivation": {"scene_count": 2, "modes_per_scene": 4,
+        "deadline_derivation": {"scene_count": 2, "modes_per_scene": 1,
             "renders_per_mode": 3 if options.preview else 2, "shared_asset_renders_per_scene": 1,
             "renders_per_scene": renders_per_scene, "total_renders": 2 * renders_per_scene,
             "scene": "renders_per_scene * per_process + scene_margin",

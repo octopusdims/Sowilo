@@ -64,7 +64,7 @@ jobs:
         if: runner.os == 'Windows'
         run: ctest --test-dir build/windows -C Debug -R "^sowilo\.(cli\.(help|version|validate)|volume_data\.interpreter|film|scene|device)$" --output-on-failure
       - name: Headless configuration
-        run: cmake --preset ${{ matrix.preset }}-headless
+        run: cmake --preset ${{ matrix.preset }}-headless -DSOWILO_ENABLE_NUMERICAL_CHECKS=ON
       - name: Headless build
         run: cmake --build --preset ${{ matrix.preset }}-headless
       - name: Headless host contracts

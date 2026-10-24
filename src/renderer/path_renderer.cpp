@@ -43,8 +43,8 @@ struct PathRenderer::Impl {
 };
 
 PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources &scene,
-                                       const RenderResources &resources, std::uint32_t width, std::uint32_t height,
-                                       const RenderSettings &settings, const PreparationObserver &observer)
+                           const RenderResources &resources, std::uint32_t width, std::uint32_t height,
+                           const RenderSettings &settings, const PreparationObserver &observer)
     : impl_{std::make_unique<Impl>()} {
     validate_volume_direct_sampling(settings);
     const auto max_depth = settings.depth;
@@ -72,17 +72,9 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
         }
     upload.finish();
     PreparationPhase record{observer, "record_kernel"};
-    auto kernel = path_tracing::record_path_kernel(path_tracing::PathContext{scene,
-                                                                             resources,
-                                                                             settings,
-                                                                             width,
-                                                                             height,
-                                                                             impl_->aovs,
-                                                                             impl_->aov_residuals,
-                                                                             impl_->residuals,
-                                                                             impl_->volume_counts,
-                                                                             impl_->direct_counts,
-                                                                             impl_->invalid});
+    auto kernel = path_tracing::record_path_kernel(
+        path_tracing::PathContext{scene, resources, settings, width, height, impl_->aovs, impl_->aov_residuals,
+                                  impl_->residuals, impl_->volume_counts, impl_->direct_counts, impl_->invalid});
     record.finish();
     impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
@@ -142,9 +134,7 @@ void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize grou
     }
 }
 
-std::optional<BatchStatistics> PathRenderer::poll_batch() {
-    return wait_batch_for(std::chrono::nanoseconds::zero());
-}
+std::optional<BatchStatistics> PathRenderer::poll_batch() { return wait_batch_for(std::chrono::nanoseconds::zero()); }
 
 std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanoseconds timeout) {
     (void)active();
@@ -190,12 +180,8 @@ BatchStatistics PathRenderer::render_batch(std::uint32_t count, runes::Threadgro
 
 std::uint32_t PathRenderer::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double PathRenderer::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
-const runes::ir::PreparationDiagnostics &PathRenderer::recording_diagnostics() const {
-    return active().recording;
-}
-const runes::ir::CompilationDiagnostics &PathRenderer::compilation_diagnostics() const {
-    return active().compilation;
-}
+const runes::ir::PreparationDiagnostics &PathRenderer::recording_diagnostics() const { return active().recording; }
+const runes::ir::CompilationDiagnostics &PathRenderer::compilation_diagnostics() const { return active().compilation; }
 void PathRenderer::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
     if (!numerical_checks || impl_->validated == impl_->completed) return;
@@ -222,17 +208,11 @@ DeviceFilmView PathRenderer::film_view() const {
     return impl_->film_publication.view();
 }
 Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
-                                       const runes::Buffer<runes::float3> &residuals) const {
+                                 const runes::Buffer<runes::float3> &residuals) const {
     validate();
-    const auto sum = check_runes(buffer.download());
-    const auto residual = check_runes(residuals.download());
-    std::vector<Vec3> pixels;
-    std::vector<Vec3> low;
-    pixels.reserve(sum.size());
-    for (const auto value : sum) pixels.push_back((value));
-    low.reserve(residual.size());
-    for (const auto value : residual) low.push_back((value));
-    return Film{impl_->width, impl_->height, std::move(pixels), impl_->completed, std::move(low)};
+    auto sum = check_runes(buffer.download());
+    auto residual = check_runes(residuals.download());
+    return Film{impl_->width, impl_->height, std::move(sum), impl_->completed, std::move(residual)};
 }
 Film PathRenderer::film() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");

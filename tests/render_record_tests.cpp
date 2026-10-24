@@ -21,8 +21,8 @@ void runtime_record_tests() {
     metrics.gpu("upload", 3.);
     metrics.count("pixels", 12);
     const auto startup = startup_diagnostics(metrics);
-    check(startup.at("cpu_operation_ms").at("decode") == 4. &&
-              startup.at("gpu_submission_ms").at("upload") == 3. && startup.at("counts").at("pixels") == 12,
+    check(startup.at("cpu_operation_ms").at("decode") == 4. && startup.at("gpu_submission_ms").at("upload") == 3. &&
+              startup.at("counts").at("pixels") == 12,
           "startup records must preserve accumulated timings and counts");
     metrics.count("pixels", 2);
     check(startup.at("counts").at("pixels") == 12 && startup_diagnostics(metrics).at("counts").at("pixels") == 14,
@@ -115,11 +115,17 @@ void diagnostics_tests() {
     compiled.preparation.optimized.nodes = 11;
     compiled.preparation.expanded_validation_ms = 6.;
     compiled.preparation.optimizations.copies_propagated = 3;
+    compiled.preparation.optimizations.table_components_folded = 4;
+    compiled.preparation.optimizations.value_classes_specialized = 2;
+    compiled.preparation.optimizations.budget_fallbacks = 1;
     compiled.local_storage.mutable_locals = 7;
     const auto unavailable = sowilo::kernel_diagnostics(recorded, compiled);
     check(unavailable.at("recorded").at("nodes") == 17 && unavailable.at("expanded").at("nodes") == 23 &&
               unavailable.at("optimized").at("nodes") == 11 && unavailable.at("copies_propagated") == 3,
           "recording and compilation diagnostic values are conflated");
+    check(unavailable.at("table_components_folded") == 4 && unavailable.at("value_classes_specialized") == 2 &&
+              unavailable.at("optimization_budget_fallbacks") == 1,
+          "shared table optimization diagnostics changed");
     check(unavailable.at("finalization_expanded_validation_cpu_ms") == 5. &&
               unavailable.at("compile_input_validation_cpu_ms") == 6. &&
               unavailable.at("spirv_local_storage").at("mutable_locals") == 7,
@@ -131,6 +137,22 @@ void diagnostics_tests() {
     const auto &source = unavailable.at("expansion_sources").at(0);
     check(source.at("recorded_hash") == 123 && source.at("file") == "integrator.cpp" && source.at("line") == 42,
           "expansion diagnostics lose source attribution");
+    compiled.preparation.expansion_sources = recorded.expansion_sources;
+    compiled.preparation.expanded.nodes = 19;
+    compiled.preparation.finalization_validation_ms = 2.;
+    compiled.preparation.optimization_passes.push_back({.name = "structured-dataflow",
+                                                        .iteration = 1,
+                                                        .elapsed_ms = .5,
+                                                        .before = {.nodes = 19},
+                                                        .after = {.nodes = 11},
+                                                        .constants_folded = 4});
+    compiled.preparation.optimizations.fallbacks.push_back({"fact-budget", 1});
+    const auto phases = sowilo::kernel_diagnostics(recorded, compiled);
+    check(phases.at("expanded").at("nodes") == 19 && phases.at("finalization_expanded_validation_cpu_ms") == 2. &&
+              phases.at("compile_input_validation_cpu_ms") == 6. &&
+              phases.at("optimization_passes").at(0).at("constants_folded") == 4 &&
+              phases.at("optimization_fallbacks").at(0).at("reason") == "fact-budget",
+          "lazy finalization and input validation timing or pass diagnostics were conflated");
 
     check(unavailable.at("backend_compile_stages").at("cpu_selected_vector_width").is_null() &&
               unavailable.at("backend_compile_stages").at("cpu_effective_vector_width").is_null(),
@@ -160,6 +182,14 @@ void diagnostics_tests() {
               cpu.at("native_codegen_and_link_cpu_ms") == 2. && cpu.at("cpu_object_cache_hit") == true &&
               cpu.at("llvm_optimization_cpu_ms").is_null(),
           "a cached CPU object must report lookup/link timings and skipped optimization");
+    compiled.preparation.expanded.nodes = 19;
+    compiled.preparation.expansion_sources = recorded.expansion_sources;
+    compiled.preparation.expansion_sources[0].invocations = 1;
+    compiled.preparation.expansion_ms = 2.;
+    const auto lazy = sowilo::kernel_diagnostics(recorded, compiled);
+    check(lazy.at("expanded").at("nodes") == 19 && lazy.at("expansion_sources").at(0).at("invocations") == 1 &&
+              lazy.at("expansion_cpu_ms") == 2.,
+          "compile-time expansion must take precedence over optional generic inspection");
 }
 } // namespace
 

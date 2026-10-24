@@ -1,0 +1,25 @@
+[
+  {
+    "name": "cornell",
+    "scene": "scenes/cornell_box/scene.json"
+  },
+  {
+    "name": "shaderball",
+    "scene": "scenes/shaderball/scene.json",
+    "dependencies": [
+      "scenes/shaderball/textures/environment_envmap.pfm",
+      "scenes/shaderball/geometry/shape_1_trianglemesh.obj",
+      "scenes/shaderball/geometry/shape_2_Mesh001.obj",
+      "scenes/shaderball/geometry/shape_3_Mesh002.obj",
+      "scenes/shaderball/geometry/shape_4_Mesh000.obj"
+    ]
+  },
+  {
+    "name": "mixed-plastic",
+    "scene": "tests/scenes/compiler-mixed-plastic.json"
+  },
+  {
+    "name": "volume",
+    "scene": "scenes/volumes/homogeneous.json"
+  }
+]

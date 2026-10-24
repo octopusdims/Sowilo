@@ -11,7 +11,8 @@
 #include <optional>
 
 namespace sowilo {
-inline auto record_primary_aov_kernel(const GeometryResources &scene, const runes::Buffer<runes::float4> &camera_buffer,
+inline auto record_primary_aov_kernel(const GeometryResources &scene,
+                                      const runes::ImmutableBuffer<runes::float4> &camera_buffer,
                                       const Camera &settings, std::uint32_t width, std::uint32_t height) {
     using namespace sowilo::dsl;
     return Kernel1D{[scene_template = scene, camera_buffer, settings, width,

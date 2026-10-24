@@ -3,13 +3,13 @@
 #include "core/runes.hpp"
 #include <utility>
 namespace sowilo {
-AovImage render_aovs(const runes::Device &device, const GeometryResources &scene, const Camera &camera, std::uint32_t width,
-                     std::uint32_t height) {
+AovImage render_aovs(const runes::Device &device, const GeometryResources &scene, const Camera &camera,
+                     std::uint32_t width, std::uint32_t height) {
     const auto count = static_cast<std::uint64_t>(width) * height;
     if (!width || !height || count > std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("AOV dimensions must be positive and fit 32-bit pixel addressing");
     const auto camera_data = perspective_data(camera);
-    const auto camera_buffer = check_runes(device.create_buffer<runes::float4>(std::span{camera_data}));
+    const auto camera_buffer = check_runes(device.create_immutable_buffer<runes::float4>(std::span{camera_data}));
     auto positions = device.create_buffer<runes::float4>(count);
     auto geometric_normals = device.create_buffer<runes::float3>(count);
     auto shading_normals = device.create_buffer<runes::float3>(count);
@@ -37,14 +37,9 @@ AovImage render_aovs(const runes::Device &device, const GeometryResources &scene
     const auto ids = check_runes(id_readback.wait());
     AovImage image{width, height, std::vector<AovPixel>(count)};
     for (std::size_t i = 0; i < image.pixels.size(); ++i) {
-        image.pixels[i] = {ids[i][0] != ~0u,
-                           {p[i][0], p[i][1], p[i][2]},
-                           (ng[i]),
-                           (ns[i]),
-                           {uv[i][0], uv[i][1]},
-                           p[i][3],
-                           ids[i][0],
-                           ids[i][1]};
+        image.pixels[i] = {
+            ids[i][0] != ~0u, {p[i][0], p[i][1], p[i][2]}, (ng[i]), (ns[i]), {uv[i][0], uv[i][1]}, p[i][3], ids[i][0],
+            ids[i][1]};
     }
     return image;
 }

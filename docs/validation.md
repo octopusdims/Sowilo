@@ -64,8 +64,8 @@ Run commands from the repository root. Install the dependencies and initialize
 the submodules described in the README first. These examples use separate
 single-configuration Ninja build directories: configure `build-release` with
 `-DCMAKE_BUILD_TYPE=Release` and `build-debug` with `-DCMAKE_BUILD_TYPE=Debug`.
-For the Vulkan commands, explicitly configure `-DSOWILO_ENABLE_VULKAN=ON`;
-Linux does not enable this backend by default. For Visual Studio generators,
+For the Vulkan commands, explicitly configure `-DSOWILO_ENABLE_VULKAN=ON`
+to keep the intended backend independent of an existing cache. For Visual Studio generators,
 use the configuration subdirectory for executables and pass `--config Release`
 to the build and `-C Release` to CTest (or `Debug` for the debug configuration).
 
@@ -270,7 +270,7 @@ event polling during backend work, cancellation and failure. Native integrator
 checks reject stale views, pending reads and duplicate submissions, compare
 sequential sums/AOVs across groupings, and reject rendering after a diagnostic
 checkpoint reports numeric failure.
-CLI checks cover JSON v2, removed-option diagnostics and cancellation output
+CLI checks cover the `sowilo.render` JSON fields, removed-option diagnostics and cancellation output
 against an equivalent uninterrupted render, without assuming a fixed group size.
 
 With numerical checks enabled, failures are recorded per pixel on the device without a readback during
@@ -409,7 +409,7 @@ CPU float atlas is allocated. `texture_preparation_queue_peak_bytes` counts
 owned queued and consumer-held chunk capacity. `texture_preparation_tasks_peak`
 reports admitted concurrent tasks.
 `texture_preparation_reservation_peak_bytes` reserves producer workspace, queue
-capacity, actual metadata vector capacities and a fixed 2 MiB allowance for
+capacity, metadata vector capacities plus their immutable publication copies, and a fixed 2 MiB allowance for
 control objects, quantizer tables and alignment. `texture_preparation_peak_bytes`
 adds transfer copies to that reservation; it is a conservative upper bound,
 not a sampled process-memory peak. The 256 MiB limit never grows to fit an
@@ -419,6 +419,10 @@ reservation covers Vulkan's completion worker releasing command/staging storage
 just after signaling completion (`texture_upload_retirement_reserve_bytes`).
 Original scene assets, device destination atlases and allocator caches are
 outside this transient-data budget; record process RSS/private commit separately.
+`texture_metadata_publication_reserve_bytes` includes all retained semantic
+words and five copies of the largest metadata table: canonical upload storage,
+current command data/staging and one retiring command/staging pair. Metadata is
+published one table at a time; large pixel atlases retain bounded streaming uploads.
 
 `texture_linear_unpack`, `mip_filter` and `mip_encode` accumulate worker-local
 intervals at row/chunk boundaries, merging once per image. Queue/admission waits
@@ -446,6 +450,31 @@ are validated at each preparation entry point. Mixed immutable/mutable storage
 is rejected. Changing graph values, encoding, alpha flags or dimensions cannot
 silently reuse a stale validation result.
 
+`sowilo.compiler_reuse` records real camera, environment eval/PDF, BSDF
+sample/evaluate, light-BVH and mip color/alpha expressions with IR optimization
+disabled and enabled. It checks strict output bits and reports prepared node
+counts, buffer-read counts and reuse diagnostics. These establish compiler
+behavior on production helpers; they are not native runtime speedup measurements.
+Small image metadata tables are immutable compiler inputs. Large texel banks
+retain bounded streaming uploads and read-only shader bindings; reuse of their
+reads requires an unchanged memory epoch, without treating pixel contents as
+specialization facts.
+
+`sowilo.material_candidates` checks 1000 and 6000 same-kind materials with zero
+and default immutable-content budgets, with optimization disabled and enabled.
+It requires a constant recorded implementation count and strict output bits
+against independent inline evaluation/sampling formulas. A zero numeric budget
+must not grow prepared code with the material instance count. This is a
+deterministic compiler contract, without a performance timing claim.
+
+Runes `immutable_buffer` tests require zero retained content-fact bytes for a
+4 MiB buffer and for explicitly opaque buffers, while retaining the 64 KiB
+boundary case. They check read bits, write rejection and opaque-content cache
+reuse. Volume arena tests require opaque payloads even for small fixtures.
+These assertions bound the extra fact mirror; they do not measure process RSS,
+device allocation or transfer staging peaks. See the implementation evidence in
+[the route reassessment](compiler-route-reassessment.md#2026-10-22两项确定问题的修复).
+
 ### Scheduling and interaction checks
 
 Compare preview and progress enabled/disabled with identical image settings.
@@ -464,6 +493,7 @@ do not infer speedups from functional tests or from one short run.
 
 Report time outside backend completion separately from GPU time: it includes
 CPU validation and completion waiting and does not isolate polling overhead.
+
 ## Math and batch measurements
 
 Enable `SOWILO_BUILD_BENCHMARKS=ON` to build `sowilo_batch_benchmark`. It compares
@@ -486,11 +516,12 @@ vector projections with a single multi-output map, defaulting to 4,194,304 value
 `tools/benchmark_render_pair.py` retains strict image comparison by default and
 also supports `--image-comparison bounded` with the same fixed error bound. It
 records each IR node count even when counts differ, requires unchanged numerical
-flags and scene/resource counts, and flags >5% render or >10% backend compilation
-and first-completed-frame regressions. Run its seven pairs twice on fixed
-Cornell, Shaderball and volume cases. CPU cold/hot groups refer to disabled
-object caching versus verified object-cache hits; Vulkan groups warm the opaque
-driver cache without claiming it was cleared.
+flags and scene/resource counts, and flags >5% render or >10% backend compilation,
+total kernel compilation and first-completed-frame regressions. Run its seven
+pairs twice on fixed Cornell, Shaderball, mixed-plastic and volume cases. CPU
+runs use fresh processes with object caching disabled; Vulkan groups warm the
+opaque driver cache without claiming it was cleared. CPU object-cache behavior
+is validated separately by Runes and the library benchmarks above.
 
 The paired renderer defaults to 128x96 and 64 samples per pixel. Use explicit
 `--size WIDTH HEIGHT --spp COUNT` to fix a longer workload when GPU clock ramping

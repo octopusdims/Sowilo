@@ -21,10 +21,9 @@ struct RenderSettings {
     VolumeDirectSamplingKind volume_direct_sampling{VolumeDirectSamplingKind::Collision};
     VolumeDirectionGuideKind volume_direction_guide{VolumeDirectionGuideKind::Phase};
     operator TransportSettings() const {
-        return {transmittance, volume_sampling, volume_statistics, volume_control,
-                volume_direct_sampling, volume_direction_guide};
+        return {transmittance,  volume_sampling,        volume_statistics,
+                volume_control, volume_direct_sampling, volume_direction_guide};
     }
-
 };
 
 } // namespace sowilo

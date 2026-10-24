@@ -68,6 +68,11 @@ Runtime DLLs are copied beside executables and tested with a minimal PATH.
 
 The three-platform workflow builds full Release and runs `host` tests without
 GPU/window access, repeats configuration offline, and builds descriptions.
+The ordinary Release build keeps numerical checks at their `NDEBUG` default
+(OFF). The separate headless Release build sets
+`SOWILO_ENABLE_NUMERICAL_CHECKS=ON` and runs the same host/quick registry,
+exercising enabled Film and transport diagnostics. This host selection does
+not run Vulkan/Metal tests; native checks require a separate device run.
 Windows also builds Debug and checks CLI startup, device policy, scene/image I/O
 and compressed VDB loading. GPU tests require a supported native device; run
 `ctest -L gpu` separately. Tests that create windows carry the `window` label

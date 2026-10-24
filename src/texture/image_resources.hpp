@@ -29,19 +29,22 @@ inline Float4 image_texel(const ImageResources &images, U offset, U encoding) {
     if (!images.pixels.empty()) if_(encoding == 0u, [&] { result.store(images.pixels->read(offset)); });
     if (!images.packed.empty())
         if_(encoding != 0u, [&] {
-            Var<std::uint32_t> packed = 0u;
             const auto bank = offset / images.bank_size, local = offset % images.bank_size;
-            for (unsigned i = 0; i < images.packed.size(); ++i)
-                if_(bank == i, [&] { packed.store(images.packed[i]->read(local)); });
+            auto read_bank = [&](unsigned i) { return [&, i] { return images.packed[i]->read(local); }; };
+            using Candidate = decltype(dispatch_case(0u, read_bank(0u)));
+            std::vector<Candidate> banks;
+            banks.reserve(images.packed.size());
+            for (unsigned i = 0; i < images.packed.size(); ++i) banks.push_back(dispatch_case(i, read_bank(i)));
+            const auto packed = dispatch(bank, [] { return UInt{0u}; }, std::span<const Candidate>{banks});
             auto decode = [&](U byte) {
                 Var<float> value = cast<float>(byte) / 255.f;
                 if_((encoding & 3u) == 2u, [&] { value.store(images.srgb->read(byte)); });
                 return value.load();
             };
             Var<float> alpha = 1.f;
-            if_((encoding & 4u) != 0u, [&] { alpha.store(cast<float>(packed.load() >> 24u) / 255.f); });
-            result.store(make_float4(decode(packed.load() & 255u), decode((packed.load() >> 8u) & 255u),
-                                     decode((packed.load() >> 16u) & 255u), alpha.load()));
+            if_((encoding & 4u) != 0u, [&] { alpha.store(cast<float>(packed >> 24u) / 255.f); });
+            result.store(make_float4(decode(packed & 255u), decode((packed >> 8u) & 255u),
+                                     decode((packed >> 16u) & 255u), alpha.load()));
         });
     return result.load();
 }

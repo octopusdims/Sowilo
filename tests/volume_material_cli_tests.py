@@ -37,7 +37,7 @@ parser.add_argument("--fixture-timeout-seconds", type=positive_seconds, default=
 parser.add_argument("--total-timeout-seconds", type=positive_seconds, default=1020)
 options = parser.parse_args()
 binary, fixture, source = (p.resolve() for p in (options.binary, options.fixture, options.scene))
-# At most eight renderer invocations (seven without preview), plus one fixture.
+# At most four renderer invocations (three without preview), plus one fixture.
 # The fixed render set covers collision sampling, diagnostics, preview and shared assets.
 verification_started = time.monotonic()
 deadline = verification_started + options.total_timeout_seconds

@@ -64,10 +64,11 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                                              {"b", filter.b},
                                              {"c", filter.c}};
     const std::array camera_names{"perspective", "orthographic", "panorama"};
-    configuration["camera"] = {{"type", camera_names.at(static_cast<unsigned>(host.camera.kind))},
-                               {"shutter_open", host.camera.shutter_open},
-                               {"shutter_close", host.camera.shutter_close},
-                               {"velocity", {host.camera.velocity[0], host.camera.velocity[1], host.camera.velocity[2]}}};
+    configuration["camera"] = {
+        {"type", camera_names.at(static_cast<unsigned>(host.camera.kind))},
+        {"shutter_open", host.camera.shutter_open},
+        {"shutter_close", host.camera.shutter_close},
+        {"velocity", {host.camera.velocity[0], host.camera.velocity[1], host.camera.velocity[2]}}};
     configuration["scheduling"] = {{"mode", "automatic"},
                                    {"first_spp", 1},
                                    {"max_spp", AutoBatchPolicy::max_samples},
@@ -97,6 +98,7 @@ Json render_output_manifest(const OutputPlan &plan) {
 Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
                         const runes::ir::CompilationDiagnostics &compile) {
     const auto &prepared = compile.preparation;
+    const auto &expanded = prepared.expansion_sources.empty() ? record : prepared;
     auto metrics = [](const runes::ir::StageMetrics &m) {
         return Json{{"functions", m.functions},
                     {"nodes", m.nodes},
@@ -110,7 +112,7 @@ Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
                     {"shared_array_declared_bytes", m.shared_bytes}};
     };
     Json sources = Json::array();
-    for (const auto &source : record.expansion_sources)
+    for (const auto &source : expanded.expansion_sources)
         sources.push_back({{"function", source.function},
                            {"recorded_hash", source.recorded_hash},
                            {"invocations", source.invocations},
@@ -120,21 +122,50 @@ Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
                            {"file", source.call_site.file},
                            {"line", source.call_site.line}});
     const auto &optimized = prepared.optimizations;
+    Json passes = Json::array(), fallbacks = Json::array();
+    for (const auto &pass : prepared.optimization_passes)
+        passes.push_back({{"name", pass.name},
+                          {"iteration", pass.iteration},
+                          {"cpu_ms", pass.elapsed_ms},
+                          {"before", metrics(pass.before)},
+                          {"after", metrics(pass.after)},
+                          {"constants_folded", pass.constants_folded},
+                          {"branches_removed", pass.branches_removed},
+                          {"dead_nodes_removed", pass.dead_nodes_removed},
+                          {"dead_statements_removed", pass.dead_statements_removed},
+                          {"expressions_reused", pass.expressions_reused},
+                          {"private_reads_forwarded", pass.private_reads_forwarded},
+                          {"immutable_reads_reused", pass.immutable_reads_reused}});
+    for (const auto &fallback : optimized.fallbacks)
+        fallbacks.push_back({{"reason", fallback.reason}, {"count", fallback.count}});
     return {
         {"optimization_enabled", prepared.optimization_enabled},
         {"recorded", metrics(record.recorded)},
-        {"expanded", metrics(record.expanded)},
+        {"expanded", metrics(expanded.expanded)},
         {"optimized", metrics(prepared.optimized)},
         {"expansion_sources", sources},
+        {"optimization_passes", passes},
+        {"optimization_fallbacks", fallbacks},
         {"constants_folded", optimized.constants_folded},
         {"copy_candidates", optimized.copy_candidates},
         {"copies_propagated", optimized.copies_propagated},
         {"constant_branches_removed", optimized.branches_removed},
         {"dead_nodes_removed", optimized.dead_nodes_removed},
+        {"expressions_reused", optimized.expressions_reused},
+        {"table_components_folded", optimized.table_components_folded},
+        {"value_classes_specialized", optimized.value_classes_specialized},
+        {"immutable_fact_bytes", optimized.fact_bytes},
+        {"optimization_budget_fallbacks", optimized.budget_fallbacks},
+        {"dataflow_iterations", optimized.dataflow_iterations},
+        {"private_reads_forwarded", optimized.private_reads_forwarded},
+        {"immutable_reads_reused", optimized.immutable_reads_reused},
+        {"specialization_nodes_added", optimized.specialization_nodes_added},
+        {"specialization_statements_added", optimized.specialization_statements_added},
         {"recording_cpu_ms", record.recording_ms},
         {"record_validation_cpu_ms", record.record_validation_ms},
-        {"expansion_cpu_ms", record.expansion_ms},
-        {"finalization_expanded_validation_cpu_ms", record.expanded_validation_ms},
+        {"expansion_cpu_ms", expanded.expansion_ms},
+        {"finalization_expanded_validation_cpu_ms",
+         prepared.expansion_sources.empty() ? record.expanded_validation_ms : prepared.finalization_validation_ms},
         {"compile_input_validation_cpu_ms", prepared.expanded_validation_ms},
         {"optimization_cpu_ms", prepared.optimization_ms},
         {"optimized_validation_cpu_ms", prepared.optimized_validation_ms},

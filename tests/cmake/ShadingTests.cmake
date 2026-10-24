@@ -71,3 +71,7 @@ add_test(NAME sowilo.field_medium_consumer.interpreter COMMAND sowilo_field_medi
 add_executable(sowilo_film_producer_consumer_tests film_producer_consumer_tests.cpp)
 target_link_libraries(sowilo_film_producer_consumer_tests PRIVATE sowilo_display Runes::Interpreter)
 add_test(NAME sowilo.film_producer_consumer.interpreter COMMAND sowilo_film_producer_consumer_tests)
+add_executable(sowilo_compiler_reuse_tests compiler_reuse_tests.cpp)
+target_link_libraries(sowilo_compiler_reuse_tests PRIVATE sowilo_environment sowilo_texture_upload
+    sowilo_core sowilo_device Runes::Interpreter)
+add_test(NAME sowilo.compiler_reuse.interpreter COMMAND sowilo_compiler_reuse_tests interpreter)
