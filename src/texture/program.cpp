@@ -11,8 +11,7 @@ TexturePrograms::TexturePrograms(TextureInputs inputs, StartupMetrics *metrics) 
     topology_ = texture_topology(inputs.nodes, inputs.images.size(), inputs.checkers.size());
     bounds_ = texture_ranges(inputs.nodes, topology_, inputs.images, inputs.checkers, image_statistics_);
 }
-std::pair<std::uint32_t, std::uint32_t> TexturePrograms::compile(
-    std::uint32_t root, TextureValue type, const std::string &context) {
+TextureProgram TexturePrograms::compile(std::uint32_t root, TextureValue type, const std::string &context) {
     auto valid = [&](bool condition, const char *message) {
         if (!condition) throw std::invalid_argument(context + ": " + message);
     };
@@ -20,9 +19,10 @@ std::pair<std::uint32_t, std::uint32_t> TexturePrograms::compile(
     valid(inputs_.nodes[root].value_type == type, "texture root has the wrong value type");
     if (roots_.contains(root)) return roots_.at(root);
     const auto program = texture_program(inputs_.nodes, topology_, root);
-    valid(nodes_.size() <= std::numeric_limits<std::uint32_t>::max() - program.size(),
+    valid(instructions_.size() <= std::numeric_limits<std::uint32_t>::max() - program.size(),
           "too many texture instructions");
-    const auto range = std::pair{static_cast<std::uint32_t>(nodes_.size()), static_cast<std::uint32_t>(program.size())};
+    const TextureProgram range{static_cast<std::uint32_t>(instructions_.size()),
+                               static_cast<std::uint32_t>(program.size())};
     std::unordered_map<std::uint32_t, std::uint32_t> slots;
     for (const auto i : program) {
         const auto &node = inputs_.nodes[i];
@@ -33,9 +33,8 @@ std::pair<std::uint32_t, std::uint32_t> TexturePrograms::compile(
         } else if (node.operation == TextureOperation::Sqrt)
             a = slots.at(a);
         slots.emplace(i, static_cast<std::uint32_t>(slots.size()));
-        nodes_.push_back({static_cast<std::uint32_t>(node.operation), a, b,
-                          texture_meta(node.channel, node.value_type == TextureValue::Float)});
-        values_.push_back({node.value[0], node.value[1], node.value[2]});
+        instructions_.push_back({static_cast<std::uint32_t>(node.operation), a, b,
+                                 texture_meta(node.channel, node.value_type == TextureValue::Float), node.value});
     }
     roots_.emplace(root, range);
     return range;

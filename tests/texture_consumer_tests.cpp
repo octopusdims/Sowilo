@@ -25,21 +25,23 @@ int main() {
             TexturePrograms programs{{nodes, images, checkers}};
             if (programs.image_bounds(0).lower[0] != 2.f || programs.bounds(1).upper[2] != 4.f)
                 throw std::runtime_error("HDR image bounds were clamped");
-            std::vector<std::pair<std::uint32_t, std::uint32_t>> roots;
-            for (unsigned root : {0u, 1u, 2u, 3u, 5u})
-                roots.push_back(programs.compile(root, nodes[root].value_type));
+            std::vector<TextureProgram> roots;
+            for (unsigned root : {0u, 1u, 2u, 3u, 5u}) roots.push_back(programs.compile(root, nodes[root].value_type));
             if (programs.compile(0, TextureValue::Color) != roots.front())
                 throw std::runtime_error("texture program identity was not reused");
             bool rejected = false;
-            try { (void)programs.compile(0, TextureValue::Float); }
-            catch (const std::invalid_argument &) { rejected = true; }
+            try {
+                (void)programs.compile(0, TextureValue::Float);
+            } catch (const std::invalid_argument &) {
+                rejected = true;
+            }
             if (!rejected) throw std::runtime_error("cached program bypassed the requested type");
             auto device = interpreter::create_device();
             const auto textures = upload_textures(device, programs);
             const Kernel1D kernel = [&](BufferWrite<float3> out) {
                 for (unsigned i = 0; i < roots.size(); ++i)
-                    out.write(i, sowilo::dsl::texture_value(textures, UInt{roots[i].first}, UInt{roots[i].second},
-                                                    Float2{float2{.25f, .25f}}, Float{0.f}, Float{0.f}));
+                    out.write(i, sowilo::dsl::texture_value(textures, Value<TextureProgram>{roots[i]},
+                                                            Float2{float2{.25f, .25f}}, Float{0.f}, Float{0.f}));
             };
             auto output = device.create_buffer<float3>(roots.size());
             auto pipeline = check_runes(device.compile(kernel));

@@ -1,6 +1,6 @@
 #pragma once
 #include "texture/ranges.hpp"
-#include <runes/math/types.hpp>
+#include "texture/program_types.hpp"
 #include <unordered_map>
 
 namespace sowilo {
@@ -17,21 +17,20 @@ class TexturePrograms {
     std::vector<std::uint32_t> topology_;
     std::vector<TextureRange> bounds_;
     std::vector<ImageStatistics> image_statistics_;
-    std::vector<runes::uint4> nodes_;
-    std::vector<runes::float3> values_;
-    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> roots_;
-public:
+    std::vector<TextureInstruction> instructions_;
+    std::unordered_map<std::uint32_t, TextureProgram> roots_;
+
+  public:
     explicit TexturePrograms(TextureInputs, StartupMetrics * = nullptr);
     [[nodiscard]] const TextureInputs &inputs() const noexcept { return inputs_; }
     [[nodiscard]] const TextureRange &bounds(std::uint32_t root) const { return bounds_.at(root); }
     [[nodiscard]] const ImageStatistics &image_bounds(std::uint32_t image) const {
         return image_statistics_.at(image_pixel_owner(inputs_.images, image));
     }
-    [[nodiscard]] const auto &nodes() const noexcept { return nodes_; }
-    [[nodiscard]] const auto &values() const noexcept { return values_; }
+    [[nodiscard]] const auto &instructions() const noexcept { return instructions_; }
     // Only graph/type constraints live here; reflectance and other use-site
     // bounds belong to the material or other consumer of the texture result.
-    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> compile(std::uint32_t root, TextureValue type,
-                                                                  const std::string &context = "textures");
+    [[nodiscard]] TextureProgram compile(std::uint32_t root, TextureValue type,
+                                         const std::string &context = "textures");
 };
 } // namespace sowilo

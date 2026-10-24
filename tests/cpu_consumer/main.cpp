@@ -8,6 +8,7 @@
 #include "scene/scene.hpp"
 #include "surface/validation.hpp"
 #include "surface/scattering_types.hpp"
+#include "surface/material_types.hpp"
 #include "texture/adopt_image.hpp"
 #include "transport/settings.hpp"
 #include "integrator/settings.hpp"
@@ -25,6 +26,11 @@ int main() {
         static_assert(runes::RegisteredStruct<Surface> && runes::RegisteredStruct<BsdfParameters> &&
                       runes::RegisteredStruct<Pdf> && runes::RegisteredStruct<Evaluation> &&
                       runes::RegisteredStruct<Scatter>);
+        static_assert(runes::RegisteredStruct<MaterialCoefficients> && runes::RegisteredStruct<MaterialTextures> &&
+                      runes::RegisteredStruct<TextureProgram> && runes::RegisteredStruct<TextureInstruction>);
+        check(MaterialTextures{}.checker == ~0u && MaterialTextures{}.remap_roughness &&
+                  MaterialAxes{}.roughness[1] == -1.f && TextureProgram{}.count == 0u,
+              "resource record defaults remain available without Runtime");
         check(BsdfParameters{}.alpha_v == -1.f && BsdfParameters{}.substrate_alpha == .1f && Scatter{}.eta == 1.f &&
                   Pdf{}.measure == static_cast<unsigned>(PdfMeasure::None),
               "scattering record defaults remain available without Runtime");

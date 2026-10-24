@@ -3,8 +3,8 @@
 #include "surface/material_resources.hpp"
 #include "texture/ranges.hpp"
 #include "surface/validation.hpp"
+#include <algorithm>
 #include <limits>
-#include <span>
 
 namespace sowilo {
 namespace {
@@ -20,21 +20,14 @@ struct MaterialPreparation::Impl {
     StartupMetrics *metrics;
     MaterialResources result;
     std::optional<TexturePrograms> programs;
-    std::vector<runes::uint4> roots, mapping_roots;
-    std::vector<runes::uint2> transmission_roots;
-    std::vector<runes::float4> transmission;
-    std::vector<runes::float4> layer_albedo_phase;
-    std::vector<runes::float2> substrates;
-    std::vector<std::uint32_t> remaps;
-    std::vector<runes::float3> colors;
-    std::vector<runes::float4> absorption_thickness;
-    std::vector<runes::float2> alpha_eta;
-    std::vector<std::uint32_t> kinds, checkers;
-    std::vector<std::uint32_t> images;
-    std::vector<runes::float2> axis_roughness;
-    std::vector<runes::uint4> axis_roots, mix_roots;
-    std::vector<float> mix_amounts;
-    std::vector<runes::uint2> alpha_roots;
+    std::vector<MaterialCoefficients> coefficients;
+    std::vector<MaterialTextures> bindings;
+    std::vector<MaterialMapping> mappings;
+    std::vector<MaterialTransmission> transmission;
+    std::vector<MaterialLayer> layers;
+    std::vector<MaterialAxes> axes;
+    std::vector<MaterialMix> mixes;
+    std::vector<TextureProgram> alpha_programs;
 
     void enable(bool condition, MaterialFeature feature) {
         if (condition) result.features |= static_cast<std::uint32_t>(feature);
@@ -65,15 +58,16 @@ struct MaterialPreparation::Impl {
             valid(finite(checker.uv_scale) && finite(checker.uv_offset), "checker '" + checker.name + "'",
                   "UV scale and offset must be finite");
     }
-    std::pair<std::uint32_t, std::uint32_t> compile_texture(std::uint32_t root, TextureValue type,
-                                                            const std::string &where, bool bounded = true) {
+    TextureProgram compile_texture(std::uint32_t root, TextureValue type, const std::string &where,
+                                   bool bounded = true) {
         valid(root < textures.nodes.size(), where, "texture root index is out of range");
         valid(textures.nodes[root].value_type == type, where, "texture root has the wrong value type");
         valid(!bounded || reflectance(programs->bounds(root).upper), where, "texture root must stay in [0,1]");
         return programs->compile(root, type, "materials: " + where);
     }
 
-    void pack() {
+    void prepare() {
+        std::vector<std::uint32_t> algorithms;
         for (const auto &material : materials) {
             const auto where = "material '" + material.name + "'";
             const bool conductor = material.kind == MaterialKind::Conductor;
@@ -89,17 +83,15 @@ struct MaterialPreparation::Impl {
             enable(coated &&
                        std::max({material.layer_albedo[0], material.layer_albedo[1], material.layer_albedo[2]}) > 0.f,
                    MaterialFeature::LayerScattering);
-            axis_roughness.push_back({material.u_roughness.value_or(-1.f), material.v_roughness.value_or(-1.f)});
-            std::pair<std::uint32_t, std::uint32_t> up{}, vp{}, mp{};
+            TextureProgram up{}, vp{}, mp{};
             if (material.u_roughness_texture)
                 up = compile_texture(material.u_roughness_texture->index, TextureValue::Float, where);
             if (material.v_roughness_texture)
                 vp = compile_texture(material.v_roughness_texture->index, TextureValue::Float, where);
             if (material.mix_texture) mp = compile_texture(material.mix_texture->index, TextureValue::Float, where);
-            axis_roots.push_back({up.first, up.second, vp.first, vp.second});
-            mix_roots.push_back({material.first_material, material.second_material, mp.first, mp.second});
-            mix_amounts.push_back(material.mix_amount);
-            std::pair<std::uint32_t, std::uint32_t> color_program{}, roughness_program{};
+            axes.push_back({{material.u_roughness.value_or(-1.f), material.v_roughness.value_or(-1.f)}, up, vp});
+            mixes.push_back({material.first_material, material.second_material, material.mix_amount, mp});
+            TextureProgram color_program{}, roughness_program{};
             if (material.color_texture) {
                 color_program = compile_texture(material.color_texture->index, TextureValue::Color, where);
             }
@@ -108,87 +100,64 @@ struct MaterialPreparation::Impl {
             }
             if (material.alpha_texture)
                 (void)compile_texture(material.alpha_texture->index, TextureValue::Float, where);
-            std::pair<std::uint32_t, std::uint32_t> normal_program{}, bump_program{};
+            TextureProgram normal_program{}, bump_program{};
             if (material.normal_texture)
                 normal_program = compile_texture(material.normal_texture->index, TextureValue::Color, where);
             if (material.bump_texture)
                 bump_program = compile_texture(material.bump_texture->index, TextureValue::Float, where, false);
-            mapping_roots.push_back(
-                {normal_program.first, normal_program.second, bump_program.first, bump_program.second});
+            mappings.push_back({normal_program, bump_program});
             enable(material.normal_texture || material.bump_texture, MaterialFeature::SurfaceMapping);
-            roots.push_back(
-                {color_program.first, color_program.second, roughness_program.first, roughness_program.second});
-            std::pair<std::uint32_t, std::uint32_t> transmission_program{};
+            bindings.push_back({color_program, roughness_program, material.checker_index.value_or(~0u),
+                                material.image_index.value_or(~0u), material.remap_roughness});
+            TextureProgram transmission_program{};
             if (material.transmittance_texture)
                 transmission_program =
                     compile_texture(material.transmittance_texture->index, TextureValue::Color, where);
-            transmission_roots.push_back({transmission_program.first, transmission_program.second});
-            transmission.push_back({material.transmittance[0], material.transmittance[1], material.transmittance[2],
-                                    material.diffuse_scale});
-            remaps.push_back(material.remap_roughness ? 1u : 0u);
-            layer_albedo_phase.push_back(
-                {material.layer_albedo[0], material.layer_albedo[1], material.layer_albedo[2], material.phase_g});
+            transmission.push_back({material.transmittance, material.diffuse_scale, transmission_program});
             const auto substrate = std::max(material.substrate_roughness, .001f);
-            substrates.push_back({material.remap_roughness ? substrate * substrate : substrate,
-                                  material.conductor_reflectance ? 1.f : 0.f});
+            layers.push_back({material.layer_albedo, material.phase_g,
+                              material.remap_roughness ? substrate * substrate : substrate,
+                              material.conductor_reflectance});
             enable(coated, coated_conductor ? MaterialFeature::CoatedConductor : MaterialFeature::CoatedDiffuse);
             enable(diffuse_transmission, MaterialFeature::DiffuseTransmission);
+            MaterialCoefficients prepared;
+            prepared.kind = material_tag(material.kind);
             if (metal) {
-                colors.push_back((material.conductor_reflectance ? material.color : material.eta));
-                absorption_thickness.push_back(
-                    {material.k[0], material.k[1], material.k[2], coated ? material.thickness : 0.f});
-            } else if (dielectric) {
-                colors.push_back({});
-                absorption_thickness.push_back({});
-            } else {
-                colors.push_back((material.color));
-                absorption_thickness.push_back(
-                    {material.absorption[0], material.absorption[1], material.absorption[2], material.thickness});
+                prepared.color = material.conductor_reflectance ? material.color : material.eta;
+                prepared.absorption = material.k;
+                prepared.thickness = coated ? material.thickness : 0.f;
+            } else if (!dielectric) {
+                prepared.color = material.color;
+                prepared.absorption = material.absorption;
+                prepared.thickness = material.thickness;
             }
             const bool smooth = (metal || dielectric || coated) && material.roughness == 0.f;
             const auto roughness = smooth ? 0.f : std::max(material.roughness, .001f);
-            alpha_eta.push_back(
-                {material.remap_roughness ? roughness * roughness : roughness, conductor ? 1.f : material.ior});
-            kinds.push_back(material_tag(material.kind));
-            checkers.push_back(material.checker_index.value_or(~0u));
-            images.push_back(material.image_index.value_or(~0u));
+            prepared.alpha = material.remap_roughness ? roughness * roughness : roughness;
+            prepared.eta = conductor ? 1.f : material.ior;
+            coefficients.push_back(prepared);
+            if (std::find(algorithms.begin(), algorithms.end(), prepared.kind) == algorithms.end())
+                algorithms.push_back(prepared.kind);
         }
-        result.bsdf_candidates = runes::DispatchCandidates{std::span<const std::uint32_t>{kinds}};
+        result.bsdf_candidates = runes::DispatchCandidates{algorithms};
     }
     MaterialResources upload(const runes::Device &device) {
-        result.colors = check_runes(device.create_immutable_buffer<runes::float3>(colors));
-        result.absorption_thickness = check_runes(device.create_immutable_buffer<runes::float4>(absorption_thickness));
-        result.alpha_eta = check_runes(device.create_immutable_buffer<runes::float2>(alpha_eta));
-        result.kinds = check_runes(device.create_immutable_buffer<std::uint32_t>(kinds));
-        result.checker_indices = check_runes(device.create_immutable_buffer<std::uint32_t>(checkers));
+        result.coefficients = check_runes(device.create_immutable_buffer<MaterialCoefficients>(coefficients));
+        result.bindings = check_runes(device.create_immutable_buffer<MaterialTextures>(bindings));
         result.textures = upload_textures(device, *programs, metrics);
-        if (!textures.images.empty())
-            result.image_indices = check_runes(device.create_immutable_buffer<std::uint32_t>(images));
-        const bool has_texture_graph = !programs->nodes().empty();
+        const bool has_texture_graph = !programs->instructions().empty();
         enable(has_texture_graph, MaterialFeature::TextureGraph);
-        if (has_texture_graph) result.texture_roots = check_runes(device.create_immutable_buffer<runes::uint4>(roots));
-        if (has_texture_graph || has_feature(result.features, MaterialFeature::Anisotropic))
-            result.roughness_remaps = check_runes(device.create_immutable_buffer<std::uint32_t>(remaps));
-        if (has_feature(result.features, MaterialFeature::Anisotropic)) {
-            result.axis_roughness = check_runes(device.create_immutable_buffer<runes::float2>(axis_roughness));
-            result.axis_roots = check_runes(device.create_immutable_buffer<runes::uint4>(axis_roots));
-        }
-        if (result.mix_depth) {
-            result.mix_roots = check_runes(device.create_immutable_buffer<runes::uint4>(mix_roots));
-            result.mix_amounts = check_runes(device.create_immutable_buffer<float>(mix_amounts));
-        }
+        if (has_feature(result.features, MaterialFeature::Anisotropic))
+            result.axes = check_runes(device.create_immutable_buffer<MaterialAxes>(axes));
+        if (result.mix_depth) result.mixes = check_runes(device.create_immutable_buffer<MaterialMix>(mixes));
         if (has_feature(result.features, MaterialFeature::Cutouts))
-            result.alpha_roots = check_runes(device.create_immutable_buffer<runes::uint2>(alpha_roots));
+            result.alpha_programs = check_runes(device.create_immutable_buffer<TextureProgram>(alpha_programs));
         if (has_feature(result.features, MaterialFeature::SurfaceMapping))
-            result.mapping_roots = check_runes(device.create_immutable_buffer<runes::uint4>(mapping_roots));
-        if (has_feature(result.features, MaterialFeature::DiffuseTransmission)) {
-            result.transmission = check_runes(device.create_immutable_buffer<runes::float4>(transmission));
-            result.transmission_roots = check_runes(device.create_immutable_buffer<runes::uint2>(transmission_roots));
-        }
-        if (result.features & sowilo::dsl::coating_features) {
-            result.layer_albedo_phase = check_runes(device.create_immutable_buffer<runes::float4>(layer_albedo_phase));
-            result.substrates = check_runes(device.create_immutable_buffer<runes::float2>(substrates));
-        }
+            result.mappings = check_runes(device.create_immutable_buffer<MaterialMapping>(mappings));
+        if (has_feature(result.features, MaterialFeature::DiffuseTransmission))
+            result.transmission = check_runes(device.create_immutable_buffer<MaterialTransmission>(transmission));
+        if (result.features & sowilo::dsl::coating_features)
+            result.layers = check_runes(device.create_immutable_buffer<MaterialLayer>(layers));
         return std::move(result);
     }
 };
@@ -196,14 +165,14 @@ MaterialPreparation::MaterialPreparation(const std::vector<Material> &materials,
                                          StartupMetrics *metrics)
     : impl_{std::make_unique<Impl>(materials, textures, metrics)} {
     impl_->validate();
-    impl_->pack();
+    impl_->prepare();
 }
 MaterialPreparation::~MaterialPreparation() = default;
 void MaterialPreparation::add_alpha_program(std::optional<FloatTextureRef> chosen, const std::string &context) {
-    std::pair<std::uint32_t, std::uint32_t> program{};
+    TextureProgram program{};
     if (chosen) program = impl_->compile_texture(chosen->index, TextureValue::Float, context);
-    impl_->alpha_roots.push_back({program.first, program.second});
-    impl_->enable(program.second != 0u, MaterialFeature::Cutouts);
+    impl_->alpha_programs.push_back(program);
+    impl_->enable(program.count != 0u, MaterialFeature::Cutouts);
 }
 MaterialResources MaterialPreparation::upload(const runes::Device &device) && { return impl_->upload(device); }
 } // namespace sowilo

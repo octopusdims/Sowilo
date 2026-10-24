@@ -1,6 +1,7 @@
 #pragma once
 #include "core/runes.hpp"
 #include "surface/material.hpp"
+#include "surface/material_types.hpp"
 #include "surface/material_feature.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/resources.hpp"
@@ -9,30 +10,21 @@ namespace sowilo {
 class StartupMetrics;
 
 struct MaterialResources {
-    runes::ImmutableBuffer<runes::float3> colors;
-    runes::ImmutableBuffer<runes::float4> absorption_thickness;
-    runes::ImmutableBuffer<runes::float2> alpha_eta;
-    runes::ImmutableBuffer<std::uint32_t> kinds, checker_indices;
-    runes::ImmutableBuffer<std::uint32_t> image_indices;
+    runes::ImmutableBuffer<MaterialCoefficients> coefficients;
+    runes::ImmutableBuffer<MaterialTextures> bindings;
     TextureResources textures;
-    runes::ImmutableBuffer<runes::uint4> texture_roots;
-    runes::ImmutableBuffer<runes::uint4> mapping_roots; // Normal and bump {offset, count} pairs.
-    runes::ImmutableBuffer<runes::float4> transmission; // RGB transmittance, W diffuse scale.
-    runes::ImmutableBuffer<runes::uint2> transmission_roots;
-    runes::ImmutableBuffer<runes::float4> layer_albedo_phase;
-    runes::ImmutableBuffer<runes::float2> substrates; // Alpha, reflectance-to-eta/k flag.
-    runes::ImmutableBuffer<std::uint32_t> roughness_remaps;
-    // Per-instance compiled cutout programs as {instruction offset, node count};
-    // count == 0 means the instance is always opaque.
-    runes::ImmutableBuffer<runes::uint2> alpha_roots;
+    runes::ImmutableBuffer<MaterialMapping> mappings;
+    runes::ImmutableBuffer<MaterialTransmission> transmission;
+    runes::ImmutableBuffer<MaterialLayer> layers;
+    // Per-instance programs; count == 0 means the instance is always opaque.
+    runes::ImmutableBuffer<TextureProgram> alpha_programs;
     std::uint32_t features{};
     // Actual registered algorithms, independent of material parameter values,
     // instance count and the compiler's optional numeric fact budget.
     runes::DispatchCandidates bsdf_candidates;
     unsigned mix_depth{};
-    runes::ImmutableBuffer<runes::float2> axis_roughness;
-    runes::ImmutableBuffer<runes::uint4> axis_roots, mix_roots;
-    runes::ImmutableBuffer<float> mix_amounts;
+    runes::ImmutableBuffer<MaterialAxes> axes;
+    runes::ImmutableBuffer<MaterialMix> mixes;
 };
 } // namespace sowilo
 
@@ -42,22 +34,22 @@ inline UInt resolve_material(const MaterialResources &materials, U root, const S
     if (!materials.mix_depth) return index.load();
     Var<float> draw = random;
     for_(0u, materials.mix_depth, 1u, [&](UInt) {
-        if_(materials.kinds->read(index.load()) != material_tag(MaterialKind::Mix), [&] { break_(); });
-        const auto node = materials.mix_roots->read(index.load());
-        Var<float> amount = materials.mix_amounts->read(index.load());
+        if_(materials.coefficients->at(index.load()).kind.load() != material_tag(MaterialKind::Mix), [&] { break_(); });
+        const auto node = materials.mixes->read(index.load());
+        Var<float> amount = node.amount;
         if (has_feature(materials.features, MaterialFeature::TextureGraph))
-            if_(extract<3>(node) != 0u, [&] {
-                amount.store(extract<0>(texture_value(materials.textures, extract<2>(node), extract<3>(node),
-                                                      surface.uv, surface.footprint_u, surface.footprint_v)));
+            if_(node.texture.count != 0u, [&] {
+                amount.store(extract<0>(texture_value(materials.textures, node.texture, surface.uv, surface.footprint_u,
+                                                      surface.footprint_v)));
             });
         if_else(
             draw.load() < amount.load(),
             [&] {
-                index.store(extract<1>(node));
+                index.store(node.second);
                 draw.store(draw.load() / amount.load());
             },
             [&] {
-                index.store(extract<0>(node));
+                index.store(node.first);
                 draw.store((draw.load() - amount.load()) / (1.f - amount.load()));
             });
         draw.store(clamp(draw.load(), 0.f, 0x1.fffffep-1f));
@@ -65,38 +57,36 @@ inline UInt resolve_material(const MaterialResources &materials, U root, const S
     return index.load();
 }
 inline BsdfParameters material_parameters(const MaterialResources &materials, U index, const Surface &surface) {
-    Var<runes::float3> color = materials.colors->read(index);
-    if (!materials.textures.checker_transforms.empty()) {
-        const auto checker_index = materials.checker_indices->read(index);
+    const auto coefficients = materials.coefficients->read(index);
+    const auto bindings = materials.bindings->read(index);
+    Var<runes::float3> color = coefficients.color;
+    if (!materials.textures.checkers.empty()) {
+        const auto checker_index = bindings.checker;
         if_(checker_index != ~0u, [&] {
             color.store(
                 checker_color(materials.textures, checker_index, surface.uv, surface.footprint_u, surface.footprint_v));
         });
     }
-    if (!materials.image_indices.empty()) {
-        const auto image_index = materials.image_indices->read(index);
+    if (!materials.textures.images.info.empty()) {
+        const auto image_index = bindings.image;
         if_(image_index != ~0u, [&] {
             color.store(image_color(materials.textures.images, image_index, surface.uv, surface.footprint_u,
                                     surface.footprint_v));
         });
     }
-    const auto absorption = materials.absorption_thickness->read(index);
-    const auto parameters = materials.alpha_eta->read(index);
-    Var<float> alpha{extract<0>(parameters)};
+    Var<float> alpha{coefficients.alpha};
     if (has_feature(materials.features, MaterialFeature::TextureGraph)) {
-        const auto roots = materials.texture_roots->read(index);
-        if_(extract<1>(roots) != 0u, [&] {
-            color.store(texture_value(materials.textures, extract<0>(roots), extract<1>(roots), surface.uv,
-                                      surface.footprint_u, surface.footprint_v));
+        if_(bindings.color.count != 0u, [&] {
+            color.store(texture_value(materials.textures, bindings.color, surface.uv, surface.footprint_u,
+                                      surface.footprint_v));
         });
-        if_(extract<3>(roots) != 0u, [&] {
-            const auto source_roughness =
-                extract<0>(texture_value(materials.textures, extract<2>(roots), extract<3>(roots), surface.uv,
-                                         surface.footprint_u, surface.footprint_v));
+        if_(bindings.roughness.count != 0u, [&] {
+            const auto source_roughness = extract<0>(texture_value(materials.textures, bindings.roughness, surface.uv,
+                                                                   surface.footprint_u, surface.footprint_v));
             const auto roughness = maximum(source_roughness, .001f);
             alpha.store(roughness);
-            if_(materials.roughness_remaps->read(index) != 0u, [&] { alpha.store(roughness * roughness); });
-            const auto kind = materials.kinds->read(index);
+            if_(bindings.remap_roughness, [&] { alpha.store(roughness * roughness); });
+            const auto kind = coefficients.kind;
             if_(((kind == material_tag(MaterialKind::Conductor)) | (kind == material_tag(MaterialKind::Dielectric)) |
                  (kind == material_tag(MaterialKind::CoatedDiffuse)) |
                  (kind == material_tag(MaterialKind::CoatedConductor))) &
@@ -104,29 +94,27 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
                 [&] { alpha.store(0.f); });
         });
     }
-    Var<sowilo::BsdfParameters> result{
-        materials.kinds->read(index), color.load(),          xyz(absorption), alpha.load(),
-        extract<1>(parameters),       extract<3>(absorption)};
+    Var<sowilo::BsdfParameters> result{coefficients.kind, color.load(),     coefficients.absorption,
+                                       alpha.load(),      coefficients.eta, coefficients.thickness};
     if (has_feature(materials.features, MaterialFeature::Anisotropic)) {
-        const auto axes = materials.axis_roughness->read(index);
-        const auto roots = materials.axis_roots->read(index);
-        auto axis = [&](F constant, U offset, U count) {
+        const auto axes = materials.axes->read(index);
+        auto axis = [&](F constant, const TextureProgram &program) {
             Var<float> a = alpha.load(), r = constant;
-            if (!materials.textures.nodes.empty())
-                if_(count > 0u, [&] {
-                    r.store(extract<0>(texture_value(materials.textures, offset, count, surface.uv, surface.footprint_u,
+            if (!materials.textures.instructions.empty())
+                if_(program.count > 0u, [&] {
+                    r.store(extract<0>(texture_value(materials.textures, program, surface.uv, surface.footprint_u,
                                                      surface.footprint_v)));
                 });
             if_(r.load() >= 0.f, [&] {
                 a.store(maximum(r.load(), .001f));
-                if_(materials.roughness_remaps->read(index) != 0u, [&] { a.store(a.load() * a.load()); });
+                if_(bindings.remap_roughness, [&] { a.store(a.load() * a.load()); });
                 if_((r.load() == 0.f) & (result.kind.load() != material_tag(MaterialKind::Plastic)),
                     [&] { a.store(0.f); });
             });
             return a.load();
         };
-        result.alpha.store(axis(extract<0>(axes), extract<0>(roots), extract<1>(roots)));
-        result.alpha_v.store(axis(extract<1>(axes), extract<2>(roots), extract<3>(roots)));
+        result.alpha.store(axis(extract<0>(axes.roughness), axes.u));
+        result.alpha_v.store(axis(extract<1>(axes.roughness), axes.v));
         if_((result.alpha.load() > 0.f) | (result.alpha_v.load() > 0.f), [&] {
             result.alpha.store(maximum(result.alpha.load(), 1e-6f));
             result.alpha_v.store(maximum(result.alpha_v.load(), 1e-6f));
@@ -136,13 +124,12 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
         if_((result.kind.load() == material_tag(MaterialKind::CoatedDiffuse)) |
                 (result.kind.load() == material_tag(MaterialKind::CoatedConductor)),
             [&] {
-                const auto layer = materials.layer_albedo_phase->read(index);
-                result.layer_albedo.store(xyz(layer));
-                result.phase_g.store(extract<3>(layer));
+                const auto layer = materials.layers->read(index);
+                result.layer_albedo.store(layer.albedo);
+                result.phase_g.store(layer.phase_g);
                 if_(result.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
-                    const auto substrate = materials.substrates->read(index);
-                    result.substrate_alpha.store(extract<0>(substrate));
-                    if_(extract<1>(substrate) != 0.f, [&] {
+                    result.substrate_alpha.store(layer.substrate_alpha);
+                    if_(layer.substrate_reflectance, [&] {
                         auto k = [](F r) {
                             const auto value = clamp(r, 0.f, .9999f);
                             return 2.f * sqrt(value / (1.f - value));
@@ -158,15 +145,14 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
     if (has_feature(materials.features, MaterialFeature::DiffuseTransmission))
         if_(result.kind.load() == material_tag(MaterialKind::DiffuseTransmission), [&] {
             const auto transmission = materials.transmission->read(index);
-            Var<runes::float3> transmittance = xyz(transmission);
+            Var<runes::float3> transmittance = transmission.color;
             if (has_feature(materials.features, MaterialFeature::TextureGraph)) {
-                const auto roots = materials.transmission_roots->read(index);
-                if_(extract<1>(roots) != 0u, [&] {
-                    transmittance.store(texture_value(materials.textures, extract<0>(roots), extract<1>(roots),
-                                                      surface.uv, surface.footprint_u, surface.footprint_v));
+                if_(transmission.texture.count != 0u, [&] {
+                    transmittance.store(texture_value(materials.textures, transmission.texture, surface.uv,
+                                                      surface.footprint_u, surface.footprint_v));
                 });
             }
-            const auto factor = extract<3>(transmission);
+            const auto factor = transmission.scale;
             auto scaled = [&](V3 v) {
                 return make_float3(minimum(factor * extract<0>(v), 1.f), minimum(factor * extract<1>(v), 1.f),
                                    minimum(factor * extract<2>(v), 1.f));

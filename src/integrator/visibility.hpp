@@ -9,17 +9,16 @@ namespace sowilo::dsl {
 
 inline Float cutout_coverage(const GeometryResources &scene, const MaterialResources &materials, const Hit &hit,
                              F cone_width, F cone_spread, const Ray &ray, const runes::Float *shutter = nullptr) {
-    const auto roots = materials.alpha_roots->read(hit.instance_index);
+    const auto program = materials.alpha_programs->read(hit.instance_index);
     Var<float> coverage = 1.f;
-    if_(extract<1>(roots) != 0u, [&] {
+    if_(program.count != 0u, [&] {
         const auto data = triangle_hit_data(scene, hit, false, shutter);
         const auto ray_length = sqrt(dot3(ray.direction, ray.direction));
         const auto cosine = absolute(dot3(data.ng, ray.direction)) / ray_length;
         const auto width = (cone_width + hit.t * ray_length * cone_spread) / maximum(cosine, 1e-6f);
         const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
         const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
-        coverage.store(extract<0>(
-            texture_value(materials.textures, extract<0>(roots), extract<1>(roots), data.uv, footprint_u, footprint_v)));
+        coverage.store(extract<0>(texture_value(materials.textures, program, data.uv, footprint_u, footprint_v)));
     });
     return coverage.load();
 }
@@ -37,7 +36,8 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
                [&] {
                    const auto raw = sampling::pcg_step(state);
                    const auto u = sowilo::dsl::unit_float(raw);
-                   const auto coverage = cutout_coverage(scene, materials, hit.load(), cone_width, cone_spread, ray, shutter);
+                   const auto coverage =
+                       cutout_coverage(scene, materials, hit.load(), cone_width, cone_spread, ray, shutter);
                    if_(u < coverage, [&] { break_(); });
                    // Keep progress at t=0 even when the ray unit flushes subnormals.
                    const auto tmin = maximum(next_float_up(hit.t.load()), 0x1p-126f);

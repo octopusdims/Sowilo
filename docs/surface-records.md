@@ -64,6 +64,23 @@ draws. Fresnel/BSDF formulas, transport corrections, sampling order and PDF
 measures remain in Sowilo. Cached Callables contain algorithms and accept
 material and surface values as inputs.
 
+Prepared material resources use the same record mechanism. Common optical
+coefficients and texture bindings have separate records; anisotropy, mapping,
+transmission, coatings and mixtures are uploaded only when the scene uses them.
+`surface/material_types.hpp` and `texture/program_types.hpp` contain these plain
+CPU types without Runtime dependencies. A `TextureProgram` names its instruction
+offset and count. Each `TextureInstruction` keeps its operands and constant
+together; checker colors and UV transforms share a `CheckerParameters` record.
+The texture VM still owns its operation/channel semantics, while Runes owns
+field offsets, alignment, record stride and upload/download conversion.
+
+The upload boundary creates immutable resources once. Resource owners spell out
+`ImmutableBuffer<T>` to express that contract; algorithms read named values with
+`auto`, for example `const auto layer = materials.layers->read(index)`. Read-only
+shader access alone does not imply immutable contents. Runes maintains immutable
+facts and cache identity, with its existing budgets and `opaque` policy; no
+parallel field caches or special-purpose record encoders are needed in Sowilo.
+
 `sowilo.bsdf`, `sowilo.material`, `sowilo.material_candidates`, the individual
 BSDF suites and `sowilo.path_sample_trace` cover the interface on Interpreter
 and enabled native backends. The standalone CPU consumer checks data headers

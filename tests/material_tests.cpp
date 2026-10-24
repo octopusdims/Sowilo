@@ -89,20 +89,37 @@ HostScene materials() {
 void host_validation(Device &device) {
     auto source = materials();
     const auto table = upload_scene_materials(device, source);
-    const auto alpha = require(table.alpha_eta.download());
-    near(alpha[1][0], .001, "unremapped alpha .001", 1e-6, 1e-11);
-    near(alpha[2][0], .000001, "remapped alpha .000001", 1e-6, 1e-11);
-    near(alpha[3][0], .000001, "roughness lower clamp occurs before squaring", 1e-6, 1e-11);
-    near(alpha[4][0], .16, "ordinary remapped roughness");
-    check(require(table.kinds.download())[1] == material_tag(MaterialKind::Plastic) &&
-              !table.textures.checker_transforms.empty(),
+    const auto coefficients = require(table.coefficients.download());
+    near(coefficients[1].alpha, .001, "unremapped alpha .001", 1e-6, 1e-11);
+    near(coefficients[2].alpha, .000001, "remapped alpha .000001", 1e-6, 1e-11);
+    near(coefficients[3].alpha, .000001, "roughness lower clamp occurs before squaring", 1e-6, 1e-11);
+    near(coefficients[4].alpha, .16, "ordinary remapped roughness");
+    check(coefficients[1].kind == material_tag(MaterialKind::Plastic) && !table.textures.checkers.empty(),
           "material tags and checker resources");
+    const auto bindings = require(table.bindings.download());
+    check(!bindings[1].remap_roughness && bindings[2].remap_roughness && bindings[1].checker == 0u &&
+              bindings[2].checker == 1u && bindings[0].image == ~0u,
+          "typed material bindings preserve boolean fields and row identity");
+    const auto checkers = require(table.textures.checkers.download());
+    check(checkers.size() == source.checkers.size(), "one record per checker");
+    for (std::size_t i = 0; i < checkers.size(); ++i) {
+        for (unsigned axis = 0; axis < 2; ++axis)
+            check(checkers[i].scale[axis] == source.checkers[i].uv_scale[axis] &&
+                      checkers[i].offset[axis] == source.checkers[i].uv_offset[axis],
+                  "checker transforms survive typed upload/download");
+        for (unsigned channel = 0; channel < 3; ++channel)
+            check(checkers[i].even[channel] == source.checkers[i].even[channel] &&
+                      checkers[i].odd[channel] == source.checkers[i].odd[channel],
+                  "checker colors survive typed upload/download");
+    }
     source.materials = {source.materials[0]};
     source.checkers.clear();
     const auto plain = upload_scene_materials(device, source);
-    check(require(plain.kinds.download())[0] == material_tag(MaterialKind::Matte) &&
-              require(plain.checker_indices.download())[0] == ~0u,
+    check(require(plain.coefficients.download())[0].kind == material_tag(MaterialKind::Matte) &&
+              require(plain.bindings.download())[0].checker == ~0u,
           "plain material tag and no-checker sentinel");
+    check(plain.textures.checkers.empty() && plain.textures.instructions.empty(),
+          "unused texture resources need no placeholder uploads");
     const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     auto bad_material = [&](auto change, const char *message) {
         auto scene = materials();
@@ -139,15 +156,16 @@ void host_validation(Device &device) {
                                        .k = {3.602f, 4.183f, 4.439f},
                                        .roughness = 0.f});
     const auto metals = upload_scene_materials(device, delta);
-    check(require(metals.kinds.download())[0] == 3u && require(metals.kinds.download())[1] == 2u,
+    const auto metal_coefficients = require(metals.coefficients.download());
+    check(metal_coefficients[0].kind == 3u && metal_coefficients[1].kind == 2u,
           "device kind tags for dielectric and conductor");
-    near(require(metals.alpha_eta.download())[0][1], 1.5, "dielectric IOR");
-    near(require(metals.colors.download())[1][0], .155, "conductor eta packed in color");
-    near(require(metals.absorption_thickness.download())[1][0], 3.602, "conductor k packed in absorption");
+    near(metal_coefficients[0].eta, 1.5, "dielectric IOR");
+    near(metal_coefficients[1].color[0], .155, "conductor eta in color");
+    near(metal_coefficients[1].absorption[0], 3.602, "conductor k in absorption");
     auto rough_delta = delta;
     rough_delta.materials[1].roughness = .2f;
     rough_delta.materials[1].remap_roughness = false;
-    near(require(upload_scene_materials(device, rough_delta).alpha_eta.download())[1][0], .2,
+    near(require(upload_scene_materials(device, rough_delta).coefficients.download())[1].alpha, .2,
          "rough conductor preserves explicit alpha");
     bad_material(
         [](Material &m) {
@@ -613,9 +631,9 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
     host.materials.back().second_material = 8;
     host.materials.back().mix_amount = .25f;
     const auto materials = upload_scene_materials(device, host);
-    const auto tags = require(materials.kinds.download());
+    const auto coefficients = require(materials.coefficients.download());
     for (unsigned i = 0; i != kinds.size(); ++i)
-        check(tags[i] == i && material_tag(kinds[i]) == i, "stable uploaded MaterialKind tag");
+        check(coefficients[i].kind == i && material_tag(kinds[i]) == i, "stable uploaded MaterialKind tag");
     constexpr unsigned count = kinds.size() * 2, rows = 4;
     auto actual = device.create_buffer<float4>(count * rows), expected = device.create_buffer<float4>(count * rows);
     auto decoded = device.create_buffer<uint2>(count);

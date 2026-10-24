@@ -31,8 +31,8 @@ struct TextureNode {
 // number of roots; the explicit per-root limit bounds per-lane device scratch.
 inline constexpr std::uint32_t texture_program_capacity = 64;
 
-// Each texture instruction is {op, a, b, meta}; meta holds the image channel
-// in bits 0..7 and the scalar flag in bit 8.
+// Instruction metadata holds the image channel in bits 0..7 and the scalar
+// flag in bit 8. Operands and constants have named fields in TextureInstruction.
 inline constexpr std::uint32_t texture_meta_scalar_bit = 8;
 inline constexpr std::uint32_t texture_meta_channel_mask = 0xffu;
 [[nodiscard]] inline constexpr std::uint32_t texture_meta(std::uint32_t channel, bool scalar) noexcept {
