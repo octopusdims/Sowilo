@@ -22,7 +22,6 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
         const auto flags = host.region_records[i].medium.flags;
         result.scattering |= (flags & volume_table::ScatteringSupport) != 0;
         result.emissive |= (flags & volume_table::Emissive) != 0;
-        result.heterogeneous |= (flags & (volume_table::Grid | volume_table::ExtinctionVarying)) != 0;
     }
     result.asset_bytes = host.asset_bytes;
     result.field_bytes = host.field_bytes;

@@ -5,21 +5,16 @@
 #include <memory>
 
 namespace sowilo::dsl::volume {
-// Distance is meaningful only for a real scattering event. beta is the weighted
-// scattering/escape contribution, not a transmittance estimate or distance PDF.
+// Distance is meaningful only for a real scattering event.
 struct Collision {
     Var<bool> scattered = false;
     Var<float> distance = 0.f;
-    void store(const Collision &other) {
-        scattered.store(other.scattered.load());
-        distance.store(other.distance.load());
-    }
 };
 inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
                         UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
                         Var<runes::float3> *radiance = nullptr, QueryStatistics *queries = nullptr,
                         TrackingEventStatistics *events = nullptr, bool stratified_first = false) {
-    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive(), queries, false);
+    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive(), queries);
     Collision result;
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -71,8 +66,7 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                            break_();
                        });
                        t.store(candidate);
-                       if (events)
-                           events->direct_tracking_events.store(events->direct_tracking_events.load() + (1u));
+                       if (events) events->direct_tracking_events.store(events->direct_tracking_events.load() + (1u));
                        const auto c = walker.coefficients(t.load());
                        check_majorant(c, segment.extinction_majorant.load(), invalid);
                        if_(invalid.load() != 0u, [&] { break_(); });

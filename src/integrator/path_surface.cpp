@@ -46,7 +46,7 @@ void direct_contribution(const GeometryResources &scene, const MaterialResources
                                         Float3 connection = throughput * tr;
                                         const auto contribution =
                                             scale(connection * bsdf.f * emitted, cosine * weight / light_pdf.value);
-                                        radiance = radiance + contribution;
+                                        radiance += contribution;
                                     });
         });
     });
@@ -212,7 +212,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                         !(length_squared > 0.f) | !isfinite(length_squared)),
             [&] { break_(); });
-        throughput = throughput * scattered.weight;
+        throughput *= scattered.weight;
         eta_scale = eta_scale * scattered.eta * scattered.eta;
         if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                         !finite3(throughput) | !isfinite(eta_scale)),

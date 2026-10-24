@@ -2,58 +2,36 @@
 #include "core/dsl_math.hpp"
 #include "assets/vdb/nano_layout.hpp"
 #include <runes/runtime.hpp>
-#include <array>
+#include "field/nano_cache.hpp"
 
 namespace sowilo::dsl::volume {
 class ArenaNanoAccessor {
     runes::ImmutableBuffer<std::uint32_t> words;
     UInt base, root;
-    Var<std::uint32_t> nodes[3]{0u, 0u, 0u};
-    Var<runes::uint3> keys[3]{runes::uint3{}, runes::uint3{}, runes::uint3{}};
     Var<std::uint32_t> *root_searches{};
     UInt word(U byte) const { return words->read((base + byte) >> 2u); }
     Float value(U byte) const { return bitcast<float>(word(byte)); }
     void insert(unsigned level, U node, const UInt3 &coord) {
         const unsigned masks[]{7, 127, 4095};
-        nodes[level].store(node);
-        keys[level].store(make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
-                                     extract<2>(coord) & ~masks[level]));
+        state.levels[level].node_byte.store(node);
+        state.levels[level].key.store(make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
+                                                 extract<2>(coord) & ~masks[level]));
     }
     Bool cached(unsigned level, const UInt3 &coord) const {
         const unsigned masks[]{7, 127, 4095};
         const auto key = make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
                                     extract<2>(coord) & ~masks[level]);
-        return (nodes[level].load() != 0u) & (extract<0>(key) == extract<0>(keys[level].load())) &
-               (extract<1>(key) == extract<1>(keys[level].load())) &
-               (extract<2>(key) == extract<2>(keys[level].load()));
+        return (state.levels[level].node_byte.load() != 0u) &
+               (extract<0>(key) == extract<0>(state.levels[level].key.load())) &
+               (extract<1>(key) == extract<1>(state.levels[level].key.load())) &
+               (extract<2>(key) == extract<2>(state.levels[level].key.load()));
     }
 
   public:
-    using State = std::array<UInt4, 3>;
+    Var<NanoAccessorState> state;
     ArenaNanoAccessor(runes::ImmutableBuffer<std::uint32_t> buffer, U base_byte, U root_byte,
                       Var<std::uint32_t> *searches = nullptr)
         : words(buffer), base(base_byte), root(root_byte), root_searches(searches) {}
-    void restore(const State &state) {
-        for (unsigned i = 0; i < 3; ++i) {
-            nodes[i].store(extract<0>(state[i]));
-            keys[i].store(make_uint3(extract<1>(state[i]), extract<2>(state[i]), extract<3>(state[i])));
-        }
-    }
-    State state() const {
-        auto level = [&](unsigned i) {
-            return make_uint4(nodes[i].load(), extract<0>(keys[i].load()), extract<1>(keys[i].load()),
-                              extract<2>(keys[i].load()));
-        };
-        return {level(0), level(1), level(2)};
-    }
-    // Invalidate only traversal caches; the immutable grid/root stay bound.
-    // Keep construction separate so existing kernels record the same initial IR.
-    void reset() {
-        for (unsigned i = 0; i < 3; ++i) {
-            nodes[i].store(0u);
-            keys[i].store(runes::uint3{});
-        }
-    }
     Float get(const Int3 &ijk) {
         using namespace nano_layout;
         const auto c = bitcast<runes::uint3>(ijk);
@@ -63,19 +41,19 @@ class ArenaNanoAccessor {
         if_else(
             cached(0, c),
             [&] {
-                node.store(nodes[0].load());
+                node.store(state.levels[0].node_byte.load());
                 level.store(0u);
             },
             [&] {
                 if_else(
                     cached(1, c),
                     [&] {
-                        node.store(nodes[1].load());
+                        node.store(state.levels[1].node_byte.load());
                         level.store(1u);
                     },
                     [&] {
                         if_(cached(2, c), [&] {
-                            node.store(nodes[2].load());
+                            node.store(state.levels[2].node_byte.load());
                             level.store(2u);
                         });
                     });

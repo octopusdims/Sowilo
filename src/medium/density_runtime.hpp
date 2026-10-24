@@ -11,16 +11,7 @@ inline Float runtime_material_field_scalar(const MediumTableView &tables, U fiel
 }
 // This view belongs to one sorted active slot in an immutable ray frame.
 // Its owner invalidates every level whenever the active set is rebuilt.
-struct RuntimeDensityCacheView {
-    std::array<const runes::PrivateArray<runes::uint4> *, 3> levels;
-    UInt slot;
-    ArenaNanoAccessor::State read() const {
-        return {levels[0]->read(slot), levels[1]->read(slot), levels[2]->read(slot)};
-    }
-    void write(const ArenaNanoAccessor::State &state) const {
-        for (unsigned i = 0; i < 3; ++i) levels[i]->write(slot, state[i]);
-    }
-};
+using RuntimeDensityCacheView = decltype(std::declval<runes::PrivateArray<NanoAccessorState>>()[0u]);
 inline Float runtime_density(const MediumDataView &region, V3 local, const RuntimeDensityCacheView *cache = nullptr,
                              Var<std::uint32_t> *root_searches = nullptr) {
     Var<float> result = 1.f;
@@ -30,9 +21,9 @@ inline Float runtime_density(const MediumDataView &region, V3 local, const Runti
             const auto asset = table_asset(region.tables, region.medium.density_asset);
             ArenaNanoAccessor reader(region.tables.programs.fields.words, asset.base_byte, asset.root_byte,
                                      root_searches);
-            if (cache) reader.restore(cache->read());
+            if (cache) reader.state = cache->load();
             result.store(reader.trilinear(local) * region.medium.density_scale);
-            if (cache) cache->write(reader.state());
+            if (cache) cache->store(reader.state);
         });
     });
     return result.load();

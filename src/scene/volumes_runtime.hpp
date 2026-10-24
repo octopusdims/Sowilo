@@ -13,7 +13,7 @@ struct RuntimeVolumes {
     VolumeTables tables;
     VolumeAggregateResources aggregate, emitter_aggregate;
     std::uint32_t region_count{}, emitter_count{};
-    bool scattering{}, emissive{}, heterogeneous{};
+    bool scattering{}, emissive{};
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};
     std::uint64_t table_bytes{}, device_bytes{};
 };

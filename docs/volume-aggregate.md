@@ -106,10 +106,14 @@ coordinate checks instead of reusing a multi-point window, so later overflow
 still reaches the numerical failure status without changing transport segments.
 
 Density queries on a transport cursor retain three NanoVDB node/key cache
-levels per active slot across candidate points. After active-slot sorting or a
-reset, all levels are invalidated, so a new region cannot inherit another
-asset's node offsets. Each slot costs 48 bytes of private lane storage; physical
-allocation uses the exact region count, clamped to the logical range 1..64.
+levels per active slot across candidate points. `NanoAccessorState` holds these
+levels as named records in one `PrivateArray`; `CachedMediumRay` similarly holds
+the region ID, transformed ray and interval in one array. Runes owns their
+layout and whole-value loads/stores. There are no parallel field arrays or
+packed `uint4` snapshots. After active-slot sorting or a reset, all levels are
+invalidated, so a new region cannot inherit another asset's node offsets.
+Array extent uses the exact region count, clamped to the logical range 1..64;
+record stride and final backend allocation are separate measurements.
 Transport cursors record the cache; event-local phase queries omit it because
 they do not reuse density samples. Dead storage elimination belongs to Runes.
 This trades private memory for fewer tree walks; counters and GPU measurements
@@ -168,6 +172,8 @@ raw-bit equality, official NanoVDB interpolation, forward/backward distances,
 entry/exit boundaries, independent grids, medium activation and resets. Bounds,
 leaf and root-search counters establish which repeated work was removed.
 `query-cache-overflow` verifies that all 96 overlapping regions still contribute.
+The independent pre-migration NanoVDB reader lives in
+`tests/reference/nano_reader.hpp`; production uses the arena reader.
 
 Existing material/thermal/source parity, transformed thin-region, invalid-frame,
 phase mixture and transport tests cover the surrounding contracts.

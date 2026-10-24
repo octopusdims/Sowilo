@@ -40,7 +40,6 @@ runes::Buffer<T> upload(const runes::Device &device, const std::vector<T> &value
     }
     return result;
 }
-runes::float3 pack_vector(Vec3 value) { return {value[0], value[1], value[2]}; }
 struct MeshHash {
     std::size_t operator()(const Mesh *mesh) const {
         std::size_t hash = mesh->vertices.size();
@@ -107,8 +106,9 @@ MeshRange validate_mesh(const Mesh &mesh) {
         const auto a = mesh.vertices[t[0]].position, b = mesh.vertices[t[1]].position, c = mesh.vertices[t[2]].position;
         const auto u = b - a, v = c - a;
         check(finite(u) && finite(v), " exceeds finite edge range");
-        const double area = std::hypot(double(u[1]) * v[2] - double(u[2]) * v[1], double(u[2]) * v[0] - double(u[0]) * v[2],
-                                       double(u[0]) * v[1] - double(u[1]) * v[0]);
+        const double area =
+            std::hypot(double(u[1]) * v[2] - double(u[2]) * v[1], double(u[2]) * v[0] - double(u[0]) * v[2],
+                       double(u[0]) * v[1] - double(u[1]) * v[0]);
         check(area > 0, " contains a degenerate triangle");
         range.min_area = std::min(range.min_area, area);
         range.max_edge = std::max({range.max_edge, std::hypot(double(u[0]), double(u[1]), double(u[2])),
@@ -212,7 +212,7 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
             (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u));
         append_rows(transforms, m);
         append_rows(inverses, inverse);
-        traversal.push_back(pack_vector(traversal_error));
+        traversal.push_back(traversal_error);
     }
     instance_prepare.finish();
     GeometryResources result;
@@ -253,11 +253,14 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         std::size_t offset = 0;
         for (const auto &mesh : scene.meshes) {
             const auto n = mesh.vertices.size();
-            runes::algorithms::host_map(std::tuple{std::span<const Vertex>{mesh.vertices}},
-                std::tuple{std::span{positions}.subspan(offset,n),std::span{normals}.subspan(offset,n),std::span{uvs}.subspan(offset,n)},
+            runes::algorithms::host_map(
+                std::tuple{std::span<const Vertex>{mesh.vertices}},
+                std::tuple{std::span{positions}.subspan(offset, n), std::span{normals}.subspan(offset, n),
+                           std::span{uvs}.subspan(offset, n)},
                 [](const Vertex &v) {
                     const auto normal = v.has_normal ? v.normal : Vec3{};
-                    return std::tuple{v.position, runes::float4{normal[0],normal[1],normal[2],packed_vertex_attributes(v)},
+                    return std::tuple{v.position,
+                                      runes::float4{normal[0], normal[1], normal[2], packed_vertex_attributes(v)},
                                       v.has_uv ? v.uv : Vec2{}};
                 });
             offset += n;
@@ -296,7 +299,7 @@ GeometryResources upload_scene(const runes::Device &device, const HostScene &sce
             StartupTimer pack{metrics, "geometry_attribute_pack"};
             std::vector<runes::float3> positions;
             positions.reserve(mesh.vertices.size());
-            for (const auto &vertex : mesh.vertices) positions.push_back(pack_vector(vertex.position));
+            for (const auto &vertex : mesh.vertices) positions.push_back(vertex.position);
             std::vector<std::uint32_t> indices;
             indices.reserve(mesh.triangles.size() * 3);
             for (const auto &triangle : mesh.triangles) indices.insert(indices.end(), triangle.begin(), triangle.end());

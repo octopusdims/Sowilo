@@ -37,7 +37,6 @@ struct TableRegion : MediumDataView {
   public:
     explicit TableRegion(const VolumeTables &tables, U index)
         : TableRegion(tables, index, tables.regions->read(index)) {}
-    const MediumDataView &local_medium() const { return *this; }
     Float3 to_local(V3 p, bool point = true) const { return table_transform(record.world_to_local, p, point); }
     Float3 to_world(V3 p, bool point = true) const { return table_transform(record.local_to_world, p, point); }
 };

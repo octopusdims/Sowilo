@@ -22,7 +22,7 @@ add_library(sowilo_volume_assembly STATIC
     volume_resources.cpp
     volume_arena.cpp
     volumes_runtime.cpp)
-target_link_libraries(sowilo_volume_assembly PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium Runes::Runtime)
+target_link_libraries(sowilo_volume_assembly PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium sowilo_emission_proposals Runes::Runtime)
 
 add_library(sowilo_scene_materials STATIC build_materials.cpp)
 target_link_libraries(sowilo_scene_materials PUBLIC sowilo_material_resources)

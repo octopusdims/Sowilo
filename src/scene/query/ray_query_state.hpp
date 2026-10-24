@@ -1,6 +1,7 @@
 #pragma once
 #include "scene/query/medium_ray_query.hpp"
-#include <array>
+#include "scene/query/cache_types.hpp"
+#include <optional>
 #include <memory>
 
 namespace sowilo::dsl::volume {
@@ -15,10 +16,8 @@ class RuntimeRayQueryState {
     const Float &limit_;
     const UInt &medium_;
     bool include_emission_, point_query_;
-    runes::PrivateArray<std::uint32_t> cached_ids;
-    runes::PrivateArray<runes::float3> cached_origins, cached_directions;
-    runes::PrivateArray<runes::float2> cached_ranges;
-    std::array<std::unique_ptr<runes::PrivateArray<runes::uint4>>, 3> density_levels;
+    runes::PrivateArray<CachedMediumRay> cached_rays;
+    std::unique_ptr<runes::PrivateArray<NanoAccessorState>> density_states;
     Var<std::uint32_t> count = 0u;
     Var<bool> ready = false, overflow = false;
     Var<bool> geometry_failed_ = false;
@@ -33,7 +32,7 @@ class RuntimeRayQueryState {
             [&] {
                 cached_end.store(entry_end.load());
                 for_(count.load(),
-                     [&](UInt i) { cached_end.store(minimum(cached_end.load(), extract<1>(cached_ranges.read(i)))); });
+                     [&](UInt i) { cached_end.store(minimum(cached_end.load(), cached_rays.read(i).exit)); });
             });
     }
     Bool contributes(const TableRegion &region) const {
@@ -77,20 +76,15 @@ class RuntimeRayQueryState {
                        [&] {
                            const auto previous = slot.load() - 1u;
                            if_else(
-                               cached_ids.read(previous) > ray.region.id,
+                               cached_rays.read(previous).region > ray.region.id,
                                [&] {
-                                   cached_ids.write(slot.load(), cached_ids.read(previous));
-                                   cached_origins.write(slot.load(), cached_origins.read(previous));
-                                   cached_directions.write(slot.load(), cached_directions.read(previous));
-                                   cached_ranges.write(slot.load(), cached_ranges.read(previous));
+                                   cached_rays.write(slot.load(), cached_rays.read(previous));
                                    slot.store(slot.load() - (1u));
                                },
                                [&] { break_(); });
                        });
-                cached_ids.write(slot.load(), ray.region.id);
-                cached_origins.write(slot.load(), ray.origin);
-                cached_directions.write(slot.load(), ray.direction);
-                cached_ranges.write(slot.load(), make_float2(ray.enter.load(), ray.exit.load()));
+                cached_rays.write(
+                    slot.load(), Value<CachedMediumRay>{ray.region.id, ray.origin, ray.direction, ray.enter, ray.exit});
                 count.store(count.load() + (1u));
             },
             [&] { overflow.store(true); });
@@ -106,10 +100,7 @@ class RuntimeRayQueryState {
             stream_active(
                 t, [&](const RuntimeRayRegionGeometry &ray) { insert_cached_ray(ray); }, bounds_tests, leaf_visits,
                 &cached_window_safe);
-            if (density_levels[0])
-                for_(count.load(), [&](UInt i) {
-                    for (unsigned level = 0; level < 3; ++level) density_levels[level]->write(i, runes::uint4{});
-                });
+            if (density_states) for_(count.load(), [&](UInt i) { density_states->write(i, NanoAccessorState{}); });
             ready.store(true);
             extend_cache_window();
         });
@@ -151,10 +142,7 @@ class RuntimeRayQueryState {
         : tables_(query.tables()), aggregate_(query.aggregate()), origin_(query.origin()),
           direction_(query.direction()), limit_(query.limit()), medium_(query.medium()),
           include_emission_(role == QueryRole::Transport && query.includes_emission()),
-          point_query_(query.is_point_query()), cached_ids(runtime_storage_capacity(tables_.recording.region_count)),
-          cached_origins(runtime_storage_capacity(tables_.recording.region_count)),
-          cached_directions(runtime_storage_capacity(tables_.recording.region_count)),
-          cached_ranges(runtime_storage_capacity(tables_.recording.region_count)) {
+          point_query_(query.is_point_query()), cached_rays(runtime_storage_capacity(tables_.recording.region_count)) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, query.geometry_failed());
         if (cache_density) enable_density_cache();
     }
@@ -170,9 +158,9 @@ class RuntimeRayQueryState {
     // Only traversal cursors request persistent density state. Event-local
     // phase/support queries retain their original storage and short-lived reader.
     void enable_density_cache() {
-        if (!point_query_ && !density_levels[0]) {
+        if (!point_query_ && !density_states) {
             const auto capacity = runtime_storage_capacity(tables_.recording.region_count);
-            for (auto &level : density_levels) level = std::make_unique<runes::PrivateArray<runes::uint4>>(capacity);
+            density_states = std::make_unique<runes::PrivateArray<NanoAccessorState>>(capacity);
             // A cursor may be attached after a geometry-only query filled slots.
             ready.store(false);
         }
@@ -193,13 +181,14 @@ class RuntimeRayQueryState {
         auto cached = [&] {
             if_(!geometry_failed_.load(), [&] {
                 for_(count.load(), [&](UInt i) {
-                    const auto range = cached_ranges.read(i);
-                    RuntimeRayRegionGeometry ray(TableRegion{tables_, cached_ids.read(i)}, cached_origins.read(i),
-                                                 cached_directions.read(i), extract<0>(range), extract<1>(range),
-                                                 point_query_);
-                    RuntimeDensityCacheView density{
-                        {density_levels[0].get(), density_levels[1].get(), density_levels[2].get()}, i};
-                    if (density_levels[0]) ray.density_cache = &density;
+                    const auto frame = cached_rays.read(i);
+                    RuntimeRayRegionGeometry ray(TableRegion{tables_, frame.region}, frame.origin, frame.direction,
+                                                 frame.enter, frame.exit, point_query_);
+                    std::optional<RuntimeDensityCacheView> density;
+                    if (density_states) {
+                        density.emplace((*density_states)[i]);
+                        ray.density_cache = &*density;
+                    }
                     SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load() | !finite3(ray.local(t)));
                     if_(!geometry_failed_.load(), [&] { visitor(ray); });
                 });

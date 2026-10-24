@@ -1,7 +1,6 @@
 #pragma once
 #include "medium/material_runtime.hpp"
 #include "scene/query/ray_query_state.hpp"
-#include "scene/query/region_capability.hpp"
 #include "scene/query_statistics.hpp"
 #include <stdexcept>
 #include <utility>
@@ -21,12 +20,11 @@ class MediumTraversalCursor {
     }
 
   public:
-    explicit MediumTraversalCursor(const MediumRayQuery &q, QueryStatistics *stats = nullptr, bool control = true,
+    explicit MediumTraversalCursor(const MediumRayQuery &q, QueryStatistics *stats = nullptr,
                                    QueryRole role = QueryRole::Transport)
         : state_(q, role, true), query(q), role_(role), statistics(stats) {}
-    MediumTraversalCursor(MediumRayQuery &&, QueryStatistics * = nullptr, bool = true,
-                          QueryRole = QueryRole::Transport) = delete;
-    MediumTraversalCursor(const MediumRayQuery &&, QueryStatistics * = nullptr, bool = true,
+    MediumTraversalCursor(MediumRayQuery &&, QueryStatistics * = nullptr, QueryRole = QueryRole::Transport) = delete;
+    MediumTraversalCursor(const MediumRayQuery &&, QueryStatistics * = nullptr,
                           QueryRole = QueryRole::Transport) = delete;
     MediumTraversalCursor(const MediumTraversalCursor &) = delete;
     MediumTraversalCursor &operator=(const MediumTraversalCursor &) = delete;
@@ -75,9 +73,8 @@ class MediumTraversalCursor {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            runtime_if_region_capability(ray.region, volume_table::Grid | volume_table::ExtinctionVarying, [&] {
-                result.store(result.load() + (runtime_extinction(ray.region, ray.local(t), ray.density(t))));
-            });
+            if_(ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying),
+                [&] { result.store(result.load() + (runtime_extinction(ray.region, ray.local(t), ray.density(t)))); });
         });
         if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
         return result.load();

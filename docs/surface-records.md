@@ -64,8 +64,29 @@ write `const Surface saved{state}` or `const auto saved = def(state)` to capture
 value. `path_surface.cpp` keeps separate evaluation and scatter snapshots around
 the two coating RNG draws, while mapping updates can read `surface.ns` and assign
 `surface.ns = normal` directly. Copying into an independent mutable position is
-still explicit, for example `Var normal{def(surface.ns)}`. Ray/Hit state adapters
-outside this limited migration retain their existing explicit reads.
+still explicit, for example `Var normal{def(surface.ns)}`. `HitState` and
+`RayState` are short aliases of Runes variables; they have no field-copy code.
+
+Compound updates use ordinary syntax: `radiance += contribution` and
+`throughput *= scattered.weight`. They use the same arithmetic and device-state
+assignment as the expanded expressions. Keep an explicit typed value or `def`
+when a snapshot must survive later mutation. Move construction transfers a Var
+handle, while move assignment writes its value; domain code should express its
+intent with assignment or an explicit snapshot instead of `std::move(Var)`.
+
+Register a type when it needs device storage, Callable arguments/results, or a
+whole-value snapshot across potentially aliased fields. A small local
+result need not have a parallel host declaration: `Collision`, `AreaSample` and
+`DirectLightSample` remain ordinary C++ aggregates of DSL fields. Their owned
+fields have independent state, so ordinary member assignment is sufficient for
+their existing uses, including self-assignment. This is not a general snapshot
+contract for an aggregate of arbitrary aliased field views.
+
+Persistent query caches do use records: `CachedMediumRay` is one private-array
+entry, and `NanoAccessorState` contains three cache levels. Runes handles their
+field storage and whole-record copies. NanoVDB address decoding stays at the
+binary-format boundary; query order, cache invalidation and overflow traversal
+remain renderer logic.
 
 The material implementation set is a `DispatchCandidates` registry; an unknown
 tag returns a null evaluation or scatter. Capabilities retain their rendering

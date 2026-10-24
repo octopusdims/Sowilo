@@ -157,7 +157,7 @@ void parity(Device &device) {
                 if_(side != 0u, [&] { medium.store(3u); });
                 const auto base = (id * 2u + side) * fields;
                 Walker current(runtime.tables, runtime.aggregate, origin, direction, Float{8.f}, medium.load(), true,
-                               nullptr, true);
+                               nullptr);
                 reference::Walker old_walker(legacy, origin, direction, Float{8.f}, medium.load(), true);
                 if (group == 0) {
                     const auto a = current.interval(t, Float{8.f}), b = old_walker.interval(t, Float{8.f});
@@ -560,7 +560,7 @@ void query_roles(Device &device) {
             // cursor prepare source/scattering metadata or vary its fast path.
             const MediumRayQuery query(scene.tables, scene.aggregate, Float3{float3{0, .5f, .5f}},
                                        Float3{float3{1, 0, 0}}, Float{2.f}, UInt{0u}, true);
-            TrackingCursor cursor(query, nullptr, true, role ? QueryRole::Transport : QueryRole::Extinction);
+            TrackingCursor cursor(query, nullptr, role ? QueryRole::Transport : QueryRole::Extinction);
             const auto interval = cursor.interval(Float{.25f}, Float{2.f});
             const auto base = role * 4u;
             out.write(base, pack(interval.homogeneous_extinction.load(), interval.end.load()));
@@ -665,14 +665,14 @@ void query_cache(Device &device) {
             });
         };
         check(!kernel.build_error(), "query cache kernel recording failed");
-        const auto &allocations = kernel.ir_function().private_allocations;
+        const auto &allocations = kernel.recorded_ir().body->private_allocations;
         unsigned density_arrays = 0u;
         for (const auto &allocation : allocations)
-            if (allocation.element_type == runes::ir::type_of<uint4>() && allocation.count == 2u) ++density_arrays;
-        check(density_arrays == 3u, "ray query did not record exactly three bucket-sized density cache levels");
+            if (allocation.element_type == runes::ir::type_of<NanoAccessorState>() && allocation.count == 2u)
+                ++density_arrays;
+        check(density_arrays == 1u, "ray query did not record one typed density cache with the exact logical extent");
         std::cout << "query cache variant=" << variant << " IR_nodes=" << kernel.ir_function().nodes.size()
-                  << " private_allocations=" << allocations.size() << " density_cache_lane_bytes=96 compiling"
-                  << std::endl;
+                  << " private_allocations=" << allocations.size() << " density_cache_records=2 compiling" << std::endl;
         const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(input, output), 2u));
@@ -773,12 +773,12 @@ void query_cache_overflow(Device &device) {
     };
     check(!kernel.build_error(), "overflow cache kernel recording failed");
     unsigned density_arrays = 0u;
-    for (const auto &allocation : kernel.ir_function().private_allocations)
-        if (allocation.element_type == runes::ir::type_of<uint4>()) {
+    for (const auto &allocation : kernel.recorded_ir().body->private_allocations)
+        if (allocation.element_type == runes::ir::type_of<NanoAccessorState>()) {
             check(allocation.count == 64u, "density cache exceeds the logical region capacity");
             ++density_arrays;
         }
-    check(density_arrays == 3u, "cursor must record three generic density cache levels");
+    check(density_arrays == 1u, "cursor must record one typed density cache");
     const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
@@ -826,8 +826,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const auto origin = ray_data.read(id * 2u), direction = ray_data.read(id * 2u + 1u);
             const Float t = extract<3>(origin), limit = extract<3>(direction);
             VolumeRecords statistics;
-            Walker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query,
-                          true);
+            Walker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query);
             auto raw = [&](unsigned row, V4 value) {
                 out.write(base + row,
                           make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
@@ -1698,28 +1697,27 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
             nodes[variant] = kernel.ir_function().nodes.size();
             captures[variant] = kernel.captures().size();
             const auto capacity = !overflow_capability && variant == 0u ? 64u : bucket;
-            const auto &allocations = kernel.ir_function().private_allocations;
-            const unsigned cache_arrays = family == 1u ? 9u : point_query ? 4u : 7u;
+            // Check logical record storage before Runes lowers fields for a backend.
+            const auto &allocations = kernel.recorded_ir().body->private_allocations;
+            const unsigned cache_arrays = family == 1u ? 6u : point_query ? 1u : 2u;
             const auto field_capacity = runtime_storage_capacity(tables.recording.max_field_nodes);
             check(allocations.size() >= cache_arrays + (family == 0u ? 1u : 0u),
                   "runtime omitted required query or phase cache storage");
             for (unsigned i = 0; i < allocations.size(); ++i) {
-                if (i < 4u) {
-                    const auto expected_type = i == 0u   ? runes::ir::type_of<unsigned>()
-                                               : i == 3u ? runes::ir::type_of<float2>()
-                                                         : runes::ir::type_of<float3>();
-                    check(allocations[i].count == capacity && allocations[i].element_type == expected_type,
-                          "query storage did not use the exact logical extent");
-                } else if (family == 1u && i < 9u) {
-                    const auto expected_type = i == 4u   ? runes::ir::type_of<float3>()
-                                               : i == 8u ? runes::ir::type_of<unsigned>()
+                if (i == 0u) {
+                    check(allocations[i].count == capacity &&
+                              allocations[i].element_type == runes::ir::type_of<CachedMediumRay>(),
+                          "query storage did not use a typed record with the exact logical extent");
+                } else if (family == 1u && i < 6u) {
+                    const auto expected_type = i == 1u   ? runes::ir::type_of<float3>()
+                                               : i == 5u ? runes::ir::type_of<unsigned>()
                                                          : runes::ir::type_of<float>();
                     check(allocations[i].count == 2u * capacity && allocations[i].element_type == expected_type,
                           "phase cache did not preserve two lobes per logical region");
                 } else if (i < cache_arrays) {
                     check(allocations[i].count == capacity &&
-                              allocations[i].element_type == runes::ir::type_of<runes::uint4>(),
-                          "density cache did not preserve its three levels per logical region");
+                              allocations[i].element_type == runes::ir::type_of<NanoAccessorState>(),
+                          "density cache did not preserve its nested record per logical region");
                 } else if (allocations[i].name == "field_vm_values") {
                     check(allocations[i].element_type == runes::ir::type_of<runes::float3>() &&
                               allocations[i].count == field_capacity,

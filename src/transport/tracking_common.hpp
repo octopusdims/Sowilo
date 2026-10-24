@@ -6,9 +6,6 @@
 #include "core/numerical_diagnostics.hpp"
 
 namespace sowilo::dsl::volume {
-inline Float open_random(Var<std::uint32_t> &state) {
-    return (cast<float>(sampling::pcg_step(state) >> 9u) + .5f) * 0x1p-23f;
-}
 inline void transmittance_roulette(Var<runes::float3> &tr, Var<std::uint32_t> &state) {
     // Preserve fractional estimates for ordinary rays while avoiding work on
     // nearly opaque connections. Fixed 1/4 survival keeps the conditional mean
@@ -64,11 +61,6 @@ inline void check_extinction(V3 extinction, V3 lower, V3 upper, Var<std::uint32_
                 if_((maximum_component(extinction - upper) > 0.f) | (maximum_component(lower - extinction) > 0.f),
                     [&] { tracking_failure(invalid, NumericalFailure::VolumeExtinctionBounds); });
             });
-}
-inline void check_residual(V3 residual, V3 lower, V3 upper, Var<std::uint32_t> &invalid) {
-    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeResidualBounds,
-                                !finite3(residual) | (maximum_component(residual - upper) > 0.f) |
-                                    (maximum_component(lower - residual) > 0.f));
 }
 inline void check_tracking_weight(V3 value, Var<std::uint32_t> &invalid) {
     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeWeightNonFinite, !finite3(value));

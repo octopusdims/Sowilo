@@ -34,6 +34,7 @@ rendering operation; use these implementation boundaries for changes:
 | Region geometry and aggregate visitors | `scene/query/region_geometry.hpp` |
 | Immutable ray description and query role | `scene/query/medium_ray_query.hpp` |
 | Active regions, interval certificates and density cache | `scene/query/ray_query_state.hpp` |
+| Local cache records | `scene/query/cache_types.hpp`, `field/nano_cache.hpp` |
 | Control-cell selection and directional boundary stepping | `medium/control_cell.hpp` |
 | Interval construction and coefficient accumulation | `transport/traversal.hpp` |
 | Scattering mixture prepared at an event | `transport/prepared_scattering_event.hpp` |
@@ -129,6 +130,15 @@ RNGs and loop state use noncopyable `Var<T>`. Assignment writes device state;
 explicit `Value` construction captures a snapshot. The region view loads one
 `VolumeRegion` value and exposes its nested `MediumInstance`. Whole-record
 copies, storage offsets and upload/download conversion are Runes operations.
+The ray and NanoVDB caches use `PrivateArray<CachedMediumRay>` and
+`PrivateArray<NanoAccessorState>`. Cache invalidation and traversal order remain
+domain decisions. Capability branches read `region.has(...)` directly with
+`if_` or `if_else`; no forwarding capability adapter is needed.
+
+Short-lived collision and continuation results remain ordinary C++ aggregates
+of DSL fields. Registered records are used when whole-value snapshots, calls or
+device storage require them. Returning these local aggregates uses normal
+construction; algorithm code does not move individual `Var` handles.
 
 Render JSON includes `kernel_preparation`: recorded/expanded/optimized IR
 counts, local declarations, copy candidates, stage timings and expansion

@@ -1,6 +1,6 @@
 #pragma once
 #include "field/field.hpp"
-#include "assets/vdb/nano_reader.hpp"
+#include "reference/nano_reader.hpp"
 #include "core/runes.hpp"
 #include <map>
 #include <limits>
@@ -75,8 +75,7 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
             else
                 t.store((input * .5f - a.position * .5f) / float(width * .5));
             t.store(clamp(t.load(), 0.f, 1.f));
-            result.store(scale(Float3{(value(a))}, 1.f - t.load()) +
-                         scale(Float3{(value(b))}, t.load()));
+            result.store(scale(Float3{(value(a))}, 1.f - t.load()) + scale(Float3{(value(b))}, t.load()));
         });
         if_(input >= b.position, [&] { result.store((value(b))); });
     }
@@ -104,7 +103,7 @@ inline Float3 field_value(const ReferenceField &field, V3 material_point) {
                 NanoAccessor reader(node.data, node.root_byte);
                 const auto index = field_transformed(node.material_to_index, material_point);
                 value.store((Vec3{source.binding.asset->background, source.binding.asset->background,
-                                          source.binding.asset->background}));
+                                  source.binding.asset->background}));
                 // Attributes have global background, while NanoVDB coordinates
                 // are signed 32-bit. Never cast an out-of-domain/overflowed point.
                 const auto safe = finite3(index) & (extract<0>(index) >= -2147483648.f) &

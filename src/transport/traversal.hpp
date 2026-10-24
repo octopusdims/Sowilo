@@ -12,7 +12,7 @@ class TrackingCursor : public MediumTraversalCursor {
         const auto &v = ray.region;
         result.heterogeneous.store(true);
         note_grid_variation(v, role_ == QueryRole::Transport, includes_emission(), result);
-        const auto cell = runtime_control_cell(ray.region.local_medium(), ray.origin, ray.direction, t);
+        const auto cell = runtime_control_cell(ray.region, ray.origin, ray.direction, t);
         auto axis = [&](F o, F d, F lo, F hi) {
             const auto next = maximum(next_float_up(t), 0x1p-126f);
             if_(d > 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (hi - o) / d))); });
@@ -42,8 +42,8 @@ class TrackingCursor : public MediumTraversalCursor {
     void accumulate_uniform_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         const auto &v = ray.region;
         const auto upper = v.extinction_upper();
-        runtime_region_capability_branch(
-            v, volume_table::ExtinctionVarying,
+        if_else(
+            v.has(volume_table::ExtinctionVarying),
             [&] {
                 result.heterogeneous.store(true);
                 add_uniform_varying_extinction(result, v, upper);
@@ -55,14 +55,14 @@ class TrackingCursor : public MediumTraversalCursor {
     }
     void interval_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         result.end.store(minimum(result.end.load(), ray.exit.load()));
-        runtime_region_capability_branch(
-            ray.region, volume_table::Grid, [&] { accumulate_grid_interval(ray, t, result); },
+        if_else(
+            ray.region.has(volume_table::Grid), [&] { accumulate_grid_interval(ray, t, result); },
             [&] { accumulate_uniform_interval(ray, t, result); });
     }
 
   public:
     using MediumTraversalCursor::MediumTraversalCursor;
-    Interval interval(F t, F limit, bool control = true) {
+    Interval interval(F t, F limit) {
         if (statistics) statistics->intervals.store(statistics->intervals.load() + (1u));
         Interval result{{next_entry(t, limit)}};
         for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) { interval_region(ray, t, result); });
@@ -78,19 +78,19 @@ class Walker {
 
   public:
     Walker(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
-           U medium = UInt{0u}, bool emission = false, QueryStatistics *statistics = nullptr, bool control = true,
+           U medium = UInt{0u}, bool emission = false, QueryStatistics *statistics = nullptr,
            QueryRole role = QueryRole::Transport)
-        : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, control, role) {}
+        : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, role) {}
     Walker(const VolumeResources &volumes, V3 o, V3 d, F limit, U medium = UInt{0u}, bool emission = false,
-           QueryStatistics *statistics = nullptr, bool control = true, QueryRole role = QueryRole::Transport)
+           QueryStatistics *statistics = nullptr, QueryRole role = QueryRole::Transport)
         : Walker(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate, o, d, limit,
-                 medium, emission, statistics, control, role) {}
+                 medium, emission, statistics, role) {}
     const MediumRayQuery &query() const { return query_; }
     Bool geometry_failed() const { return cursor_.geometry_failed(); }
     UInt cached_count() const { return cursor_.cached_count(); }
     Bool cache_overflow() const { return cursor_.cache_overflow(); }
     void reset() { cursor_.reset(); }
-    Interval interval(F t, F end, bool control = true) { return cursor_.interval(t, end, control); }
+    Interval interval(F t, F end) { return cursor_.interval(t, end); }
     Coefficients coefficients(F t) { return cursor_.coefficients(t); }
     Float3 scattering(F t) { return cursor_.scattering(t); }
     Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }

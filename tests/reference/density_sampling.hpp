@@ -3,7 +3,7 @@
 #include "reference/volumes.hpp"
 #include "medium/blackbody.hpp"
 #include "scene/query/ray_query_types.hpp"
-#include "assets/vdb/nano_reader.hpp"
+#include "reference/nano_reader.hpp"
 #include <memory>
 
 namespace sowilo::dsl::volume {
@@ -118,8 +118,7 @@ inline Float3 emission_from_absorption(const ReferenceVolume &region, V3 local, 
             if (region.material)
                 result.store(result.load() + scale(absorption * rgb, region.emission_scale));
             else
-                result.store(result.load() +
-                             scale(Float3{(region.sigma_a)} * rgb, density * region.emission_scale));
+                result.store(result.load() + scale(Float3{(region.sigma_a)} * rgb, density * region.emission_scale));
         });
     }
     return result.load();

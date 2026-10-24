@@ -1,4 +1,5 @@
 #pragma once
+#include "core/dsl_math.hpp"
 #include "geometry/resources.hpp"
 #include "geometry/ray_state.hpp"
 

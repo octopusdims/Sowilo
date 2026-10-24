@@ -6,30 +6,19 @@
 #include "geometry/ray_state.hpp"
 #include "core/pdf.hpp"
 #include "geometry/interaction.hpp"
+#include <runes/raytracing/ray.hpp>
 
 namespace sowilo::dsl {
 struct AreaSample {
-    Var<runes::float3> position, normal, radiance;
-    PdfState pdf;
-    Var<bool> double_sided;
-    Var<runes::float3> position_error = runes::float3{};
-    Var<runes::float3> traversal_error = runes::float3{};
-    HitState hit{Bool{false}, Float{0.f}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
-    void store(const AreaSample &other) {
-        position.store(other.position.load());
-        normal.store(other.normal.load());
-        radiance.store(other.radiance.load());
-        pdf.store(other.pdf.load());
-        double_sided.store(other.double_sided.load());
-        position_error.store(other.position_error.load());
-        traversal_error.store(other.traversal_error.load());
-        hit.store(other.hit.load());
-    }
+    Var<runes::float3> position = runes::float3{}, normal = runes::float3{}, radiance = runes::float3{};
+    PdfState pdf = area_pdf(Float{0.f});
+    Var<bool> double_sided = false;
+    Var<runes::float3> position_error = runes::float3{}, traversal_error = runes::float3{};
+    HitState hit;
 };
 inline AreaSample sample_area(const AreaLightResources &lights, const GeometryResources &scene, U choice, F u, F v,
                               const runes::Float *shutter = nullptr) {
-    AreaSample result{Float3{runes::float3{}}, Float3{runes::float3{}}, Float3{runes::float3{}}, area_pdf(Float{0.f}),
-                      Bool{false}};
+    AreaSample result;
     if (!lights.count) return result;
     if_(choice < lights.count, [&] {
         const auto reference = lights.triangles->read(choice);

@@ -222,8 +222,8 @@ uniform azimuth use the same direction random dimensions as HG. See
 [`scenes/volumes/rayleigh.json`](../scenes/volumes/rayleigh.json) for a complete,
 self-contained scene. HG, dual HG and Rayleigh can overlap; RGB physical weights
 and scalar proposal weights remain distinct and all lobes enter the marginal PDF.
-The optional affine direction guide consumes the proposal's first-moment vector;
-an unsupported moment disables this guide instead of assuming HG behavior.
+The prepared proposal also exposes its first-moment vector. The renderer uses
+physical phase sampling; `--volume-direction-guide` accepts only `phase`.
 
 ```json
 {
@@ -502,9 +502,9 @@ Loading builds a sparse octree of local minimum, maximum and mean-density
 proxies, targeting about eight source voxels per cell (4 to 128 cells per axis).
 The conservative bounds include every trilinear corner, inactive values and
 unstored zero background. Constant tiles are counted without voxel expansion.
-Each legacy hierarchy node occupies 16 bytes; repeated volume instances share
-the uploaded data. The compact runtime stores one 16-byte cell metadata row and
-four float4 value rows for composed upper/lower/mean bounds and constant control.
+The independent test reference retains its legacy hierarchy representation.
+Production publishes typed control-cell records with composed upper/lower/mean
+bounds and constant control. Runes determines field offsets and record stride.
 Cells share when their material and placement-dependent control inputs match.
 The mean is an average over stencil samples, not an exact ray integral.
 
@@ -516,8 +516,8 @@ scale/shear, and `range` is the full extinction range before choosing the
 control. Constant cells use their constant extinction. The formula's asymptotic
 cases avoid overflowing the exponential. Controls are independent of ray length.
 The test reference stores this control in a shared 16-byte-per-node RGB buffer
-(including vector alignment padding). Production stores the control in the
-packed cell value rows described above. Matching grid, material,
+(including vector alignment padding). Production stores control in the named
+control-cell record described above. Matching grid, material,
 extinction/density factors and world diagonal share those cells.
 This implements the paper's approximate compensation heuristic with gamma 2,
 not a strict bound on individual stochastic weights. Homogeneous extinction is integrated

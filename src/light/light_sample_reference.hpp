@@ -22,17 +22,4 @@ inline auto volume_light_reference(const Float3 &position) {
 // A receiver view must not outlive its position snapshot.
 auto volume_light_reference(Float3 &&) = delete;
 
-// Borrows an existing light sample. It does not construct DSL values and it
-// does not load them; the caller decides when a field is read.
-template <class Wi, class Pdf, class Valid> struct BorrowedLightSample {
-    Wi wi;
-    Pdf pdf;
-    Valid valid;
-    BorrowedLightSample(Wi wi, Pdf pdf, Valid valid) : wi(wi), pdf(pdf), valid(valid) {}
-};
-
-template <class Sample> auto borrow_light_sample(Sample &sample) {
-    return BorrowedLightSample<decltype((sample.wi)), decltype((sample.pdf)), decltype((sample.valid))>{
-        sample.wi, sample.pdf, sample.valid};
-}
 } // namespace sowilo::dsl

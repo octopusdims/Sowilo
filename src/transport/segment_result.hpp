@@ -7,12 +7,8 @@ enum class MediumEvent : unsigned { Escape, Scatter, Terminated };
 struct MediumContinuation {
     Var<std::uint32_t> event = static_cast<unsigned>(MediumEvent::Escape);
     Collision collision;
+    // Weighted scattering/escape contribution, not transmittance or a distance PDF.
     Var<runes::float3> throughput = runes::float3{};
-    void store(const MediumContinuation &other) {
-        event.store(other.event.load());
-        collision.store(other.collision);
-        throughput.store(other.throughput.load());
-    }
 };
 struct MediumSegmentResult {
     MediumContinuation continuation;
@@ -21,7 +17,7 @@ struct MediumSegmentResult {
 };
 inline MediumContinuation medium_continuation(const Collision &collision, V3 beta) {
     MediumContinuation result;
-    result.collision.store(collision);
+    result.collision = collision;
     result.throughput.store(beta);
     if_else(
         collision.scattered.load(), [&] { result.event.store(static_cast<unsigned>(MediumEvent::Scatter)); },
@@ -40,7 +36,7 @@ inline MediumSegmentResult sample_collision_segment(const VolumeResources &volum
     Var<runes::float3> beta = incident;
     const auto collision = sample(volumes, origin, direction, limit, beta, seed, invalid, medium,
                                   &result.source_radiance, queries, events, stratified_first);
-    result.continuation.store(medium_continuation(collision, beta.load()));
+    result.continuation = medium_continuation(collision, beta.load());
     return result;
 }
 } // namespace sowilo::dsl::volume

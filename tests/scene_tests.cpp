@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 
 #ifndef SOWILO_SOURCE_DIR
@@ -124,6 +125,15 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
         rejects([&] { (void)load_scene(temp / "bad.json"); }, expected);
     };
     const Json clean = read_json(source / "scenes/cornell_box/scene.json");
+    for (const auto depth :
+         {std::uint64_t{max_path_depth} + 1u, std::uint64_t{1} << 32u, (std::uint64_t{1} << 32u) + max_path_depth}) {
+        document = clean;
+        document["integrator"]["depth"] = depth;
+        bad(document, "/integrator/depth: must not exceed 1024");
+    }
+    document = clean;
+    document["integrator"]["depth"] = std::numeric_limits<std::uint64_t>::max();
+    bad(document, "/integrator/depth: expected an unsigned integer");
     document = clean;
     document["meters_per_unit"] = 1e100;
     bad(document, "finite float range");
@@ -390,8 +400,8 @@ void test_uv_mapping(const std::filesystem::path &source, const std::filesystem:
             const auto scene = load();
             const auto actual_scale = scene.images.empty() ? scene.checkers[0].uv_scale : scene.images[0].uv_scale;
             const auto actual_offset = scene.images.empty() ? scene.checkers[0].uv_offset : scene.images[0].uv_offset;
-            check(near(actual_scale[0], scale[0]) && near(actual_scale[1], scale[1]) && near(actual_offset[0], offset[0]) &&
-                      near(actual_offset[1], offset[1]),
+            check(near(actual_scale[0], scale[0]) && near(actual_scale[1], scale[1]) &&
+                      near(actual_offset[0], offset[0]) && near(actual_offset[1], offset[1]),
                   std::string(type) + " UV mapping values");
         };
         auto rejects_at = [&](const std::string &diagnostic) {
@@ -440,7 +450,8 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     check(scene.images.size() == 1 && scene.materials[0].image_index == 0u && !scene.materials[0].checker_index,
           "image references are separate from checkers");
     check(near(scene.images[0].pixel(0), {.4f, .5f, .6f}), "image loader preserves linear RGB and orientation");
-    check(near(scene.images[0].uv_scale[1], -3) && near(scene.images[0].uv_offset[0], .1f), "image UV mapping preserved");
+    check(near(scene.images[0].uv_scale[1], -3) && near(scene.images[0].uv_offset[0], .1f),
+          "image UV mapping preserved");
     document["textures"].push_back(document["textures"][0]);
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "duplicate id");

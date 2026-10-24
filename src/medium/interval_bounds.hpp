@@ -17,15 +17,6 @@ inline Float3 runtime_add_lower(V3 a, V3 b) {
                        maximum(next_float_down(extract<1>(a) + extract<1>(b)), 0.f),
                        maximum(next_float_down(extract<2>(a) + extract<2>(b)), 0.f));
 }
-inline Float3 runtime_add_signed(V3 a, V3 b, bool upper) {
-    const auto sum = a + b;
-    if (upper)
-        return make_float3(next_float_up(extract<0>(sum)), next_float_up(extract<1>(sum)),
-                           next_float_up(extract<2>(sum)));
-    return make_float3(next_float_down(extract<0>(sum)), next_float_down(extract<1>(sum)),
-                       next_float_down(extract<2>(sum)));
-}
-
 // Local extinction bounds. Residual control and proposal rates stay with transport.
 template <class Value>
 inline void add_grid_extinction_bounds(GridExtinctionBounds &result, const Value &hi, const Value &lo,

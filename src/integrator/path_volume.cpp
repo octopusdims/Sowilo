@@ -51,7 +51,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                 volumes, origin.load(), direction.load(), distance.load(), throughput.load(), volume_seed, invalid,
                 medium.load(), queries, events, context.settings.sampler == SamplerKind::Sobol);
             throughput.store(segment.continuation.throughput.load());
-            collision.store(segment.continuation.collision);
+            collision = segment.continuation.collision;
             segment_emission.store(segment.source_radiance.load());
             if (!volumes.has_emitters()) radiance.store(radiance.load() + (segment_emission.load()));
         }
@@ -85,24 +85,24 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                                 if_(light.endpoint.hit.load(), [&] {
                                     const Ray connection{position, light.wi.load(), Float{0.f}, Float{ray_max}};
                                     emitted.store(
-                                        scale(emitted.load(),
-                                              cutout_coverage(scene, materials, light.endpoint.load(),
-                                                              cone_width.load(), cone_spread.load(), connection,
-                                                              shutter)));
+                                        scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
+                                                                              cone_width.load(), cone_spread.load(),
+                                                                              connection, shutter)));
                                 });
                             if (connections)
                                 if_(light.finite.load(), [&] {
-                                    connections->direct_connections.store(connections->direct_connections.load() + (1u));
+                                    connections->direct_connections.store(connections->direct_connections.load() +
+                                                                          (1u));
                                 });
                             connect_direct_radiance(
                                 scene, materials, volumes, light.shadow.load(), cone_width.load(), cone_spread.load(),
                                 random.shadow_cutout_raw.load(), volume_shadow_seed.load(), medium.load(), invalid,
                                 method, options, shutter, [&](V3 tr) {
-                                radiance.store(
-                                    radiance.load() +
-                                    scale(throughput.load() * evaluation.value * emitted.load() * tr,
-                                          power_heuristic(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
-                            });
+                                    radiance.store(radiance.load() +
+                                                   scale(throughput.load() * evaluation.value * emitted.load() * tr,
+                                                         power_heuristic(light.pdf.load(), evaluation.pdf) /
+                                                             light.pdf.value.load()));
+                                });
                         });
                 }
                 if (volumes.has_emitters()) {

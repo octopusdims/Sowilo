@@ -30,10 +30,7 @@ inline Float absolute(F a) {
     if_(a < 0.f, [&] { result.store(-a); });
     return result.load();
 }
-inline Float clamp(F a, float low, float high) { return runes::dsl::clamp(a, low, high); }
 inline Float3 splat(F a) { return runes::dsl::splat<3>(a); }
-inline Float3 scale(V3 a, F s) { return runes::dsl::scale(a, s); }
-inline Float3 scale(V3 a, float s) { return runes::dsl::scale(a, s); }
 inline Float dot3(V3 a, V3 b) { return runes::dsl::dot(a, b); }
 inline Float3 cross3(V3 a, V3 b) { return runes::dsl::cross(a, b); }
 inline Float3 normalized(V3 a) { return runes::dsl::normalize_safe(a, 1e-30f); }

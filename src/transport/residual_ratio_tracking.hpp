@@ -5,7 +5,7 @@ namespace sowilo::dsl::volume {
 inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, V3 origin, V3 direction, F limit, UInt seed,
                                            Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
                                            const TransmittanceOptions &options = {}, float rate_scale = 1.f) {
-    Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, true, QueryRole::Extinction);
+    Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, QueryRole::Extinction);
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;

@@ -6,7 +6,6 @@
 #include "integrator/volume_lighting.hpp"
 #include "integrator/shadow_diagnostic.hpp"
 #include "integrator/light_sampling.hpp"
-#include "light/light_sample_reference.hpp"
 #include "transport/segment_result.hpp"
 #include "film/accumulation_sampling.hpp"
 #include "integrator/path_resources.hpp"
@@ -97,7 +96,7 @@ void connect_volume_emitters(const VolumeResources &volumes, V3 position, Sample
     sampler.event("emission-connection");
     Var<std::uint32_t> source_state = sampler.next_raw();
     const auto light = volume::sample_emission_direction(volumes, position, source_state, invalid);
-    if_(light.valid.load(), [&] { connect(borrow_light_sample(light), source_state); });
+    if_(light.valid.load(), [&] { connect(light, source_state); });
 }
 
 // Shared emitter-connection seeds and radiance. Surface and volume keep their
@@ -109,9 +108,8 @@ void connect_emission_radiance(const GeometryResources &scene, const MaterialRes
                                volume::QueryStatistics *statistics, const runes::Float *shutter, Add &&add) {
     const auto cutout_seed = sampling::pcg_step(source_state);
     const auto source_seed = sampling::pcg_step(source_state);
-    const auto emitted =
-        volume_light_radiance(scene, materials, volumes, origin, wi, cone_width, cone_spread, cutout_seed, source_seed,
-                              medium, invalid, statistics, shutter);
+    const auto emitted = volume_light_radiance(scene, materials, volumes, origin, wi, cone_width, cone_spread,
+                                               cutout_seed, source_seed, medium, invalid, statistics, shutter);
     add(emitted);
 }
 

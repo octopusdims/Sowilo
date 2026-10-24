@@ -1,4 +1,5 @@
 #pragma once
+// Independent pre-migration reader retained as a test oracle.
 #include "core/dsl_math.hpp"
 #include "assets/vdb/nano_layout.hpp"
 #include <runes/runtime.hpp>

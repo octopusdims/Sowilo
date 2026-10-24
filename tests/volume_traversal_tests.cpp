@@ -1,5 +1,4 @@
 #include "reference/volumes.hpp"
-#include "scene/query/traversal.hpp"
 #include "reference/volume_traversal.hpp"
 #include "medium/density_grid.hpp"
 #include "test_device.hpp"

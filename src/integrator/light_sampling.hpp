@@ -33,15 +33,14 @@ inline Pdf checked_light_area_pdf(const Pdf &area, F distance_squared, F cosine,
 }
 
 struct DirectLightSample {
-    Var<bool> valid{false};
+    Var<bool> valid = false;
     // Classification of the selected source, independent of receiver validity.
-    Var<bool> finite{false};
-    Var<runes::float3> wi = runes::float3{};
-    Var<runes::float3> radiance = runes::float3{};
+    Var<bool> finite = false;
+    Var<runes::float3> wi = runes::float3{}, radiance = runes::float3{};
     PdfState pdf = solid_angle_pdf(Float{0.f});
-    RayState shadow{Float3{runes::float3{}}, Float3{runes::float3{}}, Float{0.f}, Float{0.f}};
+    RayState shadow;
     // Area endpoint for texture coverage; t is the unoffset world distance.
-    HitState endpoint{Bool{false}, Float{0.f}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
+    HitState endpoint;
 };
 
 template <class Position, class Normal, class Error>
