@@ -14,7 +14,6 @@ struct TextureInputs {
 
 class TexturePrograms {
     TextureInputs inputs_;
-    std::vector<std::uint32_t> topology_;
     std::vector<TextureRange> bounds_;
     std::vector<ImageStatistics> image_statistics_;
     std::vector<TextureInstruction> instructions_;

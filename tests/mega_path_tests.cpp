@@ -374,7 +374,8 @@ void specular_path_regression(runes::Device &device) {
         host.meshes[0].vertices[i].has_uv = true;
     }
     host.checkers.push_back(Checker{.name = "cells", .even = {.8f, .8f, .8f}, .odd = {}, .uv_scale = {4, 4}});
-    host.materials[0].checker_index = 0u;
+    host.textures.push_back({.name = "cells", .operation = TextureOperation::Checker});
+    host.materials[0].color_texture = ColorTextureRef{static_cast<unsigned>(host.textures.size() - 1)};
     near(render_mean(host, 4, 1024), {.8f, .8f, .8f}, .02f, "direct resolved checker");
     host.materials.push_back(
         Material{.name = "matched", .kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.f});

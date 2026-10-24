@@ -77,16 +77,8 @@ void SceneParser::parse_materials() {
             if (surface.contains("transmittance_texture"))
                 material.transmittance_texture = color_texture(surface, "transmittance_texture", where);
         }
-        if (surface.contains("color_texture")) {
-            const auto name = word(surface, "color_texture", where);
-            const auto texture = color_texture(surface, "color_texture", where);
-            if (image_names.contains(name))
-                material.image_index = image_names.at(name);
-            else if (checker_names.contains(name))
-                material.checker_index = checker_names.at(name);
-            else
-                material.color_texture = texture;
-        }
+        if (surface.contains("color_texture"))
+            material.color_texture = color_texture(surface, "color_texture", where);
         if (surface.contains("roughness_texture"))
             material.roughness_texture = float_texture(surface, "roughness_texture", where);
         if (surface.contains("alpha_texture")) material.alpha_texture = float_texture(surface, "alpha_texture", where);
@@ -134,7 +126,7 @@ void SceneParser::parse_materials() {
                 material.layer_albedo = color(surface.at("albedo"), where + "/albedo", true);
             material.phase_g = scalar(surface, "g", 0.f, where);
         }
-        guarded([&] { validate_material(material, scene.images.size(), scene.checkers.size()); }, where);
+        guarded([&] { validate_material(material); }, where);
         insert(material_names, material.name, scene.materials.size(), where);
         scene.materials.push_back(material);
     }

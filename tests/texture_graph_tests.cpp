@@ -229,8 +229,17 @@ void run(Device &device) {
                                  .operation = TextureOperation::Scale,
                                  .first = i - 1,
                                  .second = 0});
-    const auto topology = texture_topology(deep.textures, 0, 0);
-    rejects([&] { (void)texture_program(deep.textures, topology, 64); }, "more than 64");
+    (void)texture_topology(deep.textures, 0, 0);
+    rejects([&] { (void)texture_program(deep.textures, 64); }, "more than 64");
+    // A shared child appears once, before all users, even with forward indices.
+    const std::vector<TextureNode> diamond{
+        {.name = "root", .operation = TextureOperation::Scale, .first = 1, .second = 2},
+        {.name = "left", .operation = TextureOperation::Scale, .first = 3, .second = 3},
+        {.name = "right", .operation = TextureOperation::Scale, .first = 3, .second = 1},
+        {.name = "constant", .value = {.5f, .5f, .5f}}};
+    (void)texture_topology(diamond, 0, 0);
+    check(texture_program(diamond, 0) == std::vector<std::uint32_t>{3, 1, 2, 0},
+          "root traversal must deduplicate shared children and preserve dependency order");
 }
 void packed_images(Device &device) {
     std::vector<ImageTexture> packed, floating;

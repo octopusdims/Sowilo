@@ -7,7 +7,7 @@ inline bool reflectance(Vec3 value) {
            value[2] <= 1.f;
 }
 
-inline void validate_material(const Material &material, std::size_t image_count, std::size_t checker_count) {
+inline void validate_material(const Material &material) {
     auto valid = [](bool condition, const std::string &where, const char *message) {
         if (!condition) throw std::invalid_argument(where + ": " + message);
     };
@@ -63,11 +63,11 @@ inline void validate_material(const Material &material, std::size_t image_count,
               "conductor eta must be finite and positive");
         valid(finite(material.k) && material.k[0] >= 0.f && material.k[1] >= 0.f && material.k[2] >= 0.f, where,
               "conductor k must be finite and nonnegative");
-        valid(material.conductor_reflectance || (!material.checker_index && !material.image_index), where,
+        valid(material.conductor_reflectance || !material.color_texture, where,
               "conductor color textures are unsupported");
     } else if (dielectric) {
         valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
-        valid(!material.checker_index && !material.image_index, where, "dielectric color textures are unsupported");
+        valid(!material.color_texture, where, "dielectric color textures are unsupported");
     } else {
         valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
         valid(finite(material.absorption) && material.absorption[0] >= 0.f && material.absorption[1] >= 0.f &&
@@ -77,15 +77,6 @@ inline void validate_material(const Material &material, std::size_t image_count,
         valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where,
               "thickness must be finite and nonnegative");
     }
-    valid(!material.checker_index || *material.checker_index < checker_count, where,
-          "checker index is out of range");
-    valid(!material.image_index || *material.image_index < image_count, where, "image index is out of range");
-    valid(!(material.checker_index && material.image_index) &&
-              !(material.color_texture && (material.checker_index || material.image_index)),
-          where, "multiple color textures");
-    if (material.color_texture)
-        valid((!metal || material.conductor_reflectance) && !dielectric, where,
-              "delta material color textures are unsupported");
     valid(!(material.normal_texture && material.bump_texture), where, "choose either normal_texture or bump_texture");
 }
 

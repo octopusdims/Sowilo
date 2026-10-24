@@ -60,11 +60,6 @@ void SceneParser::parse_environment() {
         Environment value;
         value.source_path = asset_path(source, required(environment, "filename", where), where + "/filename");
         value.image = load_radiance_image(value.source_path);
-        try {
-            validate_environment_radiance(value.image);
-        } catch (const std::invalid_argument &error) {
-            fail(utf8_path(value.source_path), error.what());
-        }
         const auto projection = environment.contains("projection") ? word(environment, "projection", where) : "latlong";
         if (projection != "latlong" && projection != "equal_area")
             fail(where, "projection must be latlong or equal_area");
@@ -73,12 +68,7 @@ void SceneParser::parse_environment() {
         if (environment.contains("scale")) value.scale = color(environment.at("scale"), where + "/scale", false);
         if (environment.contains("rotation"))
             value.rotation = array<9>(environment.at("rotation"), where + "/rotation");
-        auto column = [&](unsigned c) { return Vec3{value.rotation[c], value.rotation[c + 3], value.rotation[c + 6]}; };
-        const Vec3 a = column(0), b = column(1), c = column(2);
-        if (std::abs(dot(a, a) - 1.f) > 1e-4f || std::abs(dot(b, b) - 1.f) > 1e-4f ||
-            std::abs(dot(c, c) - 1.f) > 1e-4f || std::abs(dot(a, b)) > 1e-4f || std::abs(dot(b, c)) > 1e-4f ||
-            std::abs(dot(c, a)) > 1e-4f)
-            fail(where + "/rotation", "environment basis must be orthonormal");
+        guarded([&] { validate_environment(value); }, where);
         scene.environment = std::move(value);
     }
 }

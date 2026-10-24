@@ -61,6 +61,8 @@ HostScene materials() {
     HostScene scene;
     scene.checkers = {{"negative scale", {.1f, .2f, .3f}, {.8f, .4f, .9f}, {-4, 3}, {.35f, -1.2f}},
                       {"zero scale", {.2f, .8f, .4f}, {.6f, .1f, .7f}, {0, 5}, {1.1f, .4f}}};
+    for (unsigned i = 0; i < scene.checkers.size(); ++i)
+        scene.textures.push_back({.name = "checker", .operation = TextureOperation::Checker, .first = i});
     Material plain{.name = "plain", .color = {.6f, .7f, .8f}};
     scene.materials.push_back(plain);
     Material narrow{.name = "narrow",
@@ -71,15 +73,15 @@ HostScene materials() {
                     .roughness = .001f,
                     .ior = 1.7f,
                     .remap_roughness = false,
-                    .checker_index = 0u};
+                    .color_texture = ColorTextureRef{0u}};
     scene.materials.push_back(narrow);
     narrow.name = "remapped";
     narrow.remap_roughness = true;
-    narrow.checker_index = 1u;
+    narrow.color_texture = ColorTextureRef{1u};
     scene.materials.push_back(narrow);
     narrow.name = "zero roughness";
     narrow.roughness = 0.f;
-    narrow.checker_index.reset();
+    narrow.color_texture.reset();
     scene.materials.push_back(narrow);
     narrow.name = "rough";
     narrow.roughness = .4f;
@@ -114,6 +116,7 @@ void host_validation(Device &device) {
     }
     source.materials = {source.materials[0]};
     source.checkers.clear();
+    source.textures.clear();
     const auto plain = upload_scene_materials(device, source);
     check(require(plain.coefficients.download())[0].kind == material_tag(MaterialKind::Matte) &&
               require(plain.bindings.download())[0].checker == ~0u,
@@ -138,7 +141,7 @@ void host_validation(Device &device) {
     bad_material([](Material &m) { m.absorption[2] = -1; }, "absorption");
     bad_material([&](Material &m) { m.thickness = nan; }, "thickness");
     bad_material([](Material &m) { m.thickness = -1; }, "thickness");
-    bad_material([](Material &m) { m.checker_index = 2u; }, "checker index");
+    bad_material([](Material &m) { m.color_texture = ColorTextureRef{2u}; }, "texture root index");
     rejects(
         [&] {
             auto scene = materials();
@@ -181,14 +184,14 @@ void host_validation(Device &device) {
     };
     bad_delta([](Material &m) { m.eta[0] = 0.f; }, "conductor eta");
     bad_delta([](Material &m) { m.k[1] = -1.f; }, "conductor k");
-    bad_delta([](Material &m) { m.checker_index = 0u; }, "conductor color textures");
+    bad_delta([](Material &m) { m.color_texture = ColorTextureRef{0u}; }, "conductor color textures");
     auto bad_checker = [&](auto change, const char *message) {
         auto scene = materials();
         change(scene.checkers[0]);
         rejects([&] { (void)upload_scene_materials(device, scene); }, message);
     };
-    bad_checker([&](Checker &c) { c.even[0] = nan; }, "colors");
-    bad_checker([](Checker &c) { c.odd[1] = 1.1f; }, "colors");
+    bad_checker([&](Checker &c) { c.even[0] = nan; }, "texture product");
+    bad_checker([](Checker &c) { c.odd[1] = 1.1f; }, "texture root");
     bad_checker([&](Checker &c) { c.uv_scale[0] = inf; }, "UV scale and offset");
     bad_checker([&](Checker &c) { c.uv_offset[1] = nan; }, "UV scale and offset");
 }
@@ -318,8 +321,8 @@ void device_values(Device &device) {
              "device consumes mapped alpha", 1e-6, 1e-11);
         near(actual[i * 5 + 2][3], m.ior, "device consumes IOR");
         Vec3 color = m.color;
-        if (m.checker_index) {
-            const auto &checker = source.checkers[*m.checker_index];
+        if (m.color_texture) {
+            const auto &checker = source.checkers[source.textures[m.color_texture->index].first];
             const auto a =
                 coverage(u * checker.uv_scale[0] + checker.uv_offset[0], width_u * std::abs(checker.uv_scale[0]));
             const auto b =
@@ -341,7 +344,8 @@ void image_values(Device &device) {
     HostScene scene;
     scene.images = {{"corners", {2, 2, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}}, {}, {1, 1}, {0, 0}}};
     Material m;
-    m.image_index = 0u;
+    scene.textures.push_back({.name = "image", .operation = TextureOperation::Image});
+    m.color_texture = ColorTextureRef{0u};
     scene.materials.push_back(m);
     const auto table = upload_scene_materials(device, scene);
     std::vector<float2> uv{{.25f, .75f}, {.75f, .75f}, {.25f, .25f}, {.75f, .25f}, {.5f, .5f}, {-.75f, 1.75f}, {0, 0}};
@@ -364,11 +368,11 @@ void image_values(Device &device) {
         near(actual[i][1], expected[i][1], "image green");
         near(actual[i][2], expected[i][2], "image blue");
     }
-    scene.materials[0].image_index = 1u;
+    scene.textures[0].first = 1u;
     rejects([&] { (void)upload_scene_materials(device, scene); }, "image index");
-    scene.materials[0].image_index = 0u;
+    scene.textures[0].first = 0u;
     scene.images[0].image.pixels[0][0] = 2.f;
-    rejects([&] { (void)upload_scene_materials(device, scene); }, "image reflectance");
+    rejects([&] { (void)upload_scene_materials(device, scene); }, "texture root must stay in [0,1]");
 }
 void mip_values(Device &device) {
     RgbaPixels odd{3, 5, std::vector<float>(3 * 5 * 4)};

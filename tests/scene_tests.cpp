@@ -253,7 +253,8 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
           "plastic parameters preserved");
     check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale[0], 20.f),
           "checker values preserved");
-    check(shaderball.materials[0].checker_index == 0u && shaderball.instances[2].material_index == 1u,
+    check(shaderball.materials[0].color_texture &&
+              shaderball.textures[shaderball.materials[0].color_texture->index].operation == TextureOperation::Checker && shaderball.instances[2].material_index == 1u,
           "checker and shared material references");
     const auto &v = shaderball.meshes[0].vertices[1];
     check(v.has_normal && v.has_uv && near(v.uv[0], 1.f) && near(v.normal[1], -1.f),
@@ -447,7 +448,8 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     const auto path = temp / "image.json";
     write_text(path, document.dump());
     const auto scene = load_scene(path);
-    check(scene.images.size() == 1 && scene.materials[0].image_index == 0u && !scene.materials[0].checker_index,
+    check(scene.images.size() == 1 && scene.materials[0].color_texture &&
+              scene.textures[scene.materials[0].color_texture->index].operation == TextureOperation::Image,
           "image references are separate from checkers");
     check(near(scene.images[0].pixel(0), {.4f, .5f, .6f}), "image loader preserves linear RGB and orientation");
     check(near(scene.images[0].uv_scale[1], -3) && near(scene.images[0].uv_offset[0], .1f),
@@ -515,6 +517,11 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto hdr = load_scene(path).environment;
     check(hdr && hdr->projection == EnvironmentProjection::EqualArea && near(hdr->image.pixels[0], {2, 0, 0}),
           "equal-area EXR environment loads without a reflectance clamp");
+    document["environment"]["rotation"] = {0.7071598122065479, -0.7071598122065479, 0,
+                                               0.7071067811865476, 0.7071067811865476, 0, 0, 0, 1};
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "rotation must be orthonormal");
+    document["environment"].erase("rotation");
     document["environment"]["projection"] = "cube";
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "projection must be");

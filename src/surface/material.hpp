@@ -24,8 +24,6 @@ struct Material {
     float roughness{.5f};
     float ior{1.5f};
     bool remap_roughness{true};
-    std::optional<std::uint32_t> checker_index;
-    std::optional<std::uint32_t> image_index;
     std::optional<ColorTextureRef> color_texture;
     std::optional<FloatTextureRef> roughness_texture;
     // Stochastic cutout coverage in [0,1]; instances may override with their own.

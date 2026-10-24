@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 namespace sowilo {
 
@@ -99,27 +100,23 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
     return order;
 }
 
-inline std::vector<std::uint32_t> texture_program(const std::vector<TextureNode> &nodes,
-                                                  const std::vector<std::uint32_t> &topology, std::uint32_t root) {
+// Graph validation precedes root compilation. Work and scratch are bounded by
+// the reachable program, independently of unrelated textures in the scene.
+inline std::vector<std::uint32_t> texture_program(const std::vector<TextureNode> &nodes, std::uint32_t root) {
     if (root >= nodes.size()) throw std::invalid_argument("texture root index is out of range");
-    std::vector<bool> used(nodes.size());
-    std::vector<std::uint32_t> pending{root};
-    while (!pending.empty()) {
-        const auto i = pending.back();
-        pending.pop_back();
-        if (used[i]) continue;
-        used[i] = true;
-        if (nodes[i].operation == TextureOperation::Scale) {
-            pending.push_back(nodes[i].first);
-            pending.push_back(nodes[i].second);
-        } else if (nodes[i].operation == TextureOperation::Sqrt)
-            pending.push_back(nodes[i].first);
-    }
+    std::unordered_set<std::uint32_t> used;
     std::vector<std::uint32_t> result;
-    for (auto i : topology)
-        if (used[i]) result.push_back(i);
-    if (result.size() > texture_program_capacity)
-        throw std::invalid_argument("texture '" + nodes[root].name + "': more than 64 reachable nodes");
+    auto visit = [&](auto &&self, std::uint32_t i) -> void {
+        if (!used.insert(i).second) return;
+        if (used.size() > texture_program_capacity)
+            throw std::invalid_argument("texture '" + nodes[root].name + "': more than 64 reachable nodes");
+        const auto &node = nodes.at(i);
+        if (node.operation == TextureOperation::Scale || node.operation == TextureOperation::Sqrt)
+            self(self, node.first);
+        if (node.operation == TextureOperation::Scale) self(self, node.second);
+        result.push_back(i);
+    };
+    visit(visit, root);
     return result;
 }
 

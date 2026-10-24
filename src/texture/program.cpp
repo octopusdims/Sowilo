@@ -8,8 +8,8 @@ TexturePrograms::TexturePrograms(TextureInputs inputs, StartupMetrics *metrics) 
     for (std::uint32_t i = 0; i < inputs.images.size(); ++i) (void)image_pixel_owner(inputs.images, i);
     image_statistics_ = prepare_image_statistics(inputs.images, metrics);
     StartupTimer graph{metrics, "texture_graph_prepare"};
-    topology_ = texture_topology(inputs.nodes, inputs.images.size(), inputs.checkers.size());
-    bounds_ = texture_ranges(inputs.nodes, topology_, inputs.images, inputs.checkers, image_statistics_);
+    const auto topology = texture_topology(inputs.nodes, inputs.images.size(), inputs.checkers.size());
+    bounds_ = texture_ranges(inputs.nodes, topology, inputs.images, inputs.checkers, image_statistics_);
 }
 TextureProgram TexturePrograms::compile(std::uint32_t root, TextureValue type, const std::string &context) {
     auto valid = [&](bool condition, const char *message) {
@@ -18,7 +18,7 @@ TextureProgram TexturePrograms::compile(std::uint32_t root, TextureValue type, c
     valid(root < inputs_.nodes.size(), "texture root index is out of range");
     valid(inputs_.nodes[root].value_type == type, "texture root has the wrong value type");
     if (roots_.contains(root)) return roots_.at(root);
-    const auto program = texture_program(inputs_.nodes, topology_, root);
+    const auto program = texture_program(inputs_.nodes, root);
     valid(instructions_.size() <= std::numeric_limits<std::uint32_t>::max() - program.size(),
           "too many texture instructions");
     const TextureProgram range{static_cast<std::uint32_t>(instructions_.size()),

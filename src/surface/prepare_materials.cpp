@@ -42,14 +42,7 @@ struct MaterialPreparation::Impl {
         programs.emplace(textures, metrics);
         for (const auto &material : materials) {
             try {
-                validate_material(material, textures.images.size(), textures.checkers.size());
-                if (material.image_index)
-                    validate_reflectance(programs->image_bounds(*material.image_index).upper, "image reflectance");
-                if (material.checker_index) {
-                    const auto &checker = textures.checkers[*material.checker_index];
-                    validate_reflectance(checker.even, "checker colors");
-                    validate_reflectance(checker.odd, "checker colors");
-                }
+                validate_material(material);
             } catch (const std::invalid_argument &error) {
                 throw std::invalid_argument("materials: " + std::string(error.what()));
             }
@@ -58,11 +51,16 @@ struct MaterialPreparation::Impl {
             valid(finite(checker.uv_scale) && finite(checker.uv_offset), "checker '" + checker.name + "'",
                   "UV scale and offset must be finite");
     }
-    TextureProgram compile_texture(std::uint32_t root, TextureValue type, const std::string &where,
-                                   bool bounded = true) {
+    const TextureNode &validate_texture(std::uint32_t root, TextureValue type, const std::string &where,
+                                        bool bounded = true) {
         valid(root < textures.nodes.size(), where, "texture root index is out of range");
         valid(textures.nodes[root].value_type == type, where, "texture root has the wrong value type");
         valid(!bounded || reflectance(programs->bounds(root).upper), where, "texture root must stay in [0,1]");
+        return textures.nodes[root];
+    }
+    TextureProgram compile_texture(std::uint32_t root, TextureValue type, const std::string &where,
+                                   bool bounded = true) {
+        (void)validate_texture(root, type, where, bounded);
         return programs->compile(root, type, "materials: " + where);
     }
 
@@ -92,8 +90,12 @@ struct MaterialPreparation::Impl {
             axes.push_back({{material.u_roughness.value_or(-1.f), material.v_roughness.value_or(-1.f)}, up, vp});
             mixes.push_back({material.first_material, material.second_material, material.mix_amount, mp});
             TextureProgram color_program{}, roughness_program{};
+            std::uint32_t checker = ~0u, image = ~0u;
             if (material.color_texture) {
-                color_program = compile_texture(material.color_texture->index, TextureValue::Color, where);
+                const auto &node = validate_texture(material.color_texture->index, TextureValue::Color, where);
+                if (node.operation == TextureOperation::Image) image = node.first;
+                else if (node.operation == TextureOperation::Checker) checker = node.first;
+                else color_program = programs->compile(material.color_texture->index, TextureValue::Color, where);
             }
             if (material.roughness_texture) {
                 roughness_program = compile_texture(material.roughness_texture->index, TextureValue::Float, where);
@@ -107,8 +109,7 @@ struct MaterialPreparation::Impl {
                 bump_program = compile_texture(material.bump_texture->index, TextureValue::Float, where, false);
             mappings.push_back({normal_program, bump_program});
             enable(material.normal_texture || material.bump_texture, MaterialFeature::SurfaceMapping);
-            bindings.push_back({color_program, roughness_program, material.checker_index.value_or(~0u),
-                                material.image_index.value_or(~0u), material.remap_roughness});
+            bindings.push_back({color_program, roughness_program, checker, image, material.remap_roughness});
             TextureProgram transmission_program{};
             if (material.transmittance_texture)
                 transmission_program =

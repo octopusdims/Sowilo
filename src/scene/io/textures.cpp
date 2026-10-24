@@ -25,7 +25,8 @@ UvMapping parse_uv_mapping(const Json &coordinates, const std::string &where) {
 void SceneParser::validate_root(std::uint32_t i, const std::string &where, bool bounded) {
     const auto b = texture_bounds[i].upper;
     if (bounded && (b[0] > 1.f || b[1] > 1.f || b[2] > 1.f)) fail(where, "texture root must stay in [0,1]");
-    guarded([&] { (void)texture_program(scene.textures, texture_order, i); }, where);
+    if (validated_texture_roots.insert(i).second)
+        guarded([&] { (void)texture_program(scene.textures, i); }, where);
 }
 
 FloatTextureRef SceneParser::float_texture(const Json &value, const std::string &key, const std::string &where,

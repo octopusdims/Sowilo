@@ -35,11 +35,11 @@ int main() {
                   Pdf{}.measure == static_cast<unsigned>(PdfMeasure::None),
               "scattering record defaults remain available without Runtime");
         Material surface;
-        validate_material(surface, 0, 0);
+        validate_material(surface);
         bool rejected_surface = false;
         surface.roughness = 2;
         try {
-            validate_material(surface, 0, 0);
+            validate_material(surface);
         } catch (const std::invalid_argument &) {
             rejected_surface = true;
         }

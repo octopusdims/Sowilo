@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <vector>
+#include <unordered_set>
 
 namespace sowilo::scene_io {
 // One parser owns the scene and its name/asset tables. Only parse() is public:
@@ -31,6 +32,7 @@ class SceneParser {
     std::map<std::pair<std::filesystem::path, std::string>, std::shared_ptr<const DensityGrid>> density_grids;
     std::vector<std::uint32_t> texture_order;
     std::vector<TextureRange> texture_bounds;
+    std::unordered_set<std::uint32_t> validated_texture_roots;
 
     void parse_integrator();
     void parse_camera();
