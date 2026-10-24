@@ -49,7 +49,7 @@ Sobol mode uses 128 dimensions of direction numbers, a per-pixel/dimension/seed
 digital XOR scramble, and a hashed fallback for dimensions 128 and higher.
 The first 32 dimensions retain their original sequence. The additional Joe-Kuo
 direction numbers are from Leonhard Gruenschloss's MIT-licensed Sobol matrices;
-their source revision and license are retained in `sampler/sobol_directions.hpp`.
+their source revision and license are retained in `sampler/sequence/sobol_directions.hpp`.
 Collision tracking preserves the first Sobol distance draw directly; subsequent
 null-collision retries use the local PCG stream without consuming path dimensions.
 Path roulette starts after the third scattering event. Paths whose maximum
@@ -98,8 +98,9 @@ intact and record a numerical failure.
 
 A pixel's samples are added in increasing global sample order. Both components
 persist across batches, including requested AOVs. Changing batch size never
-rounds compensation away. The extra storage is 12 bytes per pixel for beauty
-and each requested AOV.
+rounds compensation away. The extra storage is one aligned Runes `float3`
+(16 bytes) per pixel for beauty and each requested AOV; it contains three FP32
+compensation channels.
 
 Dividing by the completed sample count occurs only when reading the average.
 CPU resolve adds both components in FP64 and divides by the exact integer SPP,

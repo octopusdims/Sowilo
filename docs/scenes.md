@@ -171,9 +171,9 @@ Mesh statistics and instance transforms are validated without expanding the
 geometry. Extremely small, large or ill-conditioned transforms that exceed
 finite FP32 area, normal or ray-error bounds are rejected.
 
-Code follows rendering-domain boundaries: `scene/scene_file.cpp` parses and
-validates JSON; `geometry/` owns meshes, primitive generation and OBJ loading;
-`light/` owns emitters, environments and PFM loading; `camera/`, `surface/` and
+Code follows rendering-domain boundaries: `scene/io/` parses and validates JSON;
+`geometry/` owns meshes and primitive generation; `assets/` loads OBJ, PLY, images
+and volume files; `light/` owns emitters and environments; `camera/`, `surface/` and
 `texture/` own their records. `core/math.hpp` aliases `Vec2`, `Vec3`, and `Mat4`
 to Runes host types, available without linking the DSL or Runtime. `Vec3` has
 16-byte size/alignment; matrices store columns and use `(row, column)` access.
@@ -210,7 +210,8 @@ Programmatic meshes use `Mesh::preserve_normal_magnitude` for the same opt-in.
 Generated quads and boxes retain the source loader's lack of explicit normals
 and UVs; use geometric normals and zero UVs rather than introducing a new mapping.
 
-Matrices use row-major storage and multiply column vectors. Instance TRS is
+Scene matrix arrays use row-major order and multiply column vectors; Runes host
+matrices store columns internally. Instance TRS is
 `T * Rz * Ry * Rx * S`, with rotation angles in degrees; a 16-value affine
 `matrix` is mutually exclusive with TRS. Instance transforms must be finite and
 invertible. `meters_per_unit` is applied once to the camera and the world side
@@ -252,14 +253,18 @@ checker supplies the color input; its `even`, `odd`, UV scale and UV offset are
 retained for the renderer's filtered checker evaluation. The loader does not
 replace the procedural texture with an image or apply filtering on the CPU.
 
-Material preparation classifies plastic with exactly zero absorption (including
-signed zero) and thickness at most `FLT_MAX / 4,000,000` for unit-transmission
-specialization. The conservative thickness bound preserves the original formula
-when a grazing path could overflow. All eligible scenes omit absorption arithmetic
-at recording time; mixed scenes carry a four-byte classification per material,
-resolved with the selected mix leaf. Scenes without eligible plastic retain the
-original formula. This internal classification does not change the scene format,
-Fresnel terms, sampling probabilities, or roughness and color texture evaluation.
+Plastic records its absorption and attenuation formulas through the Runes DSL.
+Material tables are sealed as immutable when published to Runes. Within its
+content budget, Runes can use their field facts to remove arithmetic when value
+and range proofs establish the same result. A read-only shader binding alone
+does not imply immutable contents. The `opaque` publication policy prohibits
+content specialization even for an immutable resource.
+Material preparation does not create a separate unit-transmission classification
+or choose an absorption implementation. Mixed material dispatch preserves the
+selected leaf's data. Signed zero, grazing paths and potentially overflowing
+intermediates remain part of the arithmetic contract; an unproved simplification
+retains the original expression. Fresnel terms, sampling probabilities, roughness
+and texture evaluation remain renderer semantics.
 
 An image color texture uses `{"id":"cover", "type":"image",
 "filename":"textures/cover.pfm", "coordinates":{"type":"uv_mapping",

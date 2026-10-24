@@ -1,19 +1,20 @@
 # Ray origins and finite-precision geometry
 
-Sowilo reconstructs hit positions from world-space triangle vertices while the
-native acceleration structure intersects object-space vertices through instance
-transforms. A position-only epsilon misses rounding error from the triangle's
+Sowilo reconstructs hit positions from a transformed triangle origin and edges
+while the native acceleration structure intersects object-space vertices through
+instance transforms. A position-only epsilon misses rounding error from the triangle's
 extent and traversal transforms. In particular, a large ground triangle can
 self-shadow even when its hit point is close to the origin.
 
-Each uploaded triangle carries two nonnegative world-space error vectors:
+`geometry/triangle.hpp` combines two nonnegative world-space error terms:
 
-- `position_error`: vertex transformation, barycentric reconstruction, native
-  triangle intersection, and the translation part of native world-to-object error.
-- `traversal_error`: the coefficient multiplying `max(abs(world_position))` for
-  the remaining world-to-object error.
+- A base bound computed from the local triangle and instance transforms covers
+  vertex transformation, barycentric reconstruction, native triangle intersection,
+  and the translation part of native world-to-object error.
+- The uploaded per-instance `traversal_error` coefficient multiplies
+  `max(abs(world_position))` for the remaining world-to-object error.
 
-The CPU uses FP32 `gamma(n) = n*u/(1-n*u)`, where `u=2^-24`: seven operations for
+The bounds use FP32 `gamma(n) = n*u/(1-n*u)`, where `u=2^-24`: seven operations for
 the shading position, four for transforms, and three for native intersection.
 The intersection contribution uses twice the largest object-space edge extent,
 including its effect along every coordinate. Absolute matrix products propagate

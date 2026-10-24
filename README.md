@@ -3,7 +3,7 @@
 Sowilo is an RGB, FP32 path tracer written with the Runes DSL. It is also
 a practical workload for improving Runes's compiler and CPU/GPU runtime.
 
-The renderer uses Vulkan/Metal ray queries or Runes's LLVM CPU software BVH, a mega-kernel path integrator,
+The renderer uses Vulkan/Metal ray queries or Runes's LLVM CPU backend with Embree, a mega-kernel path integrator,
 next-event estimation, power-heuristic MIS and Russian roulette. It supports
 static and linearly translating triangle instances, perspective/thin-lens, orthographic
 and panorama cameras, Box/Tent/Gaussian/Mitchell reconstruction, matte, dielectric-coated plastic,
@@ -112,7 +112,7 @@ flag has been removed; use the compile option above.
 With `SOWILO_BUILD_TESTS=ON`, install NumPy for the Python 3 interpreter selected
 by CMake; the EXR color and comparison checks run through CTest.
 
-Use a C++23 compiler and CMake 3.25 or newer; Metal also requires Xcode, macOS 12
+Use a C++23 compiler and CMake 3.25 or newer; Metal also requires Xcode 26, macOS 26
 or newer and a device reporting ray-tracing support. Installed dependencies can
 be supplied through `CMAKE_PREFIX_PATH`, keeping dependency downloads off.
 For Vulkan, check `sowilo --device-info --backend vulkan`; the GPU must support
