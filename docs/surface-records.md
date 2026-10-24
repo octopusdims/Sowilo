@@ -23,9 +23,9 @@ inline Evaluation scale_contribution(const Evaluation &value, F weight) {
 
 const auto pdf = solid_angle_pdf(probability);
 const auto evaluation = Evaluation{contribution, pdf};
-runes::Var<sowilo::Evaluation> adjusted{evaluation};
-if_(condition, [&] { adjusted.f.store(evaluation.f * weight); });
-const auto result = adjusted.load();
+runes::Var adjusted{evaluation};
+if_(condition, [&] { adjusted.f = evaluation.f * weight; });
+const Evaluation result{adjusted};
 // evaluation.pdf.value and result.pdf.measure are named immutable fields.
 ```
 
@@ -37,9 +37,9 @@ measures for MIS. Use `runes::Var<T>` only where device control flow changes a
 record, and load the complete value at an algorithm boundary:
 
 ```cpp
-runes::Var<sowilo::Surface> mapped{surface_interaction(scene, hit, wo, footprint)};
+runes::Var mapped{surface_interaction(scene, hit, wo, footprint)};
 map_surface(materials, index, mapped);
-const auto surface = mapped.load();
+const Surface surface{mapped};
 const auto parameters = material_parameters(materials, index, surface);
 const auto result = evaluate_bsdf(materials.features, parameters, surface, wi,
                                   sowilo::dsl::TransportMode::Radiance,
@@ -53,9 +53,19 @@ is declared once in `RUNES_STRUCT`; an omitted trailing initializer retains the
 C++ member default, including `Scatter::eta == 1` and isotropic `alpha_v == -1`.
 An empty `Scatter{}` is the null event. Aggregate construction accepts host
 literals alongside DSL fields and keeps omitted defaults, so helpers need not
-spell out zero UVs, footprints or optical thickness. `state.store(value)` writes
-the complete snapshot; mutation remains explicit rather than using assignment
-to hide recording or ownership changes.
+spell out zero UVs, footprints or optical thickness. `state = value` writes the
+complete snapshot without rebinding the variable's storage. Named mutable fields
+accept the same assignment syntax; a variable used in a DSL expression reads its
+value at that point. `load()` and `store()` remain available when explicit
+snapshot timing helps.
+
+`Value` remains immutable. Ordinary `auto saved = state` is rejected for a Var;
+write `const Surface saved{state}` or `const auto saved = def(state)` to capture a
+value. `path_surface.cpp` keeps separate evaluation and scatter snapshots around
+the two coating RNG draws, while mapping updates can read `surface.ns` and assign
+`surface.ns = normal` directly. Copying into an independent mutable position is
+still explicit, for example `Var normal{def(surface.ns)}`. Ray/Hit state adapters
+outside this limited migration retain their existing explicit reads.
 
 The material implementation set is a `DispatchCandidates` registry; an unknown
 tag returns a null evaluation or scatter. Capabilities retain their rendering
