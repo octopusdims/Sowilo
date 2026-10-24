@@ -11,6 +11,26 @@ domain records. Algorithms can keep signatures such as `Evaluation
 evaluate_matte(const BsdfParameters &, const Surface &, V3)`. Qualify names at
 CPU/DSL boundaries, and use `runes::Var<sowilo::Surface>` when mutation is needed.
 Local results usually use `auto`.
+
+Small temporary values use the same domain names and named fields as records
+read from a resource. For example, scaling a contribution keeps its PDF intact:
+
+```cpp
+// Inside sowilo::dsl; definitions remain in the Runtime-free data headers.
+inline Evaluation scale_contribution(const Evaluation &value, F weight) {
+    return Evaluation{value.f * weight, value.pdf};
+}
+
+const auto pdf = solid_angle_pdf(probability);
+const auto evaluation = Evaluation{contribution, pdf};
+runes::Var<sowilo::Evaluation> adjusted{evaluation};
+if_(condition, [&] { adjusted.f.store(evaluation.f * weight); });
+const auto result = adjusted.load();
+// evaluation.pdf.value and result.pdf.measure are named immutable fields.
+```
+
+There is one field declaration and registration for each domain record.
+Aliases do not introduce a second representation or field-copy protocol.
 Read named fields directly (`evaluation.f`, `sample.pdf.value`). Keep the PDF
 measure with its value; continuous and discrete samples still use different
 measures for MIS. Use `runes::Var<T>` only where device control flow changes a
