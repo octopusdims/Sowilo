@@ -56,6 +56,12 @@ void host_contracts() {
     rejects([&] { field_remap(field_constant(2.f), 2e38f, -3e38f); }, "overflowed remap product accepted");
     rejects([&] { field_scalar_ramp(field_constant(0.f), {{1.f, 0.f}, {1.f, 1.f}}); },
             "duplicate ramp positions accepted");
+    auto mixed_scalar = std::make_shared<VolumeField>(*field_scalar_ramp(field_constant(.5f), {{0, 0}, {1, 1}}));
+    mixed_scalar->color_points = {{0, {2, 2, 2}}, {1, {3, 3, 3}}};
+    rejects([&] { validate_volume_field(mixed_scalar); }, "scalar ramp accepted unrelated color knots");
+    auto mixed_color = std::make_shared<VolumeField>(*ramp);
+    mixed_color->scalar_points = {{0, 2}, {1, 3}};
+    rejects([&] { validate_volume_field(mixed_color); }, "color ramp accepted unrelated scalar knots");
     auto chain = field_constant(0.f);
     for (unsigned i = 1; i < volume_field_node_limit; ++i) chain = field_remap(chain, 1.f, 0.f);
     check(validate_volume_field(chain) == volume_field_node_limit, "field node limit count is incorrect");

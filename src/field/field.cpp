@@ -161,6 +161,9 @@ unsigned validate_volume_field(const VolumeFieldRef &field) {
         }
         for (unsigned i = input_count; i < node->inputs.size(); ++i)
             if (node->inputs[i]) throw std::invalid_argument("volume field operation has extra inputs");
+        if ((!node->scalar_points.empty() && node->op != VolumeFieldOp::ScalarRamp) ||
+            (!node->color_points.empty() && node->op != VolumeFieldOp::ColorRamp))
+            throw std::invalid_argument("volume field operation has unrelated ramp points");
         if (node->lower != expected.lower || node->upper != expected.upper)
             throw std::invalid_argument("volume field range metadata disagrees with its operation");
         it->second = FieldVisit::Finished;
