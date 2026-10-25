@@ -16,7 +16,7 @@ inline void accumulate_grid_scattering_guide(const Region &region, const Value &
     if (transport) {
         Var<runes::float3> guide = scale(region.medium.sigma_s, cell.density_mean * region.medium.density_scale);
         if_(region.has(volume_table::Material),
-            [&] { guide.store(cell.extinction_upper * runtime_field_upper(region.tables, region.material().albedo)); });
+            [&] { guide.store(cell.extinction_upper * table_field(region.tables, region.material().albedo).upper); });
         result.scattering_average.store(result.scattering_average.load() + (guide.load()));
     }
 }
@@ -64,7 +64,7 @@ inline void accumulate_uniform_scattering(const Region &region, const Upper &upp
             if_(region.has(volume_table::ExtinctionVarying), [&] { extinction.store(upper); });
             // A conservative bound is a support proxy, not the physical
             // coefficient of a constant medium.
-            scattering.store(extinction.load() * runtime_field_upper(region.tables, region.material().albedo));
+            scattering.store(extinction.load() * table_field(region.tables, region.material().albedo).upper);
         });
         support.scattering_average.store(support.scattering_average.load() + (scattering.load()));
         if_else(

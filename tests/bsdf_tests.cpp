@@ -276,7 +276,7 @@ void energy_conservation(Device &device) {
     std::vector<float4> input;
     for (const auto &c : materials)
         for (unsigned i = 0; i < samples; ++i) {
-            auto uniform = [&] { return float(random() >> 8) / 16777216.f; };
+            auto uniform = [&] { return sowilo::sampling::unit_float(random()); };
             const auto component = uniform();
             const auto u = uniform();
             const auto v = uniform();

@@ -56,7 +56,7 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                                // A Sobol path dimension is already stratified. Preserve
                                // its first distance draw instead of permuting it with
                                // PCG; later candidates retain the local retry stream.
-                               draw.store(cast<float>(seed >> 8u) * 0x1p-24f);
+                               draw.store(sowilo::dsl::unit_float(seed));
                                first_candidate->store(false);
                            });
                            return candidate_from_uniform(t.load(), segment.candidate_rate.load(), draw.load());

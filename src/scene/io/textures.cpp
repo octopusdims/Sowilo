@@ -102,7 +102,7 @@ void SceneParser::parse_textures() {
                 } catch (const std::invalid_argument &error) {
                     fail(utf8_path(filename), error.what());
                 }
-                image_resources.emplace(resource_key, index(scene.images.size(), where));
+                image_resources.emplace(resource_key, checked_index(scene.images.size(), where));
             }
             if (texture.contains("channel")) {
                 if (node.value_type != TextureValue::Float) fail(where, "channel is only valid for float images");
@@ -126,7 +126,7 @@ void SceneParser::parse_textures() {
             image.uv_scale = mapping.scale;
             image.uv_offset = mapping.offset;
             node.operation = TextureOperation::Image;
-            node.first = index(scene.images.size(), where);
+            node.first = checked_index(scene.images.size(), where);
             scene.images.push_back(std::move(image));
         } else {
             fields(texture, {"id", "type", "value_type", "dimensions", "even", "odd", "coordinates"}, where);
@@ -150,7 +150,7 @@ void SceneParser::parse_textures() {
             checker.uv_scale = mapping.scale;
             checker.uv_offset = mapping.offset;
             node.operation = TextureOperation::Checker;
-            node.first = index(scene.checkers.size(), where);
+            node.first = checked_index(scene.checkers.size(), where);
             scene.checkers.push_back(checker);
         }
         scene.textures.push_back(node);

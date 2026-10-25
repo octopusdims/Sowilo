@@ -1,11 +1,11 @@
 #pragma once
 // Descriptor resources belong exclusively to the test reference implementation.
+#include "core/math.hpp"
 #include "scene/placed_volume.hpp"
 #include "reference/field_sampling.hpp"
 #include "reference/phase.hpp"
 #include "scene/render_settings.hpp"
 #include <runes/runtime.hpp>
-#include <algorithm>
 #include <span>
 #include <vector>
 
@@ -79,12 +79,12 @@ inline Vec3 volume_absorption_bound(const ReferenceVolume &v) { return v.materia
 // may underflow even when multiplying extinction by grid density first yields
 // a representable physical scattering/absorption coefficient.
 inline bool volume_has_scattering(const ReferenceVolume &v) {
-    if (!v.material) return std::max({v.sigma_s[0], v.sigma_s[1], v.sigma_s[2]}) > 0.f;
+    if (!v.material) return positive(v.sigma_s);
     return (v.sigma_t[0] > 0.f && v.albedo.upper[0] > 0.f) || (v.sigma_t[1] > 0.f && v.albedo.upper[1] > 0.f) ||
            (v.sigma_t[2] > 0.f && v.albedo.upper[2] > 0.f);
 }
 inline bool volume_has_absorption(const ReferenceVolume &v) {
-    if (!v.material) return std::max({v.sigma_a[0], v.sigma_a[1], v.sigma_a[2]}) > 0.f;
+    if (!v.material) return positive(v.sigma_a);
     return (v.sigma_t[0] > 0.f && v.albedo.lower[0] < 1.f) || (v.sigma_t[1] > 0.f && v.albedo.lower[1] < 1.f) ||
            (v.sigma_t[2] > 0.f && v.albedo.lower[2] < 1.f);
 }

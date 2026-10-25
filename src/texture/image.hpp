@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/image_rgb.hpp"
+#include "core/math.hpp"
 #include "texture/encoding.hpp"
 #include "texture/image_asset.hpp"
 #include <string>
@@ -68,7 +69,7 @@ inline ImageStatistics image_statistics(const ImageTexture &texture) {
     for (std::size_t i = 0; i < texture.pixel_count(); ++i) {
         const auto v = texture.pixel(i);
         const auto a = texture.coverage(i);
-        if (!finite(v) || v[0] < 0 || v[1] < 0 || v[2] < 0)
+        if (!nonnegative(v))
             throw std::invalid_argument("image values must be finite and nonnegative");
         if (!std::isfinite(a) || a < 0 || a > 1) throw std::invalid_argument("image alpha must be in [0,1]");
         s.lower = min(s.lower, v);

@@ -280,7 +280,7 @@ void sampled_values(Device &device, bool native) {
     std::mt19937 random{0x196513u};
     for (unsigned choice = 0; choice < indices.size(); ++choice)
         for (unsigned i = 0; i < per_triangle; ++i) {
-            const auto u = float(random() >> 8) / 16777216.f, v = float(random() >> 8) / 16777216.f;
+            const auto u = sowilo::sampling::unit_float(random()), v = sowilo::sampling::unit_float(random());
             draws.push_back({float(choice), u, v, 0});
         }
     // Explicit corners and a guarded out-of-range choice supplement random draws.
@@ -480,7 +480,7 @@ void source_selection(Device &device) {
         const auto word = in.read(i);
         for (unsigned c = 0; c < counts.size(); ++c) {
             const auto count = counts[c];
-            out.write(i * unsigned(counts.size()) + c, sowilo::dsl::select_uniform_light(count, word));
+            out.write(i * unsigned(counts.size()) + c, sowilo::dsl::sample_uniform_index(count, word));
         }
         high.write(i, sowilo::dsl::multiply_high(word, UInt{0xffffffffu}));
     };
@@ -521,7 +521,7 @@ void source_selection(Device &device) {
             b{sowilo::dsl::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}};
         const auto first = path_sampling::sample_bounce(a);
         const auto other_first = path_sampling::sample_bounce(b);
-        const auto selected = sowilo::dsl::select_uniform_light(3u, UInt{0u});
+        const auto selected = sowilo::dsl::sample_uniform_index(3u, UInt{0u});
         const auto next = path_sampling::sample_bounce(a), other_next = path_sampling::sample_bounce(b);
         out.write(0u, first.selection_raw);
         out.write(1u, other_first.selection_raw);

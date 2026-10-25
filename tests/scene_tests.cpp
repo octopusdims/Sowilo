@@ -299,6 +299,9 @@ void test_json_structure(const std::filesystem::path &source, const std::filesys
 }
 
 void test_assets(const std::filesystem::path &temp) {
+    check(checked_index(42, "index") == 42, "valid uint32 index");
+    rejects([&] { (void)checked_index(std::numeric_limits<std::uint32_t>::max(), "index"); },
+            "too many records for uint32 indices");
     const auto obj = temp / "triangle.obj";
     const std::string prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 2\n";
     write_text(obj, prefix + "f -3/-3/-1 -2/-2/-1 -1/-1/-1\n");

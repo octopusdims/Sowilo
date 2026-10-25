@@ -13,7 +13,6 @@
 namespace sowilo {
 namespace {
 void validate_medium(const Medium &medium) {
-    auto nonnegative = [](Vec3 v) { return finite(v) && v[0] >= 0 && v[1] >= 0 && v[2] >= 0; };
     if (!nonnegative(medium.sigma_a) || !nonnegative(medium.sigma_s) || !nonnegative(medium.emission) ||
         !finite_extinction(medium) || !valid_phase_asymmetry(medium.g) || !std::isfinite(medium.density_scale) ||
         medium.density_scale < 0.f)
@@ -36,8 +35,8 @@ void validate_medium(const Medium &medium) {
         }
         if (!nonnegative(material_extinction_lower(m)) || !nonnegative(material_extinction_upper(m)) || !m.albedo ||
             !m.anisotropy || m.albedo->type != VolumeFieldType::Color ||
-            m.anisotropy->type != VolumeFieldType::Scalar || !finite(m.albedo->lower) || !finite(m.albedo->upper) ||
-            m.albedo->lower[0] < 0.f || m.albedo->lower[1] < 0.f || m.albedo->lower[2] < 0.f || m.albedo->upper[0] > 1.f ||
+            m.anisotropy->type != VolumeFieldType::Scalar || !nonnegative(m.albedo->lower) || !finite(m.albedo->upper) ||
+            m.albedo->upper[0] > 1.f ||
             m.albedo->upper[1] > 1.f || m.albedo->upper[2] > 1.f || !valid_phase_asymmetry(m.anisotropy->lower[0]) ||
             !valid_phase_asymmetry(m.anisotropy->upper[0]))
             throw std::invalid_argument(
@@ -94,14 +93,14 @@ ComposedBuffers upload_composed_bounds(const runes::Device &device, const GridBu
     auto build = [&](auto &self, unsigned index, double size) -> void {
         const auto &node = density.nodes[index];
         for (unsigned channel = 0; channel < 3; ++channel) {
-            const auto lower = lower_bound(double(node.minimum) * v.density_scale * lo[channel]);
+            const auto lower_value = lower_bound(double(node.minimum) * v.density_scale * lo[channel]);
             const auto upper = upper_bound(double(node.maximum) * v.density_scale * hi[channel]);
             const auto average =
-                std::clamp(float(double(node.average) * v.density_scale * proxy[channel]), lower, upper);
+                std::clamp(float(double(node.average) * v.density_scale * proxy[channel]), lower_value, upper);
             bounds[index * 3][channel] = upper;
-            bounds[index * 3 + 1][channel] = lower;
+            bounds[index * 3 + 1][channel] = lower_value;
             bounds[index * 3 + 2][channel] = average;
-            control[index][channel] = float(residual_control(lower, average, upper, size));
+            control[index][channel] = float(residual_control(lower_value, average, upper, size));
         }
         if (node.children)
             for (unsigned child = 0; child < 8; ++child) self(self, node.children + child, size * .5);
@@ -150,7 +149,7 @@ ReferenceVolumes upload_volumes(const runes::Device &device, std::span<const Med
         const auto a = medium.material ? medium.material->albedo->lower : Vec3{};
         const bool has_absorption = (st[0] > 0.f && a[0] < 1.f) || (st[1] > 0.f && a[1] < 1.f) || (st[2] > 0.f && a[2] < 1.f);
         const bool thermal = medium.temperature_grid && medium.emission_scale > 0.f && has_absorption;
-        const bool emissive = std::max({medium.emission[0], medium.emission[1], medium.emission[2]}) > 0.f || thermal;
+        const bool emissive = positive(medium.emission) || thermal;
         if (extinction == 0.f && !emissive) return;
         ReferenceVolume v;
         v.emissive = emissive;

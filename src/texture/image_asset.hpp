@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/image_rgb.hpp"
+#include "core/math.hpp"
 #include "texture/encoding.hpp"
 #include <algorithm>
 #include <array>
@@ -72,8 +73,8 @@ class ImageAsset {
         image.width = width;
         image.height = height;
         ImageStatistics statistics;
-        statistics.alpha_lower = alpha_low / 255.f;
-        statistics.alpha_upper = alpha_high / 255.f;
+        statistics.alpha_lower = decode_byte(alpha_low, false);
+        statistics.alpha_upper = decode_byte(alpha_high, false);
         return std::make_shared<ImageAsset>(Passkey{}, std::move(image), std::vector<float>{}, std::move(rgba8),
                                             statistics, byte_low, byte_high);
     }
@@ -86,7 +87,7 @@ class ImageAsset {
         if (!alpha.empty()) statistics.alpha_upper = 0;
         for (std::size_t i = 0; i < image.pixels.size(); ++i) {
             const auto v = image.pixels[i];
-            if (!finite(v) || v[0] < 0 || v[1] < 0 || v[2] < 0)
+            if (!nonnegative(v))
                 throw std::invalid_argument("image values must be finite and nonnegative");
             statistics.lower = min(statistics.lower, v);
             statistics.upper = max(statistics.upper, v);

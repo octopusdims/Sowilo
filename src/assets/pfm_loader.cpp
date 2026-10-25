@@ -1,5 +1,6 @@
 #include "assets/pfm_loader.hpp"
 #include "core/path.hpp"
+#include "assets/text_io.hpp"
 
 #include <bit>
 #include <fstream>
@@ -11,16 +12,8 @@ namespace {
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
 }
-std::string trim(std::string line) {
-    if (const auto comment = line.find('#'); comment != std::string::npos) line.resize(comment);
-    const auto first = line.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return {};
-    return line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
-}
-void no_extra(std::istringstream &stream, const std::string &where) {
-    std::string extra;
-    if (stream >> extra) fail(where, "unexpected extra data");
-}
+using detail::reject_extra_tokens;
+using detail::strip_comment_and_trim;
 } // namespace
 
 ImageRgb load_pfm(const std::filesystem::path &path) {
@@ -30,7 +23,7 @@ ImageRgb load_pfm(const std::filesystem::path &path) {
     auto header_line = [&] {
         std::string line;
         while (std::getline(input, line)) {
-            line = trim(std::move(line));
+            line = strip_comment_and_trim(std::move(line));
             if (!line.empty()) return line;
         }
         fail(where, "truncated PFM header");
@@ -41,14 +34,14 @@ ImageRgb load_pfm(const std::filesystem::path &path) {
     extent.imbue(std::locale::classic());
     if (!(extent >> width >> height) || width == 0 || height == 0 || width > 65536 || height > 65536)
         fail(where, "invalid PFM dimensions");
-    no_extra(extent, where);
+    reject_extra_tokens(extent, where);
     const std::uint64_t count = width * height;
     if (count > (256ull << 20u) / (3 * sizeof(float))) fail(where, "PFM exceeds 256 MiB pixel limit");
     float scale{};
     std::istringstream scale_stream(header_line());
     scale_stream.imbue(std::locale::classic());
     if (!(scale_stream >> scale) || !std::isfinite(scale) || scale == 0.f) fail(where, "invalid PFM scale");
-    no_extra(scale_stream, where);
+    reject_extra_tokens(scale_stream, where);
     std::vector<std::uint32_t> data(static_cast<std::size_t>(count) * 3);
     const auto bytes = static_cast<std::streamsize>(data.size() * sizeof(std::uint32_t));
     if (!input.read(reinterpret_cast<char *>(data.data()), bytes)) fail(where, "truncated PFM pixels");

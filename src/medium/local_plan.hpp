@@ -1,6 +1,6 @@
 #pragma once
+#include "core/math.hpp"
 #include "medium/bounds.hpp"
-#include <algorithm>
 #include <cstdint>
 
 namespace sowilo {
@@ -33,7 +33,7 @@ inline Vec3 volume_extinction(const MediumLocalPlan &v) { return v.material ? v.
 // Test the factors before multiplication: a per-unit FP32 product may underflow
 // even though multiplication by density first yields physical scattering.
 inline bool volume_has_scattering(const MediumLocalPlan &v) {
-    if (!v.material) return std::max({v.sigma_s[0], v.sigma_s[1], v.sigma_s[2]}) > 0.f;
+    if (!v.material) return positive(v.sigma_s);
     return (v.sigma_t[0] > 0.f && v.albedo.upper[0] > 0.f) || (v.sigma_t[1] > 0.f && v.albedo.upper[1] > 0.f) ||
            (v.sigma_t[2] > 0.f && v.albedo.upper[2] > 0.f);
 }

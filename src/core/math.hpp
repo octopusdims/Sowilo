@@ -26,6 +26,8 @@ constexpr double luminance(Vec3 v) { return .2126 * v[0] + .7152 * v[1] + .0722 
 constexpr bool is_zero(Vec3 v) { return v == Vec3{}; }
 inline bool finite(Vec2 a) { return std::isfinite(a[0]) && std::isfinite(a[1]); }
 inline bool finite(Vec3 a) { return std::isfinite(a[0]) && std::isfinite(a[1]) && std::isfinite(a[2]); }
+inline bool nonnegative(Vec3 v) { return finite(v) && v[0] >= 0.f && v[1] >= 0.f && v[2] >= 0.f; }
+inline bool positive(Vec3 v) { return std::max({v[0], v[1], v[2]}) > 0.f; }
 inline Vec3 checked_normalize(Vec3 a) {
     const float norm = length(a);
     if (!(norm > 0.f) || !std::isfinite(norm)) throw std::invalid_argument("cannot normalize invalid vector");

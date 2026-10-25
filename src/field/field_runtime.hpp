@@ -16,11 +16,7 @@ inline Bool runtime_nano_index_safe(V3 p) {
            (extract<2>(p) >= -nano_coordinate_limit) & (extract<0>(p) < nano_coordinate_limit) &
            (extract<1>(p) < nano_coordinate_limit) & (extract<2>(p) < nano_coordinate_limit);
 }
-inline Float3 table_clamp(V3 value, V3 lower, V3 upper) {
-    return make_float3(minimum(maximum(extract<0>(value), extract<0>(lower)), extract<0>(upper)),
-                       minimum(maximum(extract<1>(value), extract<1>(lower)), extract<1>(upper)),
-                       minimum(maximum(extract<2>(value), extract<2>(lower)), extract<2>(upper)));
-}
+inline Float3 table_clamp(V3 value, V3 lower, V3 upper) { return clamp(value, lower, upper); }
 // The recorded program is shared by every field. Immutable typed records let
 // the compiler remove unreachable opcode paths without scene-specific summaries.
 // All input slots precede consumers; loops and resource count stay bounded.
@@ -90,14 +86,5 @@ inline Float3 runtime_field_value(const FieldTableView &tables, U field_id, V3 q
         });
     });
     return result.load();
-}
-inline Float runtime_field_scalar(const FieldTableView &tables, U field_id, V3 point) {
-    return Float{extract<0>(runtime_field_value(tables, field_id, point))};
-}
-inline Float3 runtime_field_lower(const FieldTableView &tables, U field_id) {
-    return table_field(tables, field_id).lower;
-}
-inline Float3 runtime_field_upper(const FieldTableView &tables, U field_id) {
-    return table_field(tables, field_id).upper;
 }
 } // namespace sowilo::dsl::volume

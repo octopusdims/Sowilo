@@ -150,12 +150,8 @@ const Json &list(const Json &value, std::string_view key, const std::string &whe
     if (!result.is_array()) fail(where + "/" + std::string(key), "expected array");
     return result;
 }
-std::uint32_t index(std::size_t size, const std::string &where) {
-    if (size >= std::numeric_limits<std::uint32_t>::max()) fail(where, "too many records for uint32 indices");
-    return static_cast<std::uint32_t>(size);
-}
 void insert(Names &names, const std::string &name, std::size_t size, const std::string &where) {
-    if (!names.emplace(name, index(size, where)).second) fail(where, "duplicate id '" + name + "'");
+    if (!names.emplace(name, checked_index(size, where)).second) fail(where, "duplicate id '" + name + "'");
 }
 std::uint32_t reference(const Names &names, const std::string &name, const std::string &where) {
     const auto found = names.find(name);

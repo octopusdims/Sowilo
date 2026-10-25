@@ -1,5 +1,6 @@
 #include "film/statistics.hpp"
 #include "film/resolve.hpp"
+#include "core/dsl_math.hpp"
 #include "core/runes.hpp"
 
 namespace sowilo {
@@ -38,7 +39,7 @@ FilmStatistics::FilmStatistics(const runes::Device &device, DeviceFilmView view,
             const auto bad = (!isfinite(x)) | (!isfinite(y)) | (!isfinite(z)) |
                              (status.empty() ? Bool{false} : status->read(i) != 0u);
             Var<float> luminance = 0.f;
-            if_(!bad, [&] { luminance.store(.2126f * x + .7152f * y + .0722f * z); });
+            if_(!bad, [&] { luminance.store(sowilo::dsl::luminance(make_float3(x, y, z))); });
             return std::tuple{luminance.load(), cast<std::uint32_t>(bad)};
         }));
     luminance_ = check_runes(prepare_reduce_sum(device, read_view(workspace.luminance),

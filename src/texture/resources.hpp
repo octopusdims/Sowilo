@@ -41,10 +41,7 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
                     const auto channel = meta & texture_meta_channel_mask;
                     if_(channel == 1u, [&] { scalar.store(extract<1>(sample)); });
                     if_(channel == 2u, [&] { scalar.store(extract<2>(sample)); });
-                    if_(channel == 3u, [&] {
-                        scalar.store(.2126f * extract<0>(sample) + .7152f * extract<1>(sample) +
-                                     .0722f * extract<2>(sample));
-                    });
+                    if_(channel == 3u, [&] { scalar.store(luminance(xyz(sample))); });
                     if_(channel == 4u, [&] { scalar.store(extract<3>(sample)); });
                     if_(channel == 5u,
                         [&] { scalar.store((extract<0>(sample) + extract<1>(sample) + extract<2>(sample)) / 3.f); });

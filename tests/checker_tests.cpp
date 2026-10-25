@@ -20,7 +20,7 @@ void checker_values(Device &device) {
                                {-1e12f, .2f, 0, 0}};
     std::mt19937 random{9541};
     for (unsigned k = 0; k < 128; ++k) {
-        auto number = [&] { return float(random() >> 8) / 16777216.f; };
+        auto number = [&] { return sowilo::sampling::unit_float(random()); };
         inputs.push_back({number() * 20 - 10, number() * 20 - 10, number() * 8, number() * 8});
     }
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {

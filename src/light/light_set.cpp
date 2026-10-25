@@ -1,5 +1,6 @@
 #include "light/prepare_lights.hpp"
 #include "core/runes.hpp"
+#include "core/math.hpp"
 #include <algorithm>
 #include <limits>
 #include <numbers>
@@ -33,7 +34,7 @@ std::uint32_t LightSetPreparation::add_instance(const Mesh &mesh, const Bounds &
 void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh &mesh, const Mat4 &object_to_world,
                                            Vec3 velocity, float shutter_open, float shutter_close,
                                            const AreaEmitter &emitter) {
-    if (!finite(emitter.radiance) || emitter.radiance[0] < 0 || emitter.radiance[1] < 0 || emitter.radiance[2] < 0)
+    if (!nonnegative(emitter.radiance))
         throw std::invalid_argument("area emitter radiance must be finite and nonnegative");
     const double luminance = sowilo::luminance(emitter.radiance);
     if (luminance == 0) return;

@@ -56,7 +56,7 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
             fail(node, "invalid value type");
         switch (node.operation) {
         case TextureOperation::Constant:
-            if (!finite(node.value) || node.value[0] < 0 || node.value[1] < 0 || node.value[2] < 0)
+            if (!nonnegative(node.value))
                 fail(node, "constant must be finite and nonnegative");
             if (node.value_type == TextureValue::Float &&
                 (node.value[0] != node.value[1] || node.value[0] != node.value[2]))

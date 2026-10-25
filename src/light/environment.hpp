@@ -26,7 +26,7 @@ struct Environment {
 
 inline void validate_environment_radiance(const ImageRgb &image) {
     for (const auto pixel : image.pixels)
-        if (!finite(pixel) || pixel[0] < 0.f || pixel[1] < 0.f || pixel[2] < 0.f)
+        if (!nonnegative(pixel))
             throw std::invalid_argument("environment radiance must be finite and nonnegative");
 }
 
@@ -41,8 +41,7 @@ inline void validate_environment(const Environment &source) {
     valid(count <= (1u << 24), "image exceeds the 24-bit alias sampling address range");
     valid(source.projection == EnvironmentProjection::LatLong || source.projection == EnvironmentProjection::EqualArea,
           "unsupported projection");
-    valid(finite(source.scale) && source.scale[0] >= 0.f && source.scale[1] >= 0.f && source.scale[2] >= 0.f,
-          "scale must be finite and nonnegative");
+    valid(nonnegative(source.scale), "scale must be finite and nonnegative");
     for (const float value : source.rotation) valid(std::isfinite(value), "rotation must be finite");
     for (unsigned a = 0; a != 3; ++a)
         for (unsigned b = a; b != 3; ++b) {

@@ -1,10 +1,10 @@
 #pragma once
+#include "core/math.hpp"
 #include "surface/material.hpp"
 
 namespace sowilo {
 inline bool reflectance(Vec3 value) {
-    return finite(value) && value[0] >= 0.f && value[0] <= 1.f && value[1] >= 0.f && value[1] <= 1.f && value[2] >= 0.f &&
-           value[2] <= 1.f;
+    return nonnegative(value) && value[0] <= 1.f && value[1] <= 1.f && value[2] <= 1.f;
 }
 
 inline void validate_material(const Material &material) {
@@ -61,8 +61,7 @@ inline void validate_material(const Material &material) {
     if (metal) {
         valid(finite(material.eta) && material.eta[0] > 0.f && material.eta[1] > 0.f && material.eta[2] > 0.f, where,
               "conductor eta must be finite and positive");
-        valid(finite(material.k) && material.k[0] >= 0.f && material.k[1] >= 0.f && material.k[2] >= 0.f, where,
-              "conductor k must be finite and nonnegative");
+        valid(nonnegative(material.k), where, "conductor k must be finite and nonnegative");
         valid(material.conductor_reflectance || !material.color_texture, where,
               "conductor color textures are unsupported");
     } else if (dielectric) {
@@ -70,9 +69,7 @@ inline void validate_material(const Material &material) {
         valid(!material.color_texture, where, "dielectric color textures are unsupported");
     } else {
         valid(reflectance(material.color), where, "color must be finite reflectance in [0,1]");
-        valid(finite(material.absorption) && material.absorption[0] >= 0.f && material.absorption[1] >= 0.f &&
-                  material.absorption[2] >= 0.f,
-              where, "absorption must be finite and nonnegative");
+        valid(nonnegative(material.absorption), where, "absorption must be finite and nonnegative");
         valid(std::isfinite(material.ior) && material.ior > 0.f, where, "IOR must be finite and positive");
         valid(std::isfinite(material.thickness) && material.thickness >= 0.f, where,
               "thickness must be finite and nonnegative");

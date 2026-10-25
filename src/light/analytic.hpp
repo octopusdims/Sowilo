@@ -17,8 +17,7 @@ inline void validate_analytic_light(const AnalyticLight &light) {
     if (light.kind != AnalyticLightKind::Point && light.kind != AnalyticLightKind::Spot &&
         light.kind != AnalyticLightKind::Directional)
         throw std::invalid_argument("unsupported analytic light kind");
-    if (!finite(light.position) || !finite(light.direction) || !finite(light.intensity) || light.intensity[0] < 0 ||
-        light.intensity[1] < 0 || light.intensity[2] < 0)
+    if (!finite(light.position) || !finite(light.direction) || !nonnegative(light.intensity))
         throw std::invalid_argument("analytic light vectors must be finite and intensity nonnegative");
     if (light.kind != AnalyticLightKind::Point) (void)checked_normalize(light.direction);
     if (light.kind == AnalyticLightKind::Spot &&

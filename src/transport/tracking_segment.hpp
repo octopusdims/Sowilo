@@ -12,10 +12,7 @@ inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
     const auto selected = kind == ResidualControl::Minimum   ? lower
                           : kind == ResidualControl::Average ? segment.heterogeneous_extinction_average.load()
                                                              : segment.heterogeneous_extinction_control.load();
-    auto channel = [](F lo, F value, F hi) { return minimum(hi, maximum(lo, value)); };
-    return make_float3(channel(extract<0>(lower), extract<0>(selected), extract<0>(bound)),
-                       channel(extract<1>(lower), extract<1>(selected), extract<1>(bound)),
-                       channel(extract<2>(lower), extract<2>(selected), extract<2>(bound)));
+    return clamp(selected, lower, bound);
 }
 inline Float residual_rate(const Interval &segment, const Var<runes::float3> &control) {
 

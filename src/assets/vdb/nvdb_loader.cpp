@@ -24,8 +24,7 @@ template <class Node> void check_children(const Node &node, const void *buffer, 
 }
 } // namespace
 
-namespace {
-LoadedScalarGrid load_nvdb(const std::filesystem::path &path, const std::string &name) {
+LoadedScalarGrid load_nvdb_grid(const std::filesystem::path &path, const std::string &name) {
     auto handle = nanovdb::io::readGrid(path.string(), name);
     const auto bytes = handle.bufferSize();
     const auto *grid = handle.grid<float>();
@@ -57,10 +56,6 @@ LoadedScalarGrid load_nvdb(const std::filesystem::path &path, const std::string 
     source->index_to_object = index_to_object;
     source->handle = std::move(handle);
     return LoadedScalarGrid{std::move(source)};
-}
-} // namespace
-LoadedScalarGrid load_nvdb_grid(const std::filesystem::path &path, const std::string &name) {
-    return load_nvdb(path, name);
 }
 std::shared_ptr<const FieldAsset> load_nvdb_field(const std::filesystem::path &path, const std::string &name) {
     return load_nvdb_grid(path, name).asset();

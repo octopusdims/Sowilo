@@ -1,17 +1,12 @@
 #pragma once
 #include <runes/interpreter.hpp>
 #include "app/device.hpp"
-#include <stdexcept>
+#include "core/runes.hpp"
 #include <string_view>
 
 namespace sowilo::test {
-template <typename T> T require(std::expected<T, runes::Error> value) {
-    if (!value) throw std::runtime_error(value.error().describe());
-    return std::move(*value);
-}
-inline void require(std::expected<void, runes::Error> value) {
-    if (!value) throw std::runtime_error(value.error().describe());
-}
+template <typename T> T require(std::expected<T, runes::Error> value) { return check_runes(std::move(value)); }
+inline void require(std::expected<void, runes::Error> value) { check_runes(std::move(value)); }
 inline runes::Device device(std::string_view backend) {
     runes::Context context;
     register_native_backends(context);

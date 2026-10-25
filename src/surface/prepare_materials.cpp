@@ -1,3 +1,4 @@
+#include "core/math.hpp"
 #include "texture/upload_textures.hpp"
 #include "surface/prepare_materials.hpp"
 #include "surface/material_resources.hpp"
@@ -78,9 +79,7 @@ struct MaterialPreparation::Impl {
             const bool anisotropic = material.u_roughness || material.v_roughness || material.u_roughness_texture ||
                                      material.v_roughness_texture;
             enable(anisotropic, MaterialFeature::Anisotropic);
-            enable(coated &&
-                       std::max({material.layer_albedo[0], material.layer_albedo[1], material.layer_albedo[2]}) > 0.f,
-                   MaterialFeature::LayerScattering);
+            enable(coated && positive(material.layer_albedo), MaterialFeature::LayerScattering);
             TextureProgram up{}, vp{}, mp{};
             if (material.u_roughness_texture)
                 up = compile_texture(material.u_roughness_texture->index, TextureValue::Float, where);

@@ -40,7 +40,6 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
                                                 const std::vector<Checker> &checkers,
                                                 std::span<const ImageStatistics> statistics) {
     if (statistics.size() != images.size()) throw std::invalid_argument("image statistics dimensions do not match");
-    auto valid = [](Vec3 v) { return finite(v) && v[0] >= 0.f && v[1] >= 0.f && v[2] >= 0.f; };
     std::vector<TextureRange> bounds(nodes.size());
     for (const auto i : topology) {
         const auto &node = nodes[i];
@@ -80,7 +79,7 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
             const auto lower = std::sqrt(bounds[node.first].lower[0]), upper = std::sqrt(bounds[node.first].upper[0]);
             range = {{lower, lower, lower}, {upper, upper, upper}};
         }
-        if (!valid(range.lower) || !valid(range.upper))
+        if (!nonnegative(range.lower) || !nonnegative(range.upper))
             throw std::invalid_argument("texture product exceeds finite nonnegative float range");
         bounds[i] = range;
     }

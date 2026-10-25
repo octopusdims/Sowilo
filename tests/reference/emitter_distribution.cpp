@@ -7,14 +7,6 @@
 #include <stdexcept>
 
 namespace sowilo {
-namespace {
-double determinant(const Mat4 &m) {
-    const double a = m(0, 0), b = m(0, 1), c = m(0, 2), d = m(1, 0), e = m(1, 1), f = m(1, 2);
-    const double g = m(2, 0), h = m(2, 1), i = m(2, 2);
-    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-}
-} // namespace
-
 VolumeEmissionProposal make_volume_emission_proposal(const ReferenceVolume &v, const Medium &medium) {
     VolumeRegionPlan plan;
     plan.world_to_local = v.world_to_local;
@@ -79,7 +71,7 @@ void upload_volume_emitters(const runes::Device &device, std::span<const VolumeE
         volumes.emitter_bytes += nodes.size() * sizeof(runes::float4);
         volumes.emitters.push_back({p.unit_to_world, inverse_affine(p.unit_to_world),
                                     check_runes(device.create_buffer<runes::float4>(nodes)), begin, end,
-                                    float(std::cbrt(std::abs(determinant(p.unit_to_world))))});
+                                    float(std::cbrt(std::abs(linear_determinant(p.unit_to_world))))});
     }
 }
 } // namespace sowilo

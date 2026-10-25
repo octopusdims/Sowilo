@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sampler/light/sampler.hpp"
-#include "sampler/light/uniform.hpp"
+#include "core/discrete.hpp"
 #include "sampler/light/power.hpp"
 #include "sampler/light/bvh.hpp"
 #include <type_traits>
@@ -18,7 +18,7 @@ inline SelectedLight sample_light_source(const PreparedLightSampler &sampler, V3
         [&](const auto &distribution) -> SelectedLight {
             using Distribution = std::decay_t<decltype(distribution)>;
             if constexpr (std::is_same_v<Distribution, UniformLightDistribution>)
-                return {select_uniform_light(sampler.count, raw), Float{1.f / sampler.count}};
+                return {sample_uniform_index(sampler.count, raw), Float{1.f / sampler.count}};
             else if constexpr (std::is_same_v<Distribution, PowerLightDistribution>) {
                 const auto id = light_sampler_detail::sample_power_light(distribution, raw);
                 return {id, Float{distribution.pmf->read(id)}};

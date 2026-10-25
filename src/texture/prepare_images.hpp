@@ -2,6 +2,7 @@
 
 #include "core/runes.hpp"
 #include "core/startup_metrics.hpp"
+#include "texture/encoding.hpp"
 #include "texture/image.hpp"
 #include "texture/mip_rows.hpp"
 #include <condition_variable>
@@ -48,7 +49,6 @@ void prepare_image(const ImageTexture &image, std::span<const runes::uint4> leve
     const auto packed = image.packed_pixels();
     const auto colors = image.float_pixels();
     const auto alpha = image.alpha_pixels();
-    const auto &decode = srgb_decode_table();
     const auto &rgb_encoder = byte_quantizer(image.srgb), &alpha_encoder = byte_quantizer(false);
     std::array<ImageUploadChunk, 33> chunks;
     for (unsigned i = 0; i < levels.size(); ++i) {
@@ -72,10 +72,10 @@ void prepare_image(const ImageTexture &image, std::span<const runes::uint4> leve
             if (!packed.empty()) {
                 for (std::size_t x = 0; x < image.image.width; ++x) {
                     const auto value = packed[first + x];
-                    row[x * 4] = image.srgb ? decode[value & 255] : (value & 255) / 255.f;
-                    row[x * 4 + 1] = image.srgb ? decode[(value >> 8) & 255] : ((value >> 8) & 255) / 255.f;
-                    row[x * 4 + 2] = image.srgb ? decode[(value >> 16) & 255] : ((value >> 16) & 255) / 255.f;
-                    row[x * 4 + 3] = image.packed_alpha ? (value >> 24) / 255.f : 1.f;
+                    row[x * 4] = decode_byte(value, image.srgb);
+                    row[x * 4 + 1] = decode_byte(value >> 8u, image.srgb);
+                    row[x * 4 + 2] = decode_byte(value >> 16u, image.srgb);
+                    row[x * 4 + 3] = image.packed_alpha ? decode_byte(value >> 24u, false) : 1.f;
                 }
             } else {
                 for (std::size_t x = 0; x < image.image.width; ++x) {

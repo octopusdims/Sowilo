@@ -144,7 +144,7 @@ void mip(const Device &device, std::span<const float4> samples) {
         const auto id = dispatch_id().x;
         const auto random = in.read(id);
         const auto uv = make_float2(extract<0>(random), extract<1>(random));
-        const auto color = image_color(images, UInt{0u}, uv, Float{.25f}, Float{.25f});
+        const auto color = xyz(image_sample(images, UInt{0u}, uv, Float{.25f}, Float{.25f}));
         const auto rgba = image_sample(images, UInt{0u}, uv, Float{.25f}, Float{.25f});
         out.write(id * 2u, pack(color, extract<3>(rgba)));
         out.write(id * 2u + 1u, rgba);

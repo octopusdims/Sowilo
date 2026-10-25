@@ -1,6 +1,8 @@
 #include "assets/obj_loader.hpp"
+#include "core/error.hpp"
 #include "core/path.hpp"
 #include "assets/mesh_validation.hpp"
+#include "assets/text_io.hpp"
 
 #include <charconv>
 #include <fstream>
@@ -15,20 +17,8 @@ namespace {
 [[noreturn]] void fail(const std::string &where, const std::string &message) {
     throw SceneError(where + ": " + message);
 }
-std::uint32_t index(std::size_t size, const std::string &where) {
-    if (size >= std::numeric_limits<std::uint32_t>::max()) fail(where, "too many records for uint32 indices");
-    return static_cast<std::uint32_t>(size);
-}
-std::string trim(std::string line) {
-    if (const auto comment = line.find('#'); comment != std::string::npos) line.resize(comment);
-    const auto first = line.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return {};
-    return line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
-}
-void no_extra(std::istringstream &stream, const std::string &where) {
-    std::string extra;
-    if (stream >> extra) fail(where, "unexpected extra data");
-}
+using detail::reject_extra_tokens;
+using detail::strip_comment_and_trim;
 struct ObjCorner {
     int position{}, uv{-1}, normal{-1};
     bool operator==(const ObjCorner &) const = default;
@@ -88,7 +78,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
     while (std::getline(input, line)) {
         ++line_number;
         if (line_number == 1 && line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
-        line = trim(std::move(line));
+        line = strip_comment_and_trim(std::move(line));
         if (line.empty()) continue;
         const auto where = label + ":" + std::to_string(line_number);
         std::istringstream stream(line);
@@ -98,7 +88,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
         if (command == "v" || command == "vn") {
             Vec3 v;
             if (!(stream >> v[0] >> v[1] >> v[2]) || !finite(v)) fail(where, "expected finite OBJ vector");
-            no_extra(stream, where);
+            reject_extra_tokens(stream, where);
             if (command == "vn") {
                 if (!std::isfinite(length(v)) || (!preserve_normal_magnitude && !(length(v) > 0.f)))
                     fail(where, preserve_normal_magnitude ? "source normal must have finite length"
@@ -109,7 +99,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
         } else if (command == "vt") {
             Vec2 v;
             if (!(stream >> v[0] >> v[1]) || !finite(v)) fail(where, "expected finite OBJ UV");
-            no_extra(stream, where);
+            reject_extra_tokens(stream, where);
             uvs.push_back(v);
         } else if (command == "f") {
             std::array<std::uint32_t, 3> triangle;
@@ -119,13 +109,13 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
                 if (!(stream >> token)) fail(where, "only triangular OBJ faces are supported");
                 const auto key = parse_obj_corner(token, positions.size(), uvs.size(), normals.size(), where);
                 keys[corner] = key;
-                const auto [found, added] = corners.emplace(key, index(mesh.vertices.size(), where));
+                const auto [found, added] = corners.emplace(key, checked_index(mesh.vertices.size(), where));
                 if (added)
                     mesh.vertices.push_back({positions[key.position], key.normal < 0 ? Vec3{} : normals[key.normal],
                                              key.uv < 0 ? Vec2{} : uvs[key.uv], key.normal >= 0, key.uv >= 0});
                 triangle[corner] = found->second;
             }
-            no_extra(stream, where);
+            reject_extra_tokens(stream, where);
             for (unsigned i = 1; i != 3; ++i)
                 if ((keys[i].normal < 0) != (keys[0].normal < 0) || (keys[i].uv < 0) != (keys[0].uv < 0))
                     fail(where, "each triangle must consistently supply normals and UVs");
@@ -142,7 +132,7 @@ Mesh load_obj(const std::filesystem::path &path, bool preserve_normal_magnitude)
             if (mode != "off" && mode != "0")
                 fail(where,
                      "OBJ smoothing groups require unsupported normal generation; supply explicit source normals");
-            no_extra(stream, where);
+            reject_extra_tokens(stream, where);
         } else if (command != "o" && command != "g") {
             fail(where, "unsupported OBJ statement '" + command + "' (materials are bound by the scene)");
         }

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/math.hpp"
 #include "medium/density_grid.hpp"
 #include "medium/medium.hpp"
 #include <algorithm>
@@ -13,7 +14,7 @@ inline float maximum_extinction(const Medium &medium) {
 // These queries do not validate the medium. Callers retain their own error
 // policy and validation order; in particular upload rejects missing grid assets.
 inline bool medium_absorbs(const Medium &medium) {
-    if (!medium.material) return std::max({medium.sigma_a[0], medium.sigma_a[1], medium.sigma_a[2]}) > 0.f;
+    if (!medium.material) return positive(medium.sigma_a);
     if (!medium.material->albedo) return false;
     const auto extinction = material_extinction_upper(*medium.material);
     const auto albedo = medium.material->albedo->lower;

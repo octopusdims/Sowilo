@@ -46,7 +46,6 @@ Vec3 vec3(const Json &value, const std::string &where);
 Vec2 vec2(const Json &value, const std::string &where);
 Vec3 color(const Json &value, const std::string &where, bool reflectance);
 const Json &list(const Json &value, std::string_view key, const std::string &where);
-std::uint32_t index(std::size_t size, const std::string &where);
 void insert(Names &names, const std::string &name, std::size_t size, const std::string &where);
 std::uint32_t reference(const Names &names, const std::string &name, const std::string &where);
 std::filesystem::path asset_path(const std::filesystem::path &scene, const Json &value, const std::string &where);
