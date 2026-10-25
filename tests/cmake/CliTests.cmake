@@ -33,9 +33,9 @@ if(SOWILO_TEST_EXTENDED AND SOWILO_ENABLE_OPENVDB)
         --render-timeout-seconds "$<IF:$<CONFIG:Debug>,360,180>"
         --fixture-timeout-seconds "$<IF:$<CONFIG:Debug>,60,30>"
         --total-timeout-seconds "$<IF:$<CONFIG:Debug>,3000,1500>")
-    set(coefficient_cli_renders_per_scene 9)
+    set(coefficient_cli_renders_per_scene 3)
     if(cli_preview_option)
-        set(coefficient_cli_renders_per_scene 13)
+        set(coefficient_cli_renders_per_scene 4)
     endif()
     # Two complete scenes, measured 210s per-render bound, scene
     # margins, one fixture, total margin, then 60s CTest overhead.

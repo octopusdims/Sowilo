@@ -287,23 +287,16 @@ def verify(options, directory):
                 return images, record
 
             extras = ("--volume-statistics", "--aov", ",".join(AOVS))
-            modes = (
-                ("collision", (), "collision", "rrt", "collision"),
-            )
-            baseline_assets = None
-            for label, arguments, sampling, transmittance, direct in modes:
-                mode = {"sampling": sampling, "transmittance": transmittance, "direct": direct}
-                plain, _ = render(label, arguments, **mode)
-                if baseline_assets is None:
-                    baseline_assets = scene_rows[-1]["asset_upload_bytes"]
-                counted, counters = render(label + "-counted-aov", (*arguments, *extras), counted=True, **mode)
-                check(counted["beauty"] == plain["beauty"], f"{case}/{label}: statistics or AOVs changed exact beauty EXR")
-                if options.preview:
-                    shown, preview_record = render(label + "-preview", (*arguments, *extras, "--preview"),
-                                                   counted=True, preview=True, **mode)
-                    check(shown == counted, f"{case}/{label}: preview changed exact beauty/AOV EXRs")
-                    check(preview_record["volume_statistics"] == counters["volume_statistics"],
-                          f"{case}/{label}: preview changed published transport counters")
+            plain, _ = render("collision")
+            baseline_assets = scene_rows[-1]["asset_upload_bytes"]
+            counted, counters = render("collision-counted-aov", extras, counted=True)
+            check(counted["beauty"] == plain["beauty"], f"{case}: statistics or AOVs changed exact beauty EXR")
+            if options.preview:
+                shown, preview_record = render("collision-preview", (*extras, "--preview"),
+                                               counted=True, preview=True)
+                check(shown == counted, f"{case}: preview changed exact beauty/AOV EXRs")
+                check(preview_record["volume_statistics"] == counters["volume_statistics"],
+                      f"{case}: preview changed published transport counters")
             for row in scene_rows:
                 check(row["asset_upload_bytes"] == baseline_assets, "diagnostic or estimator options changed immutable field uploads")
             summary["scenes"][case] = {
