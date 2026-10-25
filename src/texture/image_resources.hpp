@@ -87,5 +87,8 @@ inline Float4 image_sample(const ImageResources &images, U index, V2 uv, F footp
     const auto sample1 = image_level_sample(images, extract<2>(b), extract<0>(b), extract<1>(b), extract<3>(b), u, v);
     return scale(sample0, 1.f - (lod - lod0)) + scale(sample1, lod - lod0);
 }
+inline Float3 image_color(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {
+    return xyz(image_sample(images, index, uv, footprint_u, footprint_v));
+}
 
 } // namespace sowilo::dsl

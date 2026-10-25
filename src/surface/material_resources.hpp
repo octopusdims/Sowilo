@@ -70,8 +70,8 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
     if (!materials.textures.images.info.empty()) {
         const auto image_index = bindings.image;
         if_(image_index != ~0u, [&] {
-            color.store(xyz(image_sample(materials.textures.images, image_index, surface.uv, surface.footprint_u,
-                                         surface.footprint_v)));
+            color.store(image_color(materials.textures.images, image_index, surface.uv, surface.footprint_u,
+                                    surface.footprint_v));
         });
     }
     Var<float> alpha{coefficients.alpha};

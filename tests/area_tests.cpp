@@ -480,7 +480,7 @@ void source_selection(Device &device) {
         const auto word = in.read(i);
         for (unsigned c = 0; c < counts.size(); ++c) {
             const auto count = counts[c];
-            out.write(i * unsigned(counts.size()) + c, sowilo::dsl::sample_uniform_index(count, word));
+            out.write(i * unsigned(counts.size()) + c, sowilo::dsl::select_uniform_light(count, word));
         }
         high.write(i, sowilo::dsl::multiply_high(word, UInt{0xffffffffu}));
     };
@@ -521,7 +521,7 @@ void source_selection(Device &device) {
             b{sowilo::dsl::IndependentSampler{UInt{17u}, UInt{31u}, UInt{7u}}};
         const auto first = path_sampling::sample_bounce(a);
         const auto other_first = path_sampling::sample_bounce(b);
-        const auto selected = sowilo::dsl::sample_uniform_index(3u, UInt{0u});
+        const auto selected = sowilo::dsl::select_uniform_light(3u, UInt{0u});
         const auto next = path_sampling::sample_bounce(a), other_next = path_sampling::sample_bounce(b);
         out.write(0u, first.selection_raw);
         out.write(1u, other_first.selection_raw);

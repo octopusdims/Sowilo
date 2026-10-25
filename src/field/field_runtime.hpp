@@ -87,4 +87,7 @@ inline Float3 runtime_field_value(const FieldTableView &tables, U field_id, V3 q
     });
     return result.load();
 }
+inline Float3 runtime_field_upper(const FieldTableView &tables, U field_id) {
+    return table_field(tables, field_id).upper;
+}
 } // namespace sowilo::dsl::volume
