@@ -87,6 +87,7 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
 
 PathRenderer::~PathRenderer() = default;
 VolumeStatistics PathRenderer::volume_statistics() const {
+    if (active().pending) throw std::logic_error("cannot read volume statistics while a batch is pending");
     VolumeStatistics result;
     if (!impl_->volume_counts.empty())
         for (const auto value : check_runes(impl_->volume_counts.download())) {

@@ -197,6 +197,7 @@ void batch_and_group(runes::Device &device) {
     rejects([&] { (void)split.film(); }, "pending sums were downloaded");
     rejects([&] { (void)split.film_view(); }, "pending device sums were published");
     rejects([&] { (void)split.aov(Aov::Ng); }, "pending AOV was downloaded");
+    rejects([&] { (void)split.volume_statistics(); }, "pending volume statistics were downloaded");
     std::optional<BatchStatistics> ready;
     while (!(ready = split.wait_batch_for(std::chrono::milliseconds{5}))) {
     }
@@ -219,6 +220,7 @@ void batch_and_group(runes::Device &device) {
         return owner.film_view();
     }();
     same(complete, retained.download());
+    rejects([&] { (void)split.volume_statistics(); }, "moved-from renderer returned volume statistics");
     rejects([&] { (void)whole.render_batch(std::numeric_limits<std::uint32_t>::max()); },
             "sample interval overflow accepted");
     same(complete, whole.film());
