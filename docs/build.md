@@ -25,7 +25,8 @@ ctest --preset windows
 
 Each preset uses `build/<preset>`. Append `-headless` to omit preview while
 retaining VDB, or `-descriptions` to build the runtime-free subset. Descriptions
-presets only configure/build; validate through `tests/cpu_consumer` (README).
+presets only configure/build; validate through `tests/cpu_consumer` as shown in
+[additional build configurations](build-options.md#runtime-free-descriptions).
 Standard `cmake -S . -B build` also works. Repeat the build command for
 incremental work. Visual Studio Debug uses `--config Debug` and CTest `-C Debug`.
 
@@ -61,7 +62,8 @@ when changing compiler, architecture, generator or CRT. Windows defaults to
 `/MD` (Release) and `/MDd` (Debug), propagated to source dependencies. Explicit
 `CMAKE_MSVC_RUNTIME_LIBRARY` overrides remain supported; prebuilt libraries must
 match. The opt-in LLVM CPU backend needs the CRT specified by its LLVM package
-(the official Windows archive uses `/MT`); see the README CPU instructions.
+(the official Windows archive uses `/MT`); see the
+[CPU build instructions](build-options.md#llvm-cpu-backend).
 Runtime DLLs are copied beside executables and tested with a minimal PATH.
 
 ## Validation

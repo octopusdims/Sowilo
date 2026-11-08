@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "scene/build_materials.hpp"
 #include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
@@ -801,7 +802,7 @@ void plastic_absorption_contract(Device &device) {
             out.write(base + 1u, pack(sampled.wi, sampled.pdf.value));
             out.write(base + 2u, pack(sampled.weight, cast<float>(sampled.flags)));
         };
-        ir::CompilationDiagnostics report;
+        CompilationDiagnostics report;
         auto compiled = device.compile(kernel, {.diagnostics = &report});
         if (!compiled) std::cerr << compiled.error().generated_source << '\n';
         const auto pipeline = require(std::move(compiled));
@@ -816,7 +817,7 @@ void plastic_absorption_contract(Device &device) {
         const auto expected = require(reference_output.download());
         auto exponents = [](const auto &function) {
             return std::count_if(function.nodes.begin(), function.nodes.end(), [](const auto &node) {
-                return node.kind == ir::NodeKind::intrinsic && node.intrinsic == ir::IntrinsicOp::exp;
+                return node.kind == ir::NodeKind::intrinsic && node.intrinsic == runes::IntrinsicOp::exp;
             });
         };
         check(exponents(*reference.prepared_ir()) > 0, "generic plastic formula must retain absorption exponents");
@@ -877,16 +878,23 @@ void candidate_budget_contract(Device &device) {
                   sample_matte(material, surface, Float{.3f}, Float{.7f}));
         };
         check(!kernel.build_error(), "registered material kernel did not record");
-        const auto recorded = kernel.preparation_diagnostics().recorded;
-        check(recorded.functions == 3 && kernel.recorded_ir().calls.size() == 2 &&
-                  kernel.recorded_ir().dispatch_cases.size() == 2,
-              "absent BSDF algorithms entered the recorded graph");
+        const auto recorded = sowilo::test::inspect_kernel(kernel).preparation_diagnostics().recorded;
+        check(
+            recorded.functions == 3 && kernel.ast_function().calls.size() == 2 &&
+                [&] {
+                    std::size_t count = 0;
+                    for (const auto &block : kernel.ast_function().blocks)
+                        for (const auto &statement : block.statements)
+                            count += statement.dispatch_selector != runes::ast::invalid_expr;
+                    return count;
+                }() == 2,
+            "absent BSDF algorithms entered the recorded graph");
         if (recorded_nodes)
             check(*recorded_nodes == recorded.nodes, "instance count grew recorded BSDF implementations");
         recorded_nodes = recorded.nodes;
         for (const std::size_t budget : {std::size_t{0}, std::size_t{64 * 1024}}) {
             for (const bool optimized : {false, true}) {
-                ir::CompilationDiagnostics diagnostics;
+                CompilationDiagnostics diagnostics;
                 const auto pipeline = require(device.compile(kernel, {.fast_math = false,
                                                                       .optimize_ir = optimized,
                                                                       .immutable_fact_bytes = budget,

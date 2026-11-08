@@ -1,9 +1,10 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "app/render_record.hpp"
 #include "app/render_loop.hpp"
 #include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
 #include "renderer/path_renderer.hpp"
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <stdexcept>
@@ -95,17 +96,17 @@ void configuration_tests() {
 }
 
 void diagnostics_tests() {
-    runes::ir::PreparationDiagnostics recorded;
+    runes::PreparationDiagnostics recorded;
     recorded.recorded.nodes = 17;
     recorded.expanded.nodes = 23;
     recorded.recording_ms = 4.;
-    recorded.expanded_validation_ms = 5.;
+    recorded.finalization_validation_ms = 5.;
     recorded.expansion_sources.push_back({.function = "trace",
                                           .recorded_hash = 123,
                                           .call_site = {.file = "integrator.cpp", .line = 42},
                                           .invocations = 2,
                                           .nodes = 9});
-    runes::ir::CompilationDiagnostics compiled;
+    runes::CompilationDiagnostics compiled;
     compiled.preparation.optimization_enabled = true;
     compiled.preparation.optimized.nodes = 11;
     compiled.preparation.expanded_validation_ms = 6.;
@@ -135,11 +136,19 @@ void diagnostics_tests() {
     compiled.preparation.expansion_sources = recorded.expansion_sources;
     compiled.preparation.expanded.nodes = 19;
     compiled.preparation.finalization_validation_ms = 2.;
+    compiled.preparation.optimizations.private_writes_removed = 3;
+    compiled.preparation.optimizations.regional_expressions_reused = 2;
+    compiled.preparation.optimizations.expression_nodes_added = 1;
+    compiled.preparation.iterations = 2;
+    compiled.preparation.exit_reason = runes::ir::PipelineExitReason::converged;
     compiled.preparation.optimization_passes.push_back({.name = "structured-dataflow",
                                                         .iteration = 1,
                                                         .elapsed_ms = .5,
                                                         .before = {.nodes = 19},
                                                         .after = {.nodes = 11},
+                                                        .changed = true,
+                                                        .budget_exhausted = true,
+                                                        .exit_reason = runes::ir::PassExitReason::budget_exhausted,
                                                         .constants_folded = 4});
     compiled.preparation.optimizations.fallbacks.push_back({"fact-budget", 1});
     const auto phases = sowilo::kernel_diagnostics(recorded, compiled);
@@ -148,6 +157,14 @@ void diagnostics_tests() {
               phases.at("optimization_passes").at(0).at("constants_folded") == 4 &&
               phases.at("optimization_fallbacks").at(0).at("reason") == "fact-budget",
           "lazy finalization and input validation timing or pass diagnostics were conflated");
+    check(phases.at("private_writes_removed") == 3 && phases.at("regional_expressions_reused") == 2 &&
+              phases.at("expression_nodes_added") == 1,
+          "structured pass counters were lost");
+    check(phases.at("optimization_iterations") == 2 && phases.at("optimization_exit_reason") == "converged" &&
+              phases.at("optimization_passes").at(0).at("changed") == true &&
+              phases.at("optimization_passes").at(0).at("budget_exhausted") == true &&
+              phases.at("optimization_passes").at(0).at("exit_reason") == "budget-exhausted",
+          "pass or fixed-point exit diagnostics changed");
 
     check(unavailable.at("backend_compile_stages").at("cpu_selected_vector_width").is_null() &&
               unavailable.at("backend_compile_stages").at("cpu_effective_vector_width").is_null(),

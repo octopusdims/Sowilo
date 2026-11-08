@@ -1,6 +1,6 @@
 #include "sampler/sequence/sampler.hpp"
 #include "core/runes.hpp"
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <iostream>
 int main() {
     using namespace sowilo; using namespace runes;

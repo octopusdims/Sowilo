@@ -58,6 +58,20 @@ class LayerContracts(unittest.TestCase):
             ("sowilo_core", "src", "INTERFACE_LINK_LIBRARIES", "bridge"),
             ("bridge", "vendor", "INTERFACE_LINK_LIBRARIES", "$<LINK_ONLY:Runes::Runtime>")])
 
+    def test_split_runes_components_cannot_leak_into_cpu_descriptions(self):
+        for component in ("IR", "CodegenMSL", "CodegenSPIRV", "CodegenMSLGraphics"):
+            for target in (f"Runes::{component}", f"runes_{component.lower()}"):
+                with self.subTest(target=target):
+                    self.rejected({}, "CPU target transitive dependency", [
+                        ("sowilo_core", "src", "INTERFACE_LINK_LIBRARIES", "bridge"),
+                        ("bridge", "vendor", "INTERFACE_LINK_LIBRARIES", f"$<LINK_ONLY:{target}>")])
+
+    def test_execution_headers_cannot_leak_into_cpu_descriptions(self):
+        for header in ("ir/ir.hpp", "codegen/spirv.hpp", "backends/cpu.hpp", "runtime/diagnostics.hpp"):
+            with self.subTest(header=header):
+                self.rejected({"tests/cpu_consumer/main.cpp": f'#include <runes/{header}>\n'},
+                              "CPU description requires runtime/loader")
+
     def test_sampler_domains_are_independent(self):
         self.rejected({"src/sampler/sequence/sampler.hpp": '#include "sampler/light/settings.hpp"',
                        "src/sampler/light/settings.hpp": ""}, "sampler domain boundary")

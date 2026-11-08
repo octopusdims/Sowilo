@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "reference/volumes.hpp"
 #include "scene/volume_arena.hpp"
 #include "transport/traversal.hpp"
@@ -219,8 +220,8 @@ void parity(Device &device) {
             });
         };
         check(!kernel.build_error(), "runtime parity kernel recording failed");
-        std::cout << "runtime parity group=" << group << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
-                  << std::endl;
+        std::cout << "runtime parity group=" << group
+                  << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
         CommandEncoder commands;
         std::cout << "runtime parity group=" << group << " dispatch" << std::endl;
@@ -567,7 +568,7 @@ void query_roles(Device &device) {
                                              interval.extinction_majorant.load(), interval.candidate_rate.load()));
         };
         check(!kernel.build_error(), "query role kernel recording failed");
-        nodes[role] = kernel.ir_function().nodes.size();
+        nodes[role] = sowilo::test::executable(kernel).nodes.size();
         const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output), 1u));
@@ -660,13 +661,13 @@ void query_cache(Device &device) {
             });
         };
         check(!kernel.build_error(), "query cache kernel recording failed");
-        const auto &allocations = kernel.recorded_ir().body->private_allocations;
+        const auto &allocations = kernel.ast_function().private_allocations;
         unsigned density_arrays = 0u;
         for (const auto &allocation : allocations)
-            if (allocation.element_type == runes::ir::type_of<NanoAccessorState>() && allocation.count == 2u)
+            if (allocation.element_type == runes::type_of<NanoAccessorState>() && allocation.count == 2u)
                 ++density_arrays;
         check(density_arrays == 1u, "ray query did not record one typed density cache with the exact logical extent");
-        std::cout << "query cache variant=" << variant << " IR_nodes=" << kernel.ir_function().nodes.size()
+        std::cout << "query cache variant=" << variant << " IR_nodes=" << sowilo::test::executable(kernel).nodes.size()
                   << " private_allocations=" << allocations.size() << " density_cache_records=2 compiling" << std::endl;
         const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
         CommandEncoder commands;
@@ -768,8 +769,8 @@ void query_cache_overflow(Device &device) {
     };
     check(!kernel.build_error(), "overflow cache kernel recording failed");
     unsigned density_arrays = 0u;
-    for (const auto &allocation : kernel.recorded_ir().body->private_allocations)
-        if (allocation.element_type == runes::ir::type_of<NanoAccessorState>()) {
+    for (const auto &allocation : kernel.ast_function().private_allocations)
+        if (allocation.element_type == runes::type_of<NanoAccessorState>()) {
             check(allocation.count == 64u, "density cache exceeds the logical region capacity");
             ++density_arrays;
         }
@@ -862,12 +863,12 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             out.write(base + 19u, make_uint4(cast<unsigned>(walker.geometry_failed()), invalid.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "runtime capability bit-parity kernel recording failed");
-        nodes[variant] = kernel.ir_function().nodes.size();
-        captures[variant] = kernel.captures().size();
+        nodes[variant] = sowilo::test::executable(kernel).nodes.size();
+        captures[variant] = sowilo::test::capture_bindings(kernel).size();
         std::cout << "runtime capability fixture=" << label << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto compile_begin = std::chrono::steady_clock::now();
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         const auto shader = require(device.compile(kernel, {.fast_math = false,
                                                             .initial_threadgroup = {64, 1, 1},
                                                             .optimize_ir = variant != 0u,
@@ -1042,11 +1043,11 @@ void scale_and_local_cost(Device &device, bool interpreter) {
         check(recording_class == unsigned(count > 64u),
               "scaling summary did not use the complete validated global region count");
         if (class_nodes[recording_class])
-            check(class_nodes[recording_class] == kernel.ir_function().nodes.size() &&
-                      captures == kernel.captures().size(),
+            check(class_nodes[recording_class] == sowilo::test::executable(kernel).nodes.size() &&
+                      captures == sowilo::test::capture_bindings(kernel).size(),
                   "runtime traversal compile/resource scale grows within a recording capability class");
-        nodes = kernel.ir_function().nodes.size();
-        captures = kernel.captures().size();
+        nodes = sowilo::test::executable(kernel).nodes.size();
+        captures = sowilo::test::capture_bindings(kernel).size();
         class_nodes[recording_class] = nodes;
         // Capture each authoritative record buffer once, independent of instance count.
         const auto &fields = scene.tables.programs.fields;
@@ -1061,8 +1062,9 @@ void scale_and_local_cost(Device &device, bool interpreter) {
                                             scene.aggregate.meta.state().get(),
                                             scene.aggregate.bounds.state().get()};
         check(captures == expected_resources.size(), "coefficient traversal changed its record resource set");
+        const auto kernel_bindings = sowilo::test::capture_bindings(kernel);
         for (const auto *expected : expected_resources)
-            check(std::any_of(kernel.captures().begin(), kernel.captures().end(),
+            check(std::any_of(kernel_bindings.begin(), kernel_bindings.end(),
                               [&](const auto &capture) { return capture.resource.get() == expected; }),
                   "coefficient traversal changed its consumed resource set");
         const auto compile_begin = std::chrono::steady_clock::now();
@@ -1396,12 +1398,12 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
                                             statistics.connections.direct_connections.load(), 0u, 0u));
         };
         check(!kernel.build_error(), "phase kind capability kernel recording failed");
-        nodes[variant] = kernel.ir_function().nodes.size();
-        captures[variant] = kernel.captures().size();
+        nodes[variant] = sowilo::test::executable(kernel).nodes.size();
+        captures[variant] = sowilo::test::capture_bindings(kernel).size();
         std::cout << "phase kind config=" << configuration << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto start = std::chrono::steady_clock::now();
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         const auto shader = require(device.compile(kernel, {.fast_math = false,
                                                             .initial_threadgroup = {64, 1, 1},
                                                             .optimize_ir = variant != 0u,
@@ -1689,11 +1691,11 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                 }
             };
             check(!kernel.build_error(), "region storage capability recording failed");
-            nodes[variant] = kernel.ir_function().nodes.size();
-            captures[variant] = kernel.captures().size();
+            nodes[variant] = sowilo::test::executable(kernel).nodes.size();
+            captures[variant] = sowilo::test::capture_bindings(kernel).size();
             const auto capacity = !overflow_capability && variant == 0u ? 64u : bucket;
             // Check logical record storage before Runes lowers fields for a backend.
-            const auto &allocations = kernel.recorded_ir().body->private_allocations;
+            const auto &allocations = kernel.ast_function().private_allocations;
             const unsigned cache_arrays = family == 1u ? 6u : point_query ? 1u : 2u;
             const auto field_capacity = runtime_storage_capacity(tables.recording.max_field_nodes);
             check(allocations.size() >= cache_arrays + (family == 0u ? 1u : 0u),
@@ -1701,25 +1703,25 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
             for (unsigned i = 0; i < allocations.size(); ++i) {
                 if (i == 0u) {
                     check(allocations[i].count == capacity &&
-                              allocations[i].element_type == runes::ir::type_of<CachedMediumRay>(),
+                              allocations[i].element_type == runes::type_of<CachedMediumRay>(),
                           "query storage did not use a typed record with the exact logical extent");
                 } else if (family == 1u && i < 6u) {
-                    const auto expected_type = i == 1u   ? runes::ir::type_of<float3>()
-                                               : i == 5u ? runes::ir::type_of<unsigned>()
-                                                         : runes::ir::type_of<float>();
+                    const auto expected_type = i == 1u   ? runes::type_of<float3>()
+                                               : i == 5u ? runes::type_of<unsigned>()
+                                                         : runes::type_of<float>();
                     check(allocations[i].count == 2u * capacity && allocations[i].element_type == expected_type,
                           "phase cache did not preserve two lobes per logical region");
                 } else if (i < cache_arrays) {
                     check(allocations[i].count == capacity &&
-                              allocations[i].element_type == runes::ir::type_of<NanoAccessorState>(),
+                              allocations[i].element_type == runes::type_of<NanoAccessorState>(),
                           "density cache did not preserve its nested record per logical region");
                 } else if (allocations[i].name == "field_vm_values") {
-                    check(allocations[i].element_type == runes::ir::type_of<runes::float3>() &&
+                    check(allocations[i].element_type == runes::type_of<runes::float3>() &&
                               allocations[i].count == field_capacity,
                           "field interpreter scratch did not use its exact program extent");
                     ++field_scratch[variant];
                 } else {
-                    check(allocations[i].element_type == runes::ir::type_of<unsigned>() &&
+                    check(allocations[i].element_type == runes::type_of<unsigned>() &&
                               allocations[i].count == sowilo::aggregate_pending_limit,
                           "unexpected private storage outside query, phase, field VM and traversal");
                     ++traversal_stacks[variant];
@@ -2039,8 +2041,8 @@ void geometry_failures(Device &device) {
         if (kernel.build_error())
             throw std::runtime_error("runtime geometry-failure kernel recording failed: " +
                                      kernel.build_error()->message);
-        std::cout << "runtime geometry group=" << group << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
-                  << std::endl;
+        std::cout << "runtime geometry group=" << group
+                  << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto shader = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
         CommandEncoder commands;
         require(commands.dispatch(shader(output), 1u));

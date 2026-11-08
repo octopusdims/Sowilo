@@ -472,8 +472,7 @@ Runes `immutable_buffer` tests require zero retained content-fact bytes for a
 boundary case. They check read bits, write rejection and opaque-content cache
 reuse. Volume arena tests require opaque payloads even for small fixtures.
 These assertions bound the extra fact mirror; they do not measure process RSS,
-device allocation or transfer staging peaks. See the implementation evidence in
-[the route reassessment](compiler-route-reassessment.md#2026-10-22两项确定问题的修复).
+device allocation or transfer staging peaks.
 
 ### Scheduling and interaction checks
 

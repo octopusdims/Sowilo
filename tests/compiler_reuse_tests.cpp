@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "camera/perspective.hpp"
 #include "light/environment_sampling.hpp"
 #include "sampler/light/bvh.hpp"
@@ -21,7 +22,7 @@ void compare(const Device &device, std::string_view name, const Kernel &kernel, 
     const auto input = require(device.create_buffer<float4>(samples));
     const auto output = device.create_buffer<float4>(samples.size() * 2);
     std::array<std::vector<float4>, 2> results;
-    std::array<ir::CompilationDiagnostics, 2> diagnostics;
+    std::array<CompilationDiagnostics, 2> diagnostics;
     std::array<std::size_t, 2> reads{};
     for (unsigned mode = 0; mode != 2; ++mode) {
         const auto pipeline = require(

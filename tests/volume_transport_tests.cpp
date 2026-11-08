@@ -283,7 +283,7 @@ void residual_tracking(Device &device, unsigned count) {
             errors.write(id, invalid.load());
         };
         std::cout << "residual group=" << group << " rows=" << group * 4u << ".." << group * 4u + 3u
-                  << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
+                  << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output, status), count));
@@ -454,7 +454,7 @@ void paper_control(Device &device, unsigned count) {
             std::cout << stage << " recording failed: " << kernel.build_error()->describe() << std::endl;
             throw std::runtime_error(kernel.build_error()->describe());
         }
-        std::cout << stage << " compiling IR_nodes=" << kernel.ir_function().nodes.size() << std::endl;
+        std::cout << stage << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto compile_started = std::chrono::steady_clock::now();
         const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
         std::cout
@@ -653,8 +653,8 @@ void majorant_violation(Device &device) {
                       << std::endl;
             throw std::runtime_error(kernel.build_error()->describe());
         }
-        std::cout << "majorant group=" << group << " compiling IR_nodes=" << kernel.ir_function().nodes.size()
-                  << std::endl;
+        std::cout << "majorant group=" << group
+                  << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto started = std::chrono::steady_clock::now();
         const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
         std::cout << "majorant group=" << group << " compiled host_wall_ms="

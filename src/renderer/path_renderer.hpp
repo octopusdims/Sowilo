@@ -1,5 +1,6 @@
 #pragma once
 
+#include <runes/runtime/diagnostics.hpp>
 #include "film/device_film.hpp"
 #include "scene/render_settings.hpp"
 #include "core/preparation.hpp"
@@ -10,7 +11,7 @@
 #include <optional>
 #include <chrono>
 #include <array>
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 
 namespace sowilo {
 
@@ -39,8 +40,8 @@ class PathRenderer {
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;
-    [[nodiscard]] const runes::ir::PreparationDiagnostics &recording_diagnostics() const;
-    [[nodiscard]] const runes::ir::CompilationDiagnostics &compilation_diagnostics() const;
+    [[nodiscard]] const runes::PreparationDiagnostics &recording_diagnostics() const;
+    [[nodiscard]] const runes::CompilationDiagnostics &compilation_diagnostics() const;
     // In checks-enabled builds, read status and reject numerical failures.
     // Host exports also enforce that setting; preview never reads status.
     void validate() const;

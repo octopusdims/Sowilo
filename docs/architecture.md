@@ -1,0 +1,105 @@
+# Architecture and development notes
+
+## Responsibility boundary
+
+| Owner | Responsibility |
+| --- | --- |
+| Sowilo | Scene and asset interpretation, texture/material/light semantics, sampling and transport algorithms, Film, rendering schedules and output. |
+| Runes | Typed values and storage layouts, IR validation and optimization, CPU/GPU code generation, buffer upload ownership, command resource uses, dependencies, synchronization and resource lifetime. |
+
+Sowilo expresses rendering through the portable DSL and typed runtime resources.
+Generic compiler, math, storage or execution fixes belong in Runes; renderer
+modules do not encode vendor commands, device addresses or backend workarounds.
+Texture reachability and Environment constraints remain rendering domain logic.
+Stopping a render drains its active Runes submission before saving completed
+samples. The module boundary checker enforces the production include/link layers.
+
+## Runes components
+
+Sowilo uses Runes 0.2. Host types and layouts come from Core. DSL records an
+independent AST and a resource binding sidecar; Runtime collects bindings,
+lowers through ASTToIR, and runs the structured IR Pass pipeline before backend
+compilation. Device resources, `runes::PreparationDiagnostics`, and
+`runes::CompilationDiagnostics` belong in Runtime. Targets using compilation
+diagnostics link `Runes::Runtime`.
+Backend factory headers are under `runes/backends/`; `app/device.cpp` still
+registers the selected factories explicitly with `Context`.
+
+The CPU descriptions target does not link any Runes component or include its
+AST, IR, DSL, Runtime, code generation or backend headers. The layer checker checks
+all `Runes::` targets and these header families so a newly split component
+cannot bypass that boundary. Host math and structure headers remain usable
+independently. See the [component dependencies](../src/runes/docs/architecture.md).
+
+## Development
+
+Keep lasting usage, contracts and validation methods in Git. Keep local experiment
+records, logs and generated images out of commits; `archive/` and `out/` are ignored.
+
+Develop generic backend capabilities in Runes; implement scene and transport policy
+in Sowilo. Commit and verify Runes changes before updating the submodule pointer.
+Until a referenced Runes commit is published, its Sowilo checkpoint is only
+reproducible where that commit is available locally.
+
+Retain source and license notices for imported assets.
+
+The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
+`assets`, `field`, `medium`, `phasefunction`, `sampler`, `surface`, `texture`, `light`, `scene`, `transport`,
+`renderer`, `integrator`, `film` and `app`. `HostScene` owns validated CPU data.
+`prepare_scene_resources` assembles materials, volumes and physical lights;
+`prepare_render_resources` adds camera, film and sampling resources.
+`PathRenderer` owns execution of the recorded path kernel. Device resources are
+created and used through Runes. Algorithmic helpers remain independent of the
+mega-kernel's path state and scheduling.
+
+`renderer/path_renderer.cpp` owns resources, the single `Kernel2D` construction,
+compilation, submission, replay and readback. Within `integrator/`, `path_tracing.cpp`
+records the sample/bounce loop and accumulation; `path_volume.cpp` and
+`path_surface.cpp` record its medium and surface branches. Their private
+declarations stay in `path_tracing.hpp` beside the implementations. Borrowed
+state aggregates record no DSL operations, and ordinary C++ calls across these
+translation units use the same active Runes builder. Recording count follows
+kernel construction and host calls, not whether code resides in a header.
+
+`surface/material_kind.hpp` defines the shared material enumeration and
+`material_tag` conversion used for both upload and device dispatch. Keep Mix
+leaf resolution and Interface behavior in the existing material pipeline.
+
+The root `CMakeLists.txt` keeps project options and dependency discovery.
+`src/CMakeLists.txt` defines the shared source/configuration contract; each
+implementation module defines its own targets and dependencies. CPU geometry
+and image loading have separate `sowilo_geometry` and `sowilo_images` targets.
+`tools/` and `tests/` define their own targets. Executables and tests build into
+the build root, beside the deployed runtime libraries.
+`tests/cmake/` groups volume, host, shading, native-backend and CLI test
+registrations. The test entry point retains shared timeout policy, backend
+selection, working directories and runtime deployment; include the registration
+files in that directory scope to preserve relative source paths.
+
+`scene/io/` contains private JSON and section parsers. `SceneParser` owns the
+scene, reference tables and shared asset caches, and exposes only the ordered
+`parse()` operation. Keep file/schema policy there and public CPU data in
+`scene/scene.hpp`; device upload remains in `scene/upload_geometry.cpp`.
+
+`app/render_options.hpp` defines application configuration independently of CLI
+parsing. `app/options.cpp` parses arguments and formats help. After the scene
+loads, `app/film_output.cpp` applies unset fields from the scene and resolves
+the beauty, record, and AOV paths once. That resolver has a separate CPU-only
+target, so records and rendering do not link the CLI parser. `core/path.hpp`
+shares file-name validation and UTF-8 path serialization.
+
+`app/main.cpp` dispatches commands, `app/render.cpp` coordinates a render, and
+`app/render_session.cpp` schedules submissions and preview. `app/render_record.cpp`
+serializes configuration and compiler diagnostics from CPU values, so its
+contracts can be tested without creating a Runes device. Shared path serialization
+uses `core/path.hpp` to preserve UTF-8 in JSON and diagnostics.
+
+Apply the root `.clang-format` to changed C++ files. Include headers for the
+types/functions used directly, keep parser implementation headers private to
+`scene/io/`, and declare dependencies on the target that uses them. Extend the
+existing contract tests when changing scene validation, CLI behavior or records.
+
+JSON records, baseline manifests and validation evidence use their format name
+and actual fields rather than a manually maintained format/schema version.
+Comparisons check settings, case coverage, image hashes and explicit criteria;
+legacy version fields do not gate those checks.

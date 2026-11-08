@@ -33,7 +33,7 @@ add_library(sowilo_app_support STATIC run_log.cpp progress.cpp)
 target_link_libraries(sowilo_app_support PUBLIC sowilo_core)
 
 add_library(sowilo_render_record STATIC render_record.cpp)
-target_link_libraries(sowilo_render_record PUBLIC sowilo_core nlohmann_json::nlohmann_json PRIVATE Runes::Core)
+target_link_libraries(sowilo_render_record PUBLIC sowilo_core nlohmann_json::nlohmann_json PRIVATE Runes::Runtime)
 
 add_library(sowilo_render STATIC render.cpp)
 target_link_libraries(sowilo_render PUBLIC sowilo_core

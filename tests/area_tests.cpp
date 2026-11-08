@@ -125,8 +125,8 @@ void receiver_reference_contracts(Device &device) {
             }
             out.write(0u, position);
         };
-        nodes[borrow] = kernel.ir_function().nodes.size();
-        allocations[borrow] = kernel.ir_function().private_allocations.size();
+        nodes[borrow] = sowilo::test::executable(kernel).nodes.size();
+        allocations[borrow] = sowilo::test::executable(kernel).private_allocations.size();
     }
     check(nodes[0] == nodes[1] && allocations[0] == allocations[1],
           "borrowing light receiver must not record loads, nodes or private storage");
@@ -175,7 +175,7 @@ void receiver_reference_contracts(Device &device) {
                                                   cast<float>(sample.endpoint.instance_index.load()),
                                                   cast<float>(sample.endpoint.primitive_index.load())));
         };
-        nodes[borrowed] = kernel.ir_function().nodes.size();
+        nodes[borrowed] = sowilo::test::executable(kernel).nodes.size();
         const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output), count));

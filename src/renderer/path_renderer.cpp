@@ -29,8 +29,8 @@ struct PathRenderer::Impl {
     bool failed{};
     FilmPublication film_publication;
     double compile_ms{};
-    runes::ir::PreparationDiagnostics recording;
-    runes::ir::CompilationDiagnostics compilation;
+    runes::PreparationDiagnostics recording;
+    runes::CompilationDiagnostics compilation;
     struct Pending {
         runes::Submission submission;
         std::chrono::steady_clock::time_point start;
@@ -75,13 +75,15 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
         path_tracing::PathContext{scene, resources, settings, width, height, impl_->aovs, impl_->aov_residuals,
                                   impl_->residuals, impl_->volume_counts, impl_->direct_counts, impl_->invalid});
     record.finish();
-    impl_->recording = kernel.preparation_diagnostics();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
     impl_->pipeline = check_runes(device.compile(
         kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation}));
     impl_->compile_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
+    impl_->recording.recorded = impl_->compilation.preparation.recorded;
+    impl_->recording.recording_ms = kernel.recording().diagnostics.recording_ms;
+    impl_->recording.record_validation_ms = kernel.recording().diagnostics.validation_ms;
     compile.finish();
 }
 
@@ -174,8 +176,8 @@ BatchStatistics PathRenderer::render_batch(std::uint32_t count, runes::Threadgro
 
 std::uint32_t PathRenderer::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
 double PathRenderer::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
-const runes::ir::PreparationDiagnostics &PathRenderer::recording_diagnostics() const { return active().recording; }
-const runes::ir::CompilationDiagnostics &PathRenderer::compilation_diagnostics() const { return active().compilation; }
+const runes::PreparationDiagnostics &PathRenderer::recording_diagnostics() const { return active().recording; }
+const runes::CompilationDiagnostics &PathRenderer::compilation_diagnostics() const { return active().compilation; }
 void PathRenderer::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
     if (!numerical_checks || impl_->validated == impl_->completed) return;

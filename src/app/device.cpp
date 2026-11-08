@@ -4,13 +4,13 @@
 #include <cstdlib>
 #include <stdexcept>
 #ifdef SOWILO_HAS_CPU
-#include <runes/cpu.hpp>
+#include <runes/backends/cpu.hpp>
 #endif
 #ifdef SOWILO_HAS_VULKAN
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 #endif
 #ifdef SOWILO_HAS_METAL
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #endif
 
 namespace sowilo {
@@ -41,11 +41,11 @@ void register_native_backends(runes::Context &context, unsigned cpu_threads) {
 }
 std::string_view backend_name(const runes::Device &device) {
     switch (device.implementation()->kind()) {
-    case runes::detail::BackendKind::cpu:
+    case runes::rhi::BackendKind::cpu:
         return "cpu";
-    case runes::detail::BackendKind::metal:
+    case runes::rhi::BackendKind::metal:
         return "metal";
-    case runes::detail::BackendKind::vulkan:
+    case runes::rhi::BackendKind::vulkan:
         return "vulkan";
     default:
         throw std::logic_error("application received an unexpected rendering backend");

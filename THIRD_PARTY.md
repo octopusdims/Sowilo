@@ -22,3 +22,21 @@ Blosc bundles LZ4 1.9.4 (BSD-2-Clause), zlib 1.3.1 (zlib license), and
 Zstandard 1.5.6 (BSD/GPL dual license). Original notices remain in each source
 archive. See [build provenance](docs/build.md#source-provenance) for upstream
 locations; archive SHA256 values are pinned in the bootstrap CMake file.
+
+## Other bundled data and dependencies
+
+- `src/sampler/sequence/sobol_directions.hpp` contains Joe–Kuo direction numbers
+  extracted from Tungsten. Its MIT permission and copyright notice is retained
+  in the file.
+- The [Shaderball fixture](scenes/shaderball/README.md) includes CC0 geometry
+  and a separate environment map with attribution and non-commercial terms.
+  Its [original notices](scenes/shaderball/LICENSE.txt) describe the distinction.
+- CMake can use installed packages or download pinned sources for
+  [nlohmann/json](https://github.com/nlohmann/json) (MIT),
+  [TinyEXR](https://github.com/syoyo/tinyexr) (BSD-3-Clause), and
+  [stb](https://github.com/nothings/stb) (MIT or public domain). TinyEXR's
+  bundled miniz is also compiled in the source build; consult the downloaded
+  source for its notices. Runes and its dependencies retain their own notices.
+
+This inventory does not grant a license for Sowilo itself. Consult the source
+notices for the precise terms of every component in a distribution.

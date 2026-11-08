@@ -284,8 +284,8 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
         }
         check(query_costs[q][1] == expected_count, "aggregate leaf counter does not match delivered callbacks");
     }
-    return {query_costs, kernel.ir_function().nodes.size(), kernel.captures().size(),
-            ir::stable_hash(kernel.ir_function()), aggregate.bytes};
+    return {query_costs, sowilo::test::executable(kernel).nodes.size(), sowilo::test::capture_bindings(kernel).size(),
+            ir::stable_hash(sowilo::test::executable(kernel)), aggregate.bytes};
 }
 
 void forged_upload(Device &device) {
@@ -448,8 +448,8 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
               "nearest clipped distance disagrees with independent FP64 intersection");
         measurements.push_back({actual[q][0], actual[q][1]});
     }
-    return {measurements, kernel.ir_function().nodes.size(), kernel.captures().size(),
-            ir::stable_hash(kernel.ir_function()), aggregate.bytes};
+    return {measurements, sowilo::test::executable(kernel).nodes.size(), sowilo::test::capture_bindings(kernel).size(),
+            ir::stable_hash(sowilo::test::executable(kernel)), aggregate.bytes};
 }
 
 void groups_and_empty(Device &device) {
@@ -465,7 +465,7 @@ void groups_and_empty(Device &device) {
                               [&](UInt) { callbacks.store(callbacks.load() + (1u)); });
         out.write(0u, callbacks.load());
     };
-    check(default_kernel.captures().empty(), "absent aggregate captured empty resources");
+    check(sowilo::test::capture_bindings(default_kernel).empty(), "absent aggregate captured empty resources");
     const auto default_pipeline = require(device.compile(default_kernel));
     CommandEncoder default_commands;
     require(default_commands.dispatch(default_pipeline(default_output), 1u));

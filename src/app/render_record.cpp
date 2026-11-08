@@ -1,10 +1,11 @@
 #include "app/render_record.hpp"
+#include <runes/runtime/diagnostics.hpp>
 #include "app/render_loop.hpp"
 #include "core/path.hpp"
 #include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
 #include "renderer/path_renderer.hpp"
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #include <nlohmann/json.hpp>
 #include <array>
 #include <cmath>
@@ -86,8 +87,7 @@ Json render_output_manifest(const OutputPlan &plan) {
     return output_manifest;
 }
 
-Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
-                        const runes::ir::CompilationDiagnostics &compile) {
+Json kernel_diagnostics(const runes::PreparationDiagnostics &record, const runes::CompilationDiagnostics &compile) {
     const auto &prepared = compile.preparation;
     const auto &expanded = prepared.expansion_sources.empty() ? record : prepared;
     auto metrics = [](const runes::ir::StageMetrics &m) {
@@ -120,17 +120,24 @@ Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
                           {"cpu_ms", pass.elapsed_ms},
                           {"before", metrics(pass.before)},
                           {"after", metrics(pass.after)},
+                          {"changed", pass.changed},
+                          {"budget_exhausted", pass.budget_exhausted},
+                          {"exit_reason", runes::ir::to_string(pass.exit_reason)},
                           {"constants_folded", pass.constants_folded},
                           {"branches_removed", pass.branches_removed},
                           {"dead_nodes_removed", pass.dead_nodes_removed},
                           {"dead_statements_removed", pass.dead_statements_removed},
                           {"expressions_reused", pass.expressions_reused},
                           {"private_reads_forwarded", pass.private_reads_forwarded},
+                          {"private_writes_removed", pass.private_writes_removed},
+                          {"regional_expressions_reused", pass.regional_expressions_reused},
                           {"immutable_reads_reused", pass.immutable_reads_reused}});
     for (const auto &fallback : optimized.fallbacks)
         fallbacks.push_back({{"reason", fallback.reason}, {"count", fallback.count}});
     return {
         {"optimization_enabled", prepared.optimization_enabled},
+        {"optimization_iterations", prepared.iterations},
+        {"optimization_exit_reason", runes::ir::to_string(prepared.exit_reason)},
         {"recorded", metrics(record.recorded)},
         {"expanded", metrics(expanded.expanded)},
         {"optimized", metrics(prepared.optimized)},
@@ -149,14 +156,17 @@ Json kernel_diagnostics(const runes::ir::PreparationDiagnostics &record,
         {"optimization_budget_fallbacks", optimized.budget_fallbacks},
         {"dataflow_iterations", optimized.dataflow_iterations},
         {"private_reads_forwarded", optimized.private_reads_forwarded},
+        {"private_writes_removed", optimized.private_writes_removed},
+        {"regional_expressions_reused", optimized.regional_expressions_reused},
+        {"expression_nodes_added", optimized.expression_nodes_added},
+        {"expression_statements_added", optimized.expression_statements_added},
         {"immutable_reads_reused", optimized.immutable_reads_reused},
         {"specialization_nodes_added", optimized.specialization_nodes_added},
         {"specialization_statements_added", optimized.specialization_statements_added},
         {"recording_cpu_ms", record.recording_ms},
         {"record_validation_cpu_ms", record.record_validation_ms},
         {"expansion_cpu_ms", expanded.expansion_ms},
-        {"finalization_expanded_validation_cpu_ms",
-         prepared.expansion_sources.empty() ? record.expanded_validation_ms : prepared.finalization_validation_ms},
+        {"finalization_expanded_validation_cpu_ms", expanded.finalization_validation_ms},
         {"compile_input_validation_cpu_ms", prepared.expanded_validation_ms},
         {"optimization_cpu_ms", prepared.optimization_ms},
         {"optimized_validation_cpu_ms", prepared.optimized_validation_ms},

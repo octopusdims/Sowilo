@@ -25,7 +25,7 @@ LOWER = {
 CPU_TARGETS = {"sowilo_core", "sowilo_mesh_data", "sowilo_field", "sowilo_geometry",
                "sowilo_film", "sowilo_session_state", "sowilo_texture_program", "sowilo_images"}
 RETIRED = {"volume", "sampling", "runtime", "prepare", "model", "device", "tables", "layout"}
-FORBIDDEN_CPU = re.compile(r"runes(?:::|_)(?:runtime|dsl|core|raytracing|cpu|vulkan|metal|gui)|"
+FORBIDDEN_CPU = re.compile(r"runes(?:::|_)|"
                            r"nlohmann|nanovdb|openvdb|sowilo_(?:exr|stb|.*_io)|embree|llvm|glfw", re.I)
 LINK_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_.:+-]*")
 INCLUDE = re.compile(r'^\s*#\s*include\s*["<]([^">]+)[">]', re.MULTILINE)
@@ -179,7 +179,9 @@ def main() -> int:
             resolved = resolve(current, include)
             normalized = (resolved.relative_to(src / "runes/include").as_posix()
                           if resolved and resolved.is_relative_to(src / "runes/include") else include)
-            if normalized.startswith(("runes/runtime", "runes/dsl", "nanovdb/", "openvdb/", "nlohmann/")):
+            if normalized.startswith(("runes/runtime", "runes/dsl", "runes/ast", "runes/ir", "runes/codegen", "runes/backends",
+                                      "runes/compute", "runes/graphics", "runes/raytracing", "runes/gui", "runes/interop",
+                                      "nanovdb/", "openvdb/", "nlohmann/")):
                 errors.append(f"CPU description requires runtime/loader: {current.name} -> {normalized}")
             if resolved:
                 pending.append(resolved)

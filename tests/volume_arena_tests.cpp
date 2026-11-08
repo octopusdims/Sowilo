@@ -1,8 +1,9 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "scene/volume_arena.hpp"
 #include "medium/material_runtime.hpp"
 #include "medium/density_grid.hpp"
 #include "test_device.hpp"
-#include <runes/detail/data_io.hpp>
+#include <runes/core/data_io.hpp>
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <nanovdb/math/SampleFromVoxels.h>
 #include <array>
@@ -285,11 +286,11 @@ void recording_capabilities(Device &device, Fixture &fixture) {
                     make_uint4(cast<unsigned>((phase.kind == static_cast<unsigned>(PhaseKind::DualHg))), 0u, 0u, 0u));
             };
             check(!kernel.build_error(), "capability parity kernel recording failed");
-            nodes[variant] = kernel.ir_function().nodes.size();
-            captures[variant] = kernel.captures().size();
+            nodes[variant] = sowilo::test::executable(kernel).nodes.size();
+            captures[variant] = sowilo::test::capture_bindings(kernel).size();
             std::cout << "arena capabilities case=" << name << " variant=" << (variant ? "derived" : "generic")
                       << " IR_nodes=" << nodes[variant] << " captures=" << captures[variant] << std::endl;
-            ir::CompilationDiagnostics diagnostics;
+            CompilationDiagnostics diagnostics;
             const auto shader = require(device.compile(kernel, {.fast_math = false,
                                                                 .initial_threadgroup = {64, 1, 1},
                                                                 .optimize_ir = variant != 0u,
@@ -464,12 +465,12 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
                 make_uint4(cast<unsigned>((properties.kind == static_cast<unsigned>(PhaseKind::DualHg))), 0u, 0u, 0u));
         };
         check(!kernel.build_error(), "field opcode capability kernel recording failed");
-        nodes[variant] = kernel.ir_function().nodes.size();
-        captures[variant] = kernel.captures().size();
+        nodes[variant] = sowilo::test::executable(kernel).nodes.size();
+        captures[variant] = sowilo::test::capture_bindings(kernel).size();
         std::cout << "field opcode config=" << configuration << " variant=" << variant << " IR_nodes=" << nodes[variant]
                   << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto start = std::chrono::steady_clock::now();
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         const auto shader = require(device.compile(kernel, {.fast_math = false,
                                                             .initial_threadgroup = {64, 1, 1},
                                                             .optimize_ir = variant != 0u,
@@ -607,11 +608,11 @@ void field_node_capabilities(Device &device, unsigned node_count) {
             out.write(id * rows + 4u, bits(orphan, phase.g1));
         };
         check(!kernel.build_error(), "field capacity kernel recording failed");
-        nodes[variant] = kernel.ir_function().nodes.size();
-        captures[variant] = kernel.captures().size();
+        nodes[variant] = sowilo::test::executable(kernel).nodes.size();
+        captures[variant] = sowilo::test::capture_bindings(kernel).size();
         const auto expected_capacity = variant == 0u ? volume_field_node_limit : derived_capacity;
-        for (const auto &allocation : kernel.ir_function().private_allocations) {
-            check(allocation.element_type == runes::ir::type_of<float3>() && allocation.count == expected_capacity,
+        for (const auto &allocation : sowilo::test::executable(kernel).private_allocations) {
+            check(allocation.element_type == runes::type_of<float3>() && allocation.count == expected_capacity,
                   "field VM did not record the selected static private element count");
             ++allocations[variant];
             elements[variant] += allocation.count;
@@ -694,10 +695,12 @@ void runtime_program(Device &device, Fixture &fixture) {
             out.write(id * 6u + 5u, pack(region.cell(UInt{0u}).extinction_lower, region.cell(UInt{0u}).density_lower));
         };
         check(!kernel.build_error(), "runtime arena kernel recording failed");
-        check(kernel.captures().size() == 8, "runtime arena did not use fixed eight record resources");
+        check(sowilo::test::capture_bindings(kernel).size() == 8,
+              "runtime arena did not use fixed eight record resources");
         if (ir_nodes)
-            check(kernel.ir_function().nodes.size() == ir_nodes, "runtime material IR grew with scene instance count");
-        ir_nodes = kernel.ir_function().nodes.size();
+            check(sowilo::test::executable(kernel).nodes.size() == ir_nodes,
+                  "runtime material IR grew with scene instance count");
+        ir_nodes = sowilo::test::executable(kernel).nodes.size();
         auto shader = require(device.compile(kernel));
         CommandEncoder commands;
         require(commands.dispatch(shader(output), count));
