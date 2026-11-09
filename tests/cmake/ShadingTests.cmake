@@ -1,4 +1,8 @@
 # Camera, material, light and integrator suites
+add_executable(sowilo_layered_tests layered_tests.cpp)
+target_link_libraries(sowilo_layered_tests PRIVATE sowilo_scene_materials sowilo_device Runes::Interpreter)
+add_test(NAME sowilo.layered.interpreter COMMAND sowilo_layered_tests interpreter)
+set_tests_properties(sowilo.layered.interpreter PROPERTIES TIMEOUT 600)
 foreach(domain IN ITEMS sequence light_selection filter)
     add_executable(sowilo_${domain}_consumer_tests ${domain}_consumer_tests.cpp)
     add_test(NAME sowilo.${domain}_consumer.interpreter COMMAND sowilo_${domain}_consumer_tests)

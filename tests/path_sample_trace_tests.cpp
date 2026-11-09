@@ -13,11 +13,14 @@ using test::require;
 constexpr std::array<std::string_view, 9> events{
     "shutter", "jitter", "lens", "bounce", "cutout", "volume", "material-mix", "coating-evaluate", "coating-scatter"};
 unsigned event_id(std::string_view name) {
-    for (unsigned i = 0; i != events.size(); ++i) if (events[i] == name) return i;
+    for (unsigned i = 0; i != events.size(); ++i)
+        if (events[i] == name) return i;
     if (name == "emission-connection") return 9;
     throw std::runtime_error("unlabelled sampler draw");
 }
-void check(bool ok, const std::string &message) { if (!ok) throw std::runtime_error(message); }
+void check(bool ok, const std::string &message) {
+    if (!ok) throw std::runtime_error(message);
+}
 HostScene plane() {
     HostScene host;
     host.camera = {{0, 0, 2}, {0, 0, 0}, {0, 1, 0}, 30.f};
@@ -54,7 +57,7 @@ void run_trace(Device &device, const HostScene &host, bool native, const Trace &
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(result.download());
     check(actual[0][0] == expected.size(), std::string(name) + " draw count: " + std::to_string(actual[0][0]) +
-          " expected " + std::to_string(expected.size()));
+                                               " expected " + std::to_string(expected.size()));
     sampling::Pcg32 reference{12345, 0, 0};
     for (unsigned i = 0; i < expected.size(); ++i) {
         check(actual[i + 1][0] == expected[i], std::string(name) + " event order at " + std::to_string(i));
@@ -67,7 +70,8 @@ void empty_proposal(Device &device) {
     auto output = device.create_buffer<unsigned>(2);
     Kernel1D kernel = [volumes](BufferWrite<unsigned> out) {
         Var<unsigned> source = 37u, invalid = 0u;
-        const auto proposal = sowilo::dsl::volume::sample_emission_direction(volumes, Float3{float3{}}, source, invalid);
+        const auto proposal =
+            sowilo::dsl::volume::sample_emission_direction(volumes, Float3{float3{}}, source, invalid);
         out.write(0u, source.load());
         out.write(1u, cast<unsigned>(proposal.valid.load()) | invalid.load());
     };
@@ -80,16 +84,24 @@ void empty_proposal(Device &device) {
     const auto result = require(output.download());
     check(result[0] == state && result[1] == 0u, "empty proposal must consume four child draws");
 }
-}
+} // namespace
 int main(int argc, char **argv) {
     try {
         const std::string backend = argc > 1 ? argv[1] : "interpreter";
         auto device = test::device(backend);
         auto host = plane();
-        Trace camera; append(camera, 1, 2); append(camera, 3, 8);
+        Trace camera;
+        append(camera, 1, 2);
+        append(camera, 3, 8);
         run_trace(device, host, false, camera, "zero shutter pinhole");
-        host.camera.shutter_close = 1.f; host.camera.lens_radius = .01f; host.camera.focal_distance = 2.f;
-        camera.clear(); append(camera, 0, 1); append(camera, 1, 2); append(camera, 2, 2); append(camera, 3, 8);
+        host.camera.shutter_close = 1.f;
+        host.camera.lens_radius = .01f;
+        host.camera.focal_distance = 2.f;
+        camera.clear();
+        append(camera, 0, 1);
+        append(camera, 1, 2);
+        append(camera, 2, 2);
+        append(camera, 3, 8);
         run_trace(device, host, false, camera, "shutter and thin lens");
         host.media.push_back(Medium{.kind = MediumKind::Homogeneous, .sigma_a = {.1f, .1f, .1f}});
         host.volumes.push_back(Volume{.bounds = {{10, 10, 10}, {11, 11, 11}}});
@@ -101,25 +113,44 @@ int main(int argc, char **argv) {
             host.materials.push_back(Material{.kind = MaterialKind::Mix, .first_material = 0, .second_material = 0});
             host.materials.push_back(Material{.kind = MaterialKind::CoatedDiffuse});
             host.instances[0].material_index = 1;
-            host.textures.push_back(TextureNode{.value_type = TextureValue::Float,
-                .operation = TextureOperation::Constant, .value = {1, 1, 1}});
+            host.textures.push_back(TextureNode{
+                .value_type = TextureValue::Float, .operation = TextureOperation::Constant, .value = {1, 1, 1}});
             host.materials[1].alpha_texture = FloatTextureRef{0};
             host.media.push_back(Medium{.kind = MediumKind::Homogeneous, .emission = {1, 1, 1}});
             host.volumes.push_back(Volume{.bounds = {{10, 10, 10}, {11, 11, 11}}});
-            Trace surface; append(surface, 1, 2); append(surface, 3, 8); append(surface, 4, 2); append(surface, 5, 2);
-            append(surface, 6, 1); append(surface, 7, 1); append(surface, 9, 1); append(surface, 8, 1);
-            append(surface, 3, 8); append(surface, 4, 2); append(surface, 5, 2);
+            Trace surface;
+            append(surface, 1, 2);
+            append(surface, 3, 8);
+            append(surface, 4, 2);
+            append(surface, 5, 2);
+            append(surface, 6, 1);
+            append(surface, 7, 1);
+            append(surface, 9, 1);
+            append(surface, 8, 1);
+            append(surface, 3, 8);
+            append(surface, 4, 2);
+            append(surface, 5, 2);
             run_trace(device, host, true, surface, "mix coating cutout and emission");
+            host.materials[2].kind = MaterialKind::Layered;
+            host.materials[2].interfaces = {0};
+            host.materials[1].first_material = host.materials[1].second_material = 2;
+            run_trace(device, host, true, surface, "mix layered cutout and emission");
             host.materials.push_back(Material{.kind = MaterialKind::Interface});
             Instance boundary{.mesh_index = 0, .material_index = 3, .medium_interface = MediumInterface{}};
-            boundary.object_to_world(2, 3) = 1.f; boundary.world_to_object(2, 3) = -1.f;
+            boundary.object_to_world(2, 3) = 1.f;
+            boundary.world_to_object(2, 3) = -1.f;
             host.instances.push_back(boundary);
             // Crossing the null boundary consumes a complete loop without a real bounce.
-            surface.insert(surface.begin() + 2, {3,3,3,3,3,3,3,3,4,4,5,5});
+            surface.insert(surface.begin() + 2, {3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 5, 5});
             // The reflected ray crosses the same interface again on its way out.
-            append(surface, 3, 8); append(surface, 4, 2); append(surface, 5, 2);
+            append(surface, 3, 8);
+            append(surface, 4, 2);
+            append(surface, 5, 2);
             run_trace(device, host, true, surface, "null boundary preserves dimensions and depth");
         }
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

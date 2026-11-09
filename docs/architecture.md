@@ -65,6 +65,17 @@ kernel construction and host calls, not whether code resides in a header.
 `material_tag` conversion used for both upload and device dispatch. Keep Mix
 leaf resolution and Interface behavior in the existing material pipeline.
 
+General layered transport lives in `surface/material_scattering.hpp` and
+`surface/layered_walk.hpp`, above the existing leaf BSDFs. Host graph validation
+and buffer preparation remain in `surface/`; the scene parser only resolves
+authored references and boundary IORs. Layer count is a buffer length. The DSL
+walk uses an explicit stack sized by composition-graph depth and roulette for
+path termination. Runes supplies generic private arrays and loops without
+knowing about layers or BSDFs. The material API returns complete sample weights,
+separate event measures and optional MIS densities; the integrator owns the
+complementary light weights and external scene-medium changes. See
+[layered transport](layered-materials.md) for the estimators and validation.
+
 The root `CMakeLists.txt` keeps project options and dependency discovery.
 `src/CMakeLists.txt` defines the shared source/configuration contract; each
 implementation module defines its own targets and dependencies. CPU geometry

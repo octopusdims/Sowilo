@@ -2,6 +2,7 @@
 #include "core/runes.hpp"
 #include "surface/material.hpp"
 #include "surface/material_types.hpp"
+#include "surface/layered_record.hpp"
 #include "surface/material_feature.hpp"
 #include "surface/bsdf.hpp"
 #include "texture/resources.hpp"
@@ -23,6 +24,10 @@ struct MaterialResources {
     // instance count and the compiler's optional numeric fact budget.
     runes::DispatchCandidates bsdf_candidates;
     unsigned mix_depth{};
+    unsigned layer_stack_depth{};
+    runes::ImmutableBuffer<LayerNode> stack_nodes;
+    runes::ImmutableBuffer<std::uint32_t> stack_interfaces;
+    runes::ImmutableBuffer<LayerMedium> stack_media;
     runes::ImmutableBuffer<MaterialAxes> axes;
     runes::ImmutableBuffer<MaterialMix> mixes;
 };

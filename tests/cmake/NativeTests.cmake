@@ -1,4 +1,6 @@
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
+add_test(NAME sowilo.layered.${backend} COMMAND sowilo_layered_tests ${backend})
+set_tests_properties(sowilo.layered.${backend} PROPERTIES TIMEOUT 600)
 add_test(NAME sowilo.film_statistics.${backend} COMMAND sowilo_film_statistics_tests ${backend})
 add_test(NAME sowilo.path_sample_trace.${backend} COMMAND sowilo_path_sample_trace_tests ${backend})
 add_test(NAME sowilo.compiler_reuse.${backend} COMMAND sowilo_compiler_reuse_tests ${backend})

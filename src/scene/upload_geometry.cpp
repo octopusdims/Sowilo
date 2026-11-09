@@ -1,6 +1,7 @@
 #include "scene/scene.hpp"
 #include "scene/upload_geometry.hpp"
 #include "core/runes.hpp"
+#include "surface/material_graph.hpp"
 #include <runes/algorithms/host.hpp>
 #include "geometry/bounds.hpp"
 
@@ -167,11 +168,11 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         };
         runes::uint4 boundary{};
         if (instance.medium_interface) {
-            valid(material.kind != MaterialKind::Mix && material.kind != MaterialKind::ThinDielectric,
-                  "mix and thin dielectric cannot define medium boundaries");
+            valid(material.kind != MaterialKind::ThinDielectric, "thin dielectric cannot define medium boundaries");
             const auto &b = *instance.medium_interface;
             const auto eta = medium_ior(b.interior) / medium_ior(b.exterior);
             valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f / eta), "medium IOR ratio exceeds FP32 range");
+            validate_layered_boundary(scene.materials, instance.material_index, eta);
             valid(!invisible || eta == 1.f, "interface surface requires matching medium IORs");
             valid(!instance.alpha_texture && !material.alpha_texture, "medium boundary cannot have cutout coverage");
             boundary = {b.interior + 1u, b.exterior + 1u, std::bit_cast<std::uint32_t>(eta), 1u};

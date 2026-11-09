@@ -254,7 +254,9 @@ void test_scene_contracts(const std::filesystem::path &source, const std::filesy
     check(near(shaderball.checkers[0].even, {.725f, .71f, .68f}) && near(shaderball.checkers[0].uv_scale[0], 20.f),
           "checker values preserved");
     check(shaderball.materials[0].color_texture &&
-              shaderball.textures[shaderball.materials[0].color_texture->index].operation == TextureOperation::Checker && shaderball.instances[2].material_index == 1u,
+              shaderball.textures[shaderball.materials[0].color_texture->index].operation ==
+                  TextureOperation::Checker &&
+              shaderball.instances[2].material_index == 1u,
           "checker and shared material references");
     const auto &v = shaderball.meshes[0].vertices[1];
     check(v.has_normal && v.has_uv && near(v.uv[0], 1.f) && near(v.normal[1], -1.f),
@@ -520,8 +522,8 @@ void test_reflectance_formats(const std::filesystem::path &source, const std::fi
     const auto hdr = load_scene(path).environment;
     check(hdr && hdr->projection == EnvironmentProjection::EqualArea && near(hdr->image.pixels[0], {2, 0, 0}),
           "equal-area EXR environment loads without a reflectance clamp");
-    document["environment"]["rotation"] = {0.7071598122065479, -0.7071598122065479, 0,
-                                               0.7071067811865476, 0.7071067811865476, 0, 0, 0, 1};
+    document["environment"]["rotation"] = {
+        0.7071598122065479, -0.7071598122065479, 0, 0.7071067811865476, 0.7071067811865476, 0, 0, 0, 1};
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "rotation must be orthonormal");
     document["environment"].erase("rotation");
@@ -636,6 +638,53 @@ void test_layered_materials(const std::filesystem::path &source, const std::file
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "phase g");
 }
+void test_general_layer_stacks(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto doc = read_json(source / "scenes/cornell_box/scene.json");
+    const auto path = temp / "general-layered.json";
+    const auto base = doc["surfaces"][1]["id"].get<std::string>();
+    doc["surfaces"].push_back({{"id", "coat-entry"}, {"type", "dielectric"}, {"ior", 1.5}, {"roughness", 0}});
+    doc["surfaces"].push_back({{"id", "stack"},
+                               {"type", "layered"},
+                               {"interfaces", {"coat-entry", base}},
+                               {"slabs", Json::array({{{"thickness", .2}, {"albedo", {.1, .2, .3}}, {"g", .4}}})}});
+    write_text(path, doc.dump());
+    auto scene = load_scene(path);
+    const auto &m = scene.materials.back();
+    check(m.kind == MaterialKind::Layered && m.interfaces.size() == 2 && m.slabs.size() == 1,
+          "explicit layered graph parsed");
+    check(near(m.slabs[0].thickness, .2f) && near(m.slabs[0].albedo, {.1f, .2f, .3f}), "slab parameters parsed");
+    doc["surfaces"].back()["slabs"] = Json::array();
+    write_text(path, doc.dump());
+    rejects([&] { (void)load_scene(path); }, "N-1 slabs");
+    doc["surfaces"].back()["slabs"] = Json::array({Json::object()});
+    doc["surfaces"].back()["interfaces"][1] = "stack";
+    write_text(path, doc.dump());
+    rejects([&] { (void)load_scene(path); }, "cycle");
+    doc["surfaces"].back()["interfaces"][1] = "missing";
+    write_text(path, doc.dump());
+    rejects([&] { (void)load_scene(path); }, "missing");
+    doc["surfaces"].back()["interfaces"][1] = base;
+    doc["surfaces"].back()["slabs"][0]["thickness"] = -1;
+    write_text(path, doc.dump());
+    rejects([&] { (void)load_scene(path); }, "slab thickness");
+    doc["surfaces"].back()["interfaces"] = {"coat-entry"};
+    doc["surfaces"].back()["slabs"] = Json::array();
+    doc["media"].push_back(
+        {{"id", "layer-glass"}, {"type", "homogeneous"}, {"ior", 1.5}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}});
+    doc["instances"][0]["surface"] = "stack";
+    doc["instances"][0]["interior"] = "layer-glass";
+    doc["instances"][0]["exterior"] = "medium::vacuum";
+    write_text(path, doc.dump());
+    check(load_scene(path).instances[0].medium_interface.has_value(), "matching layered scene boundary accepted");
+    doc["surfaces"].push_back({{"id", "mixed-stack"}, {"type", "mix"}, {"first", "stack"}, {"second", base}});
+    doc["instances"][0]["surface"] = "mixed-stack";
+    write_text(path, doc.dump());
+    check(load_scene(path).instances[0].medium_interface.has_value(), "mixed layered endpoint boundary accepted");
+    doc["media"].back()["ior"] = 1.4;
+    write_text(path, doc.dump());
+    rejects([&] { (void)load_scene(path); }, "endpoint IOR");
+}
+
 void test_alpha_textures(const std::filesystem::path &source, const std::filesystem::path &temp) {
     const auto path = temp / "alpha.json";
     auto document = read_json(source / "scenes/cornell_box/scene.json");
@@ -751,12 +800,7 @@ void test_scene_render(const std::filesystem::path &temp) {
     Json document{
         {"format", "sowilo.scene"},
         {"integrator",
-         {{"type", "path"},
-          {"spp", 12},
-          {"depth", 2},
-          {"seed", 7},
-          {"sampler", "sobol"},
-          {"transmittance", "rrt"}}},
+         {{"type", "path"}, {"spp", 12}, {"depth", 2}, {"seed", 7}, {"sampler", "sobol"}, {"transmittance", "rrt"}}},
         {"camera", {{"type", "pinhole"}, {"origin", {0, 0, -1}}, {"target", {0, 0, 1}}}},
         {"media",
          Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {0, 0, 0}}, {"sigma_s", {0, 0, 0}}}})},
@@ -1229,6 +1273,7 @@ int main() {
         test_delta_surfaces(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_diffuse_transmission(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_layered_materials(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_general_layer_stacks(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_alpha_textures(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         std::cout << "Scene contracts passed: " << checks << " checks\n";
         return 0;

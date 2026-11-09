@@ -318,13 +318,45 @@ constants are divided by the layer IOR before evaluating the substrate. The
 same roughness remapping applies to both interfaces. A perfectly smooth metal
 substrate is not supported; the coating interface may be perfectly smooth.
 
-Both layered models use independent internal evaluation streams for direct
-lighting and path sampling. The external GGX/cosine proposal has a true marginal
-PDF for MIS; smooth coatings separate discrete reflection probability from the
-continuous cosine proposal. Beer attenuation handles absorption, while sampled
-free-flight survival accounts for extinction in scattering layers. The walk
-stops after 10 internal interactions, truncating the tail. These materials are
-distinct from the existing approximate Plastic model.
+Both coated models are lowered to the general layered transport kernel. They
+retain their two-sided, opaque reflection convention. Internal paths use Russian
+roulette after four scattering interactions instead of a fixed bounce cutoff.
+These materials are distinct from the existing approximate Plastic model.
+
+`layered` accepts an ordered `interfaces` array of surface IDs and a `slabs`
+array with exactly one fewer entry. Order runs from the positive geometric-normal
+side to the negative side; the final interface is the substrate. A one-interface
+stack uses `slabs:[]`. Each slab accepts optical `thickness` (default 0), RGB
+`albedo` (default black) and HG `g` (default 0). For example:
+
+```json
+{"id":"glass_front","type":"dielectric","ior":1.5,"roughness":0.1}
+{"id":"glass_back","type":"dielectric","ior":0.6666667,"roughness":0.1}
+{"id":"sheet","type":"layered",
+ "interfaces":["glass_front","glass_back"],
+ "slabs":[{"thickness":0.2,"albedo":[0.9,0.95,0.8],"g":0.3}]}
+```
+
+These are individual entries in the scene's `surfaces` array. Interface IOR is
+the ratio below/above that interface, inverted on reverse crossings. Thin
+dielectrics have unit net IOR. Transmitting Mix branches must agree on endpoint
+IOR; opaque branches impose no ratio. An explicitly assigned scene
+`interior`/`exterior` must match the stack's endpoint ratio. Scene medium state
+changes only after the entire stack transmits.
+
+All surface BSDFs, including Mix, Layered and the legacy coated types, can be
+referenced in an acyclic graph. Scene `interface` control nodes and cutout child
+materials are rejected; put cutout coverage on the outermost material. Slab
+parameters have no texture inputs. Existing leaf color, roughness and normal/
+bump maps are evaluated at the current hit UV. Layers are locally parallel;
+neither lateral displacement nor subsurface transport is simulated. Zero
+thickness removes propagation, preserving the Fresnel interfaces.
+
+Layered sampling returns the full path weight and an explicit continuous/delta
+event. Its marginal directional PDF is unavailable. Continuous light MIS uses
+the deterministic proxy `abs(dot(ng,wi))/(2*pi)` solely for complementary weights,
+never for throughput division. See [the transport implementation and validation
+notes](layered-materials.md).
 
 For imported PBRT v4 materials, convert its roughness to alpha on import and
 write `remap_roughness:false`: PBRT's square-root mapping is different from the

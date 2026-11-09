@@ -14,7 +14,8 @@ enum class MaterialKind {
     CoatedConductor,
     Interface,
     ThinDielectric,
-    Mix
+    Mix,
+    Layered
 };
 
 constexpr std::uint32_t material_tag(MaterialKind kind) { return static_cast<std::uint32_t>(kind); }

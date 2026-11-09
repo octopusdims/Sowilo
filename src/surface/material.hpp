@@ -13,6 +13,12 @@
 
 namespace sowilo {
 
+struct MaterialSlab {
+    float thickness{};
+    Vec3 albedo{};
+    float g{};
+};
+
 struct Material {
     std::string name;
     MaterialKind kind{MaterialKind::Matte};
@@ -42,36 +48,8 @@ struct Material {
     std::uint32_t first_material{}, second_material{};
     float mix_amount{.5f};
     std::optional<FloatTextureRef> mix_texture;
+    std::vector<std::uint32_t> interfaces;
+    std::vector<MaterialSlab> slabs;
 };
-
-// The bound is also the maximum number of stochastic branch selections on the device.
-inline unsigned validate_material_graph(const std::vector<Material> &materials) {
-    std::vector<unsigned> depth(materials.size()), state(materials.size());
-    auto visit = [&](auto &&self, std::uint32_t id, unsigned nesting) -> unsigned {
-        if (id >= materials.size()) throw std::invalid_argument("mix material reference is out of range");
-        if (state[id] == 1) throw std::invalid_argument("cycle in mix materials");
-        if (nesting > 32) throw std::invalid_argument("mix material depth exceeds 32");
-        if (state[id] == 2) return depth[id];
-        state[id] = 1;
-        const auto &m = materials[id];
-        if (m.kind == MaterialKind::Mix) {
-            if (!std::isfinite(m.mix_amount) || m.mix_amount < 0 || m.mix_amount > 1)
-                throw std::invalid_argument("mix amount must be in [0,1]");
-            for (auto child : {m.first_material, m.second_material}) {
-                const auto child_depth = self(self, child, nesting + 1);
-                if (materials[child].kind == MaterialKind::Interface || materials[child].alpha_texture)
-                    throw std::invalid_argument(
-                        "mix children cannot have interface or cutout coverage; put alpha on the mix");
-                depth[id] = std::max(depth[id], child_depth + 1);
-            }
-            if (depth[id] > 32) throw std::invalid_argument("mix material depth exceeds 32");
-        }
-        state[id] = 2;
-        return depth[id];
-    };
-    unsigned maximum = 0;
-    for (std::uint32_t id = 0; id < materials.size(); ++id) maximum = std::max(maximum, visit(visit, id, 0));
-    return maximum;
-}
 
 } // namespace sowilo

@@ -9,6 +9,7 @@
 #include "surface/validation.hpp"
 #include "surface/scattering_types.hpp"
 #include "surface/material_types.hpp"
+#include "surface/layered_record.hpp"
 #include "texture/adopt_image.hpp"
 #include "transport/settings.hpp"
 #include "integrator/settings.hpp"
@@ -28,6 +29,8 @@ int main() {
                       runes::RegisteredStruct<Scatter>);
         static_assert(runes::RegisteredStruct<MaterialCoefficients> && runes::RegisteredStruct<MaterialTextures> &&
                       runes::RegisteredStruct<TextureProgram> && runes::RegisteredStruct<TextureInstruction>);
+        static_assert(runes::RegisteredStruct<LayerNode> && runes::RegisteredStruct<LayerMedium> &&
+                      runes::RegisteredStruct<LayerFrame>);
         check(MaterialTextures{}.checker == ~0u && MaterialTextures{}.remap_roughness &&
                   MaterialAxes{}.roughness[1] == -1.f && TextureProgram{}.count == 0u,
               "resource record defaults remain available without Runtime");
@@ -36,6 +39,11 @@ int main() {
               "scattering record defaults remain available without Runtime");
         Material surface;
         validate_material(surface);
+        Material layered{.kind = MaterialKind::Layered};
+        layered.interfaces = {0, 0};
+        layered.slabs.resize(1);
+        const auto graph = inspect_material_graph({surface, layered});
+        check(graph.depth == 1 && graph.transmission_eta[1] == 0.f, "CPU-only layered graph inspection");
         bool rejected_surface = false;
         surface.roughness = 2;
         try {

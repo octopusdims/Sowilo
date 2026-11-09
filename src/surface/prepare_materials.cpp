@@ -29,6 +29,10 @@ struct MaterialPreparation::Impl {
     std::vector<MaterialAxes> axes;
     std::vector<MaterialMix> mixes;
     std::vector<TextureProgram> alpha_programs;
+    MaterialGraph graph;
+    std::vector<LayerNode> stack_nodes;
+    std::vector<std::uint32_t> stack_interfaces;
+    std::vector<LayerMedium> stack_media;
 
     void enable(bool condition, MaterialFeature feature) {
         if (condition) result.features |= static_cast<std::uint32_t>(feature);
@@ -39,7 +43,9 @@ struct MaterialPreparation::Impl {
                   textures.checkers.size() <= std::numeric_limits<std::uint32_t>::max() &&
                   textures.images.size() <= std::numeric_limits<std::uint32_t>::max(),
               "scene", "resource count exceeds uint32 indexing");
-        result.mix_depth = validate_material_graph(materials);
+        graph = inspect_material_graph(materials);
+        result.mix_depth = graph.mix_depth;
+        result.layer_stack_depth = graph.depth + 1;
         programs.emplace(textures, metrics);
         for (const auto &material : materials) {
             try {
@@ -92,9 +98,12 @@ struct MaterialPreparation::Impl {
             std::uint32_t checker = ~0u, image = ~0u;
             if (material.color_texture) {
                 const auto &node = validate_texture(material.color_texture->index, TextureValue::Color, where);
-                if (node.operation == TextureOperation::Image) image = node.first;
-                else if (node.operation == TextureOperation::Checker) checker = node.first;
-                else color_program = programs->compile(material.color_texture->index, TextureValue::Color, where);
+                if (node.operation == TextureOperation::Image)
+                    image = node.first;
+                else if (node.operation == TextureOperation::Checker)
+                    checker = node.first;
+                else
+                    color_program = programs->compile(material.color_texture->index, TextureValue::Color, where);
             }
             if (material.roughness_texture) {
                 roughness_program = compile_texture(material.roughness_texture->index, TextureValue::Float, where);
@@ -140,6 +149,61 @@ struct MaterialPreparation::Impl {
                 algorithms.push_back(prepared.kind);
         }
         result.bsdf_candidates = runes::DispatchCandidates{algorithms};
+        prepare_stacks();
+    }
+    void prepare_stacks() {
+        bool needed = false;
+        for (const auto &m : materials)
+            needed |= m.kind == MaterialKind::Layered || m.kind == MaterialKind::CoatedDiffuse ||
+                      m.kind == MaterialKind::CoatedConductor;
+        if (!needed) return;
+        enable(true, MaterialFeature::Layered);
+        stack_nodes.resize(materials.size());
+        auto index = [](std::size_t value) {
+            if (value >= std::numeric_limits<std::uint32_t>::max())
+                throw std::invalid_argument("layered resource count exceeds uint32 indexing");
+            return static_cast<std::uint32_t>(value);
+        };
+        for (std::uint32_t i = 0; i < materials.size(); ++i) {
+            const auto &m = materials[i];
+            LayerNode node;
+            node.source = i;
+            node.eta = graph.transmission_eta[i];
+            node.flags = (graph.delta[i] ? layer_has_delta : 0u) | (graph.continuous[i] ? layer_has_continuous : 0u);
+            if (m.kind == MaterialKind::Mix) {
+                node.kind = unsigned(LayerNodeKind::Mix);
+                node.first = m.first_material;
+                node.second = m.second_material;
+            } else if (m.kind == MaterialKind::Layered || m.kind == MaterialKind::CoatedDiffuse ||
+                       m.kind == MaterialKind::CoatedConductor) {
+                node.kind = unsigned(LayerNodeKind::Stack);
+                node.offset = index(stack_interfaces.size());
+                node.slab_offset = index(stack_media.size());
+                if (m.kind == MaterialKind::Layered) {
+                    node.count = index(m.interfaces.size());
+                    stack_interfaces.insert(stack_interfaces.end(), m.interfaces.begin(), m.interfaces.end());
+                    for (const auto &slab : m.slabs) {
+                        stack_media.push_back({slab.thickness, slab.albedo, slab.g});
+                        enable(positive(slab.albedo), MaterialFeature::LayerScattering);
+                    }
+                } else {
+                    node.count = 2;
+                    node.flags |= layer_mirrored;
+                    for (auto role : {LayerLeafRole::CoatTop, LayerLeafRole::CoatBottom}) {
+                        stack_interfaces.push_back(index(stack_nodes.size()));
+                        LayerNode leaf;
+                        leaf.source = i;
+                        leaf.role = unsigned(role);
+                        stack_nodes.push_back(leaf);
+                    }
+                    stack_media.push_back({m.thickness, m.layer_albedo, m.phase_g});
+                }
+            }
+            stack_nodes[i] = node;
+        }
+        (void)index(stack_nodes.size());
+        (void)index(stack_interfaces.size());
+        (void)index(stack_media.size());
     }
     MaterialResources upload(const runes::Device &device) {
         result.coefficients = check_runes(device.create_immutable_buffer<MaterialCoefficients>(coefficients));
@@ -158,6 +222,13 @@ struct MaterialPreparation::Impl {
             result.transmission = check_runes(device.create_immutable_buffer<MaterialTransmission>(transmission));
         if (result.features & sowilo::dsl::coating_features)
             result.layers = check_runes(device.create_immutable_buffer<MaterialLayer>(layers));
+        if (!stack_nodes.empty()) {
+            result.stack_nodes = check_runes(device.create_immutable_buffer<LayerNode>(stack_nodes));
+            // Empty slab tables still need a valid binding in recorded branches.
+            if (stack_media.empty()) stack_media.push_back({});
+            result.stack_interfaces = check_runes(device.create_immutable_buffer<std::uint32_t>(stack_interfaces));
+            result.stack_media = check_runes(device.create_immutable_buffer<LayerMedium>(stack_media));
+        }
         return std::move(result);
     }
 };

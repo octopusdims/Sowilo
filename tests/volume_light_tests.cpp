@@ -413,6 +413,22 @@ void native_integration(Device &device) {
     near(mean, reference_illumination(host), .025 * reference_illumination(host),
          "surface integrator omitted volume NEE without area/environment lights");
 
+    auto layered_host = host;
+    Material stack{.kind = MaterialKind::Layered};
+    stack.interfaces = {0};
+    layered_host.materials.push_back(stack);
+    layered_host.instances[0].material_index = 1;
+    const auto layered_geometry = upload_scene(device, layered_host);
+    const auto layered_resources = prepare_render_resources(device, layered_host, settings);
+    PathRenderer layered_render(device, layered_geometry, layered_resources, 4, 4, settings);
+    (void)layered_render.render_batch(1024);
+    double layered_mean = 0.;
+    const auto layered_film = layered_render.film();
+    for (unsigned i = 0; i < layered_film.sums().size(); ++i)
+        layered_mean += layered_film.average(i)[0] / layered_film.sums().size();
+    near(layered_mean, reference_illumination(host), .025 * reference_illumination(host),
+         "layered proxy MIS includes volume source connections");
+
     Environment environment;
     environment.image = {1, 1, {{.25f, .5f, .75f}}};
     host.environment = environment;
@@ -483,6 +499,16 @@ void native_integration(Device &device) {
     (void)delta.render_batch(4);
     near(delta.film().average(0)[0], 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
          "delta transmission lost source emission to MIS");
+    stack.interfaces = {1, 1, 1};
+    stack.slabs.resize(2);
+    host.materials.push_back(stack);
+    host.instances[1].material_index = 2;
+    geometry = upload_scene(device, host);
+    resources = prepare_render_resources(device, host, settings);
+    PathRenderer layered_delta(device, geometry, resources, 2, 2, settings);
+    (void)layered_delta.render_batch(4);
+    near(layered_delta.film().average(0)[0], 30. * (1 - std::exp(-.7 * .3)) / .7, 2e-4,
+         "layered delta exit switches the scene medium once and preserves volume emission");
 }
 
 std::shared_ptr<DensityGrid> field(float value) {

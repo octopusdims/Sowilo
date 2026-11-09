@@ -5,7 +5,7 @@
 #include "integrator/medium_boundary.hpp"
 #include "integrator/ray_cone.hpp"
 #include "integrator/direct_lighting.hpp"
-#include "surface/mapping.hpp"
+#include "surface/material_scattering.hpp"
 
 namespace sowilo::path_tracing {
 namespace {
@@ -111,7 +111,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             material_index = resolve_material(materials, material_index, surface_state, sampler.next_1d());
         map_surface(materials, material_index, surface_state);
         sampler.event("coating-evaluate");
-        if (materials.features & coating_features) surface_state.scattering_seed = sampler.next_raw();
+        if (materials.features & (coating_features | mask_of({MaterialFeature::Layered})))
+            surface_state.scattering_seed = sampler.next_raw();
         const dsl::Surface surface{surface_state};
         if (mask)
             if_(bounce == 0u, [&] {
@@ -155,8 +156,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                 lights, light_sampler, scene, surface, random.selection_raw, random[dimension(Dimension::light_index)],
                 random[dimension(Dimension::light_u)], random[dimension(Dimension::light_v)], invalid, shutter);
             if_(light.valid, [&] {
-                const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi,
-                                                TransportMode::Radiance, materials.bsdf_candidates);
+                const auto bsdf = evaluate_material(materials, material_index, material, surface, light.wi, invalid);
                 const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
                 Var<runes::float3> emitted = light.radiance.load();
                 if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
@@ -178,8 +178,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                 connect_volume_emitters(
                     volumes, surface.position, sampler, invalid,
                     [&](const auto &light, Var<std::uint32_t> &source_state) {
-                        const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi,
-                                                        TransportMode::Radiance, materials.bsdf_candidates);
+                        const auto bsdf =
+                            evaluate_material(materials, material_index, material, surface, light.wi, invalid);
                         if_(has_measure(mis_pdf(bsdf), PdfMeasure::SolidAngle) & (maximum_component(bsdf.f) > 0.f),
                             [&] {
                                 const auto shadow_origin =
@@ -201,12 +201,12 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
 
         if_(invalid != 0u, [&] { break_(); });
         sampler.event("coating-scatter");
-        if (materials.features & coating_features) surface_state.scattering_seed = sampler.next_raw();
+        if (materials.features & (coating_features | mask_of({MaterialFeature::Layered})))
+            surface_state.scattering_seed = sampler.next_raw();
         const dsl::Surface scattering_surface{surface_state};
-        const auto scattered =
-            sample_bsdf(materials.features, material, scattering_surface, random[dimension(Dimension::bsdf_component)],
-                        random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)],
-                        TransportMode::Radiance, materials.bsdf_candidates);
+        const auto scattered = sample_material(
+            materials, material_index, material, scattering_surface, random[dimension(Dimension::bsdf_component)],
+            random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)], invalid);
         if_(!valid_scatter_pdf(scattered) | (maximum_component(scattered.weight) <= 0.f), [&] { break_(); });
 
         const auto length_squared = dot3(scattered.wi, scattered.wi);

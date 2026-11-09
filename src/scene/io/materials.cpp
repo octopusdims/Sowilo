@@ -52,6 +52,10 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
     } else if (type == "thindielectric") {
         fields(surface, {"id", "type", "ior", "alpha_texture", "normal_texture", "bump_texture"}, where);
         return MaterialKind::ThinDielectric;
+    } else if (type == "layered") {
+        fields(surface, {"id", "type", "interfaces", "slabs", "alpha_texture", "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::Layered;
     } else if (type == "mix") {
         fields(surface, {"id", "type", "first", "second", "amount", "amount_texture", "alpha_texture"}, where);
         return MaterialKind::Mix;
@@ -61,7 +65,7 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
     } else
         fail(where, "unsupported surface type '" + type + "'");
 }
-}
+} // namespace
 void SceneParser::parse_materials() {
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
@@ -77,8 +81,7 @@ void SceneParser::parse_materials() {
             if (surface.contains("transmittance_texture"))
                 material.transmittance_texture = color_texture(surface, "transmittance_texture", where);
         }
-        if (surface.contains("color_texture"))
-            material.color_texture = color_texture(surface, "color_texture", where);
+        if (surface.contains("color_texture")) material.color_texture = color_texture(surface, "color_texture", where);
         if (surface.contains("roughness_texture"))
             material.roughness_texture = float_texture(surface, "roughness_texture", where);
         if (surface.contains("alpha_texture")) material.alpha_texture = float_texture(surface, "alpha_texture", where);
@@ -126,6 +129,18 @@ void SceneParser::parse_materials() {
                 material.layer_albedo = color(surface.at("albedo"), where + "/albedo", true);
             material.phase_g = scalar(surface, "g", 0.f, where);
         }
+        if (material.kind == MaterialKind::Layered) {
+            const auto &slabs = required(surface, "slabs", where);
+            if (!slabs.is_array()) fail(where, "slabs must be an array");
+            for (const auto &slab : slabs) {
+                fields(slab, {"thickness", "albedo", "g"}, where + "/slabs");
+                MaterialSlab value;
+                value.thickness = scalar(slab, "thickness", 0.f, where + "/slabs");
+                if (slab.contains("albedo")) value.albedo = color(slab.at("albedo"), where + "/slabs/albedo", true);
+                value.g = scalar(slab, "g", 0.f, where + "/slabs");
+                material.slabs.push_back(value);
+            }
+        }
         guarded([&] { validate_material(material); }, where);
         insert(material_names, material.name, scene.materials.size(), where);
         scene.materials.push_back(material);
@@ -133,12 +148,20 @@ void SceneParser::parse_materials() {
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces/" + word(surface, "id", root + "/surfaces");
         auto &m = scene.materials[material_names.at(word(surface, "id", where))];
+        if (m.kind == MaterialKind::Layered) {
+            const auto &interfaces = required(surface, "interfaces", where);
+            if (!interfaces.is_array()) fail(where, "interfaces must be an array");
+            for (const auto &name : interfaces) {
+                if (!name.is_string()) fail(where, "interface reference must be a string");
+                m.interfaces.push_back(reference(material_names, name.get<std::string>(), where + "/interfaces"));
+            }
+        }
         if (m.kind == MaterialKind::Mix) {
             m.first_material = reference(material_names, word(surface, "first", where), where + "/first");
             m.second_material = reference(material_names, word(surface, "second", where), where + "/second");
         }
     }
-    guarded([&] { (void)validate_material_graph(scene.materials); }, root + "/surfaces");
+    guarded([&] { (void)inspect_material_graph(scene.materials); }, root + "/surfaces");
 }
 
 } // namespace sowilo::scene_io

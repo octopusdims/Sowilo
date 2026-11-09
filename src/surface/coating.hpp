@@ -117,9 +117,9 @@ inline Scatter sample_bottom(const BsdfParameters &m, V3 wo, F u, F v, bool cond
 
 // Connect substrate visits and medium collisions to a virtual source entering
 // from wi. Continue with substrate/phase samples and forced top reflection.
-// This single connection strategy needs no internal MIS. A finite interaction
-// bound truncates the tail; non-scattering layers have at most five bottom visits.
-inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed, TransportMode mode, unsigned max_depth = 10,
+// This single connection strategy needs no internal MIS. Production uses
+// roulette; a nonzero interaction bound is reserved for finite-order tests.
+inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed, TransportMode mode, unsigned max_depth = 0,
                     bool conductor = false, bool volumes = true) {
     Var<runes::float3> result = runes::float3{};
     const auto scattering = volumes ? maximum_component(m.layer_albedo) > 0.f : Bool{false};
@@ -144,54 +144,66 @@ inline Float3 value(const BsdfParameters &m, V3 wo, V3 wi, U seed, TransportMode
                 Var<runes::float3> w = entrance.wi.load();
                 Var<float> z = m.thickness;
                 const auto exit_cosine = absolute(extract<2>(exit.wi.load()));
-                for_(0u, max_depth, 1u, [&](UInt) {
-                    if_(maximum_component(beta.load()) <= 0.f, [&] { break_(); });
-                    const auto wz = extract<2>(w.load());
-                    const auto going_up = wz > 0.f;
-                    Var<float> target = 0.f, distance = ray_max;
-                    if_(going_up, [&] { target.store(m.thickness); });
-                    if_(absolute(wz) > 0.f, [&] { distance.store((target.load() - z.load()) / wz); });
-                    Var<bool> collision = false;
-                    if (volumes)
-                        if_else(
-                            scattering,
-                            [&] {
-                                const auto free_path = -std::numbers::ln2_v<float> * log2(1.f - random(state));
-                                if_(free_path < distance.load(), [&] {
-                                    collision.store(true);
-                                    z.store(clamp(z.load() + wz * free_path, 0.f, m.thickness));
-                                    beta.store(beta.load() * m.layer_albedo);
-                                    result.store(result.load() +
-                                                 scale(beta.load(), phase(w.load(), -exit.wi.load(), m.phase_g) *
-                                                                        exit.weight.load() / exit_cosine *
-                                                                        exp(-(m.thickness - z.load()) / exit_cosine)));
-                                    const auto u = random(state), v = random(state);
-                                    w.store(sample_phase(w.load(), m.phase_g, u, v));
-                                });
-                            },
-                            [&] { beta.store(scale(beta.load(), exp(-distance.load()))); });
-                    else
-                        beta.store(scale(beta.load(), exp(-distance.load())));
-                    if_(!collision.load(), [&] {
-                        z.store(target.load());
-                        const auto u = random(state), v = random(state);
-                        if_else(
-                            going_up,
-                            [&] {
-                                const auto reflected = boundary(-w.load(), m.alpha, m.eta, u, v, true, mode);
-                                beta.store(scale(beta.load(), reflected.weight.load()));
-                                w.store(reflected.wi.load());
-                            },
-                            [&] {
-                                result.store(result.load() +
-                                             scale(beta.load() * bottom_value(m, -w.load(), -exit.wi.load(), conductor),
-                                                   attenuation(m.thickness, exit.wi.load()) * exit.weight.load()));
-                                const auto reflected = sample_bottom(m, -w.load(), u, v, conductor);
-                                beta.store(beta.load() * reflected.weight);
-                                w.store(reflected.wi);
-                            });
-                    });
-                });
+                Var<std::uint32_t> depth = 0u;
+                while_([&] { return max_depth ? depth.load() < max_depth : Bool{true}; },
+                       [&] {
+                           if_(depth.load() >= 4u, [&] {
+                               Var<float> magnitude = maximum_component(beta.load());
+                               if (mode == TransportMode::Radiance) magnitude = magnitude.load() * m.eta * m.eta;
+                               const auto survival = clamp(magnitude.load(), .05f, .95f);
+                               if_(random(state) >= survival, [&] { break_(); });
+                               beta = scale(beta.load(), 1.f / survival);
+                           });
+                           depth = depth.load() + 1u;
+                           if_(maximum_component(beta.load()) <= 0.f, [&] { break_(); });
+                           const auto wz = extract<2>(w.load());
+                           const auto going_up = wz > 0.f;
+                           Var<float> target = 0.f, distance = ray_max;
+                           if_(going_up, [&] { target.store(m.thickness); });
+                           if_(absolute(wz) > 0.f, [&] { distance.store((target.load() - z.load()) / wz); });
+                           Var<bool> collision = false;
+                           if (volumes)
+                               if_else(
+                                   scattering,
+                                   [&] {
+                                       const auto free_path = -std::numbers::ln2_v<float> * log2(1.f - random(state));
+                                       if_(free_path < distance.load(), [&] {
+                                           collision.store(true);
+                                           z.store(clamp(z.load() + wz * free_path, 0.f, m.thickness));
+                                           beta.store(beta.load() * m.layer_albedo);
+                                           result.store(
+                                               result.load() +
+                                               scale(beta.load(), phase(w.load(), -exit.wi.load(), m.phase_g) *
+                                                                      exit.weight.load() / exit_cosine *
+                                                                      exp(-(m.thickness - z.load()) / exit_cosine)));
+                                           const auto u = random(state), v = random(state);
+                                           w.store(sample_phase(w.load(), m.phase_g, u, v));
+                                       });
+                                   },
+                                   [&] { beta.store(scale(beta.load(), exp(-distance.load()))); });
+                           else
+                               beta.store(scale(beta.load(), exp(-distance.load())));
+                           if_(!collision.load(), [&] {
+                               z.store(target.load());
+                               const auto u = random(state), v = random(state);
+                               if_else(
+                                   going_up,
+                                   [&] {
+                                       const auto reflected = boundary(-w.load(), m.alpha, m.eta, u, v, true, mode);
+                                       beta.store(scale(beta.load(), reflected.weight.load()));
+                                       w.store(reflected.wi.load());
+                                   },
+                                   [&] {
+                                       result.store(
+                                           result.load() +
+                                           scale(beta.load() * bottom_value(m, -w.load(), -exit.wi.load(), conductor),
+                                                 attenuation(m.thickness, exit.wi.load()) * exit.weight.load()));
+                                       const auto reflected = sample_bottom(m, -w.load(), u, v, conductor);
+                                       beta.store(beta.load() * reflected.weight);
+                                       w.store(reflected.wi);
+                                   });
+                           });
+                       });
             });
         });
     return result.load();
@@ -204,7 +216,7 @@ inline Evaluation evaluate(const BsdfParameters &m, const Surface &surface, V3 w
     Var<runes::float3> f = runes::float3{};
     Var<float> pdf = 0.f;
     if_((extract<2>(outgoing) > 1e-7f) & (extract<2>(incoming) > 1e-7f) & reflection_hemisphere(surface, wi), [&] {
-        f.store(scale(value(m, outgoing, incoming, surface.scattering_seed, mode, 10, conductor, volumes),
+        f.store(scale(value(m, outgoing, incoming, surface.scattering_seed, mode, 0, conductor, volumes),
                       shading_correction(surface, wi, mode)));
         pdf.store(proposal_pdf(outgoing, incoming, m.alpha, m.eta));
     });

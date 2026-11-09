@@ -3,6 +3,7 @@
 #include "assets/obj_loader.hpp"
 #include "assets/ply_loader.hpp"
 #include "geometry/bounds.hpp"
+#include "surface/material_graph.hpp"
 #include <algorithm>
 #include <atomic>
 #include <exception>
@@ -123,11 +124,17 @@ void SceneParser::parse_instances() {
             MediumInterface boundary{medium_reference(required(instance, "interior", where), where + "/interior"),
                                      medium_reference(required(instance, "exterior", where), where + "/exterior")};
             if (!is_zero(value.velocity)) fail(where, "moving medium boundaries are unsupported");
-            if (material.kind == MaterialKind::Mix || material.kind == MaterialKind::ThinDielectric)
-                fail(where, "mix and thin dielectric cannot define medium boundaries");
+            if (material.kind == MaterialKind::ThinDielectric)
+                fail(where, "thin dielectric cannot define medium boundaries");
             if (value.alpha_texture || material.alpha_texture)
                 fail(where, "medium boundary cannot have cutout coverage");
             auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
+            guarded(
+                [&] {
+                    validate_layered_boundary(scene.materials, value.material_index,
+                                              ior(boundary.interior) / ior(boundary.exterior));
+                },
+                where);
             if (material.kind == MaterialKind::Interface && ior(boundary.interior) != ior(boundary.exterior))
                 fail(where, "interface surface requires matching medium IORs");
             value.medium_interface = boundary;

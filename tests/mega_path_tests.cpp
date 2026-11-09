@@ -162,6 +162,41 @@ void mixed_paths(runes::Device &device) {
     near(average(integrator.film()), Vec3{.75f, 0, .25f} / std::acos(-1.f), .01f,
          "mixed materials shade with their coefficients");
 }
+void layered_paths(runes::Device &device) {
+    auto host = environment_plane();
+    host.camera.fov_degrees = .001f;
+    host.environment->image = {1, 1, {{1, 1, 1}}};
+    host.materials[0] =
+        Material{.kind = MaterialKind::DiffuseTransmission, .color = {.2f, .4f, .6f}, .transmittance = {.5f, .3f, .1f}};
+    host.materials.push_back(Material{.kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.f});
+    Material layered{.kind = MaterialKind::Layered};
+    layered.interfaces = {1, 0};
+    layered.slabs.resize(1);
+    host.materials.push_back(layered);
+    // Exercise a root Mix containing the stack as well as a leaf.
+    host.materials.push_back(Material{.kind = MaterialKind::Mix, .first_material = 0, .second_material = 2});
+    host.instances[0].material_index = 3;
+    auto render = [&](std::uint64_t seed, unsigned spp) {
+        const auto geometry = upload_scene(device, host);
+        auto integrator = make_integrator(device, host, geometry, 4, 4, RenderSettings{.seed = seed, .depth = 1});
+        (void)integrator.render_batch(spp);
+        check(integrator.numerical_failure_pixels() == 0u, "layered path arithmetic");
+        return average(integrator.film());
+    };
+    near(render(711, 2048), {.7f, .7f, .7f}, .008f, "layered R/T environment MIS");
+    host.environment.reset();
+    host.instances[0].material_index = 2;
+    host.lights.push_back({.kind = AnalyticLightKind::Point, .position = {0, 0, -2}, .intensity = {4, 4, 4}});
+    near(render(891, 16), Vec3{.5f, .3f, .1f} / std::numbers::pi_v<float>, 2e-5f,
+         "layered point-light transmission has no continuous MIS competitor");
+    host.lights.clear();
+    host.meshes.push_back(make_quad_mesh({-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}));
+    host.emitters.push_back({.radiance = {1, 1, 1}, .double_sided = true});
+    host.instances.push_back({.mesh_index = 1, .material_index = 0, .emitter_index = 0u});
+    const auto through_stack = render(3791, 4096);
+    host.instances[0].material_index = 0;
+    near(through_stack, render(19133, 4096), .008f, "layered area-light NEE and hit MIS match the equivalent leaf");
+}
 void batch_and_group(runes::Device &device) {
     const auto host = load_scene(std::filesystem::path{SOWILO_SOURCE_DIR} / "scenes/cornell_box/scene.json");
     const auto geometry = upload_scene(device, host);
@@ -827,6 +862,7 @@ int main(int argc, char **argv) {
             {"analytic lights", analytic_paths},
             {"motion blur", motion_paths},
             {"mixed materials", mixed_paths},
+            {"layered paths", layered_paths},
             {"film response", film_response_paths},
             {"film precision", film_precision_paths},
             {"specular paths", specular_path_regression},
