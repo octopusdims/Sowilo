@@ -47,6 +47,17 @@ const auto result = evaluate_bsdf(materials.features, parameters, surface, wi,
 // result.f and result.pdf are immutable snapshots.
 ```
 
+Stochastic material estimators may return a complete `Scatter::weight` without
+an exact marginal directional PDF. They leave `pdf` empty, specify
+`event_measure`, and provide a separate `mis_density`. `mis_pdf()` selects this
+MIS-only density, falling back to the exact PDF for analytic materials. Never
+divide a stochastic weight by this proxy. Event classification uses
+`scatter_measure()` rather than inferring a delta from an unavailable PDF.
+The same optional proxy is available on `Evaluation`; its `f` is still the
+raw BSDF estimator. Direct lighting and subsequent emitter hits must use the
+same MIS density convention, including volume emitters and environments.
+
+
 Runes handles whole copies, default members, nested PDFs and typed Callable
 arguments and results. There is no separate BSDF tuple encoding. Field order
 is declared once in `RUNES_STRUCT`; an omitted trailing initializer retains the

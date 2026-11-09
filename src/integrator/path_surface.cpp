@@ -41,7 +41,7 @@ void direct_contribution(const GeometryResources &scene, const MaterialResources
         if_(supported & (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             connect_direct_radiance(scene, materials, volumes, shadow, cone_width, cone_spread, cutout_seed,
                                     volume_seed, medium, invalid, method, options, shutter, [&](V3 tr) {
-                                        const auto weight = power_heuristic(light_pdf, bsdf.pdf);
+                                        const auto weight = power_heuristic(light_pdf, mis_pdf(bsdf));
                                         const auto cosine = absolute(dot3(surface.ns, wi));
                                         Float3 connection = throughput * tr;
                                         const auto contribution =
@@ -180,20 +180,21 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                     [&](const auto &light, Var<std::uint32_t> &source_state) {
                         const auto bsdf = evaluate_bsdf(materials.features, material, surface, light.wi,
                                                         TransportMode::Radiance, materials.bsdf_candidates);
-                        if_(has_measure(bsdf.pdf, PdfMeasure::SolidAngle) & (maximum_component(bsdf.f) > 0.f), [&] {
-                            const auto shadow_origin =
-                                offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
-                            const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
-                            connect_emission_radiance(
-                                scene, materials, volumes, shadow_origin, light.wi, cone_width, shadow_spread,
-                                outgoing_medium(scene, hit, surface, light.wi, medium), source_state, invalid,
-                                options.statistics, shutter, [&](const auto &emitted) {
-                                    radiance =
-                                        radiance + scale(throughput * bsdf.f * emitted,
-                                                         absolute(dot3(surface.ns, light.wi)) *
-                                                             power_heuristic(light.pdf, bsdf.pdf) / light.pdf.value);
-                                });
-                        });
+                        if_(has_measure(mis_pdf(bsdf), PdfMeasure::SolidAngle) & (maximum_component(bsdf.f) > 0.f),
+                            [&] {
+                                const auto shadow_origin =
+                                    offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
+                                const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
+                                connect_emission_radiance(
+                                    scene, materials, volumes, shadow_origin, light.wi, cone_width, shadow_spread,
+                                    outgoing_medium(scene, hit, surface, light.wi, medium), source_state, invalid,
+                                    options.statistics, shutter, [&](const auto &emitted) {
+                                        radiance = radiance + scale(throughput * bsdf.f * emitted,
+                                                                    absolute(dot3(surface.ns, light.wi)) *
+                                                                        power_heuristic(light.pdf, mis_pdf(bsdf)) /
+                                                                        light.pdf.value);
+                                    });
+                            });
                     });
             });
         }
@@ -223,13 +224,13 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         apply_path_roulette(bounce, random, throughput, eta_scale);
         previous_position = surface.position;
         finite_selection_reference = surface.position;
-        previous_pdf = scattered.pdf;
+        previous_pdf = mis_pdf(scattered);
         direction = scale(scattered.wi, 1.f / sqrt(length_squared));
         if (volumes.has_emitters()) {
             emission_mis_weight = 1.f;
-            if_(has_measure(scattered.pdf, PdfMeasure::SolidAngle), [&] {
+            if_(has_measure(mis_pdf(scattered), PdfMeasure::SolidAngle), [&] {
                 emission_mis_weight = power_heuristic(
-                    scattered.pdf, volume::emission_direction_pdf(volumes, surface.position, direction, invalid));
+                    mis_pdf(scattered), volume::emission_direction_pdf(volumes, surface.position, direction, invalid));
             });
         }
         if (scene.has_medium_interfaces)

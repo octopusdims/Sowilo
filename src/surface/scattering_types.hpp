@@ -49,6 +49,9 @@ struct BsdfParameters {
 struct Evaluation {
     runes::float3 f{}; // Raw BSDF, without cosine or sampling-probability division.
     Pdf pdf{};         // Solid-angle density of the full proposal mixture.
+    // Optional MIS-only proxy. Never use this field to divide a throughput.
+    // Empty retains the exact-pdf convention of analytic BSDFs.
+    Pdf mis_density{};
 };
 
 struct Scatter {
@@ -61,6 +64,10 @@ struct Scatter {
     // eta_t/eta_i; reflection and opaque events keep 1 so Russian roulette can
     // undo the radiance-mode eta^2 correction.
     float eta{1.f};
+    Pdf mis_density{};
+    // Stochastic BSDFs need not expose a marginal PDF. Their event measure
+    // remains explicit; analytic BSDFs inherit it from pdf when this is None.
+    std::uint32_t event_measure{};
 };
 } // namespace sowilo
 
@@ -68,5 +75,5 @@ RUNES_STRUCT(sowilo::Surface, position, ng, ns, wo, uv, footprint_u, footprint_v
              raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch);
 RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, substrate_alpha,
              layer_albedo, phase_g, alpha_v);
-RUNES_STRUCT(sowilo::Evaluation, f, pdf);
-RUNES_STRUCT(sowilo::Scatter, wi, weight, pdf, flags, eta);
+RUNES_STRUCT(sowilo::Evaluation, f, pdf, mis_density);
+RUNES_STRUCT(sowilo::Scatter, wi, weight, pdf, flags, eta, mis_density, event_measure);

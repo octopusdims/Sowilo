@@ -21,14 +21,29 @@ constexpr ScatterFlags operator|(ScatterFlags a, ScatterFlags b) {
     return static_cast<ScatterFlags>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
 }
 
-inline Bool is_delta(const Scatter &s) { return has_measure(s.pdf, PdfMeasure::Discrete); }
+inline UInt scatter_measure(const Scatter &s) {
+    Var<std::uint32_t> measure = s.event_measure;
+    if_(measure.load() == static_cast<unsigned>(PdfMeasure::None), [&] { measure = s.pdf.measure; });
+    return measure.load();
+}
+inline Bool is_delta(const Scatter &s) { return scatter_measure(s) == static_cast<unsigned>(PdfMeasure::Discrete); }
+
+template <class Result> inline Pdf mis_pdf(const Result &s) {
+    Var<sowilo::Pdf> result = s.pdf;
+    if_(s.mis_density.measure != static_cast<unsigned>(PdfMeasure::None), [&] { result = s.mis_density; });
+    return result.load();
+}
 
 inline Bool transmits(const Scatter &s) {
     return (s.flags & static_cast<std::uint32_t>(ScatterFlags::Transmission)) != 0u;
 }
 
 inline Bool valid_scatter_pdf(const Scatter &s) {
-    return has_measure(s.pdf, PdfMeasure::Discrete) | has_measure(s.pdf, PdfMeasure::SolidAngle);
+    const auto measure = scatter_measure(s);
+    const auto density = mis_pdf(s);
+    return ((measure == static_cast<unsigned>(PdfMeasure::Discrete)) |
+            (measure == static_cast<unsigned>(PdfMeasure::SolidAngle))) &
+           (density.value > 0.f) & isfinite(density.value);
 }
 
 inline Scatter null_scatter() { return {}; }

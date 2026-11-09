@@ -533,12 +533,42 @@ void conductor_dielectric_values(Device &device) {
               " T=" + std::to_string(transmissions) + " TIR=" + std::to_string(inside_tir) + ")");
 }
 
+void stochastic_pdf_contract(Device &device) {
+    Kernel1D kernel = [](BufferRead<float4>, BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        Var<sowilo::Scatter> sample;
+        sample.wi = float3{0, 0, 1};
+        sample.weight = float3{.2f, .4f, .6f};
+        sample.flags = unsigned(ScatterFlags::Reflection);
+        sample.event_measure = unsigned(PdfMeasure::SolidAngle);
+        sample.mis_density = solid_angle_pdf(Float{.1f});
+        out.write(0u, sowilo::dsl::pack(sample.weight.load(), cast<float>(valid_scatter_pdf(sample.load()))));
+        out.write(1u, make_float4(sample.pdf.value.load(), mis_pdf(sample.load()).value,
+                                  cast<float>(is_delta(sample.load())), Float{0.f}));
+        sample.event_measure = unsigned(PdfMeasure::Discrete);
+        sample.mis_density = discrete_pdf(Float{1.f});
+        out.write(2u, make_float4(cast<float>(is_delta(sample.load())),
+                                  power_heuristic(mis_pdf(sample.load()), solid_angle_pdf(Float{10.f})),
+                                  cast<float>(valid_scatter_pdf(null_scatter())), Float{0.f}));
+    };
+    const auto v = run(device, kernel, {{}}, 1, 3);
+    near(v[0][0], .2, "MIS proxy never divides the complete stochastic weight");
+    near(v[0][3], 1, "stochastic sample is valid without a marginal PDF");
+    near(v[1][0], 0, "unknown marginal density stays absent");
+    near(v[1][1], .1, "separate MIS proxy is retained");
+    near(v[1][2], 0, "continuous stochastic sample classification");
+    near(v[2][0], 1, "delta stochastic sample classification");
+    near(v[2][1], 1, "delta sample never competes with a continuous light");
+    near(v[2][2], 0, "null sample stays invalid");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         named_record_contract(device);
+        stochastic_pdf_contract(device);
         bsdf_values(device);
         microfacet_boundaries(device);
         energy_conservation(device);
