@@ -11,6 +11,8 @@ sowilo_add_budgeted_test(sowilo.spectral_volume.${backend} RELEASE_TIMEOUT 180
     COMMAND sowilo_spectral_volume_tests ${backend})
 sowilo_add_budgeted_test(sowilo.spectral_grid_density.${backend} RELEASE_TIMEOUT 180
     COMMAND sowilo_spectral_grid_tests ${backend} density)
+sowilo_add_budgeted_test(sowilo.spectral_grid_fields.${backend} RELEASE_TIMEOUT 180
+    COMMAND sowilo_spectral_grid_tests ${backend} fields)
 add_test(NAME sowilo.compiler_reuse.${backend} COMMAND sowilo_compiler_reuse_tests ${backend})
 add_test(NAME sowilo.material_candidates.${backend} COMMAND sowilo_material_tests ${backend} candidates)
 foreach(suite IN ITEMS film_response numerical_diagnostics camera sampling matte bsdf conductor dielectric coated_diffuse

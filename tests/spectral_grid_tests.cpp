@@ -2,6 +2,8 @@
 #include "medium/density_grid.hpp"
 #include "scene/volume_resources.hpp"
 #include "test_device.hpp"
+#include "transport/emission_tracking.hpp"
+#include "transport/phase_mixture.hpp"
 #include "transport/segment_result.hpp"
 #include "transport/transmittance.hpp"
 #include <nanovdb/math/SampleFromVoxels.h>
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 
@@ -408,6 +411,254 @@ void density(const Device &device, const SpectralResources &spectra, unsigned sa
     grid_collision_and_source(device, spectra, fixture, samples);
 }
 
+double hg(double g, double cosine) {
+    const double d = 1. + g * g - 2. * g * cosine;
+    return (1. - g * g) / (4. * std::numbers::pi * d * std::sqrt(d));
+}
+
+void spectral_bound_diagnostics(const Device &device, const SpectralResources &spectra) {
+    const GridRamp fixture;
+    const auto volumes = fixture.upload(device);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const SpectralContext spectral{spectra, {Float{500.f}}};
+        const auto ray = grid_ray(UInt{0u});
+        const Float limit = ray_length, t = 4.f;
+        volume::Walker walker(volumes, ray.origin, ray.direction, limit, UInt{0u}, false, nullptr,
+                              volume::QueryRole::Transport, &spectral);
+        auto interval = walker.interval(t, limit);
+        if_(lane == 1u, [&] {
+            interval.heterogeneous_extinction_minimum.store(runes::float3{});
+            interval.heterogeneous_extinction_bound.store(splat(Float{.03125f}));
+        });
+        if_(lane == 2u, [&] {
+            interval.heterogeneous_extinction_minimum.store(splat(Float{.125f}));
+            interval.heterogeneous_extinction_bound.store(splat(Float{.25f}));
+        });
+        if_(lane >= 3u, [&] {
+            Var<float> constant = 0.f;
+            if_(lane == 4u, [&] { constant.store(.0625f); });
+            interval.heterogeneous_extinction_minimum.store(splat(constant.load()));
+            interval.heterogeneous_extinction_bound.store(splat(constant.load()));
+        });
+        Var<unsigned> setup_error = 0u, shadow_error = 0u, transport_error = 0u;
+        const auto tracking = volume::tracking_segment(interval, TransmittanceKind::ResidualRatio,
+                                                       volume::ResidualControl::Paper, setup_error, 1.f, true);
+        // Probe the real grid point directly, including the deliberately
+        // invalid zero-rate interval, so diagnosis does not depend on RNG.
+        (void)volume::checked_residual(walker, interval, tracking.control.load(), t, shadow_error);
+        (void)volume::checked_spatial_event(walker, interval, t, transport_error);
+        out.write(lane, make_float4(tracking.candidate_rate.load(), cast<float>(setup_error.load()),
+                                    cast<float>(shadow_error.load()), cast<float>(transport_error.load())));
+    };
+    const auto values = run(device, kernel, 5);
+    for (unsigned i = 0; i < values.size(); ++i) {
+        const auto row = values[i];
+        const auto error = numerical_checks && i >= 1 && i <= 3
+                               ? volume_failure_flag | failure_bit(NumericalFailure::VolumeExtinctionBounds)
+                               : 0u;
+        check((row[0] == 0.f) == (i >= 3) && row[1] == 0.f && row[2] == float(error) && row[3] == float(error),
+              "spectral lower, upper or zero-rate bound diagnostic lost its classification");
+    }
+}
+
+void spatial_fields(const Device &device, const SpectralResources &spectra, unsigned samples) {
+    GridRamp fixture;
+    auto attribute_grid = grid_values(4, 4, 8, [](int, int, int z) { return .125f * z; });
+    auto stretch = identity_matrix<4>();
+    stretch(2, 2) = 2.f;
+    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(attribute_grid, density_frame * stretch));
+    const auto signal = field_grid({asset});
+    auto material = std::make_shared<MediumMaterial>();
+    material->extinction_field =
+        field_rgb(field_remap(signal, .5f, .125f), field_remap(signal, 1.f, .25f), field_remap(signal, 2.f, .125f));
+    material->albedo = field_color_ramp(signal, {{0.f, {0.f, 1.f, 0.f}}, {1.f, {1.f, 0.f, 0.f}}});
+    auto phase = std::make_shared<MediumPhase>();
+    phase->kind = PhaseKind::DualHg;
+    phase->g1 = field_remap(signal, .5f, .25f);
+    phase->g2 = field_remap(signal, -.5f, -.25f);
+    phase->weight = field_scalar_ramp(signal, {{0.f, .25f}, {1.f, .75f}});
+    material->phase = phase;
+    fixture.media[0].sigma_a_spectrum.reset();
+    fixture.media[0].material = material;
+    const auto volumes = upload_compact_volumes(device, std::span{fixture.media}.first(1),
+                                                std::span{fixture.regions}.first(1), nullptr, ColorMode::Spectral);
+    Kernel1D queries = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const auto ray = grid_ray(UInt{0u});
+        const Float limit = ray_length, t = 3.f + 2.f * cast<float>(lane % 3u);
+        const SpectralContext spectral{spectra, {550.f + 50.f * cast<float>(lane / 3u)}};
+        volume::Walker walker(volumes, ray.origin, ray.direction, limit, UInt{0u}, false, nullptr,
+                              volume::QueryRole::Transport, &spectral);
+        const auto interval = walker.interval(t, limit);
+        const auto coefficients = walker.coefficients(t);
+        volume::PhaseMixture mixture(volumes, volume::RayPoint{ray.origin, ray.direction, t, limit}, UInt{0u}, true,
+                                     &spectral);
+        const Float3 incoming = float3{0, 0, 1}, outgoing = float3{.8f, 0, .6f};
+        const auto evaluated = mixture.evaluate(incoming, outgoing);
+        const auto moment = mixture.proposal_first_moment(incoming);
+        out.write(2u * lane,
+                  make_float4(extract<0>(coefficients.extinction.load()), extract<0>(coefficients.scattering.load()),
+                              extract<0>(coefficients.absorption.load()), evaluated.pdf.value));
+        out.write(2u * lane + 1u,
+                  make_float4(extract<0>(interval.heterogeneous_extinction_minimum.load()),
+                              extract<0>(interval.heterogeneous_extinction_bound.load()), extract<2>(moment.direction),
+                              extract<0>(mixture.scattering_coefficient())));
+    };
+    const auto values = run(device, queries, 9, 2);
+    for (unsigned lane = 0; lane < 9; ++lane) {
+        const double z = 1. + 2. * (lane % 3u), s = z / 16., wavelength = .5 * (lane / 3u);
+        const double extinction = .5 * (.25 + .125 * z) * std::lerp(.25 + s, .125 + .5 * s, wavelength);
+        const double albedo = std::lerp(1. - s, s, wavelength);
+        const double g = .25 + .5 * s, weight = .25 + .5 * s;
+        const auto p = values[2u * lane], b = values[2u * lane + 1u];
+        near(p[0], extinction, 2e-6, "independent affine extinction field times spectral grid density");
+        near(p[1], extinction * albedo, 2e-6, "independently lifted spatial albedo");
+        near(p[2], extinction * (1. - albedo), 2e-6, "spatial absorption");
+        near(p[3], weight * hg(g, .6) + (1. - weight) * hg(-g, .6), 3e-6, "spatial dual HG mixture");
+        near(b[2], g * (2. * weight - 1.), 3e-6, "spatial phase first moment");
+        near(b[3], p[1], 1e-7, "phase and transport disagree on the scattering coefficient");
+        check(b[0] <= p[0] && p[0] <= b[1], "spatial field escaped its density-cell spectral enclosure");
+    }
+
+    Kernel1D collision = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const SpectralContext spectral{spectra, {Float{600.f}}};
+        const Float3 origin = float3{7.5f, 3, 3}, direction = float3{0, 0, -1}, incident = float3{1, 1, 1};
+        Var<unsigned> invalid = 0u;
+        const auto segment = volume::sample_collision_segment(volumes, origin, direction, Float{4.f}, incident,
+                                                              sampling::pcg_hash(lane + 131u), invalid, UInt{0u},
+                                                              nullptr, nullptr, false, &spectral);
+        const auto scattered = segment.continuation.collision.scattered.load();
+        out.write(lane, make_float4(extract<0>(segment.continuation.throughput.load()), cast<float>(scattered),
+                                    cast<float>(invalid.load()), Float{0.f}));
+    };
+    std::array<Moments, 2> moments;
+    for (const auto row : run(device, collision, samples)) {
+        check(row[2] == 0.f, "spatial weighted collision raised a numerical failure");
+        moments[0].add(row[1] > 0.f ? row[0] : 0.f);
+        moments[1].add(row[1] == 0.f ? row[0] : 0.f);
+    }
+    // At 600 nm albedo is .5. The independently lifted extinction is
+    // .1875 + .75 * z/16, and the scaled density is .125 + .0625*z.
+    const auto optical_depth = [](double z) {
+        return .125 * .1875 * z + (.125 * .75 / 16. + .0625 * .1875) * z * z / 2. + .0625 * .75 / 16. * z * z * z / 3.;
+    };
+    const double tr = std::exp(optical_depth(1.) - optical_depth(5.));
+    moments[0].expect(samples, .5 * (1. - tr), "spatial field weighted scatter");
+    moments[1].expect(samples, tr, "spatial field weighted escape");
+}
+
+void albedo_only_shadow(const Device &device, const SpectralResources &spectra) {
+    const auto source = grid_values(2, 2, 5, [](int, int, int z) { return .125f * z; });
+    const auto asset = std::make_shared<FieldAsset>(prepare_field_asset(source, identity_matrix<4>()));
+    auto material = std::make_shared<MediumMaterial>();
+    material->extinction_spectrum = SpectralCurve{{{360, .25f}, {830, .25f}}};
+    material->albedo = field_color_ramp(field_grid({asset}), {{0.f, {}}, {1.f, {1.f, 1.f, 1.f}}});
+    const std::array media{Medium{.kind = MediumKind::Homogeneous, .material = material}};
+    const std::array regions{Volume{.bounds = {{-1, -1, 0}, {2, 2, 5}}}};
+    const auto volumes = upload_compact_volumes(device, media, regions, nullptr, ColorMode::Spectral);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const SpectralContext spectral{spectra, {450.f + 100.f * cast<float>(lane)}};
+        const Float3 origin = float3{0, 0, 1}, direction = float3{0, 0, 1};
+        Var<unsigned> invalid = 0u;
+        volume::QueryStatistics stats;
+        stats.candidate_events.emplace(0u);
+        const auto tr = volume::transmittance(volumes, origin, direction, Float{3.f}, UInt{131u}, invalid, UInt{0u}, {},
+                                              {.statistics = &stats}, &spectral);
+        out.write(lane, make_float4(extract<0>(tr), cast<float>(stats.extinction_queries.load()),
+                                    cast<float>(stats.candidate_events->load()), cast<float>(invalid.load())));
+    };
+    for (const auto row : run(device, kernel, 3)) {
+        near(row[0], std::exp(-.75), 1e-6, "spatial albedo must not make constant extinction stochastic");
+        check(row[1] == 0.f && row[2] == 0.f && row[3] == 0.f,
+              "albedo-only variation inflated extinction queries or candidate rate");
+    }
+}
+
+void independent_source_grid(const Device &device, const SpectralResources &spectra, unsigned samples) {
+    GridRamp fixture;
+    auto source = grid_values(1, 1, 1, [](int, int, int) { return 1.f; });
+    const auto source_frame = matrix_from_rows<4>({1, 0, 0, 20, 0, 1, 0, 0, 0, 0, -2, 3, 0, 0, 0, 1});
+    auto medium = fixture.media[0];
+    medium.sigma_a_spectrum = SpectralCurve{{{435, .25f}, {475, .25f}}};
+    medium.emission_spectrum = SpectralCurve{{{435, 0}, {455, 2}, {475, 0}}};
+    medium.emission_grid = std::make_shared<DensityGrid>(prepare_density_grid(source, source_frame));
+    const auto regions = std::array{fixture.regions[0]};
+    const auto volumes = upload_compact_volumes(device, std::array{medium}, regions, nullptr, ColorMode::Spectral);
+    check(volumes.region_count() == 2 && volumes.emitter_count() == 1,
+          "independent emitter split lost or duplicated support");
+    medium.density_scale = 0.f;
+    const auto source_only = upload_compact_volumes(device, std::array{medium}, regions, nullptr, ColorMode::Spectral);
+    check(source_only.region_count() == 1 && source_only.emitter_count() == 1,
+          "zero density_scale removed the independently placed native source");
+
+    Kernel1D check_split = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const SpectralContext spectral{spectra, {Float{455.f}}};
+        const auto source = lane == 0u;
+        Var<runes::float3> origin = float3{7.5f, 3, 6};
+        Var<float> point = 4.f;
+        if_(source, [&] {
+            origin.store(float3{24, 3, 2.5f});
+            point.store(2.f);
+        });
+        const Float3 direction = float3{0, 0, -1};
+        const Float limit = 11.f;
+        volume::Walker walker(volumes, origin.load(), direction, limit, UInt{0u}, true, nullptr,
+                              volume::QueryRole::Transport, &spectral);
+        const auto interval = walker.interval(point.load(), limit);
+        const auto values = walker.coefficients(point.load());
+        out.write(lane, make_float4(extract<0>(values.extinction.load()), extract<0>(values.emission.load()),
+                                    interval.extinction_majorant.load(), interval.candidate_rate.load()));
+    };
+    const auto split = run(device, check_split, 2);
+    near(split[0][0], 0., 0., "native absorption leaked into the source-only record");
+    near(split[0][1], 2., 0., "independent source must ignore density_scale and use its own transform");
+    check(split[0][2] == 0.f && split[0][3] > 0.f,
+          "source proposal must supply candidates without inventing extinction");
+    near(split[1][0], .0625, 1e-7, "density record lost its native absorption");
+    near(split[1][1], 0., 0., "native source leaked into the transport-only record");
+
+    Kernel1D integral = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        Var<float> nm = 455.f;
+        if_(lane >= samples, [&] { nm.store(550.f); });
+        const SpectralContext spectral{spectra, {nm.load()}};
+        const Float3 origin = float3{24, 3, 2.5f}, direction = float3{0, 0, -1};
+        const Float limit = 4.f;
+        Var<unsigned> invalid = 0u;
+        Var<runes::float3> beta = float3{1, 1, 1};
+        const auto seed = sampling::pcg_hash(lane + 167u);
+        const auto j = volume::emission_integral(source_only, origin, direction, limit, beta, seed, invalid, UInt{0u},
+                                                 nullptr, &spectral);
+        volume::QueryStatistics queries;
+        queries.candidate_events.emplace(0u);
+        const auto tr = volume::transmittance(source_only, origin, direction, limit, seed, invalid, UInt{0u}, {},
+                                              {.statistics = &queries}, &spectral);
+        out.write(lane, make_float4(extract<0>(j), extract<0>(beta.load()), extract<0>(tr),
+                                    cast<float>(invalid.load() | queries.candidate_events->load())));
+    };
+    const auto values = run(device, integral, 2 * samples);
+    Moments estimate;
+    for (unsigned i = 0; i < values.size(); ++i) {
+        const auto row = values[i];
+        check(row[1] == 1.f && row[2] == 1.f && row[3] == 0.f, "source-only region changed shadow transmittance");
+        if (i < samples)
+            estimate.add(row[0]);
+        else
+            check(row[0] == 0.f, "independent emission invented off-band radiance");
+    }
+    // The centre ray crosses the two linear halves of a one-voxel tent.
+    estimate.expect(samples, 2., "independent source integral over the full interpolation halo");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -416,10 +667,17 @@ int main(int argc, char **argv) {
         const auto device = sowilo::test::device(backend);
         const auto spectra = prepare_spectral_resources(device);
         const auto samples = backend == "interpreter" ? 1024u : 4096u;
-        if (argc > 2 && std::string_view(argv[2]) != "density")
+        const std::string_view test = argc > 2 ? argv[2] : "density";
+        if (test == "density")
+            density(device, spectra, samples);
+        else if (test == "fields") {
+            spectral_bound_diagnostics(device, spectra);
+            spatial_fields(device, spectra, samples);
+            albedo_only_shadow(device, spectra);
+            independent_source_grid(device, spectra, samples);
+        } else
             throw std::invalid_argument("unknown spectral grid test");
-        density(device, spectra, samples);
-        std::cout << "spectral grid density checks passed\n";
+        std::cout << "spectral grid " << test << " checks passed\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -194,10 +194,10 @@ records survive validation. Backend allocation requirements are handled by Runes
 ## Spectral homogeneous media
 
 With `integrator.color_mode` set to `"spectral"`, a camera path uses its sampled
-wavelength for homogeneous absorption, scattering, shadow transmittance and
+wavelength for volume absorption, scattering, shadow transmittance and
 emission. This applies to placed volumes, the camera medium and mesh medium
-interfaces. Supported named volume materials have constant coefficients and
-constant HG, dual HG or Rayleigh phase parameters. The scattering coefficients
+interfaces. Named volume materials support constant and spatial coefficients
+and HG, dual HG or Rayleigh phase distributions. The scattering coefficients
 at the sampled wavelength weight the phase mixture in overlapping media.
 
 The legacy `sigma_a`, `sigma_s` and `emission` inputs and the named material
@@ -220,16 +220,21 @@ absorption and scattering retain their inverse-world-metre units.
 ### Spectral density grids
 
 A `type:"grid"` medium multiplies its per-unit optical coefficients and ordinary
-emission by NanoVDB density and `density_scale`. It accepts both RGB input and
-native curves, with constant per-unit coefficients and phase parameters. The
-path evaluates coefficients and density at each candidate point. For shadow
+emission by NanoVDB density and `density_scale`. It accepts constant RGB inputs,
+native curves and the existing spatial RGB material fields. The path evaluates
+coefficients and density at each candidate point. For shadow
 transmittance, `dt`, `rt` and `rrt` use bounds at the same sampled wavelength.
 The existing density hierarchy supplies conservative bounds through the
 trilinear support halo and under affine placement.
 
-Independent emission grids, temperature grids and spatially varying material
-fields require RGB mode. Rayleigh describes the angular distribution. Use the
-scattering coefficient to author any wavelength dependence.
+Spatial extinction and albedo are evaluated through the existing field program
+before conversion at the sampled wavelength. This also works on a homogeneous
+density. An independent `emission_grid` modulates ordinary RGB or native
+spectral emission over its own support, including locations outside the
+transport density grid.
+
+Temperature grids require RGB mode. Rayleigh describes the angular
+distribution. Use the scattering coefficient to author any wavelength dependence.
 
 ## Spatial volume materials
 

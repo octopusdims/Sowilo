@@ -1242,6 +1242,21 @@ void test_volume_materials(const std::filesystem::path &temp) {
               parsed.volume_fields[3]->binding.asset ==
                   std::static_pointer_cast<const FieldAsset>(parsed.media[0].grid),
           "density/emission/temperature/property roles share canonical asset");
+    parsed.media[0].temperature_grid.reset();
+    validate_scene_color_mode(parsed, ColorMode::Spectral);
+    {
+        auto conflict = parsed;
+        auto material = std::make_shared<MediumMaterial>(*parsed.media[0].material);
+        material->albedo_spectrum = SpectralCurve{{{360.f, .5f}, {830.f, .5f}}};
+        conflict.media[0].material = std::move(material);
+        try {
+            validate_scene_color_mode(conflict, ColorMode::Spectral);
+            throw std::runtime_error("spectral mode accepted two volume albedo inputs");
+        } catch (const std::invalid_argument &error) {
+            check(std::string_view(error.what()).contains("conflicts with a spatial RGB albedo"),
+                  "spectral mode reports conflicting native and spatial albedo inputs");
+        }
+    }
     document["media"][0] = {{"id", "fog"},
                             {"type", "homogeneous"},
                             {"material", "smoke"},
@@ -1282,13 +1297,7 @@ void test_volume_materials(const std::filesystem::path &temp) {
               near(physical->phase->g2->constant_value()[0], -.3f),
           "dual HG retains two scalar lobes and a shared spatial weight");
     parsed.media[0].temperature_grid.reset();
-    try {
-        validate_scene_color_mode(parsed, ColorMode::Spectral);
-        throw std::runtime_error("spectral mode accepted spatial extinction");
-    } catch (const std::invalid_argument &error) {
-        check(std::string_view(error.what()).contains("spatial volume extinction in medium 'fog'"),
-              "spectral mode reports unsupported spatial extinction");
-    }
+    validate_scene_color_mode(parsed, ColorMode::Spectral);
     const auto stage_two = document;
     auto invalid_stage_two = [&](std::string_view expected) {
         rejects([&] { (void)load(); }, expected);

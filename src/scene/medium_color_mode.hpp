@@ -26,24 +26,7 @@ inline void validate_medium_color_mode(const Medium &medium, ColorMode mode) {
         throw std::invalid_argument(prefix + "a density grid on a homogeneous medium" + suffix);
     if (medium.kind != MediumKind::Homogeneous && medium.kind != MediumKind::Grid)
         throw std::invalid_argument(prefix + "spectral coefficients on a vacuum medium" + suffix);
-    if (medium.emission_grid) throw std::invalid_argument(prefix + "emission_grid" + suffix);
     if (medium.temperature_grid) throw std::invalid_argument(prefix + "temperature_grid" + suffix);
-    if (medium.material) {
-        const auto &material = *medium.material;
-        auto require_constant = [&](const VolumeFieldRef &field, const char *role) {
-            if (!field || !field->constant()) throw std::invalid_argument(prefix + "spatial volume " + role + suffix);
-        };
-        if (material.extinction_field) require_constant(material.extinction_field, "extinction");
-        require_constant(material.albedo, "albedo");
-        if (!material.phase) require_constant(material.anisotropy, "anisotropy");
-        else if (material.phase->kind != PhaseKind::Rayleigh) {
-            require_constant(material.phase->g1, "phase g1");
-            if (material.phase->kind == PhaseKind::DualHg) {
-                require_constant(material.phase->g2, "phase g2");
-                require_constant(material.phase->weight, "phase weight");
-            }
-        }
-    }
     validate_medium_spectra(medium);
 }
 
