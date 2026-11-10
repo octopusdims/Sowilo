@@ -37,6 +37,13 @@ struct MaterialMix {
     float amount{};
     TextureProgram texture{};
 };
+
+struct MaterialSpectra {
+    // Each pair gives the offset and count in the shared knot buffer.
+    runes::uint2 color{}, transmittance{}, eta{}, k{};
+    float dispersion{};
+    bool conductor_reflectance{};
+};
 } // namespace sowilo
 
 RUNES_STRUCT(sowilo::MaterialCoefficients, color, absorption, alpha, eta, thickness, kind);
@@ -45,3 +52,4 @@ RUNES_STRUCT(sowilo::MaterialAxes, roughness, u, v);
 RUNES_STRUCT(sowilo::MaterialMapping, normal, bump);
 RUNES_STRUCT(sowilo::MaterialTransmission, color, scale, texture);
 RUNES_STRUCT(sowilo::MaterialMix, first, second, amount, texture);
+RUNES_STRUCT(sowilo::MaterialSpectra, color, transmittance, eta, k, dispersion, conductor_reflectance);

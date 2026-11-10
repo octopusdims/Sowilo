@@ -143,6 +143,18 @@ Vec3 color(const Json &value, const std::string &where, bool reflectance) {
         fail(where, reflectance ? "reflectance must be in [0,1]" : "components must be nonnegative");
     return v;
 }
+SpectralCurve spectral_curve(const Json &value, const std::string &where) {
+    fields(value, {"samples"}, where);
+    const auto &samples = required(value, "samples", where);
+    const auto path = where + "/samples";
+    if (!samples.is_array()) fail(path, "expected wavelength/value pairs");
+    SpectralCurve curve;
+    curve.knots.reserve(samples.size());
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        curve.knots.push_back(vec2(samples[i], path + "/" + std::to_string(i)));
+    guarded([&] { validate_spectral_curve(curve); }, path);
+    return curve;
+}
 const Json &list(const Json &value, std::string_view key, const std::string &where) {
     static const Json empty = Json::array();
     if (!value.contains(key)) return empty;

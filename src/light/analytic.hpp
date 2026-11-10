@@ -1,7 +1,9 @@
 #pragma once
 #include "core/math.hpp"
+#include "core/spectral_curve.hpp"
 #include <numbers>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace sowilo {
@@ -12,6 +14,7 @@ struct AnalyticLight {
     Vec3 position{}, direction{0, 0, 1}, intensity{1, 1, 1};
     // Cone half angles in degrees. Direction points from the light into the scene.
     float inner_angle{20.f}, outer_angle{30.f};
+    std::optional<SpectralCurve> intensity_spectrum;
 };
 inline void validate_analytic_light(const AnalyticLight &light) {
     if (light.kind != AnalyticLightKind::Point && light.kind != AnalyticLightKind::Spot &&

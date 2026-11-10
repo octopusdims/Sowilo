@@ -7,14 +7,24 @@
 
 namespace sowilo::path_tracing {
 
-Float roulette_survival(V3 throughput, F eta_scale) {
-    const auto weight = volume::absolute_max_component(scale(throughput, eta_scale));
+namespace {
+Float roulette_survival_for_weight(F weight) {
     Var<float> survival = 1.f;
     if_(weight < roulette_full_survival_threshold, [&] { survival.store(max(weight, roulette_min_survival)); });
     return survival.load();
 }
+} // namespace
 
-void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
+Float roulette_survival(V3 throughput, F eta_scale) {
+    return roulette_survival_for_weight(volume::absolute_max_component(scale(throughput, eta_scale)));
+}
+Float roulette_survival(F throughput, F eta_scale) {
+    return roulette_survival_for_weight(absolute(throughput * eta_scale));
+}
+
+template <class Color>
+void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
+    constexpr bool spectral_mode = std::is_same_v<Color, float>;
     const auto &camera = context.resources.camera;
     const auto &camera_settings = context.resources.camera_settings;
     const auto &camera_medium = context.resources.camera_medium;
@@ -110,12 +120,23 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
         Var<runes::float2> lens = runes::float2{.5f, .5f};
         sampler.event("lens");
         if (thin_lens) lens.store(sampler.next_2d());
+        std::optional<SpectralContext> spectral;
+        if constexpr (spectral_mode) {
+            sampler.event("wavelength");
+            spectral.emplace(context.resources.spectral, sample_wavelength(sampler.next_1d()));
+        }
         const auto primary = camera_ray(camera_settings.kind, camera, x, y, UInt{width}, UInt{height}, jitter_x,
                                         jitter_y, thin_lens, extract<0>(lens.load()), extract<1>(lens.load()));
         Var<runes::float3> origin = primary.ray.origin, direction = primary.ray.direction;
         const auto velocity = camera_settings.velocity;
         if (!is_zero(velocity)) origin.store(origin.load() + scale(Float3{(velocity)}, time.load()));
-        Var<runes::float3> radiance = runes::float3{}, throughput = runes::float3{1, 1, 1};
+        constexpr auto unit_throughput = [] {
+            if constexpr (spectral_mode)
+                return 1.f;
+            else
+                return runes::float3{1, 1, 1};
+        }();
+        Var<Color> radiance = Color{}, throughput = unit_throughput;
         Var<float> eta_scale = 1.f;
         Var<std::uint32_t> medium = camera_medium;
         Var<float> cone_width = primary.cone_width, cone_spread = primary.cone_spread;
@@ -131,25 +152,26 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
         // max_depth counts real surface and volume scattering events. The additional terminal
         // ray still evaluates emission/environment, completing both MIS strategies.
         Var<std::uint32_t> bounce = 0u;
-        const PathStateRefs state{scene,
-                                  sampler,
-                                  invalid,
-                                  medium,
-                                  bounce,
-                                  origin,
-                                  direction,
-                                  radiance,
-                                  throughput,
-                                  previous_position,
-                                  finite_selection_reference,
-                                  eta_scale,
-                                  cone_width,
-                                  cone_spread,
-                                  emission_mis_weight,
-                                  previous_pdf,
-                                  debug,
-                                  filter_weight,
-                                  shutter};
+        const BasicPathStateRefs<Color> state{scene,
+                                              sampler,
+                                              invalid,
+                                              medium,
+                                              bounce,
+                                              origin,
+                                              direction,
+                                              radiance,
+                                              throughput,
+                                              previous_position,
+                                              finite_selection_reference,
+                                              eta_scale,
+                                              cone_width,
+                                              cone_spread,
+                                              emission_mis_weight,
+                                              previous_pdf,
+                                              debug,
+                                              filter_weight,
+                                              shutter,
+                                              spectral ? &*spectral : nullptr};
         while_([&] { return bounce.load() <= max_depth; },
                [&] {
                    const auto random =
@@ -159,7 +181,7 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
                                                    cone_width.load(), cone_spread.load(), random.cutout_raw.load(),
                                                    shutter);
                    Var<std::uint32_t> volume_shadow_seed = 0u;
-                   record_volume(context, record, state, hit, random, volume_shadow_seed);
+                   if constexpr (!spectral_mode) record_volume(context, record, state, hit, random, volume_shadow_seed);
                    if_(!hit.hit, [&] {
                        if (lights.count) {
                            Var<float> weight = 1.f;
@@ -170,8 +192,10 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
                            });
 
                            radiance.store(radiance.load() +
-                                          scale(throughput.load() * environment_radiance(lights, direction.load()),
-                                                weight.load()));
+                                          scale_path_color<Color>(throughput.load() *
+                                                                      path_color<Color>(environment_radiance(
+                                                                          lights, direction.load(), state.spectral)),
+                                                                  weight.load()));
                        }
                        break_();
                    });
@@ -181,7 +205,13 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
         // Path termination preserves prior contributions. Check once for
         // non-finite radiance, sensor response and accumulation overflow.
 
-        const auto valid = sum.add(scale(film_response(response, radiance.load()), filter_weight));
+        const auto film_value = [&] {
+            if constexpr (spectral_mode)
+                return spectral_film_response(response, spectral->resources, spectral->wavelength, radiance.load());
+            else
+                return film_response(response, radiance.load());
+        }();
+        const auto valid = sum.add(scale(film_value, filter_weight));
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !valid);
         if (debug.enabled) {
             const auto aov_valid = diagnostic_sums[0].add(scale(debug.color.load(), filter_weight));
@@ -190,6 +220,20 @@ void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums
         if constexpr (numerical_checks) numerical_status.store(numerical_status.load() | invalid.load());
     });
     store_sample_sums();
+}
+
+void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
+    const bool has_spectral_resources = !context.resources.spectral.observer.empty();
+    if (context.settings.color_mode == ColorMode::Spectral) {
+        if (!has_spectral_resources || !context.resources.volumes.empty())
+            throw std::invalid_argument(
+                "surface spectral rendering requires spectral resources and no participating volumes");
+        trace_paths_mode<float>(context, sums, batch);
+    } else {
+        if (context.settings.color_mode != ColorMode::Rgb || has_spectral_resources)
+            throw std::invalid_argument("path color mode does not match prepared resources");
+        trace_paths_mode<runes::float3>(context, sums, batch);
+    }
 }
 
 } // namespace sowilo::path_tracing

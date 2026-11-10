@@ -14,6 +14,14 @@ published by the International Commission on Illumination (CIE), 2019, under
 Sowilo selects the 360–830 nm samples at 5 nm intervals directly from the
 official 1 nm CSV and arranges them as XYZ triples.
 
+`tools/third_party/rgb2spec_opt.cpp` is a modified copy of PBRT-v4's standalone
+RGB2Spec optimizer, copyright Matt Pharr, Wenzel Jakob, and Greg Humphreys,
+under [Apache 2.0](licenses/Apache-2.0.txt). The original source snapshot has
+SHA-256 `f157cf4ee6ceabd43122776199a751f07ad45dba16abafc05abb0cf97a3569ec`.
+Sowilo retains the optimizer's normalized wavelength coefficients and packs
+its 64³ sRGB grid and D65 samples in `src/core/rgb2spec_data.inl`. See
+`tools/generate_rgb2spec.py` for the offline regeneration procedure.
+
 ## Automatic bootstrap dependencies
 
 The default source build additionally downloads zlib 1.3.1 (zlib license),

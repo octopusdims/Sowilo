@@ -15,13 +15,45 @@ emission fields, coefficient units and OpenVDB/NanoVDB restrictions
 are documented in [volume rendering](volumes.md).
 
 `integrator` accepts the render setup otherwise supplied by command-line flags:
-`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `transmittance`,
+`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode`, `transmittance`,
 `volume_statistics`. Transmittance accepts `dt`, `rt` or `rrt`. Volume collision
 sampling, phase directions and bounds-fitted constant control are fixed; the
 former single-value properties are rejected and should be removed from scenes.
 Unsupported values and properties are errors, including disabled experimental
 properties. Omitted fields keep the command-line defaults. A present
 command-line flag replaces the scene value.
+
+### Spectral surfaces and lights
+
+Set `integrator.color_mode` to `"spectral"` to trace one wavelength per camera
+sample over 360–830 nm. `--color-mode rgb|spectral` overrides the scene setting.
+Omitting both selects RGB. The effective mode is also checked by `--validate`.
+The spectral mode accepts existing RGB surface and lighting inputs through
+role-specific reconstruction. Beauty remains linear sRGB before display processing.
+
+On supported material and light parameters, replace the RGB array with a sampled curve.
+
+```json
+{"id":"paint","type":"matte","color":{"samples":[[420,0.1],[520,0.75],[720,0.2]]}}
+{"id":"lamp","type":"area","radiance":{"samples":[[520,0],[530,3],[540,0]]}}
+{"id":"glass","type":"dielectric","ior":1.5,"abbe_number":50}
+```
+
+Each curve has at least two finite wavelength/value pairs, with strictly increasing
+wavelengths in nanometres and nonnegative values. Curves interpolate linearly
+and evaluate to zero outside their authored range. Surface `color`, diffuse
+`transmittance` and coated conductor `reflectance` curves are bounded by 1 and
+replace the corresponding color texture input. Conductor and coated conductor
+accept paired `eta` and `k` curves spanning the entire 360–830 nm interval.
+Every `eta` value must be positive. Area `radiance`, point and spot `intensity`,
+and directional `irradiance` accept unbounded nonnegative curves.
+
+`abbe_number` enables dispersion for a standalone smooth or rough `dielectric`.
+`ior` is the refractive index at 587.56 nm and the Abbe number must be positive.
+Explicit medium boundaries and children of mixtures or layered materials use
+scalar IOR. Native spectral parameters require
+spectral mode. Spectral mode accepts vacuum and homogeneous media with zero
+extinction and emission. Participating media and referenced grids require RGB mode.
 
 `film` may also name the beauty output and its display: `file` (relative to the
 scene, ending in ppm, pfm, exr or png), `tone` (`standard` or `reinhard`),

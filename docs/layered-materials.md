@@ -2,10 +2,10 @@
 
 The `layered` surface is a local parallel stack of arbitrary finite length. See
 [scene syntax](scenes.md) for the input contract. All dimensions inside a slab
-are optical: extinction is one and RGB albedo supplies the scattering fraction.
-This implementation retains RGB, the existing leaf BSDF formulas and local UV
-lookup. It adds no thin-film interference, spectral transport or coating-specific
-anisotropy model.
+are optical. Extinction is one and albedo supplies the scattering fraction.
+RGB and spectral modes share the leaf BSDF formulas and local UV lookup.
+Spectral mode evaluates the slab albedo and both layer walks at the camera
+path's wavelength. The stack uses geometric optics with fixed interface IORs.
 
 ## Transport and composition
 
@@ -20,7 +20,7 @@ internal reflection. Matching active Mix occurrences in two prefixes have their
 probability divided out once at the connection.
 
 An analog walk samples interface reflection/transmission and HG free flights
-until it exits either side. RGB collision albedo, absorption and the existing
+until it exits either side. Collision albedo, absorption and the existing
 leaf throughput weights accumulate directly. After four non-identity scattering
 events, roulette uses `clamp(max(beta) * eta^2, .05, .95)` in radiance mode and
 `clamp(max(beta), .05, .95)` in importance mode. Survivors divide by that

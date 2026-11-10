@@ -1,4 +1,5 @@
 #include "scene/scene.hpp"
+#include "scene/spectral_validation.hpp"
 #include "app/render.hpp"
 #include "app/device.hpp"
 #include "app/film_output.hpp"
@@ -161,6 +162,8 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         log.open(outputs.log);
         log.record("INFO", "stage", "validate_plan completed in " + std::to_string(validation_ms) + " ms");
         log.record("INFO", "stage", "load_scene completed in " + stages["load_scene"].dump() + " ms");
+        current = "validate_color_mode";
+        validate_scene_color_mode(host, o.color_mode);
         Json configuration = render_configuration(o, host, outputs);
         const auto output_manifest = render_output_manifest(outputs);
         log.record("INFO", "config", configuration.dump());

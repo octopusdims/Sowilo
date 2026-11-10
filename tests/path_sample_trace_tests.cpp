@@ -16,6 +16,7 @@ unsigned event_id(std::string_view name) {
     for (unsigned i = 0; i != events.size(); ++i)
         if (events[i] == name) return i;
     if (name == "emission-connection") return 9;
+    if (name == "wavelength") return 10;
     throw std::runtime_error("unlabelled sampler draw");
 }
 void check(bool ok, const std::string &message) {
@@ -31,8 +32,10 @@ HostScene plane() {
 }
 using Trace = std::vector<unsigned>;
 void append(Trace &trace, unsigned event, unsigned count) { trace.insert(trace.end(), count, event); }
-void run_trace(Device &device, const HostScene &host, bool native, const Trace &expected, const char *name) {
-    const RenderSettings settings{12345, 1};
+void run_trace(Device &device, const HostScene &host, bool native, const Trace &expected, const char *name,
+               ColorMode mode = ColorMode::Rgb, SamplerKind sampler = SamplerKind::Independent) {
+    const RenderSettings settings{.seed = 12345, .depth = 1, .sampler = sampler, .color_mode = mode};
+    const unsigned sample = mode == ColorMode::Spectral ? 5u : 0u;
     auto resources = prepare_render_resources(device, host, settings);
     const auto scene = native ? upload_scene(device, host) : upload_geometry(device, host);
     auto sums = require(device.create_buffer<float3>(std::vector<float3>(1)));
@@ -40,7 +43,7 @@ void run_trace(Device &device, const HostScene &host, bool native, const Trace &
     context.residuals = require(device.create_buffer<float3>(std::vector<float3>(1)));
     context.invalid_pixels = require(device.create_buffer<unsigned>(std::vector<unsigned>(1)));
     auto result = device.create_buffer<uint2>(129);
-    auto batch = device.create_uniform(uint2{0, 1});
+    auto batch = device.create_uniform(uint2{sample, 1});
     Kernel2D kernel = [context](BufferReadWrite<float3> sums, BufferWrite<uint2> out, Uniform<uint2> batch) {
         Var<unsigned> count = 0u;
         auto observed = context;
@@ -58,10 +61,12 @@ void run_trace(Device &device, const HostScene &host, bool native, const Trace &
     const auto actual = require(result.download());
     check(actual[0][0] == expected.size(), std::string(name) + " draw count: " + std::to_string(actual[0][0]) +
                                                " expected " + std::to_string(expected.size()));
-    sampling::Pcg32 reference{12345, 0, 0};
+    sampling::Pcg32 reference{12345, 0, sample};
     for (unsigned i = 0; i < expected.size(); ++i) {
         check(actual[i + 1][0] == expected[i], std::string(name) + " event order at " + std::to_string(i));
-        check(actual[i + 1][1] == reference.next_u32(), std::string(name) + " random word at " + std::to_string(i));
+        const auto word =
+            sampler == SamplerKind::Sobol ? sampling::sobol_word(12345, 0, sample, i) : reference.next_u32();
+        check(actual[i + 1][1] == word, std::string(name) + " random word at " + std::to_string(i));
     }
     std::cout << name << ": " << expected.size() << " exact events and words\n";
 }
@@ -103,6 +108,11 @@ int main(int argc, char **argv) {
         append(camera, 2, 2);
         append(camera, 3, 8);
         run_trace(device, host, false, camera, "shutter and thin lens");
+        auto spectral_camera = camera;
+        spectral_camera.insert(spectral_camera.begin() + 5, 10);
+        run_trace(device, host, false, spectral_camera, "spectral independent shutter and lens", ColorMode::Spectral);
+        run_trace(device, host, false, spectral_camera, "spectral Sobol shutter and lens", ColorMode::Spectral,
+                  SamplerKind::Sobol);
         host.media.push_back(Medium{.kind = MediumKind::Homogeneous, .sigma_a = {.1f, .1f, .1f}});
         host.volumes.push_back(Volume{.bounds = {{10, 10, 10}, {11, 11, 11}}});
         append(camera, 5, 2);

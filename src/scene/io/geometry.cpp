@@ -124,6 +124,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
             MediumInterface boundary{medium_reference(required(instance, "interior", where), where + "/interior"),
                                      medium_reference(required(instance, "exterior", where), where + "/exterior")};
             if (!is_zero(value.velocity)) fail(where, "moving medium boundaries are unsupported");
+            guarded([&] { validate_dispersive_boundary(material); }, where);
             if (material.kind == MaterialKind::ThinDielectric)
                 fail(where, "thin dielectric cannot define medium boundaries");
             if (value.alpha_texture || material.alpha_texture)

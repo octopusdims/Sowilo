@@ -57,6 +57,7 @@ void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     const auto keep = [&](std::uint32_t bit) { return (o.specified & bit) == 0; };
     if (keep(cli_spp)) o.spp = scene.spp;
     if (keep(cli_depth)) o.depth = scene.settings.depth;
+    o.color_mode = effective_color_mode(o, scene.settings);
     if (keep(cli_seed)) o.seed = scene.settings.seed;
     if (keep(cli_sampler)) o.sampler = scene.settings.sampler;
     if (keep(cli_light_sampler)) o.light_sampler = scene.settings.light_sampler;

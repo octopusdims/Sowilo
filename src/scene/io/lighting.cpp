@@ -4,6 +4,7 @@
 #include "assets/image_loader.hpp"
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace sowilo::scene_io {
 void SceneParser::parse_lights() {
@@ -31,10 +32,15 @@ void SceneParser::parse_lights() {
         if (value.kind != AnalyticLightKind::Point)
             value.direction = vec3(required(light, "direction", where), where + "/direction");
         const auto quantity = value.kind == AnalyticLightKind::Directional ? "irradiance" : "intensity";
-        value.intensity = vec3(required(light, quantity, where), where + "/" + quantity);
+        const auto &intensity = required(light, quantity, where);
+        if (intensity.is_object()) {
+            value.intensity = {};
+            value.intensity_spectrum = spectral_curve(intensity, where + "/" + quantity);
+        } else
+            value.intensity = vec3(intensity, where + "/" + quantity);
         guarded([&] { validate_analytic_light(value); }, where);
         insert(light_names, value.name, scene.lights.size(), where);
-        scene.lights.push_back(value);
+        scene.lights.push_back(std::move(value));
     }
 }
 
@@ -43,11 +49,15 @@ void SceneParser::parse_emitters() {
         const auto where = root + "/area_emitters";
         fields(emitter, {"id", "type", "radiance", "double_sided"}, where);
         if (word(emitter, "type", where) != "area") fail(where, "only area emitter is supported");
-        AreaEmitter value{word(emitter, "id", where),
-                          color(required(emitter, "radiance", where), where + "/radiance", false),
-                          flag(emitter, "double_sided", false, where)};
+        AreaEmitter value{.name = word(emitter, "id", where),
+                          .double_sided = flag(emitter, "double_sided", false, where)};
+        const auto &radiance = required(emitter, "radiance", where);
+        if (radiance.is_object())
+            value.radiance_spectrum = spectral_curve(radiance, where + "/radiance");
+        else
+            value.radiance = color(radiance, where + "/radiance", false);
         insert(emitter_names, value.name, scene.emitters.size(), where);
-        scene.emitters.push_back(value);
+        scene.emitters.push_back(std::move(value));
     }
 }
 

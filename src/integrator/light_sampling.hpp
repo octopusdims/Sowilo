@@ -8,6 +8,7 @@
 #include "light/area_sampling.hpp"
 #include "light/analytic_sampling.hpp"
 #include "light/environment_sampling.hpp"
+#include <optional>
 
 namespace sowilo::dsl {
 
@@ -41,15 +42,19 @@ struct DirectLightSample {
     RayState shadow;
     // Area endpoint for texture coverage; t is the unoffset world distance.
     HitState endpoint;
+    // Shadow diagnostics classify the connection even outside a source's band.
+    std::optional<Var<bool>> source_support;
 };
 
 template <class Position, class Normal, class Error>
 inline DirectLightSample
 sample_light(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
              const LightSampleReference<Position, Normal, Error> &reference, U selection, F index, F u, F v,
-             Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
+             Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr,
+             const SpectralContext *spectral = nullptr) {
     DirectLightSample result;
     if (!lights.count) return result;
+    if (spectral) result.source_support.emplace(false);
     const auto selected = sample_light_source(sampler, Float3{reference.position}, selection);
     const auto source = lights.references->read(selected.id);
     auto area = [&] {
@@ -64,7 +69,12 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
             if_(light.double_sided.load() | (cosine > 0.f), [&] {
                 result.valid.store(true);
                 result.wi.store(wi);
-                result.radiance.store(light.radiance.load());
+                if (spectral) {
+                    result.source_support->store(true);
+                    result.radiance.store(splat(
+                        emission_spectrum(lights.area.spectra, extract<1>(source), light.radiance.load(), *spectral)));
+                } else
+                    result.radiance.store(light.radiance.load());
                 result.endpoint.store(light.hit.load());
                 result.endpoint.t.store(sqrt(distance_squared));
                 result.pdf.store(selected_light_pdf(
@@ -80,7 +90,12 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
         const auto light = environment_sample(lights.environment, index, u, v);
         result.valid.store(true);
         result.wi.store(light.wi);
-        result.radiance.store(light.radiance);
+        if (spectral) {
+            result.source_support->store(maximum_component(light.radiance) > 0.f);
+            result.radiance.store(
+                splat(reconstruct_illuminant(spectral->resources, light.radiance, spectral->wavelength)));
+        } else
+            result.radiance.store(light.radiance);
         result.pdf.store(selected_light_pdf(light.pdf, selected.pmf));
         result.shadow.store(Ray{offset_ray_origin(Float3{reference.position}, Float3{reference.ng}, light.wi,
                                                   Float3{reference.position_error}),
@@ -93,7 +108,22 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
         if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Analytic), [&] {
             const auto id = extract<1>(source);
             const auto p = lights.analytic_position->read(id), d = lights.analytic_direction->read(id);
-            const auto intensity = lights.analytic_intensity->read(id);
+            std::optional<Value<runes::uint2>> spectrum;
+            const auto intensity = [&] {
+                const auto value = lights.analytic_intensity->read(id);
+                if (!spectral) return value;
+                result.source_support->store(true);
+                if (lights.analytic_spectra.ranges.empty()) return value;
+                spectrum.emplace(lights.analytic_spectra.ranges->read(id));
+                const auto count = extract<1>(*spectrum);
+                Var<runes::float4> sampled = value;
+                if_(count != 0u, [&] {
+                    const auto power = evaluate_spectral_curve(lights.analytic_spectra.knots, extract<0>(*spectrum),
+                                                               count, spectral->wavelength);
+                    sampled.store(pack(splat(power), extract<3>(value)));
+                });
+                return sampled.load();
+            }();
             const auto kind = extract<3>(p);
             result.pdf.store(discrete_pdf(selected.pmf));
             sample_analytic_light(
@@ -115,19 +145,35 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                     result.shadow.store(
                         Ray{origin, scale(connection, 1.f / distance), Float{0.f}, next_float_down(distance)});
                 });
+            if (spectral) {
+                // Reconstruction is homogeneous in RGB. Applying it after the
+                // distance/spot factor avoids overflow from unattenuated HDR intensity.
+                const auto reconstruct = [&] {
+                    result.radiance.store(splat(
+                        reconstruct_illuminant(spectral->resources, result.radiance.load(), spectral->wavelength)));
+                };
+                if (spectrum)
+                    if_(extract<1>(*spectrum) == 0u, reconstruct);
+                else
+                    reconstruct();
+            }
         });
     return result;
 }
 
 inline DirectLightSample sample_light(const LightResources &lights, const PreparedLightSampler &sampler,
                                       const GeometryResources &scene, const Surface &surface, U selection, F index, F u,
-                                      F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
+                                      F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr,
+                                      const SpectralContext *spectral = nullptr) {
     return sample_light(lights, sampler, scene, surface_light_reference(surface), selection, index, u, v, invalid,
-                        shutter);
+                        shutter, spectral);
 }
 
-inline Float3 environment_radiance(const LightResources &lights, V3 direction) {
-    return environment_eval(lights.environment, direction);
+inline Float3 environment_radiance(const LightResources &lights, V3 direction,
+                                   const SpectralContext *spectral = nullptr) {
+    const auto rgb = environment_eval(lights.environment, direction);
+    if (spectral) return splat(reconstruct_illuminant(spectral->resources, rgb, spectral->wavelength));
+    return rgb;
 }
 
 inline DirectLightSample sample_volume_light(const LightResources &lights, const PreparedLightSampler &sampler,
@@ -143,8 +189,8 @@ inline Pdf environment_light_pdf(const LightResources &lights, const PreparedLig
                               light_source_pmf(sampler, UInt{lights.environment_id}, reference));
 }
 inline Float3 surface_radiance(const LightResources &lights, const GeometryResources &scene, const Hit &hit, V3 toward,
-                               const runes::Float *shutter = nullptr) {
-    return area_emission(lights.area, scene, hit, toward, shutter);
+                               const runes::Float *shutter = nullptr, const SpectralContext *spectral = nullptr) {
+    return area_emission(lights.area, scene, hit, toward, shutter, spectral);
 }
 inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler,
                              const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 reference,

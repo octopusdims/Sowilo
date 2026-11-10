@@ -63,3 +63,6 @@ set_tests_properties(sowilo.cli.contract.${backend} PROPERTIES TIMEOUT 180)
 add_test(NAME sowilo.cli.cancel.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_cancel_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend})
 set_tests_properties(sowilo.cli.cancel.${backend} PROPERTIES TIMEOUT 240)
+add_test(NAME sowilo.cli.spectral_cancel.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_cancel_tests.py
+    $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend} spectral)
+set_tests_properties(sowilo.cli.spectral_cancel.${backend} PROPERTIES TIMEOUT 240)

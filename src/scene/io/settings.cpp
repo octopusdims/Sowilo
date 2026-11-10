@@ -46,7 +46,8 @@ void SceneParser::parse_integrator() {
     const auto &integrator = required(document, "integrator", root);
     const auto where = root + "/integrator";
     fields(integrator,
-           {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_statistics"},
+           {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_statistics",
+            "color_mode"},
            where);
     if (word(integrator, "type", where) != "path") fail(where, "only path integrator is supported");
     auto &settings = scene.settings;
@@ -70,6 +71,8 @@ void SceneParser::parse_integrator() {
 
     if (integrator.contains("volume_statistics"))
         settings.volume_statistics = flag(integrator, "volume_statistics", false, where);
+    if (integrator.contains("color_mode"))
+        settings.color_mode = json_choice(integrator, "color_mode", color_mode_choices, where);
 }
 
 void SceneParser::parse_camera() {

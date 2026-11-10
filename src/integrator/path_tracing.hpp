@@ -10,6 +10,7 @@
 #include "film/accumulation_sampling.hpp"
 #include "integrator/path_resources.hpp"
 #include <runes/compute.hpp>
+#include <type_traits>
 
 namespace sowilo::path_tracing {
 using namespace sowilo::dsl;
@@ -31,7 +32,7 @@ struct PathContext {
 
 // These aggregates only borrow objects created by trace_paths. Constructing
 // them records no nodes, loads, allocations or sampler draws.
-struct PathStateRefs {
+template <class Color> struct BasicPathStateRefs {
     const GeometryResources &scene;
     Sampler &sampler;
     Var<std::uint32_t> &invalid;
@@ -39,8 +40,8 @@ struct PathStateRefs {
     Var<std::uint32_t> &bounce;
     Var<runes::float3> &origin;
     Var<runes::float3> &direction;
-    Var<runes::float3> &radiance;
-    Var<runes::float3> &throughput;
+    Var<Color> &radiance;
+    Var<Color> &throughput;
     Var<runes::float3> &previous_position;
     Var<runes::float3> &finite_selection_reference;
     Var<float> &eta_scale;
@@ -51,7 +52,24 @@ struct PathStateRefs {
     ShadowDiagnostic &debug;
     const Float &filter_weight;
     const Float *shutter;
+    const SpectralContext *spectral;
 };
+using PathStateRefs = BasicPathStateRefs<runes::float3>;
+
+// Existing BSDF and light records carry three equal values after spectral
+// evaluation. Transport stores and combines only the sampled scalar.
+template <class Color> auto path_color(V3 value) {
+    if constexpr (std::is_same_v<Color, float>)
+        return extract<0>(value);
+    else
+        return value;
+}
+template <class Color> auto scale_path_color(Value<Color> value, F factor) {
+    if constexpr (std::is_same_v<Color, float>)
+        return value * factor;
+    else
+        return scale(value, factor);
+}
 
 struct PathRecordRefs {
     volume::QueryStatistics *const &queries;
@@ -73,18 +91,21 @@ inline auto record_path_kernel(const PathContext &context) {
 
 void record_volume(const PathContext &context, const PathRecordRefs &record, const PathStateRefs &state, const Hit &hit,
                    const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
-void record_surface(const PathContext &context, const PathRecordRefs &record, const PathStateRefs &state,
+template <class Color>
+void record_surface(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
                     const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
 
 Float roulette_survival(V3 throughput, F eta_scale);
+Float roulette_survival(F throughput, F eta_scale);
 
 // The first decision follows the third scattering event.
+template <class Color>
 inline void apply_path_roulette(const Var<std::uint32_t> &bounce, const path_sampling::BounceSamples &random,
-                                Var<runes::float3> &throughput, const Var<float> &eta_scale) {
+                                Var<Color> &throughput, const Var<float> &eta_scale) {
     if_(bounce.load() + 1u >= 3u, [&] {
         const auto survival = roulette_survival(throughput.load(), eta_scale.load());
         if_(random[dimension(Dimension::roulette)] >= survival, [&] { break_(); });
-        throughput.store(scale(throughput.load(), 1.f / survival));
+        throughput.store(scale_path_color<Color>(throughput.load(), 1.f / survival));
     });
 }
 

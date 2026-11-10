@@ -3,6 +3,7 @@
 #include "app/render.hpp"
 #include "core/runes.hpp"
 #include "scene/scene.hpp"
+#include "scene/spectral_validation.hpp"
 #include "sowilo_version.hpp"
 #include <chrono>
 #include <exception>
@@ -38,6 +39,7 @@ int main(int argc, char **argv) {
             return 0;
         case Command::Validate: {
             const auto scene = load_scene(cli.render.scene);
+            validate_scene_color_mode(scene, effective_color_mode(cli.render, scene.settings));
             std::size_t triangles = 0;
             for (const auto &mesh : scene.meshes) triangles += mesh.triangles.size();
             std::cout << "Valid Sowilo scene: " << scene.meshes.size() << " meshes, " << triangles

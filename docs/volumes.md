@@ -8,6 +8,8 @@ The Runes implementation supports spatial RGB extinction/albedo, single or dual
 HG and Rayleigh phase functions, multiple
 scattering, volume shadows and additive overlapping regions. Surface and volume
 events share the path depth; null collisions and region boundaries do not consume it.
+Participating media use `--color-mode rgb`. Spectral mode accepts vacuum and
+homogeneous media whose extinction and emission are both zero.
 
 ## Module boundaries
 

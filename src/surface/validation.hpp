@@ -7,6 +7,12 @@ inline bool reflectance(Vec3 value) {
     return nonnegative(value) && value[0] <= 1.f && value[1] <= 1.f && value[2] <= 1.f;
 }
 
+inline double dielectric_dispersion_scale(float ior, float abbe_number) {
+    constexpr double f_ratio = double(dielectric_d_line_nm) / 486.13;
+    constexpr double c_ratio = double(dielectric_d_line_nm) / 656.27;
+    return (double(ior) - 1.) / (double(abbe_number) * (f_ratio * f_ratio - c_ratio * c_ratio));
+}
+
 inline void validate_material(const Material &material) {
     auto valid = [](bool condition, const std::string &where, const char *message) {
         if (!condition) throw std::invalid_argument(where + ": " + message);
@@ -40,6 +46,57 @@ inline void validate_material(const Material &material) {
     const bool metal = conductor || coated_conductor;
     const bool coated = material.kind == MaterialKind::CoatedDiffuse || coated_conductor;
     const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission;
+    const bool uses_reflectance = material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
+                                  diffuse_transmission || material.kind == MaterialKind::CoatedDiffuse ||
+                                  (coated_conductor && material.conductor_reflectance);
+    auto validate_curve = [&](const SpectralCurve &curve, const char *parameter) {
+        try {
+            validate_spectral_curve(curve);
+        } catch (const std::invalid_argument &error) {
+            throw std::invalid_argument(where + "/" + parameter + ": " + error.what());
+        }
+    };
+    if (material.color_spectrum) {
+        const auto *parameter = coated_conductor ? "reflectance" : "color";
+        valid(uses_reflectance && !material.color_texture, where,
+              "color or reflectance spectrum requires a reflectance parameter without a texture");
+        validate_curve(*material.color_spectrum, parameter);
+        valid(spectral_curve_maximum(*material.color_spectrum) <= 1.f, where, "reflectance spectrum must be in [0,1]");
+    }
+    if (material.transmittance_spectrum) {
+        valid(diffuse_transmission && !material.transmittance_texture, where,
+              "transmittance spectrum requires diffuse transmission without a transmittance texture");
+        validate_curve(*material.transmittance_spectrum, "transmittance");
+        valid(spectral_curve_maximum(*material.transmittance_spectrum) <= 1.f, where,
+              "transmittance spectrum must be in [0,1]");
+    }
+    if (material.eta_spectrum || material.k_spectrum) {
+        valid(metal && !material.conductor_reflectance && material.eta_spectrum && material.k_spectrum, where,
+              "conductor eta and k spectra must be supplied together, without reflectance");
+        for (const auto *curve : {&*material.eta_spectrum, &*material.k_spectrum}) {
+            const bool eta = curve == &*material.eta_spectrum;
+            validate_curve(*curve, eta ? "eta" : "k");
+            valid(curve->knots.front()[0] == spectral_lambda_min_nm && curve->knots.back()[0] == spectral_lambda_max_nm,
+                  where, "conductor eta and k spectra must cover the visible wavelength range");
+            if (eta)
+                for (const auto &knot : curve->knots)
+                    valid(knot[1] > 0.f, where, "conductor eta spectrum must be positive");
+        }
+    }
+    if (material.abbe_number) {
+        const auto abbe = *material.abbe_number;
+        valid(material.kind == MaterialKind::Dielectric && std::isfinite(abbe) && abbe > 0.f &&
+                  std::isfinite(material.ior) && material.ior > 1.f,
+              where, "dispersion requires an ordinary dielectric with ior > 1 and a positive finite abbe_number");
+        const auto dispersion = float(dielectric_dispersion_scale(material.ior, abbe));
+        auto index = [&](float wavelength) {
+            const float ratio = dielectric_d_line_nm / wavelength;
+            return material.ior + dispersion * (ratio * ratio - 1.f);
+        };
+        const auto blue = index(spectral_lambda_min_nm);
+        valid(dispersion > 0.f && index(spectral_lambda_max_nm) > 1.f && std::isfinite(blue * blue), where,
+              "dispersive IOR must stay above 1 and in the finite Snell range across visible wavelengths");
+    }
     valid(std::isfinite(material.roughness) && material.roughness >= 0.f && material.roughness <= 1.f, where,
           "roughness must be finite and in [0,1]");
     valid(coated_conductor || !material.conductor_reflectance, where,

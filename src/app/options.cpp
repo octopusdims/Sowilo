@@ -28,6 +28,7 @@ constexpr std::array options{
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
     Option{"--spp", "N", "Samples per pixel (64)", 1},
     Option{"--depth", "N", "Max scattering events", 1},
+    Option{"--color-mode", "NAME", "rgb (default) or spectral", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
     Option{"--tone", "NAME", "standard (default) or reinhard", 1},
     Option{"--path", "DIR", "Output directory (out/NAME)", 1},
@@ -94,6 +95,9 @@ void apply_render_option(RenderOptions &o, std::string_view arg, std::span<const
     } else if (arg == "--depth") {
         o.depth = integer(take(), arg, true);
         o.specified |= cli_depth;
+    } else if (arg == "--color-mode") {
+        o.color_mode = parse_choice(take(), color_mode_choices, "--color-mode must be rgb or spectral");
+        o.specified |= cli_color_mode;
     } else if (arg == "--seed") {
         o.seed = integer<std::uint64_t>(take(), arg, true);
         o.specified |= cli_seed;
@@ -186,7 +190,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             } else if (arg == "--cpu-threads") {
                 o.cpu_threads = integer(take(), arg, true);
             } else {
-                render_option = true;
+                render_option |= arg != "--color-mode";
                 apply_render_option(o, arg, args, i);
             }
         } else {
@@ -195,7 +199,8 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             scene = true;
         }
     }
-    if (cli.command != Command::Render && render_option)
+    if (cli.command != Command::Render &&
+        (render_option || (cli.command != Command::Validate && (o.specified & cli_color_mode))))
         throw std::invalid_argument("render options cannot be used with a diagnostic command");
     if (cli.command == Command::Render || cli.command == Command::Validate) {
         if (!scene) throw std::invalid_argument("a JSON scene is required");

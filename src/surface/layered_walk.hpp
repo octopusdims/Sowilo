@@ -6,6 +6,7 @@
 #include <numbers>
 #include "core/numerical_diagnostics.hpp"
 #include <runes/dsl/local.hpp>
+#include <optional>
 
 namespace sowilo::dsl::layered {
 using Node = Value<sowilo::LayerNode>;
@@ -15,8 +16,9 @@ enum class WalkPolicy { Analog, TransmissionSuffix, DeltaSuffix };
 
 inline Pdf proxy(const Surface &surface, V3 wi) { return solid_angle_pdf(absolute(dot3(surface.ng, wi)) / (2.f * pi)); }
 
-inline BsdfParameters leaf_parameters(const MaterialResources &materials, const Node &node, const Surface &surface) {
-    const auto material = material_parameters(materials, node.source, surface);
+inline BsdfParameters leaf_parameters(const MaterialResources &materials, const Node &node, const Surface &surface,
+                                      const SpectralContext *spectral = nullptr) {
+    const auto material = material_parameters(materials, node.source, surface, spectral);
     if (!has_feature(materials.features, MaterialFeature::Coating)) return material;
     Var<sowilo::BsdfParameters> result = material;
     if_(node.role == unsigned(LayerLeafRole::CoatTop), [&] { result.kind = material_tag(MaterialKind::Dielectric); });
@@ -55,6 +57,7 @@ class Walk {
     TransportMode mode;
     WalkPolicy policy;
     bool adjoint_measure;
+    const SpectralContext *spectral;
     Var<std::uint32_t> &invalid;
     Var<std::uint32_t> state{UInt{Descend}}, pending;
     Var<sowilo::Surface> context;
@@ -101,7 +104,7 @@ class Walk {
                         [&] { map_surface(materials, node.source, event_surface); });
                 else
                     map_surface(materials, node.source, event_surface);
-                parameters = leaf_parameters(materials, node, event_surface.load());
+                parameters = leaf_parameters(materials, node, event_surface.load(), spectral);
                 state = SurfaceEvent;
             },
             [&] {
@@ -215,13 +218,20 @@ class Walk {
         segment(*this, medium, frame, target.load(), cosine);
         Var<bool> collision = false;
         if (policy == WalkPolicy::Analog) {
-            if_else((maximum_component(medium.albedo) > 0.f) & (medium.thickness > 0.f),
+            std::optional<Float3> spectral_albedo;
+            if (spectral)
+                spectral_albedo.emplace(splat(reflectance(spectral->resources, medium.albedo, spectral->wavelength)));
+            auto albedo = [&]() -> Float3 {
+                if (spectral_albedo) return *spectral_albedo;
+                return medium.albedo;
+            };
+            if_else((maximum_component(albedo()) > 0.f) & (medium.thickness > 0.f),
                     [&] {
                         const auto free_path = -std::numbers::ln2_v<float> * log2(1.f - random(rng));
                         if_(free_path < distance.load(), [&] {
                             collision = true;
                             z = clamp(z.load() - cosine * free_path, 0.f, medium.thickness);
-                            beta = beta.load() * medium.albedo;
+                            beta = beta.load() * albedo();
                             state = MediumEvent;
                         });
                     },
@@ -249,9 +259,11 @@ class Walk {
     Var<sowilo::BsdfParameters> parameters;
 
     Walk(const MaterialResources &resources, U root, const Surface &surface, U seed, TransportMode transport,
-         WalkPolicy strategy, Var<std::uint32_t> &failure, bool adjoint = false)
-        : materials{resources}, mode{transport}, policy{strategy}, adjoint_measure{adjoint}, invalid{failure},
-          pending{root}, context{surface}, frames{resources.layer_stack_depth}, rng{seed}, w{-surface.wo} {}
+         WalkPolicy strategy, Var<std::uint32_t> &failure, bool adjoint = false,
+         const SpectralContext *wavelength_context = nullptr)
+        : materials{resources}, mode{transport}, policy{strategy}, adjoint_measure{adjoint},
+          spectral{wavelength_context}, invalid{failure}, pending{root}, context{surface},
+          frames{resources.layer_stack_depth}, rng{seed}, w{-surface.wo} {}
 
     Bool alive() const { return (state.load() != Done) & (maximum_component(beta.load()) > 0.f); }
     Bool surface_vertex() const { return state.load() == SurfaceEvent; }

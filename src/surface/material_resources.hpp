@@ -1,5 +1,6 @@
 #pragma once
 #include "core/runes.hpp"
+#include "core/spectral_sampling.hpp"
 #include "surface/material.hpp"
 #include "surface/material_types.hpp"
 #include "surface/layered_record.hpp"
@@ -7,6 +8,7 @@
 #include "surface/scattering.hpp"
 #include "texture/resources.hpp"
 #include <runes/dsl/dispatch.hpp>
+#include <optional>
 
 namespace sowilo {
 class StartupMetrics;
@@ -30,6 +32,8 @@ struct MaterialResources {
     runes::ImmutableBuffer<LayerMedium> stack_media;
     runes::ImmutableBuffer<MaterialAxes> axes;
     runes::ImmutableBuffer<MaterialMix> mixes;
+    runes::ImmutableBuffer<MaterialSpectra> spectra;
+    runes::ImmutableBuffer<runes::float2> spectral_knots;
 };
 } // namespace sowilo
 
@@ -67,7 +71,21 @@ inline UInt resolve_material(const MaterialResources &materials, U root, const S
     });
     return index.load();
 }
-inline BsdfParameters material_parameters(const MaterialResources &materials, U index, const Surface &surface) {
+template <class Fallback>
+inline Float material_spectral_value(const MaterialResources &materials, const Value<runes::uint2> &curve,
+                                     const Wavelength &wavelength, Fallback &&fallback) {
+    if (materials.spectral_knots.empty()) return fallback();
+    const auto count = extract<1>(curve);
+    Var<float> value;
+    if_else(
+        count != 0u,
+        [&] { value = evaluate_spectral_curve(materials.spectral_knots, extract<0>(curve), count, wavelength); },
+        [&] { value = fallback(); });
+    return value.load();
+}
+
+inline BsdfParameters material_parameters(const MaterialResources &materials, U index, const Surface &surface,
+                                          const SpectralContext *spectral = nullptr) {
     const auto coefficients = materials.coefficients->read(index);
     const auto bindings = materials.bindings->read(index);
     Var<runes::float3> color = coefficients.color;
@@ -131,6 +149,46 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
             result.alpha_v.store(maximum(result.alpha_v.load(), 1e-6f));
         });
     }
+    std::optional<Value<sowilo::MaterialSpectra>> spectra;
+    if (spectral) {
+        spectra.emplace(materials.spectra->read(index));
+        const auto kind = coefficients.kind;
+        const auto wavelength = spectral->wavelength;
+        const auto metal =
+            (kind == material_tag(MaterialKind::Conductor)) | (kind == material_tag(MaterialKind::CoatedConductor));
+        const auto optical_constants = metal & !spectra->conductor_reflectance;
+        // Existing leaf callables accept three components. In spectral mode
+        // those components all carry the same evaluated monochromatic value.
+        if_else(
+            optical_constants,
+            [&] {
+                result.color.store(splat(material_spectral_value(materials, spectra->eta, wavelength, [&] {
+                    return coefficient(spectral->resources, color.load(), wavelength);
+                })));
+                result.absorption.store(splat(material_spectral_value(materials, spectra->k, wavelength, [&] {
+                    return coefficient(spectral->resources, coefficients.absorption, wavelength);
+                })));
+            },
+            [&] {
+                const auto uses_reflectance = metal | (kind == material_tag(MaterialKind::Matte)) |
+                                              (kind == material_tag(MaterialKind::Plastic)) |
+                                              (kind == material_tag(MaterialKind::DiffuseTransmission)) |
+                                              (kind == material_tag(MaterialKind::CoatedDiffuse));
+                if_(uses_reflectance, [&] {
+                    result.color.store(splat(material_spectral_value(materials, spectra->color, wavelength, [&] {
+                        return reflectance(spectral->resources, color.load(), wavelength);
+                    })));
+                });
+                if_(kind == material_tag(MaterialKind::Plastic), [&] {
+                    result.absorption.store(
+                        splat(coefficient(spectral->resources, coefficients.absorption, wavelength)));
+                });
+            });
+        if_(spectra->dispersion != 0.f, [&] {
+            const auto ratio = dielectric_d_line_nm / wavelength.nm;
+            result.eta.store(coefficients.eta + spectra->dispersion * (ratio * ratio - 1.f));
+        });
+    }
     if (has_feature(materials.features, MaterialFeature::DiffuseTransmission))
         if_(result.kind.load() == material_tag(MaterialKind::DiffuseTransmission), [&] {
             const auto transmission = materials.transmission->read(index);
@@ -142,6 +200,15 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
                 });
             }
             const auto factor = transmission.scale;
+            if (spectral) {
+                const auto value =
+                    material_spectral_value(materials, spectra->transmittance, spectral->wavelength, [&] {
+                        return reflectance(spectral->resources, transmittance.load(), spectral->wavelength);
+                    });
+                result.color.store(splat(minimum(factor * extract<0>(result.color.load()), 1.f)));
+                result.transmittance.store(splat(minimum(factor * value, 1.f)));
+                return;
+            }
             auto scaled = [&](V3 v) {
                 return make_float3(minimum(factor * extract<0>(v), 1.f), minimum(factor * extract<1>(v), 1.f),
                                    minimum(factor * extract<2>(v), 1.f));

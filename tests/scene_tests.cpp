@@ -1,5 +1,6 @@
 #include "texture/adopt_image.hpp"
 #include "scene/scene.hpp"
+#include "scene/spectral_validation.hpp"
 #include "core/math.hpp"
 #include "core/path.hpp"
 #include "assets/obj_loader.hpp"
@@ -847,6 +848,108 @@ void test_scene_render(const std::filesystem::path &temp) {
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "positive");
 }
+
+void test_spectral_scene(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    const auto path = temp / "spectral.json";
+    auto load = [&] {
+        write_text(path, document.dump());
+        return load_scene(path);
+    };
+    auto rejects_mode = [&](const HostScene &scene, ColorMode mode, std::string_view reason) {
+        try {
+            validate_scene_color_mode(scene, mode);
+        } catch (const std::invalid_argument &error) {
+            check(std::string_view(error.what()).contains(reason), "unexpected color mode rejection");
+            return;
+        }
+        throw std::runtime_error("expected color mode rejection");
+    };
+    const auto base = document;
+    const Json spectrum{{"samples", {{420, .1}, {520, .7}, {720, .2}}}};
+    const Json eta{{"samples", {{360, .25}, {830, .4}}}};
+    const Json k{{"samples", {{360, 3}, {830, 4}}}};
+    document["integrator"]["color_mode"] = "spectral";
+    document["surfaces"][0]["color"] = spectrum;
+    document["surfaces"].push_back({{"id", "glass"}, {"type", "dielectric"}, {"ior", 1.5}, {"abbe_number", 50}});
+    document["surfaces"].push_back({{"id", "metal"}, {"type", "conductor"}, {"eta", eta}, {"k", k}});
+    document["surfaces"].push_back({{"id", "leaf"}, {"type", "diffusetransmission"}, {"transmittance", spectrum}});
+    document["area_emitters"][0]["radiance"] = spectrum;
+    document["lights"] =
+        Json::array({{{"id", "spot"},
+                      {"type", "spot"},
+                      {"position", {0, 2, 0}},
+                      {"direction", {0, -1, 0}},
+                      {"intensity", spectrum}},
+                     {{"id", "sun"}, {"type", "directional"}, {"direction", {0, -1, 0}}, {"irradiance", spectrum}}});
+    const auto spectral = document;
+    const auto scene = load();
+    check(scene.settings.color_mode == ColorMode::Spectral, "scene spectral mode parsed");
+    const auto &matte = scene.materials[0];
+    check(matte.color_spectrum && matte.color_spectrum->knots.size() == 3 && matte.color_spectrum->knots[1][0] == 520,
+          "native color keeps its wavelength samples");
+    check(scene.materials[3].abbe_number == 50.f && scene.materials[4].eta_spectrum && scene.materials[4].k_spectrum &&
+              scene.materials[5].transmittance_spectrum,
+          "native material parameters parsed");
+    check(scene.emitters[0].radiance_spectrum && scene.lights[0].intensity_spectrum &&
+              scene.lights[1].intensity_spectrum,
+          "native emitter parameters parsed");
+    validate_scene_color_mode(scene, ColorMode::Spectral);
+    rejects_mode(scene, ColorMode::Rgb, "material 'surface::white'/color requires spectral color mode");
+    HostScene native_parameters;
+    native_parameters.materials = {scene.materials[3]};
+    rejects_mode(native_parameters, ColorMode::Rgb, "material 'glass'/abbe_number requires spectral color mode");
+    native_parameters.materials.clear();
+    native_parameters.emitters = scene.emitters;
+    rejects_mode(native_parameters, ColorMode::Rgb, "'/radiance requires spectral color mode");
+    native_parameters.emitters.clear();
+    native_parameters.lights = {scene.lights[1]};
+    rejects_mode(native_parameters, ColorMode::Rgb, "light 'sun'/irradiance requires spectral color mode");
+
+    document["integrator"].erase("color_mode");
+    const auto cli_override = load();
+    check(cli_override.settings.color_mode == ColorMode::Rgb, "native scene loads independently of the effective mode");
+    validate_scene_color_mode(cli_override, ColorMode::Spectral);
+    document = spectral;
+    document["integrator"]["color_mode"] = "xyz";
+    rejects([&] { (void)load(); }, "/integrator/color_mode");
+    for (const auto &invalid :
+         {Json{{"samples", {{600, 1}, {600, .5}}}}, Json{{"samples", {{359, 1}, {600, .5}}}},
+          Json{{"samples", {{420, -1}, {600, .5}}}}, Json{{"samples", {{420, 1.1}, {600, .5}}}}}) {
+        document = spectral;
+        document["surfaces"][0]["color"] = invalid;
+        rejects([&] { (void)load(); }, "/surfaces");
+    }
+    document = spectral;
+    document["surfaces"][4]["k"] = {1, 2, 3};
+    rejects([&] { (void)load(); }, "/surfaces");
+    document = spectral;
+    document["surfaces"][3]["abbe_number"] = 0;
+    rejects([&] { (void)load(); }, "abbe_number");
+    document = spectral;
+    document["instances"][0].update({{"surface", "glass"}, {"interior", nullptr}, {"exterior", nullptr}});
+    rejects([&] { (void)load(); }, "boundary");
+
+    document = base;
+    document.erase("environment_medium");
+    document["media"] =
+        Json::array({{{"id", "fog"}, {"type", "homogeneous"}, {"sigma_a", {.1, 0, 0}}, {"sigma_s", {0, 0, 0}}}});
+    validate_scene_color_mode(load(), ColorMode::Spectral); // Unused declarations are allowed.
+    document["camera"]["medium"] = "fog";
+    auto medium_scene = load();
+    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+    validate_scene_color_mode(medium_scene, ColorMode::Rgb);
+    medium_scene.camera.medium_index.reset();
+    medium_scene.volumes.push_back({.medium_index = 0});
+    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+    medium_scene.volumes.clear();
+    medium_scene.instances[0].medium_interface = MediumInterface{0u, ~0u};
+    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+    medium_scene.media[0].sigma_a = {};
+    validate_scene_color_mode(medium_scene, ColorMode::Spectral);
+    medium_scene.media[0].kind = MediumKind::Grid;
+    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+}
 void test_volumes(const std::filesystem::path &temp) {
     Json document{
         {"format", "sowilo.scene"},
@@ -1270,6 +1373,7 @@ int main() {
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_scene_render(temp.path);
+        test_spectral_scene(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_volumes(temp.path);
         test_volume_materials(temp.path);
         test_geometry_diagnostics(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

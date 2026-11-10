@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/preparation.hpp"
+#include "core/spectral_resources.hpp"
 #include "camera/camera.hpp"
 #include "scene/render_settings.hpp"
 #include "film/response.hpp"
@@ -23,6 +24,7 @@ struct PathResources : SceneResources {
     std::uint32_t camera_medium{};
     FilterDistribution filter;
     Camera camera_settings;
+    SpectralResources spectral;
 };
 
 } // namespace sowilo

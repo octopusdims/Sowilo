@@ -1,4 +1,5 @@
 #pragma once
+#include "core/choice.hpp"
 #include "film/aov.hpp"
 #include "integrator/settings.hpp"
 #include "sampler/sequence/settings.hpp"
@@ -8,6 +9,10 @@
 #include <stdexcept>
 
 namespace sowilo {
+enum class ColorMode { Rgb, Spectral };
+inline constexpr std::array color_mode_choices{Choice{"rgb", ColorMode::Rgb}, Choice{"spectral", ColorMode::Spectral}};
+inline constexpr std::string_view color_mode_name(ColorMode mode) { return choice_name(mode, color_mode_choices, {}); }
+
 struct RenderSettings {
     std::uint64_t seed{};
     std::uint32_t depth{default_path_depth};
@@ -16,6 +21,7 @@ struct RenderSettings {
     std::uint32_t aovs{};
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
     bool volume_statistics{};
+    ColorMode color_mode{ColorMode::Rgb};
     operator TransportSettings() const { return {transmittance, volume_statistics}; }
 };
 

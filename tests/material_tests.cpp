@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 
@@ -557,6 +558,127 @@ void layered_values(Device &device) {
     host.materials[1].substrate_roughness = 0;
     rejects([&] { (void)upload_scene_materials(device, host); }, "rough substrate");
 }
+
+void spectral_material_values(Device &device) {
+    HostScene host;
+    Material matte{.name = "spectral matte", .color_spectrum = SpectralCurve{{{400.f, .2f}, {600.f, .6f}}}};
+    Material layered{.kind = MaterialKind::Layered, .interfaces = {0u}};
+    Material metal{.kind = MaterialKind::Conductor,
+                   .roughness = 0.f,
+                   .eta_spectrum = SpectralCurve{{{360.f, .25f}, {830.f, .75f}}},
+                   .k_spectrum = SpectralCurve{{{360.f, 2.f}, {830.f, 4.f}}}};
+    Material glass{.name = "dispersive glass",
+                   .kind = MaterialKind::Dielectric,
+                   .roughness = 0.f,
+                   .ior = 1.5f,
+                   .abbe_number = 30.f};
+    Material rough = glass;
+    rough.roughness = .2f;
+    Material sheet{.kind = MaterialKind::DiffuseTransmission,
+                   .color = {.2f, .2f, .2f},
+                   .diffuse_scale = 2.f,
+                   .transmittance_spectrum = SpectralCurve{{{360.f, .1f}, {830.f, .9f}}}};
+    Material coat{.kind = MaterialKind::CoatedConductor,
+                  .roughness = 0.f,
+                  .ior = 2.f,
+                  .conductor_reflectance = true,
+                  .color_spectrum = SpectralCurve{{{360.f, .36f}, {830.f, .64f}}}};
+    host.materials = {matte, layered, metal, glass, rough, sheet, coat};
+    rejects([&] { (void)upload_scene_materials(device, host); }, "requires spectral mode");
+    auto invalid_scene = host;
+    invalid_scene.materials[1].interfaces = {3u};
+    rejects([&] { (void)upload_scene_materials(device, invalid_scene, nullptr, true); }, "cannot be children");
+    invalid_scene = host;
+    invalid_scene.instances.push_back({.material_index = 3u, .medium_interface = MediumInterface{}});
+    rejects([&] { (void)upload_scene_materials(device, invalid_scene, nullptr, true); },
+            "cannot define a medium boundary");
+
+    const auto materials = upload_scene_materials(device, host, nullptr, true);
+    const auto spectral_resources = prepare_spectral_resources(device);
+    constexpr std::array wavelengths{450.f, 486.13f, 587.56f, 650.f, 656.27f};
+    const auto input = require(device.create_buffer<float>(std::span{wavelengths}));
+    constexpr unsigned rows = 5;
+    auto output = device.create_buffer<float4>(wavelengths.size() * rows);
+    Kernel1D kernel = [&](BufferRead<float> wavelengths, BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto i = dispatch_id().x;
+        const SpectralContext spectral{spectral_resources, {wavelengths.read(i)}};
+        const auto normal = flat_surface(Float3{float3{0, 0, 1}});
+        const auto oblique = flat_surface(Float3{float3{.6f, 0, .8f}});
+        auto parameters = [&](unsigned material, const sowilo::dsl::Surface &surface) {
+            return material_parameters(materials, UInt{material}, surface, &spectral);
+        };
+        Var<unsigned> invalid = 0u;
+        const auto diffuse = evaluate_bsdf(parameters(0, normal), normal, normal.wo);
+        const auto stack =
+            layered::evaluate(materials, UInt{1u}, normal, normal.wo, TransportMode::Radiance, invalid, &spectral);
+        const auto stack_sample =
+            layered::sample(materials, UInt{1u}, normal, TransportMode::Radiance, invalid, &spectral);
+        out.write(i * rows, make_float4(extract<0>(diffuse.f), extract<0>(stack.f), extract<0>(stack_sample.weight),
+                                        cast<float>(invalid.load())));
+
+        const auto metal = parameters(2, normal);
+        const auto reflected = sample_conductor(metal, normal, Float{0.f}, Float{0.f}, Float{0.f});
+        out.write(i * rows + 1u, make_float4(extract<0>(metal.color), extract<0>(metal.absorption),
+                                             extract<0>(reflected.weight), reflected.pdf.value));
+
+        const auto glass = parameters(3, oblique);
+        const auto transmitted = sample_dielectric(glass, oblique, Float{.99f}, Float{0.f}, Float{0.f});
+        out.write(i * rows + 2u, make_float4(glass.eta, extract<0>(transmitted.wi), extract<0>(transmitted.weight),
+                                             cast<float>(is_delta(transmitted) & transmits(transmitted))));
+        const auto rough = parameters(4, oblique);
+        const auto rough_sample = sample_dielectric(rough, oblique, Float{.99f}, Float{.3f}, Float{.2f});
+        const auto rough_eval = evaluate_dielectric(rough, oblique, rough_sample.wi);
+        out.write(i * rows + 3u, make_float4(rough_sample.pdf.value, rough_eval.pdf.value,
+                                             cast<float>(transmits(rough_sample)), cast<float>(invalid.load())));
+
+        const auto sheet = parameters(5, normal);
+        const auto node = materials.stack_nodes->read(6u);
+        const auto leaf = materials.stack_nodes->read(materials.stack_interfaces->read(node.offset + 1u));
+        const auto substrate = layered::leaf_parameters(materials, leaf, normal, &spectral);
+        out.write(i * rows + 4u, make_float4(extract<0>(sheet.color), extract<0>(sheet.transmittance),
+                                             extract<0>(substrate.color), extract<0>(substrate.absorption)));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(wavelengths.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < wavelengths.size(); ++i) {
+        const double nm = wavelengths[i];
+        const double rho = nm <= 600 ? .2 + .4 * (nm - 400) / 200 : 0.;
+        const auto *value = values.data() + i * rows;
+        near(value[0][0], rho / std::numbers::pi, "matte evaluates native reflectance at this wavelength");
+        near(value[0][1], value[0][0], "single-interface stack preserves monochromatic leaf evaluation");
+        near(value[0][2], rho, "single-interface stack preserves monochromatic leaf sample");
+        check(value[0][3] == 0.f, "spectral stack numerical diagnostic");
+
+        const double t = (nm - 360.) / 470.;
+        const double eta = .25 + .5 * t, k = 2. + 2. * t;
+        near(value[1][0], eta, "conductor samples eta independently from reflectance");
+        near(value[1][1], k, "conductor samples k independently from reflectance");
+        near(value[1][2], ((eta - 1) * (eta - 1) + k * k) / ((eta + 1) * (eta + 1) + k * k),
+             "normal-incidence monochromatic complex Fresnel");
+        near(value[1][3], 1., "smooth conductor retains discrete unit probability");
+
+        const double b = .5 / (30. * (1. / (486.13 * 486.13) - 1. / (656.27 * 656.27)));
+        const double n = 1.5 + b * (1. / (nm * nm) - 1. / (587.56 * 587.56));
+        near(value[2][0], n, "wavelength-dependent relative IOR from Cauchy law");
+        near(value[2][1], -.6 / n, "smooth dispersion follows Snell's law");
+        near(value[2][2], 1. / (n * n), "spectral transmission applies radiance eta correction");
+        check(value[2][3] == 1.f, "smooth dispersion retains a discrete transmission");
+        check(value[3][0] > 0.f && value[3][2] == 1.f && value[3][3] == 0.f, "rough spectral transmission is valid");
+        near(value[3][0], value[3][1], "rough spectral transmission sample and evaluation densities", .004);
+
+        const double coat_reflectance = .36 + .28 * t;
+        near(value[4][0], .4, "legacy gray reflectance remains constant before diffuse scale");
+        near(value[4][1], std::min(2 * (.1 + .8 * t), 1.), "native transmittance scales and clamps at wavelength");
+        near(value[4][2], .5, "coated conductor applies relative IOR after sampling the substrate");
+        near(value[4][3], std::sqrt(coat_reflectance / (1 - coat_reflectance)),
+             "coated conductor inverts its monochromatic reflectance into k");
+    }
+}
+
 void extended_materials(Device &device) {
     HostScene host;
     Material metal{.kind = MaterialKind::Conductor, .eta = {.2f, .5f, .9f}, .k = {3, 3, 3}, .roughness = .3f};
@@ -945,6 +1067,11 @@ int main(int argc, char **argv) {
         if (argc > 2 && std::string_view{argv[2]} == "plastic") {
             plastic_absorption_contract(device);
             std::cout << checks << " plastic compilation checks passed\n";
+            return 0;
+        }
+        if (argc > 2 && std::string_view{argv[2]} == "spectral") {
+            spectral_material_values(device);
+            std::cout << checks << " spectral material checks passed\n";
             return 0;
         }
         host_validation(device);

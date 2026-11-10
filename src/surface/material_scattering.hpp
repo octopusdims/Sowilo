@@ -8,9 +8,10 @@ inline Bool composite(U kind) {
 }
 
 inline Scatter sample(const MaterialResources &materials, U root, const Surface &surface, TransportMode mode,
-                      Var<std::uint32_t> &invalid) {
-    Walk path{materials,          root,   surface, sampling::pcg_hash(surface.scattering_seed ^ 0x72b4913du), mode,
-              WalkPolicy::Analog, invalid};
+                      Var<std::uint32_t> &invalid, const SpectralContext *spectral = nullptr) {
+    Walk path{
+        materials, root,  surface, sampling::pcg_hash(surface.scattering_seed ^ 0x72b4913du), mode, WalkPolicy::Analog,
+        invalid,   false, spectral};
     while_([&] { return path.alive(); },
            [&] {
                path.next_vertex();
@@ -55,10 +56,11 @@ inline Scatter sample(const MaterialResources &materials, U root, const Surface 
 // never on the number of internal bounces. No estimated PDF divides f.
 template <WalkPolicy Suffix>
 inline Float3 value(const MaterialResources &materials, U root, const Surface &surface, V3 wi, TransportMode mode,
-                    Var<std::uint32_t> &invalid) {
+                    Var<std::uint32_t> &invalid, const SpectralContext *spectral) {
     Var<runes::float3> result = runes::float3{};
-    Walk forward{materials,          root,   surface, sampling::pcg_hash(surface.scattering_seed ^ 0xb39418e7u), mode,
-                 WalkPolicy::Analog, invalid};
+    Walk forward{
+        materials, root,  surface, sampling::pcg_hash(surface.scattering_seed ^ 0xb39418e7u), mode, WalkPolicy::Analog,
+        invalid,   false, spectral};
     Var<sowilo::Surface> light_surface = surface;
     light_surface.wo = wi;
     const auto reverse_mode = mode == TransportMode::Radiance ? TransportMode::Importance : TransportMode::Radiance;
@@ -74,7 +76,8 @@ inline Float3 value(const MaterialResources &materials, U root, const Surface &s
                             reverse_mode,
                             Suffix,
                             invalid,
-                            true};
+                            true,
+                            spectral};
                auto segment = [&](Walk &suffix, const Medium &medium, const StackFrame &, F target, F cosine) {
                    if_(forward.medium_vertex() & (forward.slab.load() == suffix.slab.load()) & (absolute(cosine) > 0.f),
                        [&] {
@@ -125,13 +128,14 @@ inline Float3 value(const MaterialResources &materials, U root, const Surface &s
 }
 
 inline Evaluation evaluate(const MaterialResources &materials, U root, const Surface &surface, V3 wi,
-                           TransportMode mode, Var<std::uint32_t> &invalid) {
+                           TransportMode mode, Var<std::uint32_t> &invalid, const SpectralContext *spectral = nullptr) {
     Var<runes::float3> f = runes::float3{};
     const auto node = materials.stack_nodes->read(root);
     if_((node.flags & layer_has_continuous) != 0u, [&] {
-        if_else((node.flags & layer_has_delta) != 0u,
-                [&] { f = value<WalkPolicy::DeltaSuffix>(materials, root, surface, wi, mode, invalid); },
-                [&] { f = value<WalkPolicy::TransmissionSuffix>(materials, root, surface, wi, mode, invalid); });
+        if_else(
+            (node.flags & layer_has_delta) != 0u,
+            [&] { f = value<WalkPolicy::DeltaSuffix>(materials, root, surface, wi, mode, invalid, spectral); },
+            [&] { f = value<WalkPolicy::TransmissionSuffix>(materials, root, surface, wi, mode, invalid, spectral); });
     });
     // Connections use geometric projected solid angle. The integrator's
     // Evaluation contract applies the root shading-normal cosine instead.
@@ -147,26 +151,28 @@ inline Evaluation evaluate(const MaterialResources &materials, U root, const Sur
 namespace sowilo::dsl {
 inline Evaluation evaluate_material(const MaterialResources &materials, U index, const BsdfParameters &parameters,
                                     const Surface &surface, V3 wi, Var<std::uint32_t> &invalid,
-                                    TransportMode mode = TransportMode::Radiance) {
+                                    TransportMode mode = TransportMode::Radiance,
+                                    const SpectralContext *spectral = nullptr) {
     if (!has_feature(materials.features, MaterialFeature::Layered))
         return evaluate_bsdf(parameters, surface, wi, mode, materials.bsdf_candidates);
     Var<sowilo::Evaluation> result;
     if_else(
         layered::composite(parameters.kind),
-        [&] { result = layered::evaluate(materials, index, surface, wi, mode, invalid); },
+        [&] { result = layered::evaluate(materials, index, surface, wi, mode, invalid, spectral); },
         [&] { result = evaluate_bsdf(parameters, surface, wi, mode, materials.bsdf_candidates); });
     return result.load();
 }
 
 inline Scatter sample_material(const MaterialResources &materials, U index, const BsdfParameters &parameters,
                                const Surface &surface, F component, F u, F v, Var<std::uint32_t> &invalid,
-                               TransportMode mode = TransportMode::Radiance) {
+                               TransportMode mode = TransportMode::Radiance,
+                               const SpectralContext *spectral = nullptr) {
     if (!has_feature(materials.features, MaterialFeature::Layered))
         return sample_bsdf(parameters, surface, component, u, v, mode, materials.bsdf_candidates);
     Var<sowilo::Scatter> result;
     if_else(
         layered::composite(parameters.kind),
-        [&] { result = layered::sample(materials, index, surface, mode, invalid); },
+        [&] { result = layered::sample(materials, index, surface, mode, invalid, spectral); },
         [&] { result = sample_bsdf(parameters, surface, component, u, v, mode, materials.bsdf_candidates); });
     return result.load();
 }

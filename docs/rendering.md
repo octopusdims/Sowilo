@@ -26,6 +26,8 @@ Logs and render records identify the selected backend.
 Defaults use the scene Film resolution (256x256 when absent), 64 SPP, depth 4
 and seed 0. `--size` overrides the raster size. `--film ppm|pfm|exr|png`
 selects one beauty image format (default PPM), accompanied by a JSON render record.
+`--color-mode rgb|spectral` overrides `integrator.color_mode` for rendering and
+`--validate`. The default is RGB. See [spectral scene inputs](scenes.md#spectral-surfaces-and-lights).
 Without `--path`, write `out/NAME/NAME.FORMAT` relative
 to the working directory. `--path DIR` writes directly inside DIR and defaults
 NAME to DIR's last component, falling back to the scene stem for `.` or a root.
@@ -110,7 +112,7 @@ display size, with drawable pixels following the screen backing scale on macOS.
 Set `SOWILO_BUILD_PREVIEW=OFF` to omit native preview window support.
 
 The JSON record uses `format: "sowilo.render"`. It includes dimensions, seed,
-`exposure_ev`, `tone_mapping`,
+`exposure_ev`, `tone_mapping`, `color_mode`,
 completed/requested/submitted/displayed SPP, depth, device/backend, both Git
 revisions and build-time dirty flags. `scheduling` records the automatic policy;
 `timing.submissions` records actual sample intervals, CPU/GPU times and backend

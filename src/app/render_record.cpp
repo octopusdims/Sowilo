@@ -2,6 +2,8 @@
 #include <runes/runtime/diagnostics.hpp>
 #include "app/render_loop.hpp"
 #include "core/path.hpp"
+#include "core/spectral_curve.hpp"
+#include "core/spectral_resources.hpp"
 #include "core/startup_metrics.hpp"
 #include "scene/scene.hpp"
 #include "renderer/path_renderer.hpp"
@@ -34,6 +36,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"height", o.height},
                        {"requested_spp", o.spp},
                        {"depth", o.depth},
+                       {"color_mode", color_mode_name(o.color_mode)},
                        {"seed", o.seed},
                        {"exposure_ev", o.tone.exposure_ev},
                        {"tone_mapping", tone_mapping_name(o.tone.mapping)},
@@ -43,6 +46,10 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"sampler", sampler_name(o.sampler)},
                        {"light_sampler", light_sampler_name(o.light_sampler)},
                        {"transmittance", transmittance_name(o.transmittance)}};
+    if (o.color_mode == ColorMode::Spectral)
+        configuration["spectral"] = {{"wavelength_range_nm", {spectral_lambda_min_nm, spectral_lambda_max_nm}},
+                                     {"wavelength_sampler", "uniform"},
+                                     {"rgb_reconstruction", spectral_rgb_table_version}};
     configuration["cpu"] = {{"requested_threads", o.cpu_threads}};
     configuration["scene_film"] = {
         {"iso", host.film.iso}, {"white_balance", host.film.white_balance}, {"max_component", nullptr}};

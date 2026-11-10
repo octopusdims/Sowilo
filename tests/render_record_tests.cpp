@@ -46,6 +46,7 @@ void configuration_tests() {
     options.width = 320;
     options.height = 240;
     options.preview = true;
+    options.color_mode = ColorMode::Spectral;
     options.tone.exposure_ev = 2.f;
     HostScene scene;
     scene.film.resolution = {640, 480};
@@ -58,6 +59,12 @@ void configuration_tests() {
                           .log = "render.log",
                           .aovs = {{Aov::Shadow, "out/shadow.exr"}, {Aov::NsRaw, "out/ns-raw.exr"}}};
     const auto config = render_configuration(options, scene, plan);
+    check(config.at("color_mode") == "spectral", "record omits the effective color mode");
+    const auto &spectral = config.at("spectral");
+    check(spectral.at("wavelength_range_nm") == nlohmann::json::array({360, 830}) &&
+              spectral.at("wavelength_sampler") == "uniform" &&
+              spectral.at("rgb_reconstruction") == "rgb2spec-srgb-64-v1",
+          "record omits wavelength sampling or reconstruction provenance");
     for (const auto key : {"manifold_method", "manifold_seed_points", "sms_trial_batch", "sms_allocation_probes",
                            "transmittance_parameters", "functional_sampling", "ir_optimization", "volume_sampling",
                            "volume_direct_sampling", "volume_direction_guide", "volume_control",

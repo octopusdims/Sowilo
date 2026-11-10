@@ -1,6 +1,7 @@
 #include "light/prepare_lights.hpp"
 #include "core/runes.hpp"
 #include "core/math.hpp"
+#include "core/spectral_resources.hpp"
 #include <algorithm>
 #include <limits>
 #include <numbers>
@@ -36,11 +37,14 @@ void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh
                                            const AreaEmitter &emitter) {
     if (!nonnegative(emitter.radiance))
         throw std::invalid_argument("area emitter radiance must be finite and nonnegative");
-    const double luminance = sowilo::luminance(emitter.radiance);
+    const double luminance = emitter.radiance_spectrum ? spectral_curve_luminance(*emitter.radiance_spectrum)
+                                                       : sowilo::luminance(emitter.radiance);
     if (luminance == 0) return;
     if (mesh.triangles.size() > (1u << 24) - result_.lights.size())
         throw std::invalid_argument("light count exceeds supported selection range");
     result_.instance_offsets.at(instance_id) = static_cast<std::uint32_t>(result_.area_triangles.size());
+    SpectralCurveRef spectrum{};
+    if (emitter.radiance_spectrum) spectrum = append_spectral_curve(result_.spectral_knots, *emitter.radiance_spectrum);
     for (std::uint32_t primitive = 0; primitive < mesh.triangles.size(); ++primitive) {
         const auto &triangle = mesh.triangles[primitive];
         const auto a = mesh.vertices.at(triangle[0]).position;
@@ -62,6 +66,10 @@ void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh
         result_.triangle_emission.push_back(
             {emitter.radiance[0], emitter.radiance[1], emitter.radiance[2], emitter.double_sided ? 1.f : 0.f});
         result_.triangle_inverse_area.push_back(1.f / area);
+        if (spectrum.count) {
+            result_.area_spectra.resize(result_.area_triangles.size());
+            result_.area_spectra.back() = {spectrum.offset, spectrum.count};
+        }
     }
 }
 void LightSetPreparation::include_volume_corner(Vec3 p) {
@@ -78,7 +86,8 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
     }
     for (const auto &light : lights) {
         validate_analytic_light(light);
-        const double luminance = sowilo::luminance(light.intensity);
+        const double luminance = light.intensity_spectrum ? spectral_curve_luminance(*light.intensity_spectrum)
+                                                          : sowilo::luminance(light.intensity);
         if (luminance == 0) continue;
         const auto direction = light.kind == AnalyticLightKind::Point ? Vec3{} : checked_normalize(light.direction);
         const float inner = std::cos(light.inner_angle * std::numbers::pi_v<float> / 180.f);
@@ -99,6 +108,11 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
             {light.position[0], light.position[1], light.position[2], float(light.kind)});
         result_.analytic_direction.push_back({direction[0], direction[1], direction[2], outer});
         result_.analytic_intensity.push_back({light.intensity[0], light.intensity[1], light.intensity[2], inner});
+        if (light.intensity_spectrum) {
+            const auto spectrum = append_spectral_curve(result_.spectral_knots, *light.intensity_spectrum);
+            result_.analytic_spectra.resize(result_.analytic_intensity.size());
+            result_.analytic_spectra.back() = {spectrum.offset, spectrum.count};
+        }
     }
     if (environment.enabled) {
         const double dx = static_cast<double>(result_.scene_upper[0]) - result_.scene_lower[0];
@@ -111,6 +125,8 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
     }
     if (result_.lights.size() > (1u << 24))
         throw std::invalid_argument("light count exceeds supported selection range");
+    if (!result_.area_spectra.empty()) result_.area_spectra.resize(result_.area_triangles.size());
+    if (!result_.analytic_spectra.empty()) result_.analytic_spectra.resize(result_.analytic_intensity.size());
     return std::move(result_);
 }
 
@@ -145,6 +161,14 @@ LightResources upload_light_set(const runes::Device &device, const HostLightSet 
     }
     if (!host.triangle_lights.empty())
         result.triangle_lights = check_runes(device.create_immutable_buffer<std::uint32_t>(host.triangle_lights));
+    if (!host.spectral_knots.empty()) {
+        const auto knots = upload_spectral_curves(device, host.spectral_knots);
+        if (!host.area_spectra.empty())
+            result.area.spectra = {check_runes(device.create_immutable_buffer<runes::uint2>(host.area_spectra)), knots};
+        if (!host.analytic_spectra.empty())
+            result.analytic_spectra = {check_runes(device.create_immutable_buffer<runes::uint2>(host.analytic_spectra)),
+                                       knots};
+    }
     return result;
 }
 } // namespace sowilo

@@ -12,7 +12,7 @@ class MaterialPreparation {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 public:
-    MaterialPreparation(const std::vector<Material> &, TextureInputs, StartupMetrics * = nullptr);
+    MaterialPreparation(const std::vector<Material> &, TextureInputs, StartupMetrics * = nullptr, bool spectral = false);
     ~MaterialPreparation();
     void add_alpha_program(std::optional<FloatTextureRef>, const std::string &context);
     [[nodiscard]] MaterialResources upload(const runes::Device &) &&;

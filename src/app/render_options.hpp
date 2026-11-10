@@ -37,6 +37,10 @@ inline constexpr std::uint32_t cli_aov = 1u << 9;
 inline constexpr std::uint32_t cli_film = 1u << 10;
 inline constexpr std::uint32_t cli_path = 1u << 11;
 inline constexpr std::uint32_t cli_out = 1u << 12;
+inline constexpr std::uint32_t cli_color_mode = 1u << 13;
+inline constexpr ColorMode effective_color_mode(const RenderOptions &options, const RenderSettings &scene) {
+    return options.specified & cli_color_mode ? options.color_mode : scene.color_mode;
+}
 inline constexpr std::array film_format_choices{Choice{"ppm", FilmFormat::Ppm}, Choice{"pfm", FilmFormat::Pfm},
                                                 Choice{"exr", FilmFormat::Exr}, Choice{"png", FilmFormat::Png}};
 [[nodiscard]] inline std::string_view film_name(FilmFormat format) {

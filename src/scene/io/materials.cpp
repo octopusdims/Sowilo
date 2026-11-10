@@ -1,5 +1,6 @@
 #include "scene/io/scene_parser.hpp"
 #include "surface/validation.hpp"
+#include <utility>
 
 namespace sowilo::scene_io {
 namespace {
@@ -44,7 +45,7 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
         return MaterialKind::Conductor;
     } else if (type == "dielectric") {
         fields(surface,
-               {"id", "type", "ior", "roughness", "roughness_texture", "u_roughness", "v_roughness",
+               {"id", "type", "ior", "abbe_number", "roughness", "roughness_texture", "u_roughness", "v_roughness",
                 "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
                 "bump_texture"},
                where);
@@ -65,6 +66,16 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
     } else
         fail(where, "unsupported surface type '" + type + "'");
 }
+
+void read_color_parameter(const Json &surface, const char *key, const std::string &where, Vec3 &rgb,
+                          std::optional<SpectralCurve> &spectrum, bool reflectance) {
+    const auto &value = required(surface, key, where);
+    const auto path = where + "/" + key;
+    if (value.is_object())
+        spectrum = spectral_curve(value, path);
+    else
+        rgb = reflectance ? color(value, path, true) : vec3(value, path);
+}
 } // namespace
 MaterialGraph SceneParser::parse_materials() {
     for (const auto &surface : list(document, "surfaces", root)) {
@@ -73,10 +84,12 @@ MaterialGraph SceneParser::parse_materials() {
         material.kind = parse_material_kind(surface, where);
         material.name = word(surface, "id", where);
         if (material.kind == MaterialKind::DiffuseTransmission) material.color = {.25f, .25f, .25f};
-        if (surface.contains("color")) material.color = color(surface.at("color"), where + "/color", true);
+        if (surface.contains("color"))
+            read_color_parameter(surface, "color", where, material.color, material.color_spectrum, true);
         if (material.kind == MaterialKind::DiffuseTransmission) {
             if (surface.contains("transmittance"))
-                material.transmittance = color(surface.at("transmittance"), where + "/transmittance", true);
+                read_color_parameter(surface, "transmittance", where, material.transmittance,
+                                     material.transmittance_spectrum, true);
             material.diffuse_scale = scalar(surface, "scale", 1.f, where);
             if (surface.contains("transmittance_texture"))
                 material.transmittance_texture = color_texture(surface, "transmittance_texture", where);
@@ -100,6 +113,7 @@ MaterialGraph SceneParser::parse_materials() {
                                                                                        : .5f,
                                     where);
         material.ior = scalar(surface, "ior", 1.5f, where);
+        if (surface.contains("abbe_number")) material.abbe_number = scalar(surface, "abbe_number", 0.f, where);
         material.thickness = scalar(surface, "thickness", coated ? .01f : 1.f, where);
         material.remap_roughness = flag(surface, "remap_roughness", true, where);
         if (surface.contains("u_roughness")) material.u_roughness = scalar(surface, "u_roughness", 0.f, where);
@@ -116,13 +130,13 @@ MaterialGraph SceneParser::parse_materials() {
             if (material.conductor_reflectance && (surface.contains("eta") || surface.contains("k")))
                 fail(where, "choose conductor eta/k or reflectance");
             if (surface.contains("reflectance"))
-                material.color = color(surface.at("reflectance"), where + "/reflectance", true);
+                read_color_parameter(surface, "reflectance", where, material.color, material.color_spectrum, true);
             if (surface.contains("reflectance_texture"))
                 material.color_texture = color_texture(surface, "reflectance_texture", where);
         }
         if (metal && !material.conductor_reflectance) {
-            material.eta = vec3(required(surface, "eta", where), where + "/eta");
-            material.k = vec3(required(surface, "k", where), where + "/k");
+            read_color_parameter(surface, "eta", where, material.eta, material.eta_spectrum, false);
+            read_color_parameter(surface, "k", where, material.k, material.k_spectrum, false);
         }
         if (coated) {
             if (surface.contains("albedo"))
@@ -143,7 +157,7 @@ MaterialGraph SceneParser::parse_materials() {
         }
         guarded([&] { validate_material(material); }, where);
         insert(material_names, material.name, scene.materials.size(), where);
-        scene.materials.push_back(material);
+        scene.materials.push_back(std::move(material));
     }
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces/" + word(surface, "id", root + "/surfaces");

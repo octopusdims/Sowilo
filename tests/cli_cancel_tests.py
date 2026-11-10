@@ -24,12 +24,13 @@ if os.name == "nt":
 
 exe, scene = (Path(p).resolve() for p in sys.argv[1:3])
 backend = sys.argv[3]
+color_mode = sys.argv[4] if len(sys.argv) > 4 else "rgb"
 with tempfile.TemporaryDirectory(prefix="sowilo-cancel-") as temporary:
     root = Path(temporary)
 
     def args(name, spp):
         return [str(exe), str(scene), "--backend", backend, "--size", "32", "32", "--spp", str(spp),
-                "--sampler", "sobol", "--seed", "4294967315", "--film", "pfm",
+                "--color-mode", color_mode, "--sampler", "sobol", "--seed", "4294967315", "--film", "pfm",
                 "--aov", "ng,ns,ns-raw,shadow", "--path", str(root), "--out", name, "--log", str(root / f"{name}.log")]
 
     for name, marker in (("early", "[stage] prepare_renderer started"), ("cancel", "[INFO] [submission]")):
@@ -55,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-cancel-") as temporary:
                 assert process.returncode == 0, (process.returncode, stdout, stderr)
                 metadata = json.loads((root / "cancel.json").read_text(encoding="utf-8"))
                 assert metadata["cancelled"] and 0 < metadata["spp"] < 1000000
+                assert metadata["color_mode"] == color_mode
                 assert b"100.0%" not in stderr and stderr.endswith(b"\n")
                 assert "format_version" not in metadata and metadata["submitted_spp"] == metadata["spp"]
                 records = metadata["timing"]["submissions"]

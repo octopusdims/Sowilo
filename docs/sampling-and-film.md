@@ -74,10 +74,14 @@ instead produces different results. AOVs bypass this response.
 
 White balance accepts zero (disabled) or daylight temperatures from 4000 to
 25000 K. The source white uses integrals of the CIE S0/S1/S2 daylight basis
-against the 1931 matching functions over 360–830 nm. Transport itself remains
-RGB: this does not reproduce wavelength-dependent materials or a spectral
-camera sensor. Omitting `film` keeps the original raw RGB behavior (ISO 100,
-no clamp, no white adaptation), without a round trip through XYZ.
+against the 1931 matching functions over 360–830 nm. In spectral mode, the
+completed path's radiance and wavelength sampling weight are projected through
+the CIE 1931 observer and converted to linear sRGB before Film accumulation.
+ISO and white balance apply to that projected sample. `max_component` also acts
+on each projected sample. It is nonlinear, so clipping single-wavelength
+estimates can change the mean and hue. The default unbounded setting avoids this
+clipping. Omitting `film` keeps the original raw RGB behavior in RGB mode
+(ISO 100, no clamp, no white adaptation), without a round trip through XYZ.
 
 Scene `film.resolution` supplies the default output size. `--size W H` overrides
 it; scenes without either use 256×256. Camera `screen_window` controls framing

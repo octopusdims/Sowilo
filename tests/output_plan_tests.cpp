@@ -82,7 +82,14 @@ int main() {
         from_scene.scene = "scenes/example.json";
         sowilo::HostScene scene;
         scene.output_file = std::filesystem::path{u8"frames/盒子.exr"};
+        scene.settings.color_mode = sowilo::ColorMode::Spectral;
         sowilo::adopt_scene_render(from_scene, scene);
+        check(from_scene.color_mode == sowilo::ColorMode::Spectral, "scene sets color mode without a CLI override");
+        auto rgb_override = from_scene;
+        rgb_override.color_mode = sowilo::ColorMode::Rgb;
+        rgb_override.specified |= sowilo::cli_color_mode;
+        sowilo::adopt_scene_render(rgb_override, scene);
+        check(rgb_override.color_mode == sowilo::ColorMode::Rgb, "explicit RGB overrides scene spectral mode");
         const auto filed = planned(from_scene, scene);
         check(filed.beauty == std::filesystem::path{u8"frames/盒子.exr"} &&
                   filed.record == std::filesystem::path{u8"frames/盒子.json"},

@@ -48,6 +48,9 @@ inline void validate_film(const FilmSettings &film) {
 // Linear sRGB primaries with D65 white, in XYZ with Y=1 for white.
 inline constexpr std::array<float, 9> xyz_from_rgb{.4123908f,  .35758434f, .18048079f, .212639f,  .71516868f,
                                                    .07219232f, .01933082f, .11919478f, .95053215f};
+inline constexpr std::array<double, 9> rgb_from_xyz{3.2409699419,   -1.53738317757, -.498610760293,
+                                                    -.969243636281, 1.87596750151,  .0415550574072,
+                                                    .055630079697,  -.203976958889, 1.05697151424};
 
 struct FilmResponse {
     float scale{1.f}, max_component{std::numeric_limits<float>::infinity()};

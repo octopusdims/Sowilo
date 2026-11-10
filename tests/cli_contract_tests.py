@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         result = invoke(args)
         assert (root / target).read_bytes().startswith(b"P6\n2 2\n255\n")
         record = json.loads((root / target).with_suffix(".json").read_text(encoding="utf-8"))
-        assert record["tone_mapping"] == "standard" and record["exposure_ev"] == 0
+        assert record["tone_mapping"] == "standard" and record["exposure_ev"] == 0 and record["color_mode"] == "rgb"
         assert "stages_cpu_ms" in record["timing"] and "Stage timings" not in result.stdout
         assert "Render time:" in result.stdout and "ETA" in result.stderr
         assert "\x1b" not in result.stderr and "\r" not in result.stderr
@@ -209,6 +209,18 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
     default_log = Path(__file__).resolve().parents[1] / "render.log"
     before = default_log.read_bytes() if default_log.exists() else None
     invoke(["--validate", scene], render=False)
+    native_document = json.loads(scene.read_text(encoding="utf-8"))
+    native_document["area_emitters"][0]["radiance"] = {"samples": [[440, 1], [540, 0]]}
+    native_scene = root / "native-spectrum.json"
+    native_scene.write_text(json.dumps(native_document), encoding="utf-8")
+    rejected = invoke(["--validate", native_scene], 1, render=False)
+    assert "requires spectral color mode" in rejected.stderr
+    invoke(["--validate", native_scene, "--color-mode", "spectral"], render=False)
+    native_document["integrator"]["color_mode"] = "spectral"
+    native_scene.write_text(json.dumps(native_document), encoding="utf-8")
+    invoke(["--validate", native_scene], render=False)
+    rejected = invoke(["--validate", native_scene, "--color-mode", "rgb"], 1, render=False)
+    assert "requires spectral color mode" in rejected.stderr
     after = default_log.read_bytes() if default_log.exists() else None
     assert before == after, "diagnostic command modified the render log"
 print("CLI paths, aliases, exit codes, failure targets, logs and timing passed")

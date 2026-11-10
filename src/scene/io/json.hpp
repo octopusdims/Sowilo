@@ -2,6 +2,7 @@
 #include "core/error.hpp"
 #include "core/math.hpp"
 #include "core/path.hpp"
+#include "core/spectral_curve.hpp"
 #include "core/startup_metrics.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -45,6 +46,7 @@ template <std::size_t N> std::array<float, N> array(const Json &value, const std
 Vec3 vec3(const Json &value, const std::string &where);
 Vec2 vec2(const Json &value, const std::string &where);
 Vec3 color(const Json &value, const std::string &where, bool reflectance);
+SpectralCurve spectral_curve(const Json &value, const std::string &where);
 const Json &list(const Json &value, std::string_view key, const std::string &where);
 void insert(Names &names, const std::string &name, std::size_t size, const std::string &where);
 std::uint32_t reference(const Names &names, const std::string &name, const std::string &where);

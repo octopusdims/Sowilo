@@ -3,6 +3,7 @@
 #include "scene/build_materials.hpp"
 #include "scene/resources.hpp"
 #include "scene/scene.hpp"
+#include "scene/spectral_validation.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/bounds.hpp"
 #include "scene/region.hpp"
@@ -46,27 +47,29 @@ Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
 }
 
 PreparedSceneResources prepare_scene_resources(const runes::Device &device, const HostScene &host,
-                                                bool shadow_boundaries, StartupMetrics *metrics) {
+                                               bool shadow_boundaries, StartupMetrics *metrics, bool spectral) {
+    if (spectral) validate_scene_color_mode(host, ColorMode::Spectral);
     PreparedSceneResources prepared;
     auto &result = prepared.resources;
     auto &lights = prepared.light_selection_input;
-    result.materials = upload_scene_materials(device, host, metrics);
-    auto regions = host.volumes;
-    std::set<std::uint32_t> boundary_media;
-    if (host.camera.medium_index) {
-        if (*host.camera.medium_index >= host.media.size())
-            throw std::invalid_argument("camera medium index out of range");
-        boundary_media.insert(*host.camera.medium_index);
-    }
-    for (const auto &instance : host.instances)
-        if (instance.medium_interface) {
-            boundary_media.insert(instance.medium_interface->interior);
-            boundary_media.insert(instance.medium_interface->exterior);
+    result.materials = upload_scene_materials(device, host, metrics, spectral);
+    if (!spectral) {
+        auto regions = host.volumes;
+        std::set<std::uint32_t> boundary_media;
+        if (host.camera.medium_index) {
+            if (*host.camera.medium_index >= host.media.size())
+                throw std::invalid_argument("camera medium index out of range");
+            boundary_media.insert(*host.camera.medium_index);
         }
-    boundary_media.erase(~0u);
-    for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id));
-    if (!regions.empty())
-        result.volumes = upload_compact_volumes(device, host.media, regions, metrics);
+        for (const auto &instance : host.instances)
+            if (instance.medium_interface) {
+                boundary_media.insert(instance.medium_interface->interior);
+                boundary_media.insert(instance.medium_interface->exterior);
+            }
+        boundary_media.erase(~0u);
+        for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id));
+        if (!regions.empty()) result.volumes = upload_compact_volumes(device, host.media, regions, metrics);
+    }
     StartupTimer lighting{metrics, "lighting_prepare"};
     const auto environment =
         host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};

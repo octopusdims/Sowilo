@@ -19,7 +19,7 @@ if extra and not preview_requested:
 
 
 def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independent", light="power", seed=19, aovs=False,
-        view="standard", exposure=.25):
+        view="standard", exposure=.25, color_mode=None):
     args = [str(exe), str(scene_path), "--backend", backend, "--size", "40", "32",
             "--spp", "4", "--depth", "4", "--seed", str(seed),
             "--sampler", sampler, "--light-sampler", light,
@@ -27,6 +27,8 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
             "--film", "exr", "--log", str(prefix.parent / (prefix.name + ".log")), "--time"]
     if preview:
         args.append("--preview")
+    if color_mode is not None:
+        args += ["--color-mode", color_mode]
     if aovs:
         args += ["--aov", "ng,ns", "--aov", "shadow,ns-raw,ng"]
     env = dict(os.environ, SOWILO_NO_PROGRESS="1" if quiet else "0")
@@ -45,6 +47,7 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
     metadata = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8"))
     assert metadata["scene"] == scene_path.absolute().as_posix()
     assert metadata["format"] == "sowilo.render" and "format_version" not in metadata
+    assert metadata["color_mode"] == (color_mode or "rgb")
     assert metadata["spp"] == metadata["requested_spp"] == 4 and metadata["seed"] == seed
     assert metadata["sampler"] == sampler and metadata["light_sampler"] == light
     assert metadata["tone_mapping"] == view and metadata["exposure_ev"] == exposure
@@ -109,6 +112,7 @@ def run(prefix, preview=False, quiet=False, scene_path=scene, sampler="independe
 with tempfile.TemporaryDirectory(prefix="sowilo-cli-") as directory:
     directory = Path(directory)
     one = run(directory / "one")
+    assert run(directory / "rgb_explicit", color_mode="rgb") == one, "explicit RGB changed rendered samples"
     assert run(directory / "quiet", quiet=True, view="reinhard", exposure=-2) == one, "progress or display settings changed linear pixels"
     if preview_requested:
         assert run(directory / "preview", preview=True, view="reinhard") == one, "preview changed rendered samples"
@@ -124,4 +128,8 @@ with tempfile.TemporaryDirectory(prefix="sowilo-cli-") as directory:
         assert run(directory / (light + "_aovs"), quiet=True, sampler="sobol", light=light, seed=2**63 + 19, aovs=True) == sobol
         if preview_requested:
             assert run(directory / (light + "_preview"), preview=True, sampler="sobol", light=light, seed=2**63 + 19) == sobol
+    spectral = run(directory / "spectral", sampler="sobol", color_mode="spectral")
+    assert run(directory / "spectral_aovs", quiet=True, aovs=True, sampler="sobol", color_mode="spectral") == spectral
+    if preview_requested:
+        assert run(directory / "spectral_preview", preview=True, sampler="sobol", color_mode="spectral") == spectral
 print("CLI output metadata, image formats, automatic scheduling and requested preview checks passed")

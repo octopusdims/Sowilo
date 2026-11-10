@@ -20,6 +20,8 @@ struct HostLightSet {
     std::uint32_t environment_id{invalid_light_id};
     Vec3 scene_lower{}, scene_upper{};
     std::vector<runes::float4> analytic_position, analytic_direction, analytic_intensity;
+    std::vector<runes::uint2> area_spectra, analytic_spectra;
+    std::vector<runes::float2> spectral_knots;
 };
 struct LightResources {
     std::uint32_t count{}, environment_id{invalid_light_id};
@@ -30,6 +32,7 @@ struct LightResources {
     runes::ImmutableBuffer<std::uint32_t> triangle_lights;
     std::uint32_t analytic_count{};
     runes::ImmutableBuffer<runes::float4> analytic_position, analytic_direction, analytic_intensity;
+    EmissionSpectrumResources analytic_spectra;
 };
 
 [[nodiscard]] LightResources upload_light_set(const runes::Device &, const HostLightSet &,

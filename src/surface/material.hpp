@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "core/spectral_curve.hpp"
 #include "surface/material_kind.hpp"
 #include "texture/graph.hpp"
 
@@ -12,6 +13,8 @@
 #include <algorithm>
 
 namespace sowilo {
+
+inline constexpr float dielectric_d_line_nm = 587.56f;
 
 struct MaterialSlab {
     float thickness{};
@@ -50,6 +53,12 @@ struct Material {
     std::optional<FloatTextureRef> mix_texture;
     std::vector<std::uint32_t> interfaces;
     std::vector<MaterialSlab> slabs;
+    std::optional<SpectralCurve> color_spectrum, transmittance_spectrum, eta_spectrum, k_spectrum;
+    std::optional<float> abbe_number;
+
+    [[nodiscard]] bool has_spectral_input() const {
+        return color_spectrum || transmittance_spectrum || eta_spectrum || k_spectrum || abbe_number;
+    }
 };
 
 } // namespace sowilo

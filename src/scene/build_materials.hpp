@@ -5,5 +5,5 @@ namespace sowilo {
 struct HostScene;
 class StartupMetrics;
 [[nodiscard]] MaterialResources upload_scene_materials(const runes::Device &, const HostScene &,
-                                                       StartupMetrics * = nullptr);
+                                                       StartupMetrics * = nullptr, bool spectral = false);
 } // namespace sowilo

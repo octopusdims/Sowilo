@@ -24,6 +24,9 @@ target_link_libraries(sowilo_path_sample_trace_tests PRIVATE sowilo_path_rendere
 add_test(NAME sowilo.path_sample_trace.interpreter COMMAND sowilo_path_sample_trace_tests interpreter)
 add_executable(sowilo_film_response_tests film_response_tests.cpp)
 target_link_libraries(sowilo_film_response_tests PRIVATE sowilo_film Runes::Interpreter sowilo_device)
+add_executable(sowilo_spectral_tests spectral_tests.cpp)
+target_link_libraries(sowilo_spectral_tests PRIVATE sowilo_spectral sowilo_film Runes::Interpreter sowilo_device)
+add_test(NAME sowilo.spectral.interpreter COMMAND sowilo_spectral_tests interpreter)
 add_executable(sowilo_numerical_diagnostics_tests numerical_diagnostics_tests.cpp)
 target_link_libraries(sowilo_numerical_diagnostics_tests PRIVATE sowilo_core sowilo_device Runes::Interpreter)
 foreach(suite IN ITEMS camera matte bsdf conductor dielectric coated_diffuse coating diffuse_transmission checker)
@@ -41,7 +44,8 @@ target_link_libraries(sowilo_area_tests PRIVATE sowilo_scene_lights sowilo_geome
     sowilo_device)
 add_executable(sowilo_material_tests material_tests.cpp)
 add_test(NAME sowilo.material_candidates.interpreter COMMAND sowilo_material_tests interpreter candidates)
-target_link_libraries(sowilo_material_tests PRIVATE sowilo_scene_materials sowilo_geometry_upload Runes::Interpreter
+add_test(NAME sowilo.material_spectral.interpreter COMMAND sowilo_material_tests interpreter spectral)
+target_link_libraries(sowilo_material_tests PRIVATE sowilo_scene_materials sowilo_geometry_upload sowilo_spectral Runes::Interpreter
     sowilo_device)
 add_executable(sowilo_texture_graph_tests texture_graph_tests.cpp)
 target_link_libraries(sowilo_texture_graph_tests PRIVATE sowilo_scene_materials sowilo_geometry_upload sowilo_scene

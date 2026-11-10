@@ -30,6 +30,20 @@ int main() {
                   !defaults.size_set,
               "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
+        check(defaults.color_mode == sowilo::ColorMode::Rgb && !(defaults.specified & sowilo::cli_color_mode),
+              "color mode defaults to RGB without a CLI override");
+        check(parse({"a.json", "--color-mode", "spectral"}).color_mode == sowilo::ColorMode::Spectral,
+              "explicit spectral mode");
+        check(parse({"--color-mode", "spectral", "a.json", "--color-mode", "rgb"}).color_mode == sowilo::ColorMode::Rgb,
+              "repeated color mode uses the last value");
+        const std::array<std::string_view, 4> validate_args{"--validate", "a.json", "--color-mode", "spectral"};
+        const auto validation = sowilo::parse_cli(validate_args);
+        check(validation.command == sowilo::Command::Validate &&
+                  validation.render.color_mode == sowilo::ColorMode::Spectral &&
+                  (validation.render.specified & sowilo::cli_color_mode),
+              "validate accepts a color mode override");
+        rejects({"a.json", "--color-mode", "xyz"});
+        rejects({"a.json", "--color-mode"});
         check(defaults.tone.mapping == sowilo::ToneMapping::Standard && defaults.tone.exposure_ev == 0.f,
               "display defaults to Standard at zero exposure");
         check(parse({"a.json", "--backend", "metal", "--backend", "auto"}).backend == "auto",

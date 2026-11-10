@@ -29,6 +29,10 @@ include(cmake/VolumeTests.cmake)
 include(cmake/HostTests.cmake)
 include(cmake/ShadingTests.cmake)
 
+add_executable(sowilo_spectral_path_tests spectral_path_tests.cpp)
+target_link_libraries(sowilo_spectral_path_tests PRIVATE sowilo_path_renderer sowilo_scene sowilo_device Runes::Interpreter)
+add_test(NAME sowilo.spectral_path.interpreter COMMAND sowilo_spectral_path_tests interpreter)
+
 # Native backend suites
 set(sowilo_test_backends)
 foreach(backend IN ITEMS metal vulkan cpu)

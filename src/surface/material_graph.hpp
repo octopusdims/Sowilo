@@ -16,6 +16,11 @@ constexpr bool is_layered_or_mix(MaterialKind kind) {
 
 inline bool matching_ior_ratios(double a, double b) { return std::abs(a - b) / std::max(a, b) <= 1e-5; }
 
+inline void validate_dispersive_boundary(const Material &material) {
+    if (material.abbe_number)
+        throw std::invalid_argument("material '" + material.name + "': dispersion cannot define a medium boundary");
+}
+
 inline MaterialGraph inspect_material_graph(const std::vector<Material> &materials) {
     MaterialGraph result;
     result.transmission_eta.resize(materials.size());
@@ -56,6 +61,7 @@ inline MaterialGraph inspect_material_graph(const std::vector<Material> &materia
                 if (child >= materials.size()) fail("material reference is out of range");
                 if (materials[child].kind == MaterialKind::Interface || materials[child].alpha_texture)
                     fail("children cannot have interface or cutout coverage; put alpha on the root");
+                if (materials[child].abbe_number) fail("dispersive dielectrics cannot be children of Mix or Layered");
                 if (state[child] == 1) fail("cycle in material graph");
                 if (state[child] == 0) todo.push_back({child, 0});
                 continue;

@@ -47,9 +47,7 @@ FilmResponse prepare_film_response(const FilmSettings &film) {
     }
     Matrix to_xyz{};
     for (unsigned i = 0; i < 9; ++i) to_xyz[i] = xyz_from_rgb[i];
-    const Matrix to_rgb{3.2409699419,   -1.53738317757, -.498610760293, -.969243636281, 1.87596750151,
-                        .0415550574072, .055630079697,  -.203976958889, 1.05697151424};
-    const auto adaptation = product(to_rgb, product(inverse_bradford, product(corrected, to_xyz)));
+    const auto adaptation = product(rgb_from_xyz, product(inverse_bradford, product(corrected, to_xyz)));
     result.white_balance.emplace();
     for (unsigned i = 0; i < 9; ++i) (*result.white_balance)[i] = static_cast<float>(adaptation[i]);
     return result;

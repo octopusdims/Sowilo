@@ -19,6 +19,7 @@ struct MaterialPreparation::Impl {
     const std::vector<Material> &materials;
     TextureInputs textures;
     StartupMetrics *metrics;
+    bool spectral;
     MaterialResources result;
     std::optional<TexturePrograms> programs;
     std::vector<MaterialCoefficients> coefficients;
@@ -27,6 +28,8 @@ struct MaterialPreparation::Impl {
     std::vector<MaterialTransmission> transmission;
     std::vector<MaterialAxes> axes;
     std::vector<MaterialMix> mixes;
+    std::vector<MaterialSpectra> spectra;
+    std::vector<runes::float2> spectral_knots;
     std::vector<TextureProgram> alpha_programs;
     MaterialGraph graph;
     std::vector<LayerNode> stack_nodes;
@@ -49,6 +52,9 @@ struct MaterialPreparation::Impl {
         for (const auto &material : materials) {
             try {
                 validate_material(material);
+                if (!spectral && material.has_spectral_input())
+                    throw std::invalid_argument("material '" + material.name +
+                                                "': spectral input requires spectral mode");
             } catch (const std::invalid_argument &error) {
                 throw std::invalid_argument("materials: " + std::string(error.what()));
             }
@@ -144,6 +150,19 @@ struct MaterialPreparation::Impl {
             prepared.alpha = material.remap_roughness ? roughness * roughness : roughness;
             prepared.eta = conductor ? 1.f : material.ior;
             coefficients.push_back(prepared);
+            if (spectral) {
+                auto curve = [&](const std::optional<SpectralCurve> &input) {
+                    if (!input) return runes::uint2{};
+                    const auto ref = append_spectral_curve(spectral_knots, *input);
+                    return runes::uint2{ref.offset, ref.count};
+                };
+                const float dispersion = material.abbe_number
+                                             ? float(dielectric_dispersion_scale(material.ior, *material.abbe_number))
+                                             : 0.f;
+                spectra.push_back({curve(material.color_spectrum), curve(material.transmittance_spectrum),
+                                   curve(material.eta_spectrum), curve(material.k_spectrum), dispersion,
+                                   material.conductor_reflectance});
+            }
             if (coated) {
                 register_algorithm(MaterialKind::Dielectric);
                 register_algorithm(coated_conductor ? MaterialKind::Conductor : MaterialKind::Matte);
@@ -211,6 +230,10 @@ struct MaterialPreparation::Impl {
         if (has_feature(result.features, MaterialFeature::Anisotropic))
             result.axes = check_runes(device.create_immutable_buffer<MaterialAxes>(axes));
         if (result.mix_depth) result.mixes = check_runes(device.create_immutable_buffer<MaterialMix>(mixes));
+        if (spectral) {
+            result.spectra = check_runes(device.create_immutable_buffer<MaterialSpectra>(spectra));
+            if (!spectral_knots.empty()) result.spectral_knots = upload_spectral_curves(device, spectral_knots);
+        }
         if (has_feature(result.features, MaterialFeature::Cutouts))
             result.alpha_programs = check_runes(device.create_immutable_buffer<TextureProgram>(alpha_programs));
         if (has_feature(result.features, MaterialFeature::SurfaceMapping))
@@ -228,8 +251,8 @@ struct MaterialPreparation::Impl {
     }
 };
 MaterialPreparation::MaterialPreparation(const std::vector<Material> &materials, TextureInputs textures,
-                                         StartupMetrics *metrics)
-    : impl_{std::make_unique<Impl>(materials, textures, metrics)} {
+                                         StartupMetrics *metrics, bool spectral)
+    : impl_{std::make_unique<Impl>(materials, textures, metrics, spectral)} {
     impl_->validate();
     impl_->prepare();
 }
