@@ -27,12 +27,16 @@ inline VisibleNormalTerms visible_normal_terms(const BsdfParameters &m, V3 wo, V
 inline Float refraction_offset(F cos_o, F cos_t, F eta) {
     // Rationalize cos_o / eta - cos_t using Snell's law to keep the small
     // difference when the indices nearly match.
-    const auto inv_eta = 1.f / eta;
-    return ((1.f - eta) / eta) * (1.f + inv_eta) / (cos_o * inv_eta + cos_t);
+    return ((1.f - eta) / eta) * ((1.f + eta) / (cos_o + eta * cos_t));
 }
 
 inline Float transmission_density(F normal_density, F reflectance, F cos_t, F offset) {
     return normal_density * (1.f - reflectance) * cos_t / (offset * offset);
+}
+
+inline Float transport_weight(F value, F eta, TransportMode mode) {
+    // Scale the contribution directly so zero stays zero when eta squared underflows.
+    return mode == TransportMode::Radiance ? value / eta / eta : value;
 }
 } // namespace dielectric_detail
 
@@ -57,16 +61,19 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
                 if_((om > 0.f) & (im * ci > 0.f), [&] {
                     const auto normal = dielectric_detail::visible_normal_terms(m, wo, incoming, wm.load(), om);
                     const auto r = dielectric_fresnel(om, eta);
-                    Var<float> pdf = 0.f, weight = normal.masking * shading_correction(surface, wi, mode);
+                    Var<float> pdf = 0.f, transport_eta = 1.f;
                     if_else(
                         reflection, [&] { pdf = normal.density * r / (4.f * om); },
                         [&] {
                             const auto offset = dielectric_detail::refraction_offset(om, -im, eta);
                             pdf = dielectric_detail::transmission_density(normal.density, r, -im, offset);
-                            if (mode == TransportMode::Radiance) weight = weight.load() / (eta * eta);
+                            if (mode == TransportMode::Radiance) transport_eta = eta;
                         });
                     const auto density = solid_angle_pdf(pdf.load());
-                    result = Evaluation{splat(density.value * weight.load() / absolute(ci)), density};
+                    const auto value =
+                        density.value * normal.masking * shading_correction(surface, wi, mode) / absolute(ci);
+                    result = Evaluation{splat(dielectric_detail::transport_weight(value, transport_eta.load(), mode)),
+                                        density};
                 });
             });
         });
@@ -110,11 +117,10 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
                                 auto wi =
                                     normalized(scale(surface.wo, -1.f / eta) + scale(n.load(), cos_i / eta - cos_t));
                                 if_(transmission_hemisphere(surface, wi), [&] {
-                                    auto transmittance = 1.f - reflectance;
-                                    Var<runes::float3> coefficient = splat(transmittance);
-                                    if (mode == TransportMode::Radiance)
-                                        coefficient.store(scale(coefficient.load(), 1.f / (eta * eta)));
-                                    result.store(discrete_scatter(wi, coefficient.load(), transmittance,
+                                    const auto transmittance = 1.f - reflectance;
+                                    const auto coefficient =
+                                        dielectric_detail::transport_weight(transmittance, eta, mode);
+                                    result.store(discrete_scatter(wi, splat(coefficient), transmittance,
                                                                   ScatterFlags::Transmission, eta));
                                 });
                             });
@@ -163,7 +169,7 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
                                             const auto corrected =
                                                 normal.masking * shading_correction(surface, wi, mode);
                                             const auto weight =
-                                                mode == TransportMode::Radiance ? corrected / (eta * eta) : corrected;
+                                                dielectric_detail::transport_weight(corrected, eta, mode);
                                             result = Scatter{wi, splat(weight), density,
                                                              static_cast<unsigned>(ScatterFlags::Transmission), eta};
                                         });

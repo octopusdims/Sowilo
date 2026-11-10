@@ -209,7 +209,7 @@ void integrated_energy_and_density(Device &device) {
     }
 }
 
-void near_matched_transmission(Device &device) {
+void refraction_limits(Device &device) {
     std::vector<Case> inputs;
     for (const auto &draw :
          {std::array{.88557899f, .9952292442f, .8205417991f}, std::array{.6820765734f, .9718705416f, .6877717972f}}) {
@@ -223,8 +223,10 @@ void near_matched_transmission(Device &device) {
         c.v = v;
         inputs.push_back(c);
     }
+    const auto matched_count = inputs.size();
+    inputs.push_back(Case{.wi = {0, 0, -1}, .alpha = .25, .eta = 1e-20f});
     const auto output = evaluate_cases(device, inputs);
-    for (unsigned i = 0; i < inputs.size(); ++i) {
+    for (unsigned i = 0; i < matched_count; ++i) {
         const auto sample = output[i * 5 + 2], weight = output[i * 5 + 3], metadata = output[i * 5 + 4];
         check(sample[3] > 0.f && std::isfinite(sample[3]), "near-matched refraction has a finite sample density");
         check(metadata[1] == float(sowilo::dsl::ScatterFlags::Transmission),
@@ -237,6 +239,8 @@ void near_matched_transmission(Device &device) {
         near(metadata[0], masking, "near-matched importance throughput tends to Smith masking");
         near(weight[0], masking / (c.eta * c.eta), "near-matched radiance throughput includes IOR scaling");
     }
+    const auto tiny_eta = output[matched_count * 5];
+    check(tiny_eta[0] == 0.f && tiny_eta[3] == 0.f, "zero transmission remains finite at a tiny IOR");
 }
 } // namespace
 
@@ -244,7 +248,7 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         numerical_values(device);
-        near_matched_transmission(device);
+        refraction_limits(device);
         integrated_energy_and_density(device);
         std::cout << checks << " rough dielectric numeric checks passed\n";
         return 0;

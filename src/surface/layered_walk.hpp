@@ -110,10 +110,33 @@ class Walk {
                 frame.surface = context.load();
                 frame.surface.wo = -w.load();
                 frame.plane = context.ng.load();
-                if_else(
-                    node.kind == unsigned(LayerNodeKind::Mix),
-                    [&] {
-                        if (materials.mix_depth) {
+                auto enter_stack = [&] {
+                    Var<sowilo::Surface> mapped = frame.surface.load();
+                    if_(depth.load() > 0u, [&] { map_surface(materials, node.source, mapped); });
+                    frame.surface = mapped.load();
+                    if_((node.flags & layer_mirrored) != 0u, [&] {
+                        frame.plane = mapped.ns.load();
+                        if_(dot3(frame.plane.load(), -w.load()) < 0.f, [&] {
+                            frame.plane = -frame.plane.load();
+                            frame.flip = 1u;
+                        });
+                        const auto cg = absolute(dot3(mapped.ng.load(), w.load()));
+                        const auto cs = absolute(dot3(mapped.ns.load(), w.load()));
+                        if_else((cg > 0.f) & (cs > 0.f),
+                                [&] {
+                                    beta = scale(beta.load(), mode == TransportMode::Radiance ? cs / cg : cg / cs);
+                                    if (adjoint_measure) beta = scale(beta.load(), cs / cg);
+                                },
+                                [&] { kill(); });
+                    });
+                    if_(dot3(w.load(), frame.plane.load()) > 0.f, [&] { frame.index = node.count - 1u; });
+                    pending = materials.stack_interfaces->read(node.offset + frame.index.load());
+                    context = child_surface(frame.load());
+                };
+                if (materials.mix_depth) {
+                    if_else(
+                        node.kind == unsigned(LayerNodeKind::Mix),
+                        [&] {
                             const auto mix = materials.mixes->read(node.source);
                             const auto amount = mix_amount(materials, mix, context.load());
                             if_else(
@@ -128,32 +151,11 @@ class Walk {
                                     frame.probability = 1.f - amount;
                                     pending = mix.first;
                                 });
-                        }
-                    },
-                    [&] {
-                        Var<sowilo::Surface> mapped = context.load();
-                        mapped.wo = -w.load();
-                        if_(depth.load() > 0u, [&] { map_surface(materials, node.source, mapped); });
-                        frame.surface = mapped.load();
-                        if_((node.flags & layer_mirrored) != 0u, [&] {
-                            frame.plane = mapped.ns.load();
-                            if_(dot3(frame.plane.load(), -w.load()) < 0.f, [&] {
-                                frame.plane = -frame.plane.load();
-                                frame.flip = 1u;
-                            });
-                            const auto cg = absolute(dot3(mapped.ng.load(), w.load()));
-                            const auto cs = absolute(dot3(mapped.ns.load(), w.load()));
-                            if_else((cg > 0.f) & (cs > 0.f),
-                                    [&] {
-                                        beta = scale(beta.load(), mode == TransportMode::Radiance ? cs / cg : cg / cs);
-                                        if (adjoint_measure) beta = scale(beta.load(), cs / cg);
-                                    },
-                                    [&] { kill(); });
-                        });
-                        if_(dot3(w.load(), frame.plane.load()) > 0.f, [&] { frame.index = node.count - 1u; });
-                        pending = materials.stack_interfaces->read(node.offset + frame.index.load());
-                        context = child_surface(frame.load());
-                    });
+                        },
+                        enter_stack);
+                } else {
+                    enter_stack();
+                }
                 frames.write(depth.load(), frame.load());
                 depth = depth.load() + 1u;
             });
@@ -277,11 +279,15 @@ class Walk {
                 identity = ((parameters.kind.load() == material_tag(MaterialKind::Dielectric)) |
                             (parameters.kind.load() == material_tag(MaterialKind::ThinDielectric))) &
                            (parameters.eta.load() == 1.f);
-                Var<bool> accept = valid_scatter_pdf(sample);
-                if (policy == WalkPolicy::DeltaSuffix) accept = accept.load() & is_delta(sample);
-                if (policy == WalkPolicy::TransmissionSuffix) accept = accept.load() & transmits(sample);
+                // Analytic leaves publish the measure with a valid PDF or return an empty event.
+                const auto measure = sample.pdf.measure;
+                const auto delta = measure == unsigned(PdfMeasure::Discrete);
+                const auto supported =
+                    policy == WalkPolicy::DeltaSuffix ? delta : delta | (measure == unsigned(PdfMeasure::SolidAngle));
+                const auto accept =
+                    policy == WalkPolicy::TransmissionSuffix ? supported & transmits(sample) : supported;
                 if_else(
-                    accept.load(),
+                    accept,
                     [&] {
                         beta = beta.load() * sample.weight;
                         // Leaf samplers integrate against their shading-normal
@@ -298,7 +304,7 @@ class Walk {
                         }
                         w = sample.wi;
                         eta = eta.load() * sample.eta;
-                        continuous = continuous.load() | !is_delta(sample);
+                        continuous = continuous.load() | !delta;
                         state = Return;
                     },
                     [&] { kill(); });
