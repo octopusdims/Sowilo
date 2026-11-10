@@ -45,7 +45,7 @@ struct MaterialPreparation::Impl {
               "scene", "resource count exceeds uint32 indexing");
         graph = inspect_material_graph(materials);
         result.mix_depth = graph.mix_depth;
-        result.layer_stack_depth = graph.depth + 1;
+        result.layer_stack_depth = graph.depth;
         programs.emplace(textures, metrics);
         for (const auto &material : materials) {
             try {
@@ -168,7 +168,6 @@ struct MaterialPreparation::Impl {
             const auto &m = materials[i];
             LayerNode node;
             node.source = i;
-            node.eta = graph.transmission_eta[i];
             node.flags = (graph.delta[i] ? layer_has_delta : 0u) | (graph.continuous[i] ? layer_has_continuous : 0u);
             if (m.kind == MaterialKind::Mix) {
                 node.kind = unsigned(LayerNodeKind::Mix);

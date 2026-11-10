@@ -70,13 +70,15 @@ specular paths continue through it. Normal/bump and outer alpha maps are support
 
 The BSDF is `(1-amount)*first + amount*second`, with optional float
 `amount_texture` overriding `amount` (default 0.5). Forward references and nested
-mixtures are supported, with cycles and nesting beyond 32 rejected. The integrator
+mixtures are supported in an acyclic graph. The integrator
 selects a constituent independently at each surface vertex and uses that same
 constituent for direct-light evaluation and continuation. This is an unbiased
 stochastic material mixture, including delta/continuous pairs, rather than a blend
 of material parameters. Children may have their own normal/bump maps. Put cutout
 coverage on the outer mixture; child alpha and null-interface materials are rejected.
-Mixtures and thin sheets cannot define interior/exterior medium boundaries.
+Ordinary mixtures can combine branches with different IORs. A mixture used as an
+interface in a stack or as a scene medium boundary needs a single transmission
+IOR ratio. A standalone thin sheet transmits within the current scene medium.
 
 ### Reconstruction filters and camera projections
 
@@ -339,8 +341,8 @@ stack uses `slabs:[]`. Each slab accepts optical `thickness` (default 0), RGB
 
 These are individual entries in the scene's `surfaces` array. Interface IOR is
 the ratio below/above that interface, inverted on reverse crossings. Thin
-dielectrics have unit net IOR. Transmitting Mix branches must agree on endpoint
-IOR; opaque branches impose no ratio. An explicitly assigned scene
+dielectrics have unit net IOR. A Mix used in a stack or at a scene medium boundary
+requires matching ratios for its active transmitting branches. An explicitly assigned scene
 `interior`/`exterior` must match the stack's endpoint ratio. Scene medium state
 changes only after the entire stack transmits.
 

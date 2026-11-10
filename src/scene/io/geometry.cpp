@@ -93,7 +93,7 @@ void SceneParser::parse_geometry() {
     }
 }
 
-void SceneParser::parse_instances() {
+void SceneParser::parse_instances(const MaterialGraph &material_graph) {
     StartupTimer instances{metrics, "instance_conversion"};
     const auto &instance_records = list(document, "instances", root);
     const auto where = root + "/instances";
@@ -129,12 +129,13 @@ void SceneParser::parse_instances() {
             if (value.alpha_texture || material.alpha_texture)
                 fail(where, "medium boundary cannot have cutout coverage");
             auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
-            guarded(
-                [&] {
-                    validate_layered_boundary(scene.materials, value.material_index,
-                                              ior(boundary.interior) / ior(boundary.exterior));
-                },
-                where);
+            if (is_layered_or_mix(material.kind))
+                guarded(
+                    [&] {
+                        validate_layered_boundary(material_graph, value.material_index,
+                                                  ior(boundary.interior) / ior(boundary.exterior));
+                    },
+                    where);
             if (material.kind == MaterialKind::Interface && ior(boundary.interior) != ior(boundary.exterior))
                 fail(where, "interface surface requires matching medium IORs");
             value.medium_interface = boundary;

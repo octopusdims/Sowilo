@@ -148,17 +148,8 @@ class Walk {
                         pending = materials.stack_interfaces->read(node.offset + frame.index.load());
                         context = child_surface(frame.load());
                     });
-                // Graph validation proves the bound; no path-depth cap is involved.
-                if_else(
-                    depth.load() < materials.layer_stack_depth,
-                    [&] {
-                        frames.write(depth.load(), frame.load());
-                        depth = depth.load() + 1u;
-                    },
-                    [&] {
-                        invalid = invalid.load() | failure_bit(NumericalFailure::PathArithmetic);
-                        kill();
-                    });
+                frames.write(depth.load(), frame.load());
+                depth = depth.load() + 1u;
             });
     }
     void return_to_parent() {
@@ -252,8 +243,7 @@ class Walk {
     Walk(const MaterialResources &resources, U root, const Surface &surface, U seed, TransportMode transport,
          WalkPolicy strategy, Var<std::uint32_t> &failure, bool adjoint = false)
         : materials{resources}, mode{transport}, policy{strategy}, adjoint_measure{adjoint}, invalid{failure},
-          pending{root}, context{surface}, frames{std::max(1u, resources.layer_stack_depth)}, rng{seed},
-          w{-surface.wo} {}
+          pending{root}, context{surface}, frames{resources.layer_stack_depth}, rng{seed}, w{-surface.wo} {}
 
     Bool alive() const { return (state.load() != Done) & (maximum_component(beta.load()) > 0.f); }
     Bool surface_vertex() const { return state.load() == SurfaceEvent; }

@@ -151,6 +151,7 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
     std::vector<runes::float4> transforms, inverses;
     std::vector<runes::float3> traversal;
     std::vector<runes::uint4> media;
+    std::optional<MaterialGraph> material_graph;
     bool has_medium_interfaces = false;
     for (const auto &instance : scene.instances) {
         valid(instance.mesh_index < scene.meshes.size(), "instance mesh index is out of range");
@@ -172,7 +173,10 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
             const auto &b = *instance.medium_interface;
             const auto eta = medium_ior(b.interior) / medium_ior(b.exterior);
             valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f / eta), "medium IOR ratio exceeds FP32 range");
-            validate_layered_boundary(scene.materials, instance.material_index, eta);
+            if (is_layered_or_mix(material.kind)) {
+                if (!material_graph) material_graph = inspect_material_graph(scene.materials);
+                validate_layered_boundary(*material_graph, instance.material_index, eta);
+            }
             valid(!invisible || eta == 1.f, "interface surface requires matching medium IORs");
             valid(!instance.alpha_texture && !material.alpha_texture, "medium boundary cannot have cutout coverage");
             boundary = {b.interior + 1u, b.exterior + 1u, std::bit_cast<std::uint32_t>(eta), 1u};

@@ -1,5 +1,6 @@
 #include "scene/scene.hpp"
 #include "scene/io/scene_parser.hpp"
+#include "surface/material_graph.hpp"
 #include <utility>
 
 namespace sowilo::scene_io {
@@ -21,10 +22,10 @@ HostScene SceneParser::parse() {
     parse_volumes();
     parse_lights();
     parse_textures();
-    parse_materials();
+    const auto material_graph = parse_materials();
     parse_emitters();
     parse_geometry();
-    parse_instances();
+    parse_instances(material_graph);
     parse_environment();
     return std::move(scene);
 }

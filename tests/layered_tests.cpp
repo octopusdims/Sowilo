@@ -64,7 +64,7 @@ void graph_contracts() {
     const auto identity = append(s, Material{.kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.f});
     auto id = stack(s, {identity, identity});
     auto info = inspect_material_graph(s.materials);
-    near(info.transmission_eta[id], 1., "index-matched stack IOR");
+    check(info.transmission_eta[id] == 1.f, "index-matched stack IOR");
     s.materials[id].slabs.clear();
     rejects([&] { inspect_material_graph(s.materials); });
     s.materials[id].slabs.resize(1);
@@ -77,10 +77,18 @@ void graph_contracts() {
     rejects([&] { validate_material(s.materials[id]); });
     s.materials[id].slabs[0].thickness = 0.f;
     const auto glass = append(s, Material{.kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
-    append(s, Material{.kind = MaterialKind::Mix, .first_material = glass, .second_material = identity});
+    const auto mix =
+        append(s, Material{.kind = MaterialKind::Mix, .first_material = glass, .second_material = identity});
+    info = inspect_material_graph(s.materials);
+    check(!info.transmission_eta[mix], "standalone mix can transmit with varying IOR");
+    rejects([&] { validate_layered_boundary(info, mix, 1.5f); });
+    rejects([&] { validate_layered_boundary(info, id, 1.5f); });
+    stack(s, {mix});
     rejects([&] { inspect_material_graph(s.materials); });
-    s.materials.pop_back();
-    rejects([&] { validate_layered_boundary(s.materials, id, 1.5f); });
+    s.materials[mix].mix_amount = 0.f;
+    info = inspect_material_graph(s.materials);
+    check(info.transmission_eta.back() == 1.5f, "inactive mix branch does not constrain the stack IOR");
+    validate_layered_boundary(info, mix, 1.5f);
     // More than 32 nested graph nodes are allowed; layer count and call depth
     // are independent quantities.
     for (unsigned i = 0; i < 40; ++i) id = stack(s, {id});

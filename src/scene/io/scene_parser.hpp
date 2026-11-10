@@ -7,6 +7,10 @@
 #include <vector>
 #include <unordered_set>
 
+namespace sowilo {
+struct MaterialGraph;
+}
+
 namespace sowilo::scene_io {
 // One parser owns the scene and its name/asset tables. Only parse() is public:
 // section order establishes the references needed by the following sections.
@@ -52,10 +56,10 @@ class SceneParser {
     void parse_volumes();
     void parse_lights();
     void parse_textures();
-    void parse_materials();
+    MaterialGraph parse_materials();
     void parse_emitters();
     void parse_geometry();
-    void parse_instances();
+    void parse_instances(const MaterialGraph &material_graph);
     void parse_environment();
 };
 } // namespace sowilo::scene_io

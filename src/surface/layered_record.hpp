@@ -13,7 +13,6 @@ inline constexpr std::uint32_t layer_has_continuous = 4u;
 struct LayerNode {
     std::uint32_t source{}, kind{}, offset{}, count{}, slab_offset{};
     std::uint32_t first{}, second{}, role{}, flags{};
-    float eta{1.f};
 };
 struct LayerMedium {
     float thickness{};
@@ -30,6 +29,6 @@ struct LayerFrame {
 };
 } // namespace sowilo
 
-RUNES_STRUCT(sowilo::LayerNode, source, kind, offset, count, slab_offset, first, second, role, flags, eta);
+RUNES_STRUCT(sowilo::LayerNode, source, kind, offset, count, slab_offset, first, second, role, flags);
 RUNES_STRUCT(sowilo::LayerMedium, thickness, albedo, g);
 RUNES_STRUCT(sowilo::LayerFrame, node_index, index, flip, probability, surface, plane);

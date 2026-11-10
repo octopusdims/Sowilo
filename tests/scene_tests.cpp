@@ -676,6 +676,7 @@ void test_general_layer_stacks(const std::filesystem::path &source, const std::f
     doc["instances"][0]["exterior"] = "medium::vacuum";
     write_text(path, doc.dump());
     check(load_scene(path).instances[0].medium_interface.has_value(), "matching layered scene boundary accepted");
+    const auto mix_index = doc["surfaces"].size();
     doc["surfaces"].push_back({{"id", "mixed-stack"}, {"type", "mix"}, {"first", "stack"}, {"second", base}});
     doc["instances"][0]["surface"] = "mixed-stack";
     write_text(path, doc.dump());
@@ -683,6 +684,14 @@ void test_general_layer_stacks(const std::filesystem::path &source, const std::f
     doc["media"].back()["ior"] = 1.4;
     write_text(path, doc.dump());
     rejects([&] { (void)load_scene(path); }, "endpoint IOR");
+    doc["surfaces"].push_back({{"id", "other-glass"}, {"type", "dielectric"}, {"ior", 1.3}});
+    doc["surfaces"][mix_index]["second"] = "other-glass";
+    write_text(path, doc.dump());
+    rejects([&] { (void)load_scene(path); }, "single transmission IOR");
+    doc["instances"][0].erase("interior");
+    doc["instances"][0].erase("exterior");
+    write_text(path, doc.dump());
+    check(load_scene(path).materials.back().ior == 1.3f, "ordinary mix accepts different glass IORs");
 }
 
 void test_alpha_textures(const std::filesystem::path &source, const std::filesystem::path &temp) {

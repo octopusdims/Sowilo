@@ -66,7 +66,7 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
         fail(where, "unsupported surface type '" + type + "'");
 }
 } // namespace
-void SceneParser::parse_materials() {
+MaterialGraph SceneParser::parse_materials() {
     for (const auto &surface : list(document, "surfaces", root)) {
         const auto where = root + "/surfaces";
         Material material;
@@ -161,7 +161,7 @@ void SceneParser::parse_materials() {
             m.second_material = reference(material_names, word(surface, "second", where), where + "/second");
         }
     }
-    guarded([&] { (void)inspect_material_graph(scene.materials); }, root + "/surfaces");
+    return guarded([&] { return inspect_material_graph(scene.materials); }, root + "/surfaces");
 }
 
 } // namespace sowilo::scene_io

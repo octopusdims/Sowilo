@@ -5,10 +5,16 @@
 namespace sowilo {
 struct MaterialGraph {
     unsigned depth{}, mix_depth{};
-    // Zero denotes an opaque closure. Otherwise this is eta_below/eta_above.
-    std::vector<float> transmission_eta;
+    // Null denotes varying ratios, zero denotes opacity, and a positive value is eta_below/eta_above.
+    std::vector<std::optional<float>> transmission_eta;
     std::vector<bool> delta, continuous;
 };
+
+constexpr bool is_layered_or_mix(MaterialKind kind) {
+    return kind == MaterialKind::Layered || kind == MaterialKind::Mix;
+}
+
+inline bool matching_ior_ratios(double a, double b) { return std::abs(a - b) / std::max(a, b) <= 1e-5; }
 
 inline MaterialGraph inspect_material_graph(const std::vector<Material> &materials) {
     MaterialGraph result;
@@ -33,71 +39,79 @@ inline MaterialGraph inspect_material_graph(const std::vector<Material> &materia
         while (!todo.empty()) {
             auto &v = todo.back();
             const auto &m = materials[v.id];
-            state[v.id] = 1;
-            const auto where = "material '" + m.name + "': ";
-            if (m.kind == MaterialKind::Mix && (!std::isfinite(m.mix_amount) || m.mix_amount < 0 || m.mix_amount > 1))
-                throw std::invalid_argument(where + "mix amount must be in [0,1]");
-            if (m.kind == MaterialKind::Layered && (m.interfaces.empty() || m.slabs.size() != m.interfaces.size() - 1))
-                throw std::invalid_argument(where + "layered requires N interfaces and N-1 slabs (N >= 1)");
+            const auto fail = [&](const char *message) {
+                throw std::invalid_argument("material '" + m.name + "': " + message);
+            };
+            if (v.child == 0) {
+                state[v.id] = 1;
+                if (m.kind == MaterialKind::Mix &&
+                    (!std::isfinite(m.mix_amount) || m.mix_amount < 0 || m.mix_amount > 1))
+                    fail("mix amount must be in [0,1]");
+                if (m.kind == MaterialKind::Layered &&
+                    (m.interfaces.empty() || m.slabs.size() != m.interfaces.size() - 1))
+                    fail("layered requires N interfaces and N-1 slabs (N >= 1)");
+            }
             if (v.child < children(m)) {
                 const auto child = child_at(m, v.child++);
-                if (child >= materials.size())
-                    throw std::invalid_argument(where + "material reference is out of range");
+                if (child >= materials.size()) fail("material reference is out of range");
                 if (materials[child].kind == MaterialKind::Interface || materials[child].alpha_texture)
-                    throw std::invalid_argument(
-                        where + "children cannot have interface or cutout coverage; put alpha on the root");
-                if (state[child] == 1) throw std::invalid_argument(where + "cycle in material graph");
+                    fail("children cannot have interface or cutout coverage; put alpha on the root");
+                if (state[child] == 1) fail("cycle in material graph");
                 if (state[child] == 0) todo.push_back({child, 0});
                 continue;
             }
             double eta = 0.;
+            bool varying_eta = false;
             bool delta = false;
             bool continuous = m.kind == MaterialKind::Matte || m.kind == MaterialKind::Plastic ||
                               m.kind == MaterialKind::DiffuseTransmission;
-            if (m.kind == MaterialKind::Dielectric) {
-                eta = m.ior;
-                continuous = m.ior != 1.f &&
+            if (m.kind == MaterialKind::Dielectric || m.kind == MaterialKind::Conductor) {
+                if (m.kind == MaterialKind::Dielectric) eta = m.ior;
+                const bool index_matched = eta == 1.;
+                continuous = !index_matched &&
                              (m.roughness > 0.f || m.roughness_texture || m.u_roughness.value_or(0.f) > 0.f ||
                               m.v_roughness.value_or(0.f) > 0.f || m.u_roughness_texture || m.v_roughness_texture);
-                delta = m.ior == 1.f || m.roughness == 0.f || m.roughness_texture.has_value() || m.u_roughness == 0.f ||
-                        m.v_roughness == 0.f || m.u_roughness_texture.has_value() || m.v_roughness_texture.has_value();
+                delta = index_matched || m.roughness == 0.f || m.roughness_texture.has_value() ||
+                        m.u_roughness == 0.f || m.v_roughness == 0.f || m.u_roughness_texture.has_value() ||
+                        m.v_roughness_texture.has_value();
             } else if (m.kind == MaterialKind::ThinDielectric) {
                 eta = 1.f;
                 delta = true;
             } else if (m.kind == MaterialKind::DiffuseTransmission) {
                 eta = 1.f;
-            } else if (m.kind == MaterialKind::Conductor) {
-                continuous = m.roughness > 0.f || m.roughness_texture || m.u_roughness.value_or(0.f) > 0.f ||
-                             m.v_roughness.value_or(0.f) > 0.f || m.u_roughness_texture || m.v_roughness_texture;
-                delta = m.roughness == 0.f || m.roughness_texture.has_value() || m.u_roughness == 0.f ||
-                        m.v_roughness == 0.f || m.u_roughness_texture.has_value() || m.v_roughness_texture.has_value();
             } else if (m.kind == MaterialKind::CoatedDiffuse || m.kind == MaterialKind::CoatedConductor) {
                 delta = m.ior == 1.f || m.roughness == 0.f || m.roughness_texture.has_value();
                 depth[v.id] = 1;
                 continuous = true;
-            } else if (m.kind == MaterialKind::Mix || m.kind == MaterialKind::Layered) {
-                if (m.kind == MaterialKind::Layered) eta = 1.f;
+            } else if (is_layered_or_mix(m.kind)) {
+                const bool layered = m.kind == MaterialKind::Layered;
+                if (layered) eta = 1.;
                 for (std::size_t i = 0; i < children(m); ++i) {
                     const auto child = child_at(m, i);
                     depth[v.id] = std::max(depth[v.id], depth[child] + 1);
-                    if (m.kind == MaterialKind::Mix) mix_depth[v.id] = std::max(mix_depth[v.id], mix_depth[child] + 1);
                     delta = delta || result.delta[child];
                     continuous = continuous || result.continuous[child];
-                    const auto e = result.transmission_eta[child];
-                    if (m.kind == MaterialKind::Layered)
-                        eta *= e;
-                    else if (e != 0.f) {
-                        if (eta != 0.f && std::abs(eta - e) > 1e-5 * std::max(eta, double(e)))
-                            throw std::invalid_argument(where +
-                                                        "transmitting mix branches require matching IOR ratios");
-                        eta = e;
+                    if (layered) {
+                        const auto child_eta = result.transmission_eta[child];
+                        if (!child_eta) fail("layered interfaces require a single transmission IOR ratio");
+                        eta *= *child_eta;
+                    } else {
+                        mix_depth[v.id] = std::max(mix_depth[v.id], mix_depth[child] + 1);
                     }
+                }
+                if (!layered) {
+                    const auto a = m.mix_texture || m.mix_amount < 1.f ? result.transmission_eta[m.first_material]
+                                                                       : std::optional{0.f};
+                    const auto b = m.mix_texture || m.mix_amount > 0.f ? result.transmission_eta[m.second_material]
+                                                                       : std::optional{0.f};
+                    varying_eta = !a || !b || (*a != 0.f && *b != 0.f && !matching_ior_ratios(*a, *b));
+                    if (!varying_eta) eta = *b == 0.f ? *a : *b;
                 }
             }
             if (!std::isfinite(eta) || eta < 0. || eta > std::numeric_limits<float>::max() ||
                 (eta > 0. && static_cast<float>(eta) == 0.f))
-                throw std::invalid_argument(where + "layered IOR product is not representable");
-            result.transmission_eta[v.id] = static_cast<float>(eta);
+                fail("layered IOR product is not representable");
+            if (!varying_eta) result.transmission_eta[v.id] = static_cast<float>(eta);
             result.delta[v.id] = delta;
             for (const auto &slab : m.slabs) continuous = continuous || (slab.thickness > 0.f && positive(slab.albedo));
             result.continuous[v.id] = continuous;
@@ -110,11 +124,10 @@ inline MaterialGraph inspect_material_graph(const std::vector<Material> &materia
     return result;
 }
 
-inline void validate_layered_boundary(const std::vector<Material> &materials, std::uint32_t id, float ratio) {
-    const auto kind = materials.at(id).kind;
-    if (kind != MaterialKind::Layered && kind != MaterialKind::Mix) return;
-    const auto eta = inspect_material_graph(materials).transmission_eta.at(id);
-    if (eta != 0.f && std::abs(eta - ratio) > 1e-5f * std::max(eta, ratio))
+inline void validate_layered_boundary(const MaterialGraph &graph, std::uint32_t id, float ratio) {
+    const auto eta = graph.transmission_eta[id];
+    if (!eta) throw std::invalid_argument("medium boundary requires a single transmission IOR ratio");
+    if (*eta != 0.f && !matching_ior_ratios(*eta, ratio))
         throw std::invalid_argument("layered endpoint IOR ratio does not match interior/exterior media");
 }
 } // namespace sowilo
