@@ -32,12 +32,6 @@ struct MaterialTransmission {
     TextureProgram texture{};
 };
 
-struct MaterialLayer {
-    runes::float3 albedo{};
-    float phase_g{}, substrate_alpha{};
-    bool substrate_reflectance{};
-};
-
 struct MaterialMix {
     std::uint32_t first{}, second{};
     float amount{};
@@ -50,5 +44,4 @@ RUNES_STRUCT(sowilo::MaterialTextures, color, roughness, checker, image, remap_r
 RUNES_STRUCT(sowilo::MaterialAxes, roughness, u, v);
 RUNES_STRUCT(sowilo::MaterialMapping, normal, bump);
 RUNES_STRUCT(sowilo::MaterialTransmission, color, scale, texture);
-RUNES_STRUCT(sowilo::MaterialLayer, albedo, phase_g, substrate_alpha, substrate_reflectance);
 RUNES_STRUCT(sowilo::MaterialMix, first, second, amount, texture);

@@ -7,26 +7,25 @@ void named_record_contract(Device &device) {
         using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<sowilo::BsdfParameters> material{UInt{0u}, Float3{float3{.2f, .4f, .8f}}};
-        Var<sowilo::Surface> surface{coating::bottom_surface(Float3{float3{0, 0, 1}})};
+        Var<sowilo::Surface> surface{float3{}, float3{0, 0, 1}, float3{0, 0, 1}, float3{0, 0, 1}};
         const auto original_material = material.load();
         const auto original_surface = surface.load();
         const DispatchCandidates candidates{std::array{0u}};
         const Float u{.3f}, v{.7f};
         const auto first =
-            sample_bsdf(0u, original_material, original_surface, u, u, v, TransportMode::Radiance, candidates);
+            sample_bsdf(original_material, original_surface, u, u, v, TransportMode::Radiance, candidates);
         material.color.store(float3{.8f, .1f, .2f});
         surface.ns.store(float3{0, 0, -1});
         const auto repeated =
-            sample_bsdf(0u, original_material, original_surface, u, u, v, TransportMode::Radiance, candidates);
+            sample_bsdf(original_material, original_surface, u, u, v, TransportMode::Radiance, candidates);
         const auto direct = sample_matte(original_material, original_surface, u, v);
         out.write(id * 6u, sowilo::dsl::pack(first.weight, first.pdf.value));
         out.write(id * 6u + 1u, sowilo::dsl::pack(repeated.weight, repeated.pdf.value));
         out.write(id * 6u + 2u, sowilo::dsl::pack(direct.weight, direct.pdf.value));
         material.kind.store(999u);
-        const auto missing =
-            sample_bsdf(0u, material.load(), surface.load(), u, u, v, TransportMode::Radiance, candidates);
+        const auto missing = sample_bsdf(material.load(), surface.load(), u, u, v, TransportMode::Radiance, candidates);
         const auto evaluation =
-            evaluate_bsdf(0u, material.load(), surface.load(), first.wi, TransportMode::Radiance, candidates);
+            evaluate_bsdf(material.load(), surface.load(), first.wi, TransportMode::Radiance, candidates);
         out.write(id * 6u + 3u, sowilo::dsl::pack(missing.weight, missing.eta));
         out.write(id * 6u + 4u, make_float4(missing.pdf.value, cast<float>(missing.pdf.measure),
                                             cast<float>(missing.flags), evaluation.pdf.value));
@@ -157,10 +156,10 @@ void bsdf_values(Device &device) {
                                      Float2{float2{}},
                                      Float{0.f},
                                      Float{0.f}};
-        const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi));
+        const auto e = sowilo::dsl::evaluate_bsdf(m, s, sowilo::dsl::xyz(wi));
         const auto importance =
-            sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
-        const auto sample = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
+            sowilo::dsl::evaluate_bsdf(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+        const auto sample = sowilo::dsl::sample_bsdf(m, s, extract<3>(wo), extract<3>(wi), extract<0>(v));
         out.write(i * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, sowilo::dsl::pack(sample.wi, sample.pdf.value));
         out.write(i * 5u + 2u, sowilo::dsl::pack(sample.weight, cast<float>(sample.pdf.measure)));
@@ -475,9 +474,9 @@ void conductor_dielectric_values(Device &device) {
                                      Float2{float2{}},
                                      Float{0.f},
                                      Float{0.f}};
-        const auto e = sowilo::dsl::evaluate_bsdf(~0u, m, s, sowilo::dsl::xyz(wi));
-        const auto radiance = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f});
-        const auto importance = sowilo::dsl::sample_bsdf(~0u, m, s, extract<3>(wo), Float{0.f}, Float{0.f},
+        const auto e = sowilo::dsl::evaluate_bsdf(m, s, sowilo::dsl::xyz(wi));
+        const auto radiance = sowilo::dsl::sample_bsdf(m, s, extract<3>(wo), Float{0.f}, Float{0.f});
+        const auto importance = sowilo::dsl::sample_bsdf(m, s, extract<3>(wo), Float{0.f}, Float{0.f},
                                                          sowilo::dsl::TransportMode::Importance);
         out.write(i * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, sowilo::dsl::pack(radiance.wi, radiance.pdf.value));

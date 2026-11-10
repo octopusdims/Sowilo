@@ -30,6 +30,18 @@ void near(double actual, double expected, const std::string &message, double rel
     }
 }
 
+struct SampleMoments {
+    double sum{}, squares{};
+    std::size_t count{};
+    void add(double value) {
+        sum += value;
+        squares += value * value;
+        ++count;
+    }
+    double mean() const { return sum / count; }
+    double error() const { return std::sqrt(std::max(0., squares / count - mean() * mean()) / count); }
+};
+
 // Independent double-precision reference utilities. No CPU reference calls
 // the DSL helpers or the Runes runtime.
 constexpr double pi = std::numbers::pi;

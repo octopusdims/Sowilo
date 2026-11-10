@@ -82,7 +82,7 @@ inline Float3 value(const MaterialResources &materials, U root, const Surface &s
                            const auto distance = (suffix.z.load() - forward.z.load()) / cosine;
                            const auto length = (suffix.z.load() - target) / cosine;
                            if_((probability > 0.f) & (distance >= 0.f) & (distance <= length), [&] {
-                               const auto phase = coating::phase(forward.w.load(), -suffix.w.load(), medium.g);
+                               const auto phase = volume::phase(forward.w.load(), -suffix.w.load(), medium.g);
                                result =
                                    result.load() + scale(forward.beta.load() * suffix.beta.load(),
                                                          phase * exp(-distance) / (absolute(cosine) * probability));
@@ -104,9 +104,10 @@ inline Float3 value(const MaterialResources &materials, U root, const Surface &s
                                                 (reflection_hemisphere(forward.event_surface.load(), outgoing) |
                                                  (forward.events.load() == 0u));
                                   if_(connect.load(), [&] {
-                                      const auto f = evaluate_leaf(forward.parameters.load(),
-                                                                   forward.event_surface.load(), outgoing, mode)
-                                                         .f;
+                                      const auto f =
+                                          evaluate_bsdf(forward.parameters.load(), forward.event_surface.load(),
+                                                        outgoing, mode, materials.bsdf_candidates)
+                                              .f;
                                       const auto geometric = absolute(dot3(forward.event_surface.ng.load(), outgoing));
                                       const auto shading = absolute(dot3(forward.event_surface.ns.load(), outgoing));
                                       if_(geometric > 0.f, [&] {
@@ -148,12 +149,12 @@ inline Evaluation evaluate_material(const MaterialResources &materials, U index,
                                     const Surface &surface, V3 wi, Var<std::uint32_t> &invalid,
                                     TransportMode mode = TransportMode::Radiance) {
     if (!has_feature(materials.features, MaterialFeature::Layered))
-        return evaluate_bsdf(materials.features, parameters, surface, wi, mode, materials.bsdf_candidates);
+        return evaluate_bsdf(parameters, surface, wi, mode, materials.bsdf_candidates);
     Var<sowilo::Evaluation> result;
     if_else(
         layered::composite(parameters.kind),
         [&] { result = layered::evaluate(materials, index, surface, wi, mode, invalid); },
-        [&] { result = evaluate_bsdf(materials.features, parameters, surface, wi, mode, materials.bsdf_candidates); });
+        [&] { result = evaluate_bsdf(parameters, surface, wi, mode, materials.bsdf_candidates); });
     return result.load();
 }
 
@@ -161,15 +162,12 @@ inline Scatter sample_material(const MaterialResources &materials, U index, cons
                                const Surface &surface, F component, F u, F v, Var<std::uint32_t> &invalid,
                                TransportMode mode = TransportMode::Radiance) {
     if (!has_feature(materials.features, MaterialFeature::Layered))
-        return sample_bsdf(materials.features, parameters, surface, component, u, v, mode, materials.bsdf_candidates);
+        return sample_bsdf(parameters, surface, component, u, v, mode, materials.bsdf_candidates);
     Var<sowilo::Scatter> result;
     if_else(
         layered::composite(parameters.kind),
         [&] { result = layered::sample(materials, index, surface, mode, invalid); },
-        [&] {
-            result =
-                sample_bsdf(materials.features, parameters, surface, component, u, v, mode, materials.bsdf_candidates);
-        });
+        [&] { result = sample_bsdf(parameters, surface, component, u, v, mode, materials.bsdf_candidates); });
     return result.load();
 }
 } // namespace sowilo::dsl

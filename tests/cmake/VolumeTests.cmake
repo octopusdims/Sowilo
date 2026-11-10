@@ -26,7 +26,6 @@ set(volume_headers
     phasefunction/distribution.hpp
     phasefunction/model.hpp
     phasefunction/phase.hpp
-    phasefunction/coating_hg.hpp
     phasefunction/phase_closure.hpp
     integrator/direct_lighting.hpp
     geometry/resources.hpp

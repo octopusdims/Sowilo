@@ -25,7 +25,6 @@ struct MaterialPreparation::Impl {
     std::vector<MaterialTextures> bindings;
     std::vector<MaterialMapping> mappings;
     std::vector<MaterialTransmission> transmission;
-    std::vector<MaterialLayer> layers;
     std::vector<MaterialAxes> axes;
     std::vector<MaterialMix> mixes;
     std::vector<TextureProgram> alpha_programs;
@@ -73,6 +72,10 @@ struct MaterialPreparation::Impl {
 
     void prepare() {
         std::vector<std::uint32_t> algorithms;
+        auto register_algorithm = [&](MaterialKind kind) {
+            const auto tag = material_tag(kind);
+            if (std::find(algorithms.begin(), algorithms.end(), tag) == algorithms.end()) algorithms.push_back(tag);
+        };
         for (const auto &material : materials) {
             const auto where = "material '" + material.name + "'";
             const bool conductor = material.kind == MaterialKind::Conductor;
@@ -85,7 +88,8 @@ struct MaterialPreparation::Impl {
             const bool anisotropic = material.u_roughness || material.v_roughness || material.u_roughness_texture ||
                                      material.v_roughness_texture;
             enable(anisotropic, MaterialFeature::Anisotropic);
-            enable(coated && positive(material.layer_albedo), MaterialFeature::LayerScattering);
+            enable(coated, MaterialFeature::Coating);
+            enable(coated || material.kind == MaterialKind::Layered, MaterialFeature::Layered);
             TextureProgram up{}, vp{}, mp{};
             if (material.u_roughness_texture)
                 up = compile_texture(material.u_roughness_texture->index, TextureValue::Float, where);
@@ -123,11 +127,6 @@ struct MaterialPreparation::Impl {
                 transmission_program =
                     compile_texture(material.transmittance_texture->index, TextureValue::Color, where);
             transmission.push_back({material.transmittance, material.diffuse_scale, transmission_program});
-            const auto substrate = std::max(material.substrate_roughness, .001f);
-            layers.push_back({material.layer_albedo, material.phase_g,
-                              material.remap_roughness ? substrate * substrate : substrate,
-                              material.conductor_reflectance});
-            enable(coated, coated_conductor ? MaterialFeature::CoatedConductor : MaterialFeature::CoatedDiffuse);
             enable(diffuse_transmission, MaterialFeature::DiffuseTransmission);
             MaterialCoefficients prepared;
             prepared.kind = material_tag(material.kind);
@@ -145,24 +144,29 @@ struct MaterialPreparation::Impl {
             prepared.alpha = material.remap_roughness ? roughness * roughness : roughness;
             prepared.eta = conductor ? 1.f : material.ior;
             coefficients.push_back(prepared);
-            if (std::find(algorithms.begin(), algorithms.end(), prepared.kind) == algorithms.end())
-                algorithms.push_back(prepared.kind);
+            if (coated) {
+                register_algorithm(MaterialKind::Dielectric);
+                register_algorithm(coated_conductor ? MaterialKind::Conductor : MaterialKind::Matte);
+            } else if (!is_layered_or_mix(material.kind) && material.kind != MaterialKind::Interface) {
+                register_algorithm(material.kind);
+            }
         }
         result.bsdf_candidates = runes::DispatchCandidates{algorithms};
-        prepare_stacks();
+        if (has_feature(result.features, MaterialFeature::Layered)) prepare_stacks();
     }
     void prepare_stacks() {
-        bool needed = false;
-        for (const auto &m : materials)
-            needed |= m.kind == MaterialKind::Layered || m.kind == MaterialKind::CoatedDiffuse ||
-                      m.kind == MaterialKind::CoatedConductor;
-        if (!needed) return;
-        enable(true, MaterialFeature::Layered);
         stack_nodes.resize(materials.size());
         auto index = [](std::size_t value) {
             if (value >= std::numeric_limits<std::uint32_t>::max())
                 throw std::invalid_argument("layered resource count exceeds uint32 indexing");
             return static_cast<std::uint32_t>(value);
+        };
+        auto append_medium = [&](float thickness, Vec3 albedo, float g) {
+            stack_media.push_back({thickness, albedo, std::clamp(g, -.99f, .99f)});
+        };
+        auto append_leaf = [&](LayerNode leaf) {
+            stack_interfaces.push_back(index(stack_nodes.size()));
+            stack_nodes.push_back(leaf);
         };
         for (std::uint32_t i = 0; i < materials.size(); ++i) {
             const auto &m = materials[i];
@@ -171,8 +175,6 @@ struct MaterialPreparation::Impl {
             node.flags = (graph.delta[i] ? layer_has_delta : 0u) | (graph.continuous[i] ? layer_has_continuous : 0u);
             if (m.kind == MaterialKind::Mix) {
                 node.kind = unsigned(LayerNodeKind::Mix);
-                node.first = m.first_material;
-                node.second = m.second_material;
             } else if (m.kind == MaterialKind::Layered || m.kind == MaterialKind::CoatedDiffuse ||
                        m.kind == MaterialKind::CoatedConductor) {
                 node.kind = unsigned(LayerNodeKind::Stack);
@@ -181,21 +183,17 @@ struct MaterialPreparation::Impl {
                 if (m.kind == MaterialKind::Layered) {
                     node.count = index(m.interfaces.size());
                     stack_interfaces.insert(stack_interfaces.end(), m.interfaces.begin(), m.interfaces.end());
-                    for (const auto &slab : m.slabs) {
-                        stack_media.push_back({slab.thickness, slab.albedo, slab.g});
-                        enable(positive(slab.albedo), MaterialFeature::LayerScattering);
-                    }
+                    for (const auto &slab : m.slabs) append_medium(slab.thickness, slab.albedo, slab.g);
                 } else {
                     node.count = 2;
                     node.flags |= layer_mirrored;
-                    for (auto role : {LayerLeafRole::CoatTop, LayerLeafRole::CoatBottom}) {
-                        stack_interfaces.push_back(index(stack_nodes.size()));
-                        LayerNode leaf;
-                        leaf.source = i;
-                        leaf.role = unsigned(role);
-                        stack_nodes.push_back(leaf);
-                    }
-                    stack_media.push_back({m.thickness, m.layer_albedo, m.phase_g});
+                    const auto substrate = std::max(m.substrate_roughness, .001f);
+                    append_leaf({.source = i, .role = unsigned(LayerLeafRole::CoatTop)});
+                    append_leaf({.source = i,
+                                 .role = unsigned(LayerLeafRole::CoatBottom),
+                                 .flags = m.conductor_reflectance ? layer_substrate_reflectance : 0u,
+                                 .substrate_alpha = m.remap_roughness ? substrate * substrate : substrate});
+                    append_medium(m.thickness, m.layer_albedo, m.phase_g);
                 }
             }
             stack_nodes[i] = node;
@@ -219,8 +217,6 @@ struct MaterialPreparation::Impl {
             result.mappings = check_runes(device.create_immutable_buffer<MaterialMapping>(mappings));
         if (has_feature(result.features, MaterialFeature::DiffuseTransmission))
             result.transmission = check_runes(device.create_immutable_buffer<MaterialTransmission>(transmission));
-        if (result.features & sowilo::dsl::coating_features)
-            result.layers = check_runes(device.create_immutable_buffer<MaterialLayer>(layers));
         if (!stack_nodes.empty()) {
             result.stack_nodes = check_runes(device.create_immutable_buffer<LayerNode>(stack_nodes));
             // Empty slab tables still need a valid binding in recorded branches.

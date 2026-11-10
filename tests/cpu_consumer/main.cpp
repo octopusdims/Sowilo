@@ -34,7 +34,7 @@ int main() {
         check(MaterialTextures{}.checker == ~0u && MaterialTextures{}.remap_roughness &&
                   MaterialAxes{}.roughness[1] == -1.f && TextureProgram{}.count == 0u,
               "resource record defaults remain available without Runtime");
-        check(BsdfParameters{}.alpha_v == -1.f && BsdfParameters{}.substrate_alpha == .1f && Scatter{}.eta == 1.f &&
+        check(BsdfParameters{}.alpha_v == -1.f && Scatter{}.eta == 1.f &&
                   Pdf{}.measure == static_cast<unsigned>(PdfMeasure::None),
               "scattering record defaults remain available without Runtime");
         Material surface;

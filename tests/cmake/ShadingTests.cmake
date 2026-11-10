@@ -30,6 +30,8 @@ foreach(suite IN ITEMS camera matte bsdf conductor dielectric coated_diffuse coa
     add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
     target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_core Runes::Runtime Runes::Interpreter sowilo_device)
 endforeach()
+target_link_libraries(sowilo_coating_tests PRIVATE sowilo_scene_materials)
+target_link_libraries(sowilo_coated_diffuse_tests PRIVATE sowilo_scene_materials)
 add_executable(sowilo_sampling_tests sampling_tests.cpp)
 target_link_libraries(sowilo_sampling_tests PRIVATE sowilo_sampler Runes::Interpreter sowilo_device)
 add_executable(sowilo_environment_tests environment_tests.cpp)

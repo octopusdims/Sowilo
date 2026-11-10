@@ -1,5 +1,9 @@
 #pragma once
+#include "core/pcg.hpp"
+#include "phasefunction/phase.hpp"
+#include "surface/bsdf.hpp"
 #include "surface/mapping.hpp"
+#include <numbers>
 #include "core/numerical_diagnostics.hpp"
 #include <runes/dsl/local.hpp>
 
@@ -11,17 +15,35 @@ enum class WalkPolicy { Analog, TransmissionSuffix, DeltaSuffix };
 
 inline Pdf proxy(const Surface &surface, V3 wi) { return solid_angle_pdf(absolute(dot3(surface.ng, wi)) / (2.f * pi)); }
 
-inline Scatter sample_leaf(const BsdfParameters &m, const Surface &s, F c, F u, F v, TransportMode mode) {
-    using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission>(
-        m.kind, {}, [] { return Scatter{}; },
-        [&]<auto Kind> { return bsdf_detail::sampler<Kind>(mode, false)(m, s, c, u, v); });
-}
-inline Evaluation evaluate_leaf(const BsdfParameters &m, const Surface &s, V3 wi, TransportMode mode) {
-    using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission>(
-        m.kind, {}, [] { return Evaluation{}; },
-        [&]<auto Kind> { return bsdf_detail::evaluator<Kind>(mode, false)(m, s, wi); });
+inline BsdfParameters leaf_parameters(const MaterialResources &materials, const Node &node, const Surface &surface) {
+    const auto material = material_parameters(materials, node.source, surface);
+    if (!has_feature(materials.features, MaterialFeature::Coating)) return material;
+    Var<sowilo::BsdfParameters> result = material;
+    if_(node.role == unsigned(LayerLeafRole::CoatTop), [&] { result.kind = material_tag(MaterialKind::Dielectric); });
+    if_(node.role == unsigned(LayerLeafRole::CoatBottom), [&] {
+        if_else(
+            material.kind == material_tag(MaterialKind::CoatedConductor),
+            [&] {
+                result.kind = material_tag(MaterialKind::Conductor);
+                result.alpha = node.substrate_alpha;
+                result.alpha_v = node.substrate_alpha;
+                if_((node.flags & layer_substrate_reflectance) != 0u, [&] {
+                    const auto k = [](F r) {
+                        const auto reflectance = clamp(r, 0.f, .9999f);
+                        return 2.f * sqrt(reflectance / (1.f - reflectance));
+                    };
+                    result.absorption = make_float3(k(extract<0>(material.color)), k(extract<1>(material.color)),
+                                                    k(extract<2>(material.color)));
+                    result.color = splat(Float{1.f});
+                });
+                const auto relative = 1.f / material.eta;
+                result.color = scale(result.color.load(), relative);
+                result.absorption = scale(result.absorption.load(), relative);
+            },
+            [&] { result.kind = material_tag(MaterialKind::Matte); });
+        result.eta = 1.f;
+    });
+    return result.load();
 }
 
 // The graph stack records *active occurrences*, including mixture choices.
@@ -74,22 +96,12 @@ class Walk {
                 leaf = pending.load();
                 event_surface = context.load();
                 event_surface.wo = -w.load();
-                if_(node.role == unsigned(LayerLeafRole::Material),
-                    [&] { map_surface(materials, node.source, event_surface); });
-                parameters = material_parameters(materials, node.source, event_surface.load());
-                if_(node.role == unsigned(LayerLeafRole::CoatTop),
-                    [&] { parameters.kind = material_tag(MaterialKind::Dielectric); });
-                if_(node.role == unsigned(LayerLeafRole::CoatBottom), [&] {
-                    if_else(
-                        parameters.kind.load() == material_tag(MaterialKind::CoatedConductor),
-                        [&] {
-                            parameters.kind = material_tag(MaterialKind::Conductor);
-                            parameters.alpha = parameters.substrate_alpha.load();
-                            parameters.alpha_v = parameters.substrate_alpha.load();
-                        },
-                        [&] { parameters.kind = material_tag(MaterialKind::Matte); });
-                    parameters.eta = 1.f;
-                });
+                if (has_feature(materials.features, MaterialFeature::Coating))
+                    if_(node.role == unsigned(LayerLeafRole::Material),
+                        [&] { map_surface(materials, node.source, event_surface); });
+                else
+                    map_surface(materials, node.source, event_surface);
+                parameters = leaf_parameters(materials, node, event_surface.load());
                 state = SurfaceEvent;
             },
             [&] {
@@ -103,24 +115,18 @@ class Walk {
                     [&] {
                         if (materials.mix_depth) {
                             const auto mix = materials.mixes->read(node.source);
-                            Var<float> amount = mix.amount;
-                            if (has_feature(materials.features, MaterialFeature::TextureGraph))
-                                if_(mix.texture.count != 0u, [&] {
-                                    amount = extract<0>(texture_value(materials.textures, mix.texture,
-                                                                      context.uv.load(), context.footprint_u.load(),
-                                                                      context.footprint_v.load()));
-                                });
+                            const auto amount = mix_amount(materials, mix, context.load());
                             if_else(
-                                random(rng) < amount.load(),
+                                random(rng) < amount,
                                 [&] {
                                     frame.index = 1u;
-                                    frame.probability = amount.load();
-                                    pending = node.second;
+                                    frame.probability = amount;
+                                    pending = mix.second;
                                 },
                                 [&] {
                                     frame.index = 0u;
-                                    frame.probability = 1.f - amount.load();
-                                    pending = node.first;
+                                    frame.probability = 1.f - amount;
+                                    pending = mix.first;
                                 });
                         }
                     },
@@ -266,9 +272,8 @@ class Walk {
             surface_vertex(),
             [&] {
                 const auto c = random(rng), u = random(rng), v = random(rng);
-                // Synthetic coat leaves are ordinary dielectric/matte/conductor
-                // algorithms even if they were absent from the source kind table.
-                const auto sample = sample_leaf(parameters.load(), event_surface.load(), c, u, v, mode);
+                const auto sample =
+                    sample_bsdf(parameters.load(), event_surface.load(), c, u, v, mode, materials.bsdf_candidates);
                 identity = ((parameters.kind.load() == material_tag(MaterialKind::Dielectric)) |
                             (parameters.kind.load() == material_tag(MaterialKind::ThinDielectric))) &
                            (parameters.eta.load() == 1.f);
@@ -303,7 +308,7 @@ class Walk {
                 const auto node = materials.stack_nodes->read(frame.node_index);
                 const auto medium = materials.stack_media->read(node.slab_offset + slab.load());
                 const auto u = random(rng), v = random(rng);
-                w = coating::sample_phase(w.load(), medium.g, u, v);
+                w = volume::sample_phase(w.load(), medium.g, u, v);
                 continuous = true;
                 state = Flight;
             });

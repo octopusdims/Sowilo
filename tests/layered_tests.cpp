@@ -118,7 +118,7 @@ void single_interfaces(Device &device) {
         const auto m = material_parameters(resources, leaf, s.load());
         Var<std::uint32_t> rng = sampling::pcg_hash(s.scattering_seed.load() ^ 0x72b4913du), invalid = 0u;
         const auto c = random(rng), u = random(rng), v = random(rng);
-        const auto expected = layered::sample_leaf(m, s.load(), c, u, v, TransportMode::Radiance);
+        const auto expected = sample_bsdf(m, s.load(), c, u, v, TransportMode::Radiance, resources.bsdf_candidates);
         const auto actual = layered::sample(resources, leaf + leaves, s.load(), TransportMode::Radiance, invalid);
         out.write(i * 3u, pack(actual.weight - expected.weight, cast<float>(invalid.load())));
         Var<runes::float4> geometry = float4{};
@@ -127,7 +127,7 @@ void single_interfaces(Device &device) {
         out.write(i * 3u + 1u, geometry.load());
         const auto wi = make_float3(Float{-.3f}, Float{.4f}, sign.load() * Float{.8660254f});
         const auto a = layered::evaluate(resources, leaf + leaves, s.load(), wi, TransportMode::Radiance, invalid);
-        const auto b = layered::evaluate_leaf(m, s.load(), wi, TransportMode::Radiance);
+        const auto b = evaluate_bsdf(m, s.load(), wi, TransportMode::Radiance, resources.bsdf_candidates);
         out.write(i * 3u + 2u, pack(a.f - b.f, cast<float>(invalid.load())));
     };
     auto pipeline = require(device.compile(kernel));

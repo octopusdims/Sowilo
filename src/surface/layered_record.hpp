@@ -7,12 +7,14 @@ enum class LayerLeafRole : std::uint32_t { Material, CoatTop, CoatBottom };
 inline constexpr std::uint32_t layer_mirrored = 1u;
 inline constexpr std::uint32_t layer_has_delta = 2u;
 inline constexpr std::uint32_t layer_has_continuous = 4u;
+inline constexpr std::uint32_t layer_substrate_reflectance = 8u;
 
 // Graph nodes refer to ordinary material parameters. Synthetic coat leaves
 // reuse the original texture bindings without duplicating texture programs.
 struct LayerNode {
     std::uint32_t source{}, kind{}, offset{}, count{}, slab_offset{};
-    std::uint32_t first{}, second{}, role{}, flags{};
+    std::uint32_t role{}, flags{};
+    float substrate_alpha{};
 };
 struct LayerMedium {
     float thickness{};
@@ -29,6 +31,6 @@ struct LayerFrame {
 };
 } // namespace sowilo
 
-RUNES_STRUCT(sowilo::LayerNode, source, kind, offset, count, slab_offset, first, second, role, flags);
+RUNES_STRUCT(sowilo::LayerNode, source, kind, offset, count, slab_offset, role, flags, substrate_alpha);
 RUNES_STRUCT(sowilo::LayerMedium, thickness, albedo, g);
 RUNES_STRUCT(sowilo::LayerFrame, node_index, index, flip, probability, surface, plane);

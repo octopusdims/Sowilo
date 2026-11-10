@@ -4,8 +4,9 @@
 #include "surface/material_types.hpp"
 #include "surface/layered_record.hpp"
 #include "surface/material_feature.hpp"
-#include "surface/bsdf.hpp"
+#include "surface/scattering.hpp"
 #include "texture/resources.hpp"
+#include <runes/dsl/dispatch.hpp>
 
 namespace sowilo {
 class StartupMetrics;
@@ -16,7 +17,6 @@ struct MaterialResources {
     TextureResources textures;
     runes::ImmutableBuffer<MaterialMapping> mappings;
     runes::ImmutableBuffer<MaterialTransmission> transmission;
-    runes::ImmutableBuffer<MaterialLayer> layers;
     // Per-instance programs; count == 0 means the instance is always opaque.
     runes::ImmutableBuffer<TextureProgram> alpha_programs;
     std::uint32_t features{};
@@ -34,6 +34,17 @@ struct MaterialResources {
 } // namespace sowilo
 
 namespace sowilo::dsl {
+inline Float mix_amount(const MaterialResources &materials, const Value<sowilo::MaterialMix> &mix,
+                        const Surface &surface) {
+    Var<float> amount = mix.amount;
+    if (has_feature(materials.features, MaterialFeature::TextureGraph))
+        if_(mix.texture.count != 0u, [&] {
+            amount = extract<0>(
+                texture_value(materials.textures, mix.texture, surface.uv, surface.footprint_u, surface.footprint_v));
+        });
+    return amount.load();
+}
+
 inline UInt resolve_material(const MaterialResources &materials, U root, const Surface &surface, F random) {
     Var<std::uint32_t> index = root;
     if (!materials.mix_depth) return index.load();
@@ -41,21 +52,16 @@ inline UInt resolve_material(const MaterialResources &materials, U root, const S
     for_(0u, materials.mix_depth, 1u, [&](UInt) {
         if_(materials.coefficients->at(index.load()).kind.load() != material_tag(MaterialKind::Mix), [&] { break_(); });
         const auto node = materials.mixes->read(index.load());
-        Var<float> amount = node.amount;
-        if (has_feature(materials.features, MaterialFeature::TextureGraph))
-            if_(node.texture.count != 0u, [&] {
-                amount.store(extract<0>(texture_value(materials.textures, node.texture, surface.uv, surface.footprint_u,
-                                                      surface.footprint_v)));
-            });
+        const auto amount = mix_amount(materials, node, surface);
         if_else(
-            draw.load() < amount.load(),
+            draw.load() < amount,
             [&] {
                 index.store(node.second);
-                draw.store(draw.load() / amount.load());
+                draw.store(draw.load() / amount);
             },
             [&] {
                 index.store(node.first);
-                draw.store((draw.load() - amount.load()) / (1.f - amount.load()));
+                draw.store((draw.load() - amount) / (1.f - amount));
             });
         draw.store(clamp(draw.load(), 0.f, 0x1.fffffep-1f));
     });
@@ -125,28 +131,6 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
             result.alpha_v.store(maximum(result.alpha_v.load(), 1e-6f));
         });
     }
-    if (materials.features & coating_features)
-        if_((result.kind.load() == material_tag(MaterialKind::CoatedDiffuse)) |
-                (result.kind.load() == material_tag(MaterialKind::CoatedConductor)),
-            [&] {
-                const auto layer = materials.layers->read(index);
-                result.layer_albedo.store(layer.albedo);
-                result.phase_g.store(layer.phase_g);
-                if_(result.kind.load() == material_tag(MaterialKind::CoatedConductor), [&] {
-                    result.substrate_alpha.store(layer.substrate_alpha);
-                    if_(layer.substrate_reflectance, [&] {
-                        auto k = [](F r) {
-                            const auto value = clamp(r, 0.f, .9999f);
-                            return 2.f * sqrt(value / (1.f - value));
-                        };
-                        result.absorption.store(make_float3(k(extract<0>(color.load())), k(extract<1>(color.load())),
-                                                            k(extract<2>(color.load()))));
-                        result.color.store(splat(Float{1.f}));
-                    });
-                    result.color.store(scale(result.color.load(), 1.f / result.eta.load()));
-                    result.absorption.store(scale(result.absorption.load(), 1.f / result.eta.load()));
-                });
-            });
     if (has_feature(materials.features, MaterialFeature::DiffuseTransmission))
         if_(result.kind.load() == material_tag(MaterialKind::DiffuseTransmission), [&] {
             const auto transmission = materials.transmission->read(index);

@@ -1,12 +1,10 @@
 #pragma once
 
 #include "surface/material_kind.hpp"
-#include "surface/material_feature.hpp"
 #include "surface/matte.hpp"
 #include "surface/plastic.hpp"
 #include "surface/conductor.hpp"
 #include "surface/dielectric.hpp"
-#include "surface/coating.hpp"
 #include "surface/diffuse_transmission.hpp"
 #include "surface/thin_dielectric.hpp"
 
@@ -16,11 +14,8 @@
 #include <optional>
 
 namespace sowilo::dsl {
-inline constexpr auto coating_features = mask_of({MaterialFeature::CoatedDiffuse, MaterialFeature::CoatedConductor});
-
 namespace bsdf_detail {
-template <MaterialKind Kind>
-Evaluation evaluate(const BsdfParameters &m, const Surface &s, V3 wi, TransportMode mode, bool scattering) {
+template <MaterialKind Kind> Evaluation evaluate(const BsdfParameters &m, const Surface &s, V3 wi, TransportMode mode) {
     if constexpr (Kind == MaterialKind::Matte)
         return evaluate_matte(m, s, wi, mode);
     else if constexpr (Kind == MaterialKind::Plastic)
@@ -29,13 +24,13 @@ Evaluation evaluate(const BsdfParameters &m, const Surface &s, V3 wi, TransportM
         return evaluate_conductor(m, s, wi, mode);
     else if constexpr (Kind == MaterialKind::Dielectric)
         return evaluate_dielectric(m, s, wi, mode);
-    else if constexpr (Kind == MaterialKind::DiffuseTransmission)
+    else {
+        static_assert(Kind == MaterialKind::DiffuseTransmission);
         return evaluate_diffuse_transmission(m, s, wi, mode);
-    else
-        return coating::evaluate(m, s, wi, mode, Kind == MaterialKind::CoatedConductor, scattering);
+    }
 }
 template <MaterialKind Kind>
-Scatter sample(const BsdfParameters &m, const Surface &s, F component, F u, F v, TransportMode mode, bool scattering) {
+Scatter sample(const BsdfParameters &m, const Surface &s, F component, F u, F v, TransportMode mode) {
     if constexpr (Kind == MaterialKind::Matte)
         return sample_matte(m, s, u, v, mode);
     else if constexpr (Kind == MaterialKind::Plastic)
@@ -46,59 +41,55 @@ Scatter sample(const BsdfParameters &m, const Surface &s, F component, F u, F v,
         return sample_dielectric(m, s, component, u, v, mode);
     else if constexpr (Kind == MaterialKind::ThinDielectric)
         return sample_thin_dielectric(m, s, component);
-    else if constexpr (Kind == MaterialKind::DiffuseTransmission)
+    else {
+        static_assert(Kind == MaterialKind::DiffuseTransmission);
         return sample_diffuse_transmission(m, s, component, u, v, mode);
-    else
-        return coating::sample(m, s, component, u, v, mode, Kind == MaterialKind::CoatedConductor, scattering);
+    }
 }
 
 // Record one reusable semantic implementation per transport algorithm. Material
 // contents and tags remain DSL inputs; preparation decides which calls survive.
-template <MaterialKind Kind> const auto &evaluator(TransportMode mode, bool scattering) {
+template <MaterialKind Kind> const auto &evaluator(TransportMode mode) {
     using Function = Callable<sowilo::Evaluation(sowilo::BsdfParameters, sowilo::Surface, runes::float3)>;
-    static std::array<std::optional<Function>, 4> functions;
+    static std::array<std::optional<Function>, 2> functions;
     static std::mutex mutex;
-    const unsigned key = unsigned(mode == TransportMode::Importance) + 2u * unsigned(scattering);
+    const unsigned key = unsigned(mode == TransportMode::Importance);
     const std::lock_guard lock{mutex};
     if (!functions[key])
-        functions[key].emplace([mode, scattering](BsdfParameters m, Surface s, Float3 wi) {
-            return evaluate<Kind>(m, s, wi, mode, scattering);
-        });
+        functions[key].emplace(
+            [mode](BsdfParameters m, Surface s, Float3 wi) { return evaluate<Kind>(m, s, wi, mode); });
     return *functions[key];
 }
-template <MaterialKind Kind> const auto &sampler(TransportMode mode, bool scattering) {
+template <MaterialKind Kind> const auto &sampler(TransportMode mode) {
     using Function = Callable<sowilo::Scatter(sowilo::BsdfParameters, sowilo::Surface, float, float, float)>;
-    static std::array<std::optional<Function>, 4> functions;
+    static std::array<std::optional<Function>, 2> functions;
     static std::mutex mutex;
-    const unsigned key = unsigned(mode == TransportMode::Importance) + 2u * unsigned(scattering);
+    const unsigned key = unsigned(mode == TransportMode::Importance);
     const std::lock_guard lock{mutex};
     if (!functions[key])
-        functions[key].emplace([mode, scattering](BsdfParameters m, Surface s, Float component, Float u, Float v) {
-            return sample<Kind>(m, s, component, u, v, mode, scattering);
+        functions[key].emplace([mode](BsdfParameters m, Surface s, Float component, Float u, Float v) {
+            return sample<Kind>(m, s, component, u, v, mode);
         });
     return *functions[key];
 }
 } // namespace bsdf_detail
 
-inline Evaluation evaluate_bsdf(std::uint32_t features, const BsdfParameters &material, const Surface &surface, V3 wi,
+inline Evaluation evaluate_bsdf(const BsdfParameters &material, const Surface &surface, V3 wi,
                                 TransportMode mode = TransportMode::Radiance,
                                 const runes::DispatchCandidates &candidates = {}) {
     using enum MaterialKind;
-    const bool scattering = has_feature(features, MaterialFeature::LayerScattering);
-    return dispatch<Matte, Plastic, Conductor, Dielectric, CoatedDiffuse, DiffuseTransmission, CoatedConductor>(
+    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission>(
         material.kind, candidates, [] { return Evaluation{}; },
-        [&]<auto Kind> { return bsdf_detail::evaluator<Kind>(mode, scattering)(material, surface, wi); });
+        [&]<auto Kind> { return bsdf_detail::evaluator<Kind>(mode)(material, surface, wi); });
 }
 
-inline Scatter sample_bsdf(std::uint32_t features, const BsdfParameters &material, const Surface &surface, F component,
-                           F u, F v, TransportMode mode = TransportMode::Radiance,
+inline Scatter sample_bsdf(const BsdfParameters &material, const Surface &surface, F component, F u, F v,
+                           TransportMode mode = TransportMode::Radiance,
                            const runes::DispatchCandidates &candidates = {}) {
     using enum MaterialKind;
-    const bool scattering = has_feature(features, MaterialFeature::LayerScattering);
-    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, CoatedDiffuse, DiffuseTransmission,
-                    CoatedConductor>(
+    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission>(
         material.kind, candidates, [] { return Scatter{}; },
-        [&]<auto Kind> { return bsdf_detail::sampler<Kind>(mode, scattering)(material, surface, component, u, v); });
+        [&]<auto Kind> { return bsdf_detail::sampler<Kind>(mode)(material, surface, component, u, v); });
 }
 
 } // namespace sowilo::dsl

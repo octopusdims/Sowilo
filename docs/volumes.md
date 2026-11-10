@@ -66,8 +66,8 @@ evaluation in `tracking_segment.hpp`. Host policy selection
 still specializes the recorded kernel; it adds no per-ray estimator switch.
 `phase_descriptor.hpp` describes single/dual HG fields and Rayleigh; arena tables
 store their resources. `phasefunction/phase_closure.hpp` dispatches local angular
-evaluation, sampling, PDF and first moments. Coating HG retains its separate
-arithmetic in `phasefunction/coating_hg.hpp`. `transport/phase_mixture.hpp` and
+evaluation, sampling, PDF and first moments. Layered materials share the HG
+phase evaluation and sampling in `phasefunction/phase.hpp`. `transport/phase_mixture.hpp` and
 `transport/prepared_scattering_event.hpp` combine active-medium contributions
 and own event weights and overflow handling. Integrators include the estimator
 and event headers they use.

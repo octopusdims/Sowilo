@@ -8,13 +8,11 @@ namespace sowilo {
 // These capabilities govern optional resources, derivative reconstruction or
 // random-number consumption. Material dispatch uses the immutable kind table.
 enum class MaterialFeature : std::uint32_t {
-    CoatedDiffuse = 1u << 3,
+    Coating = 1u << 3,
     TextureGraph = 1u << 6,
     Cutouts = 1u << 7,
     SurfaceMapping = 1u << 8,
     DiffuseTransmission = 1u << 9,
-    CoatedConductor = 1u << 10,
-    LayerScattering = 1u << 11,
     Anisotropic = 1u << 13,
     Layered = 1u << 14,
 };

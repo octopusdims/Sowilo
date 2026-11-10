@@ -2,7 +2,7 @@
 #include "scene/build_materials.hpp"
 #include "scene/upload_geometry.hpp"
 #include "scene/scene.hpp"
-#include "surface/material_resources.hpp"
+#include "surface/material_scattering.hpp"
 #include "mip_reference.hpp"
 #include "geometry/interaction.hpp"
 #include "surface/surface_interaction.hpp"
@@ -23,6 +23,9 @@ namespace {
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
+sowilo::dsl::Surface flat_surface(sowilo::dsl::V3 wo) {
+    return {Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, wo};
+}
 unsigned checks = 0;
 void check(bool value, const std::string &message) {
     ++checks;
@@ -505,18 +508,28 @@ void layered_values(Device &device) {
     host.materials.push_back(metal);
     host.textures.push_back({.name = "metal color", .value = {.36f, .64f, 1.f}});
     const auto materials = upload_scene_materials(device, host);
-    check(has_feature(materials.features, MaterialFeature::CoatedDiffuse) &&
-              has_feature(materials.features, MaterialFeature::CoatedConductor) &&
-              has_feature(materials.features, MaterialFeature::LayerScattering),
+    check(has_feature(materials.features, MaterialFeature::Coating) &&
+              has_feature(materials.features, MaterialFeature::Layered),
           "layer feature flags");
+    check(materials.bsdf_candidates.tags().size() == 3 &&
+              materials.bsdf_candidates.contains(material_tag(MaterialKind::Dielectric)) &&
+              materials.bsdf_candidates.contains(material_tag(MaterialKind::Matte)) &&
+              materials.bsdf_candidates.contains(material_tag(MaterialKind::Conductor)),
+          "coats register only their leaf algorithms");
     auto output = device.create_buffer<float4>(9);
     Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
         const auto i = dispatch_id().x;
-        const auto surface = sowilo::dsl::coating::bottom_surface(Float3{float3{0, 0, 1}});
-        const auto m = sowilo::dsl::material_parameters(materials, i, surface);
-        out.write(i * 3u, sowilo::dsl::pack(m.color, m.alpha));
-        out.write(i * 3u + 1u, sowilo::dsl::pack(m.absorption, m.substrate_alpha));
-        out.write(i * 3u + 2u, sowilo::dsl::pack(m.layer_albedo, m.phase_g));
+        const auto surface = flat_surface(Float3{float3{0, 0, 1}});
+        const auto stack = materials.stack_nodes->read(i);
+        const auto top = materials.stack_nodes->read(materials.stack_interfaces->read(stack.offset));
+        const auto bottom = materials.stack_nodes->read(materials.stack_interfaces->read(stack.offset + 1u));
+        const auto interface = layered::leaf_parameters(materials, top, surface);
+        const auto substrate = layered::leaf_parameters(materials, bottom, surface);
+        const auto slab = materials.stack_media->read(stack.slab_offset);
+        out.write(i * 3u, pack(substrate.color, interface.alpha));
+        out.write(i * 3u + 1u, pack(substrate.absorption, substrate.alpha));
+        out.write(i * 3u + 2u, pack(slab.albedo, slab.g));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -558,7 +571,7 @@ void extended_materials(Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto u = (cast<float>(i) + .5f) / 4096.f;
-        auto surface = sowilo::dsl::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        auto surface = flat_surface(Float3{float3{0, 0, 1}});
         const auto m = sowilo::dsl::material_parameters(materials, UInt{0u}, surface);
         const auto thin = sowilo::dsl::material_parameters(materials, UInt{1u}, surface);
         const auto event = sowilo::dsl::sample_thin_dielectric(thin, surface, u);
@@ -645,7 +658,7 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
     Kernel1D kernel = [&](BufferWrite<float4> out, BufferWrite<float4> reference, BufferWrite<uint2> labels) {
         const auto i = dispatch_id().x, root = i / 2u;
         const auto draw = (cast<float>(i % 2u) + .25f) * .5f;
-        auto surface = sowilo::dsl::coating::bottom_surface(Float3{float3{0, 0, 1}});
+        auto surface = flat_surface(Float3{float3{0, 0, 1}});
         const auto leaf = sowilo::dsl::resolve_material(materials, root, surface, draw);
         const auto material = sowilo::dsl::material_parameters(materials, leaf, surface);
         labels.write(i, sowilo::dsl::make_uint2(leaf, material.kind));
@@ -659,9 +672,9 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
                                                   cast<float>(scatter.flags), 0.f));
         };
         store(out,
-              sowilo::dsl::evaluate_bsdf(materials.features, material, surface, wi,
-                                         sowilo::dsl::TransportMode::Radiance, materials.bsdf_candidates),
-              sowilo::dsl::sample_bsdf(materials.features, material, surface, draw, Float{.3f}, Float{.7f},
+              sowilo::dsl::evaluate_bsdf(material, surface, wi, sowilo::dsl::TransportMode::Radiance,
+                                         materials.bsdf_candidates),
+              sowilo::dsl::sample_bsdf(material, surface, draw, Float{.3f}, Float{.7f},
                                        sowilo::dsl::TransportMode::Radiance, materials.bsdf_candidates));
         // Select the reference algorithm from the host fixture, independently of
         // the uploaded tag. Existing tests retain each algorithm's numeric oracle.
@@ -688,13 +701,6 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
                 evaluation.store(evaluate_dielectric(material, surface, wi, mode));
                 scatter.store(sample_dielectric(material, surface, draw, u, v, mode));
                 break;
-            case MaterialKind::CoatedDiffuse:
-            case MaterialKind::CoatedConductor: {
-                const bool conductor = kind == MaterialKind::CoatedConductor;
-                evaluation.store(coating::evaluate(material, surface, wi, mode, conductor, false));
-                scatter.store(coating::sample(material, surface, draw, u, v, mode, conductor, false));
-                break;
-            }
             case MaterialKind::DiffuseTransmission:
                 evaluation.store(evaluate_diffuse_transmission(material, surface, wi, mode));
                 scatter.store(sample_diffuse_transmission(material, surface, draw, u, v, mode));
@@ -704,6 +710,9 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
                 break;
             case MaterialKind::Interface:
             case MaterialKind::Mix:
+            case MaterialKind::Layered:
+            case MaterialKind::CoatedDiffuse:
+            case MaterialKind::CoatedConductor:
                 break;
             }
             store(reference, evaluation.load(), scatter.load());
@@ -790,7 +799,7 @@ void plastic_absorption_contract(Device &device) {
             const auto draw = (cast<float>(id % draws) + .5f) / float(draws);
             Var<float> cosine = draw * draw;
             if_(id % draws == 0u, [&] { cosine.store(2e-8f); });
-            auto surface = coating::bottom_surface(normalized(make_float3(.2f, .1f, cosine.load())));
+            auto surface = flat_surface(normalized(make_float3(.2f, .1f, cosine.load())));
             const auto leaf = resolve_material(materials, id / draws, surface, draw);
             const auto loaded = material_parameters(materials, leaf, surface);
             const auto m = loaded;
@@ -861,7 +870,7 @@ void candidate_budget_contract(Device &device) {
         Kernel1D kernel = [resources](BufferRead<unsigned> ids, BufferWrite<float4> out, BufferWrite<float4> expected) {
             using namespace sowilo::dsl;
             const auto i = dispatch_id().x;
-            auto surface = coating::bottom_surface(Float3{float3{0, 0, 1}});
+            auto surface = flat_surface(Float3{float3{0, 0, 1}});
             const auto material = material_parameters(resources, ids.read(i), surface);
             const auto wi = normalized(Float3{float3{.2f, .1f, 1.f}});
             auto write = [&](auto &target, const sowilo::dsl::Evaluation &e, const sowilo::dsl::Scatter &s) {
@@ -869,11 +878,9 @@ void candidate_budget_contract(Device &device) {
                 target.write(i * 3u + 1u, pack(s.wi, s.pdf.value));
                 target.write(i * 3u + 2u, pack(s.weight, s.eta));
             };
-            write(out,
-                  evaluate_bsdf(resources.features, material, surface, wi, TransportMode::Radiance,
-                                resources.bsdf_candidates),
-                  sample_bsdf(resources.features, material, surface, Float{.2f}, Float{.3f}, Float{.7f},
-                              TransportMode::Radiance, resources.bsdf_candidates));
+            write(out, evaluate_bsdf(material, surface, wi, TransportMode::Radiance, resources.bsdf_candidates),
+                  sample_bsdf(material, surface, Float{.2f}, Float{.3f}, Float{.7f}, TransportMode::Radiance,
+                              resources.bsdf_candidates));
             write(expected, evaluate_matte(material, surface, wi),
                   sample_matte(material, surface, Float{.3f}, Float{.7f}));
         };

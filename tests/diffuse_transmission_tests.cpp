@@ -27,11 +27,10 @@ void contracts(Device &device) {
                                            Float{0.f}};
         const auto wi = sowilo::dsl::xyz(in.read(i * 6u + 4u));
         const auto p = in.read(i * 6u + 5u);
-        const auto e = sowilo::dsl::evaluate_bsdf(~0u, m.load(), surface, wi);
-        const auto adjoint =
-            sowilo::dsl::evaluate_bsdf(~0u, m.load(), surface, wi, sowilo::dsl::TransportMode::Importance);
-        const auto s = sowilo::dsl::sample_bsdf(~0u, m.load(), surface, extract<0>(p), extract<1>(p), extract<2>(p));
-        const auto se = sowilo::dsl::evaluate_bsdf(~0u, m.load(), surface, s.wi);
+        const auto e = sowilo::dsl::evaluate_bsdf(m.load(), surface, wi);
+        const auto adjoint = sowilo::dsl::evaluate_bsdf(m.load(), surface, wi, sowilo::dsl::TransportMode::Importance);
+        const auto s = sowilo::dsl::sample_bsdf(m.load(), surface, extract<0>(p), extract<1>(p), extract<2>(p));
+        const auto se = sowilo::dsl::evaluate_bsdf(m.load(), surface, s.wi);
         out.write(i * 6u, sowilo::dsl::pack(e.f, e.pdf.value));
         out.write(i * 6u + 1u, sowilo::dsl::pack(adjoint.f, adjoint.pdf.value));
         out.write(i * 6u + 2u, sowilo::dsl::pack(s.wi, s.pdf.value));
@@ -90,7 +89,7 @@ void furnace(Device &device) {
                                            Float{0.f},
                                            Float{0.f}};
         const auto component = (cast<float>(i % count) + .5f) / float(count);
-        const auto s = sowilo::dsl::sample_bsdf(~0u, m.load(), surface, component, Float{.37f}, Float{.29f});
+        const auto s = sowilo::dsl::sample_bsdf(m.load(), surface, component, Float{.37f}, Float{.29f});
         out.write(i, sowilo::dsl::pack(s.weight, s.pdf.value));
     };
     const std::vector<float4> cases{{.2f, .6f, 0, 0}, {0, .8f, 0, 0}, {.7f, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 0, 0}};

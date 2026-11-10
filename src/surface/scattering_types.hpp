@@ -39,9 +39,6 @@ struct BsdfParameters {
     float eta{};
     float thickness{};
     runes::float3 transmittance{};
-    float substrate_alpha{.1f};
-    runes::float3 layer_albedo{};
-    float phase_g{};
     // Negative retains isotropic alpha semantics.
     float alpha_v{-1.f};
 };
@@ -73,7 +70,6 @@ struct Scatter {
 
 RUNES_STRUCT(sowilo::Surface, position, ng, ns, wo, uv, footprint_u, footprint_v, position_error, traversal_error,
              raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch);
-RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, substrate_alpha,
-             layer_albedo, phase_g, alpha_v);
+RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, alpha_v);
 RUNES_STRUCT(sowilo::Evaluation, f, pdf, mis_density);
 RUNES_STRUCT(sowilo::Scatter, wi, weight, pdf, flags, eta, mis_density, event_measure);

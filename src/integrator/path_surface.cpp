@@ -111,7 +111,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             material_index = resolve_material(materials, material_index, surface_state, sampler.next_1d());
         map_surface(materials, material_index, surface_state);
         sampler.event("coating-evaluate");
-        if (materials.features & (coating_features | mask_of({MaterialFeature::Layered})))
+        if (has_feature(materials.features, MaterialFeature::Layered))
             surface_state.scattering_seed = sampler.next_raw();
         const dsl::Surface surface{surface_state};
         if (mask)
@@ -201,7 +201,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
 
         if_(invalid != 0u, [&] { break_(); });
         sampler.event("coating-scatter");
-        if (materials.features & (coating_features | mask_of({MaterialFeature::Layered})))
+        if (has_feature(materials.features, MaterialFeature::Layered))
             surface_state.scattering_seed = sampler.next_raw();
         const dsl::Surface scattering_surface{surface_state};
         const auto scattered = sample_material(
