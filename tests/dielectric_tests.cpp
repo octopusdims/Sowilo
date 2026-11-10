@@ -208,12 +208,43 @@ void integrated_energy_and_density(Device &device) {
         near(accepted, mass, "density includes rejected microfacet probability", 0., .018);
     }
 }
+
+void near_matched_transmission(Device &device) {
+    std::vector<Case> inputs;
+    for (const auto &draw :
+         {std::array{.88557899f, .9952292442f, .8205417991f}, std::array{.6820765734f, .9718705416f, .6877717972f}}) {
+        const auto [cosine, u, v] = draw;
+        Case c;
+        c.wo = rounded({std::sqrt(1. - double(cosine) * cosine), 0., cosine});
+        c.alpha = .25;
+        c.eta = std::nextafter(1.f, 2.f);
+        c.component = .99999;
+        c.u = u;
+        c.v = v;
+        inputs.push_back(c);
+    }
+    const auto output = evaluate_cases(device, inputs);
+    for (unsigned i = 0; i < inputs.size(); ++i) {
+        const auto sample = output[i * 5 + 2], weight = output[i * 5 + 3], metadata = output[i * 5 + 4];
+        check(sample[3] > 0.f && std::isfinite(sample[3]), "near-matched refraction has a finite sample density");
+        check(metadata[1] == float(sowilo::dsl::ScatterFlags::Transmission),
+              "near-matched sample crosses the boundary");
+        near(dot(inputs[i].wo, unpack(sample)), -1., "near-matched direction tends to straight-through");
+        const auto &c = inputs[i];
+        const auto tangent2 = (1. - c.wo.z * c.wo.z) / (c.wo.z * c.wo.z);
+        const auto lambda = .5 * (std::sqrt(1. + c.alpha * c.alpha * tangent2) - 1.);
+        const auto masking = (1. + lambda) / (1. + 2. * lambda);
+        near(metadata[0], masking, "near-matched importance throughput tends to Smith masking");
+        near(weight[0], masking / (c.eta * c.eta), "near-matched radiance throughput includes IOR scaling");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         numerical_values(device);
+        near_matched_transmission(device);
         integrated_energy_and_density(device);
         std::cout << checks << " rough dielectric numeric checks passed\n";
         return 0;

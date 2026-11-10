@@ -38,13 +38,14 @@ inline Bool transmits(const Scatter &s) {
     return (s.flags & static_cast<std::uint32_t>(ScatterFlags::Transmission)) != 0u;
 }
 
-inline Bool valid_scatter_pdf(const Scatter &s) {
+inline Bool valid_scatter_pdf(const Scatter &s, const Pdf &density) {
     const auto measure = scatter_measure(s);
-    const auto density = mis_pdf(s);
     return ((measure == static_cast<unsigned>(PdfMeasure::Discrete)) |
             (measure == static_cast<unsigned>(PdfMeasure::SolidAngle))) &
            (density.value > 0.f) & isfinite(density.value);
 }
+
+inline Bool valid_scatter_pdf(const Scatter &s) { return valid_scatter_pdf(s, mis_pdf(s)); }
 
 inline Scatter null_scatter() { return {}; }
 
