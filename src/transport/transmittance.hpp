@@ -6,7 +6,7 @@ namespace sowilo::dsl::volume {
 inline Float3 transmittance(const VolumeResources &volumes, V3 origin, V3 direction, F limit, UInt seed,
                             Var<std::uint32_t> &invalid, UInt medium = UInt{0u}, TransmittanceMethod method = {},
                             const TransmittanceOptions &options = {}, const SpectralContext *spectral = nullptr) {
-    if (spectral) {
+    if (spectral && !volumes.spectral_spatial()) {
         // Constant homogeneous extinction needs no tracking candidates for any method.
         Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, QueryRole::Extinction,
                       spectral);
@@ -28,7 +28,9 @@ inline Float3 transmittance(const VolumeResources &volumes, V3 origin, V3 direct
     }
     const auto estimator = method.kind();
     if (estimator == TransmittanceKind::ResidualRatio)
-        return residual_ratio_transmittance(volumes, origin, direction, limit, seed, invalid, medium, options);
-    return detail::tracking_transmittance(volumes, origin, direction, limit, seed, invalid, medium, estimator, options);
+        return residual_ratio_transmittance(volumes, origin, direction, limit, seed, invalid, medium, options, 1.f,
+                                            spectral);
+    return detail::tracking_transmittance(volumes, origin, direction, limit, seed, invalid, medium, estimator, options,
+                                          spectral);
 }
 } // namespace sowilo::dsl::volume

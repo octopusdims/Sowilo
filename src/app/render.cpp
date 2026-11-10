@@ -285,6 +285,10 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                                              {"intervals", counts.queries.intervals},
                                              {"direct_tracking_events", counts.tracking.direct_tracking_events},
                                              {"direct_connections", counts.connections.direct_connections}};
+            if (o.color_mode == ColorMode::Spectral) {
+                metadata["volume_statistics"]["cell_fallbacks"] = counts.queries.cell_fallbacks;
+                metadata["volume_statistics"]["candidate_events"] = counts.queries.candidate_events;
+            }
         }
         metadata.update(
             {{"format", "sowilo.render"},

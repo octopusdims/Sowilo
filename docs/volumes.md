@@ -217,9 +217,19 @@ coefficients and albedo interpolate between the blue, green and red anchors at
 emission uses the same illuminant reconstruction as surface lights. Extinction,
 absorption and scattering retain their inverse-world-metre units.
 
-Referenced density grids, emission grids, temperature grids and spatially
-varying fields require RGB mode. Rayleigh describes the angular distribution.
-Use the scattering coefficient to author any wavelength dependence.
+### Spectral density grids
+
+A `type:"grid"` medium multiplies its per-unit optical coefficients and ordinary
+emission by NanoVDB density and `density_scale`. It accepts both RGB input and
+native curves, with constant per-unit coefficients and phase parameters. The
+path evaluates coefficients and density at each candidate point. For shadow
+transmittance, `dt`, `rt` and `rrt` use bounds at the same sampled wavelength.
+The existing density hierarchy supplies conservative bounds through the
+trilinear support halo and under affine placement.
+
+Independent emission grids, temperature grids and spatially varying material
+fields require RGB mode. Rayleigh describes the angular distribution. Use the
+scattering coefficient to author any wavelength dependence.
 
 ## Spatial volume materials
 

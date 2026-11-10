@@ -7,6 +7,7 @@ namespace sowilo {
 struct VolumeRecordingCapabilities : MediumRecordingCapabilities {
     std::uint32_t region_count = volume_table::logical_region_limit;
     bool may_overflow_region_cache = true;
+    bool spectral_spatial = false;
 };
 struct VolumeSpectralCoefficients {
     // Each pair holds the offset and count in the optional knot buffer.
@@ -23,6 +24,7 @@ struct VolumeTables {
     VolumeRecordingCapabilities recording;
     runes::ImmutableBuffer<VolumeSpectralCoefficients> spectral_coefficients;
     runes::ImmutableBuffer<runes::float2> spectral_curves;
+    runes::ImmutableBuffer<float> spectral_diameters;
     operator FieldTableView() const { return {programs.fields, recording}; }
     operator MediumTableView() const { return {programs, recording}; }
     std::uint64_t size_bytes() const {
@@ -30,7 +32,8 @@ struct VolumeTables {
         const auto &f = programs.fields;
         return bytes(f.words) + bytes(f.assets) + bytes(f.fields) + bytes(f.instructions) + bytes(f.ramps) +
                bytes(programs.materials) + bytes(programs.cells) + bytes(programs.blackbody) + bytes(regions) +
-               bytes(emitters) + bytes(emitter_nodes) + bytes(spectral_coefficients) + bytes(spectral_curves);
+               bytes(emitters) + bytes(emitter_nodes) + bytes(spectral_coefficients) + bytes(spectral_curves) +
+               bytes(spectral_diameters);
     }
 };
 } // namespace sowilo

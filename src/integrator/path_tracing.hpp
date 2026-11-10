@@ -27,6 +27,7 @@ struct PathContext {
     runes::Buffer<runes::uint3> counts;
     runes::Buffer<runes::uint2> direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels;
+    runes::Buffer<runes::uint2> spatial_counts;
     Sampler::DrawObserver sample_observer;
 };
 

@@ -42,11 +42,14 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
         metrics->count("volume_aggregate_bytes", result.aggregate.bytes);
         metrics->count("volume_emitter_aggregate_bytes", result.emitter_aggregate.bytes);
         metrics->count("volume_device_bytes", result.device_bytes);
-        metrics->count("volume_resource_count", 15u + (host.spectral_coefficients.empty() ? 0u : 2u));
+        metrics->count("volume_resource_count", 15u + (host.spectral_coefficients.empty() ? 0u : 2u) +
+                                                   (host.spectral_spatial ? 1u : 0u));
         if (!host.spectral_coefficients.empty()) {
             metrics->count("volume_spectral_coefficient_bytes", result.tables.spectral_coefficients.state()->size_bytes());
             metrics->count("volume_spectral_curve_bytes", result.tables.spectral_curves.state()->size_bytes());
         }
+        if (host.spectral_spatial)
+            metrics->count("volume_spectral_diameter_bytes", result.tables.spectral_diameters.state()->size_bytes());
         metrics->peak("volume_aggregate_depth", aggregate.maximum_depth);
     }
     return result;

@@ -29,7 +29,7 @@ class TableValidator {
         for (auto size : {tables.assets.size(), tables.fields.size(), tables.instructions.size(), tables.ramps.size(),
                           tables.materials.size(), tables.cells.size(), tables.region_records.size(),
                           tables.emitters.size(), tables.emitter_nodes.size(), tables.blackbody.size(),
-                          tables.spectral_coefficients.size(), tables.spectral_curves.size()})
+                          tables.spectral_coefficients.size(), tables.spectral_curves.size(), tables.spectral_diameters.size()})
             (void)index(size);
         for (const auto &a : tables.assets)
             finite_values(a.background, a.minimum, a.maximum, a.support_lower, a.support_upper);
@@ -119,6 +119,9 @@ class TableValidator {
                 throw std::invalid_argument("volume region reference invalid");
             for (unsigned j = 0; j < m.cell_count; ++j) {
                 const auto &cell = tables.cells[m.cells + j];
+                if (cell.density_lower < 0.f || cell.density_mean < cell.density_lower ||
+                    cell.density_upper < cell.density_mean)
+                    throw std::invalid_argument("volume cell density bounds invalid");
                 if (cell.children &&
                     (std::uint64_t(cell.children) + octree_child_count > m.cell_count || cell.children <= j))
                     throw std::invalid_argument("volume cell children invalid");
@@ -190,6 +193,12 @@ class TableValidator {
                     throw std::invalid_argument("thermal volume region lacks a blackbody LUT");
     }
     void validate_spectra() const {
+        if (tables.spectral_spatial ? tables.spectral_diameters.size() != tables.region_records.size()
+                                   : !tables.spectral_diameters.empty())
+            throw std::invalid_argument("spectral control diameters do not match region records");
+        for (const auto diagonal : tables.spectral_diameters)
+            if (!(diagonal > 0.f) || !std::isfinite(diagonal))
+                throw std::invalid_argument("invalid spectral control diameter");
         if (tables.spectral_coefficients.empty() && tables.spectral_curves.empty()) return;
         if (tables.spectral_coefficients.size() != tables.region_records.size() || tables.spectral_curves.empty())
             throw std::invalid_argument("spectral volume tables do not match region records");

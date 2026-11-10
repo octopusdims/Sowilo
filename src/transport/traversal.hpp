@@ -4,10 +4,151 @@
 #include "medium/interval_bounds.hpp"
 #include "transport/interval.hpp"
 #include "transport/interval_control.hpp"
+#include <numbers>
 
 namespace sowilo::dsl::volume {
 // Estimator rates and proposal support are assembled over the scene cursor.
 class TrackingCursor : public MediumTraversalCursor {
+    static Bool positive_spectral_bound(F value) { return (bitcast<std::uint32_t>(value) & 0x7fffffffu) != 0u; }
+
+    static Float spectral_paper_control(F lower, F mean, F upper, F diagonal) {
+        Var<float> control = mean;
+        const auto range = upper - lower;
+        const auto optical_depth = diagonal * range;
+        if_((range > 0.f) & (optical_depth > 1.f), [&] {
+            const auto e = std::numbers::ln2_v<float> / optical_depth;
+            Var<float> delta = 0.f;
+            if_else(
+                e < .01f, [&] { delta.store(e * (1.f + e * (.5f + e * (1.f / 6.f + e / 24.f)))); },
+                [&] { delta.store(exp(e) - 1.f); });
+            control.store(clamp(lower + range * delta.load(), lower, mean));
+        });
+        return control.load();
+    }
+
+    static Float add_spectral_bounds(Interval &result, const SpectralExtinctionBounds &k, F density_lower,
+                                     F density_mean, F density_upper, F scale, F diagonal) {
+        // Match point evaluation's k * (rho * density_scale) grouping. Raw
+        // cell bounds already cover the padded trilinear stencil.
+        const auto low = maximum(next_float_down(k.lower * (density_lower * scale)), 0.f);
+        Var<float> high = 0.f;
+        if_(positive_spectral_bound(k.upper) & positive_spectral_bound(density_upper) & positive_spectral_bound(scale),
+            [&] { high.store(maximum(next_float_up(k.upper * (density_upper * scale)), 0x1p-126f)); });
+        const auto mean = clamp(k.mean * (density_mean * scale), low, high.load());
+        add_grid_extinction_bounds(result, splat(high.load()), splat(low), splat(mean));
+        const auto control = spectral_paper_control(low, mean, high.load(), diagonal);
+        result.heterogeneous_extinction_control.store(result.heterogeneous_extinction_control.load() + splat(control));
+        return high.load();
+    }
+
+    void spectral_grid_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result,
+                                const SpatialSpectralLookup &lookup, const SpectralExtinctionBounds &k,
+                                F root_diameter) const {
+        const auto &region = ray.region;
+        result.heterogeneous.store(true);
+        note_grid_variation(region, role_ == QueryRole::Transport, includes_emission(), result);
+        Var<std::uint32_t> depth = 0u;
+        const auto cell = runtime_control_cell(region, ray.origin, ray.direction, t, &depth);
+        Var<std::uint32_t> index = cell.index.load();
+        const auto lower = cell.lower.load(), upper = cell.upper.load();
+        const auto lo = make_float3(next_float_down(extract<0>(lower)), next_float_down(extract<1>(lower)),
+                                    next_float_down(extract<2>(lower)));
+        const auto hi = make_float3(next_float_up(extract<0>(upper)), next_float_up(extract<1>(upper)),
+                                    next_float_up(extract<2>(upper)));
+        const auto fallback = !table_contains(lo, hi, ray.local(t));
+        auto *fallbacks = statistics && statistics->cell_fallbacks ? &*statistics->cell_fallbacks : nullptr;
+        if_else(
+            fallback,
+            [&] {
+                index.store(0u);
+                depth.store(0u);
+                if (fallbacks) fallbacks->store(fallbacks->load() + 1u);
+            },
+            [&] {
+                auto axis = [&](F origin, F direction, F a, F b) {
+                    if_(direction != 0.f, [&] {
+                        Var<float> face = b;
+                        if_(direction < 0.f, [&] { face.store(a); });
+                        result.end.store(certified_spectral_cell_exit(origin, direction, face.load(), t,
+                                                                      result.end.load(), fallbacks));
+                    });
+                };
+                axis(extract<0>(ray.origin), extract<0>(ray.direction), extract<0>(lo), extract<0>(hi));
+                axis(extract<1>(ray.origin), extract<1>(ray.direction), extract<1>(lo), extract<1>(hi));
+                axis(extract<2>(ray.origin), extract<2>(ray.direction), extract<2>(lo), extract<2>(hi));
+            });
+        const auto record = region.cell(index.load());
+        // Outside a leaf certificate, the root upper covers every point and
+        // a zero lower also covers the zero-density exterior.
+        // The relative stencil margin accounts for rounding of normal values.
+        // Subtract a separate absolute guard for flushed trilinear terms.
+        Var<float> density_lower = maximum(record.density_lower - 0x1p-122f, 0.f);
+        if_(fallback, [&] { density_lower.store(0.f); });
+        const auto diagonal = root_diameter * exp2(-cast<float>(depth.load()));
+        Var<float> rate = add_spectral_bounds(result, k, density_lower.load(), record.density_mean,
+                                              record.density_upper, region.medium.density_scale, diagonal);
+        raise_extinction_majorant(result, rate);
+        if (includes_emission()) {
+            accumulate_grid_source_bound(region, record, true, result);
+            const auto source_rate = region.medium.emission_sampling_rate;
+            if_((rate.load() == 0.f) & (source_rate > 0.f) & positive_spectral_bound(record.density_upper) &
+                    region.has(volume_table::Emissive),
+                [&] {
+                    if_(positive_spectral_bound(lookup.ordinary_emission(region)), [&] { rate.store(source_rate); });
+                });
+        }
+        raise_candidate_rate(result, rate);
+    }
+
+    void spectral_uniform_interval(const TableRegion &region, Interval &result, const SpatialSpectralLookup &lookup,
+                                   const SpectralExtinctionBounds &k, F diameter) const {
+        Var<float> rate = 0.f;
+        if_else(
+            region.has(volume_table::ExtinctionVarying),
+            [&] {
+                result.heterogeneous.store(true);
+                rate.store(add_spectral_bounds(result, k, Float{1.f}, Float{1.f}, Float{1.f}, Float{1.f}, diameter));
+            },
+            [&] {
+                result.homogeneous_extinction.store(result.homogeneous_extinction.load() + splat(k.upper));
+                if_(positive_spectral_bound(k.upper), [&] { rate.store(maximum(k.upper, 0x1p-126f)); });
+            });
+        raise_extinction_majorant(result, rate);
+        raise_candidate_rate(result, rate);
+        const bool transport = role_ == QueryRole::Transport;
+        const bool emission = includes_emission();
+        if (transport) {
+            if_else(
+                region.has(volume_table::ScatteringVarying),
+                [&] {
+                    result.scattering_varying.store(true);
+                    result.heterogeneous.store(true);
+                },
+                [&] {
+                    Var<float> scattering = 0.f;
+                    if_else(
+                        region.has(volume_table::Material),
+                        [&] {
+                            const auto albedo = lookup.value(
+                                [](const auto &c) { return c.albedo; },
+                                [&] {
+                                    return lookup.optical(table_field(region.tables, region.material().albedo).lower);
+                                });
+                            scattering.store(k.upper * albedo);
+                        },
+                        [&] { scattering.store(lookup.legacy_s(region)); });
+                    const auto value = splat(scattering.load());
+                    result.homogeneous_scattering.store(result.homogeneous_scattering.load() + value);
+                    result.scattering_average.store(result.scattering_average.load() + value);
+                });
+        }
+        if (emission)
+            if_(region.has(volume_table::Emissive), [&] {
+                result.homogeneous_emission.store(result.homogeneous_emission.load() +
+                                                  splat(lookup.ordinary_emission(region)));
+            });
+    }
+
     void accumulate_grid_interval(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         const auto &v = ray.region;
         result.heterogeneous.store(true);
@@ -56,6 +197,16 @@ class TrackingCursor : public MediumTraversalCursor {
     void interval_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         result.end.store(minimum(result.end.load(), ray.exit.load()));
         if (spectral_) {
+            if (query.tables().recording.spectral_spatial) {
+                const SpatialSpectralLookup lookup(query.tables(), ray.region, *spectral_);
+                const auto k = spectral_extinction_bounds(lookup, ray.region);
+                const auto diameter = query.tables().spectral_diameters->read(ray.region.id);
+                if_else(
+                    ray.region.has(volume_table::Grid),
+                    [&] { spectral_grid_interval(ray, t, result, lookup, k, diameter); },
+                    [&] { spectral_uniform_interval(ray.region, result, lookup, k, diameter); });
+                return;
+            }
             const bool transport = role_ == QueryRole::Transport;
             const auto sample =
                 spectral_medium_sample(query.tables(), ray.region, *spectral_, transport, includes_emission());
@@ -80,7 +231,9 @@ class TrackingCursor : public MediumTraversalCursor {
         Interval result{{next_entry(t, limit)}};
         for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) { interval_region(ray, t, result); });
 
-        add_homogeneous_tracking_rates(result, result);
+        // Spatial spectral rates already include every region's upper term in
+        // the same order as the physical point sum, including homogeneous terms.
+        if (!spectral_ || !query.tables().recording.spectral_spatial) add_homogeneous_tracking_rates(result, result);
         if_(geometry_failed(), [&] { result.end.store(runtime_geometry_nan()); });
         return result;
     }
@@ -105,7 +258,9 @@ class Walker {
     Bool cache_overflow() const { return cursor_.cache_overflow(); }
     void reset() { cursor_.reset(); }
     Interval interval(F t, F end) { return cursor_.interval(t, end); }
-    Coefficients coefficients(F t) { return cursor_.coefficients(t); }
+    Coefficients coefficients(F t, Var<runes::float3> *heterogeneous = nullptr) {
+        return cursor_.coefficients(t, heterogeneous);
+    }
     Float3 scattering(F t) { return cursor_.scattering(t); }
     Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }
     Float3 grid_emission(F t) { return cursor_.grid_emission(t); }

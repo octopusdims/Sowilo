@@ -8,7 +8,7 @@
 #include <tuple>
 
 namespace sowilo {
-using CellKey = std::tuple<const DensityGrid *, const MediumMaterial *, std::array<float, 4>, double>;
+using CellKey = std::tuple<const DensityGrid *, const MediumMaterial *, std::array<float, 4>, double, bool>;
 struct CellTableCursor {
     HostMediumTables &out;
     std::map<CellKey, std::pair<std::uint32_t, std::uint32_t>> &cells;
@@ -31,13 +31,16 @@ inline float lower(double x) {
 
 inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCursor cursor, const Medium &m,
                                                                     const MediumLocalPlan &v, double size,
-                                                                    ResidualControlFunction residual_control) {
+                                                                    ResidualControlFunction residual_control,
+                                                                    bool native_extinction = false) {
     if (!residual_control) throw std::invalid_argument("medium cell encoding requires a control policy");
     using namespace volume_table;
     auto &out = cursor.out;
     auto &cells = cursor.cells;
-    const auto st = volume_extinction(v);
-    const CellKey key{m.grid.get(), m.material.get(), {st[0], st[1], st[2], v.density_scale}, size};
+    // Native coefficients have RGB placeholders. Retain a broadband envelope
+    // for the region support test; wavelength bounds use the density fields.
+    const auto st = native_extinction ? v.sigma_t : volume_extinction(v);
+    const CellKey key{m.grid.get(), m.material.get(), {st[0], st[1], st[2], v.density_scale}, size, native_extinction};
     if (const auto found = cells.find(key); found != cells.end()) return found->second;
     const auto &tree = m.grid->hierarchy;
     const auto begin = index(out.cells.size()), count = index(tree.majorants.size());
@@ -57,12 +60,14 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCur
         cell.density_upper = n.maximum;
         cell.density_lower = n.minimum;
         cell.density_mean = n.average;
+        const bool padded = native_extinction || v.extinction_varying;
         for (unsigned c = 0; c < 3; ++c) {
-            const auto low = v.extinction_varying ? lower(double(n.minimum) * v.density_scale * l[c])
-                                                  : h[c] * (n.minimum * v.density_scale);
-            const auto high = v.extinction_varying ? upper(double(n.maximum) * v.density_scale * h[c])
-                                                   : h[c] * (n.maximum * v.density_scale);
-            const auto mean = v.extinction_varying
+            const auto low = native_extinction     ? 0.f
+                             : v.extinction_varying ? lower(double(n.minimum) * v.density_scale * l[c])
+                                                    : h[c] * (n.minimum * v.density_scale);
+            const auto high = padded ? upper(double(n.maximum) * v.density_scale * h[c])
+                                     : h[c] * (n.maximum * v.density_scale);
+            const auto mean = padded
                                   ? std::clamp(float(double(n.average) * v.density_scale * p[c]), low, high)
                                   : h[c] * (n.average * v.density_scale);
             cell.extinction_upper[c] = high;
@@ -70,7 +75,7 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCur
             cell.extinction_mean[c] = mean;
             const double coefficient = double(h[c]) * v.density_scale;
             cell.residual_control[c] =
-                float(v.extinction_varying ? residual_control(low, mean, high, diagonal)
+                float(padded ? residual_control(low, mean, high, diagonal)
                                            : residual_control(n.minimum * coefficient, n.average * coefficient,
                                                               n.maximum * coefficient, diagonal));
         }

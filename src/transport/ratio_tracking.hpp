@@ -5,8 +5,9 @@
 namespace sowilo::dsl::volume::detail {
 inline Float3 tracking_transmittance(const VolumeResources &volumes, V3 origin, V3 direction, F limit, UInt seed,
                                      Var<std::uint32_t> &invalid, UInt medium, TransmittanceKind estimator,
-                                     const TransmittanceOptions &options) {
-    Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, QueryRole::Extinction);
+                                     const TransmittanceOptions &options, const SpectralContext *spectral = nullptr) {
+    Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, QueryRole::Extinction,
+                  spectral);
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -36,6 +37,7 @@ inline Float3 tracking_transmittance(const VolumeResources &volumes, V3 origin, 
                            break_();
                        });
                        t.store(candidate);
+                       if (spectral) record_spatial_candidate(options.statistics);
                        const auto residual = checked_residual(walker, segment, parameters.control, t.load(), invalid);
                        if_(invalid.load() != 0u, [&] { break_(); });
                        tr.store(tr.load() * transmittance_event_weight(residual, rate, state, estimator));

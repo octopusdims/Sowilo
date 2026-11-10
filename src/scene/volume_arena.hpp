@@ -17,6 +17,8 @@ struct HostVolumeTables : HostMediumTables {
     std::vector<AggregateRegion> emitter_regions; // Finite proposals, dense emitter IDs.
     std::vector<VolumeSpectralCoefficients> spectral_coefficients;
     std::vector<runes::float2> spectral_curves;
+    std::vector<float> spectral_diameters;
+    bool spectral_spatial = false;
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};
 };
 // Packs and validates host data without allocating any device resources. Tables

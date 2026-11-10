@@ -20,9 +20,11 @@ inline void validate_medium_color_mode(const Medium &medium, ColorMode mode) {
     const std::string prefix = "spectral color mode does not support ";
     const auto suffix = " in medium '" + medium.name + "'";
     if (medium.kind == MediumKind::Vacuum && !medium_has_spectra(medium)) return;
-    if (medium.kind == MediumKind::Grid || medium.grid)
-        throw std::invalid_argument(prefix + "a density grid (type=grid)" + suffix);
-    if (medium.kind != MediumKind::Homogeneous)
+    if (medium.kind == MediumKind::Grid && !medium.grid)
+        throw std::invalid_argument("missing density grid" + suffix);
+    if (medium.kind == MediumKind::Homogeneous && medium.grid)
+        throw std::invalid_argument(prefix + "a density grid on a homogeneous medium" + suffix);
+    if (medium.kind != MediumKind::Homogeneous && medium.kind != MediumKind::Grid)
         throw std::invalid_argument(prefix + "spectral coefficients on a vacuum medium" + suffix);
     if (medium.emission_grid) throw std::invalid_argument(prefix + "emission_grid" + suffix);
     if (medium.temperature_grid) throw std::invalid_argument(prefix + "temperature_grid" + suffix);

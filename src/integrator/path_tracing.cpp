@@ -45,6 +45,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
     const auto &aovs = context.aovs;
     const auto &counts = context.counts;
     const auto &direct_counts = context.direct_counts;
+    const auto &spatial_counts = context.spatial_counts;
     const auto &invalid_pixels = context.invalid_pixels;
 
     const auto bounds = batch.value();
@@ -70,6 +71,11 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
             events->direct_tracking_events.store(extract<0>(prior_direct));
             connections->direct_connections.store(extract<1>(prior_direct));
         }
+        if (!spatial_counts.empty()) {
+            const auto prior_spatial = spatial_counts->read(pixel);
+            queries->cell_fallbacks.emplace(extract<0>(prior_spatial));
+            queries->candidate_events.emplace(extract<1>(prior_spatial));
+        }
     }
     std::array<FilmSum, 4> diagnostic_sums;
     for (unsigned i = 0; i < 4; ++i)
@@ -87,6 +93,9 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         if (!direct_counts.empty())
             direct_counts->write(pixel, make_uint2(events->direct_tracking_events.load(),
                                                    connections->direct_connections.load()));
+        if (!spatial_counts.empty())
+            spatial_counts->write(pixel,
+                                  make_uint2(queries->cell_fallbacks->load(), queries->candidate_events->load()));
         for (unsigned i = 0; i < 4; ++i)
             if (mask & (1u << i)) {
                 aovs[i]->write(pixel, diagnostic_sums[i].sum.load());

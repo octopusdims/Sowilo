@@ -67,17 +67,21 @@ inline RuntimeCoefficients runtime_coefficients(const MediumDataView &region, V3
         });
     return result;
 }
-inline PhaseParameters runtime_phase(const MediumDataView &region, V3 local) {
+inline PhaseParameters runtime_phase(const MediumDataView &region, V3 local, bool constant_fields = false) {
     Var<std::uint32_t> kind = unsigned(PhaseKind::Hg);
     Var<float> g1 = region.medium.anisotropy, g2 = 0.f, weight = 1.f;
     if_(region.has(volume_table::Material), [&] {
         const auto material = region.material();
         kind.store(material.phase);
-        auto read_hg = [&] { g1.store(runtime_material_field_scalar(region.tables, material.g1, local)); };
+        const auto read = [&](U field) -> Float {
+            if (constant_fields) return extract<0>(table_field(region.tables, field).lower);
+            return runtime_material_field_scalar(region.tables, field, local);
+        };
+        auto read_hg = [&] { g1.store(read(material.g1)); };
         if_(kind.load() != unsigned(PhaseKind::Rayleigh), read_hg);
         if_(kind.load() == unsigned(PhaseKind::DualHg), [&] {
-            g2.store(runtime_material_field_scalar(region.tables, material.g2, local));
-            weight.store(runtime_material_field_scalar(region.tables, material.weight, local));
+            g2.store(read(material.g2));
+            weight.store(read(material.weight));
         });
     });
     return {kind.load(), g1.load(), g2.load(), weight.load()};

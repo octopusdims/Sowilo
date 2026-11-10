@@ -51,8 +51,8 @@ and directional `irradiance` accept unbounded nonnegative curves.
 `abbe_number` enables dispersion for a standalone smooth or rough `dielectric`.
 `ior` is the refractive index at 587.56 nm and the Abbe number must be positive.
 Explicit medium boundaries and children of mixtures or layered materials use
-scalar IOR. Native spectral parameters require spectral mode. For supported
-homogeneous media, see [spectral volumes](volumes.md#spectral-homogeneous-media).
+scalar IOR. Native spectral parameters require spectral mode. The volume guide
+covers [spectral homogeneous and grid media](volumes.md#spectral-homogeneous-media).
 
 `film` may also name the beauty output and its display: `file` (relative to the
 scene, ending in ppm, pfm, exr or png), `tone` (`standard` or `reinhard`),

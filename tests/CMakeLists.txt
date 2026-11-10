@@ -37,6 +37,11 @@ target_link_libraries(sowilo_spectral_volume_tests PRIVATE sowilo_volume_assembl
     Runes::Interpreter)
 sowilo_add_budgeted_test(sowilo.spectral_volume.interpreter RELEASE_TIMEOUT 180
     COMMAND sowilo_spectral_volume_tests interpreter)
+add_executable(sowilo_spectral_grid_tests spectral_grid_tests.cpp)
+target_link_libraries(sowilo_spectral_grid_tests PRIVATE sowilo_volume_assembly sowilo_spectral sowilo_nanovdb
+    sowilo_device Runes::Interpreter)
+sowilo_add_budgeted_test(sowilo.spectral_grid_density.interpreter RELEASE_TIMEOUT 180
+    COMMAND sowilo_spectral_grid_tests interpreter density)
 
 # Native backend suites
 set(sowilo_test_backends)

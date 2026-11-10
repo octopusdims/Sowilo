@@ -946,7 +946,7 @@ void test_spectral_scene(const std::filesystem::path &source, const std::filesys
     medium_scene.instances[0].medium_interface = MediumInterface{0u, ~0u};
     validate_scene_color_mode(medium_scene, ColorMode::Spectral);
     medium_scene.media[0].kind = MediumKind::Grid;
-    rejects_mode(medium_scene, ColorMode::Spectral, "density grid (type=grid) in medium 'fog'");
+    rejects_mode(medium_scene, ColorMode::Spectral, "missing density grid in medium 'fog'");
 
     document["media"][0]["sigma_a"] = spectrum;
     document["media"][0]["sigma_s"] = spectrum;

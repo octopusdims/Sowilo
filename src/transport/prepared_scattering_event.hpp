@@ -35,12 +35,19 @@ class PreparedScatteringEvent {
         state_.for_each_active(point_.distance, [&](const RuntimeRayRegionGeometry &geometry) {
             if_(geometry.region.has(volume_table::ScatteringSupport), [&] {
                 const auto local = geometry.origin + scale(geometry.direction, point_.distance);
-                const auto coefficient =
-                    spectral_
-                        ? splat(spectral_medium_sample(query_.tables(), geometry.region, *spectral_, true).scattering)
-                        : runtime_scattering(geometry.region, local, runtime_density(geometry.region, local));
+                const auto coefficient = [&]() -> Float3 {
+                    if (!spectral_)
+                        return runtime_scattering(geometry.region, local, runtime_density(geometry.region, local));
+                    if (query_.tables().recording.spectral_spatial)
+                        return splat(spatial_spectral_medium_sample(query_.tables(), geometry.region, *spectral_, local,
+                                                                    runtime_density(geometry.region, local), true)
+                                         .scattering);
+                    return splat(spectral_medium_sample(query_.tables(), geometry.region, *spectral_, true).scattering);
+                }();
+                const auto &recording = query_.tables().recording;
+                const bool constant_fields = spectral_ && recording.spectral_spatial && recording.max_field_nodes == 0u;
                 if_(maximum_component(coefficient) > 0.f,
-                    [&] { visitor(coefficient, runtime_phase(geometry.region, local)); });
+                    [&] { visitor(coefficient, runtime_phase(geometry.region, local, constant_fields)); });
             });
         });
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, state_.geometry_failed());

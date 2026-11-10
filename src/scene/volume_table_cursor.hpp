@@ -109,7 +109,7 @@ struct VolumeTableCursor {
     std::map<MaterialKey, std::uint32_t> materials;
     std::map<CellKey, std::pair<std::uint32_t, std::uint32_t>> cells;
     std::vector<std::pair<std::uint32_t, VolumeEmissionProposal>> proposals;
-    std::vector<std::optional<VolumeSpectralCoefficients>> spectral_media;
+    std::vector<VolumeSpectralCoefficients> spectral_media;
     double total_bound = 0.;
     bool blackbody = false;
     operator AssetTableCursor() { return {out, assets, out.asset_bytes}; }

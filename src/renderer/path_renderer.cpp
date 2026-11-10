@@ -22,7 +22,7 @@ struct PathRenderer::Impl {
     std::uint32_t aov_mask{};
     runes::Buffer<std::uint32_t> invalid;
     runes::Buffer<runes::uint3> volume_counts;
-    runes::Buffer<runes::uint2> direct_counts;
+    runes::Buffer<runes::uint2> direct_counts, spatial_counts;
     runes::UniformValue<runes::uint2> batch;
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
@@ -61,6 +61,8 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
     if constexpr (numerical_checks) impl_->invalid = device.create_buffer<std::uint32_t>(count);
     if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
     if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint2>(count);
+    if (settings.volume_statistics && resources.volumes.spectral_spatial())
+        impl_->spatial_counts = device.create_buffer<runes::uint2>(count);
     impl_->film_publication = FilmPublication{impl_->sums, impl_->residuals, width, height, impl_->invalid};
     impl_->batch = device.create_uniform(runes::uint2{0, 0});
     impl_->aov_mask = settings.aovs;
@@ -73,7 +75,8 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
     PreparationPhase record{observer, "record_kernel"};
     auto kernel = path_tracing::record_path_kernel(
         path_tracing::PathContext{scene, resources, settings, width, height, impl_->aovs, impl_->aov_residuals,
-                                  impl_->residuals, impl_->volume_counts, impl_->direct_counts, impl_->invalid});
+                                  impl_->residuals, impl_->volume_counts, impl_->direct_counts, impl_->invalid,
+                                  impl_->spatial_counts});
     record.finish();
     PreparationPhase compile{observer, "compile_kernel"};
     const auto compile_start = std::chrono::steady_clock::now();
@@ -101,6 +104,11 @@ VolumeStatistics PathRenderer::volume_statistics() const {
         for (const auto value : check_runes(impl_->direct_counts.download())) {
             result.tracking.direct_tracking_events += value[0];
             result.connections.direct_connections += value[1];
+        }
+    if (!impl_->spatial_counts.empty())
+        for (const auto value : check_runes(impl_->spatial_counts.download())) {
+            result.queries.cell_fallbacks += value[0];
+            result.queries.candidate_events += value[1];
         }
     return result;
 }

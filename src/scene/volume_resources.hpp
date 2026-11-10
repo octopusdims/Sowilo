@@ -15,6 +15,7 @@ struct VolumeResources {
     std::shared_ptr<const RuntimeVolumes> runtime;
     [[nodiscard]] bool emissive() const { return runtime && runtime->emissive; }
     [[nodiscard]] bool scattering() const { return runtime && runtime->scattering; }
+    [[nodiscard]] bool spectral_spatial() const { return runtime && runtime->tables.recording.spectral_spatial; }
     [[nodiscard]] std::size_t region_count() const { return runtime ? runtime->region_count : 0; }
     [[nodiscard]] std::size_t emitter_count() const { return runtime ? runtime->emitter_count : 0; }
     [[nodiscard]] bool empty() const { return region_count() == 0; }

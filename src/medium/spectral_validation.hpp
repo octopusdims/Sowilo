@@ -53,6 +53,8 @@ inline void validate_volume_material_spectra(const MediumMaterial &material) {
         validate_spectral_curve(*material.albedo_spectrum);
         if (spectral_curve_maximum(*material.albedo_spectrum) > 1.f)
             throw std::invalid_argument("volume material spectral albedo must stay in [0,1]");
+        if (material.albedo && !material.albedo->constant())
+            throw std::invalid_argument("volume material spectral albedo conflicts with a spatial RGB albedo");
     }
 }
 

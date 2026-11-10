@@ -20,6 +20,13 @@ class MediumTraversalCursor {
         if (role_ != QueryRole::Transport)
             throw std::logic_error("transport coefficients requested from an extinction-only cursor");
     }
+    SpectralMediumSample spectral_sample(const RuntimeRayRegionGeometry &ray, F t, bool transport,
+                                         bool emission = false) const {
+        if (query.tables().recording.spectral_spatial)
+            return spatial_spectral_medium_sample(query.tables(), ray.region, *spectral_, ray.local(t), ray.density(t),
+                                                  transport, emission);
+        return spectral_medium_sample(query.tables(), ray.region, *spectral_, transport, emission);
+    }
 
   public:
     explicit MediumTraversalCursor(const MediumRayQuery &q, QueryStatistics *stats = nullptr,
@@ -43,18 +50,25 @@ class MediumTraversalCursor {
     Bool geometry_failed() const { return state_.geometry_failed(); }
     UInt cached_count() const { return state_.cached_count(); }
     Bool cache_overflow() const { return state_.cache_overflow(); }
-    Coefficients coefficients(F t) {
+    Coefficients coefficients(F t, Var<runes::float3> *heterogeneous = nullptr) {
         require_transport();
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Coefficients result;
+        if (heterogeneous) heterogeneous->store(runes::float3{});
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
+            const auto accumulate_heterogeneous = [&](V3 extinction) {
+                if (heterogeneous)
+                    if_(ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying),
+                        [&] { heterogeneous->store(heterogeneous->load() + extinction); });
+            };
             if (spectral_) {
-                const auto sample =
-                    spectral_medium_sample(query.tables(), ray.region, *spectral_, true, includes_emission());
-                result.extinction.store(result.extinction.load() + splat(sample.extinction));
+                const auto sample = spectral_sample(ray, t, true, includes_emission());
+                const auto extinction = splat(sample.extinction);
+                result.extinction.store(result.extinction.load() + extinction);
                 result.scattering.store(result.scattering.load() + splat(sample.scattering));
                 result.absorption.store(result.absorption.load() + splat(sample.absorption));
                 if (includes_emission()) result.emission.store(result.emission.load() + splat(sample.emission));
+                accumulate_heterogeneous(extinction);
                 return;
             }
             const auto value = runtime_coefficients(ray.region, ray.local(t), ray.density(t), includes_emission());
@@ -62,12 +76,14 @@ class MediumTraversalCursor {
             result.scattering.store(result.scattering.load() + (value.scattering.load()));
             result.absorption.store(result.absorption.load() + (value.absorption.load()));
             if (includes_emission()) result.emission.store(result.emission.load() + (value.emission.load()));
+            if (heterogeneous) accumulate_heterogeneous(value.extinction.load());
         });
         if_(state_.geometry_failed(), [&] {
             result.extinction.store(runtime_geometry_nan3());
             result.scattering.store(runtime_geometry_nan3());
             result.absorption.store(runtime_geometry_nan3());
             if (includes_emission()) result.emission.store(runtime_geometry_nan3());
+            if (heterogeneous) heterogeneous->store(runtime_geometry_nan3());
         });
         return result;
     }
@@ -77,7 +93,7 @@ class MediumTraversalCursor {
         Var<runes::float3> result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
             if (spectral_) {
-                const auto sample = spectral_medium_sample(query.tables(), ray.region, *spectral_, true);
+                const auto sample = spectral_sample(ray, t, true);
                 result.store(result.load() + splat(sample.scattering));
             } else {
                 result.store(result.load() + (runtime_scattering(ray.region, ray.local(t), ray.density(t))));
@@ -90,8 +106,12 @@ class MediumTraversalCursor {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            if_(ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying),
-                [&] { result.store(result.load() + (runtime_extinction(ray.region, ray.local(t), ray.density(t)))); });
+            if_(ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying), [&] {
+                if (spectral_)
+                    result.store(result.load() + splat(spectral_sample(ray, t, false).extinction));
+                else
+                    result.store(result.load() + (runtime_extinction(ray.region, ray.local(t), ray.density(t))));
+            });
         });
         if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
         return result.load();
@@ -104,6 +124,10 @@ class MediumTraversalCursor {
             if_(ray.region.has(volume_table::Grid | volume_table::EmissionVarying) &
                     ray.region.has(volume_table::Emissive),
                 [&] {
+                    if (spectral_) {
+                        result.store(result.load() + splat(spectral_sample(ray, t, false, true).emission));
+                        return;
+                    }
                     const auto density = ray.density(t);
                     const auto local = ray.local(t);
                     const auto absorption = runtime_absorption(ray.region, local, density);

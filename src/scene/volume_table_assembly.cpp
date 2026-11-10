@@ -54,6 +54,14 @@ VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 ex
     return v;
 }
 
+bool spatial_phase(const MediumMaterial &material) {
+    if (!material.phase) return !material.anisotropy->constant();
+    const auto &phase = *material.phase;
+    if (phase.kind == PhaseKind::Rayleigh) return false;
+    return !phase.g1->constant() ||
+           (phase.kind == PhaseKind::DualHg && (!phase.g2->constant() || !phase.weight->constant()));
+}
+
 void encode_region_spectra(VolumeTableCursor &cursor, std::uint32_t region, std::uint32_t medium, const Medium &m) {
     auto &out = cursor.out;
     if (!medium_has_spectra(m)) {
@@ -61,21 +69,25 @@ void encode_region_spectra(VolumeTableCursor &cursor, std::uint32_t region, std:
         return;
     }
     auto &encoded = cursor.spectral_media[medium];
-    if (!encoded) {
-        auto encode = [&](const std::optional<SpectralCurve> &curve) -> runes::uint2 {
-            if (!curve) return {};
+    auto encode = [&](const std::optional<SpectralCurve> &curve, runes::uint2 &cached) -> runes::uint2 {
+        if (!curve) return {};
+        if (cached[1] == 0u) {
             const auto ref = append_spectral_curve(out.spectral_curves, *curve);
-            return {ref.offset, ref.count};
-        };
-        encoded = VolumeSpectralCoefficients{encode(m.sigma_a_spectrum), encode(m.sigma_s_spectrum),
-                                             encode(m.emission_spectrum), {}, {}};
-        if (m.material) {
-            encoded->extinction = encode(m.material->extinction_spectrum);
-            encoded->albedo = encode(m.material->albedo_spectrum);
+            cached = {ref.offset, ref.count};
         }
+        return cached;
+    };
+    // The transport and independent-source records share authored knot data,
+    // but each record contains only the roles that are active in its region.
+    VolumeSpectralCoefficients record{encode(m.sigma_a_spectrum, encoded.sigma_a),
+                                      encode(m.sigma_s_spectrum, encoded.sigma_s),
+                                      encode(m.emission_spectrum, encoded.emission), {}, {}};
+    if (m.material) {
+        record.extinction = encode(m.material->extinction_spectrum, encoded.extinction);
+        record.albedo = encode(m.material->albedo_spectrum, encoded.albedo);
     }
     if (out.spectral_coefficients.empty()) out.spectral_coefficients.resize(region);
-    out.spectral_coefficients.push_back(*encoded);
+    out.spectral_coefficients.push_back(record);
 }
 
 void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m, ColorMode mode) {
@@ -119,10 +131,8 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
         v.emission_varying = v.temperature_varying || v.scattering_varying;
         blackbody = true;
     }
-    const auto cell =
-        v.grid ? encode_density_cells(cursor, m, v, diameter(local_to_world, v.control_bounds), residual_control)
-               : encode_homogeneous_cell(cursor, v, extinction, v.unbounded ? 1. : diameter(local_to_world, v.bounds),
-                                         residual_control);
+    const double control_diameter = v.grid ? diameter(local_to_world, v.control_bounds)
+                                   : v.unbounded ? 1. : diameter(local_to_world, v.bounds);
     double bound = (native_extinction ? extinction[0] : maximum_extinction(m)) *
                    (v.grid ? double(m.grid->maximum()) * m.density_scale : 1.);
     if (v.grid && emissive) {
@@ -138,6 +148,8 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     constexpr double majorant_sum_headroom = 4.;
     if (!(total_bound < std::numeric_limits<float>::max() / majorant_sum_headroom))
         throw std::invalid_argument("volume arena majorant sum exceeds FP32");
+    const auto cell = v.grid ? encode_density_cells(cursor, m, v, control_diameter, residual_control, native_extinction)
+                             : encode_homogeneous_cell(cursor, v, extinction, control_diameter, residual_control);
     const auto id = index(out.regions.size());
     const bool scattering = !spectral ? volume_has_scattering(v)
                             : m.material ? positive(extinction) &&
@@ -172,7 +184,15 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
                                   .world_to_local = v.world_to_local,
                                   .local_to_world = local_to_world});
     out.regions.push_back({world, v.medium_id, v.unbounded, id, ray_k, ray_bias});
-    if (spectral) encode_region_spectra(cursor, id, region.medium_index, m);
+    if (spectral) {
+        encode_region_spectra(cursor, id, region.medium_index, m);
+        out.spectral_spatial |= v.grid || v.extinction_varying || v.scattering_varying || v.emission_varying ||
+                                (m.material && spatial_phase(*m.material));
+        // The diagonal guides the residual control but does not bound the
+        // coefficients. Keep a finite positive representation for the shader.
+        out.spectral_diameters.push_back(static_cast<float>(std::clamp(
+            control_diameter, double(std::numeric_limits<float>::min()), double(std::numeric_limits<float>::max()))));
+    }
     if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m, v.world_to_local));
 }
 
@@ -191,12 +211,15 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
         }
         Medium transport = m;
         transport.emission = {};
+        transport.emission_spectrum.reset();
         add_region(cursor, r, transport, mode);
         Medium source = m;
         source.kind = MediumKind::Grid;
         source.grid = m.emission_grid;
         source.sigma_a = {};
         source.sigma_s = {};
+        source.sigma_a_spectrum.reset();
+        source.sigma_s_spectrum.reset();
         source.material.reset();
         source.density_scale = 1.f;
         source.temperature_grid.reset();
@@ -213,6 +236,7 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
     if (blackbody)
         for (unsigned i = 0; i <= blackbody_lut_resolution; ++i)
             out.blackbody.push_back(blackbody_rgb(maximum_blackbody_temperature * i / blackbody_lut_resolution));
+    if (!out.spectral_spatial) out.spectral_diameters.clear();
     return std::move(out);
 }
 

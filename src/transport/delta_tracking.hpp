@@ -1,6 +1,5 @@
 #pragma once
-#include "transport/tracking_common.hpp"
-#include "transport/traversal.hpp"
+#include "transport/tracking_segment.hpp"
 #include "transport/statistics.hpp"
 #include <memory>
 
@@ -17,6 +16,7 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                         const SpectralContext *spectral = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive(), queries,
                   QueryRole::Transport, spectral);
+    const bool spectral_spatial = spectral && volumes.spectral_spatial();
     Collision result;
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -33,7 +33,8 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
             check_tracking_rate(segment.candidate_rate.load(), invalid);
             if_(invalid.load() != 0u, [&] { break_(); });
             if (spectral) {
-                if_(extract<0>(segment.homogeneous_scattering.load()) == 0.f, [&] {
+                const auto no_scattering = extract<0>(segment.homogeneous_scattering.load()) == 0.f;
+                if_(spectral_spatial ? !segment.heterogeneous.load() & no_scattering : no_scattering, [&] {
                     spectral_homogeneous_segment(extract<0>(segment.homogeneous_extinction.load()),
                                                  extract<0>(segment.homogeneous_emission.load()),
                                                  segment.end.load() - t.load(), beta,
@@ -83,32 +84,39 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                        t.store(candidate);
                        if (events) events->direct_tracking_events.store(events->direct_tracking_events.load() + (1u));
                        if (spectral) {
-                           // The current interval is homogeneous at the path wavelength.
                            const auto rate = segment.candidate_rate.load();
-                           const auto extinction = extract<0>(segment.homogeneous_extinction.load());
-                           const auto scattering = extract<0>(segment.homogeneous_scattering.load());
-                           const auto incident = extract<0>(beta.load());
-                           check_extinction(splat(extinction), Float3{runes::float3{}}, splat(rate), invalid);
-                           if_(invalid.load() != 0u, [&] { break_(); });
-                           if (radiance && volumes.emissive())
-                               radiance->store(
-                                   radiance->load() +
-                                   splat((incident * extract<0>(segment.homogeneous_emission.load())) / rate));
-                           const auto continuation = scattering + (rate - extinction);
-                           if_(continuation <= 0.f, [&] {
-                               beta.store(runes::float3{});
-                               break_();
-                           });
-                           const auto probability = scattering / continuation;
-                           // After probability division, scatter and null have the same weight.
-                           if_(random(state) < probability, [&] {
-                               result.scattered.store(true);
-                               result.distance.store(t.load());
-                           });
-                           const auto continued = incident * (continuation / rate);
-                           beta.store(splat(continued));
-                           check_tracking_weight(beta.load(), invalid);
-                           if_(continued == 0.f, [&] { break_(); });
+                           const auto continue_spectral = [&](F extinction, F scattering, const auto &emission) {
+                               const auto incident = extract<0>(beta.load());
+                               check_extinction(splat(extinction), Float3{runes::float3{}}, splat(rate), invalid);
+                               if_(invalid.load() != 0u, [&] { break_(); });
+                               if (radiance && volumes.emissive())
+                                   radiance->store(radiance->load() + splat((incident * emission()) / rate));
+                               const auto continuation = scattering + (rate - extinction);
+                               if_(continuation <= 0.f, [&] {
+                                   beta.store(runes::float3{});
+                                   break_();
+                               });
+                               // After probability division, scatter and null have the same weight.
+                               const auto probability = scattering / continuation;
+                               if_(random(state) < probability, [&] {
+                                   result.scattered.store(true);
+                                   result.distance.store(t.load());
+                               });
+                               const auto continued = incident * (continuation / rate);
+                               beta.store(splat(continued));
+                               check_tracking_weight(beta.load(), invalid);
+                               if_(continued == 0.f, [&] { break_(); });
+                           };
+                           if (spectral_spatial) {
+                               record_spatial_candidate(queries);
+                               const auto c = checked_spatial_event(walker, segment, t.load(), invalid);
+                               continue_spectral(extract<0>(c.extinction.load()), extract<0>(c.scattering.load()),
+                                                 [&] { return extract<0>(c.emission.load()); });
+                           } else {
+                               continue_spectral(extract<0>(segment.homogeneous_extinction.load()),
+                                                 extract<0>(segment.homogeneous_scattering.load()),
+                                                 [&] { return extract<0>(segment.homogeneous_emission.load()); });
+                           }
                            return;
                        }
                        const auto c = walker.coefficients(t.load());
