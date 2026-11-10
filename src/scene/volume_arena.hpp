@@ -3,6 +3,7 @@
 #include "scene/volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/placed_volume.hpp"
+#include "scene/render_settings.hpp"
 #include <span>
 #include <utility>
 #include <vector>
@@ -14,11 +15,14 @@ struct HostVolumeTables : HostMediumTables {
     std::vector<EmissionNode> emitter_nodes;
     std::vector<AggregateRegion> regions;
     std::vector<AggregateRegion> emitter_regions; // Finite proposals, dense emitter IDs.
+    std::vector<VolumeSpectralCoefficients> spectral_coefficients;
+    std::vector<runes::float2> spectral_curves;
     std::uint64_t asset_bytes{}, field_bytes{}, cell_bytes{}, emitter_bytes{};
 };
 // Packs and validates host data without allocating any device resources. Tables
 // own all their storage and no longer depend on host field/medium lifetimes.
-[[nodiscard]] HostVolumeTables pack_volume_tables(std::span<const Medium>, std::span<const Volume>);
+[[nodiscard]] HostVolumeTables pack_volume_tables(std::span<const Medium>, std::span<const Volume>,
+                                                  ColorMode = ColorMode::Rgb);
 void validate_volume_tables(const HostVolumeTables &);
 // Owns the host tables that passed validation. Callers keep a separate mutable
 // table when they want to construct an illegal case.

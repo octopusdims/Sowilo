@@ -178,9 +178,10 @@ inline Float3 environment_radiance(const LightResources &lights, V3 direction,
 
 inline DirectLightSample sample_volume_light(const LightResources &lights, const PreparedLightSampler &sampler,
                                              const GeometryResources &scene, V3 position, U selection, F index, F u,
-                                             F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr) {
+                                             F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr,
+                                             const SpectralContext *spectral = nullptr) {
     const auto reference = volume_light_reference(position);
-    return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid, shutter);
+    return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid, shutter, spectral);
 }
 inline Pdf environment_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler, V3 reference,
                                  V3 direction) {

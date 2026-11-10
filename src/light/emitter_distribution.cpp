@@ -43,7 +43,9 @@ float temperature_max(const DensityGrid &grid, VolumeBounds query) {
 
 VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, const Medium &medium, const Mat4 &world_to_local) {
     VolumeEmissionProposal result;
-    if (luminance(v.emission) == 0. && !v.thermal) return result;
+    const double emission_power = medium.emission_spectrum ? spectral_curve_luminance(*medium.emission_spectrum)
+                                                            : luminance(v.emission);
+    if (emission_power == 0. && !v.thermal) return result;
     const auto extent = v.bounds.max - v.bounds.min;
     // Unbounded boundary media can carry a finite proposal box supplied by the
     // scene. It affects only sampling, never the physical medium's support.
@@ -75,7 +77,7 @@ VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, c
             for (unsigned c = 0; c < octree_child_count; ++c)
                 mass += self(self, node.children + c, child_bounds(bounds, c), fraction / double(octree_child_count));
         } else if (node.maximum > 0.f) {
-            double source = luminance(v.emission);
+            double source = emission_power;
             if (v.thermal) {
                 const auto inf = std::numeric_limits<float>::infinity();
                 VolumeBounds query{{inf, inf, inf}, {-inf, -inf, -inf}};

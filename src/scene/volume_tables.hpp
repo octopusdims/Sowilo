@@ -8,12 +8,21 @@ struct VolumeRecordingCapabilities : MediumRecordingCapabilities {
     std::uint32_t region_count = volume_table::logical_region_limit;
     bool may_overflow_region_cache = true;
 };
+struct VolumeSpectralCoefficients {
+    // Each pair holds the offset and count in the optional knot buffer.
+    runes::uint2 sigma_a, sigma_s, emission, extinction, albedo;
+};
+} // namespace sowilo
+RUNES_STRUCT(sowilo::VolumeSpectralCoefficients, sigma_a, sigma_s, emission, extinction, albedo);
+namespace sowilo {
 struct VolumeTables {
     MediumProgramResources programs;
     runes::ImmutableBuffer<VolumeRegion> regions;
     runes::ImmutableBuffer<VolumeEmitter> emitters;
     runes::ImmutableBuffer<EmissionNode> emitter_nodes;
     VolumeRecordingCapabilities recording;
+    runes::ImmutableBuffer<VolumeSpectralCoefficients> spectral_coefficients;
+    runes::ImmutableBuffer<runes::float2> spectral_curves;
     operator FieldTableView() const { return {programs.fields, recording}; }
     operator MediumTableView() const { return {programs, recording}; }
     std::uint64_t size_bytes() const {
@@ -21,7 +30,7 @@ struct VolumeTables {
         const auto &f = programs.fields;
         return bytes(f.words) + bytes(f.assets) + bytes(f.fields) + bytes(f.instructions) + bytes(f.ramps) +
                bytes(programs.materials) + bytes(programs.cells) + bytes(programs.blackbody) + bytes(regions) +
-               bytes(emitters) + bytes(emitter_nodes);
+               bytes(emitters) + bytes(emitter_nodes) + bytes(spectral_coefficients) + bytes(spectral_curves);
     }
 };
 } // namespace sowilo

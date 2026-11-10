@@ -30,18 +30,26 @@ inline Float absolute_max_component(V3 value) {
     return maximum_component(
         make_float3(absolute(extract<0>(value)), absolute(extract<1>(value)), absolute(extract<2>(value))));
 }
+inline Float attenuation_integral(F extinction, F distance) {
+    const auto x = extinction * distance;
+    Var<float> result = distance;
+    // Stable at zero extinction; avoid cancellation in 1-exp(-x).
+    if_else(
+        x < .001f, [&] { result.store(distance * (1.f - x * (.5f - x * (1.f / 6.f - x / 24.f)))); },
+        [&] { result.store((1.f - exp(-x)) / extinction); });
+    return result.load();
+}
 inline Float3 attenuation_integral(V3 extinction, F distance) {
-    auto integrate = [&](F s) {
-        const auto x = s * distance;
-        Var<float> result = distance;
-        // Stable at zero extinction; avoid cancellation in 1-exp(-x).
-        if_else(
-            x < .001f, [&] { result.store(distance * (1.f - x * (.5f - x * (1.f / 6.f - x / 24.f)))); },
-            [&] { result.store((1.f - exp(-x)) / s); });
-        return result.load();
-    };
-    return make_float3(integrate(extract<0>(extinction)), integrate(extract<1>(extinction)),
-                       integrate(extract<2>(extinction)));
+    return make_float3(attenuation_integral(extract<0>(extinction), distance),
+                       attenuation_integral(extract<1>(extinction), distance),
+                       attenuation_integral(extract<2>(extinction), distance));
+}
+inline void spectral_homogeneous_segment(F extinction, F source, F distance, Var<runes::float3> &beta,
+                                         Var<runes::float3> *emitted) {
+    const auto incident = extract<0>(beta.load());
+    if (emitted)
+        emitted->store(emitted->load() + splat(incident * source * attenuation_integral(extinction, distance)));
+    beta.store(splat(incident * exp(-extinction * distance)));
 }
 inline void tracking_failure(Var<std::uint32_t> &invalid, NumericalFailure reason) {
     if constexpr (numerical_checks) invalid.store(invalid.load() | volume_failure_flag | failure_bit(reason));

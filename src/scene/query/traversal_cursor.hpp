@@ -1,6 +1,7 @@
 #pragma once
 #include "medium/material_runtime.hpp"
 #include "scene/query/ray_query_state.hpp"
+#include "scene/query/spectral_medium.hpp"
 #include "scene/query_statistics.hpp"
 #include <stdexcept>
 #include <utility>
@@ -13,6 +14,7 @@ class MediumTraversalCursor {
     const MediumRayQuery &query;
     QueryRole role_;
     QueryStatistics *statistics;
+    const SpectralContext *spectral_;
     bool includes_emission() const { return role_ == QueryRole::Transport && query.includes_emission(); }
     void require_transport() const {
         if (role_ != QueryRole::Transport)
@@ -21,11 +23,12 @@ class MediumTraversalCursor {
 
   public:
     explicit MediumTraversalCursor(const MediumRayQuery &q, QueryStatistics *stats = nullptr,
-                                   QueryRole role = QueryRole::Transport)
-        : state_(q, role, true), query(q), role_(role), statistics(stats) {}
-    MediumTraversalCursor(MediumRayQuery &&, QueryStatistics * = nullptr, QueryRole = QueryRole::Transport) = delete;
-    MediumTraversalCursor(const MediumRayQuery &&, QueryStatistics * = nullptr,
-                          QueryRole = QueryRole::Transport) = delete;
+                                   QueryRole role = QueryRole::Transport, const SpectralContext *spectral = nullptr)
+        : state_(q, role, true), query(q), role_(role), statistics(stats), spectral_(spectral) {}
+    MediumTraversalCursor(MediumRayQuery &&, QueryStatistics * = nullptr, QueryRole = QueryRole::Transport,
+                          const SpectralContext * = nullptr) = delete;
+    MediumTraversalCursor(const MediumRayQuery &&, QueryStatistics * = nullptr, QueryRole = QueryRole::Transport,
+                          const SpectralContext * = nullptr) = delete;
     MediumTraversalCursor(const MediumTraversalCursor &) = delete;
     MediumTraversalCursor &operator=(const MediumTraversalCursor &) = delete;
     void reset() { state_.reset(); }
@@ -45,6 +48,15 @@ class MediumTraversalCursor {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Coefficients result;
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
+            if (spectral_) {
+                const auto sample =
+                    spectral_medium_sample(query.tables(), ray.region, *spectral_, true, includes_emission());
+                result.extinction.store(result.extinction.load() + splat(sample.extinction));
+                result.scattering.store(result.scattering.load() + splat(sample.scattering));
+                result.absorption.store(result.absorption.load() + splat(sample.absorption));
+                if (includes_emission()) result.emission.store(result.emission.load() + splat(sample.emission));
+                return;
+            }
             const auto value = runtime_coefficients(ray.region, ray.local(t), ray.density(t), includes_emission());
             result.extinction.store(result.extinction.load() + (value.extinction.load()));
             result.scattering.store(result.scattering.load() + (value.scattering.load()));
@@ -64,7 +76,12 @@ class MediumTraversalCursor {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            result.store(result.load() + (runtime_scattering(ray.region, ray.local(t), ray.density(t))));
+            if (spectral_) {
+                const auto sample = spectral_medium_sample(query.tables(), ray.region, *spectral_, true);
+                result.store(result.load() + splat(sample.scattering));
+            } else {
+                result.store(result.load() + (runtime_scattering(ray.region, ray.local(t), ray.density(t))));
+            }
         });
         if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
         return result.load();

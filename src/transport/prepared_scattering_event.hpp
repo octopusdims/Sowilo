@@ -1,5 +1,6 @@
 #pragma once
 #include "scene/query/ray_query_state.hpp"
+#include "scene/query/spectral_medium.hpp"
 #include "medium/material_runtime.hpp"
 #include "scene/query_statistics.hpp"
 #include "phasefunction/distribution.hpp"
@@ -18,6 +19,7 @@ class PreparedScatteringEvent {
     RayPoint point_;
     UInt medium_;
     QueryStatistics *statistics_;
+    const SpectralContext *spectral_;
     bool may_overflow_, prepare_moment_;
     runes::PrivateArray<runes::float3> scattering_;
     runes::PrivateArray<float> g_, lobe_weight_, mass_;
@@ -34,7 +36,9 @@ class PreparedScatteringEvent {
             if_(geometry.region.has(volume_table::ScatteringSupport), [&] {
                 const auto local = geometry.origin + scale(geometry.direction, point_.distance);
                 const auto coefficient =
-                    runtime_scattering(geometry.region, local, runtime_density(geometry.region, local));
+                    spectral_
+                        ? splat(spectral_medium_sample(query_.tables(), geometry.region, *spectral_, true).scattering)
+                        : runtime_scattering(geometry.region, local, runtime_density(geometry.region, local));
                 if_(maximum_component(coefficient) > 0.f,
                     [&] { visitor(coefficient, runtime_phase(geometry.region, local)); });
             });
@@ -124,10 +128,10 @@ class PreparedScatteringEvent {
             cached();
     }
     PreparedScatteringEvent(const VolumeTables &tables, MediumRayQuery query, RayPoint point, U medium,
-                            QueryStatistics *statistics, bool moment)
+                            QueryStatistics *statistics, bool moment, const SpectralContext *spectral)
         : query_(std::move(query)), state_(query_, QueryRole::Transport, false), point_(point), medium_(medium),
-          statistics_(statistics), may_overflow_(tables.recording.may_overflow_region_cache), prepare_moment_(moment),
-          scattering_(2u * runtime_storage_capacity(tables.recording.region_count)),
+          statistics_(statistics), spectral_(spectral), may_overflow_(tables.recording.may_overflow_region_cache),
+          prepare_moment_(moment), scattering_(2u * runtime_storage_capacity(tables.recording.region_count)),
           g_(2u * runtime_storage_capacity(tables.recording.region_count)),
           lobe_weight_(2u * runtime_storage_capacity(tables.recording.region_count)),
           mass_(2u * runtime_storage_capacity(tables.recording.region_count)),
@@ -144,15 +148,16 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent &operator=(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate,
                             const RayPoint &point, U medium = UInt{0u}, QueryStatistics *statistics = nullptr,
-                            bool moment = false)
+                            bool moment = false, const SpectralContext *spectral = nullptr)
         : PreparedScatteringEvent(tables,
                                   MediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
-                                  point, medium, statistics, moment) {}
+                                  point, medium, statistics, moment, spectral) {}
     PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 position,
-                            U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false)
+                            U medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false,
+                            const SpectralContext *spectral = nullptr)
         : PreparedScatteringEvent(tables, MediumRayQuery{tables, aggregate, position, medium},
                                   RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium,
-                                  statistics, moment) {}
+                                  statistics, moment, spectral) {}
     const RayPoint &point() const { return point_; }
     UInt medium() const { return medium_; }
     struct Evaluation {

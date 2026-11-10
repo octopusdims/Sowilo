@@ -31,11 +31,12 @@ inline MediumSegmentResult sample_collision_segment(const VolumeResources &volum
                                                     V3 incident, UInt seed, Var<std::uint32_t> &invalid, UInt medium,
                                                     QueryStatistics *queries = nullptr,
                                                     TrackingEventStatistics *events = nullptr,
-                                                    bool stratified_first = false) {
+                                                    bool stratified_first = false,
+                                                    const SpectralContext *spectral = nullptr) {
     MediumSegmentResult result;
     Var<runes::float3> beta = incident;
     const auto collision = sample(volumes, origin, direction, limit, beta, seed, invalid, medium,
-                                  &result.source_radiance, queries, events, stratified_first);
+                                  &result.source_radiance, queries, events, stratified_first, spectral);
     result.continuation = medium_continuation(collision, beta.load());
     return result;
 }

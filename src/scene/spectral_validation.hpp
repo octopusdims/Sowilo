@@ -1,4 +1,5 @@
 #pragma once
+#include "scene/medium_color_mode.hpp"
 #include "scene/scene.hpp"
 #include "surface/material_graph.hpp"
 #include <stdexcept>
@@ -27,33 +28,28 @@ inline void validate_scene_color_mode(const HostScene &scene, ColorMode mode) {
             if (light.intensity_spectrum)
                 require_spectral("light", light.name,
                                  light.kind == AnalyticLightKind::Directional ? "irradiance" : "intensity");
+        for (const auto &material : scene.volume_materials)
+            if (material)
+                if (const auto role = native_volume_material_role(*material))
+                    require_spectral("volume material", material->name, role);
+        for (const auto &medium : scene.media) validate_medium_color_mode(medium, mode);
         return;
     }
     if (mode != ColorMode::Spectral) throw std::invalid_argument("invalid color mode");
 
-    auto require_nonparticipating = [&](std::uint32_t index) {
+    auto validate_referenced_medium = [&](std::uint32_t index) {
         if (index >= scene.media.size()) throw std::invalid_argument("medium index out of range");
-        const auto &medium = scene.media[index];
-        if (medium.kind == MediumKind::Vacuum) return;
-        if (medium.kind == MediumKind::Homogeneous) {
-            const bool zero_extinction = medium.material ? is_zero(material_extinction_lower(*medium.material)) &&
-                                                               is_zero(material_extinction_upper(*medium.material))
-                                                         : is_zero(medium.sigma_a) && is_zero(medium.sigma_s);
-            // Thermal emission needs absorption. A zero-extinction, zero-source
-            // medium may still provide a scalar index of refraction.
-            if (zero_extinction && is_zero(medium.emission)) return;
-        }
-        throw std::invalid_argument("spectral color mode does not support participating medium '" + medium.name + "'");
+        validate_medium_color_mode(scene.media[index], mode);
     };
-    for (const auto &volume : scene.volumes) require_nonparticipating(volume.medium_index);
-    if (scene.camera.medium_index) require_nonparticipating(*scene.camera.medium_index);
+    for (const auto &volume : scene.volumes) validate_referenced_medium(volume.medium_index);
+    if (scene.camera.medium_index) validate_referenced_medium(*scene.camera.medium_index);
     for (const auto &instance : scene.instances) {
         if (!instance.medium_interface) continue;
         if (instance.material_index < scene.materials.size())
             validate_dispersive_boundary(scene.materials[instance.material_index]);
         const auto boundary = *instance.medium_interface;
-        if (boundary.interior != ~0u) require_nonparticipating(boundary.interior);
-        if (boundary.exterior != ~0u) require_nonparticipating(boundary.exterior);
+        if (boundary.interior != ~0u) validate_referenced_medium(boundary.interior);
+        if (boundary.exterior != ~0u) validate_referenced_medium(boundary.exterior);
     }
 }
 } // namespace sowilo

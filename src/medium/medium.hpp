@@ -1,9 +1,11 @@
 #pragma once
+#include "core/spectral_curve.hpp"
 #include "field/field.hpp"
 #include "medium/phase_descriptor.hpp"
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace sowilo {
@@ -23,6 +25,7 @@ struct MediumMaterial {
     // When present, this RGB field replaces the constant per-unit-density
     // extinction. Its globally verified range supplies conservative bounds.
     VolumeFieldRef extinction_field;
+    std::optional<SpectralCurve> extinction_spectrum, albedo_spectrum;
 };
 inline Vec3 material_extinction_lower(const MediumMaterial &m) {
     return m.extinction_field ? m.extinction_field->lower : m.extinction;
@@ -47,6 +50,7 @@ struct Medium {
     // A null material is the exact legacy coefficient specialization. Keeping
     // sigma_a/sigma_s intact avoids a round trip through extinction and albedo.
     std::shared_ptr<const MediumMaterial> material;
+    std::optional<SpectralCurve> sigma_a_spectrum, sigma_s_spectrum, emission_spectrum;
 };
 inline bool valid_phase_asymmetry(float g) { return std::isfinite(g) && std::abs(g) < 1.f; }
 inline bool finite_extinction(const Medium &medium) {

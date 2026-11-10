@@ -1,4 +1,5 @@
 #pragma once
+#include "core/spectral_sampling.hpp"
 #include "integrator/visibility.hpp"
 #include "transport/transmittance.hpp"
 
@@ -76,7 +77,8 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
                                        UInt cutout_seed, Var<std::uint32_t> volume_seed, UInt medium,
                                        Var<std::uint32_t> &invalid, volume::TransmittanceMethod method = {},
                                        const volume::TransmittanceOptions &options = {},
-                                       const runes::Float *shutter = nullptr) {
+                                       const runes::Float *shutter = nullptr,
+                                       const SpectralContext *spectral = nullptr) {
     Var<runes::float3> tr = runes::float3{1, 1, 1};
     if (!scene.has_medium_interfaces && volumes.empty()) {
         if_(!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter),
@@ -93,7 +95,7 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
             [&] {
                 if (!volumes.empty())
                     tr.store(volume::transmittance(volumes, shadow.origin, direction, limit.load(), volume_seed.load(),
-                                                   invalid, medium, method, options));
+                                                   invalid, medium, method, options, spectral));
             },
             [&] { tr.store(runes::float3{}); });
         return tr.load();
@@ -106,7 +108,7 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
             if (!volumes.empty())
                 tr.store(tr.load() * volume::transmittance(volumes, shadow.origin + scale(direction, start), direction,
                                                            end - start, sampling::pcg_step(volume_seed), invalid,
-                                                           current_medium, method, options));
+                                                           current_medium, method, options, spectral));
         },
         [&] { tr.store(runes::float3{}); });
     return tr.load();

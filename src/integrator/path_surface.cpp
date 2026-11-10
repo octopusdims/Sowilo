@@ -30,7 +30,8 @@ void direct_contribution(const GeometryResources &scene, const MaterialResources
                          UInt cutout_seed, Var<Color> &radiance, Var<std::uint32_t> &invalid, ShadowDiagnostic &debug,
                          const VolumeResources &volumes, UInt volume_seed, UInt medium,
                          volume::TransmittanceMethod method, const volume::TransmittanceOptions &options,
-                         const runes::Float *shutter, const std::optional<Var<bool>> &source_support) {
+                         const runes::Float *shutter, const SpectralContext *spectral,
+                         const std::optional<Var<bool>> &source_support) {
     const auto failed = SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic,
                                                     !finite3(shadow.origin) | !finite3(shadow.direction) |
                                                         !(dot3(shadow.direction, shadow.direction) > 0.f));
@@ -41,7 +42,7 @@ void direct_contribution(const GeometryResources &scene, const MaterialResources
             [&] { record_shadow(scene, surface, shadow, debug, shutter); });
         if_(supported & (maximum_component(bsdf.f) > 0.f) & (maximum_component(emitted) > 0.f), [&] {
             connect_direct_radiance(scene, materials, volumes, shadow, cone_width, cone_spread, cutout_seed,
-                                    volume_seed, medium, invalid, method, options, shutter, [&](V3 tr) {
+                                    volume_seed, medium, invalid, method, options, shutter, spectral, [&](V3 tr) {
                                         const auto weight = power_heuristic(light_pdf, mis_pdf(bsdf));
                                         const auto cosine = absolute(dot3(surface.ns, wi));
                                         Value<Color> connection = throughput * path_color<Color>(tr);
@@ -178,36 +179,35 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
                                            light.shadow.load(), cone_width, shadow_spread, random.shadow_cutout_raw,
                                            radiance, invalid, debug, volumes, volume_shadow_seed,
                                            outgoing_medium(scene, hit, surface, light.wi, medium), method, options,
-                                           shutter, light.source_support);
+                                           shutter, spectral, light.source_support);
             });
         }
-        if constexpr (std::is_same_v<Color, runes::float3>)
-            if (volumes.has_emitters()) {
-                const auto purely_specular = purely_specular_material(material);
-                if_(!purely_specular, [&] {
-                    connect_volume_emitters(
-                        volumes, surface.position, sampler, invalid,
-                        [&](const auto &light, Var<std::uint32_t> &source_state) {
-                            const auto bsdf =
-                                evaluate_material(materials, material_index, material, surface, light.wi, invalid);
-                            const auto density = mis_pdf(bsdf);
-                            if_(has_measure(density, PdfMeasure::SolidAngle) & (maximum_component(bsdf.f) > 0.f), [&] {
-                                const auto shadow_origin =
-                                    offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
-                                const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
-                                connect_emission_radiance(
-                                    scene, materials, volumes, shadow_origin, light.wi, cone_width, shadow_spread,
-                                    outgoing_medium(scene, hit, surface, light.wi, medium), source_state, invalid,
-                                    options.statistics, shutter, [&](const auto &emitted) {
-                                        radiance =
-                                            radiance + scale(throughput * bsdf.f * emitted,
-                                                             absolute(dot3(surface.ns, light.wi)) *
-                                                                 power_heuristic(light.pdf, density) / light.pdf.value);
-                                    });
-                            });
+        if (volumes.has_emitters()) {
+            const auto purely_specular = purely_specular_material(material);
+            if_(!purely_specular, [&] {
+                connect_volume_emitters(
+                    volumes, surface.position, sampler, invalid,
+                    [&](const auto &light, Var<std::uint32_t> &source_state) {
+                        const auto bsdf = evaluate_material(materials, material_index, material, surface, light.wi,
+                                                            invalid, TransportMode::Radiance, spectral);
+                        const auto density = mis_pdf(bsdf);
+                        if_(has_measure(density, PdfMeasure::SolidAngle) & (maximum_component(bsdf.f) > 0.f), [&] {
+                            const auto shadow_origin =
+                                offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
+                            const auto shadow_spread = broadened_spread(materials.features, material, cone_spread);
+                            connect_emission_radiance(
+                                scene, materials, volumes, shadow_origin, light.wi, cone_width, shadow_spread,
+                                outgoing_medium(scene, hit, surface, light.wi, medium), source_state, invalid,
+                                options.statistics, shutter, spectral, [&](const auto &emitted) {
+                                    radiance = radiance + scale_path_color<Color>(
+                                        throughput * path_color<Color>(bsdf.f) * path_color<Color>(emitted),
+                                        absolute(dot3(surface.ns, light.wi)) *
+                                            power_heuristic(light.pdf, density) / light.pdf.value);
+                                });
                         });
-                });
-            }
+                    });
+            });
+        }
 
         if_(invalid != 0u, [&] { break_(); });
         sampler.event("coating-scatter");
@@ -247,14 +247,13 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         finite_selection_reference = surface.position;
         previous_pdf = density;
         direction = scale(scattered.wi, 1.f / sqrt(length_squared));
-        if constexpr (std::is_same_v<Color, runes::float3>)
-            if (volumes.has_emitters()) {
-                emission_mis_weight = 1.f;
-                if_(has_measure(density, PdfMeasure::SolidAngle), [&] {
-                    emission_mis_weight = power_heuristic(
-                        density, volume::emission_direction_pdf(volumes, surface.position, direction, invalid));
-                });
-            }
+        if (volumes.has_emitters()) {
+            emission_mis_weight = 1.f;
+            if_(has_measure(density, PdfMeasure::SolidAngle), [&] {
+                emission_mis_weight = power_heuristic(
+                    density, volume::emission_direction_pdf(volumes, surface.position, direction, invalid));
+            });
+        }
         if (scene.has_medium_interfaces)
             if_(transmits(scattered), [&] { medium = outgoing_medium(scene, hit, surface, direction, medium); });
         origin = offset_ray_origin(surface.position, surface.ng, direction, surface.position_error);

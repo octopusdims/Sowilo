@@ -937,18 +937,41 @@ void test_spectral_scene(const std::filesystem::path &source, const std::filesys
     validate_scene_color_mode(load(), ColorMode::Spectral); // Unused declarations are allowed.
     document["camera"]["medium"] = "fog";
     auto medium_scene = load();
-    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+    validate_scene_color_mode(medium_scene, ColorMode::Spectral);
     validate_scene_color_mode(medium_scene, ColorMode::Rgb);
     medium_scene.camera.medium_index.reset();
     medium_scene.volumes.push_back({.medium_index = 0});
-    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+    validate_scene_color_mode(medium_scene, ColorMode::Spectral);
     medium_scene.volumes.clear();
     medium_scene.instances[0].medium_interface = MediumInterface{0u, ~0u};
-    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
-    medium_scene.media[0].sigma_a = {};
     validate_scene_color_mode(medium_scene, ColorMode::Spectral);
     medium_scene.media[0].kind = MediumKind::Grid;
-    rejects_mode(medium_scene, ColorMode::Spectral, "participating medium 'fog'");
+    rejects_mode(medium_scene, ColorMode::Spectral, "density grid (type=grid) in medium 'fog'");
+
+    document["media"][0]["sigma_a"] = spectrum;
+    document["media"][0]["sigma_s"] = spectrum;
+    document["media"][0]["emission"] = spectrum;
+    medium_scene = load();
+    check(medium_scene.media[0].sigma_a_spectrum && medium_scene.media[0].sigma_s_spectrum &&
+              medium_scene.media[0].emission_spectrum,
+          "native homogeneous coefficients and source retain their curves");
+    validate_scene_color_mode(medium_scene, ColorMode::Spectral);
+    rejects_mode(medium_scene, ColorMode::Rgb, "medium 'fog'/sigma_a requires spectral color mode");
+    document["media"][0]["sigma_a"] = Json{{"samples", {{500, 1}, {500, 2}}}};
+    rejects([&] { (void)load(); }, "/media/sigma_a/samples");
+
+    document["media"][0] = {{"id", "fog"}, {"type", "homogeneous"}, {"material", "mist"}, {"emission", spectrum}};
+    document["volume_materials"] =
+        Json::array({{{"id", "mist"}, {"extinction", spectrum}, {"albedo", spectrum},
+                      {"phase", {{"type", "dual_hg"}, {"g1", .2}, {"g2", -.4}, {"weight", .8}}}}});
+    medium_scene = load();
+    const auto &mist = *medium_scene.media[0].material;
+    check(mist.extinction_spectrum && mist.albedo_spectrum && mist.phase->kind == PhaseKind::DualHg,
+          "native volume material retains both spectra and its constant phase");
+    validate_scene_color_mode(medium_scene, ColorMode::Spectral);
+    rejects_mode(medium_scene, ColorMode::Rgb, "volume material 'mist'/extinction requires spectral color mode");
+    document["volume_materials"][0]["albedo"]["samples"][0][1] = 1.1;
+    rejects([&] { (void)load(); }, "/volume_materials/mist/albedo");
 }
 void test_volumes(const std::filesystem::path &temp) {
     Json document{
@@ -1233,6 +1256,13 @@ void test_volume_materials(const std::filesystem::path &temp) {
     check(parsed.volume_fields[3]->binding.asset ==
               std::static_pointer_cast<const FieldAsset>(parsed.media[0].temperature_grid),
           "homogeneous thermal and attribute roles share canonical asset");
+    try {
+        validate_scene_color_mode(parsed, ColorMode::Spectral);
+        throw std::runtime_error("spectral mode accepted a temperature grid");
+    } catch (const std::invalid_argument &error) {
+        check(std::string_view(error.what()).contains("temperature_grid in medium 'fog'"),
+              "spectral mode reports an unsupported temperature grid");
+    }
 
     // Independent coefficients are expressible with rho=1 and no density
     // asset. Both phase lobes and their mixture weight use the field schema.
@@ -1251,6 +1281,14 @@ void test_volume_materials(const std::filesystem::path &temp) {
               physical->phase->g1 == parsed.volume_fields[0] && physical->phase->weight == parsed.volume_fields[5] &&
               near(physical->phase->g2->constant_value()[0], -.3f),
           "dual HG retains two scalar lobes and a shared spatial weight");
+    parsed.media[0].temperature_grid.reset();
+    try {
+        validate_scene_color_mode(parsed, ColorMode::Spectral);
+        throw std::runtime_error("spectral mode accepted spatial extinction");
+    } catch (const std::invalid_argument &error) {
+        check(std::string_view(error.what()).contains("spatial volume extinction in medium 'fog'"),
+              "spectral mode reports unsupported spatial extinction");
+    }
     const auto stage_two = document;
     auto invalid_stage_two = [&](std::string_view expected) {
         rejects([&] { (void)load(); }, expected);

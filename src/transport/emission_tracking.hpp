@@ -8,8 +8,9 @@ namespace sowilo::dsl::volume {
 // beta is retained across null mesh interfaces by the integrator.
 inline Float3 emission_integral(const VolumeResources &volumes, V3 origin, V3 direction, F limit,
                                 Var<runes::float3> &beta, UInt seed, Var<std::uint32_t> &invalid,
-                                UInt medium = UInt{0u}, QueryStatistics *statistics = nullptr) {
-    Walker walker(volumes, origin, direction, limit, medium, true, statistics);
+                                UInt medium = UInt{0u}, QueryStatistics *statistics = nullptr,
+                                const SpectralContext *spectral = nullptr) {
+    Walker walker(volumes, origin, direction, limit, medium, true, statistics, QueryRole::Transport, spectral);
     Var<runes::float3> emitted = runes::float3{};
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -19,6 +20,13 @@ inline Float3 emission_integral(const VolumeResources &volumes, V3 origin, V3 di
                check_interval(t.load(), segment.end.load(), invalid);
                check_tracking_rate(segment.candidate_rate.load(), invalid);
                if_(invalid.load() != 0u, [&] { break_(); });
+               if (spectral) {
+                   spectral_homogeneous_segment(extract<0>(segment.homogeneous_extinction.load()),
+                                                extract<0>(segment.homogeneous_emission.load()),
+                                                segment.end.load() - t.load(), beta, &emitted);
+                   t.store(segment.end.load());
+                   return;
+               }
                if_(!segment.heterogeneous.load(), [&] {
                    emitted.store(emitted.load() + beta.load() * segment.homogeneous_emission.load() *
                                                       attenuation_integral(segment.homogeneous_extinction.load(),

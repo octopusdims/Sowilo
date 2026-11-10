@@ -55,6 +55,19 @@ class TrackingCursor : public MediumTraversalCursor {
     }
     void interval_region(const RuntimeRayRegionGeometry &ray, F t, Interval &result) const {
         result.end.store(minimum(result.end.load(), ray.exit.load()));
+        if (spectral_) {
+            const bool transport = role_ == QueryRole::Transport;
+            const auto sample =
+                spectral_medium_sample(query.tables(), ray.region, *spectral_, transport, includes_emission());
+            result.homogeneous_extinction.store(result.homogeneous_extinction.load() + splat(sample.extinction));
+            if (transport) {
+                result.homogeneous_scattering.store(result.homogeneous_scattering.load() + splat(sample.scattering));
+                result.scattering_average.store(result.scattering_average.load() + splat(sample.scattering));
+            }
+            if (includes_emission())
+                result.homogeneous_emission.store(result.homogeneous_emission.load() + splat(sample.emission));
+            return;
+        }
         if_else(
             ray.region.has(volume_table::Grid), [&] { accumulate_grid_interval(ray, t, result); },
             [&] { accumulate_uniform_interval(ray, t, result); });
@@ -79,12 +92,13 @@ class Walker {
   public:
     Walker(const VolumeTables &tables, const VolumeAggregateResources &aggregate, V3 o, V3 d, F limit,
            U medium = UInt{0u}, bool emission = false, QueryStatistics *statistics = nullptr,
-           QueryRole role = QueryRole::Transport)
-        : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, role) {}
+           QueryRole role = QueryRole::Transport, const SpectralContext *spectral = nullptr)
+        : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, role, spectral) {}
     Walker(const VolumeResources &volumes, V3 o, V3 d, F limit, U medium = UInt{0u}, bool emission = false,
-           QueryStatistics *statistics = nullptr, QueryRole role = QueryRole::Transport)
+           QueryStatistics *statistics = nullptr, QueryRole role = QueryRole::Transport,
+           const SpectralContext *spectral = nullptr)
         : Walker(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate, o, d, limit,
-                 medium, emission, statistics, role) {}
+                 medium, emission, statistics, role, spectral) {}
     const MediumRayQuery &query() const { return query_; }
     Bool geometry_failed() const { return cursor_.geometry_failed(); }
     UInt cached_count() const { return cursor_.cached_count(); }

@@ -64,6 +64,12 @@ template <class Color> auto path_color(V3 value) {
     else
         return value;
 }
+template <class Color> Float3 volume_color(Value<Color> value) {
+    if constexpr (std::is_same_v<Color, float>)
+        return splat(value);
+    else
+        return value;
+}
 template <class Color> auto scale_path_color(Value<Color> value, F factor) {
     if constexpr (std::is_same_v<Color, float>)
         return value * factor;
@@ -89,8 +95,9 @@ inline auto record_path_kernel(const PathContext &context) {
     }};
 }
 
-void record_volume(const PathContext &context, const PathRecordRefs &record, const PathStateRefs &state, const Hit &hit,
-                   const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
+template <class Color>
+void record_volume(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
+                   const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
 template <class Color>
 void record_surface(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
                     const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
@@ -126,11 +133,13 @@ template <class Add>
 void connect_emission_radiance(const GeometryResources &scene, const MaterialResources &materials,
                                const VolumeResources &volumes, V3 origin, V3 wi, F cone_width, F cone_spread,
                                UInt medium, Var<std::uint32_t> &source_state, Var<std::uint32_t> &invalid,
-                               volume::QueryStatistics *statistics, const runes::Float *shutter, Add &&add) {
+                               volume::QueryStatistics *statistics, const runes::Float *shutter,
+                               const SpectralContext *spectral, Add &&add) {
     const auto cutout_seed = sampling::pcg_step(source_state);
     const auto source_seed = sampling::pcg_step(source_state);
     const auto emitted = volume_light_radiance(scene, materials, volumes, origin, wi, cone_width, cone_spread,
-                                               cutout_seed, source_seed, medium, invalid, statistics, shutter);
+                                               cutout_seed, source_seed, medium, invalid, statistics, shutter,
+                                               spectral);
     add(emitted);
 }
 

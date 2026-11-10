@@ -5,8 +5,10 @@
 #include "medium/cell_table.hpp"
 #include "light/emitter_table.hpp"
 #include "medium/blackbody.hpp"
+#include "scene/medium_color_mode.hpp"
 #include "medium/validation.hpp"
 #include "transport/residual_control.hpp"
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -52,7 +54,31 @@ VolumeRegionPlan make_region_plan(const Volume &region, const Medium &m, Vec3 ex
     return v;
 }
 
-void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m) {
+void encode_region_spectra(VolumeTableCursor &cursor, std::uint32_t region, std::uint32_t medium, const Medium &m) {
+    auto &out = cursor.out;
+    if (!medium_has_spectra(m)) {
+        if (!out.spectral_coefficients.empty()) out.spectral_coefficients.emplace_back();
+        return;
+    }
+    auto &encoded = cursor.spectral_media[medium];
+    if (!encoded) {
+        auto encode = [&](const std::optional<SpectralCurve> &curve) -> runes::uint2 {
+            if (!curve) return {};
+            const auto ref = append_spectral_curve(out.spectral_curves, *curve);
+            return {ref.offset, ref.count};
+        };
+        encoded = VolumeSpectralCoefficients{encode(m.sigma_a_spectrum), encode(m.sigma_s_spectrum),
+                                             encode(m.emission_spectrum), {}, {}};
+        if (m.material) {
+            encoded->extinction = encode(m.material->extinction_spectrum);
+            encoded->albedo = encode(m.material->albedo_spectrum);
+        }
+    }
+    if (out.spectral_coefficients.empty()) out.spectral_coefficients.resize(region);
+    out.spectral_coefficients.push_back(*encoded);
+}
+
+void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m, ColorMode mode) {
     using namespace volume_table;
     auto &out = cursor.out;
     auto &total_bound = cursor.total_bound;
@@ -60,12 +86,19 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     auto &proposals = cursor.proposals;
     if (m.kind == MediumKind::Vacuum) return;
     validate_medium(m);
-    const auto extinction = m.material ? material_extinction_upper(*m.material) : m.sigma_a + m.sigma_s;
+    const bool spectral = mode == ColorMode::Spectral;
+    auto extinction = m.material ? material_extinction_upper(*m.material) : m.sigma_a + m.sigma_s;
+    const bool native_extinction = spectral && medium_has_native_extinction(m);
+    if (native_extinction) {
+        const float envelope = upper(native_extinction_envelope(m));
+        extinction = {envelope, envelope, envelope};
+    }
     const bool thermal = m.temperature_grid && m.emission_scale > 0.f && medium_absorbs(m);
-    const bool emissive = positive(m.emission) || thermal;
+    const bool emissive = medium_has_ordinary_emission(m) || thermal;
     if (!positive(extinction) && !emissive) return;
     if (!has_volume_density(m)) return;
     auto v = make_region_plan(region, m, extinction, emissive, thermal);
+    if (native_extinction) v.extinction_lower = v.extinction_average = extinction;
     const auto local_to_world = inverse_affine(v.world_to_local);
     const auto world = world_bounds(inverse_double(v.world_to_local), v.bounds);
     const auto [ray_k, ray_bias] = ray_error(v.world_to_local);
@@ -90,7 +123,8 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
         v.grid ? encode_density_cells(cursor, m, v, diameter(local_to_world, v.control_bounds), residual_control)
                : encode_homogeneous_cell(cursor, v, extinction, v.unbounded ? 1. : diameter(local_to_world, v.bounds),
                                          residual_control);
-    double bound = maximum_extinction(m) * (v.grid ? double(m.grid->maximum()) * m.density_scale : 1.);
+    double bound = (native_extinction ? extinction[0] : maximum_extinction(m)) *
+                   (v.grid ? double(m.grid->maximum()) * m.density_scale : 1.);
     if (v.grid && emissive) {
         const auto extent = source_proposal_extent(local_to_world, v.bounds);
         constexpr double legacy_emission_proposal_numerator = 4.;
@@ -105,11 +139,15 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     if (!(total_bound < std::numeric_limits<float>::max() / majorant_sum_headroom))
         throw std::invalid_argument("volume arena majorant sum exceeds FP32");
     const auto id = index(out.regions.size());
+    const bool scattering = !spectral ? volume_has_scattering(v)
+                            : m.material ? positive(extinction) &&
+                                               maximum_medium_band(m.material->albedo_spectrum, v.albedo.upper) > 0.f
+                                         : maximum_medium_band(m.sigma_s_spectrum, m.sigma_s) > 0.f;
     std::uint32_t flags =
         (v.grid ? Grid : 0u) | (v.material ? Material : 0u) | (v.unbounded ? Unbounded : 0u) |
         (emissive ? Emissive : 0u) | (thermal ? Thermal : 0u) | (v.extinction_varying ? ExtinctionVarying : 0u) |
         (v.scattering_varying ? ScatteringVarying : 0u) | (v.emission_varying ? EmissionVarying : 0u) |
-        (v.temperature_varying ? TemperatureVarying : 0u) | (volume_has_scattering(v) ? ScatteringSupport : 0u);
+        (v.temperature_varying ? TemperatureVarying : 0u) | (scattering ? ScatteringSupport : 0u);
     out.region_records.push_back({.medium_id = v.medium_id,
                                   .medium = {.flags = flags,
                                              .material = material,
@@ -134,32 +172,36 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
                                   .world_to_local = v.world_to_local,
                                   .local_to_world = local_to_world});
     out.regions.push_back({world, v.medium_id, v.unbounded, id, ray_k, ray_bias});
+    if (spectral) encode_region_spectra(cursor, id, region.medium_index, m);
     if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m, v.world_to_local));
 }
 
 HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<const Medium> media,
-                                        std::span<const Volume> regions) {
+                                        std::span<const Volume> regions, ColorMode mode) {
     using namespace volume_table;
     auto &out = cursor.out;
     auto &blackbody = cursor.blackbody;
     for (const auto &r : regions) {
         if (r.medium_index >= media.size()) throw std::invalid_argument("volume arena medium index out of range");
         const auto &m = media[r.medium_index];
-        Medium transport = m;
-        if (m.emission_grid) transport.emission = {};
-        add_region(cursor, r, transport);
-        if (m.emission_grid) {
-            Medium source = m;
-            source.kind = MediumKind::Grid;
-            source.grid = m.emission_grid;
-            source.sigma_a = {};
-            source.sigma_s = {};
-            source.material.reset();
-            source.density_scale = 1.f;
-            source.temperature_grid.reset();
-            source.emission_grid.reset();
-            add_region(cursor, r, source);
+        validate_medium_color_mode(m, mode);
+        if (!m.emission_grid) {
+            add_region(cursor, r, m, mode);
+            continue;
         }
+        Medium transport = m;
+        transport.emission = {};
+        add_region(cursor, r, transport, mode);
+        Medium source = m;
+        source.kind = MediumKind::Grid;
+        source.grid = m.emission_grid;
+        source.sigma_a = {};
+        source.sigma_s = {};
+        source.material.reset();
+        source.density_scale = 1.f;
+        source.temperature_grid.reset();
+        source.emission_grid.reset();
+        add_region(cursor, r, source, mode);
     }
     encode_emitters(
         static_cast<EmitterTableCursor>(cursor), [&](unsigned id, unsigned emitter, const Mat4 &world_to_unit) {
@@ -176,8 +218,11 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
 
 } // namespace
 
-HostVolumeTables pack_volume_tables(std::span<const Medium> media, std::span<const Volume> regions) {
+HostVolumeTables pack_volume_tables(std::span<const Medium> media, std::span<const Volume> regions, ColorMode mode) {
+    if (mode != ColorMode::Rgb && mode != ColorMode::Spectral) throw std::invalid_argument("invalid color mode");
     VolumeTableCursor cursor;
-    return assemble_volume_tables(cursor, media, regions);
+    if (mode == ColorMode::Spectral && std::any_of(media.begin(), media.end(), medium_has_spectra))
+        cursor.spectral_media.resize(media.size());
+    return assemble_volume_tables(cursor, media, regions, mode);
 }
 } // namespace sowilo

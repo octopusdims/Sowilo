@@ -14,7 +14,7 @@ CPU software presentation on Windows/Linux. Device resources, builds, dispatch
 and presentation belong to Runes.
 Volume contracts, dependency configuration and native reader/transport tests
 are described in [volumes.md](volumes.md).
-The opt-in spectral mode covers surface transport and uses the existing Film
+The opt-in spectral mode covers surfaces and homogeneous media and uses the existing Film
 and output pipeline. See [spectral scene inputs](scenes.md#spectral-surfaces-and-lights)
 for supported parameter types and media.
 

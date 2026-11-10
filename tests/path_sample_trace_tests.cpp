@@ -117,6 +117,10 @@ int main(int argc, char **argv) {
         host.volumes.push_back(Volume{.bounds = {{10, 10, 10}, {11, 11, 11}}});
         append(camera, 5, 2);
         run_trace(device, host, false, camera, "nonempty volume");
+        append(spectral_camera, 5, 2);
+        run_trace(device, host, false, spectral_camera, "spectral independent nonempty volume", ColorMode::Spectral);
+        run_trace(device, host, false, spectral_camera, "spectral Sobol nonempty volume", ColorMode::Spectral,
+                  SamplerKind::Sobol);
         empty_proposal(device);
         if (backend != "interpreter") {
             host = plane();
@@ -141,6 +145,10 @@ int main(int argc, char **argv) {
             append(surface, 4, 2);
             append(surface, 5, 2);
             run_trace(device, host, true, surface, "mix coating cutout and emission");
+            auto spectral_surface = surface;
+            spectral_surface.insert(spectral_surface.begin() + 2, 10);
+            run_trace(device, host, true, spectral_surface, "spectral mix coating cutout and emission",
+                      ColorMode::Spectral);
             host.materials[2].kind = MaterialKind::Layered;
             host.materials[2].interfaces = {0};
             host.materials[1].first_material = host.materials[1].second_material = 2;

@@ -181,7 +181,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                                                    cone_width.load(), cone_spread.load(), random.cutout_raw.load(),
                                                    shutter);
                    Var<std::uint32_t> volume_shadow_seed = 0u;
-                   if constexpr (!spectral_mode) record_volume(context, record, state, hit, random, volume_shadow_seed);
+                   record_volume(context, record, state, hit, random, volume_shadow_seed);
                    if_(!hit.hit, [&] {
                        if (lights.count) {
                            Var<float> weight = 1.f;
@@ -225,9 +225,8 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
 void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
     const bool has_spectral_resources = !context.resources.spectral.observer.empty();
     if (context.settings.color_mode == ColorMode::Spectral) {
-        if (!has_spectral_resources || !context.resources.volumes.empty())
-            throw std::invalid_argument(
-                "surface spectral rendering requires spectral resources and no participating volumes");
+        if (!has_spectral_resources)
+            throw std::invalid_argument("spectral rendering requires spectral resources");
         trace_paths_mode<float>(context, sums, batch);
     } else {
         if (context.settings.color_mode != ColorMode::Rgb || has_spectral_resources)

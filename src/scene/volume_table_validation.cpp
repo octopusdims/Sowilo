@@ -28,7 +28,8 @@ class TableValidator {
             throw std::invalid_argument("volume NanoVDB arena exceeds portable 32-bit byte addressing");
         for (auto size : {tables.assets.size(), tables.fields.size(), tables.instructions.size(), tables.ramps.size(),
                           tables.materials.size(), tables.cells.size(), tables.region_records.size(),
-                          tables.emitters.size(), tables.emitter_nodes.size(), tables.blackbody.size()})
+                          tables.emitters.size(), tables.emitter_nodes.size(), tables.blackbody.size(),
+                          tables.spectral_coefficients.size(), tables.spectral_curves.size()})
             (void)index(size);
         for (const auto &a : tables.assets)
             finite_values(a.background, a.minimum, a.maximum, a.support_lower, a.support_upper);
@@ -188,6 +189,32 @@ class TableValidator {
                 if (r.medium.flags & Thermal)
                     throw std::invalid_argument("thermal volume region lacks a blackbody LUT");
     }
+    void validate_spectra() const {
+        if (tables.spectral_coefficients.empty() && tables.spectral_curves.empty()) return;
+        if (tables.spectral_coefficients.size() != tables.region_records.size() || tables.spectral_curves.empty())
+            throw std::invalid_argument("spectral volume tables do not match region records");
+        auto validate_curve = [&](runes::uint2 ref, float maximum) {
+            if (ref == runes::uint2{}) return;
+            span(tables.spectral_curves, ref[0], ref[1]);
+            if (ref[1] < 2u) throw std::invalid_argument("spectral volume curve requires two or more knots");
+            float previous = 0.f;
+            for (std::uint32_t i = 0; i < ref[1]; ++i) {
+                const auto knot = tables.spectral_curves[ref[0] + i];
+                if (!finite(knot) || knot[0] < spectral_lambda_min_nm || knot[0] > spectral_lambda_max_nm ||
+                    knot[0] <= previous || knot[1] < 0.f || knot[1] > maximum)
+                    throw std::invalid_argument("invalid spectral volume knot");
+                previous = knot[0];
+            }
+        };
+        for (const auto &record : tables.spectral_coefficients) {
+            constexpr auto maximum = std::numeric_limits<float>::max();
+            validate_curve(record.sigma_a, maximum);
+            validate_curve(record.sigma_s, maximum);
+            validate_curve(record.emission, maximum);
+            validate_curve(record.extinction, maximum);
+            validate_curve(record.albedo, 1.f);
+        }
+    }
 
   public:
     explicit TableValidator(const HostVolumeTables &source) : tables(source) {}
@@ -199,6 +226,7 @@ class TableValidator {
         validate_regions();
         validate_emitters();
         validate_blackbody();
+        validate_spectra();
     }
 };
 } // namespace

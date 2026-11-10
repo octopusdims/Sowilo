@@ -1,4 +1,5 @@
 #include "scene/volume_arena.hpp"
+#include "core/spectral_resources.hpp"
 #include "medium/upload_programs.hpp"
 #include <algorithm>
 
@@ -10,10 +11,17 @@ VolumeTables upload_volume_tables(const runes::Device &device, const ValidatedHo
     recording.region_count = index(host.region_records.size());
     recording.may_overflow_region_cache = recording.region_count > volume_table::logical_region_limit;
     for (const auto &field : host.fields) recording.max_field_nodes = std::max(recording.max_field_nodes, field.count);
-    return {upload_medium_programs(device, host),
-            check_runes(device.create_immutable_buffer<VolumeRegion>(host.region_records)),
-            check_runes(device.create_immutable_buffer<VolumeEmitter>(host.emitters)),
-            check_runes(device.create_immutable_buffer<EmissionNode>(host.emitter_nodes)), recording};
+    VolumeTables result{upload_medium_programs(device, host),
+                        check_runes(device.create_immutable_buffer<VolumeRegion>(host.region_records)),
+                        check_runes(device.create_immutable_buffer<VolumeEmitter>(host.emitters)),
+                        check_runes(device.create_immutable_buffer<EmissionNode>(host.emitter_nodes)), recording,
+                        {}, {}};
+    if (!host.spectral_coefficients.empty()) {
+        result.spectral_coefficients =
+            check_runes(device.create_immutable_buffer<VolumeSpectralCoefficients>(host.spectral_coefficients));
+        result.spectral_curves = upload_spectral_curves(device, host.spectral_curves);
+    }
+    return result;
 }
 VolumeTables upload_volume_tables(const runes::Device &device, HostVolumeTables tables) {
     return upload_volume_tables(device, ValidatedHostVolumeTables(std::move(tables)));

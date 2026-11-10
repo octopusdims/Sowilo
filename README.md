@@ -1,6 +1,6 @@
 # Sowilo
 
-Sowilo is a path tracer with RGB transport and opt-in spectral surface transport. It combines a portable mega-kernel integrator with hardware ray queries through [Runes](https://github.com/octopusdims/Runes), a C++-embedded DSL for CPU and GPU computing.
+Sowilo is a path tracer with RGB transport and opt-in spectral transport for surfaces and homogeneous media. It combines a portable mega-kernel integrator with hardware ray queries through [Runes](https://github.com/octopusdims/Runes), a C++-embedded DSL for CPU and GPU computing.
 
 [Building](#building) · [Usage](#usage) · [Scenes](#scenes) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 

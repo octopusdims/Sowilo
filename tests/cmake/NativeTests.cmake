@@ -7,6 +7,8 @@ add_test(NAME sowilo.spectral.${backend} COMMAND sowilo_spectral_tests ${backend
 add_test(NAME sowilo.material_spectral.${backend} COMMAND sowilo_material_tests ${backend} spectral)
 add_test(NAME sowilo.spectral_path.${backend} COMMAND sowilo_spectral_path_tests ${backend})
 set_tests_properties(sowilo.spectral_path.${backend} PROPERTIES TIMEOUT 180)
+sowilo_add_budgeted_test(sowilo.spectral_volume.${backend} RELEASE_TIMEOUT 180
+    COMMAND sowilo_spectral_volume_tests ${backend})
 add_test(NAME sowilo.compiler_reuse.${backend} COMMAND sowilo_compiler_reuse_tests ${backend})
 add_test(NAME sowilo.material_candidates.${backend} COMMAND sowilo_material_tests ${backend} candidates)
 foreach(suite IN ITEMS film_response numerical_diagnostics camera sampling matte bsdf conductor dielectric coated_diffuse

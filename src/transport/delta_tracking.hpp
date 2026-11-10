@@ -13,8 +13,10 @@ struct Collision {
 inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction, F limit, Var<runes::float3> &beta,
                         UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
                         Var<runes::float3> *radiance = nullptr, QueryStatistics *queries = nullptr,
-                        TrackingEventStatistics *events = nullptr, bool stratified_first = false) {
-    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive(), queries);
+                        TrackingEventStatistics *events = nullptr, bool stratified_first = false,
+                        const SpectralContext *spectral = nullptr) {
+    Walker walker(volumes, origin, direction, limit, medium, radiance && volumes.emissive(), queries,
+                  QueryRole::Transport, spectral);
     Collision result;
     Var<std::uint32_t> state = seed;
     Var<float> t = 0.f;
@@ -30,16 +32,29 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
             check_interval(t.load(), segment.end.load(), invalid);
             check_tracking_rate(segment.candidate_rate.load(), invalid);
             if_(invalid.load() != 0u, [&] { break_(); });
-            if_(!segment.heterogeneous.load() & (maximum_component(segment.homogeneous_scattering.load()) == 0.f), [&] {
-                if (radiance && volumes.emissive())
-                    radiance->store(radiance->load() + beta.load() * segment.homogeneous_emission.load() *
-                                                           attenuation_integral(segment.homogeneous_extinction.load(),
-                                                                                segment.end.load() - t.load()));
-                beta.store(beta.load() *
-                           exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
-                t.store(segment.end.load());
-                continue_();
-            });
+            if (spectral) {
+                if_(extract<0>(segment.homogeneous_scattering.load()) == 0.f, [&] {
+                    spectral_homogeneous_segment(extract<0>(segment.homogeneous_extinction.load()),
+                                                 extract<0>(segment.homogeneous_emission.load()),
+                                                 segment.end.load() - t.load(), beta,
+                                                 volumes.emissive() ? radiance : nullptr);
+                    t.store(segment.end.load());
+                    continue_();
+                });
+            } else {
+                if_(!segment.heterogeneous.load() & (maximum_component(segment.homogeneous_scattering.load()) == 0.f),
+                    [&] {
+                        if (radiance && volumes.emissive())
+                            radiance->store(radiance->load() +
+                                            beta.load() * segment.homogeneous_emission.load() *
+                                                attenuation_integral(segment.homogeneous_extinction.load(),
+                                                                     segment.end.load() - t.load()));
+                        beta.store(beta.load() *
+                                   exponential(segment.homogeneous_extinction.load(), segment.end.load() - t.load()));
+                        t.store(segment.end.load());
+                        continue_();
+                    });
+            }
             if_(segment.candidate_rate.load() == 0.f, [&] {
                 if (radiance && volumes.emissive())
                     radiance->store(radiance->load() + scale(beta.load() * segment.homogeneous_emission.load(),
@@ -67,6 +82,35 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                        });
                        t.store(candidate);
                        if (events) events->direct_tracking_events.store(events->direct_tracking_events.load() + (1u));
+                       if (spectral) {
+                           // The current interval is homogeneous at the path wavelength.
+                           const auto rate = segment.candidate_rate.load();
+                           const auto extinction = extract<0>(segment.homogeneous_extinction.load());
+                           const auto scattering = extract<0>(segment.homogeneous_scattering.load());
+                           const auto incident = extract<0>(beta.load());
+                           check_extinction(splat(extinction), Float3{runes::float3{}}, splat(rate), invalid);
+                           if_(invalid.load() != 0u, [&] { break_(); });
+                           if (radiance && volumes.emissive())
+                               radiance->store(
+                                   radiance->load() +
+                                   splat((incident * extract<0>(segment.homogeneous_emission.load())) / rate));
+                           const auto continuation = scattering + (rate - extinction);
+                           if_(continuation <= 0.f, [&] {
+                               beta.store(runes::float3{});
+                               break_();
+                           });
+                           const auto probability = scattering / continuation;
+                           // After probability division, scatter and null have the same weight.
+                           if_(random(state) < probability, [&] {
+                               result.scattered.store(true);
+                               result.distance.store(t.load());
+                           });
+                           const auto continued = incident * (continuation / rate);
+                           beta.store(splat(continued));
+                           check_tracking_weight(beta.load(), invalid);
+                           if_(continued == 0.f, [&] { break_(); });
+                           return;
+                       }
                        const auto c = walker.coefficients(t.load());
                        check_majorant(c, segment.extinction_majorant.load(), invalid);
                        if_(invalid.load() != 0u, [&] { break_(); });

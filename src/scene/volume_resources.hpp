@@ -1,6 +1,7 @@
 #pragma once
 #include "scene/volumes_runtime.hpp"
 #include "scene/placed_volume.hpp"
+#include "scene/render_settings.hpp"
 #include <runes/runtime.hpp>
 #include <cstddef>
 #include <memory>
@@ -21,6 +22,7 @@ struct VolumeResources {
 };
 // Runtime tables and aggregates capture a fixed resource count.
 [[nodiscard]] VolumeResources upload_compact_volumes(const runes::Device &, std::span<const Medium>,
-                                                     std::span<const Volume>, StartupMetrics * = nullptr);
+                                                     std::span<const Volume>, StartupMetrics * = nullptr,
+                                                     ColorMode = ColorMode::Rgb);
 
 } // namespace sowilo

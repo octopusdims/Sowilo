@@ -25,8 +25,7 @@ Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
         }
     const auto &medium = host.media[id];
     const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && medium_absorbs(medium);
-    if (medium.kind == MediumKind::Homogeneous &&
-        (positive(medium.emission) || thermal_source)) {
+    if (medium.kind == MediumKind::Homogeneous && (medium_has_ordinary_emission(medium) || thermal_source)) {
         Bounds proposal;
         bool bounded = false;
         const auto world_to_local = inverse_affine(region.object_to_world);
@@ -53,7 +52,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
     auto &result = prepared.resources;
     auto &lights = prepared.light_selection_input;
     result.materials = upload_scene_materials(device, host, metrics, spectral);
-    if (!spectral) {
+    {
         auto regions = host.volumes;
         std::set<std::uint32_t> boundary_media;
         if (host.camera.medium_index) {
@@ -68,7 +67,9 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
             }
         boundary_media.erase(~0u);
         for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id));
-        if (!regions.empty()) result.volumes = upload_compact_volumes(device, host.media, regions, metrics);
+        if (!regions.empty())
+            result.volumes = upload_compact_volumes(device, host.media, regions, metrics,
+                                                    spectral ? ColorMode::Spectral : ColorMode::Rgb);
     }
     StartupTimer lighting{metrics, "lighting_prepare"};
     const auto environment =

@@ -2,6 +2,7 @@
 #include "scene/volume_tables.hpp"
 #include "scene/aggregate.hpp"
 #include "scene/placed_volume.hpp"
+#include "scene/render_settings.hpp"
 #include <span>
 
 namespace sowilo {
@@ -18,5 +19,5 @@ struct RuntimeVolumes {
 };
 [[nodiscard]] RuntimeVolumes upload_runtime_volumes(const runes::Device &, std::span<const Medium>,
                                                     std::span<const Volume>,
-                                                    StartupMetrics * = nullptr);
+                                                    StartupMetrics * = nullptr, ColorMode = ColorMode::Rgb);
 } // namespace sowilo

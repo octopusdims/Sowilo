@@ -191,6 +191,36 @@ Empty and vacuum regions produce no physical transport records. The compact
 runtime retains zero logical elements in its typed resources when no physical
 records survive validation. Backend allocation requirements are handled by Runes.
 
+## Spectral homogeneous media
+
+With `integrator.color_mode` set to `"spectral"`, a camera path uses its sampled
+wavelength for homogeneous absorption, scattering, shadow transmittance and
+emission. This applies to placed volumes, the camera medium and mesh medium
+interfaces. Supported named volume materials have constant coefficients and
+constant HG, dual HG or Rayleigh phase parameters. The scattering coefficients
+at the sampled wavelength weight the phase mixture in overlapping media.
+
+The legacy `sigma_a`, `sigma_s` and `emission` inputs and the named material
+`extinction` and `albedo` inputs accept sampled curves in spectral mode.
+
+```json
+{"id":"mist","type":"homogeneous",
+ "sigma_a":{"samples":[[360,0.05],[520,0.8],[830,0.05]]},
+ "sigma_s":[0.2,0.2,0.2],
+ "emission":{"samples":[[525,0],[535,3],[545,0]]}}
+```
+
+Curves are piecewise linear in nanometres and zero beyond their knots. Values
+are nonnegative, and `albedo` stays within `[0,1]`. Existing RGB optical
+coefficients and albedo interpolate between the blue, green and red anchors at
+450, 550 and 650 nm, with constant extension to 360 and 830 nm. Ordinary RGB
+emission uses the same illuminant reconstruction as surface lights. Extinction,
+absorption and scattering retain their inverse-world-metre units.
+
+Referenced density grids, emission grids, temperature grids and spatially
+varying fields require RGB mode. Rayleigh describes the angular distribution.
+Use the scattering coefficient to author any wavelength dependence.
+
 ## Spatial volume materials
 
 Named materials keep extinction independent of spatial scattering properties:

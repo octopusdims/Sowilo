@@ -5,11 +5,11 @@
 
 namespace sowilo {
 RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<const Medium> media,
-                                      std::span<const Volume> regions, StartupMetrics *metrics) {
+                                      std::span<const Volume> regions, StartupMetrics *metrics, ColorMode mode) {
     if (media.size() >= std::numeric_limits<std::uint32_t>::max())
         throw std::length_error("volume medium identities exceed uint32 capacity");
     StartupTimer timer{metrics, "volume_tables_prepare"};
-    auto packed = pack_volume_tables(media, regions);
+    auto packed = pack_volume_tables(media, regions, mode);
     const ValidatedHostVolumeTables validated(std::move(packed));
     const auto &host = validated.tables();
     const auto aggregate = make_volume_aggregate(host.regions, static_cast<std::uint32_t>(media.size()));
@@ -42,7 +42,11 @@ RuntimeVolumes upload_runtime_volumes(const runes::Device &device, std::span<con
         metrics->count("volume_aggregate_bytes", result.aggregate.bytes);
         metrics->count("volume_emitter_aggregate_bytes", result.emitter_aggregate.bytes);
         metrics->count("volume_device_bytes", result.device_bytes);
-        metrics->count("volume_resource_count", 15u);
+        metrics->count("volume_resource_count", 15u + (host.spectral_coefficients.empty() ? 0u : 2u));
+        if (!host.spectral_coefficients.empty()) {
+            metrics->count("volume_spectral_coefficient_bytes", result.tables.spectral_coefficients.state()->size_bytes());
+            metrics->count("volume_spectral_curve_bytes", result.tables.spectral_curves.state()->size_bytes());
+        }
         metrics->peak("volume_aggregate_depth", aggregate.maximum_depth);
     }
     return result;

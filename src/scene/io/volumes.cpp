@@ -2,6 +2,7 @@
 #include "assets/vdb/loaders.hpp"
 #include "medium/density_grid.hpp"
 #include "medium/blackbody.hpp"
+#include "medium/spectral_validation.hpp"
 #include <set>
 
 namespace sowilo::scene_io {
@@ -147,13 +148,27 @@ void SceneParser::parse_volume_materials() {
         fields(definition, {"id", "extinction", "albedo", "anisotropy", "phase"}, where);
         auto material = std::make_shared<MediumMaterial>();
         material->name = word(definition, "id", where);
-        const auto extinction = volume_field(required(definition, "extinction", where), where + "/extinction");
-        if (extinction->type != VolumeFieldType::Color) fail(where + "/extinction", "requires an RGB volume field");
-        if (extinction->lower[0] < 0.f || extinction->lower[1] < 0.f || extinction->lower[2] < 0.f)
-            fail(where + "/extinction", "extinction must stay nonnegative");
-        material->extinction = extinction->constant() ? extinction->constant_value() : extinction->upper;
-        if (!extinction->constant()) material->extinction_field = extinction;
-        if (definition.contains("albedo")) material->albedo = volume_field(definition.at("albedo"), where + "/albedo");
+        const auto &extinction_value = required(definition, "extinction", where);
+        if (extinction_value.is_object() && extinction_value.contains("samples"))
+            material->extinction_spectrum = spectral_curve(extinction_value, where + "/extinction");
+        else {
+            const auto extinction = volume_field(extinction_value, where + "/extinction");
+            if (extinction->type != VolumeFieldType::Color)
+                fail(where + "/extinction", "requires an RGB volume field or spectrum");
+            if (extinction->lower[0] < 0.f || extinction->lower[1] < 0.f || extinction->lower[2] < 0.f)
+                fail(where + "/extinction", "extinction must stay nonnegative");
+            material->extinction = extinction->constant() ? extinction->constant_value() : extinction->upper;
+            if (!extinction->constant()) material->extinction_field = extinction;
+        }
+        if (definition.contains("albedo")) {
+            const auto &albedo = definition.at("albedo");
+            if (albedo.is_object() && albedo.contains("samples")) {
+                material->albedo_spectrum = spectral_curve(albedo, where + "/albedo");
+                if (spectral_curve_maximum(*material->albedo_spectrum) > 1.f)
+                    fail(where + "/albedo", "volume albedo must stay in [0,1]");
+            } else
+                material->albedo = volume_field(albedo, where + "/albedo");
+        }
         if (material->albedo->type != VolumeFieldType::Color) fail(where + "/albedo", "requires an RGB volume field");
         const auto a = material->albedo;
         if (a->lower[0] < 0.f || a->lower[1] < 0.f || a->lower[2] < 0.f || a->upper[0] > 1.f || a->upper[1] > 1.f ||
@@ -268,14 +283,23 @@ void SceneParser::parse_media() {
                 // Storage placeholders only: transport consumes the material.
                 value.sigma_a = value.material->extinction;
                 if (value.material->anisotropy->constant()) value.g = value.material->anisotropy->constant_value()[0];
-            } else {
-                value.sigma_a = color(required(medium, "sigma_a", where), where + "/sigma_a", false);
-                value.sigma_s = color(required(medium, "sigma_s", where), where + "/sigma_s", false);
+            }
+            auto read_coefficient = [&](const Json &input, const char *role, Vec3 &rgb,
+                                        std::optional<SpectralCurve> &spectrum) {
+                const auto role_where = where + "/" + role;
+                if (input.is_object()) spectrum = spectral_curve(input, role_where);
+                else rgb = color(input, role_where, false);
+            };
+            if (!material_defined) {
+                read_coefficient(required(medium, "sigma_a", where), "sigma_a", value.sigma_a, value.sigma_a_spectrum);
+                read_coefficient(required(medium, "sigma_s", where), "sigma_s", value.sigma_s, value.sigma_s_spectrum);
                 value.g = scalar(medium, "g", 0.f, where);
                 if (!valid_phase_asymmetry(value.g)) fail(where + "/g", "must be strictly between -1 and 1");
             }
-            if (medium.contains("emission")) value.emission = color(medium.at("emission"), where + "/emission", false);
+            if (medium.contains("emission"))
+                read_coefficient(medium.at("emission"), "emission", value.emission, value.emission_spectrum);
             if (!finite_extinction(value)) fail(where, "extinction exceeds FP32 range");
+            if (medium_has_spectra(value)) guarded([&] { validate_medium_spectra(value); }, where);
             if (type == "grid" || medium.contains("emission_grid") || medium.contains("temperature_grid")) {
                 const auto path = asset_path(source, required(medium, "filename", where), where + "/filename");
                 (void)nano_vdb_grid(path, where);
