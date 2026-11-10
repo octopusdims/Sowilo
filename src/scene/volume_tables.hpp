@@ -8,6 +8,7 @@ struct VolumeRecordingCapabilities : MediumRecordingCapabilities {
     std::uint32_t region_count = volume_table::logical_region_limit;
     bool may_overflow_region_cache = true;
     bool spectral_spatial = false;
+    bool spectral_thermal = false;
 };
 struct VolumeSpectralCoefficients {
     // Each pair holds the offset and count in the optional knot buffer.

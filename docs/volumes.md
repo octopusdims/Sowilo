@@ -233,8 +233,18 @@ density. An independent `emission_grid` modulates ordinary RGB or native
 spectral emission over its own support, including locations outside the
 transport density grid.
 
-Temperature grids require RGB mode. Rayleigh describes the angular
-distribution. Use the scattering coefficient to author any wavelength dependence.
+Rayleigh describes the angular distribution. Use the scattering coefficient
+to author any wavelength dependence.
+
+### Spectral temperature emission
+
+A `temperature_grid` uses its own transform and the same temperature controls
+as RGB transport. Spectral mode evaluates the peak-normalized Planck spectrum
+at the path wavelength, multiplies it by local absorption (including density)
+and `emission_scale`, and preserves the existing relative blackbody brightness
+scale through the Film's CIE normalization. It evaluates the spectrum directly
+in the transport kernel. Temperatures at or below 100 K emit zero, and the
+authored transformed temperature must stay at or below 50,000 K.
 
 ## Spatial volume materials
 
@@ -451,18 +461,18 @@ All fields retain their own affine VDB index-to-world transforms.
 Temperature emission uses `T = (field - temperature_offset) * temperature_scale`
 in kelvin and adds `sigma_a * density * density_scale * emission_scale * B(T)`.
 The scales default to 1 and the offset to 0. This matches PBRT's temperature
-offset/scale and `Lescale` convention. `B(T)` integrates a peak-normalized Planck
+offset/scale and `Lescale` convention. In RGB mode, `B(T)` integrates a peak-normalized Planck
 spectrum against CIE 1931 XYZ functions in nanometres, then converts to linear
 sRGB, without reflectance normalization. Peak normalization makes this a
 relative source scale, not the absolute SI radiance of a physical blackbody. Values
 at or below 100 K emit zero; transformed temperatures above 50,000 K are rejected.
 Negative RGB components outside the sRGB gamut are clipped. A 5 nm spectral
-quadrature and interpolated temperature table approximate spectral transport.
+quadrature and interpolated temperature table provide the RGB source value.
 
 Homogeneous absorption/source segments use an analytic integral, including the
-zero-extinction limit. Tracking samples heterogeneous emission. The source
-integral covers the full ray segment independently of the selected
-scattering event. Independent source fields retain their own spatial support.
+zero-extinction limit. Collision tracking accumulates heterogeneous emission up
+to a real scatter. A fixed-direction volume light connection integrates all
+reachable emission on its ray. Independent source fields retain their own spatial support.
 Empty heterogeneous cells still integrate overlapping homogeneous emission.
 Emitted radiance participates in the path and can illuminate surfaces and other
 media. At each surface or medium scattering vertex, the integrator also samples

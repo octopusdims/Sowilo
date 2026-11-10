@@ -1,6 +1,7 @@
 #include "core/spectral_sampling.hpp"
 #include "medium/density_grid.hpp"
 #include "scene/volume_resources.hpp"
+#include "reference/spectral_planck.hpp"
 #include "test_device.hpp"
 #include "transport/emission_tracking.hpp"
 #include "transport/phase_mixture.hpp"
@@ -401,6 +402,39 @@ void grid_collision_and_source(const Device &device, const SpectralResources &sp
     moments[2].expect(samples, source * (1. - tr) / .5, "ordinary grid source before the first collision");
 }
 
+void tiny_grid_enclosure(const Device &device, const SpectralResources &spectra, const GridRamp &fixture) {
+    auto medium = fixture.media[0];
+    medium.sigma_a_spectrum.reset();
+    medium.sigma_a = {.125f, .125f, .125f};
+    medium.density_scale = std::numeric_limits<float>::min();
+    const auto volumes = upload_compact_volumes(device, std::array{medium}, std::span{fixture.regions}.first(1),
+                                                nullptr, ColorMode::Spectral);
+    check(volumes.region_count() == 1, "tiny positive spectral grid lost its host support");
+    const auto &tables = volumes.runtime->tables;
+    const auto regions = require(tables.regions.download());
+    const auto cells = require(tables.programs.cells.download());
+    check(cells[regions[0].medium.cells].extinction_upper[0] >= std::numeric_limits<float>::min(),
+          "tiny positive grid root envelope must survive backend flush-to-zero");
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const SpectralContext spectral{spectra, {Float{550.f}}};
+        const auto ray = grid_ray(UInt{0u});
+        const Float limit = ray_length, t = 8.f;
+        volume::Walker walker(volumes, ray.origin, ray.direction, limit, UInt{0u}, false, nullptr,
+                              volume::QueryRole::Extinction, &spectral);
+        const auto interval = walker.interval(t, limit);
+        const auto sampled = walker.heterogeneous_extinction(t);
+        out.write(0u, make_float4(extract<0>(sampled), extract<0>(interval.heterogeneous_extinction_minimum.load()),
+                                  extract<0>(interval.heterogeneous_extinction_bound.load()),
+                                  interval.candidate_rate.load()));
+    };
+    const auto row = run(device, kernel, 1).front();
+    const auto &[sampled, lower, upper, candidate_rate] = row.data;
+    check(0.f <= lower && lower <= sampled && sampled <= upper, "tiny spectral extinction escaped its enclosure");
+    check(std::isfinite(candidate_rate) && (candidate_rate == 0.f || std::isnormal(candidate_rate)),
+          "tiny spectral extinction produced a subnormal candidate rate");
+}
+
 void density(const Device &device, const SpectralResources &spectra, unsigned samples) {
     const GridRamp fixture;
     const auto volumes = fixture.upload(device);
@@ -409,6 +443,7 @@ void density(const Device &device, const SpectralResources &spectra, unsigned sa
     grid_transmittance(device, spectra, volumes, expected, samples);
     boundary_grid_overflow(device, spectra, fixture);
     grid_collision_and_source(device, spectra, fixture, samples);
+    tiny_grid_enclosure(device, spectra, fixture);
 }
 
 double hg(double g, double cosine) {
@@ -659,6 +694,144 @@ void independent_source_grid(const Device &device, const SpectralResources &spec
     // The centre ray crosses the two linear halves of a one-voxel tent.
     estimate.expect(samples, 2., "independent source integral over the full interpolation halo");
 }
+
+using sowilo::test::peak_planck;
+
+double observer_y_integral() {
+    double y = 0.;
+    for (unsigned i = 1; i < cie.size(); ++i) y += 2.5 * (cie[i - 1][1] + cie[i][1]);
+    return y;
+}
+
+void thermal_points(const Device &device, const SpectralResources &spectra) {
+    constexpr std::array temperatures{100.f, 170.f, 1500.f, 3000.f, 6500.f, 5268.676f, 50000.f};
+    constexpr std::array nm{360.f, 450.f, 550.f, 650.f, 830.f};
+    constexpr auto count = unsigned(temperatures.size());
+    const auto source = grid_values(2, 2, int(count), [&](int, int, int z) { return 1.f + temperatures[z] / 100.f; });
+    const auto frame = matrix_from_rows<4>({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 1, 0, 0, 0, 1});
+    Medium medium{.kind = MediumKind::Homogeneous,
+                  .sigma_s = {.125f, .125f, .125f},
+                  .temperature_grid = std::make_shared<DensityGrid>(prepare_density_grid(source, frame)),
+                  .temperature_scale = 100.f,
+                  .temperature_offset = 1.f,
+                  .emission_scale = .25f,
+                  .sigma_a_spectrum = SpectralCurve{{{360, .25f}, {830, .25f}}}};
+    const std::array regions{Volume{.bounds = {{-1, -1, 0}, {2, 2, 16}}}};
+    const auto volumes = upload_compact_volumes(device, std::array{medium}, regions, nullptr, ColorMode::Spectral);
+    check(volumes.emissive() && volumes.emitter_count() == 1,
+          "native absorption failed to retain finite thermal source support");
+    const auto points = require(device.create_immutable_buffer<float>(nm));
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const SpectralContext spectral{spectra, {points->read(lane / count)}};
+        const Float3 origin = float3{0, 0, 0}, direction = float3{0, 0, 1};
+        const Float t = 1.f + 2.f * cast<float>(lane % count);
+        volume::Walker walker(volumes, origin, direction, Float{15.f}, UInt{0u}, true, nullptr,
+                              volume::QueryRole::Transport, &spectral);
+        const auto coefficients = walker.coefficients(t);
+        out.write(lane,
+                  make_float4(extract<0>(coefficients.emission.load()), extract<0>(coefficients.absorption.load()),
+                              extract<0>(coefficients.extinction.load()), cast<float>(walker.geometry_failed())));
+    };
+    const auto values = run(device, kernel, unsigned(nm.size()) * count);
+    for (unsigned lane = 0; lane < values.size(); ++lane) {
+        const double wavelength = nm[lane / count], kelvin = temperatures[lane % count];
+        const double expected = .0625 * observer_y_integral() * peak_planck(wavelength, kelvin);
+        near(values[lane][0], expected, expected * 7e-5 + 1e-39, "temperature grid source versus FP64 Planck");
+        near(values[lane][1], .25, 0., "thermal emission used scattering in place of absorption");
+        near(values[lane][2], .375, 0., "temperature grid changed optical extinction");
+        check(values[lane][3] == 0.f, "thermal point query failed");
+        if (kelvin == 100.) check(values[lane][0] == 0.f, "100 K cutoff is not exact");
+        if (kelvin == 170. && wavelength == 830.) check(values[lane][0] > 0.f, "representable Wien tail underflowed");
+    }
+}
+
+void thermal_integrals(const Device &device, const SpectralResources &spectra, unsigned samples) {
+    GridRamp fixture;
+    auto stretch = identity_matrix<4>();
+    stretch(2, 2) = 2.f;
+    for (bool varying : {false, true}) {
+        const auto source = grid_values(4, 4, 8, [&](int, int, int z) { return varying ? 3.f + .5f * z : 4.f; });
+        auto medium = fixture.media[0];
+        medium.temperature_grid = std::make_shared<DensityGrid>(prepare_density_grid(source, density_frame * stretch));
+        medium.temperature_offset = 1.f;
+        medium.temperature_scale = 1000.f;
+        medium.emission_scale = .25f;
+        const auto volumes = upload_compact_volumes(device, std::array{medium}, std::span{fixture.regions}.first(1),
+                                                    nullptr, ColorMode::Spectral);
+        Kernel1D kernel = [&](BufferWrite<float4> out) {
+            using namespace sowilo::dsl;
+            const auto lane = dispatch_id().x;
+            const SpectralContext spectral{spectra, {Float{550.f}}};
+            const Float3 origin = float3{7.5f, 3, 3}, direction = float3{0, 0, -1};
+            Var<runes::float3> beta = float3{1, 1, 1};
+            Var<unsigned> invalid = 0u;
+            const auto j =
+                volume::emission_integral(volumes, origin, direction, Float{4.f}, beta, sampling::pcg_hash(lane + 771u),
+                                          invalid, UInt{0u}, nullptr, &spectral);
+            out.write(lane,
+                      make_float4(extract<0>(j), extract<0>(beta.load()), cast<float>(invalid.load()), Float{0.f}));
+        };
+        std::array<Moments, 2> moments;
+        for (const auto row : run(device, kernel, samples)) {
+            check(row[2] == 0.f, "temperature source integral raised a numerical failure");
+            moments[0].add(row[0]);
+            moments[1].add(row[1]);
+        }
+        // Ray runs from local z=1 to z=5. Density and temperature are linear
+        // in two independent grid frames. Thermal self-absorption is exact.
+        const auto tau = [](double z) { return .375 * (.125 * (z - 1.) + .03125 * (z * z - 1.)); };
+        const double tr = std::exp(-tau(5.));
+        double source_integral = .25 * observer_y_integral() * peak_planck(550., 3000.) * (1. - tr);
+        if (varying) {
+            constexpr unsigned bins = 1024;
+            constexpr double width = 4. / bins;
+            source_integral = 0.;
+            for (unsigned i = 0; i < bins; ++i) {
+                const double z = 1. + (i + .5) * width, temperature = 2000. + 250. * z;
+                const double absorption = .375 * (.125 + .0625 * z);
+                source_integral += std::exp(-tau(z)) * absorption * peak_planck(550., temperature) * width;
+            }
+            source_integral *= .25 * observer_y_integral();
+        }
+        moments[0].expect(samples, source_integral, "thermal source integral versus independent FP64 reference");
+        moments[1].expect(samples, tr, "thermal attenuation versus analytic linear density integral");
+    }
+}
+
+void thermal_albedo(const Device &device, const SpectralResources &spectra) {
+    const auto raw = grid_values(1, 1, 1, [](int, int, int) { return 3000.f; });
+    const auto grid = std::make_shared<DensityGrid>(prepare_density_grid(raw, identity_matrix<4>()));
+    auto material = std::make_shared<MediumMaterial>();
+    material->extinction_spectrum = SpectralCurve{{{360, .5f}, {830, .5f}}};
+    material->albedo_spectrum = SpectralCurve{{{500, 1}, {600, 1}}};
+    Medium medium{.kind = MediumKind::Homogeneous,
+                  .temperature_grid = grid,
+                  .material = material,
+                  .emission_spectrum = SpectralCurve{{{360, .125f}, {830, .125f}}}};
+    const std::array regions{Volume{.bounds = {{-1, -1, -1}, {1, 1, 1}}}};
+    const auto volumes = upload_compact_volumes(device, std::array{medium}, regions, nullptr, ColorMode::Spectral);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto lane = dispatch_id().x;
+        const SpectralContext spectral{spectra, {450.f + 100.f * cast<float>(lane)}};
+        const Float3 origin = float3{}, direction = float3{0, 0, 1};
+        volume::Walker walker(volumes, origin, direction, Float{1.f}, UInt{0u}, true, nullptr,
+                              volume::QueryRole::Transport, &spectral);
+        const auto c = walker.coefficients(Float{0.f});
+        out.write(lane, make_float4(extract<0>(c.absorption.load()), extract<0>(c.emission.load()),
+                                    extract<0>(c.scattering.load()), Float{0.f}));
+    };
+    const auto values = run(device, kernel, 3);
+    for (unsigned i = 0; i < values.size(); ++i) {
+        const double absorption = i == 1 ? 0. : .5;
+        near(values[i][0], absorption, 0., "native albedo outside authored wavelengths");
+        near(values[i][2], .5 - absorption, 0., "native albedo scattering complementary to absorption");
+        near(values[i][1], .125 + absorption * observer_y_integral() * peak_planck(450. + 100. * i, 3000.), 2e-4,
+             "white albedo suppressed thermal but preserved ordinary emission");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -675,6 +848,10 @@ int main(int argc, char **argv) {
             spatial_fields(device, spectra, samples);
             albedo_only_shadow(device, spectra);
             independent_source_grid(device, spectra, samples);
+        } else if (test == "thermal") {
+            thermal_points(device, spectra);
+            thermal_integrals(device, spectra, samples);
+            thermal_albedo(device, spectra);
         } else
             throw std::invalid_argument("unknown spectral grid test");
         std::cout << "spectral grid " << test << " checks passed\n";

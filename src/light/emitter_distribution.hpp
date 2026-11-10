@@ -12,5 +12,6 @@ struct VolumeEmissionProposal {
     std::vector<MajorantNode> topology;
     std::vector<double> mass;
 };
-[[nodiscard]] VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &, const Medium &, const Mat4 &world_to_local);
+[[nodiscard]] VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &, const Medium &,
+                                                                  const Mat4 &world_to_local, bool spectral = false);
 } // namespace sowilo

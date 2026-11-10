@@ -30,7 +30,8 @@ include(cmake/HostTests.cmake)
 include(cmake/ShadingTests.cmake)
 
 add_executable(sowilo_spectral_path_tests spectral_path_tests.cpp)
-target_link_libraries(sowilo_spectral_path_tests PRIVATE sowilo_path_renderer sowilo_scene sowilo_device Runes::Interpreter)
+target_link_libraries(sowilo_spectral_path_tests PRIVATE sowilo_path_renderer sowilo_scene sowilo_nanovdb
+    sowilo_device Runes::Interpreter)
 add_test(NAME sowilo.spectral_path.interpreter COMMAND sowilo_spectral_path_tests interpreter)
 add_executable(sowilo_spectral_volume_tests spectral_volume_tests.cpp)
 target_link_libraries(sowilo_spectral_volume_tests PRIVATE sowilo_volume_assembly sowilo_spectral sowilo_device
@@ -44,6 +45,8 @@ sowilo_add_budgeted_test(sowilo.spectral_grid_density.interpreter RELEASE_TIMEOU
     COMMAND sowilo_spectral_grid_tests interpreter density)
 sowilo_add_budgeted_test(sowilo.spectral_grid_fields.interpreter RELEASE_TIMEOUT 180
     COMMAND sowilo_spectral_grid_tests interpreter fields)
+sowilo_add_budgeted_test(sowilo.spectral_grid_thermal.interpreter RELEASE_TIMEOUT 180
+    COMMAND sowilo_spectral_grid_tests interpreter thermal)
 
 # Native backend suites
 set(sowilo_test_backends)

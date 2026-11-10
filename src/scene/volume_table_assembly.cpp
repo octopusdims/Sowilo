@@ -105,7 +105,8 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
         const float envelope = upper(native_extinction_envelope(m));
         extinction = {envelope, envelope, envelope};
     }
-    const bool thermal = m.temperature_grid && m.emission_scale > 0.f && medium_absorbs(m);
+    const bool thermal = m.temperature_grid && m.emission_scale > 0.f &&
+                         (spectral ? spectral_absorption_upper(m) > 0. : medium_absorbs(m));
     const bool emissive = medium_has_ordinary_emission(m) || thermal;
     if (!positive(extinction) && !emissive) return;
     if (!has_volume_density(m)) return;
@@ -129,7 +130,7 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
         v.temperature_varying = !m.temperature_grid->empty();
         v.temperature_bounds = m.temperature_grid->bounds();
         v.emission_varying = v.temperature_varying || v.scattering_varying;
-        blackbody = true;
+        blackbody |= !spectral;
     }
     const double control_diameter = v.grid ? diameter(local_to_world, v.control_bounds)
                                    : v.unbounded ? 1. : diameter(local_to_world, v.bounds);
@@ -148,7 +149,7 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     constexpr double majorant_sum_headroom = 4.;
     if (!(total_bound < std::numeric_limits<float>::max() / majorant_sum_headroom))
         throw std::invalid_argument("volume arena majorant sum exceeds FP32");
-    const auto cell = v.grid ? encode_density_cells(cursor, m, v, control_diameter, residual_control, native_extinction)
+    const auto cell = v.grid ? encode_density_cells(cursor, m, v, control_diameter, residual_control, spectral)
                              : encode_homogeneous_cell(cursor, v, extinction, control_diameter, residual_control);
     const auto id = index(out.regions.size());
     const bool scattering = !spectral ? volume_has_scattering(v)
@@ -186,14 +187,14 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     out.regions.push_back({world, v.medium_id, v.unbounded, id, ray_k, ray_bias});
     if (spectral) {
         encode_region_spectra(cursor, id, region.medium_index, m);
-        out.spectral_spatial |= v.grid || v.extinction_varying || v.scattering_varying || v.emission_varying ||
+        out.spectral_spatial |= v.grid || v.extinction_varying || v.scattering_varying || v.emission_varying || thermal ||
                                 (m.material && spatial_phase(*m.material));
         // The diagonal guides the residual control but does not bound the
         // coefficients. Keep a finite positive representation for the shader.
         out.spectral_diameters.push_back(static_cast<float>(std::clamp(
             control_diameter, double(std::numeric_limits<float>::min()), double(std::numeric_limits<float>::max()))));
     }
-    if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m, v.world_to_local));
+    if (emissive) proposals.emplace_back(id, make_volume_emission_proposal(v, m, v.world_to_local, spectral));
 }
 
 HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<const Medium> media,

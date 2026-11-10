@@ -5,8 +5,12 @@ programs, control cells, placed regions and emission proposals. `VolumeTables`
 owns eleven immutable buffers: NanoVDB words, grid descriptors, field programs,
 field instructions, ramp points, medium programs, control cells, the blackbody
 LUT, region records, emitter records and emission nodes. The two physical and
-two emitter aggregate buffers bring the resource set to fifteen buffers.
-Instance count changes records, not descriptors or recorded traversal loops.
+two emitter aggregate buffers bring the base resource set to fifteen buffers.
+Spectral media with authored curves add one region-indexed curve reference
+buffer and one knot buffer. Spectral spatial media add a region-indexed
+control diameter buffer. Spectral thermal sources use direct Planck evaluation
+and leave the RGB blackbody LUT empty. Instance count changes records, not
+descriptors or recorded traversal loops.
 The legacy captured-region uploader remains available for low-level contract
 tests; renderer preparation uses `upload_compact_volumes`.
 
@@ -49,7 +53,7 @@ uploads and cache identity. No renderer-side opcode, role or phase summary
 decides which physical branches exist.
 
 `volume_table_bytes` sums the actual Runes record strides and counts, including
-all eleven buffers. `volume_device_bytes` adds both aggregates. Allocator
+any optional spectral buffers. `volume_device_bytes` adds both aggregates. Allocator
 overhead is not included. The removed packed tables and projections contribute
 no bytes. These accounting changes are not a performance claim.
 

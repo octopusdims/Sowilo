@@ -1,12 +1,16 @@
 #include "geometry/mesh.hpp"
 #include "integrator/light_sampling.hpp"
+#include "medium/density_grid.hpp"
+#include "reference/spectral_planck.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
 #include "scene/scene.hpp"
 #include "test_device.hpp"
+#include <nanovdb/tools/CreateNanoGrid.h>
 #include <bit>
 #include <iostream>
 #include <numbers>
+#include <optional>
 
 namespace {
 using namespace sowilo;
@@ -189,11 +193,14 @@ void check_volume_primary(const runes::Device &device) {
     }
 }
 
-Film render_native_volume(const runes::Device &device, const HostScene &host, unsigned depth) {
+Film render_native_volume(const runes::Device &device, const HostScene &host, unsigned depth,
+                          std::optional<std::size_t> emitter_count = {}) {
     const RenderSettings settings{.seed = 37, .depth = depth, .sampler = SamplerKind::Sobol,
                                   .color_mode = ColorMode::Spectral};
     const auto geometry = upload_scene(device, host);
     const auto resources = prepare_render_resources(device, host, settings);
+    if (emitter_count)
+        require(resources.volumes.emitter_count() == *emitter_count, "missing spatial volume emitter proposal");
     PathRenderer renderer{device, geometry, resources, 12, 12, settings};
     (void)renderer.render_batch(256);
     renderer.validate();
@@ -280,12 +287,107 @@ void check_volume_phase_mis(const runes::Device &device) {
     check_mean(render_native_volume(device, host, 1), band_reference(single_scatter),
                "volume emission MIS at an isotropic scattering event");
 }
+
+std::shared_ptr<const DensityGrid> constant_temperature_grid(float kelvin) {
+    nanovdb::tools::build::FloatGrid source(0.f);
+    auto accessor = source.getAccessor();
+    for (int z = -1; z <= 6; ++z)
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 4; ++x) accessor.setValue({x, y, z}, kelvin);
+    const auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
+    return std::make_shared<DensityGrid>(prepare_density_grid(handle, runes::identity_matrix<4>()));
+}
+
+Triple planck_reference(double kelvin, double scale) {
+    Triple xyz{};
+    for (std::size_t i = 0; i + 1 < cie.size(); ++i)
+        for (double t : {.5 - .5 / std::sqrt(3.), .5 + .5 / std::sqrt(3.)}) {
+            const double nm = 360. + 5. * (double(i) + t);
+            const double planck = sowilo::test::peak_planck(nm, kelvin);
+            for (unsigned c = 0; c < 3; ++c) xyz[c] += 2.5 * planck * std::lerp(cie[i][c], cie[i + 1][c], t);
+        }
+    const auto [x, y, z] = xyz;
+    return {(3.24096994 * x - 1.53738318 * y - .49861076 * z) * scale,
+            (-.96924364 * x + 1.87596750 * y + .04155506 * z) * scale,
+            (.05563008 * x - .20397696 * y + 1.05697151 * z) * scale};
+}
+
+void check_thermal_primary(const runes::Device &device) {
+    HostScene host;
+    host.camera.target = {0, 0, 1};
+    orthographic(host);
+    host.media.push_back({.kind = MediumKind::Homogeneous,
+                          .sigma_a = {.25f, .25f, .25f},
+                          .temperature_grid = constant_temperature_grid(1500.f)});
+    host.volumes.push_back({.bounds = {{-1, -1, 1}, {1, 1, 2}}});
+    // The relative Planck RGB reference includes a negative blue component.
+    check_mean(render_native_volume(device, host, 0), planck_reference(1500., -std::expm1(-.25)),
+               "signed Film response and legacy scale for a directly visible thermal source");
+}
+
+void check_spatial_source_mis(const runes::Device &device) {
+    auto host = plane();
+    orthographic(host);
+    nanovdb::tools::build::FloatGrid source(0.f);
+    source.getAccessor().setValue({0, 0, 0}, 1.f);
+    const auto handle = nanovdb::tools::createNanoGrid(source, nanovdb::tools::StatsMode::Disable);
+    auto placement = runes::identity_matrix<4>();
+    placement(2, 3) = 3.5f;
+    const auto source_grid = std::make_shared<DensityGrid>(prepare_density_grid(handle, placement));
+    const SpectralCurve bright_blue{{{435, 0}, {455, 24}, {475, 0}}};
+    host.media.push_back(
+        {.kind = MediumKind::Homogeneous, .emission_grid = source_grid, .emission_spectrum = bright_blue});
+    host.media.push_back({.kind = MediumKind::Homogeneous,
+                          .temperature_grid = constant_temperature_grid(6500.f),
+                          .emission_scale = .15f,
+                          .sigma_a_spectrum = SpectralCurve{{{360, .25f}, {830, .25f}}}});
+    host.volumes.push_back({.bounds = {{-1, -1, -3}, {1, 1, -1}}});
+    host.materials.push_back({.kind = MaterialKind::Interface});
+    host.meshes.push_back(make_box_mesh({1.5f, -.5f, 3}, {2.5f, .5f, 4}));
+    host.instances.push_back({.mesh_index = 1,
+                              .material_index = 1,
+                              .reverse_orientation = true,
+                              .medium_interface = MediumInterface{1u, ~0u}});
+
+    // At the Lambert point, integrate the ordinary trilinear tent and the
+    // separate self-absorbing thermal box with null interfaces. Their cone overlaps do not add any
+    // extinction before the thermal box, because the tent is source-only.
+    constexpr unsigned bins = 48;
+    constexpr double step = 1. / bins;
+    double tent = 0., thermal = 0.;
+    for (unsigned z = 0; z < bins; ++z)
+        for (unsigned y = 0; y < bins; ++y)
+            for (unsigned x = 0; x < bins; ++x) {
+                const double a = (x + .5) * step, b = (y + .5) * step, c = (z + .5) * step;
+                const double tx = -1. + 2. * a, ty = -1. + 2. * b, tz = 2.5 + 2. * c;
+                const double r2 = tx * tx + ty * ty + tz * tz;
+                tent += 8. * step * step * step * (1. - std::abs(tx)) * (1. - std::abs(ty)) *
+                        (1. - std::abs(tz - 3.5)) * tz / (r2 * std::sqrt(r2));
+                const double hx = 1.5 + a, hy = -.5 + b, hz = 3. + c;
+                const double h2 = hx * hx + hy * hy + hz * hz, h = std::sqrt(h2);
+                const double enter = std::max(3. * h / hz, 1.5 * h / hx);
+                thermal += step * step * step * std::exp(-.25 * (h - enter)) * hz / (h2 * h);
+            }
+    const auto blue_rgb = band_reference(24. * .5 * tent / std::numbers::pi);
+    const auto heat_rgb = planck_reference(6500., .25 * .15 * .5 * thermal / std::numbers::pi);
+    Triple expected{};
+    for (unsigned c = 0; c < 3; ++c) expected[c] = blue_rgb[c] + heat_rgb[c];
+    check_mean(render_native_volume(device, host, 1, 2), expected,
+               "independent grid and thermal source MIS at a surface");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         const std::string_view backend = argc > 1 ? argv[1] : "interpreter";
         const auto device = sowilo::test::device(backend);
+        if (argc > 2) {
+            require(std::string_view(argv[2]) == "spatial" && backend != "interpreter",
+                    "unknown native spectral path test");
+            check_thermal_primary(device);
+            check_spatial_source_mis(device);
+            return 0;
+        }
         check_batching(device);
         check_volume_primary(device);
         if (backend != "interpreter") {

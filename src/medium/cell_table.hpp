@@ -32,15 +32,15 @@ inline float lower(double x) {
 inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCursor cursor, const Medium &m,
                                                                     const MediumLocalPlan &v, double size,
                                                                     ResidualControlFunction residual_control,
-                                                                    bool native_extinction = false) {
+                                                                    bool spectral = false) {
     if (!residual_control) throw std::invalid_argument("medium cell encoding requires a control policy");
     using namespace volume_table;
     auto &out = cursor.out;
     auto &cells = cursor.cells;
-    // Native coefficients have RGB placeholders. Retain a broadband envelope
-    // for the region support test; wavelength bounds use the density fields.
-    const auto st = native_extinction ? v.sigma_t : volume_extinction(v);
-    const CellKey key{m.grid.get(), m.material.get(), {st[0], st[1], st[2], v.density_scale}, size, native_extinction};
+    // Keep a positive broadband envelope for spectral region support even if
+    // FP32 would flush a small product. Actual wavelength bounds use raw density.
+    const auto st = spectral ? v.sigma_t : volume_extinction(v);
+    const CellKey key{m.grid.get(), m.material.get(), {st[0], st[1], st[2], v.density_scale}, size, spectral};
     if (const auto found = cells.find(key); found != cells.end()) return found->second;
     const auto &tree = m.grid->hierarchy;
     const auto begin = index(out.cells.size()), count = index(tree.majorants.size());
@@ -60,9 +60,9 @@ inline std::pair<std::uint32_t, std::uint32_t> encode_density_cells(CellTableCur
         cell.density_upper = n.maximum;
         cell.density_lower = n.minimum;
         cell.density_mean = n.average;
-        const bool padded = native_extinction || v.extinction_varying;
+        const bool padded = spectral || v.extinction_varying;
         for (unsigned c = 0; c < 3; ++c) {
-            const auto low = native_extinction     ? 0.f
+            const auto low = spectral              ? 0.f
                              : v.extinction_varying ? lower(double(n.minimum) * v.density_scale * l[c])
                                                     : h[c] * (n.minimum * v.density_scale);
             const auto high = padded ? upper(double(n.maximum) * v.density_scale * h[c])

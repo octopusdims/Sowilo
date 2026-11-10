@@ -11,7 +11,7 @@
 
 namespace sowilo {
 namespace {
-Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
+Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id, bool spectral) {
     if (id >= host.media.size()) throw std::invalid_argument("boundary/camera medium index out of range");
     Volume region{.name = host.media[id].name,
                   .medium_index = id,
@@ -24,7 +24,8 @@ Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id) {
             region.object_to_world = binding.object_to_world;
         }
     const auto &medium = host.media[id];
-    const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f && medium_absorbs(medium);
+    const bool thermal_source = medium.temperature_grid && medium.emission_scale > 0.f &&
+                                (spectral ? spectral_absorption_upper(medium) > 0. : medium_absorbs(medium));
     if (medium.kind == MediumKind::Homogeneous && (medium_has_ordinary_emission(medium) || thermal_source)) {
         Bounds proposal;
         bool bounded = false;
@@ -66,7 +67,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
                 boundary_media.insert(instance.medium_interface->exterior);
             }
         boundary_media.erase(~0u);
-        for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id));
+        for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id, spectral));
         if (!regions.empty())
             result.volumes = upload_compact_volumes(device, host.media, regions, metrics,
                                                     spectral ? ColorMode::Spectral : ColorMode::Rgb);

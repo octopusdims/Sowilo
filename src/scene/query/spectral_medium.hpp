@@ -1,8 +1,10 @@
 #pragma once
 
 #include "core/spectral_sampling.hpp"
-#include "medium/density_runtime.hpp"
+#include "medium/material_runtime.hpp"
 #include "scene/volume_tables.hpp"
+#include <cmath>
+#include <numbers>
 #include <optional>
 
 namespace sowilo::dsl::volume {
@@ -153,10 +155,43 @@ inline SpectralExtinctionBounds spectral_extinction_bounds(const SpatialSpectral
     return {lower.load(), upper.load(), mean.load()};
 }
 
+inline Float spectral_thermal_source(const TableRegion &region, const SpectralContext &spectral, F absorption,
+                                     const auto &temperature) {
+    const auto scale = region.medium.emission_scale;
+    const auto absorption_bits = bitcast<std::uint32_t>(absorption) & 0x7fffffffu;
+    const auto scale_bits = bitcast<std::uint32_t>(scale) & 0x7fffffffu;
+    Var<float> source = 0.f;
+    if_(region.has(volume_table::Thermal) & (absorption_bits != 0u) & (scale_bits != 0u), [&] {
+        const auto kelvin = minimum(temperature(), float(maximum_blackbody_temperature));
+        if_(kelvin > float(minimum_blackbody_temperature), [&] {
+            const auto positive_log2 = [](F value, U bits) -> Float {
+                Var<float> result = 0.f;
+                // Decode positive subnormals without depending on FP32 denormals.
+                if_else(
+                    bits < 0x00800000u, [&] { result.store(log2(cast<float>(bits)) - 149.f); },
+                    [&] { result.store(log2(value)); });
+                return result.load();
+            };
+            static const float normalization =
+                static_cast<float>(std::log2(std::expm1(blackbody_peak_exponent) * spectral_cie_y_integral));
+            const auto x = (float(blackbody_radiation_nm_k) / spectral.wavelength.nm) / kelvin;
+            // Log form keeps the Wien tail and the absorption/scale product
+            // representable whenever their final product fits in FP32. CIE Y
+            // normalization cancels the spectral film's integration divisor.
+            const auto log_planck = 5.f * log2(x / float(blackbody_peak_exponent)) - std::numbers::log2e_v<float> * x -
+                                    log2(1.f - exp(-x)) + normalization;
+            source.store(
+                exp2(log_planck + positive_log2(absorption, absorption_bits) + positive_log2(scale, scale_bits)));
+        });
+    });
+    return source.load();
+}
+
 inline SpectralMediumSample spatial_spectral_medium_sample(const VolumeTables &tables, const TableRegion &region,
                                                            const SpectralContext &spectral, V3 local, F density,
                                                            bool transport, bool include_emission = false) {
     const SpatialSpectralLookup lookup(tables, region, spectral);
+    const bool thermal = include_emission && tables.recording.spectral_thermal;
     Var<float> extinction = 0.f, scattering = 0.f, absorption = 0.f, emission = 0.f;
     if_else(
         region.has(volume_table::Material),
@@ -166,22 +201,28 @@ inline SpectralMediumSample spatial_spectral_medium_sample(const VolumeTables &t
                 lookup.value([](const auto &c) { return c.extinction; },
                              [&] { return lookup.optical(lookup.material_field(material.extinction, local)); });
             extinction.store(coefficient * density);
-            if (transport) {
+            if (transport || thermal) {
                 const auto albedo = lookup.material_albedo(region, local);
-                scattering.store(extinction.load() * albedo);
+                if (transport) scattering.store(extinction.load() * albedo);
                 absorption.store(extinction.load() * (1.f - albedo));
             }
         },
         [&] {
             const auto a = lookup.legacy_a(region), s = lookup.legacy_s(region);
             extinction.store((a + s) * density);
-            if (transport) {
-                scattering.store(s * density);
-                absorption.store(a * density);
-            }
+            if (transport) scattering.store(s * density);
+            if (transport || thermal) absorption.store(a * density);
         });
     if (include_emission)
-        if_(region.has(volume_table::Emissive), [&] { emission.store(lookup.ordinary_emission(region) * density); });
+        if_(region.has(volume_table::Emissive), [&] {
+            emission.store(lookup.ordinary_emission(region) * density);
+            if (thermal) {
+                const auto source = spectral_thermal_source(region, spectral, absorption.load(), [&] {
+                    return runtime_temperature_kelvin(region, local, true);
+                });
+                emission.store(emission.load() + source);
+            }
+        });
     return {extinction.load(), scattering.load(), absorption.load(), emission.load()};
 }
 

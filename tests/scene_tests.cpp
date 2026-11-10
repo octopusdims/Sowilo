@@ -1271,12 +1271,23 @@ void test_volume_materials(const std::filesystem::path &temp) {
     check(parsed.volume_fields[3]->binding.asset ==
               std::static_pointer_cast<const FieldAsset>(parsed.media[0].temperature_grid),
           "homogeneous thermal and attribute roles share canonical asset");
+    validate_scene_color_mode(parsed, ColorMode::Spectral);
+    document["media"][0]["temperature_scale"] = 25000;
+    const auto at_limit = load();
+    validate_scene_color_mode(at_limit, ColorMode::Spectral);
+    check(at_limit.media[0].temperature_grid->range_max * at_limit.media[0].temperature_scale == 50000.f,
+          "authored temperature at 50000 kelvin is accepted");
+    document["media"][0]["temperature_scale"] = 25001;
+    rejects([&] { (void)load(); }, "50000 kelvin");
+    document["media"][0]["temperature_scale"] = 1500;
+    parsed.media[0].temperature_offset = std::numeric_limits<float>::max();
+    parsed.media[0].temperature_scale = 2.f;
     try {
         validate_scene_color_mode(parsed, ColorMode::Spectral);
-        throw std::runtime_error("spectral mode accepted a temperature grid");
+        throw std::runtime_error("spectral mode accepted an overflowing temperature transform");
     } catch (const std::invalid_argument &error) {
-        check(std::string_view(error.what()).contains("temperature_grid in medium 'fog'"),
-              "spectral mode reports an unsupported temperature grid");
+        check(std::string_view(error.what()).contains("temperature scaling exceeds FP32 range"),
+              "spectral validation checks the scaled zero-temperature background");
     }
 
     // Independent coefficients are expressible with rho=1 and no density

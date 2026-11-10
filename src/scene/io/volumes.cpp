@@ -323,7 +323,7 @@ void SceneParser::parse_media() {
                         fail(where, "temperature and emission scales must be nonnegative");
                     guarded(
                         [&] {
-                            validate_temperature_range(value.temperature_grid->maximum(), value.temperature_offset,
+                            validate_temperature_range(value.temperature_grid->range_max, value.temperature_offset,
                                                        value.temperature_scale);
                         },
                         where);

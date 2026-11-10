@@ -15,7 +15,7 @@ and presentation belong to Runes.
 Volume contracts, dependency configuration and native reader/transport tests
 are described in [volumes.md](volumes.md).
 The opt-in spectral mode covers surfaces, homogeneous media, density grids,
-spatial material fields and independent emission. It uses the existing Film
+spatial material fields, independent emission and temperature fields. It uses the existing Film
 and output pipeline. See [spectral scene inputs](scenes.md#spectral-surfaces-and-lights)
 for supported parameter types and media.
 

@@ -8,6 +8,13 @@
 namespace sowilo {
 inline constexpr double maximum_blackbody_temperature = 50000.;
 inline constexpr double minimum_blackbody_temperature = 100.;
+inline constexpr double blackbody_radiation_nm_k = 1e9 * (6.62606957e-34 * 299792458. / 1.3806488e-23);
+inline constexpr double blackbody_peak_exponent = blackbody_radiation_nm_k / 2.8977721e6;
+
+inline double peak_normalized_planck(double exponent) {
+    return std::pow(exponent / blackbody_peak_exponent, 5) * std::expm1(blackbody_peak_exponent) *
+           std::exp(-exponent) / -std::expm1(-exponent);
+}
 
 namespace volume_table {
 // The transport LUT includes both temperature endpoints.

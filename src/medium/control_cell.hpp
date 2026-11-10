@@ -87,9 +87,8 @@ inline Float certified_spectral_cell_exit(F origin, F direction, F face, F begin
                 // The limit is already known to cross, even if the quotient rounded early.
                 Var<std::uint32_t> lo = bitcast<std::uint32_t>(begin) & 0x7fffffffu;
                 Var<std::uint32_t> hi = bitcast<std::uint32_t>(limit);
-                if_else(
-                    estimate_crosses, [&] { hi.store(bitcast<std::uint32_t>(estimate)); },
-                    [&] { lo.store(bitcast<std::uint32_t>(estimate)); });
+                const auto estimate_bits = bitcast<std::uint32_t>(estimate) & 0x7fffffffu;
+                if_else(estimate_crosses, [&] { hi.store(estimate_bits); }, [&] { lo.store(estimate_bits); });
                 while_([&] { return hi.load() - lo.load() > 1u; },
                        [&] {
                            const auto mid = lo.load() + (hi.load() - lo.load()) / 2u;

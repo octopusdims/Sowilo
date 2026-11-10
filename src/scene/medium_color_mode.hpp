@@ -26,8 +26,8 @@ inline void validate_medium_color_mode(const Medium &medium, ColorMode mode) {
         throw std::invalid_argument(prefix + "a density grid on a homogeneous medium" + suffix);
     if (medium.kind != MediumKind::Homogeneous && medium.kind != MediumKind::Grid)
         throw std::invalid_argument(prefix + "spectral coefficients on a vacuum medium" + suffix);
-    if (medium.temperature_grid) throw std::invalid_argument(prefix + "temperature_grid" + suffix);
     validate_medium_spectra(medium);
+    validate_spectral_temperature(medium);
 }
 
 } // namespace sowilo

@@ -181,6 +181,15 @@ void validation_boundaries(Fixture &fixture) {
     rejects_with([](auto &t) { t.emitter_regions.push_back({}); },
                  "volume emitter BVH metadata count differs from table");
     rejects_with([](auto &t) { t.blackbody.push_back({}); }, "volume record range out of bounds");
+
+    auto thin = fixture.medium;
+    thin.material.reset();
+    thin.sigma_a = {.25f, .25f, .25f};
+    thin.density_scale = std::numeric_limits<float>::denorm_min();
+    const auto spectral = pack_volume_tables(std::array{thin}, std::array{Volume{}}, ColorMode::Spectral);
+    const auto root = spectral.region_records.at(0).medium.cells;
+    check(spectral.cells[root].extinction_upper[0] >= std::numeric_limits<float>::min(),
+          "legacy spectral density support retains a positive normal envelope");
 }
 void thermal_support(Fixture &fixture) {
     Medium medium;
@@ -210,6 +219,34 @@ void thermal_support(Fixture &fixture) {
     material->albedo = field_constant(Vec3{0.f, 1.f, 0.f});
     check((flags(medium) & volume_table::Thermal) == 0,
           "extinction and absorption support in different channels must not produce thermal emission");
+    const auto spectral = pack_volume_tables(std::array{medium}, regions, ColorMode::Spectral);
+    validate_volume_tables(spectral);
+    check((region_flags(spectral) & (volume_table::Thermal | volume_table::Emissive)) ==
+              (volume_table::Thermal | volume_table::Emissive) &&
+              spectral.spectral_spatial && spectral.blackbody.empty() && spectral.emitters.size() == 1u,
+          "spectral absorption between anchors retains a source proposal without an RGB blackbody LUT");
+    auto overflow = medium;
+    overflow.emission_scale = std::numeric_limits<float>::max();
+    rejects([&] { (void)pack_volume_tables(std::array{overflow}, regions, ColorMode::Spectral); },
+            "spectral thermal source envelope exceeds FP32 range");
+
+    auto rounded = medium;
+    rounded.material.reset();
+    rounded.sigma_a = {6.5102795e30f, 6.5102795e30f, 6.5102795e30f};
+    rounded.temperature_offset = fixture.density->range_max - 1100.89624f;
+    rounded.emission_scale = 7.3847344e7f;
+    // The real red-end source fits FP32 narrowly, but rounded log-domain
+    // evaluation can reach exp2(128) without the source headroom.
+    rejects([&] { (void)pack_volume_tables(std::array{rounded}, regions, ColorMode::Spectral); },
+            "spectral thermal source omitted log-domain rounding headroom");
+
+    auto hot = medium;
+    hot.temperature_offset = -49000.f;
+    auto hot_region = regions[0];
+    hot_region.medium_index = 1;
+    const auto peaks = pack_volume_tables(std::array{medium, hot}, std::array{regions[0], hot_region}, ColorMode::Spectral);
+    check(peaks.emitters.size() == 2 && peaks.emitters[0].cdf_upper <= .5f,
+          "thermal proposal must retain the visible Wien peak below a hot upper temperature");
     material->albedo = field_constant(Vec3{1.f, .5f, 1.f});
     check((flags(medium) & volume_table::Thermal) != 0, "green-channel absorption loses thermal support");
     material->extinction = {0.f, 0.f, std::numeric_limits<float>::denorm_min()};

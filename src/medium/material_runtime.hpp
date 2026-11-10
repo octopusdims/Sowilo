@@ -17,20 +17,24 @@ inline Float3 runtime_absorption(const MediumDataView &region, V3 local, F densi
     });
     return result.load();
 }
+inline Float runtime_temperature_kelvin(const MediumDataView &region, V3 local, bool clamp_verified_range = false) {
+    const auto asset = table_asset(region.tables, region.medium.temperature_asset);
+    const auto point = region.to_temperature(local);
+    Var<float> temperature = 0.f;
+    if_(region.has(volume_table::TemperatureVarying) & runtime_nano_index_safe(point) &
+            table_contains(asset.support_lower, asset.support_upper, point),
+        [&] {
+            ArenaNanoAccessor reader(region.tables.programs.fields.words, asset.base_byte, asset.root_byte);
+            const auto raw = reader.trilinear(point);
+            temperature.store(clamp_verified_range ? clamp(raw, asset.minimum, asset.maximum) : raw);
+        });
+    return (temperature.load() - region.medium.temperature_offset) * region.medium.temperature_scale;
+}
 inline Float3 runtime_emission_from_absorption(const MediumDataView &region, V3 local, F density, V3 absorption) {
     Var<runes::float3> result = scale(region.medium.emission, density);
     if_(region.has(volume_table::Thermal), [&] {
-        const auto asset = table_asset(region.tables, region.medium.temperature_asset);
-        const auto point = region.to_temperature(local);
-        Var<float> temperature = 0.f;
-        if_(region.has(volume_table::TemperatureVarying) & runtime_nano_index_safe(point) &
-                table_contains(asset.support_lower, asset.support_upper, point),
-            [&] {
-                ArenaNanoAccessor reader(region.tables.programs.fields.words, asset.base_byte, asset.root_byte);
-                temperature.store(reader.trilinear(point));
-            });
+        const auto kelvin = runtime_temperature_kelvin(region, local);
         const auto properties = region.medium;
-        const auto kelvin = (temperature.load() - properties.temperature_offset) * properties.temperature_scale;
         if_(kelvin > float(minimum_blackbody_temperature), [&] {
             const auto coordinate =
                 clamp(kelvin * volume_table::blackbody_lut_scale, 0.f, volume_table::blackbody_lut_last);

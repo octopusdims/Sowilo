@@ -11,6 +11,10 @@ VolumeTables upload_volume_tables(const runes::Device &device, const ValidatedHo
     recording.region_count = index(host.region_records.size());
     recording.may_overflow_region_cache = recording.region_count > volume_table::logical_region_limit;
     recording.spectral_spatial = host.spectral_spatial;
+    if (recording.spectral_spatial)
+        recording.spectral_thermal = std::any_of(host.region_records.begin(), host.region_records.end(), [](const auto &r) {
+            return (r.medium.flags & volume_table::Thermal) != 0u;
+        });
     for (const auto &field : host.fields) recording.max_field_nodes = std::max(recording.max_field_nodes, field.count);
     VolumeTables result{upload_medium_programs(device, host),
                         check_runes(device.create_immutable_buffer<VolumeRegion>(host.region_records)),

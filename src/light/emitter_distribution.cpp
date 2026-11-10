@@ -1,6 +1,8 @@
 #include "light/emitter_distribution.hpp"
 #include "medium/blackbody.hpp"
+#include "medium/spectral_validation.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -19,6 +21,38 @@ VolumeBounds child_bounds(VolumeBounds b, unsigned child) {
             {child & 4 ? b.max[0] : mid[0], child & 2 ? b.max[1] : mid[1], child & 1 ? b.max[2] : mid[2]}};
 }
 constexpr unsigned proposal_blackbody_resolution = 1024;
+double spectral_thermal_luminance_upper(double kelvin_upper) {
+    if (kelvin_upper <= minimum_blackbody_temperature) return 0.;
+    double integral = 0.;
+    for (std::size_t i = 0; i < cie.size(); ++i) {
+        const double wavelength = spectral_lambda_min_nm + double(spectral_cie_step_nm) * i;
+        // Maximize over the whole temperature range. Peak-normalized Planck
+        // radiance at a fixed wavelength can fall as temperature increases.
+        const double exponent = std::max(blackbody_peak_exponent,
+                                         blackbody_radiation_nm_k / (wavelength * kelvin_upper));
+        const double weight = (i == 0 || i + 1 == cie.size()) ? .5 : 1.;
+        integral += weight * peak_normalized_planck(exponent) * cie[i][1];
+    }
+    // The CIE Y factors used by the thermal source and Film cancel here.
+    return integral * spectral_cie_step_nm;
+}
+const auto &spectral_thermal_powers() {
+    static const auto values = [] {
+        std::array<double, proposal_blackbody_resolution + 1u> table{};
+        for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = spectral_thermal_luminance_upper(maximum_blackbody_temperature * i /
+                                                        proposal_blackbody_resolution);
+        return table;
+    }();
+    return values;
+}
+double spectral_thermal_power(const Medium &medium) {
+    const double upper = spectral_temperature_range(medium).upper;
+    if (upper <= minimum_blackbody_temperature) return 0.;
+    const double coordinate = upper * (double(proposal_blackbody_resolution) / maximum_blackbody_temperature);
+    const auto bin = std::min(static_cast<unsigned>(std::ceil(coordinate)), proposal_blackbody_resolution);
+    return spectral_absorption_upper(medium) * spectral_thermal_powers()[bin] * medium.emission_scale;
+}
 // A conservative temperature proxy over a density cell, including independently
 // transformed temperature fields. No density or temperature voxels are expanded.
 float temperature_max(const DensityGrid &grid, VolumeBounds query) {
@@ -41,7 +75,8 @@ float temperature_max(const DensityGrid &grid, VolumeBounds query) {
 }
 } // namespace
 
-VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, const Medium &medium, const Mat4 &world_to_local) {
+VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, const Medium &medium,
+                                                     const Mat4 &world_to_local, bool spectral) {
     VolumeEmissionProposal result;
     const double emission_power = medium.emission_spectrum ? spectral_curve_luminance(*medium.emission_spectrum)
                                                             : luminance(v.emission);
@@ -65,7 +100,8 @@ VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, c
     // Tabulate the same relative blackbody spectrum used at runtime. The bound
     // is only a proposal: its accuracy cannot change the rendered expectation.
     std::vector<Vec3> thermal_table;
-    if (v.thermal) {
+    const double thermal_power = v.thermal && spectral ? spectral_thermal_power(medium) : 0.;
+    if (v.thermal && !spectral) {
         thermal_table.reserve(proposal_blackbody_resolution + 1u);
         for (unsigned i = 0; i <= proposal_blackbody_resolution; ++i)
             thermal_table.push_back(blackbody_rgb(maximum_blackbody_temperature * i / proposal_blackbody_resolution));
@@ -78,7 +114,8 @@ VolumeEmissionProposal make_volume_emission_proposal(const MediumLocalPlan &v, c
                 mass += self(self, node.children + c, child_bounds(bounds, c), fraction / double(octree_child_count));
         } else if (node.maximum > 0.f) {
             double source = emission_power;
-            if (v.thermal) {
+            if (spectral) source += thermal_power;
+            else if (v.thermal) {
                 const auto inf = std::numeric_limits<float>::infinity();
                 VolumeBounds query{{inf, inf, inf}, {-inf, -inf, -inf}};
                 for (unsigned c = 0; c < 8; ++c) {

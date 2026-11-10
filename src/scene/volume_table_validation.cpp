@@ -184,6 +184,11 @@ class TableValidator {
                 throw std::invalid_argument("volume emitter BVH metadata is not a dense finite proposal set");
     }
     void validate_blackbody() const {
+        if (tables.spectral_spatial) {
+            if (!tables.blackbody.empty())
+                throw std::invalid_argument("spectral thermal tables cannot contain an RGB blackbody LUT");
+            return;
+        }
         if (!tables.blackbody.empty()) {
             if (tables.blackbody.size() != blackbody_lut_resolution + 1u)
                 throw std::invalid_argument("volume record range out of bounds");

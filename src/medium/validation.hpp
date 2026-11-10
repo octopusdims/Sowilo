@@ -27,7 +27,7 @@ inline void validate_medium(const Medium &m) {
                       double(std::numeric_limits<float>::max()) / (1. + coefficient_ulp_margin))
         throw std::invalid_argument("scaled volume density exceeds FP32 headroom");
     if (m.temperature_grid)
-        validate_temperature_range(m.temperature_grid->maximum(), m.temperature_offset, m.temperature_scale);
+        validate_temperature_range(m.temperature_grid->range_max, m.temperature_offset, m.temperature_scale);
     if (!m.material) return;
     const auto &v = *m.material;
     validate_volume_field(v.albedo);

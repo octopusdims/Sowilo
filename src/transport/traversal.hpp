@@ -144,8 +144,45 @@ class TrackingCursor : public MediumTraversalCursor {
         }
         if (emission)
             if_(region.has(volume_table::Emissive), [&] {
-                result.homogeneous_emission.store(result.homogeneous_emission.load() +
-                                                  splat(lookup.ordinary_emission(region)));
+                const auto ordinary = lookup.ordinary_emission(region);
+                const auto add_source = [&](F source) {
+                    result.homogeneous_emission.store(result.homogeneous_emission.load() + splat(source));
+                };
+                if (!query.tables().recording.spectral_thermal) {
+                    add_source(ordinary);
+                    return;
+                }
+                Var<float> source = ordinary;
+                if_(region.has(volume_table::Thermal), [&] {
+                    if_else(
+                        region.has(volume_table::EmissionVarying),
+                        [&] {
+                            result.emission_varying.store(true);
+                            result.heterogeneous.store(true);
+                        },
+                        [&] {
+                            Var<float> absorption = 0.f;
+                            if_else(
+                                region.has(volume_table::Material),
+                                [&] {
+                                    const auto albedo = lookup.value(
+                                        [](const auto &c) { return c.albedo; },
+                                        [&] {
+                                            return lookup.optical(
+                                                table_field(region.tables, region.material().albedo).lower);
+                                        });
+                                    absorption.store(k.upper * (1.f - albedo));
+                                },
+                                [&] { absorption.store(lookup.legacy_a(region)); });
+                            // A nonvarying thermal field has an empty temperature grid.
+                            const auto thermal = spectral_thermal_source(region, *spectral_, absorption.load(), [&] {
+                                return (Float{0.f} - region.medium.temperature_offset) *
+                                       region.medium.temperature_scale;
+                            });
+                            source.store(source.load() + thermal);
+                        });
+                });
+                add_source(source.load());
             });
     }
 
