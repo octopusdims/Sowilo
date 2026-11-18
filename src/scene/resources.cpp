@@ -6,8 +6,10 @@
 #include "scene/spectral_validation.hpp"
 #include "geometry/boundary.hpp"
 #include "geometry/bounds.hpp"
+#include "medium/spectral_validation.hpp"
 #include "scene/region.hpp"
 #include <set>
+#include <stdexcept>
 
 namespace sowilo {
 namespace {
@@ -47,8 +49,12 @@ Volume prepare_boundary_volume(const HostScene &host, std::uint32_t id, bool spe
 }
 
 PreparedSceneResources prepare_scene_resources(const runes::Device &device, const HostScene &host,
-                                               bool shadow_boundaries, StartupMetrics *metrics, bool spectral) {
-    if (spectral) validate_scene_color_mode(host, ColorMode::Spectral);
+                                               bool shadow_boundaries, StartupMetrics *metrics, ColorMode mode) {
+    const bool spectral = mode == ColorMode::Spectral;
+    if (mode == ColorMode::Rgb)
+        validate_rgb_scene_color_mode(host);
+    else if (!spectral)
+        throw std::invalid_argument("invalid color mode");
     PreparedSceneResources prepared;
     auto &result = prepared.resources;
     auto &lights = prepared.light_selection_input;
@@ -68,9 +74,7 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
             }
         boundary_media.erase(~0u);
         for (const auto id : boundary_media) regions.push_back(prepare_boundary_volume(host, id, spectral));
-        if (!regions.empty())
-            result.volumes = upload_compact_volumes(device, host.media, regions, metrics,
-                                                    spectral ? ColorMode::Spectral : ColorMode::Rgb);
+        if (!regions.empty()) result.volumes = upload_compact_volumes(device, host.media, regions, metrics, mode);
     }
     StartupTimer lighting{metrics, "lighting_prepare"};
     const auto environment =

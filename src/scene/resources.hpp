@@ -1,6 +1,7 @@
 #pragma once
 #include "surface/material_resources.hpp"
 #include "light/light_set.hpp"
+#include "scene/render_settings.hpp"
 #include "scene/volume_resources.hpp"
 
 namespace sowilo {
@@ -20,5 +21,5 @@ struct PreparedSceneResources {
 };
 [[nodiscard]] PreparedSceneResources prepare_scene_resources(const runes::Device &, const HostScene &,
                                                              bool shadow_boundaries = false, StartupMetrics * = nullptr,
-                                                             bool spectral = false);
+                                                             ColorMode = ColorMode::Rgb);
 } // namespace sowilo

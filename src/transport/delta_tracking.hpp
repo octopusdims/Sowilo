@@ -86,9 +86,8 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                        if (spectral) {
                            const auto rate = segment.candidate_rate.load();
                            const auto continue_spectral = [&](F extinction, F scattering, const auto &emission) {
-                               const auto incident = extract<0>(beta.load());
-                               check_extinction(splat(extinction), Float3{runes::float3{}}, splat(rate), invalid);
                                if_(invalid.load() != 0u, [&] { break_(); });
+                               const auto incident = extract<0>(beta.load());
                                if (radiance && volumes.emissive())
                                    radiance->store(radiance->load() + splat((incident * emission()) / rate));
                                const auto continuation = scattering + (rate - extinction);
@@ -113,7 +112,9 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                                continue_spectral(extract<0>(c.extinction.load()), extract<0>(c.scattering.load()),
                                                  [&] { return extract<0>(c.emission.load()); });
                            } else {
-                               continue_spectral(extract<0>(segment.homogeneous_extinction.load()),
+                               const auto extinction = segment.homogeneous_extinction.load();
+                               check_extinction(extinction, Float3{runes::float3{}}, splat(rate), invalid);
+                               continue_spectral(extract<0>(extinction),
                                                  extract<0>(segment.homogeneous_scattering.load()),
                                                  [&] { return extract<0>(segment.homogeneous_emission.load()); });
                            }

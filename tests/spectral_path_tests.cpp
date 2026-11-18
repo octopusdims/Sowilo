@@ -4,6 +4,7 @@
 #include "reference/spectral_planck.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
+#include "scene/resources.hpp"
 #include "scene/scene.hpp"
 #include "test_device.hpp"
 #include <nanovdb/tools/CreateNanoGrid.h>
@@ -11,6 +12,8 @@
 #include <iostream>
 #include <numbers>
 #include <optional>
+#include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace sowilo;
@@ -83,6 +86,22 @@ void same_sums(const Film &a, const Film &b) {
             require(bits(a.sums()[i][c]) == bits(b.sums()[i][c]) && bits(a.residual(i)[c]) == bits(b.residual(i)[c]),
                     "spectral batch split or AOV changed the film");
         }
+}
+
+void check_scene_resource_color_mode(const runes::Device &device) {
+    auto host = plane();
+    host.lights.push_back(AnalyticLight{.name = "blue point", .intensity = {}, .intensity_spectrum = blue_band});
+    bool rejected = false;
+    try {
+        (void)prepare_scene_resources(device, host);
+    } catch (const std::invalid_argument &error) {
+        rejected = std::string_view(error.what()) == "light 'blue point'/intensity requires spectral color mode";
+    }
+    require(rejected, "default RGB scene preparation accepted a native spectral light");
+    const auto spectral = prepare_scene_resources(device, host, false, nullptr, ColorMode::Spectral);
+    require(spectral.resources.lights.analytic_count == 1u &&
+                !spectral.resources.lights.analytic_spectra.ranges.empty(),
+            "spectral scene preparation lost the native light");
 }
 
 void check_batching(const runes::Device &device) {
@@ -388,6 +407,7 @@ int main(int argc, char **argv) {
             check_spatial_source_mis(device);
             return 0;
         }
+        check_scene_resource_color_mode(device);
         check_batching(device);
         check_volume_primary(device);
         if (backend != "interpreter") {

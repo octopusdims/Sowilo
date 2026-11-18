@@ -1,8 +1,12 @@
 #include "scene/volume_arena.hpp"
 #include "medium/blackbody.hpp"
 #include "medium/majorant_tree.hpp"
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace sowilo {
 namespace {
@@ -207,18 +211,24 @@ class TableValidator {
         if (tables.spectral_coefficients.empty() && tables.spectral_curves.empty()) return;
         if (tables.spectral_coefficients.size() != tables.region_records.size() || tables.spectral_curves.empty())
             throw std::invalid_argument("spectral volume tables do not match region records");
+        std::map<std::pair<std::uint32_t, std::uint32_t>, float> curve_maxima;
         auto validate_curve = [&](runes::uint2 ref, float maximum) {
             if (ref == runes::uint2{}) return;
-            span(tables.spectral_curves, ref[0], ref[1]);
-            if (ref[1] < 2u) throw std::invalid_argument("spectral volume curve requires two or more knots");
-            float previous = 0.f;
-            for (std::uint32_t i = 0; i < ref[1]; ++i) {
-                const auto knot = tables.spectral_curves[ref[0] + i];
-                if (!finite(knot) || knot[0] < spectral_lambda_min_nm || knot[0] > spectral_lambda_max_nm ||
-                    knot[0] <= previous || knot[1] < 0.f || knot[1] > maximum)
-                    throw std::invalid_argument("invalid spectral volume knot");
-                previous = knot[0];
+            const auto [curve, inserted] = curve_maxima.try_emplace({ref[0], ref[1]}, 0.f);
+            if (inserted) {
+                span(tables.spectral_curves, ref[0], ref[1]);
+                if (ref[1] < 2u) throw std::invalid_argument("spectral volume curve requires two or more knots");
+                float previous = 0.f;
+                for (std::uint32_t i = 0; i < ref[1]; ++i) {
+                    const auto knot = tables.spectral_curves[ref[0] + i];
+                    if (!finite(knot) || knot[0] < spectral_lambda_min_nm || knot[0] > spectral_lambda_max_nm ||
+                        knot[0] <= previous || knot[1] < 0.f)
+                        throw std::invalid_argument("invalid spectral volume knot");
+                    previous = knot[0];
+                    curve->second = std::max(curve->second, knot[1]);
+                }
             }
+            if (curve->second > maximum) throw std::invalid_argument("invalid spectral volume knot");
         };
         for (const auto &record : tables.spectral_coefficients) {
             constexpr auto maximum = std::numeric_limits<float>::max();

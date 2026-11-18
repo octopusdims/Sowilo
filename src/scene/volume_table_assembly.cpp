@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <tuple>
+#include <vector>
 
 namespace sowilo {
 namespace {
@@ -97,7 +98,6 @@ void add_region(VolumeTableCursor &cursor, const Volume &region, const Medium &m
     auto &blackbody = cursor.blackbody;
     auto &proposals = cursor.proposals;
     if (m.kind == MediumKind::Vacuum) return;
-    validate_medium(m);
     const bool spectral = mode == ColorMode::Spectral;
     auto extinction = m.material ? material_extinction_upper(*m.material) : m.sigma_a + m.sigma_s;
     const bool native_extinction = spectral && medium_has_native_extinction(m);
@@ -202,10 +202,16 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
     using namespace volume_table;
     auto &out = cursor.out;
     auto &blackbody = cursor.blackbody;
+    std::vector<bool> validated_media(media.size());
     for (const auto &r : regions) {
         if (r.medium_index >= media.size()) throw std::invalid_argument("volume arena medium index out of range");
         const auto &m = media[r.medium_index];
-        validate_medium_color_mode(m, mode);
+        const bool first_use = !validated_media[r.medium_index];
+        if (first_use) {
+            validate_medium_color_mode(m, mode);
+            if (m.kind != MediumKind::Vacuum) validate_medium(m);
+            validated_media[r.medium_index] = true;
+        }
         if (!m.emission_grid) {
             add_region(cursor, r, m, mode);
             continue;
@@ -225,6 +231,7 @@ HostVolumeTables assemble_volume_tables(VolumeTableCursor &cursor, std::span<con
         source.density_scale = 1.f;
         source.temperature_grid.reset();
         source.emission_grid.reset();
+        if (first_use) validate_medium(source);
         add_region(cursor, r, source, mode);
     }
     encode_emitters(

@@ -190,6 +190,16 @@ void validation_boundaries(Fixture &fixture) {
     const auto root = spectral.region_records.at(0).medium.cells;
     check(spectral.cells[root].extinction_upper[0] >= std::numeric_limits<float>::min(),
           "legacy spectral density support retains a positive normal envelope");
+
+    const Medium native{.kind = MediumKind::Homogeneous,
+                        .sigma_a_spectrum = SpectralCurve{{{360.f, 2.f}, {830.f, 2.f}}}};
+    const Volume region{.bounds = {{0, 0, 0}, {1, 1, 1}}};
+    auto shared = pack_volume_tables(std::array{native}, std::array{region, region}, ColorMode::Spectral);
+    validate_volume_tables(shared);
+    check(shared.spectral_coefficients.front().sigma_a == shared.spectral_coefficients.back().sigma_a,
+          "repeated media must share the packed spectral curve");
+    shared.spectral_coefficients.back().albedo = shared.spectral_coefficients.back().sigma_a;
+    rejects([&] { validate_volume_tables(shared); }, "shared packed curve escaped the albedo range check");
 }
 void thermal_support(Fixture &fixture) {
     Medium medium;
