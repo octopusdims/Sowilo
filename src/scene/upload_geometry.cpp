@@ -91,6 +91,8 @@ MeshRange validate_mesh(const Mesh &mesh) {
         if (!condition) throw std::invalid_argument("geometry upload: " + label + reason);
     };
     check(!mesh.vertices.empty() && !mesh.triangles.empty(), " is empty");
+    check(mesh.source_face_ids.empty() || mesh.source_face_ids.size() == mesh.triangles.size(),
+          " needs one source face ID per triangle");
     MeshRange range;
     for (const auto &v : mesh.vertices) {
         check(finite(v.position), " contains a non-finite position");
@@ -279,13 +281,25 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         StartupTimer pack{metrics, "geometry_attribute_pack"};
         std::vector<runes::uint3> triangles;
         triangles.reserve(triangle_count);
+        std::vector<std::uint32_t> face_ids;
+        const bool has_face_ids =
+            std::ranges::any_of(scene.meshes, [](const Mesh &mesh) { return !mesh.source_face_ids.empty(); });
+        if (has_face_ids) face_ids.reserve(triangle_count);
         std::uint32_t offset = 0;
         for (const auto &mesh : scene.meshes) {
             for (const auto &t : mesh.triangles) triangles.push_back({t[0] + offset, t[1] + offset, t[2] + offset});
+            if (has_face_ids) {
+                if (mesh.source_face_ids.empty()) {
+                    for (std::uint32_t i = 0; i < mesh.triangles.size(); ++i) face_ids.push_back(i);
+                } else {
+                    face_ids.insert(face_ids.end(), mesh.source_face_ids.begin(), mesh.source_face_ids.end());
+                }
+            }
             offset += static_cast<std::uint32_t>(mesh.vertices.size());
         }
         pack.finish();
         result.triangles = upload(device, triangles, "triangle indices", metrics);
+        if (!face_ids.empty()) result.source_face_ids = upload(device, face_ids, "source face IDs", metrics);
     }
     return result;
 }

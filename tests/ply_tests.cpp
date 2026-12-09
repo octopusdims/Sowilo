@@ -7,6 +7,8 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <string_view>
+#include <utility>
 
 namespace {
 using namespace sowilo;
@@ -85,9 +87,32 @@ void loading(const std::filesystem::path &path) {
     write(path, fixture(false));
     const auto bare = load_ply(path);
     check(!bare.vertices[0].has_normal && !bare.vertices[0].has_uv, "absent attributes remain absent");
+    check(bare.source_face_ids.empty(), "unlabeled triangles require no source face IDs");
     write(path, fixture(true, true));
     rejects([&] { (void)load_ply(path); }, "zero area requires explicit policy");
     check(load_ply(path, {.discard_degenerate = true}).triangles.size() == 1, "discard removes only zero-area faces");
+    for (bool label_first : {false, true}) {
+        auto labeled = fixture(false, true);
+        constexpr std::string_view list = "property list uint8 int vertex_indices\n";
+        const auto first = labeled.size() - 26;
+        const auto valid = labeled.substr(first, 13);
+        const auto degenerate = labeled.substr(first + 13, 13);
+        labeled.resize(first);
+        labeled.replace(labeled.find("element face 2"), 14, "element face 3");
+        labeled.insert(labeled.find(list) + (label_first ? 0 : list.size()), "property int face_indices\n");
+        for (const auto &[record, id] :
+             std::array{std::pair{valid, 27u}, std::pair{degenerate, 90u}, std::pair{valid, 27u}}) {
+            if (label_first) little(labeled, id);
+            labeled += record;
+            if (!label_first) little(labeled, id);
+        }
+        write(path, labeled);
+        check(load_ply(path, {.discard_degenerate = true}).source_face_ids == std::vector<std::uint32_t>{27, 27},
+              "triangles retain shared authored face IDs after degenerate-face discard");
+        labeled[labeled.size() - (label_first ? 14 : 1)] = char(0xff);
+        write(path, labeled);
+        rejects([&] { (void)load_ply(path, {.discard_degenerate = true}); }, "negative signed face ID rejected");
+    }
     auto zero = fixture();
     const auto offset = zero.find("end_header\n") + 11;
     zero.replace(offset + 5 * 4, 4, std::string(4, '\0'));

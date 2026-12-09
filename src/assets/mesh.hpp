@@ -25,6 +25,8 @@ struct Mesh {
     bool preserve_normal_magnitude{};
     // Use canonical triangle coordinates when a face has no authored UVs.
     bool triangle_uvs{};
+    // An authored face ID per triangle. Multiple triangles may share one source face.
+    std::vector<std::uint32_t> source_face_ids;
 };
 
 } // namespace sowilo

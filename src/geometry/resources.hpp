@@ -28,6 +28,8 @@ struct GeometryResources {
     runes::Buffer<runes::float4> normals; // XYZ normal; W holds authored_normal_bit and authored_uv_bit.
     runes::Buffer<runes::float2> uvs;
     runes::Buffer<runes::uint3> triangles;
+    // Parallel to triangles when present; unlabeled meshes use their local primitive IDs.
+    runes::Buffer<std::uint32_t> source_face_ids;
     // affine_rows per instance; inverses are recomputed on upload.
     runes::Buffer<runes::float4> transforms, inverses;
     runes::Buffer<runes::float3> traversal_error;

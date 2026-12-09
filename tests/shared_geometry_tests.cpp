@@ -29,12 +29,14 @@ void many_instances(const Device &device) {
                      {.position = {2, 0, 0}, .uv = {1, 0}, .has_uv = true},
                      {.position = {0, 3, 0}, .uv = {0, 1}, .has_uv = true}};
     mesh.triangles.assign(65536, {0, 1, 2});
+    mesh.source_face_ids.assign(mesh.triangles.size(), 271u);
     host.meshes.push_back(mesh);
     host.instances.resize(65537);
     for (unsigned i = 0; i < host.instances.size(); ++i) host.instances[i].object_to_world(0, 3) = float(i % 100);
     // An emitting instance uses another mesh and must retain its own area and
     // hit identity despite the billions of implicit nonemitting triangles.
     mesh.triangles.resize(1);
+    mesh.source_face_ids.clear();
     host.meshes.push_back(mesh);
     host.emitters.push_back({"light", {2, 3, 4}, true});
     host.instances.push_back({.mesh_index = 1u, .emitter_index = 0u});
@@ -44,6 +46,11 @@ void many_instances(const Device &device) {
           "vertices are shared between all instances");
     check(geometry.triangles.size() == 65537 && geometry.triangle_count == 65537,
           "triangle storage counts only mesh definitions");
+    const auto face_ids = require(geometry.source_face_ids.download());
+    const auto offsets = require(geometry.instance_offsets.download());
+    check(face_ids.size() == geometry.triangle_count && face_ids[offsets[0] + 65535] == 271 &&
+              face_ids[offsets[65536] + 65535] == 271 && face_ids[offsets[65537]] == 0,
+          "face IDs use shared triangle offsets and unlabeled meshes use local primitive IDs");
     check(geometry.transforms.size() == host.instances.size() * 3 &&
               geometry.traversal_error.size() == host.instances.size(),
           "transforms and traversal bounds scale only with instance count");

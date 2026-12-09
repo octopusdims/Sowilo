@@ -23,6 +23,7 @@ struct Header {
     std::vector<Property> properties;
     unsigned vertex_stride{}, count_bytes{};
     bool signed_indices{};
+    bool face_ids{}, signed_face_ids{}, face_ids_first{};
     bool normals{}, uvs{};
 };
 std::uint32_t count(const std::string &text, const std::string &where) {
@@ -54,6 +55,15 @@ void parse_vertex_property(const std::vector<std::string> &words, const std::str
     result.vertex_stride += size;
 }
 void parse_face_property(const std::vector<std::string> &words, const std::string &at, Header &result) {
+    if (words.size() == 3 && words[2] == "face_indices") {
+        if (result.face_ids) fail(at, "duplicate face_indices property");
+        result.signed_face_ids = words[1] == "int" || words[1] == "int32";
+        if (!result.signed_face_ids && words[1] != "uint" && words[1] != "uint32")
+            fail(at, "face_indices requires a scalar int32 or uint32");
+        result.face_ids = true;
+        result.face_ids_first = !result.count_bytes;
+        return;
+    }
     if (result.count_bytes || words.size() != 5 || words[1] != "list" || words[4] != "vertex_indices")
         fail(at, "expected one vertex_indices face list");
     result.count_bytes = words[2] == "uchar" || words[2] == "uint8"   ? 1u
@@ -149,7 +159,8 @@ Mesh load_ply(const std::filesystem::path &path, PlyOptions options) {
     std::ifstream input(path, std::ios::binary);
     if (!input) fail(where, "cannot open PLY");
     const auto h = read_header(input, where);
-    const auto payload = std::uint64_t(h.vertices) * h.vertex_stride + std::uint64_t(h.faces) * (h.count_bytes + 12);
+    const auto face_stride = h.count_bytes + 12 + (h.face_ids ? 4 : 0);
+    const auto payload = std::uint64_t(h.vertices) * h.vertex_stride + std::uint64_t(h.faces) * face_stride;
     const auto offset = static_cast<std::uint64_t>(input.tellg());
     // Check the complete payload before allocating from untrusted counts.
     if (std::filesystem::file_size(path) != offset + payload)
@@ -159,6 +170,7 @@ Mesh load_ply(const std::filesystem::path &path, PlyOptions options) {
     mesh.preserve_normal_magnitude = options.preserve_normal_magnitude;
     mesh.vertices.resize(h.vertices);
     mesh.triangles.reserve(h.faces);
+    if (h.face_ids) mesh.source_face_ids.reserve(h.faces);
     records(input, h.vertices, h.vertex_stride, where, [&](std::uint32_t i, const char *record) {
         std::array<float, 8> values{};
         for (const auto &p : h.properties) {
@@ -179,21 +191,28 @@ Mesh load_ply(const std::filesystem::path &path, PlyOptions options) {
             (!std::isfinite(length(v.normal)) || (!options.preserve_normal_magnitude && !(length(v.normal) > 0))))
             fail(where, "invalid PLY source normal");
     });
-    records(input, h.faces, h.count_bytes + 12, where, [&](std::uint32_t, const char *record) {
+    records(input, h.faces, face_stride, where, [&](std::uint32_t, const char *record) {
+        const auto *list = record + (h.face_ids_first ? 4 : 0);
         const auto count =
-            h.count_bytes == 1 ? static_cast<unsigned char>(record[0]) : little_integer<std::uint32_t>(record);
+            h.count_bytes == 1 ? static_cast<unsigned char>(list[0]) : little_integer<std::uint32_t>(list);
         if (count != 3) fail(where, "PLY faces must be triangles");
+        const auto face_id = h.face_ids
+                                 ? little_integer<std::uint32_t>(record + (h.face_ids_first ? 0 : h.count_bytes + 12))
+                                 : 0u;
+        if (h.signed_face_ids && face_id > INT32_MAX) fail(where, "PLY face index must be nonnegative");
         std::array<std::uint32_t, 3> triangle;
         for (unsigned j = 0; j < 3; ++j) {
-            triangle[j] = little_integer<std::uint32_t>(record + h.count_bytes + 4 * j);
+            triangle[j] = little_integer<std::uint32_t>(list + h.count_bytes + 4 * j);
             if (triangle[j] >= h.vertices || (h.signed_indices && triangle[j] > INT32_MAX))
                 fail(where, "PLY vertex index is out of bounds");
         }
         if (degenerate_triangle(mesh.vertices[triangle[0]].position, mesh.vertices[triangle[1]].position,
                                 mesh.vertices[triangle[2]].position)) {
             if (!options.discard_degenerate) fail(where, "degenerate PLY triangle; explicit discard policy required");
-        } else
+        } else {
             mesh.triangles.push_back(triangle);
+            if (h.face_ids) mesh.source_face_ids.push_back(face_id);
+        }
     });
     if (mesh.triangles.empty()) fail(where, "PLY contains no nondegenerate triangles");
     return mesh;

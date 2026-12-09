@@ -176,6 +176,9 @@ binary little-endian PLY triangles directly. The supported schema has vertex
 then face elements, float32/float64 positions, optional complete normal/UV
 attributes, and uint8/uint32 list counts with int32/uint32 vertex indices.
 UV names `u/v`, `s/t`, `texture_u/texture_v` and `texture_s/texture_t` are accepted.
+Optional scalar `face_indices` (int32 or uint32) may precede or follow the
+index list. Values are nonnegative source polygon IDs, shared by instances
+and kept aligned with retained triangles when degenerate faces are discarded.
 Other properties, ASCII/big-endian files and polygons are rejected explicitly.
 PLY uses the same `normal` modes as OBJ. Optional `"degenerate":"discard"`
 removes strictly zero-area triangles; the default is `"reject"`. Discard uses
