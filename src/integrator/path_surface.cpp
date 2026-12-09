@@ -138,7 +138,9 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             if (!scene.has_medium_interfaces) return parameters;
             Var adjusted{parameters};
             const auto boundary = scene.instance_media->read(hit.instance_index);
-            if_(((extract<3>(boundary) & 1u) != 0u) & (parameters.kind == material_tag(MaterialKind::Dielectric)),
+            const auto refracts = (parameters.kind == material_tag(MaterialKind::Dielectric)) |
+                                  (parameters.kind == material_tag(MaterialKind::DielectricDiffuseTransmission));
+            if_(((extract<3>(boundary) & 1u) != 0u) & refracts,
                 [&] { adjusted.eta = bitcast<float>(extract<2>(boundary)); });
             return adjusted;
         }();

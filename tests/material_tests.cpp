@@ -488,6 +488,59 @@ void transmission_values(Device &device) {
     host.materials[1].transmittance_texture = ColorTextureRef{0u};
     rejects([&] { (void)upload_scene_materials(device, host); }, "type");
 }
+void glass_diffuse_values(Device &device) {
+    HostScene host;
+    Material water{.kind = MaterialKind::DielectricDiffuseTransmission, .roughness = 0.f, .ior = 1.5f};
+    water.transmittance = {.2f, .3f, .4f};
+    water.diffuse_scale = .5f;
+    host.materials.push_back(water);
+    water.roughness = .2f;
+    host.materials.push_back(water);
+    const auto materials = upload_scene_materials(device, host);
+    auto output = device.create_buffer<float4>(4);
+    Kernel1D kernel = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const Float3 n = float3{0, 0, 1};
+        const Float3 below = float3{0, 0, -1};
+        const sowilo::dsl::Surface surface{Float3{float3{}}, n, n, n};
+        const auto modes = materials.bsdf_candidates;
+        const auto smooth = material_parameters(materials, UInt{0u}, surface);
+        const auto evaluation = evaluate_bsdf(smooth, surface, below, TransportMode::Radiance, modes);
+        out.write(0u, pack(evaluation.f, evaluation.pdf.value));
+        const auto reflection = sample_bsdf(smooth, surface, Float{0.f}, Float{0.f}, Float{0.f},
+                                            TransportMode::Radiance, modes);
+        out.write(1u, make_float4(extract<0>(reflection.weight), reflection.pdf.value,
+                                 cast<float>(is_delta(reflection)), extract<2>(reflection.wi)));
+        const auto diffuse = sample_bsdf(smooth, surface, Float{.99f}, Float{0.f}, Float{0.f},
+                                         TransportMode::Radiance, modes);
+        out.write(2u, pack(diffuse.weight, cast<float>(transmits(diffuse))));
+        const auto rough = material_parameters(materials, UInt{1u}, surface);
+        const auto wi = normalized(Float3{float3{.3f, 0, -1}});
+        const auto glass = evaluate_dielectric(rough, surface, wi);
+        const auto both = evaluate_bsdf(rough, surface, wi, TransportMode::Radiance, modes);
+        out.write(3u, pack(both.f - glass.f, both.pdf.value - glass.pdf.value / 1.2f));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    constexpr float inv_pi = 1.f / std::numbers::pi_v<float>;
+    constexpr float glass_probability = 1.f / 1.2f;
+    for (unsigned channel = 0; channel < 3; ++channel) {
+        const auto t = (.2f + .1f * channel) * .5f;
+        near(actual[0][channel], t * inv_pi, "smooth glass retains continuous Lambertian transmission");
+        near(actual[2][channel], t / (1.f - glass_probability), "diffuse whole-material sample weight");
+        near(actual[3][channel], t * inv_pi, "rough glass and back diffuse add without renormalizing contributions");
+    }
+    near(actual[0][3], (1.f - glass_probability) * inv_pi, "continuous PDF excludes the smooth glass delta");
+    near(actual[1][0], 1.2f, "glass delta weight compensates its branch probability");
+    near(actual[1][1], .04f * glass_probability, "Fresnel reflection retains total delta probability");
+    near(actual[1][2], 1.f, "smooth glass reflection remains discrete");
+    near(actual[1][3], 1.f, "smooth glass reflection stays on the incident side");
+    near(actual[2][3], 1.f, "back diffuse transmits");
+    near(actual[3][3], (1.f - glass_probability) * inv_pi / std::sqrt(1.09f), "rough proposal density adds");
+}
 void layered_values(Device &device) {
     HostScene host;
     Material diffuse{.kind = MaterialKind::CoatedDiffuse, .roughness = 0};
@@ -762,18 +815,22 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
                                MaterialKind::Conductor,       MaterialKind::Dielectric,
                                MaterialKind::CoatedDiffuse,   MaterialKind::DiffuseTransmission,
                                MaterialKind::CoatedConductor, MaterialKind::Interface,
-                               MaterialKind::ThinDielectric,  MaterialKind::Mix};
+                               MaterialKind::ThinDielectric,  MaterialKind::Mix,
+                               MaterialKind::DielectricDiffuseTransmission};
     HostScene host;
     for (auto kind : kinds)
         host.materials.push_back(
             Material{.kind = kind, .color = {.6f, .7f, .8f}, .eta = {.2f, .5f, .9f}, .k = {3, 3, 3}, .roughness = .3f});
-    host.materials.back().first_material = 0;
-    host.materials.back().second_material = 8;
-    host.materials.back().mix_amount = .25f;
+    auto &mix = host.materials[9];
+    mix.first_material = 0;
+    mix.second_material = 8;
+    mix.mix_amount = .25f;
+    host.materials[10].transmittance = {.2f, .4f, .6f};
     const auto materials = upload_scene_materials(device, host);
     const auto coefficients = require(materials.coefficients.download());
     for (unsigned i = 0; i != kinds.size(); ++i)
-        check(coefficients[i].kind == i && material_tag(kinds[i]) == i, "stable uploaded MaterialKind tag");
+        check(coefficients[i].kind == material_tag(kinds[i]) && material_tag(kinds[i]) == (i < 10 ? i : i + 1),
+              "stable uploaded MaterialKind tag");
     constexpr unsigned count = kinds.size() * 2, rows = 4;
     auto actual = device.create_buffer<float4>(count * rows), expected = device.create_buffer<float4>(count * rows);
     auto decoded = device.create_buffer<uint2>(count);
@@ -826,6 +883,10 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
             case MaterialKind::DiffuseTransmission:
                 evaluation.store(evaluate_diffuse_transmission(material, surface, wi, mode));
                 scatter.store(sample_diffuse_transmission(material, surface, draw, u, v, mode));
+                break;
+            case MaterialKind::DielectricDiffuseTransmission:
+                evaluation.store(evaluate_dielectric_diffuse_transmission(material, surface, wi, mode));
+                scatter.store(sample_dielectric_diffuse_transmission(material, surface, draw, u, v, mode));
                 break;
             case MaterialKind::ThinDielectric:
                 scatter.store(sample_thin_dielectric(material, surface, draw));
@@ -1056,6 +1117,11 @@ void candidate_budget_contract(Device &device) {
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        if (argc > 2 && std::string_view{argv[2]} == "glass_diffuse") {
+            glass_diffuse_values(device);
+            std::cout << checks << " glass and diffuse transmission checks passed\n";
+            return 0;
+        }
         if (argc > 2 && std::string_view{argv[2]} == "candidates") {
             candidate_budget_contract(device);
             return 0;
@@ -1079,6 +1145,7 @@ int main(int argc, char **argv) {
         image_values(device);
         mip_values(device);
         transmission_values(device);
+        glass_diffuse_values(device);
         layered_values(device);
         extended_materials(device);
         material_dispatch_contract(device);

@@ -117,6 +117,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
             if_(bindings.remap_roughness, [&] { alpha.store(roughness * roughness); });
             const auto kind = coefficients.kind;
             if_(((kind == material_tag(MaterialKind::Conductor)) | (kind == material_tag(MaterialKind::Dielectric)) |
+                 (kind == material_tag(MaterialKind::DielectricDiffuseTransmission)) |
                  (kind == material_tag(MaterialKind::CoatedDiffuse)) |
                  (kind == material_tag(MaterialKind::CoatedConductor))) &
                     (source_roughness == 0.f),
@@ -190,7 +191,8 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
         });
     }
     if (has_feature(materials.features, MaterialFeature::DiffuseTransmission))
-        if_(result.kind.load() == material_tag(MaterialKind::DiffuseTransmission), [&] {
+        if_((result.kind.load() == material_tag(MaterialKind::DiffuseTransmission)) |
+                (result.kind.load() == material_tag(MaterialKind::DielectricDiffuseTransmission)), [&] {
             const auto transmission = materials.transmission->read(index);
             Var<runes::float3> transmittance = transmission.color;
             if (has_feature(materials.features, MaterialFeature::TextureGraph)) {

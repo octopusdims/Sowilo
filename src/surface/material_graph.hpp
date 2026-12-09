@@ -71,12 +71,13 @@ inline MaterialGraph inspect_material_graph(const std::vector<Material> &materia
             bool delta = false;
             bool continuous = m.kind == MaterialKind::Matte || m.kind == MaterialKind::Plastic ||
                               m.kind == MaterialKind::DiffuseTransmission;
-            if (m.kind == MaterialKind::Dielectric || m.kind == MaterialKind::Conductor) {
-                if (m.kind == MaterialKind::Dielectric) eta = m.ior;
+            const bool glass_diffuse = m.kind == MaterialKind::DielectricDiffuseTransmission;
+            if (m.kind == MaterialKind::Dielectric || m.kind == MaterialKind::Conductor || glass_diffuse) {
+                if (m.kind != MaterialKind::Conductor) eta = m.ior;
                 const bool index_matched = eta == 1.;
-                continuous = !index_matched &&
+                continuous = glass_diffuse || (!index_matched &&
                              (m.roughness > 0.f || m.roughness_texture || m.u_roughness.value_or(0.f) > 0.f ||
-                              m.v_roughness.value_or(0.f) > 0.f || m.u_roughness_texture || m.v_roughness_texture);
+                              m.v_roughness.value_or(0.f) > 0.f || m.u_roughness_texture || m.v_roughness_texture));
                 delta = index_matched || m.roughness == 0.f || m.roughness_texture.has_value() ||
                         m.u_roughness == 0.f || m.v_roughness == 0.f || m.u_roughness_texture.has_value() ||
                         m.v_roughness_texture.has_value();

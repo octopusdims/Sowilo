@@ -23,7 +23,7 @@ inline void validate_material(const Material &material) {
               material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission ||
               material.kind == MaterialKind::CoatedConductor || material.kind == MaterialKind::Interface ||
               material.kind == MaterialKind::ThinDielectric || material.kind == MaterialKind::Mix ||
-              material.kind == MaterialKind::Layered,
+              material.kind == MaterialKind::Layered || material.kind == MaterialKind::DielectricDiffuseTransmission,
           where, "unsupported material kind");
     for (const auto &slab : material.slabs) {
         valid(std::isfinite(slab.thickness) && slab.thickness >= 0.f, where,
@@ -33,7 +33,8 @@ inline void validate_material(const Material &material) {
     }
     const bool conductor = material.kind == MaterialKind::Conductor;
     const bool thin = material.kind == MaterialKind::ThinDielectric;
-    const bool dielectric = material.kind == MaterialKind::Dielectric || thin;
+    const bool glass_diffuse = material.kind == MaterialKind::DielectricDiffuseTransmission;
+    const bool dielectric = material.kind == MaterialKind::Dielectric || thin || glass_diffuse;
     const bool anisotropic =
         material.u_roughness || material.v_roughness || material.u_roughness_texture || material.v_roughness_texture;
     valid(!anisotropic || material.kind == MaterialKind::Plastic || material.kind == MaterialKind::Conductor ||
@@ -64,7 +65,7 @@ inline void validate_material(const Material &material) {
         valid(spectral_curve_maximum(*material.color_spectrum) <= 1.f, where, "reflectance spectrum must be in [0,1]");
     }
     if (material.transmittance_spectrum) {
-        valid(diffuse_transmission && !material.transmittance_texture, where,
+        valid((diffuse_transmission || glass_diffuse) && !material.transmittance_texture, where,
               "transmittance spectrum requires diffuse transmission without a transmittance texture");
         validate_curve(*material.transmittance_spectrum, "transmittance");
         valid(spectral_curve_maximum(*material.transmittance_spectrum) <= 1.f, where,
@@ -115,9 +116,9 @@ inline void validate_material(const Material &material) {
         valid(!material.conductor_reflectance || reflectance(material.color), where,
               "conductor reflectance must stay in [0,1]");
     }
-    valid(diffuse_transmission || !material.transmittance_texture, where,
+    valid(diffuse_transmission || glass_diffuse || !material.transmittance_texture, where,
           "transmittance requires diffuse transmission");
-    if (diffuse_transmission) {
+    if (diffuse_transmission || glass_diffuse) {
         valid(reflectance(material.transmittance), where, "transmittance must be finite and in [0,1]");
         valid(std::isfinite(material.diffuse_scale) && material.diffuse_scale >= 0.f, where,
               "diffuse scale must be finite and nonnegative");

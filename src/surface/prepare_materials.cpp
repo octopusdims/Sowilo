@@ -86,11 +86,12 @@ struct MaterialPreparation::Impl {
             const auto where = "material '" + material.name + "'";
             const bool conductor = material.kind == MaterialKind::Conductor;
             const bool thin = material.kind == MaterialKind::ThinDielectric;
-            const bool dielectric = material.kind == MaterialKind::Dielectric || thin;
+            const bool glass_diffuse = material.kind == MaterialKind::DielectricDiffuseTransmission;
+            const bool dielectric = material.kind == MaterialKind::Dielectric || thin || glass_diffuse;
             const bool coated_conductor = material.kind == MaterialKind::CoatedConductor;
             const bool metal = conductor || coated_conductor;
             const bool coated = material.kind == MaterialKind::CoatedDiffuse || coated_conductor;
-            const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission;
+            const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission || glass_diffuse;
             const bool anisotropic = material.u_roughness || material.v_roughness || material.u_roughness_texture ||
                                      material.v_roughness_texture;
             enable(anisotropic, MaterialFeature::Anisotropic);

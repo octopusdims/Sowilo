@@ -285,6 +285,11 @@ is applied before accumulation and is separate from display tone mapping.
 
 ## Material and environment semantics
 
+`dielectricdiffusetransmission` combines a dielectric interface with a
+diffuse transmission lobe using `ior`, `roughness`, `transmittance` and
+`scale`. Transmittance defaults to black. The roughness and transmittance
+parameters also accept texture inputs.
+
 `camera_environment` uses the same image, projection, scale and rotation
 fields as `environment`. It supplies primary misses without adding a light
 or changing the lighting PDF. Omit it to show the lighting environment on

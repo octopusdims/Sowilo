@@ -53,6 +53,12 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
     } else if (type == "thindielectric") {
         fields(surface, {"id", "type", "ior", "alpha_texture", "normal_texture", "bump_texture"}, where);
         return MaterialKind::ThinDielectric;
+    } else if (type == "dielectricdiffusetransmission") {
+        fields(surface,
+               {"id", "type", "ior", "roughness", "roughness_texture", "remap_roughness", "transmittance",
+                "transmittance_texture", "scale", "alpha_texture", "normal_texture", "bump_texture"},
+               where);
+        return MaterialKind::DielectricDiffuseTransmission;
     } else if (type == "layered") {
         fields(surface, {"id", "type", "interfaces", "slabs", "alpha_texture", "normal_texture", "bump_texture"},
                where);
@@ -86,7 +92,9 @@ MaterialGraph SceneParser::parse_materials() {
         if (material.kind == MaterialKind::DiffuseTransmission) material.color = {.25f, .25f, .25f};
         if (surface.contains("color"))
             read_color_parameter(surface, "color", where, material.color, material.color_spectrum, true);
-        if (material.kind == MaterialKind::DiffuseTransmission) {
+        const bool glass_diffuse = material.kind == MaterialKind::DielectricDiffuseTransmission;
+        if (material.kind == MaterialKind::DiffuseTransmission || glass_diffuse) {
+            if (glass_diffuse) material.transmittance = {};
             if (surface.contains("transmittance"))
                 read_color_parameter(surface, "transmittance", where, material.transmittance,
                                      material.transmittance_spectrum, true);
@@ -108,7 +116,7 @@ MaterialGraph SceneParser::parse_materials() {
             material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::CoatedConductor;
         const bool metal = material.kind == MaterialKind::Conductor || material.kind == MaterialKind::CoatedConductor;
         material.roughness = scalar(surface, "roughness",
-                                    metal || material.kind == MaterialKind::Dielectric ? 0.f
+                                    metal || material.kind == MaterialKind::Dielectric || glass_diffuse ? 0.f
                                     : coated                                           ? .1f
                                                                                        : .5f,
                                     where);
