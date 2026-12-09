@@ -140,7 +140,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         const auto velocity = camera_settings.velocity;
         if (!is_zero(velocity)) origin.store(origin.load() + scale(Float3{(velocity)}, time.load()));
         constexpr auto unit_throughput = [] {
-            if constexpr (spectral_mode)
+            if constexpr (std::is_same_v<Color, float>)
                 return 1.f;
             else
                 return runes::float3{1, 1, 1};
