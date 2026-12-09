@@ -6,7 +6,8 @@ namespace sowilo::path_tracing {
 
 template <class Color>
 void record_volume(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
-                   const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed) {
+                   const Hit &hit, F ray_limit, const path_sampling::BounceSamples &random,
+                   Var<std::uint32_t> &volume_shadow_seed) {
     const auto &materials = context.resources.materials;
     const auto &volumes = context.resources.volumes;
     const auto &lights = context.resources.lights;
@@ -40,7 +41,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
         sampler.event("volume");
         const auto volume_seed = sampler.next_raw();
         volume_shadow_seed.store(sampler.next_raw());
-        Var<float> distance = ray_max;
+        Var<float> distance = ray_limit;
         if_(hit.hit, [&] { distance.store(hit.t); });
         Var<Color> segment_emission = Color{};
         volume::Collision collision;
@@ -161,9 +162,9 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
     }
 }
 
-template void record_volume(const PathContext &, const PathRecordRefs &, const PathStateRefs &, const Hit &,
+template void record_volume(const PathContext &, const PathRecordRefs &, const PathStateRefs &, const Hit &, F,
                             const path_sampling::BounceSamples &, Var<std::uint32_t> &);
 template void record_volume(const PathContext &, const PathRecordRefs &, const BasicPathStateRefs<float> &,
-                            const Hit &, const path_sampling::BounceSamples &, Var<std::uint32_t> &);
+                            const Hit &, F, const path_sampling::BounceSamples &, Var<std::uint32_t> &);
 
 } // namespace sowilo::path_tracing

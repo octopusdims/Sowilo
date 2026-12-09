@@ -45,11 +45,13 @@ void rays(runes::Device &device) {
                 camera.horizontal_flip = flipped;
                 camera.lens_radius = lens ? .5f : 0.f;
                 camera.focal_distance = 10.f;
+                camera.clipping_range = std::array{2.f, 14.f};
                 if (cropped) camera.screen_window = std::array<float, 4>{-.5f, 1.5f, -.25f, 1.f};
                 const auto data = perspective_data(camera);
                 const auto buffer = require(device.create_buffer<float4>(std::span{data}));
+                auto bounds = device.create_buffer<float2>(count);
                 Kernel1D kernel = [&](BufferRead<float4> random, BufferWrite<float4> origin,
-                                      BufferWrite<float3> direction) {
+                                      BufferWrite<float3> direction, BufferWrite<float2> ray_bounds) {
                     const auto id = dispatch_id().x;
                     const auto s = random.read(id);
                     const auto ray =
@@ -57,13 +59,16 @@ void rays(runes::Device &device) {
                                              extract<0>(s), extract<1>(s), lens, extract<2>(s), extract<3>(s));
                     origin.write(id, sowilo::dsl::pack(ray.ray.origin, ray.cone_spread));
                     direction.write(id, ray.ray.direction);
+                    const auto clipped = sowilo::dsl::clip_camera_ray(ray.ray, CameraKind::Perspective, buffer);
+                    ray_bounds.write(id, sowilo::dsl::make_float2(clipped.t_min, clipped.t_max));
                 };
                 const auto pipeline = require(device.compile(kernel));
                 CommandEncoder commands;
-                require(commands.dispatch(pipeline(input, origins, directions), count, 64u));
+                require(commands.dispatch(pipeline(input, origins, directions, bounds), count, 64u));
                 require(require(device.submit(std::move(commands))).wait());
                 const auto o = require(origins.download());
                 const auto d = require(directions.download());
+                const auto ranges = require(bounds.download());
                 double mean_x = 0., mean_y = 0., radius_squared = 0.;
                 for (unsigned i = 0; i < count; ++i) {
                     const auto u = (i % width + samples[i][0]) / width,
@@ -74,6 +79,8 @@ void rays(runes::Device &device) {
                     const Vec3 origin{o[i][0], o[i][1], o[i][2]}, direction{d[i][0], d[i][1], d[i][2]};
                     near(o[i][3], cropped ? .25f : 2.f / height, "screen-window pixel footprint");
                     near(length(direction), 1.f, "camera ray is normalized");
+                    near((origin + direction * ranges[i][0])[2], camera.position[2] + 2.f, "near clip plane");
+                    near((origin + direction * ranges[i][1])[2], camera.position[2] + 14.f, "far clip plane");
                     if (!lens) {
                         near(origin, camera.position, "pinhole origin");
                         near(direction, checked_normalize({fx, fy, 1}), "pinhole crop and horizontal orientation");

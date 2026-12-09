@@ -6,7 +6,7 @@
 #include <numbers>
 
 namespace sowilo {
-inline std::array<runes::float4, 5> perspective_data(const Camera &camera) {
+inline std::array<runes::float4, 6> perspective_data(const Camera &camera) {
     validate_camera(camera);
     const auto forward = checked_normalize(camera.target - camera.position);
     const auto right = checked_normalize(cross(camera.up, forward));
@@ -17,11 +17,13 @@ inline std::array<runes::float4, 5> perspective_data(const Camera &camera) {
                              ? std::tan(camera.fov_degrees * std::numbers::pi_v<float> / 360.f)
                              : 0.f;
     const auto window = camera.screen_window.value_or(std::array<float, 4>{});
+    const auto clipping = camera.clipping_range.value_or(std::array<float, 2>{0.f, ray_max});
     return {runes::float4{camera.position[0], camera.position[1], camera.position[2], tangent},
             runes::float4{forward[0], forward[1], forward[2], camera.lens_radius},
             runes::float4{horizontal[0], horizontal[1], horizontal[2], camera.focal_distance},
             runes::float4{up[0], up[1], up[2], camera.screen_window ? 1.f : 0.f},
-            runes::float4{window[0], window[1], window[2], window[3]}};
+            runes::float4{window[0], window[1], window[2], window[3]},
+            runes::float4{clipping[0], clipping[1], 0.f, 0.f}};
 }
 } // namespace sowilo
 
@@ -48,6 +50,14 @@ struct CameraSample {
     Float cone_spread;
     Float cone_width = 0.f;
 };
+inline Ray clip_camera_ray(const Ray &ray, CameraKind kind, BufferRead<runes::float4> camera) {
+    const auto planes = camera.read(5u);
+    if (kind == CameraKind::Orthographic)
+        return {ray.origin, ray.direction, extract<0>(planes), extract<1>(planes)};
+    const auto axial_cosine = dot3(ray.direction, xyz(camera.read(1u)));
+    return {ray.origin, ray.direction, minimum(extract<0>(planes) / axial_cosine, ray_max),
+            minimum(extract<1>(planes) / axial_cosine, ray_max)};
+}
 inline CameraSample perspective_ray(BufferRead<runes::float4> camera, U x, U y, U width, U height, F jitter_x,
                                     F jitter_y, bool thin_lens = false, F lens_u = Float{.5f}, F lens_v = Float{.5f}) {
     const auto origin_tangent = camera.read(0u), forward_lens = camera.read(1u);

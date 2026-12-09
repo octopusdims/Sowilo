@@ -139,6 +139,12 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         Var<runes::float3> origin = primary.ray.origin, direction = primary.ray.direction;
         const auto velocity = camera_settings.velocity;
         if (!is_zero(velocity)) origin.store(origin.load() + scale(Float3{(velocity)}, time.load()));
+        const auto primary_segment = camera_settings.clipping_range
+                                         ? clip_camera_ray(primary.ray, camera_settings.kind, camera)
+                                         : primary.ray;
+        if (camera_settings.clipping_range)
+            origin.store(origin.load() + scale(primary.ray.direction, primary_segment.t_min));
+        const auto clipped_origin = origin.load();
         constexpr auto unit_throughput = [] {
             if constexpr (std::is_same_v<Color, float>)
                 return 1.f;
@@ -149,6 +155,8 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         Var<float> eta_scale = 1.f;
         Var<std::uint32_t> medium = camera_medium;
         Var<float> cone_width = primary.cone_width, cone_spread = primary.cone_spread;
+        if (camera_settings.clipping_range)
+            cone_width.store(cone_width.load() + primary_segment.t_min * primary.cone_spread);
         Var<runes::float3> previous_position = runes::float3{};
         Var<runes::float3> finite_selection_reference = runes::float3{};
         PdfState previous_pdf{solid_angle_pdf(Float{0.f})};
@@ -185,12 +193,22 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                [&] {
                    const auto random =
                        path_sampling::sample_bounce(sampler, has_feature(materials.features, MaterialFeature::Cutouts));
+                   Var<float> ray_limit = ray_max;
+                   // Interface-only crossings retain the primary far plane.
+                   if (camera_settings.clipping_range)
+                       if_(bounce.load() == 0u, [&] {
+                           const auto forward = Float3{checked_normalize(camera_settings.target -
+                                                                        camera_settings.position)};
+                           const auto traveled = dot3(origin.load() - clipped_origin, forward) /
+                                                 dot3(primary.ray.direction, forward);
+                           ray_limit.store(maximum(0.f, primary_segment.t_max - primary_segment.t_min - traveled));
+                       });
                    const auto hit = trace_accepted(scene, materials,
-                                                   Ray{origin.load(), direction.load(), Float{0.f}, Float{ray_max}},
+                                                   Ray{origin.load(), direction.load(), Float{0.f}, ray_limit.load()},
                                                    cone_width.load(), cone_spread.load(), random.cutout_raw.load(),
                                                    shutter);
                    Var<std::uint32_t> volume_shadow_seed = 0u;
-                   record_volume(context, record, state, hit, random, volume_shadow_seed);
+                   record_volume(context, record, state, hit, ray_limit.load(), random, volume_shadow_seed);
                    if_(!hit.hit, [&] {
                        if (lights.count) {
                            Var<float> weight = 1.f;

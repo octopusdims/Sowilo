@@ -29,8 +29,9 @@ inline auto record_primary_aov_kernel(const GeometryResources &scene,
         }
         auto sample = camera_ray(settings.kind, camera_buffer, index % width, index / width, UInt{width}, UInt{height},
                                  Float{.5f}, Float{.5f});
-        const Ray ray{sample.ray.origin + Float3{(settings.velocity * time)}, sample.ray.direction, sample.ray.t_min,
-                      sample.ray.t_max};
+        const auto bounds = settings.clipping_range ? clip_camera_ray(sample.ray, settings.kind, camera_buffer)
+                                                    : sample.ray;
+        const Ray ray{bounds.origin + Float3{(settings.velocity * time)}, bounds.direction, bounds.t_min, bounds.t_max};
         const auto hit = trace_scene(scene_template, ray, shutter);
         positions.write(index, pack(Float3{runes::float3{}}, hit.t));
         geometric_normals.write(index, runes::float3{});

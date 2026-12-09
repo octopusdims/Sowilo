@@ -98,7 +98,8 @@ inline auto record_path_kernel(const PathContext &context) {
 
 template <class Color>
 void record_volume(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
-                   const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
+                   const Hit &hit, F ray_limit, const path_sampling::BounceSamples &random,
+                   Var<std::uint32_t> &volume_shadow_seed);
 template <class Color>
 void record_surface(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
                     const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);

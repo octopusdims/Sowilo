@@ -253,6 +253,11 @@ the uploaded vertices a second time. Normals and radiance are not unit-scaled.
 
 ## Camera
 
+`clipping_range` sets near and far depth along the forward axis in scene
+units for perspective and orthographic cameras. Both must be finite, with
+`0 <= near < far`. It affects primary and geometry AOV rays. Omitting it
+retains the normal ray interval. Panorama cameras reject this option.
+
 Perspective cameras use `origin`, `target`, `up` and `fov` in degrees. The
 default right axis is `cross(up, forward)`; `horizontal_flip: true` reverses
 it without reversing the vertical axis. By default `fov` is vertical and the

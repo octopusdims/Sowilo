@@ -80,7 +80,7 @@ void SceneParser::parse_camera() {
     const auto camera_where = root + "/camera";
     fields(camera,
            {"type", "origin", "target", "up", "fov", "horizontal_flip", "screen_window", "lens_radius",
-            "focal_distance", "medium", "scale", "shutter_open", "shutter_close", "velocity"},
+            "focal_distance", "medium", "scale", "shutter_open", "shutter_close", "velocity", "clipping_range"},
            camera_where);
     const auto camera_type = word(camera, "type", camera_where);
     if (camera_type == "orthographic")
@@ -103,6 +103,11 @@ void SceneParser::parse_camera() {
     scene.camera.horizontal_flip = flag(camera, "horizontal_flip", false, camera_where);
     if (camera.contains("screen_window"))
         scene.camera.screen_window = array<4>(camera.at("screen_window"), camera_where + "/screen_window");
+    if (camera.contains("clipping_range")) {
+        auto range = array<2>(camera.at("clipping_range"), camera_where + "/clipping_range");
+        for (auto &distance : range) distance *= scene.source_meters_per_unit;
+        scene.camera.clipping_range = range;
+    }
     scene.camera.lens_radius = scalar(camera, "lens_radius", 0.f, camera_where) * scene.source_meters_per_unit;
     scene.camera.focal_distance = scalar(camera, "focal_distance", 1e6f, camera_where) * scene.source_meters_per_unit;
     if (camera_type == "pinhole" && scene.camera.lens_radius != 0.f)

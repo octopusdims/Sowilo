@@ -21,6 +21,8 @@ struct Camera {
     float orthographic_scale{2.f};
     float shutter_open{}, shutter_close{};
     Vec3 velocity{};
+    // Axial distances in metres from the camera plane.
+    std::optional<std::array<float, 2>> clipping_range;
 };
 
 inline void validate_camera(const Camera &camera) {
@@ -34,6 +36,12 @@ inline void validate_camera(const Camera &camera) {
         throw std::invalid_argument("lens radius requires a perspective camera");
     if (camera.kind == CameraKind::Panorama && camera.screen_window)
         throw std::invalid_argument("panorama camera does not support screen_window");
+    if (camera.clipping_range) {
+        const auto [near, far] = *camera.clipping_range;
+        if (camera.kind == CameraKind::Panorama || !std::isfinite(near) || !std::isfinite(far) ||
+            near < 0.f || far <= near)
+            throw std::invalid_argument("camera clipping requires ordered finite planes on a non-panorama camera");
+    }
     if (!std::isfinite(camera.shutter_open) || !std::isfinite(camera.shutter_close) ||
         camera.shutter_close < camera.shutter_open || !std::isfinite(camera.shutter_close - camera.shutter_open) ||
         !finite(camera.velocity) || !finite(camera.position + camera.velocity * camera.shutter_open) ||
