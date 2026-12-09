@@ -43,7 +43,7 @@ foreach(contract IN ITEMS renders mesh_boundaries absorption_primary)
 endforeach()
 sowilo_add_budgeted_test(sowilo.volume_light.${backend} RELEASE_TIMEOUT 600
     COMMAND sowilo_volume_light_tests ${backend} core)
-foreach(contract IN ITEMS boundary_thermal_material_proposal native_integration scattering_integration)
+foreach(contract IN ITEMS boundary_thermal_material_proposal native_integration scattering_integration direct_volume_scattering)
     sowilo_add_budgeted_test(sowilo.volume_light_${contract}.${backend} RELEASE_TIMEOUT 300
         COMMAND sowilo_volume_light_tests ${backend} ${contract})
 endforeach()

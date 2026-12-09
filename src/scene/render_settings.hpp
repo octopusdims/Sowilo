@@ -22,6 +22,7 @@ struct RenderSettings {
     TransmittanceKind transmittance{TransmittanceKind::ResidualRatio};
     bool volume_statistics{};
     ColorMode color_mode{ColorMode::Rgb};
+    bool volume_multiple_scattering{true};
     operator TransportSettings() const { return {transmittance, volume_statistics}; }
 };
 

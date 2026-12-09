@@ -1,5 +1,10 @@
 # Volume rendering
 
+The integrator setting `volume_multiple_scattering` defaults to `true`.
+Set it to `false` to include direct lighting at the first volume scatter
+and end that path there. Surface interactions can still precede the scatter.
+This option applies to the shared volume integrator across native backends.
+
 The volume pipeline reads `.nvdb` directly, or imports `.vdb` on the CPU and
 converts it with the official `createNanoGrid` interface. Both paths upload the
 prepared NanoVDB buffer without resampling or quantization. A cached

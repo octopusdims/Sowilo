@@ -45,7 +45,8 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"film", film_name(o.film)},
                        {"sampler", sampler_name(o.sampler)},
                        {"light_sampler", light_sampler_name(o.light_sampler)},
-                       {"transmittance", transmittance_name(o.transmittance)}};
+                       {"transmittance", transmittance_name(o.transmittance)},
+                       {"volume_multiple_scattering", o.volume_multiple_scattering}};
     if (o.color_mode == ColorMode::Spectral)
         configuration["spectral"] = {{"wavelength_range_nm", {spectral_lambda_min_nm, spectral_lambda_max_nm}},
                                      {"wavelength_sampler", "uniform"},

@@ -13,6 +13,10 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
     const auto &lights = context.resources.lights;
     const auto &light_sampler = context.resources.light_sampler;
     const auto &max_depth = context.settings.depth;
+    const auto multiple_scattering = context.settings.volume_multiple_scattering;
+    const auto mis_weight = [&](const dsl::Pdf &light, const dsl::Pdf &phase) {
+        return power_heuristic(light, multiple_scattering ? phase : solid_angle_pdf(Float{0.f}));
+    };
     auto &scene = state.scene;
     const auto shutter = state.shutter;
     const auto *spectral = state.spectral;
@@ -111,7 +115,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                                     radiance.store(radiance.load() + scale_path_color<Color>(
                                         throughput.load() * path_color<Color>(evaluation.value) *
                                             path_color<Color>(emitted.load()) * path_color<Color>(tr),
-                                        power_heuristic(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
+                                        mis_weight(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
                                 });
                         });
                 }
@@ -126,9 +130,16 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                                     radiance.store(radiance.load() + scale_path_color<Color>(
                                         throughput.load() * path_color<Color>(evaluation.value) *
                                             path_color<Color>(emitted),
-                                        power_heuristic(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
+                                        mis_weight(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
                                 });
                         });
+                }
+
+                // Direct-only volume shading terminates a sampled collision
+                // after next-event estimation. No phase proposal competes with it.
+                if (!multiple_scattering) {
+                    bounce.store(max_depth + 1u);
+                    return;
                 }
 
                 const auto wi =

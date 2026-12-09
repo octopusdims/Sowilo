@@ -646,13 +646,13 @@ void grid_sources(Device &device, unsigned count) {
     for (auto error : require(status.download())) check(error == 0, "grid source numerical failure");
 }
 
-void scattering_integration(Device &device) {
+void scattering_integration(Device &device, bool multiple = true) {
     auto host = source_scene();
     host.camera = {{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, .001f};
     host.media.push_back({.name = "fog", .kind = MediumKind::Homogeneous, .sigma_s = {.6f, .6f, .6f}});
     const VolumeBounds fog{{-1, -1, -1}, {1, 1, 1}};
     host.volumes.push_back({.medium_index = 1, .bounds = fog});
-    RenderSettings settings{.seed = 918, .depth = 1};
+    RenderSettings settings{.seed = 918, .depth = multiple ? 1u : 6u, .volume_multiple_scattering = multiple};
     auto geometry = upload_scene(device, host);
     auto resources = prepare_render_resources(device, host, settings);
     check(bool(resources.volumes.runtime), "renderer resources must use compact volume tables");
@@ -683,6 +683,28 @@ void scattering_integration(Device &device) {
     near(actual, expected, .035 * expected, "phase-vertex NEE and MIS disagree with single-scattering quadrature");
     std::cout << "single scattering reference=" << expected << " rendered=" << actual << '\n';
 }
+
+void direct_volume_scattering(Device &device) {
+    HostScene host;
+    host.camera = {{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, .001f};
+    host.media.push_back({.name = "water", .kind = MediumKind::Homogeneous, .sigma_s = {.6f, .6f, .6f}});
+    host.volumes.push_back({.medium_index = 0, .bounds = {{-1, -1, -1}, {1, 1, 1}}});
+    host.lights.push_back({.name = "sun", .kind = AnalyticLightKind::Directional,
+                           .direction = {0, 0, 1}, .intensity = {3, 3, 3}});
+    RenderSettings settings{.seed = 918, .depth = 6, .volume_multiple_scattering = false};
+    const auto geometry = upload_scene(device, host);
+    const auto resources = prepare_render_resources(device, host, settings);
+    PathRenderer renderer(device, geometry, resources, 4, 4, settings);
+    (void)renderer.render_batch(2048);
+    const auto film = renderer.film();
+    double actual = 0.;
+    for (unsigned i = 0; i < film.sums().size(); ++i) actual += film.average(i)[0] / film.sums().size();
+    // Both camera and shadow travel toward -Z. Their distances through the
+    // unit-depth slab sum to one metre regardless of the scattering position.
+    const double expected = .6 * std::exp(-.6) * 3. / (4 * std::numbers::pi);
+    near(actual, expected, .02 * expected, "direct volume mode differs from the single-scattering integral");
+    std::cout << "direct volume scattering reference=" << expected << " rendered=" << actual << '\n';
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -694,7 +716,8 @@ int main(int argc, char **argv) {
                 const std::string_view selection{argv[2]};
                 const bool production = std::string_view{name} == "boundary_thermal_material_proposal" ||
                                         std::string_view{name} == "native_integration" ||
-                                        std::string_view{name} == "scattering_integration";
+                                        std::string_view{name} == "scattering_integration" ||
+                                        std::string_view{name} == "direct_volume_scattering";
                 if (selection == "core" ? production : selection != name && selection != "all") return;
             }
             std::cout << name << " started" << std::endl;
@@ -713,6 +736,10 @@ int main(int argc, char **argv) {
         run("boundary_thermal_material_proposal", [&] { boundary_thermal_material_proposal(device); });
         if (native) run("native_integration", [&] { native_integration(device); });
         if (native) run("scattering_integration", [&] { scattering_integration(device); });
+        if (native) run("direct_volume_scattering", [&] {
+            direct_volume_scattering(device);
+            scattering_integration(device, false);
+        });
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

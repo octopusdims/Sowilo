@@ -63,6 +63,7 @@ void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     if (keep(cli_light_sampler)) o.light_sampler = scene.settings.light_sampler;
     if (keep(cli_transmittance)) o.transmittance = scene.settings.transmittance;
     if (keep(cli_volume_statistics)) o.volume_statistics = scene.settings.volume_statistics;
+    o.volume_multiple_scattering = scene.settings.volume_multiple_scattering;
     if (keep(cli_exposure)) o.tone.exposure_ev = scene.display.exposure_ev;
     if (keep(cli_tone)) o.tone.mapping = scene.display.mapping;
     if (keep(cli_aov)) o.aovs = scene.aovs;
