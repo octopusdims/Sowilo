@@ -237,47 +237,52 @@ std::array<ExpectedTracking, density_cases> grid_interval_certificates(const Dev
 }
 
 void grid_transmittance(const Device &device, const SpectralResources &spectra, const VolumeResources &volumes,
-                        const std::array<ExpectedTracking, density_cases> &expected, unsigned samples) {
-    for (const auto method : {TransmittanceKind::Delta, TransmittanceKind::Ratio, TransmittanceKind::ResidualRatio}) {
-        Kernel1D kernel = [&](BufferWrite<float4> out) {
+                        const std::array<ExpectedTracking, density_cases> &expected, unsigned samples,
+                        TransmittanceKind method, unsigned wavelength = wavelength_count) {
+    const auto groups = wavelength == wavelength_count ? density_cases : 2u;
+    Kernel1D kernel =
+        [&](BufferWrite<float4> out) {
             using namespace sowilo::dsl;
-            const auto lane = dispatch_id().x, group = lane / samples;
+            const auto lane = dispatch_id().x;
+            const auto group =
+                wavelength == wavelength_count ? lane / samples : wavelength + (lane / samples) * wavelength_count;
+            // Preserve each original ray's seed when selecting one wavelength.
+            const auto original_lane = group * samples + lane % samples;
             const auto ray = grid_ray(group);
             const SpectralContext spectral{spectra, {grid_wavelength(group)}};
             Var<unsigned> invalid = 0u;
             volume::QueryStatistics queries;
             const auto value = volume::transmittance(volumes, ray.origin, ray.direction, Float{ray_length},
-                                                     sampling::pcg_hash(lane + 239u), invalid, UInt{0u}, method,
-                                                     {.roulette = false, .statistics = &queries}, &spectral);
+                                                     sampling::pcg_hash(original_lane + 239u), invalid, UInt{0u},
+                                                     method, {.roulette = false, .statistics = &queries}, &spectral);
             out.write(lane, make_float4(extract<0>(value), extract<2>(value), cast<float>(invalid.load()),
                                         cast<float>(queries.extinction_queries.load())));
         };
-        const auto values = run(device, kernel, density_cases * samples);
-        for (unsigned group = 0; group < density_cases; ++group) {
-            const auto ref = expected[group];
-            const double variance = method == TransmittanceKind::Delta   ? ref.dt_variance
-                                    : method == TransmittanceKind::Ratio ? ref.rt_variance
-                                                                         : ref.rrt_variance;
-            double sum = 0., square = 0., candidates = 0.;
-            for (unsigned i = 0; i < samples; ++i) {
-                const auto row = values[group * samples + i];
-                const double value = row[0];
-                check(std::isfinite(value) && value >= 0. && row[0] == row[1] && row[2] == 0.f,
-                      "spectral estimator failed or did not use one wavelength");
-                if (method == TransmittanceKind::Delta && value > 0.)
-                    near(value, std::exp(-.375), 1e-6, "DT must be binary after analytic overlap attenuation");
-                sum += value;
-                square += value * value;
-                candidates += row[3];
-            }
-            const double mean = sum / samples;
-            const double measured_variance = (square - sum * mean) / (samples - 1);
-            near(mean, ref.tr, 6. * std::sqrt(variance / samples) + 3e-5,
-                 "DT/RT/RRT mean disagrees with FP64 optical depth");
-            near(measured_variance, variance, .5 * variance + 3e-6,
-                 "DT/RT/RRT variance disagrees with Poisson moments");
-            check((candidates > 0.) == (variance > 0.), "analytic-only wavelengths changed the candidate query count");
+    const auto values = run(device, kernel, groups * samples);
+    for (unsigned local_group = 0; local_group < groups; ++local_group) {
+        const auto group = wavelength == wavelength_count ? local_group : wavelength + local_group * wavelength_count;
+        const auto ref = expected[group];
+        const double variance = method == TransmittanceKind::Delta   ? ref.dt_variance
+                                : method == TransmittanceKind::Ratio ? ref.rt_variance
+                                                                     : ref.rrt_variance;
+        double sum = 0., square = 0., candidates = 0.;
+        for (unsigned i = 0; i < samples; ++i) {
+            const auto row = values[local_group * samples + i];
+            const double value = row[0];
+            check(std::isfinite(value) && value >= 0. && row[0] == row[1] && row[2] == 0.f,
+                  "spectral estimator failed or did not use one wavelength");
+            if (method == TransmittanceKind::Delta && value > 0.)
+                near(value, std::exp(-.375), 1e-6, "DT must be binary after analytic overlap attenuation");
+            sum += value;
+            square += value * value;
+            candidates += row[3];
         }
+        const double mean = sum / samples;
+        const double measured_variance = (square - sum * mean) / (samples - 1);
+        near(mean, ref.tr, 6. * std::sqrt(variance / samples) + 3e-5,
+             "DT/RT/RRT mean disagrees with FP64 optical depth");
+        near(measured_variance, variance, .5 * variance + 3e-6, "DT/RT/RRT variance disagrees with Poisson moments");
+        check((candidates > 0.) == (variance > 0.), "analytic-only wavelengths changed the candidate query count");
     }
 }
 
@@ -440,10 +445,29 @@ void density(const Device &device, const SpectralResources &spectra, unsigned sa
     const auto volumes = fixture.upload(device);
     certified_cell_exit(device);
     const auto expected = grid_interval_certificates(device, spectra, fixture, volumes);
-    grid_transmittance(device, spectra, volumes, expected, samples);
+    for (const auto method : {TransmittanceKind::Delta, TransmittanceKind::Ratio, TransmittanceKind::ResidualRatio})
+        grid_transmittance(device, spectra, volumes, expected, samples, method);
     boundary_grid_overflow(device, spectra, fixture);
     grid_collision_and_source(device, spectra, fixture, samples);
     tiny_grid_enclosure(device, spectra, fixture);
+}
+
+void density_contracts(const Device &device, const SpectralResources &spectra, unsigned samples) {
+    const GridRamp fixture;
+    const auto volumes = fixture.upload(device);
+    certified_cell_exit(device);
+    grid_interval_certificates(device, spectra, fixture, volumes);
+    boundary_grid_overflow(device, spectra, fixture);
+    grid_collision_and_source(device, spectra, fixture, samples);
+    tiny_grid_enclosure(device, spectra, fixture);
+}
+
+void density_tracking(const Device &device, const SpectralResources &spectra, unsigned samples,
+                      TransmittanceKind method, unsigned wavelength) {
+    const GridRamp fixture;
+    const auto volumes = fixture.upload(device);
+    const auto expected = grid_interval_certificates(device, spectra, fixture, volumes);
+    grid_transmittance(device, spectra, volumes, expected, samples, method, wavelength);
 }
 
 double hg(double g, double cosine) {
@@ -843,7 +867,19 @@ int main(int argc, char **argv) {
         const std::string_view test = argc > 2 ? argv[2] : "density";
         if (test == "density")
             density(device, spectra, samples);
-        else if (test == "fields") {
+        else if (test == "density_contracts")
+            density_contracts(device, spectra, samples);
+        else if (test == "density_dt" || test == "density_rt" || test == "density_rrt") {
+            if (argc != 4) throw std::invalid_argument("density tracking requires a wavelength index in [0, 3]");
+            std::size_t parsed = 0;
+            const auto wavelength = std::stoul(argv[3], &parsed);
+            if (parsed != std::string_view{argv[3]}.size() || wavelength >= wavelength_count)
+                throw std::invalid_argument("density wavelength index must be in [0, 3]");
+            const auto method = test == "density_dt"   ? TransmittanceKind::Delta
+                                : test == "density_rt" ? TransmittanceKind::Ratio
+                                                       : TransmittanceKind::ResidualRatio;
+            density_tracking(device, spectra, samples, method, unsigned(wavelength));
+        } else if (test == "fields") {
             spectral_bound_diagnostics(device, spectra);
             spatial_fields(device, spectra, samples);
             albedo_only_shadow(device, spectra);

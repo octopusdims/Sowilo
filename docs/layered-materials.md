@@ -91,6 +91,10 @@ Mix/nesting/legacy coats, mapped normals, net IOR, adjoint reciprocity and proxy
 MIS means. The FP64 oracle in `tests/layered_reference.hpp` has independent
 Fresnel, free-flight and random-number code and compares angular bins.
 Statistical tolerances use six combined standard errors plus `1e-4`.
+Deterministic identity stacks use up to four seeds per side. Continuous
+evaluation retains the full statistical stream; purely discrete roots have
+explicit zero-continuous-component checks. Packing the tested lanes preserves
+the original stochastic indices and seeds.
 
 ```powershell
 cmake --build --preset windows

@@ -42,7 +42,15 @@ add_executable(sowilo_spectral_grid_tests spectral_grid_tests.cpp)
 target_link_libraries(sowilo_spectral_grid_tests PRIVATE sowilo_volume_assembly sowilo_spectral sowilo_nanovdb
     sowilo_device Runes::Interpreter)
 sowilo_add_budgeted_test(sowilo.spectral_grid_density.interpreter RELEASE_TIMEOUT 180
-    COMMAND sowilo_spectral_grid_tests interpreter density)
+    COMMAND sowilo_spectral_grid_tests interpreter density_contracts)
+# Keep every statistical sample, but give each estimator/wavelength pair its
+# own result and deadline. Both ray directions retain their original seeds.
+foreach(estimator IN ITEMS dt rt rrt)
+    foreach(wavelength RANGE 0 3)
+        sowilo_add_budgeted_test(sowilo.spectral_grid_density_${estimator}_${wavelength}.interpreter RELEASE_TIMEOUT 180
+            COMMAND sowilo_spectral_grid_tests interpreter density_${estimator} ${wavelength})
+    endforeach()
+endforeach()
 sowilo_add_budgeted_test(sowilo.spectral_grid_fields.interpreter RELEASE_TIMEOUT 180
     COMMAND sowilo_spectral_grid_tests interpreter fields)
 sowilo_add_budgeted_test(sowilo.spectral_grid_thermal.interpreter RELEASE_TIMEOUT 180

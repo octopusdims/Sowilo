@@ -145,6 +145,7 @@ void single_interfaces(Device &device) {
 }
 
 void transport(Device &device, unsigned count) {
+    check(count > 0, "layered sample count must be positive");
     HostScene scene;
     const auto identity = append(scene, Material{.kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.f});
     const auto entry = append(scene, Material{.kind = MaterialKind::Dielectric, .roughness = 0.f, .ior = 1.5f});
@@ -212,9 +213,17 @@ void transport(Device &device, unsigned count) {
     const auto ids = require(device.create_buffer<std::uint32_t>(std::span{roots}));
     const auto size = count * unsigned(roots.size()) * 2u;
     auto output = device.create_buffer<float4>(size * 3u);
-    Kernel1D kernel = [resources, count](BufferRead<std::uint32_t> ids, BufferWrite<float4> output) {
+    // Identity stacks are deterministic. Retain several seeds on both sides,
+    // but keep the complete sample stream for every stochastic scenario.
+    const auto identity_count = std::min(count, 4u);
+    std::vector<std::uint32_t> sample_lanes;
+    for (unsigned s = 0; s < roots.size() * 2u; ++s)
+        for (unsigned j = 0; j < (s < 10u ? identity_count : count); ++j) sample_lanes.push_back(s * count + j);
+    const auto sample_indices = require(device.create_buffer<std::uint32_t>(std::span{sample_lanes}));
+    Kernel1D kernel = [resources, count](BufferRead<std::uint32_t> ids, BufferRead<std::uint32_t> lanes,
+                                         BufferWrite<float4> output) {
         using namespace sowilo::dsl;
-        const auto i = dispatch_id().x;
+        const auto i = lanes.read(dispatch_id().x);
         const auto scenario = i / count;
         const auto id = ids.read(scenario / 2u);
         Var<float> sign = 1.f;
@@ -234,18 +243,27 @@ void transport(Device &device, unsigned count) {
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(ids, output), size, 1u));
+    require(commands.dispatch(pipeline(ids, sample_indices, output), unsigned(sample_lanes.size()), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     std::vector<Moments> reflection(roots.size() * 2), transmission(roots.size() * 2), energy(roots.size() * 2);
     std::vector<Moments> continuous_r(roots.size() * 2), continuous_t(roots.size() * 2);
     for (unsigned s = 0; s < roots.size() * 2; ++s) {
-        for (unsigned j = 0; j < count; ++j) {
+        for (unsigned j = 0; j < (s < 10u ? identity_count : count); ++j) {
             const auto i = s * count + j;
             const auto a = values[i * 3], b = values[i * 3 + 1], c = values[i * 3 + 2];
             check(c[3] == 0.f, "layered sample numerical diagnostic");
             check(c[1] == 0.f, "layered sample does not invent a marginal PDF");
             const bool trans = a[3] != 0;
+            if (s < 10u) {
+                const auto sign = s % 2u ? -1.f : 1.f;
+                for (unsigned channel = 0; channel < 3; ++channel) {
+                    near(a[channel], 1., "identity stack preserves throughput");
+                    near(b[channel], channel == 2u ? -sign : 0.f, "identity stack preserves direction");
+                }
+                near(c[0], 1., "identity stack preserves eta");
+                check(trans && b[3] == 1.f, "identity stack is discrete transmission");
+            }
             reflection[s].add(trans ? 0. : a[0]);
             transmission[s].add(trans ? a[0] : 0.);
             energy[s].add(a[0]);
@@ -299,12 +317,23 @@ void transport(Device &device, unsigned count) {
             near(bins[k].mean(), reference[k].mean(), "FP64 reference angular bins",
                  6 * std::hypot(bins[k].error(), reference[k].error()) + 1e-4);
     }
-    // Evaluation uses the same shader for all roots and both sides. Integrate
-    // its continuous component with a uniform sphere proposal, independently
-    // of the analog sample stream above.
-    Kernel1D evaluate = [resources, count](BufferRead<std::uint32_t> ids, BufferWrite<float4> output) {
+    // Keep the original indices so packing does not change stochastic seeds.
+    // Purely discrete roots need zero-continuous-component checks, not an
+    // integral with hundreds of identical zero contributions.
+    const std::array continuous_scenarios{14u, 15u, 16u, 17u, 18u, 19u, 22u, 23u, 24u, 25u, 30u, 31u, 32u,
+                                          33u, 34u, 35u, 36u, 37u, 38u, 39u, 40u, 41u, 42u, 43u, 46u, 47u};
+    const auto continuous_scenario = [&](unsigned s) {
+        return std::find(continuous_scenarios.begin(), continuous_scenarios.end(), s) != continuous_scenarios.end();
+    };
+    std::vector<std::uint32_t> evaluation_lanes;
+    for (unsigned s = 0; s < roots.size() * 2u; ++s)
+        for (unsigned j = 0; j < (continuous_scenario(s) ? count : identity_count); ++j)
+            evaluation_lanes.push_back(s * count + j);
+    const auto evaluation_indices = require(device.create_buffer<std::uint32_t>(std::span{evaluation_lanes}));
+    Kernel1D evaluate = [resources, count](BufferRead<std::uint32_t> ids, BufferRead<std::uint32_t> lanes,
+                                           BufferWrite<float4> output) {
         using namespace sowilo::dsl;
-        const auto i = dispatch_id().x, scenario = i / count;
+        const auto i = lanes.read(dispatch_id().x), scenario = i / count;
         const auto id = ids.read(scenario / 2u);
         Var<float> sign = 1.f;
         if_((scenario % 2u) != 0u, [&] { sign = -1.f; });
@@ -324,11 +353,19 @@ void transport(Device &device, unsigned count) {
     };
     auto evaluator = require(device.compile(evaluate));
     CommandEncoder evaluation;
-    require(evaluation.dispatch(evaluator(ids, output), size, 1u));
+    require(evaluation.dispatch(evaluator(ids, evaluation_indices, output), unsigned(evaluation_lanes.size()), 1u));
     require(require(device.submit(std::move(evaluation))).wait());
     const auto evaluated = require(output.download());
-    for (unsigned s : {14u, 15u, 16u, 17u, 18u, 19u, 22u, 23u, 24u, 25u, 30u, 31u, 32u,
-                       33u, 34u, 35u, 36u, 37u, 38u, 39u, 40u, 41u, 42u, 43u, 46u, 47u}) {
+    for (unsigned s = 0; s < roots.size() * 2u; ++s) {
+        if (continuous_scenario(s)) continue;
+        for (unsigned j = 0; j < identity_count; ++j) {
+            const auto i = s * count + j;
+            const auto a = evaluated[i * 3u], b = evaluated[i * 3u + 1u];
+            check(b[0] == 0.f && b[1] == 0.f, "discrete evaluation numerical diagnostic and absent marginal PDF");
+            for (unsigned c = 0; c < 3; ++c) near(a[c], 0., "discrete stack has no continuous component");
+        }
+    }
+    for (unsigned s : continuous_scenarios) {
         Moments er, et, mis;
         for (unsigned j = 0; j < count; ++j) {
             const auto i = s * count + j;

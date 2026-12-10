@@ -32,6 +32,15 @@ label and are excluded from `host`, including CPU preview and CLI preview checks
 Run `ctest -L window` in a desktop session. With preview disabled, the preview
 stub remains a host test. Interpreter/host tests can still run concurrently.
 
+Spectral density interpreter coverage separates boundary/collision contracts
+(`sowilo.spectral_grid_density.interpreter`) from twelve estimator/wavelength
+statistics cases (`sowilo.spectral_grid_density_{dt,rt,rrt}_{0,1,2,3}.interpreter`).
+Each statistics case retains 1024 samples in each ray direction, the original
+seeds, and the mean/variance assertions. Select the complete set with
+`ctest -R 'sowilo\.spectral_grid_density.*\.interpreter'`.
+The `sowilo_spectral_grid_tests interpreter density` command still runs all
+density checks together; native backends retain that combined test.
+
 The exhaustive volume matrix is opt-in. It retains the original sample counts,
 assertions, tolerances and deadlines, including interpreter convergence checks,
 all supported native estimators and CLI preview/statistics/AOV comparisons.
