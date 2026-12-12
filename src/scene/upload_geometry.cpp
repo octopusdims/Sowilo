@@ -318,6 +318,12 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
     result.instance_offsets = upload_and_release(device, offsets, "instance triangle offsets", metrics);
     result.instance_materials = upload_and_release(device, materials, "instance materials", metrics);
     result.instance_flags = upload_and_release(device, flags, "instance flags", metrics);
+    if (std::ranges::any_of(scene.instances, [](const Instance &v) { return v.light_link_mask != 0u; })) {
+        std::vector<std::uint32_t> links;
+        links.reserve(scene.instances.size());
+        for (const auto &instance : scene.instances) links.push_back(instance.light_link_mask);
+        result.instance_light_links = upload_and_release(device, links, "instance light links", metrics);
+    }
     result.transforms = upload_and_release(device, transforms, "instance transforms", metrics);
     result.inverses = upload_and_release(device, inverses, "instance inverses", metrics);
     result.traversal_error = upload_and_release(device, traversal, "instance traversal errors", metrics);

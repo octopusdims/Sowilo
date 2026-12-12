@@ -158,6 +158,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         if (camera_settings.clipping_range)
             cone_width.store(cone_width.load() + primary_segment.t_min * primary.cone_spread);
         Var<runes::float3> previous_position = runes::float3{};
+        Var<std::uint32_t> previous_light_links = ~0u; // Camera visibility includes every light.
         Var<runes::float3> finite_selection_reference = runes::float3{};
         PdfState previous_pdf{solid_angle_pdf(Float{0.f})};
         // Angular MIS applies to the entire source integral until the next
@@ -188,7 +189,8 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                                               debug,
                                               filter_weight,
                                               shutter,
-                                              spectral ? &*spectral : nullptr};
+                                              spectral ? &*spectral : nullptr,
+                                              previous_light_links};
         while_([&] { return bounce.load() <= max_depth; },
                [&] {
                    const auto random =

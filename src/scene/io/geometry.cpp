@@ -131,7 +131,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         fields(instance,
                {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale",
                 "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation", "interior", "exterior",
-                "velocity"},
+                "velocity", "light_links"},
                where);
         Instance value;
         value.name = word(instance, "id", where);
@@ -143,6 +143,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         value.reverse_orientation = flag(instance, "reverse_orientation", false, where);
         value.mesh_index = reference(mesh_names, word(instance, "geometry", where), where + "/geometry");
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
+        value.light_link_mask = receiver_light_links(instance, where);
         if (instance.contains("area_emitter"))
             value.emitter_index =
                 reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");

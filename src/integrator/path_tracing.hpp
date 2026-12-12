@@ -54,6 +54,7 @@ template <class Color> struct BasicPathStateRefs {
     const Float &filter_weight;
     const Float *shutter;
     const SpectralContext *spectral;
+    Var<std::uint32_t> &previous_light_links;
 };
 using PathStateRefs = BasicPathStateRefs<runes::float3>;
 

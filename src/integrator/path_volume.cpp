@@ -159,6 +159,7 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                 if_(invalid.load() != 0u, [&] { break_(); });
                 apply_path_roulette(bounce, random, throughput, eta_scale);
                 previous_position.store(position);
+                state.previous_light_links = 0u;
                 finite_selection_reference.store(Float3{position});
                 previous_pdf.store(evaluation.pdf);
 

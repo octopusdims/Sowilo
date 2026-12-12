@@ -112,6 +112,43 @@ void analytic_paths(runes::Device &device) {
              "analytic Lambertian lighting");
     }
 }
+void linked_light_paths(runes::Device &device) {
+    auto probe = [&](const HostScene &host, unsigned depth) {
+        const auto scene = upload_scene(device, host);
+        auto integrator = make_integrator(device, host, scene, 1, 1, RenderSettings{.depth = depth});
+        (void)integrator.render_batch(4);
+        return average(integrator.film());
+    };
+    auto host = environment_plane();
+    host.environment.reset();
+    host.camera.fov_degrees = .001f;
+    host.lights.push_back({.position = {0, 0, 2}, .intensity = {4, 8, 2}, .light_link_mask = 1u});
+    for (auto mask : {0u, 1u, 2u}) {
+        host.instances[0].light_link_mask = mask;
+        const Vec3 expected = mask == 1u ? Vec3{.4f, 1.2f, .4f} / std::acos(-1.f) : Vec3{};
+        near(probe(host, 1), expected, 1e-5f, "direct path retains receiver membership");
+    }
+    host.lights.clear();
+    host.materials[0] = Material{.name = "mirror", .kind = MaterialKind::Conductor,
+        .eta = {1, 1, 1}, .k = {2, 2, 2}, .roughness = 0.f};
+    host.materials.push_back({.name = "null boundary", .kind = MaterialKind::Interface});
+    host.emitters.push_back({.name = "linked ceiling", .radiance = {2, 4, 1},
+                            .double_sided = true, .light_link_mask = 1u});
+    host.meshes.push_back(make_quad_mesh({-100, -100, 3}, {100, -100, 3}, {100, 100, 3}, {-100, 100, 3}));
+    host.instances.push_back({.name = "ceiling", .mesh_index = 1, .emitter_index = 0u});
+    host.meshes.push_back(make_quad_mesh({-100, -100, 2.5f}, {100, -100, 2.5f},
+                                       {100, 100, 2.5f}, {-100, 100, 2.5f}));
+    host.instances.push_back({.name = "transparent boundary", .mesh_index = 2, .material_index = 1,
+                              .medium_interface = MediumInterface{~0u, ~0u}, .light_link_mask = 2u});
+    for (auto mask : {0u, 1u, 2u}) {
+        host.instances[0].light_link_mask = mask;
+        near(probe(host, 1), mask == 1u ? Vec3{1, 2, .5f} : Vec3{}, 1e-5f,
+             "reflection and null boundary retain the last scattering receiver");
+    }
+    host.camera.target = {0, 0, 3};
+    near(probe(host, 0), {2, 4, 1}, 1e-5f, "camera sees linked emission through null boundaries");
+}
+
 void motion_paths(runes::Device &device) {
     auto host = environment_plane();
     host.environment.reset();
@@ -853,6 +890,11 @@ int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "vulkan");
         check(device.capabilities().ray_tracing, "mega path tests require hardware ray queries");
+        if (argc > 2 && std::string{argv[2]} == "links") {
+            linked_light_paths(device);
+            std::cout << "linked light path tests passed\n";
+            return 0;
+        }
         const std::pair<const char *, void (*)(runes::Device &)> tests[]{
             {"batch/group", batch_and_group},
             {"self-intersection", self_intersection_regression},
@@ -860,6 +902,7 @@ int main(int argc, char **argv) {
             {"depth one", depth_one_reference},
             {"thin lens", thin_lens_paths},
             {"analytic lights", analytic_paths},
+            {"linked lights", linked_light_paths},
             {"motion blur", motion_paths},
             {"mixed materials", mixed_paths},
             {"layered paths", layered_paths},

@@ -36,6 +36,7 @@ struct Instance {
     bool reverse_orientation{};
     std::optional<MediumInterface> medium_interface;
     Vec3 velocity{}; // World-space metres/second, relative to transform at t=0.
+    std::uint32_t light_link_mask{}; // Membership in optional surface receiver groups.
 };
 struct HostScene {
     std::filesystem::path source_path;

@@ -29,6 +29,7 @@ class SceneParser {
     StartupMetrics *metrics;
     Names medium_names, texture_names;
     Names material_names, emitter_names, mesh_names, instance_names;
+    Names light_link_names;
     Names volume_field_names, volume_material_names;
     std::vector<std::uint8_t> volume_field_states;
     unsigned volume_field_depth{};
@@ -55,6 +56,7 @@ class SceneParser {
     void parse_media();
     void parse_volumes();
     void parse_lights();
+    std::uint32_t receiver_light_links(const Json &record, const std::string &where);
     void parse_textures();
     MaterialGraph parse_materials();
     void parse_emitters();

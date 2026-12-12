@@ -28,7 +28,7 @@ inline UInt area_id(const SurfaceEmissionResources &lights, const Hit &hit) {
 }
 inline Float3 area_emission(const SurfaceEmissionResources &lights, const GeometryResources &scene, const Hit &hit,
                             V3 toward, const runes::Float *shutter = nullptr,
-                            const SpectralContext *spectral = nullptr) {
+                            const SpectralContext *spectral = nullptr, const UInt *receiver_links = nullptr) {
     Var<runes::float3> radiance = runes::float3{};
     if (!lights.count) return radiance.load();
     const auto id = area_id(lights, hit);
@@ -37,7 +37,12 @@ inline Float3 area_emission(const SurfaceEmissionResources &lights, const Geomet
         const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
         const auto ng = geometric_normal(scene, hit.instance_index, triangle, extract<0>(hit.barycentrics),
                                          extract<1>(hit.barycentrics));
-        if_((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f), [&] {
+        Var<bool> linked = true;
+        if (receiver_links && !lights.light_links.empty()) {
+            const auto group = lights.light_links->read(id);
+            linked = (group == 0u) | ((group & *receiver_links) != 0u);
+        }
+        if_(linked & ((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f)), [&] {
             if (spectral)
                 radiance.store(splat(emission_spectrum(lights.spectra, id, xyz(value), *spectral)));
             else

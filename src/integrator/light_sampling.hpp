@@ -51,7 +51,7 @@ inline DirectLightSample
 sample_light(const LightResources &lights, const PreparedLightSampler &sampler, const GeometryResources &scene,
              const LightSampleReference<Position, Normal, Error> &reference, U selection, F index, F u, F v,
              Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr,
-             const SpectralContext *spectral = nullptr) {
+             const SpectralContext *spectral = nullptr, const UInt *receiver_links = nullptr) {
     DirectLightSample result;
     if (!lights.count) return result;
     if (spectral) result.source_support.emplace(false);
@@ -158,15 +158,23 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                     reconstruct();
             }
         });
+    if (receiver_links && !lights.light_links.empty()) {
+        const auto group = lights.light_links->read(selected.id);
+        if_((group != 0u) & ((group & *receiver_links) == 0u), [&] {
+            result.valid = false;
+            result.radiance = runes::float3{};
+            if (result.source_support) result.source_support->store(false);
+        });
+    }
     return result;
 }
 
 inline DirectLightSample sample_light(const LightResources &lights, const PreparedLightSampler &sampler,
                                       const GeometryResources &scene, const Surface &surface, U selection, F index, F u,
                                       F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr,
-                                      const SpectralContext *spectral = nullptr) {
+                                      const SpectralContext *spectral = nullptr, const UInt *receiver_links = nullptr) {
     return sample_light(lights, sampler, scene, surface_light_reference(surface), selection, index, u, v, invalid,
-                        shutter, spectral);
+                        shutter, spectral, receiver_links);
 }
 
 inline Float3 environment_radiance(const LightResources &lights, V3 direction, const Bool &camera_ray,
@@ -188,7 +196,8 @@ inline DirectLightSample sample_volume_light(const LightResources &lights, const
                                              F v, Var<std::uint32_t> &invalid, const runes::Float *shutter = nullptr,
                                              const SpectralContext *spectral = nullptr) {
     const auto reference = volume_light_reference(position);
-    return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid, shutter, spectral);
+    const UInt links{0u}; // Surface link groups do not include volume receivers.
+    return sample_light(lights, sampler, scene, reference, selection, index, u, v, invalid, shutter, spectral, &links);
 }
 inline Pdf environment_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler, V3 reference,
                                  V3 direction) {
@@ -197,8 +206,9 @@ inline Pdf environment_light_pdf(const LightResources &lights, const PreparedLig
                               light_source_pmf(sampler, UInt{lights.environment_id}, reference));
 }
 inline Float3 surface_radiance(const LightResources &lights, const GeometryResources &scene, const Hit &hit, V3 toward,
-                               const runes::Float *shutter = nullptr, const SpectralContext *spectral = nullptr) {
-    return area_emission(lights.area, scene, hit, toward, shutter, spectral);
+                               const runes::Float *shutter = nullptr, const SpectralContext *spectral = nullptr,
+                               const UInt *receiver_links = nullptr) {
+    return area_emission(lights.area, scene, hit, toward, shutter, spectral, receiver_links);
 }
 inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler,
                              const GeometryResources &scene, const Hit &hit, const Surface &surface, V3 reference,

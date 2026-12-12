@@ -119,6 +119,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         if (has_feature(materials.features, MaterialFeature::Layered))
             surface_state.scattering_seed = sampler.next_raw();
         const dsl::Surface surface{surface_state};
+        const auto receiver_links = scene.instance_light_links.empty()
+            ? UInt{0u} : scene.instance_light_links->read(hit.instance_index);
         if (mask)
             if_(bounce == 0u, [&] {
                 const std::array normals{surface.ng, surface.ns, surface.raw_ns};
@@ -146,7 +148,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             return adjusted;
         }();
         if (lights.count) {
-            const auto emitted = surface_radiance(lights, scene, hit, -direction, shutter, spectral);
+            const auto previous_links = state.previous_light_links.load();
+            const auto emitted = surface_radiance(lights, scene, hit, -direction, shutter, spectral, &previous_links);
             Var<float> weight = 1.f;
             if_(has_measure(previous_pdf, PdfMeasure::SolidAngle) & (maximum_component(emitted) > 0.f), [&] {
                 const auto competing = surface_light_pdf(lights, light_sampler, scene, hit, surface, previous_position,
@@ -162,7 +165,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         if (lights.count) {
             auto light = sample_light(lights, light_sampler, scene, surface, random.selection_raw,
                                       random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
-                                      random[dimension(Dimension::light_v)], invalid, shutter, spectral);
+                                      random[dimension(Dimension::light_v)], invalid, shutter, spectral, &receiver_links);
             if_(light.valid, [&] {
                 const auto bsdf = evaluate_material(materials, material_index, material, surface, light.wi, invalid,
                                                     TransportMode::Radiance, spectral);
@@ -247,6 +250,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
         // that temporary scale so entering glass does not kill the path.
         apply_path_roulette(bounce, random, throughput, eta_scale);
         previous_position = surface.position;
+        state.previous_light_links = receiver_links;
         finite_selection_reference = surface.position;
         previous_pdf = density;
         direction = scale(scattered.wi, 1.f / sqrt(length_squared));

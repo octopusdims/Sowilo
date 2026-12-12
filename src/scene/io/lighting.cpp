@@ -7,22 +7,35 @@
 #include <utility>
 
 namespace sowilo::scene_io {
+std::uint32_t SceneParser::receiver_light_links(const Json &record, const std::string &where) {
+    std::uint32_t result{};
+    for (const auto &name : list(record, "light_links", where))
+        result |= 1u << reference(light_link_names, text(name, where + "/light_links"), where);
+    return result;
+}
+
 void SceneParser::parse_lights() {
+    for (const auto &name : list(document, "light_link_groups", root)) {
+        if (light_link_names.size() == 32) fail(root, "at most 32 light-link groups are supported");
+        insert(light_link_names, text(name, root + "/light_link_groups"), light_link_names.size(), root);
+    }
     Names light_names;
     for (const auto &light : list(document, "lights", root)) {
         const auto where = root + "/lights/" + word(light, "id", root + "/lights");
         const auto type = word(light, "type", where);
         AnalyticLight value;
         value.name = word(light, "id", where);
+        if (light.contains("light_link"))
+            value.light_link_mask = 1u << reference(light_link_names, word(light, "light_link", where), where);
         if (type == "point")
-            fields(light, {"id", "type", "position", "intensity"}, where);
+            fields(light, {"id", "type", "position", "intensity", "light_link"}, where);
         else if (type == "spot") {
-            fields(light, {"id", "type", "position", "direction", "intensity", "inner_angle", "outer_angle"}, where);
+            fields(light, {"id", "type", "position", "direction", "intensity", "inner_angle", "outer_angle", "light_link"}, where);
             value.kind = AnalyticLightKind::Spot;
             value.inner_angle = scalar(light, "inner_angle", 20.f, where);
             value.outer_angle = scalar(light, "outer_angle", 30.f, where);
         } else if (type == "directional" || type == "distant") {
-            fields(light, {"id", "type", "direction", "irradiance"}, where);
+            fields(light, {"id", "type", "direction", "irradiance", "light_link"}, where);
             value.kind = AnalyticLightKind::Directional;
         } else
             fail(where, "unsupported light type '" + type + "'");
@@ -47,10 +60,12 @@ void SceneParser::parse_lights() {
 void SceneParser::parse_emitters() {
     for (const auto &emitter : list(document, "area_emitters", root)) {
         const auto where = root + "/area_emitters";
-        fields(emitter, {"id", "type", "radiance", "double_sided"}, where);
+        fields(emitter, {"id", "type", "radiance", "double_sided", "light_link"}, where);
         if (word(emitter, "type", where) != "area") fail(where, "only area emitter is supported");
         AreaEmitter value{.name = word(emitter, "id", where),
                           .double_sided = flag(emitter, "double_sided", false, where)};
+        if (emitter.contains("light_link"))
+            value.light_link_mask = 1u << reference(light_link_names, word(emitter, "light_link", where), where);
         const auto &radiance = required(emitter, "radiance", where);
         if (radiance.is_object())
             value.radiance_spectrum = spectral_curve(radiance, where + "/radiance");

@@ -49,7 +49,8 @@ struct PrototypePart {
 void SceneParser::parse_point_instance_batches(const MaterialGraph &material_graph) {
     for (const auto &batch : list(document, "point_instance_batches", root)) {
         const auto where = root + "/point_instance_batches";
-        fields(batch, {"filename", "matrix", "prototypes"}, where);
+        fields(batch, {"filename", "matrix", "prototypes", "light_links"}, where);
+        const auto batch_links = receiver_light_links(batch, where);
         const auto parent = affine_matrix(batch, where);
         const auto path = asset_path(source, required(batch, "filename", where), where);
         const auto at = where + "/" + utf8_path(path);
@@ -58,10 +59,11 @@ void SceneParser::parse_point_instance_batches(const MaterialGraph &material_gra
             if (!prototype.is_array()) fail(at, "prototype must be an array of geometry parts");
             auto &parts = prototypes.emplace_back();
             for (const auto &part : prototype) {
-                fields(part, {"geometry", "surface", "matrix", "orientation", "reverse_orientation", "interior", "exterior"}, at);
+                fields(part, {"geometry", "surface", "matrix", "orientation", "reverse_orientation", "interior", "exterior", "light_links"}, at);
                 PrototypePart converted;
                 converted.instance.mesh_index = reference(mesh_names, word(part, "geometry", at), at);
                 converted.instance.material_index = reference(material_names, word(part, "surface", at), at);
+                converted.instance.light_link_mask = batch_links | receiver_light_links(part, at);
                 converted.instance.medium_interface =
                     parse_medium_interface(part, converted.instance.material_index, material_graph, at);
                 const auto orientation = part.contains("orientation") ? word(part, "orientation", at) : "winding";

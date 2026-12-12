@@ -1446,14 +1446,29 @@ void test_principled_point_media(const std::filesystem::path &temp) {
         {"geometry":"patch","surface":"glass","interior":"inside","exterior":null}]]}]})");
     const auto path = temp / "point-medium-scene.json";
     auto load = [&] { write_text(path, document.dump()); return load_scene(path); };
+    document["light_link_groups"] = {"area", "rim"};
+    document["instances"][0]["light_links"] = {"area"};
+    document["point_instance_batches"][0]["light_links"] = {"rim"};
+    document["point_instance_batches"][0]["prototypes"][0][0]["light_links"] = {"area"};
+    document["area_emitters"] = Json::array({{{"id", "source"}, {"type", "area"}, {"radiance", {1, 2, 3}}, {"light_link", "rim"}}});
     const auto scene = load();
     check(scene.instances.size() == 3, "all ordinary and point medium boundaries retained");
+    check(scene.instances[0].light_link_mask == 1u && scene.instances[1].light_link_mask == 3u &&
+          scene.instances[2].light_link_mask == 3u && scene.emitters[0].light_link_mask == 2u,
+          "ordinary and point parts retain light-link membership");
     for (const auto &instance : scene.instances)
         check(instance.medium_interface && instance.medium_interface->interior == 0u &&
               instance.medium_interface->exterior == ~0u, "point parts share source absorption medium");
     check(near(scene.instances[2].object_to_world(0, 3), .1f) &&
           near(scene.instances[2].object_to_world(0, 0), .01f), "point medium units applied once");
     const auto valid = document;
+    document["instances"][0]["light_links"] = {"missing"};
+    rejects(load, "missing");
+    document = valid;
+    document["light_link_groups"] = Json::array();
+    for (unsigned i = 0; i != 33; ++i) document["light_link_groups"].push_back(std::to_string(i));
+    rejects(load, "at most 32");
+    document = valid;
     auto &surface = document["surfaces"][0];
     surface["thin"] = true;
     document["instances"][0].erase("interior");

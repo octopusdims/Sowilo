@@ -63,6 +63,8 @@ void LightSetPreparation::add_area_emitter(std::uint32_t instance_id, const Mesh
         result_.lights.push_back({LightKind::Area, area_index, lo, hi,
                                   area * std::numbers::pi * luminance * (emitter.double_sided ? 2. : 1.)});
         result_.triangle_lights.push_back(light_id);
+        result_.light_links.push_back(emitter.light_link_mask);
+        result_.triangle_light_links.push_back(emitter.light_link_mask);
         result_.triangle_emission.push_back(
             {emitter.radiance[0], emitter.radiance[1], emitter.radiance[2], emitter.double_sided ? 1.f : 0.f});
         result_.triangle_inverse_area.push_back(1.f / area);
@@ -104,6 +106,7 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
         }
         const auto index = static_cast<std::uint32_t>(result_.analytic_position.size());
         result_.lights.push_back({LightKind::Analytic, index, lo, hi, power});
+        result_.light_links.push_back(light.light_link_mask);
         result_.analytic_position.push_back(
             {light.position[0], light.position[1], light.position[2], float(light.kind)});
         result_.analytic_direction.push_back({direction[0], direction[1], direction[2], outer});
@@ -122,6 +125,7 @@ HostLightSet LightSetPreparation::finish(std::span<const AnalyticLight> lights,
         result_.environment_id = static_cast<std::uint32_t>(result_.lights.size());
         result_.lights.push_back({LightKind::Environment, 0u, result_.scene_lower, result_.scene_upper,
                                   environment.integral * std::numbers::pi * radius2});
+        result_.light_links.push_back(0u);
     }
     if (result_.lights.size() > (1u << 24))
         throw std::invalid_argument("light count exceeds supported selection range");
@@ -136,6 +140,16 @@ LightResources upload_light_set(const runes::Device &device, const HostLightSet 
         throw std::invalid_argument("environment does not match prepared light set");
     LightResources result;
     result.count = static_cast<std::uint32_t>(host.lights.size());
+    auto upload_links = [&](const auto &links, std::size_t count) {
+        if (!links.empty() && links.size() != count)
+            throw std::invalid_argument("light-link table size does not match light records");
+        runes::ImmutableBuffer<std::uint32_t> buffer;
+        if (std::ranges::any_of(links, [](auto value) { return value != 0u; }))
+            buffer = check_runes(device.create_immutable_buffer<std::uint32_t>(links));
+        return buffer;
+    };
+    result.light_links = upload_links(host.light_links, host.lights.size());
+    result.area.light_links = upload_links(host.triangle_light_links, host.area_triangles.size());
     result.environment_id = host.environment_id;
     result.environment = upload_environment(device, environment);
     result.analytic_count = static_cast<std::uint32_t>(host.analytic_position.size());

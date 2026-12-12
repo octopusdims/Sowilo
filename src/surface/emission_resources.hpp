@@ -12,5 +12,6 @@ struct SurfaceEmissionResources {
     runes::ImmutableBuffer<std::uint32_t> instance_offsets;
     runes::ImmutableBuffer<runes::float4> emission; // XYZ radiance, W two-sided flag.
     EmissionSpectrumResources spectra;
+    runes::ImmutableBuffer<std::uint32_t> light_links;
 };
 } // namespace sowilo

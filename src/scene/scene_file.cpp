@@ -26,7 +26,8 @@ HostScene SceneParser::parse() {
             "lights",
             "environment",
             "camera_environment",
-            "point_instance_batches"},
+            "point_instance_batches",
+            "light_link_groups"},
            root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
     scene.source_path = source;

@@ -37,6 +37,7 @@ struct GeometryResources {
     runes::Buffer<runes::float4> transforms, inverses;
     runes::Buffer<runes::float3> traversal_error;
     runes::Buffer<std::uint32_t> instance_offsets, instance_materials, instance_flags;
+    runes::Buffer<std::uint32_t> instance_light_links;
     // Interior/exterior IDs (host index + 1; zero vacuum), eta bits, flags.
     runes::Buffer<runes::uint4> instance_media;
     bool has_medium_interfaces{};

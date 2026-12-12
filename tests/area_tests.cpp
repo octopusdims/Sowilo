@@ -911,6 +911,78 @@ void frozen_source_reference(Device &device) {
     }
     check(different, "spatial sampler fixture must distinguish receiver and selection reference");
 }
+void receiver_link_contract(Device &device) {
+    HostScene host;
+    host.materials.emplace_back();
+    Mesh mesh;
+    mesh.vertices = {{{0, 0, 0}}, {{2, 0, 0}}, {{0, 1, 0}}};
+    mesh.triangles = {{0, 1, 2}};
+    host.meshes.push_back(mesh);
+    host.emitters.push_back({.radiance = {2, 3, 4}, .light_link_mask = 1u});
+    host.instances.push_back({.emitter_index = 0u});
+    host.instances.push_back({.light_link_mask = 1u});
+    host.lights.push_back({.position = {0, 0, 2}, .intensity = {6, 7, 8}, .light_link_mask = 2u});
+    host.lights.push_back({.position = {1, 0, 2}, .intensity = {3, 4, 5}});
+    const auto prepared = make_scene_light_set(host, {});
+    check(prepared.light_links == std::vector<std::uint32_t>{1u, 2u, 0u}, "source light masks follow light IDs");
+    const auto lights = upload_light_set(device, prepared, {});
+    const auto sampler = prepare_light_sampler(device, prepared, LightSamplerKind::Uniform);
+    const auto geometry = upload_geometry(device, host);
+    check(require(geometry.instance_light_links.download()) == std::vector<std::uint32_t>{0u, 1u},
+          "shared geometry retains distinct receiver membership");
+    std::vector<uint2> queries;
+    for (unsigned source = 0; source < 3; ++source)
+        for (auto mask : {0u, 1u, 2u, 3u, ~0u})
+            queries.push_back({static_cast<std::uint32_t>((double(source) + .5) * 4294967296. / 3.), mask});
+    const auto input = require(device.create_buffer<uint2>(queries));
+    auto output = device.create_buffer<float4>(queries.size() * 6);
+    Kernel1D kernel = [&](BufferRead<uint2> in, BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto i = dispatch_id().x;
+        const auto query = in.read(i);
+        const UInt selection = extract<0>(query), links = extract<1>(query);
+        const sowilo::dsl::Surface receiver{Float3{float3{0, 0, 4}}, Float3{float3{0, 0, -1}},
+                                            Float3{float3{0, 0, -1}}, Float3{float3{0, 0, -1}}};
+        Var<std::uint32_t> invalid = 0u;
+        const auto all = sample_light(lights, sampler, geometry, receiver, selection,
+                                      Float{.3f}, Float{.25f}, Float{.75f}, invalid);
+        const auto linked = sample_light(lights, sampler, geometry, receiver, selection,
+                                         Float{.3f}, Float{.25f}, Float{.75f}, invalid, nullptr, nullptr, &links);
+        const auto volume = sample_volume_light(lights, sampler, geometry, receiver.position, selection,
+                                                Float{.3f}, Float{.25f}, Float{.75f}, invalid);
+        const Hit hit{Bool{true}, Float{1.f}, UInt{0u}, UInt{0u}, Float2{float2{.2f, .3f}}};
+        const auto emitted = area_emission(lights.area, geometry, hit, Float3{float3{0, 0, 1}},
+                                           nullptr, nullptr, &links);
+        out.write(i * 6u, pack(all.radiance, cast<float>(all.valid)));
+        out.write(i * 6u + 1u, pack(linked.radiance, cast<float>(linked.valid)));
+        out.write(i * 6u + 2u, make_float4(all.pdf.value.load(), linked.pdf.value.load(),
+                                         cast<float>(invalid), cast<float>(selection)));
+        out.write(i * 6u + 3u, pack(emitted, Float{0.f}));
+        out.write(i * 6u + 4u, pack(volume.radiance, cast<float>(volume.valid)));
+        out.write(i * 6u + 5u, pack(linked.wi - all.wi, Float{0.f}));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size()), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < queries.size(); ++i) {
+        const auto source = i / 5, mask = queries[i][1];
+        const bool allowed = source == 2 || (source == 0 ? (mask & 1u) : (mask & 2u));
+        const bool area_allowed = (mask & 1u) != 0;
+        near(values[i * 6][3], 1., "unlinked reference source is geometrically valid");
+        near(values[i * 6 + 1][3], allowed, "receiver membership controls sampled light support");
+        near(values[i * 6 + 2][0], values[i * 6 + 2][1], "link filtering retains proposal probability");
+        near(values[i * 6 + 2][2], 0., "light-link sampling diagnostic");
+        near(values[i * 6 + 4][3], source == 2, "surface groups do not illuminate a volume receiver");
+        for (unsigned c = 0; c < 3; ++c) {
+            near(values[i * 6 + 1][c], allowed ? values[i * 6][c] : 0., "sampled linked radiance");
+            near(values[i * 6 + 3][c], area_allowed ? double(c + 2) : 0., "path-hit and direct link agreement");
+            near(values[i * 6 + 4][c], source == 2 ? values[i * 6][c] : 0., "volume linked radiance");
+            near(values[i * 6 + 5][c], 0., "light links retain the sampled direction");
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -920,6 +992,7 @@ int main(int argc, char **argv) {
         const bool native = device.capabilities().ray_tracing;
         check(backend == "interpreter" || native, "native area visibility tests require hardware ray queries");
         receiver_reference_contracts(device);
+        receiver_link_contract(device);
         host_tables(device);
         analytic_lights(device);
         deferred_finite_endpoints(device);

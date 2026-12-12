@@ -15,6 +15,7 @@ struct AnalyticLight {
     // Cone half angles in degrees. Direction points from the light into the scene.
     float inner_angle{20.f}, outer_angle{30.f};
     std::optional<SpectralCurve> intensity_spectrum;
+    std::uint32_t light_link_mask{};
 };
 inline void validate_analytic_light(const AnalyticLight &light) {
     if (light.kind != AnalyticLightKind::Point && light.kind != AnalyticLightKind::Spot &&
