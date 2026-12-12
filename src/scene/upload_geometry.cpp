@@ -197,6 +197,7 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
     }
     validation.finish();
     StartupTimer instance_prepare{metrics, "geometry_instance_prepare"};
+    bool has_camera_invisible = false;
     std::vector<std::uint32_t> offsets, materials, flags, curve_offsets;
     offsets.reserve(scene.instances.size());
     materials.reserve(scene.instances.size());
@@ -281,13 +282,16 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
             (mesh.preserve_normal_magnitude ? WeightedNormals : 0u) | (mesh.triangle_uvs ? TriangleUVs : 0u) |
             (instance.source_orientation ? SourceOrientation : 0u) |
             (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u) |
-            (is_curve ? NativeCurves : 0u));
+            (is_curve ? NativeCurves : 0u) | (!instance.camera_visible ? CameraInvisible : 0u));
+        has_camera_invisible |= !instance.camera_visible;
+        valid(instance.camera_visible || !instance.medium_interface, "camera-invisible medium boundaries are unsupported");
         append_rows(transforms, m);
         append_rows(inverses, inverse);
         traversal.push_back(traversal_error);
     }
     instance_prepare.finish();
     GeometryResources result;
+    result.has_camera_invisible = has_camera_invisible;
     if (!std::isfinite(scene.camera.shutter_open) || !std::isfinite(scene.camera.shutter_close) ||
         scene.camera.shutter_close < scene.camera.shutter_open)
         throw std::invalid_argument("motion shutter must be finite and ordered");

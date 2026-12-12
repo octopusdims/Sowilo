@@ -37,6 +37,7 @@ struct Instance {
     std::optional<MediumInterface> medium_interface;
     Vec3 velocity{}; // World-space metres/second, relative to transform at t=0.
     std::uint32_t light_link_mask{}; // Membership in optional surface receiver groups.
+    bool camera_visible{true};
 };
 struct HostScene {
     std::filesystem::path source_path;

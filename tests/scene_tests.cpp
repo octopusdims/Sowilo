@@ -1469,6 +1469,14 @@ void test_principled_point_media(const std::filesystem::path &temp) {
     for (unsigned i = 0; i != 33; ++i) document["light_link_groups"].push_back(std::to_string(i));
     rejects(load, "at most 32");
     document = valid;
+    document["point_instance_batches"][0]["camera_visible"] = false;
+    rejects(load, "camera-invisible medium boundaries");
+    document = valid;
+    document["instances"][0]["camera_visible"] = false;
+    document["instances"][0].erase("interior");
+    document["instances"][0].erase("exterior");
+    check(!load().instances[0].camera_visible, "camera visibility follows the authored instance");
+    document = valid;
     auto &surface = document["surfaces"][0];
     surface["thin"] = true;
     document["instances"][0].erase("interior");

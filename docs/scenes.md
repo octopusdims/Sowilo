@@ -77,7 +77,7 @@ surface and volume direct lighting, and shadow transmittance; they have no
 camera-visible geometry. Discrete light probabilities do not compete with BSDF
 solid-angle densities in MIS.
 
-### Receiver groups
+### Receiver groups and primary visibility
 
 Declare up to 32 unique names in the top-level `light_link_groups` array.
 A light or area emitter with `"light_link":"key"` contributes to receivers
@@ -86,7 +86,10 @@ receiver. Groups apply to direct lighting and to emission reached by a
 scattered ray. A camera can see a linked emitter directly. Volume receivers
 have no groups. The environment is independent of these groups.
 
-A point batch and its prototype parts contribute the union of their groups.
+Set `camera_visible` to `false` on an instance to hide it from camera rays
+while retaining its shadow and indirect interactions. The default is `true`.
+A medium boundary must remain camera-visible. A point batch and its prototype
+parts contribute the union of their groups and must both permit visibility.
 
 ### Anisotropy, thin sheets and material mixtures
 
@@ -190,8 +193,8 @@ A hit identifies the instance and the mesh-local span.
 The optional top-level `point_instance_batches` array adds placements of
 shared geometry. Each record contains `filename`, an optional row-major
 4×4 `matrix` and `prototypes`. A prototype is an array of parts with
-`geometry` and `surface` IDs, optional `matrix`, orientation, receiver groups
-and medium settings. The loader composes batch, point and
+`geometry` and `surface` IDs, optional `matrix`, orientation, receiver groups,
+camera visibility and medium settings. The loader composes batch, point and
 part matrices in that order and converts to metres once.
 
 ```json

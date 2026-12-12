@@ -12,7 +12,8 @@ enum GeometryFlag : std::uint32_t {
     ReverseOrientation = 4u,
     SwapsHandedness = 8u,
     TriangleUVs = 16u,
-    NativeCurves = 32u
+    NativeCurves = 32u,
+    CameraInvisible = 64u
 };
 // Stored affine rows per instance. Row buffers and the instance-count limit use this stride.
 inline constexpr unsigned affine_rows = 3;
@@ -41,6 +42,7 @@ struct GeometryResources {
     // Interior/exterior IDs (host index + 1; zero vacuum), eta bits, flags.
     runes::Buffer<runes::uint4> instance_media;
     bool has_medium_interfaces{};
+    bool has_camera_invisible{};
     std::uint32_t triangle_count{};
     double upload_build_ms{}; // Preparation, transfers and synchronous native builds.
     double as_build_ms{};     // CPU time inside the synchronous BLAS/TLAS factories.

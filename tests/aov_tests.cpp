@@ -365,6 +365,16 @@ int main(int argc, char **argv) {
         const auto cornell_image = render_aovs(device, cornell_gpu, cornell.camera, 97, 64);
         compare(cornell, cornell_image, "Cornell");
         invalid_inputs(device, cornell_gpu, cornell.camera);
+        auto occlusion = transformed_scene();
+        occlusion.instances = {Instance{}, Instance{}};
+        occlusion.instances[0].object_to_world(2, 3) = 1.f;
+        occlusion.instances[0].camera_visible = false;
+        const auto behind = render_aovs(device, upload_scene(device, occlusion), occlusion.camera, 1, 1);
+        check(behind.pixels[0].hit && behind.pixels[0].instance_index == 1u,
+              "camera AOV continues to the visible instance behind a hidden foreground");
+        occlusion.instances[1].camera_visible = false;
+        const auto empty = render_aovs(device, upload_scene(device, occlusion), occlusion.camera, 1, 1);
+        check(!empty.pixels[0].hit && empty.pixels[0].instance_index == ~0u, "hidden instances leave an AOV miss");
         const auto synthetic = transformed_scene();
         const auto synthetic_gpu = upload_scene(device, synthetic);
         const auto synthetic_image = render_aovs(device, synthetic_gpu, synthetic.camera, 79, 61);

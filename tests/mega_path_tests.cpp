@@ -147,6 +147,11 @@ void linked_light_paths(runes::Device &device) {
     }
     host.camera.target = {0, 0, 3};
     near(probe(host, 0), {2, 4, 1}, 1e-5f, "camera sees linked emission through null boundaries");
+    host.instances[1].camera_visible = false;
+    near(probe(host, 0), {}, 1e-5f, "camera-invisible source is skipped through null boundaries");
+    host.camera.target = {0, 0, 0};
+    host.instances[0].light_link_mask = 1u;
+    near(probe(host, 1), {1, 2, .5f}, 1e-5f, "camera-invisible source remains visible in reflection");
 }
 
 void motion_paths(runes::Device &device) {

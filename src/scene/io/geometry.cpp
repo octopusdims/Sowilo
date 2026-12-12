@@ -131,7 +131,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         fields(instance,
                {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale",
                 "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation", "interior", "exterior",
-                "velocity", "light_links"},
+                "velocity", "light_links", "camera_visible"},
                where);
         Instance value;
         value.name = word(instance, "id", where);
@@ -144,12 +144,14 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         value.mesh_index = reference(mesh_names, word(instance, "geometry", where), where + "/geometry");
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
         value.light_link_mask = receiver_light_links(instance, where);
+        value.camera_visible = flag(instance, "camera_visible", true, where);
         if (instance.contains("area_emitter"))
             value.emitter_index =
                 reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");
         if (instance.contains("alpha_texture")) value.alpha_texture = float_texture(instance, "alpha_texture", where);
         const auto &material = scene.materials[value.material_index];
         value.medium_interface = parse_medium_interface(instance, value.material_index, material_graph, where);
+        if (!value.camera_visible && value.medium_interface) fail(where, "camera-invisible medium boundaries are unsupported");
         if (value.medium_interface) {
             if (!is_zero(value.velocity)) fail(where, "moving medium boundaries are unsupported");
         }

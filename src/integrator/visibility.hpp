@@ -37,28 +37,24 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
 // feeds a PCG substream so retries never consume the path's main sampler
 // dimensions. Advance by one representable t to preserve nearby occluders.
 inline Hit trace_accepted(const GeometryResources &scene, const MaterialResources &materials, Ray ray, F cone_width,
-                          F cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr) {
-    if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{0u}, UInt{0u}, Float2{runes::float2{}}};
-    HitState hit{trace_scene(scene, ray, shutter)};
-    if (has_feature(materials.features, MaterialFeature::Cutouts)) {
-        Var<std::uint32_t> state = cutout_seed;
-        while_([&] { return hit.hit.load(); },
-               [&] {
-                   const auto raw = sampling::pcg_step(state);
-                   const auto u = sowilo::dsl::unit_float(raw);
-                   const auto coverage =
-                       cutout_coverage(scene, materials, hit.load(), cone_width, cone_spread, ray, shutter);
-                   if_(u < coverage, [&] { break_(); });
-                   // Keep progress at t=0 even when the ray unit flushes subnormals.
-                   const auto tmin = maximum(next_float_up(hit.t.load()), 0x1p-126f);
-                   if_(tmin > ray.t_max, [&] {
-                       hit.hit.store(false);
-                       break_();
-                   });
-                   hit.store(trace_scene(scene, Ray{ray.origin, ray.direction, tmin, ray.t_max}, shutter));
-               });
-    }
-    return hit.load();
+                          F cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr,
+                          const Bool *camera_ray = nullptr) {
+    const bool cutouts = has_feature(materials.features, MaterialFeature::Cutouts);
+    const bool camera_visibility = camera_ray && scene.has_camera_invisible;
+    if (!cutouts && !camera_visibility) return trace_scene(scene, ray, shutter);
+    Var<std::uint32_t> state = cutout_seed;
+    return trace_scene_if(scene, ray, shutter, [&](const Hit &hit) {
+        Var<bool> accepted = true;
+        if (camera_visibility) accepted = !*camera_ray | camera_visible(scene, hit);
+        if (cutouts)
+            if_(accepted, [&] {
+                const auto raw = sampling::pcg_step(state);
+                const auto u = sowilo::dsl::unit_float(raw);
+                const auto coverage = cutout_coverage(scene, materials, hit, cone_width, cone_spread, ray, shutter);
+                accepted = u < coverage;
+            });
+        return accepted.load();
+    });
 }
 
 // Shadow occlusion with the same cutout semantics: rejection lets the ray pass

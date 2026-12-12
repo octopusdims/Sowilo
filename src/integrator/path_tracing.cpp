@@ -205,10 +205,11 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                                                  dot3(primary.ray.direction, forward);
                            ray_limit.store(maximum(0.f, primary_segment.t_max - primary_segment.t_min - traveled));
                        });
+                   const auto camera_ray = bounce.load() == 0u;
                    const auto hit = trace_accepted(scene, materials,
                                                    Ray{origin.load(), direction.load(), Float{0.f}, ray_limit.load()},
                                                    cone_width.load(), cone_spread.load(), random.cutout_raw.load(),
-                                                   shutter);
+                                                   shutter, &camera_ray);
                    Var<std::uint32_t> volume_shadow_seed = 0u;
                    record_volume(context, record, state, hit, ray_limit.load(), random, volume_shadow_seed);
                    if (!context.settings.volume_multiple_scattering)

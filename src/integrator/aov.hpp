@@ -32,7 +32,7 @@ inline auto record_primary_aov_kernel(const GeometryResources &scene,
         const auto bounds = settings.clipping_range ? clip_camera_ray(sample.ray, settings.kind, camera_buffer)
                                                     : sample.ray;
         const Ray ray{bounds.origin + Float3{(settings.velocity * time)}, bounds.direction, bounds.t_min, bounds.t_max};
-        const auto hit = trace_scene(scene_template, ray, shutter);
+        const auto hit = trace_camera_scene(scene_template, ray, shutter);
         positions.write(index, pack(Float3{runes::float3{}}, hit.t));
         geometric_normals.write(index, runes::float3{});
         shading_normals.write(index, runes::float3{});

@@ -22,6 +22,34 @@ inline Hit trace_scene(const GeometryResources &scene, const Ray &ray, const run
     }
     return result.load();
 }
+// Rejected intersections advance by one representable distance. Keep
+// the same interval, shutter and global instance IDs for each retry.
+template <typename Accept>
+inline Hit trace_scene_if(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter, Accept accept) {
+    if (!scene.accel.valid()) return trace_scene(scene, ray, shutter);
+    HitState hit{trace_scene(scene, ray, shutter)};
+    while_([&] { return hit.hit.load(); },
+           [&] {
+               if_(accept(hit.load()), [&] { break_(); });
+               const auto tmin = maximum(next_float_up(hit.t.load()), 0x1p-126f);
+               if_(tmin > ray.t_max, [&] {
+                   hit.store(Hit{Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}});
+                   break_();
+               });
+               hit.store(trace_scene(scene, Ray{ray.origin, ray.direction, tmin, ray.t_max}, shutter));
+           });
+    return hit.load();
+}
+
+inline Bool camera_visible(const GeometryResources &scene, const Hit &hit) {
+    return (scene.instance_flags->read(hit.instance_index) & CameraInvisible) == 0u;
+}
+
+inline Hit trace_camera_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter) {
+    if (!scene.has_camera_invisible) return trace_scene(scene, ray, shutter);
+    return trace_scene_if(scene, ray, shutter, [&](const Hit &hit) { return camera_visible(scene, hit); });
+}
+
 inline Bool occluded_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
     if (!scene.accel.valid()) return Bool{false};
     if (scene.moving.empty()) {
