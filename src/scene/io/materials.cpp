@@ -10,6 +10,20 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
         fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::Matte;
+    } else if (type == "principled") {
+        fields(surface, {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior",
+                         "alpha_texture", "normal_texture", "bump_texture", "bump_space", "thin",
+                         "metallic", "metallic_texture",
+                         "specular_tint", "specular_tint_texture",
+                         "anisotropy", "anisotropy_texture",
+                         "clearcoat", "clearcoat_texture",
+                         "clearcoat_gloss", "clearcoat_gloss_texture",
+                         "sheen", "sheen_texture",
+                         "sheen_tint", "sheen_tint_texture",
+                         "specular_transmission", "specular_transmission_texture",
+                         "diffuse_transmission", "diffuse_transmission_texture",
+                         "flatness", "flatness_texture"}, where);
+        return MaterialKind::Principled;
     } else if (type == "diffusetransmission") {
         fields(surface,
                {"id", "type", "color", "color_texture", "transmittance", "transmittance_texture", "scale",
@@ -89,6 +103,22 @@ MaterialGraph SceneParser::parse_materials() {
         Material material;
         material.kind = parse_material_kind(surface, where);
         material.name = word(surface, "id", where);
+        if (material.kind == MaterialKind::Principled) {
+            material.principled.thin = flag(surface, "thin", false, where);
+            for (std::size_t i = 0; i < principled_scalar_names.size(); ++i) {
+                const auto key = principled_scalar_names[i];
+                auto &value = material.principled.*principled_scalar_members[i];
+                value = scalar(surface, key, value, where);
+                const auto texture_key = std::string(key) + "_texture";
+                if (surface.contains(texture_key)) {
+                    const auto ref = float_texture(surface, texture_key.c_str(), where, i != 8);
+                    const auto &range = texture_bounds[ref.index];
+                    if (range.lower[0] < 0.f || range.upper[0] > (i == 8 ? 2.f : 1.f))
+                        fail(where + "/" + texture_key, "principled texture is outside its parameter range");
+                    material.principled_textures[i] = ref;
+                }
+            }
+        }
         if (material.kind == MaterialKind::DiffuseTransmission) material.color = {.25f, .25f, .25f};
         if (surface.contains("color"))
             read_color_parameter(surface, "color", where, material.color, material.color_spectrum, true);

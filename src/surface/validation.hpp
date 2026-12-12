@@ -18,14 +18,13 @@ inline void validate_material(const Material &material) {
         if (!condition) throw std::invalid_argument(where + ": " + message);
     };
     const auto where = "material '" + material.name + "'";
-    valid(!material.bump_object_space || material.bump_texture.has_value(), where,
-          "object bump space requires bump_texture");
     valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
               material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission ||
               material.kind == MaterialKind::CoatedConductor || material.kind == MaterialKind::Interface ||
               material.kind == MaterialKind::ThinDielectric || material.kind == MaterialKind::Mix ||
-              material.kind == MaterialKind::Layered || material.kind == MaterialKind::DielectricDiffuseTransmission,
+              material.kind == MaterialKind::Layered || material.kind == MaterialKind::DielectricDiffuseTransmission ||
+              material.kind == MaterialKind::Principled,
           where, "unsupported material kind");
     for (const auto &slab : material.slabs) {
         valid(std::isfinite(slab.thickness) && slab.thickness >= 0.f, where,
@@ -34,6 +33,22 @@ inline void validate_material(const Material &material) {
         valid(std::isfinite(slab.g) && std::abs(slab.g) <= 1.f, where, "slab phase g must be in [-1,1]");
     }
     const bool conductor = material.kind == MaterialKind::Conductor;
+    if (material.kind == MaterialKind::Principled) {
+        valid(material.remap_roughness, where, "principled uses perceptual roughness");
+        valid(std::isfinite(material.ior) && material.ior >= 1.f, where, "principled IOR must be at least one");
+        for (std::size_t i = 0; i < principled_scalar_names.size(); ++i) {
+            const float value = material.principled.*principled_scalar_members[i];
+            valid(std::isfinite(value) && value >= 0.f && value <= (i == 8 ? 2.f : 1.f),
+                  where + "/" + principled_scalar_names[i], "principled parameter outside its range");
+        }
+        valid(material.principled.thin ||
+                  (material.principled.diffuse_transmission == 0.f && material.principled.flatness == 0.f &&
+                   !material.principled_textures[8] && !material.principled_textures[9]),
+              where, "diffuse transmission and flatness require a thin principled surface");
+    } else {
+        for (const auto &ref : material.principled_textures)
+            valid(!ref, where, "principled textures require a principled material");
+    }
     const bool thin = material.kind == MaterialKind::ThinDielectric;
     const bool glass_diffuse = material.kind == MaterialKind::DielectricDiffuseTransmission;
     const bool dielectric = material.kind == MaterialKind::Dielectric || thin || glass_diffuse;
@@ -142,6 +157,7 @@ inline void validate_material(const Material &material) {
               "thickness must be finite and nonnegative");
     }
     valid(!(material.normal_texture && material.bump_texture), where, "choose either normal_texture or bump_texture");
+    valid(!material.bump_object_space || material.bump_texture.has_value(), where, "object bump space requires bump_texture");
 }
 
 inline void validate_reflectance(Vec3 value, const std::string &where) {

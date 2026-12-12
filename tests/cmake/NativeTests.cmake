@@ -1,4 +1,6 @@
 add_test(NAME sowilo.display.${backend} COMMAND sowilo_display_tests ${backend})
+add_test(NAME sowilo.principled.${backend} COMMAND sowilo_principled_tests ${backend})
+set_tests_properties(sowilo.principled.${backend} PROPERTIES TIMEOUT 120)
 add_test(NAME sowilo.texture_expression.${backend} COMMAND sowilo_texture_expression_tests ${backend})
 add_test(NAME sowilo.curve_scene.${backend} COMMAND sowilo_curve_scene_tests ${backend})
 add_test(NAME sowilo.layered.${backend} COMMAND sowilo_layered_tests ${backend})

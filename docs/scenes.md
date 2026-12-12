@@ -2,10 +2,9 @@
 
 Sowilo reads standard JSON with `format: "sowilo.scene"`.
 Scenes support triangle meshes, generated quads and boxes, native cubic B-splines,
-shared placements,
-matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
-layered coated diffuse and coated conductor, UV
-checker and linear RGB image textures, area emitters, separate lighting and camera backgrounds,
+shared placements, matte and plastic surfaces, conductors, dielectrics, RGB
+principled materials, diffuse transmission, layered coatings, UV texture graphs,
+area and analytic lights, separate lighting and camera backgrounds,
 bounded homogeneous/grid media, perspective/thin-lens, orthographic and panorama cameras,
 pixel reconstruction filters and continuous translation motion blur.
 Unsupported properties and types are errors; they are not discarded or approximated
@@ -180,7 +179,7 @@ A hit identifies the instance and the mesh-local span.
 The optional top-level `point_instance_batches` array adds placements of
 shared geometry. Each record contains `filename`, an optional row-major
 4×4 `matrix` and `prototypes`. A prototype is an array of parts with
-`geometry` and `surface` IDs, optional `matrix` and orientation. The loader composes batch, point and
+`geometry` and `surface` IDs, optional `matrix`, orientation and medium settings. The loader composes batch, point and
 part matrices in that order and converts to metres once.
 
 ```json
@@ -321,6 +320,20 @@ is applied before accumulation and is separate from display tone mapping.
 
 ## Material and environment semantics
 
+`principled` is an RGB surface with `color`, perceptual `roughness` and
+`ior` (at least 1). The controls `metallic`, `specular_tint`, `anisotropy`,
+`clearcoat`, `clearcoat_gloss`, `sheen`, `sheen_tint`, `specular_transmission`
+and `flatness` are in [0,1]. `diffuse_transmission` uses [0,2]. Each of
+these ten scalar controls accepts a float node via its `_texture` suffix.
+`clearcoat_gloss` defaults to 1 and `sheen_tint` to 0.5. The other eight
+default to zero. Color and roughness have their own texture inputs.
+Anisotropy follows the surface U tangent.
+
+Use `"thin":true` for diffuse transmission or flatness. Thin sheets
+cannot define a medium interface. For a thick object, put absorption in
+the medium and define both `interior` and `exterior` on the instance or
+prototype part. A boundary cannot use cutout coverage.
+
 `dielectricdiffusetransmission` combines a dielectric interface with a
 diffuse transmission lobe using `ior`, `roughness`, `transmittance` and
 `scale`. Transmittance defaults to black. The roughness and transmittance
@@ -457,7 +470,8 @@ A product uses `{"id":"scaled","type":"scale","value_type":"color",
 float products require two float inputs. References may point forward, but
 cycles, missing inputs and incompatible types are rejected. `color_texture`
 accepts color roots; `roughness_texture` accepts float roots for plastic,
-conductor, dielectric and both coated materials. Reflectance and roughness roots must stay in [0,1]. Evaluation preserves
+conductor, dielectric, both coated materials and principled surfaces.
+Reflectance and roughness roots must stay in [0,1]. Evaluation preserves
 spatial variation and is limited to 64 reachable nodes per root.
 
 Use `{"id":"alpha","type":"sqrt","value_type":"float","input":"roughness"}`

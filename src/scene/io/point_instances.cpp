@@ -29,8 +29,8 @@ Matrix compose(const Matrix &a, const Matrix &b) {
     Matrix result = identity;
     for (int row = 0; row < 3; ++row)
         for (int col = 0; col < 4; ++col)
-            result[4 * row + col] = a[4 * row] * b[col] + a[4 * row + 1] * b[4 + col] + a[4 * row + 2] * b[8 + col] +
-                                    (col == 3 ? a[4 * row + 3] : 0);
+            result[4 * row + col] = a[4 * row] * b[col] + a[4 * row + 1] * b[4 + col] +
+                                    a[4 * row + 2] * b[8 + col] + (col == 3 ? a[4 * row + 3] : 0);
     return result;
 }
 
@@ -46,7 +46,7 @@ struct PrototypePart {
 };
 } // namespace
 
-void SceneParser::parse_point_instance_batches() {
+void SceneParser::parse_point_instance_batches(const MaterialGraph &material_graph) {
     for (const auto &batch : list(document, "point_instance_batches", root)) {
         const auto where = root + "/point_instance_batches";
         fields(batch, {"filename", "matrix", "prototypes"}, where);
@@ -58,12 +58,12 @@ void SceneParser::parse_point_instance_batches() {
             if (!prototype.is_array()) fail(at, "prototype must be an array of geometry parts");
             auto &parts = prototypes.emplace_back();
             for (const auto &part : prototype) {
-                fields(part, {"geometry", "surface", "matrix", "orientation", "reverse_orientation"}, at);
+                fields(part, {"geometry", "surface", "matrix", "orientation", "reverse_orientation", "interior", "exterior"}, at);
                 PrototypePart converted;
                 converted.instance.mesh_index = reference(mesh_names, word(part, "geometry", at), at);
                 converted.instance.material_index = reference(material_names, word(part, "surface", at), at);
-                if (scene.materials[converted.instance.material_index].kind == MaterialKind::Interface)
-                    fail(at, "point-instance parts cannot be medium interfaces");
+                converted.instance.medium_interface =
+                    parse_medium_interface(part, converted.instance.material_index, material_graph, at);
                 const auto orientation = part.contains("orientation") ? word(part, "orientation", at) : "winding";
                 if (orientation != "source" && orientation != "winding") fail(at, "unsupported orientation mode");
                 converted.instance.source_orientation = orientation == "source";

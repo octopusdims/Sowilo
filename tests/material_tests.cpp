@@ -816,7 +816,7 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
                                MaterialKind::CoatedDiffuse,   MaterialKind::DiffuseTransmission,
                                MaterialKind::CoatedConductor, MaterialKind::Interface,
                                MaterialKind::ThinDielectric,  MaterialKind::Mix,
-                               MaterialKind::DielectricDiffuseTransmission};
+                               MaterialKind::DielectricDiffuseTransmission, MaterialKind::Principled};
     HostScene host;
     for (auto kind : kinds)
         host.materials.push_back(
@@ -826,6 +826,7 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
     mix.second_material = 8;
     mix.mix_amount = .25f;
     host.materials[10].transmittance = {.2f, .4f, .6f};
+    host.materials[11].principled.clearcoat = .35f;
     const auto materials = upload_scene_materials(device, host);
     const auto coefficients = require(materials.coefficients.download());
     for (unsigned i = 0; i != kinds.size(); ++i)
@@ -887,6 +888,10 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
             case MaterialKind::DielectricDiffuseTransmission:
                 evaluation.store(evaluate_dielectric_diffuse_transmission(material, surface, wi, mode));
                 scatter.store(sample_dielectric_diffuse_transmission(material, surface, draw, u, v, mode));
+                break;
+            case MaterialKind::Principled:
+                evaluation.store(evaluate_principled(material, surface, wi, mode));
+                scatter.store(sample_principled(material, surface, draw, u, v, mode));
                 break;
             case MaterialKind::ThinDielectric:
                 scatter.store(sample_thin_dielectric(material, surface, draw));
@@ -1112,6 +1117,66 @@ void candidate_budget_contract(Device &device) {
         }
     }
 }
+void principled_texture_contract(Device &device) {
+    HostScene host;
+    Material m{.name = "UV controls", .kind = MaterialKind::Principled};
+    m.principled.thin = true;
+    // Give every control a distinct ramp. A slot swap or a missing UV
+    // dependency must change a measured value on at least one side.
+    for (unsigned i = 0; i < m.principled_textures.size(); ++i) {
+        const auto low = float(i + 1) / 32.f;
+        const auto high = low + .5f;
+        host.checkers.push_back({.even = {low, low, low}, .odd = {high, high, high}});
+        host.textures.push_back({.name = principled_scalar_names[i], .value_type = TextureValue::Float,
+                                 .operation = TextureOperation::Checker, .first = i});
+        m.principled_textures[i] = FloatTextureRef{i};
+    }
+    host.materials.push_back(m);
+    const auto materials = upload_scene_materials(device, host);
+    auto output = device.create_buffer<float4>(6);
+    Kernel1D values = [&](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const auto i = dispatch_id().x;
+        Var<sowilo::Surface> surface{flat_surface(Float3{float3{0, 0, 1}})};
+        surface.uv = make_float2(.25f + cast<float>(i), Float{.25f});
+        const auto pm = material_parameters(materials, UInt{0u}, surface.load());
+        const auto pp = pm.principled;
+        out.write(i * 3u, make_float4(pp.metallic, pp.specular_tint, pp.anisotropy, pp.clearcoat));
+        out.write(i * 3u + 1u, make_float4(pp.clearcoat_gloss, pp.sheen, pp.sheen_tint, pp.specular_transmission));
+        out.write(i * 3u + 2u, make_float4(pp.diffuse_transmission, pp.flatness, cast<float>(pp.thin), pm.alpha));
+    };
+    const auto pipeline = require(device.compile(values));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 2u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto result = require(output.download());
+    for (unsigned side = 0; side < 2; ++side) {
+        for (unsigned i = 0; i < 10; ++i)
+            near(result[3 * side + i / 4][i % 4], double(i + 1) / 32. + side * .5, principled_scalar_names[i]);
+        near(result[3 * side + 2][2], 1., "principled thin flag");
+    }
+}
+
+void principled_medium_contract(Device &device) {
+    HostScene host;
+    host.materials.push_back({.kind = MaterialKind::Principled});
+    host.materials[0].principled.specular_transmission = 1.f;
+    Mesh mesh;
+    mesh.vertices = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 1, 0}}};
+    mesh.triangles = {{0, 1, 2}};
+    host.meshes.push_back(std::move(mesh));
+    host.media.resize(2);
+    host.media[0].ior = 1.33f;
+    host.media[1].ior = 1.1f;
+    host.instances.push_back({.medium_interface = MediumInterface{0u, 1u}});
+    const auto geometry = upload_geometry(device, host);
+    const auto boundaries = require(geometry.instance_media.download());
+    check(geometry.has_medium_interfaces && boundaries.size() == 1 && boundaries[0][0] == 1u &&
+          boundaries[0][1] == 2u && boundaries[0][3] == 1u, "principled medium IDs survive native upload");
+    near(std::bit_cast<float>(boundaries[0][2]), 1.33 / 1.1, "principled boundary IOR ratio");
+    host.materials[0].principled.thin = true;
+    rejects([&] { (void)upload_geometry(device, host); }, "thin principled surface cannot define medium boundaries");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1141,6 +1206,8 @@ int main(int argc, char **argv) {
             return 0;
         }
         host_validation(device);
+        principled_medium_contract(device);
+        principled_texture_contract(device);
         device_values(device);
         image_values(device);
         mip_values(device);

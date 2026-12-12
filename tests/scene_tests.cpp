@@ -1421,6 +1421,80 @@ void test_medium_boundaries(const std::filesystem::path &source, const std::file
     document["instances"][0].erase("exterior");
     rejects([&] { (void)load(); }, "requires interior/exterior");
 }
+void test_principled_point_media(const std::filesystem::path &temp) {
+    const auto points = temp / "medium-points.bin";
+    {
+        std::ofstream stream(points, std::ios::binary);
+        stream << "SOWPT001";
+        auto write = [&](std::uint64_t value, unsigned bytes) {
+            for (unsigned i = 0; i < bytes; ++i) stream.put(static_cast<char>((value >> (8 * i)) & 255));
+        };
+        for (int point = 0; point < 2; ++point) {
+            write(0, 4);
+            for (double v : {1., 0., 0., double(point * 10), 0., 1., 0., 0., 0., 0., 1., 0.})
+                write(std::bit_cast<std::uint64_t>(v), 8);
+        }
+        check(bool(stream), "write point medium fixture");
+    }
+    Json document = Json::parse(R"({"format":"sowilo.scene", "meters_per_unit":0.01,
+      "integrator":{"type":"path"}, "camera":{"type":"pinhole","origin":[0,0,3],"target":[0,0,0]},
+      "surfaces":[{"id":"glass","type":"principled","specular_transmission":1,"ior":1.5}],
+      "media":[{"id":"inside","type":"homogeneous","ior":1.5,"sigma_a":[1,2,3],"sigma_s":[0,0,0]}],
+      "geometry":[{"id":"patch","type":"quad","p0":[0,0,0],"p1":[1,0,0],"p2":[1,1,0],"p3":[0,1,0]}],
+      "instances":[{"id":"ordinary","geometry":"patch","surface":"glass","interior":"inside","exterior":null}],
+      "point_instance_batches":[{"filename":"medium-points.bin","prototypes":[[
+        {"geometry":"patch","surface":"glass","interior":"inside","exterior":null}]]}]})");
+    const auto path = temp / "point-medium-scene.json";
+    auto load = [&] { write_text(path, document.dump()); return load_scene(path); };
+    const auto scene = load();
+    check(scene.instances.size() == 3, "all ordinary and point medium boundaries retained");
+    for (const auto &instance : scene.instances)
+        check(instance.medium_interface && instance.medium_interface->interior == 0u &&
+              instance.medium_interface->exterior == ~0u, "point parts share source absorption medium");
+    check(near(scene.instances[2].object_to_world(0, 3), .1f) &&
+          near(scene.instances[2].object_to_world(0, 0), .01f), "point medium units applied once");
+    const auto valid = document;
+    auto &surface = document["surfaces"][0];
+    surface["thin"] = true;
+    document["instances"][0].erase("interior");
+    document["instances"][0].erase("exterior");
+    document.erase("point_instance_batches");
+    document["textures"] = Json::array({{{"id", "level"}, {"type", "constant"},
+                                          {"value_type", "float"}, {"value", .375}}});
+    for (const auto key : principled_scalar_names) surface[std::string(key) + "_texture"] = "level";
+    surface["bump_texture"] = "level";
+    surface["bump_space"] = "object";
+    const auto mapped = load();
+    const auto &m = mapped.materials[0];
+    check(m.principled.thin && m.bump_object_space, "thin surface and object bump parsed");
+    for (auto ref : m.principled_textures) check(ref && ref->index == 0, "principled texture reference");
+    surface["bump_space"] = "tangent";
+    rejects(load, "bump_space");
+    surface["bump_space"] = "world";
+    surface.erase("bump_texture");
+    rejects(load, "bump_texture");
+    surface.erase("bump_space");
+    for (const auto key : principled_scalar_names) surface.erase(std::string(key) + "_texture");
+    surface["diffuse_transmission_texture"] = "level";
+    document["textures"][0]["value"] = 2.;
+    (void)load();
+    document["textures"][0]["value"] = 2.1;
+    rejects(load, "principled texture");
+    document = valid;
+    document["instances"] = Json::array();
+    document["surfaces"][0]["thin"] = true;
+    rejects(load, "thin surface cannot define medium boundaries");
+    document = valid;
+    document["instances"] = Json::array();
+    document["point_instance_batches"][0]["prototypes"][0][0].erase("exterior");
+    rejects(load, "exterior");
+    document = valid;
+    document["instances"] = Json::array();
+    document["textures"] = Json::array({{{"id", "cutout"}, {"type", "constant"}, {"value_type", "float"}, {"value", .5}}});
+    document["surfaces"][0]["alpha_texture"] = "cutout";
+    rejects(load, "medium boundary cannot have cutout coverage");
+}
+
 void test_curve_stream(const std::filesystem::path &temp) {
     const auto path = temp / "controls.sowcv";
     const auto write = [&](bool oriented, float width, unsigned count) {
@@ -1512,6 +1586,7 @@ int main() {
     try {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_principled_point_media(temp.path);
         test_curve_stream(temp.path);
         test_point_instance_batches(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

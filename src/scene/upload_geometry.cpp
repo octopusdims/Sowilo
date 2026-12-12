@@ -235,6 +235,8 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         runes::uint4 boundary{};
         if (instance.medium_interface) {
             valid(material.kind != MaterialKind::ThinDielectric, "thin dielectric cannot define medium boundaries");
+            valid(material.kind != MaterialKind::Principled || !material.principled.thin,
+                  "thin principled surface cannot define medium boundaries");
             const auto &b = *instance.medium_interface;
             const auto eta = medium_ior(b.interior) / medium_ior(b.exterior);
             valid(std::isfinite(eta) && eta > 0.f && std::isfinite(1.f / eta), "medium IOR ratio exceeds FP32 range");

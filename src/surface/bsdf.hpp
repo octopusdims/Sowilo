@@ -8,6 +8,7 @@
 #include "surface/dielectric_diffuse_transmission.hpp"
 #include "surface/diffuse_transmission.hpp"
 #include "surface/thin_dielectric.hpp"
+#include "surface/principled.hpp"
 
 #include <runes/dsl/callable.hpp>
 #include <array>
@@ -25,6 +26,8 @@ template <MaterialKind Kind> Evaluation evaluate(const BsdfParameters &m, const 
         return evaluate_conductor(m, s, wi, mode);
     else if constexpr (Kind == MaterialKind::Dielectric)
         return evaluate_dielectric(m, s, wi, mode);
+    else if constexpr (Kind == MaterialKind::Principled)
+        return evaluate_principled(m, s, wi, mode);
     else if constexpr (Kind == MaterialKind::DielectricDiffuseTransmission)
         return evaluate_dielectric_diffuse_transmission(m, s, wi, mode);
     else {
@@ -44,6 +47,8 @@ Scatter sample(const BsdfParameters &m, const Surface &s, F component, F u, F v,
         return sample_dielectric(m, s, component, u, v, mode);
     else if constexpr (Kind == MaterialKind::DielectricDiffuseTransmission)
         return sample_dielectric_diffuse_transmission(m, s, component, u, v, mode);
+    else if constexpr (Kind == MaterialKind::Principled)
+        return sample_principled(m, s, component, u, v, mode);
     else if constexpr (Kind == MaterialKind::ThinDielectric)
         return sample_thin_dielectric(m, s, component);
     else {
@@ -83,7 +88,7 @@ inline Evaluation evaluate_bsdf(const BsdfParameters &material, const Surface &s
                                 TransportMode mode = TransportMode::Radiance,
                                 const runes::DispatchCandidates &candidates = {}) {
     using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission, DielectricDiffuseTransmission>(
+    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission, DielectricDiffuseTransmission, Principled>(
         material.kind, candidates, [] { return Evaluation{}; },
         [&]<auto Kind> { return bsdf_detail::evaluator<Kind>(mode)(material, surface, wi); });
 }
@@ -92,7 +97,7 @@ inline Scatter sample_bsdf(const BsdfParameters &material, const Surface &surfac
                            TransportMode mode = TransportMode::Radiance,
                            const runes::DispatchCandidates &candidates = {}) {
     using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission, DielectricDiffuseTransmission>(
+    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission, DielectricDiffuseTransmission, Principled>(
         material.kind, candidates, [] { return Scatter{}; },
         [&]<auto Kind> { return bsdf_detail::sampler<Kind>(mode)(material, surface, component, u, v); });
 }

@@ -139,7 +139,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             Var adjusted{parameters};
             const auto boundary = scene.instance_media->read(hit.instance_index);
             const auto refracts = (parameters.kind == material_tag(MaterialKind::Dielectric)) |
-                                  (parameters.kind == material_tag(MaterialKind::DielectricDiffuseTransmission));
+                                  (parameters.kind == material_tag(MaterialKind::DielectricDiffuseTransmission)) |
+                                  (parameters.kind == material_tag(MaterialKind::Principled));
             if_(((extract<3>(boundary) & 1u) != 0u) & refracts,
                 [&] { adjusted.eta = bitcast<float>(extract<2>(boundary)); });
             return adjusted;

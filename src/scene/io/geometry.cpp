@@ -98,6 +98,29 @@ void SceneParser::parse_geometry() {
     }
 }
 
+std::optional<MediumInterface> SceneParser::parse_medium_interface(
+    const Json &record, std::uint32_t material_index, const MaterialGraph &graph, const std::string &where) {
+    const auto &material = scene.materials[material_index];
+    if (!record.contains("interior") && !record.contains("exterior")) {
+        if (material.kind == MaterialKind::Interface) fail(where, "interface surface requires interior/exterior media");
+        return {};
+    }
+    MediumInterface boundary{medium_reference(required(record, "interior", where), where + "/interior"),
+                             medium_reference(required(record, "exterior", where), where + "/exterior")};
+    guarded([&] { validate_dispersive_boundary(material); }, where);
+    if (material.kind == MaterialKind::ThinDielectric ||
+        (material.kind == MaterialKind::Principled && material.principled.thin))
+        fail(where, "thin surface cannot define medium boundaries");
+    if (record.contains("alpha_texture") || material.alpha_texture)
+        fail(where, "medium boundary cannot have cutout coverage");
+    auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
+    if (is_layered_or_mix(material.kind))
+        guarded([&] { validate_layered_boundary(graph, material_index, ior(boundary.interior) / ior(boundary.exterior)); }, where);
+    if (material.kind == MaterialKind::Interface && ior(boundary.interior) != ior(boundary.exterior))
+        fail(where, "interface surface requires matching medium IORs");
+    return boundary;
+}
+
 void SceneParser::parse_instances(const MaterialGraph &material_graph) {
     StartupTimer instances{metrics, "instance_conversion"};
     const auto &instance_records = list(document, "instances", root);
@@ -125,26 +148,9 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
                 reference(emitter_names, word(instance, "area_emitter", where), where + "/area_emitter");
         if (instance.contains("alpha_texture")) value.alpha_texture = float_texture(instance, "alpha_texture", where);
         const auto &material = scene.materials[value.material_index];
-        if (instance.contains("interior") || instance.contains("exterior")) {
-            MediumInterface boundary{medium_reference(required(instance, "interior", where), where + "/interior"),
-                                     medium_reference(required(instance, "exterior", where), where + "/exterior")};
+        value.medium_interface = parse_medium_interface(instance, value.material_index, material_graph, where);
+        if (value.medium_interface) {
             if (!is_zero(value.velocity)) fail(where, "moving medium boundaries are unsupported");
-            guarded([&] { validate_dispersive_boundary(material); }, where);
-            if (material.kind == MaterialKind::ThinDielectric)
-                fail(where, "thin dielectric cannot define medium boundaries");
-            if (value.alpha_texture || material.alpha_texture)
-                fail(where, "medium boundary cannot have cutout coverage");
-            auto ior = [&](std::uint32_t id) { return id == ~0u ? 1.f : scene.media[id].ior; };
-            if (is_layered_or_mix(material.kind))
-                guarded(
-                    [&] {
-                        validate_layered_boundary(material_graph, value.material_index,
-                                                  ior(boundary.interior) / ior(boundary.exterior));
-                    },
-                    where);
-            if (material.kind == MaterialKind::Interface && ior(boundary.interior) != ior(boundary.exterior))
-                fail(where, "interface surface requires matching medium IORs");
-            value.medium_interface = boundary;
         }
         if (material.kind == MaterialKind::Interface) {
             if (!value.medium_interface) fail(where, "interface surface requires interior/exterior media");
@@ -163,7 +169,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         insert(instance_names, value.name, scene.instances.size(), where);
         scene.instances.push_back(value);
     }
-    parse_point_instance_batches();
+    parse_point_instance_batches(material_graph);
     instances.finish();
     if (metrics) {
         metrics->count("scene_instances", scene.instances.size());

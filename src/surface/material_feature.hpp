@@ -15,6 +15,7 @@ enum class MaterialFeature : std::uint32_t {
     DiffuseTransmission = 1u << 9,
     Anisotropic = 1u << 13,
     Layered = 1u << 14,
+    Principled = 1u << 15,
 };
 [[nodiscard]] inline constexpr std::uint32_t mask_of(std::initializer_list<MaterialFeature> features) noexcept {
     std::uint32_t mask = 0;

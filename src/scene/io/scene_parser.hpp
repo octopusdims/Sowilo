@@ -60,7 +60,9 @@ class SceneParser {
     void parse_emitters();
     void parse_geometry();
     void parse_instances(const MaterialGraph &material_graph);
-    void parse_point_instance_batches();
+    std::optional<MediumInterface> parse_medium_interface(const Json &record, std::uint32_t material_index,
+                                                         const MaterialGraph &graph, const std::string &where);
+    void parse_point_instance_batches(const MaterialGraph &material_graph);
     void parse_environment();
 };
 } // namespace sowilo::scene_io

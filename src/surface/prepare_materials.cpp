@@ -29,6 +29,7 @@ struct MaterialPreparation::Impl {
     std::vector<MaterialAxes> axes;
     std::vector<MaterialMix> mixes;
     std::vector<MaterialSpectra> spectra;
+    std::vector<MaterialPrincipled> principled;
     std::vector<runes::float2> spectral_knots;
     std::vector<TextureProgram> alpha_programs;
     MaterialGraph graph;
@@ -52,6 +53,8 @@ struct MaterialPreparation::Impl {
         for (const auto &material : materials) {
             try {
                 validate_material(material);
+                if (spectral && material.kind == MaterialKind::Principled)
+                    throw std::invalid_argument("principled currently requires RGB transport");
                 if (!spectral && material.has_spectral_input())
                     throw std::invalid_argument("material '" + material.name +
                                                 "': spectral input requires spectral mode");
@@ -87,6 +90,8 @@ struct MaterialPreparation::Impl {
         for (const auto &material : materials) {
             const auto where = "material '" + material.name + "'";
             const bool conductor = material.kind == MaterialKind::Conductor;
+            const bool is_principled = material.kind == MaterialKind::Principled;
+            enable(is_principled, MaterialFeature::Principled);
             const bool thin = material.kind == MaterialKind::ThinDielectric;
             const bool glass_diffuse = material.kind == MaterialKind::DielectricDiffuseTransmission;
             const bool dielectric = material.kind == MaterialKind::Dielectric || thin || glass_diffuse;
@@ -95,7 +100,8 @@ struct MaterialPreparation::Impl {
             const bool coated = material.kind == MaterialKind::CoatedDiffuse || coated_conductor;
             const bool diffuse_transmission = material.kind == MaterialKind::DiffuseTransmission || glass_diffuse;
             const bool anisotropic = material.u_roughness || material.v_roughness || material.u_roughness_texture ||
-                                     material.v_roughness_texture;
+                                     material.v_roughness_texture ||
+                                     (is_principled && (material.principled.anisotropy > 0.f || material.principled_textures[2]));
             enable(anisotropic, MaterialFeature::Anisotropic);
             enable(coated, MaterialFeature::Coating);
             enable(coated || material.kind == MaterialKind::Layered, MaterialFeature::Layered);
@@ -107,6 +113,17 @@ struct MaterialPreparation::Impl {
             if (material.mix_texture) mp = compile_texture(material.mix_texture->index, TextureValue::Float, where);
             axes.push_back({{material.u_roughness.value_or(-1.f), material.v_roughness.value_or(-1.f)}, up, vp});
             mixes.push_back({material.first_material, material.second_material, material.mix_amount, mp});
+            MaterialPrincipled pp{material.principled};
+            for (std::size_t i = 0; i < material.principled_textures.size(); ++i) {
+                if (!material.principled_textures[i]) continue;
+                const auto root = material.principled_textures[i]->index;
+                const auto limit = i == 8 ? 2.f : 1.f;
+                pp.*principled_program_members[i] = compile_texture(root, TextureValue::Float, where, false);
+                const auto &range = programs->bounds(root);
+                valid(range.lower[0] >= 0.f && range.upper[0] <= limit, where,
+                      "principled texture is outside its parameter range");
+            }
+            principled.push_back(pp);
             TextureProgram color_program{}, roughness_program{};
             std::uint32_t checker = ~0u, image = ~0u;
             if (material.color_texture) {
@@ -148,7 +165,7 @@ struct MaterialPreparation::Impl {
                 prepared.absorption = material.absorption;
                 prepared.thickness = material.thickness;
             }
-            const bool smooth = (metal || dielectric || coated) && material.roughness == 0.f;
+            const bool smooth = (metal || dielectric || coated || is_principled) && material.roughness == 0.f;
             const auto roughness = smooth ? 0.f : std::max(material.roughness, .001f);
             prepared.alpha = material.remap_roughness ? roughness * roughness : roughness;
             prepared.eta = conductor ? 1.f : material.ior;
@@ -232,6 +249,8 @@ struct MaterialPreparation::Impl {
         enable(has_texture_graph, MaterialFeature::TextureGraph);
         if (has_feature(result.features, MaterialFeature::Anisotropic))
             result.axes = check_runes(device.create_immutable_buffer<MaterialAxes>(axes));
+        if (has_feature(result.features, MaterialFeature::Principled))
+            result.principled = check_runes(device.create_immutable_buffer<MaterialPrincipled>(principled));
         if (result.mix_depth) result.mixes = check_runes(device.create_immutable_buffer<MaterialMix>(mixes));
         if (spectral) {
             result.spectra = check_runes(device.create_immutable_buffer<MaterialSpectra>(spectra));

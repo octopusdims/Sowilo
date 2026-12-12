@@ -3,6 +3,7 @@
 #include "core/math.hpp"
 #include "core/spectral_curve.hpp"
 #include "surface/material_kind.hpp"
+#include "surface/principled_parameters.hpp"
 #include "texture/graph.hpp"
 
 #include <cstdint>
@@ -56,6 +57,8 @@ struct Material {
     std::vector<MaterialSlab> slabs;
     std::optional<SpectralCurve> color_spectrum, transmittance_spectrum, eta_spectrum, k_spectrum;
     std::optional<float> abbe_number;
+    PrincipledParameters principled;
+    std::array<std::optional<FloatTextureRef>, principled_scalar_names.size()> principled_textures;
 
     [[nodiscard]] bool has_spectral_input() const {
         return color_spectrum || transmittance_spectrum || eta_spectrum || k_spectrum || abbe_number;

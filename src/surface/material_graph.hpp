@@ -81,6 +81,12 @@ inline MaterialGraph inspect_material_graph(const std::vector<Material> &materia
                 delta = index_matched || m.roughness == 0.f || m.roughness_texture.has_value() ||
                         m.u_roughness == 0.f || m.v_roughness == 0.f || m.u_roughness_texture.has_value() ||
                         m.v_roughness_texture.has_value();
+            } else if (m.kind == MaterialKind::Principled) {
+                continuous = true;
+                const bool transmission = m.principled.specular_transmission > 0.f || m.principled_textures[7] ||
+                                          m.principled.diffuse_transmission > 0.f || m.principled_textures[8];
+                if (transmission) eta = m.principled.thin ? 1.f : m.ior;
+                delta = m.roughness == 0.f || m.roughness_texture.has_value() || (transmission && m.ior == 1.f);
             } else if (m.kind == MaterialKind::ThinDielectric) {
                 eta = 1.f;
                 delta = true;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "texture/program_types.hpp"
+#include "surface/principled_parameters.hpp"
 
 namespace sowilo {
 // Common optical coefficients are read together when preparing a BSDF.
@@ -45,6 +46,21 @@ struct MaterialSpectra {
     float dispersion{};
     bool conductor_reflectance{};
 };
+struct MaterialPrincipled {
+    PrincipledParameters parameters{};
+    TextureProgram metallic{}, specular_tint{}, anisotropy{}, clearcoat{}, clearcoat_gloss{}, sheen{}, sheen_tint{}, specular_transmission{}, diffuse_transmission{}, flatness{};
+};
+inline constexpr std::array principled_program_members{
+    &MaterialPrincipled::metallic,
+    &MaterialPrincipled::specular_tint,
+    &MaterialPrincipled::anisotropy,
+    &MaterialPrincipled::clearcoat,
+    &MaterialPrincipled::clearcoat_gloss,
+    &MaterialPrincipled::sheen,
+    &MaterialPrincipled::sheen_tint,
+    &MaterialPrincipled::specular_transmission,
+    &MaterialPrincipled::diffuse_transmission,
+    &MaterialPrincipled::flatness};
 } // namespace sowilo
 
 RUNES_STRUCT(sowilo::MaterialCoefficients, color, absorption, alpha, eta, thickness, kind);
@@ -54,3 +70,4 @@ RUNES_STRUCT(sowilo::MaterialMapping, normal, bump, object_space);
 RUNES_STRUCT(sowilo::MaterialTransmission, color, scale, texture);
 RUNES_STRUCT(sowilo::MaterialMix, first, second, amount, texture);
 RUNES_STRUCT(sowilo::MaterialSpectra, color, transmittance, eta, k, dispersion, conductor_reflectance);
+RUNES_STRUCT(sowilo::MaterialPrincipled, parameters, metallic, specular_tint, anisotropy, clearcoat, clearcoat_gloss, sheen, sheen_tint, specular_transmission, diffuse_transmission, flatness);
