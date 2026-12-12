@@ -60,6 +60,7 @@ class SceneParser {
     void parse_emitters();
     void parse_geometry();
     void parse_instances(const MaterialGraph &material_graph);
+    void parse_point_instance_batches();
     void parse_environment();
 };
 } // namespace sowilo::scene_io

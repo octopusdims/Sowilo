@@ -5,6 +5,7 @@ add_library(sowilo_scene STATIC
     io/textures.cpp
     io/materials.cpp
     io/geometry.cpp
+    io/point_instances.cpp
     io/volumes.cpp
     io/lighting.cpp)
 target_link_libraries(sowilo_scene

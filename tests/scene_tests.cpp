@@ -1421,12 +1421,56 @@ void test_medium_boundaries(const std::filesystem::path &source, const std::file
     document["instances"][0].erase("exterior");
     rejects([&] { (void)load(); }, "requires interior/exterior");
 }
+void test_point_instance_batches(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    Json document = read_json(source / "scenes/cornell_box/scene.json");
+    document["meters_per_unit"] = .01;
+    document["instances"] = Json::array();
+    document["point_instance_batches"] = Json::array(
+        {{{"filename", "placements.sowpt"},
+          {"matrix", {1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}},
+          {"prototypes",
+           Json::array({Json::array({{{"geometry", document["geometry"][0]["id"]},
+                                      {"surface", document["surfaces"][0]["id"]},
+                                      {"matrix", {1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}}})})}}});
+    const auto fixture = temp / "placements.sowpt";
+    const auto write = [&](std::uint32_t slot, double x, bool masked) {
+        std::ofstream stream(fixture, std::ios::binary);
+        stream.write("SOWPT001", 8);
+        const auto integer = [&](std::uint64_t value, unsigned bytes) {
+            for (unsigned i = 0; i < bytes; ++i) stream.put(static_cast<char>(value >> (8 * i)));
+        };
+        const auto record = [&](std::uint32_t prototype) {
+            integer(prototype, 4);
+            for (double value : {1., 0., 0., x, 0., 1., 0., 0., 0., 0., 1., 0.})
+                integer(std::bit_cast<std::uint64_t>(value), 8);
+        };
+        record(slot);
+        if (masked) record(std::numeric_limits<std::uint32_t>::max());
+    };
+    const auto load = [&] {
+        write_text(temp / "points.json", document.dump());
+        return load_scene(temp / "points.json");
+    };
+    write(0, 2., true);
+    const auto scene = load();
+    check(scene.instances.size() == 1 && scene.meshes.size() == 8, "masked points retain shared source geometry");
+    check(near(scene.instances[0].object_to_world(0, 3), 1.12f),
+          "compose parent, point and part before unit conversion");
+    write(1, 2., false);
+    rejects([&] { (void)load(); }, "unknown prototype slot");
+    write(0, std::numeric_limits<double>::quiet_NaN(), false);
+    rejects([&] { (void)load(); }, "non-finite transform");
+    write_text(fixture, "SOWPT001x");
+    rejects([&] { (void)load(); }, "invalid point-instance stream length");
+}
+
 } // namespace
 
 int main() {
     try {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_point_instance_batches(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

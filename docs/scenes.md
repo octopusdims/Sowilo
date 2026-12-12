@@ -1,7 +1,7 @@
 # Scene and asset contracts
 
 Sowilo reads standard JSON with `format: "sowilo.scene"`.
-Scenes use static triangle meshes or generated quads/boxes,
+Scenes use static triangle meshes or generated quads/boxes and shared placements,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, separate lighting and camera backgrounds,
@@ -160,6 +160,28 @@ column, for example `scene.json: ... parse error at line 2, column 4 ...`.
 Semantic failures identify the filename and property path, such as
 `scene.json/instances/surface: unknown reference 'missing'`. OBJ diagnostics
 include the asset filename and line; PFM diagnostics identify the image path.
+
+## Shared placements
+
+The optional top-level `point_instance_batches` array adds placements of
+shared geometry. Each record contains `filename`, an optional row-major
+4×4 `matrix` and `prototypes`. A prototype is an array of parts with
+`geometry` and `surface` IDs, optional `matrix` and orientation. The loader composes batch, point and
+part matrices in that order and converts to metres once.
+
+```json
+{
+  "point_instance_batches": [
+    {"filename": "row.sowpt", "prototypes": [[{"geometry": "strand", "surface": "fiber"}]]}
+  ]
+}
+```
+
+A `.sowpt` file contains the eight bytes `SOWPT001` followed by 100-byte
+little-endian records. Each holds a zero-based uint32 prototype index and
+12 float64 values for the first three rows of an affine transform. The index
+`0xffffffff` marks an inactive placement. A partial record, an unknown index
+or a non-finite active transform is an error.
 
 ## Host representation and geometry
 

@@ -158,6 +158,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         insert(instance_names, value.name, scene.instances.size(), where);
         scene.instances.push_back(value);
     }
+    parse_point_instance_batches();
     instances.finish();
     if (metrics) {
         metrics->count("scene_instances", scene.instances.size());
