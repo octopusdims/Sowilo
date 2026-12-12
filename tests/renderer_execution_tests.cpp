@@ -54,6 +54,23 @@ int main() {
             check(finite(p) && p[0] > 0 && p[1] > p[0] && p[2] < p[0],
                   "environment-only rendering lost its radiance");
         }
+        auto background = environment;
+        background.image.pixels[0] = {.125f, .375f, .75f};
+        host.camera_environment = background;
+        const auto with_background = prepare_render_resources(device, host, {});
+        check(with_background.lights.count == resources.lights.count,
+              "camera background must not add a light-selection entry");
+        PathRenderer separately_lit(device, geometry, with_background, 2, 2, {});
+        (void)separately_lit.render_batch(1);
+        host.environment.reset();
+        const auto background_only = prepare_render_resources(device, host, {});
+        check(background_only.lights.count == 0 && background_only.lights.camera_environment.alias.empty(),
+              "camera-only background must not build a lighting distribution");
+        PathRenderer unlit(device, geometry, background_only, 2, 2, {});
+        (void)unlit.render_batch(1);
+        const auto primary = separately_lit.film().average(0);
+        check(length(primary - background.image.pixels[0]) < 1e-5f && length(primary - unlit.film().average(0)) < 1e-5f,
+              "primary rays must see only the separate camera environment, even when there are no lights");
         const auto aov = render_aovs(device, geometry, host.camera, 2, 2);
         check(aov.pixels.size() == 4, "AOV dimensions changed");
         for (const auto &p : aov.pixels)

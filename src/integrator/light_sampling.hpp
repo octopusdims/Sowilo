@@ -169,11 +169,18 @@ inline DirectLightSample sample_light(const LightResources &lights, const Prepar
                         shutter, spectral);
 }
 
-inline Float3 environment_radiance(const LightResources &lights, V3 direction,
+inline Float3 environment_radiance(const LightResources &lights, V3 direction, const Bool &camera_ray,
                                    const SpectralContext *spectral = nullptr) {
-    const auto rgb = environment_eval(lights.environment, direction);
-    if (spectral) return splat(reconstruct_illuminant(spectral->resources, rgb, spectral->wavelength));
-    return rgb;
+    Var<runes::float3> rgb = runes::float3{};
+    if (lights.camera_environment.enabled) {
+        if_else(
+            camera_ray, [&] { rgb.store(environment_eval(lights.camera_environment, direction)); },
+            [&] { rgb.store(environment_eval(lights.environment, direction)); });
+    } else {
+        rgb.store(environment_eval(lights.environment, direction));
+    }
+    if (spectral) return splat(reconstruct_illuminant(spectral->resources, rgb.load(), spectral->wavelength));
+    return rgb.load();
 }
 
 inline DirectLightSample sample_volume_light(const LightResources &lights, const PreparedLightSampler &sampler,

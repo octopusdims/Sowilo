@@ -170,6 +170,22 @@ EnvironmentResources upload_environment(const runes::Device &device, const Envir
     result.alias = upload(device, env.alias);
     return result;
 }
+EnvironmentResources upload_camera_environment(const runes::Device &device, const Environment &source) {
+    validate_environment(source);
+    std::vector<runes::float4> radiance(source.image.pixels.size());
+    for (std::size_t i = 0; i < radiance.size(); ++i) {
+        const auto value = source.image.pixels[i] * source.scale;
+        radiance[i] = {value[0], value[1], value[2], 0.f};
+    }
+    EnvironmentResources result;
+    result.enabled = true;
+    result.width = source.image.width;
+    result.height = source.image.height;
+    result.rotation = source.rotation;
+    result.projection = source.projection;
+    result.radiance_pdf = upload(device, radiance);
+    return result;
+}
 Vec3 environment_eval(const EnvironmentDistribution &env, Vec3 world) {
     if (!env.enabled) return {};
     const auto [u, v] = image_position(env, world);

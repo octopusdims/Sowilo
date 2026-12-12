@@ -210,7 +210,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                    Var<std::uint32_t> volume_shadow_seed = 0u;
                    record_volume(context, record, state, hit, ray_limit.load(), random, volume_shadow_seed);
                    if_(!hit.hit, [&] {
-                       if (lights.count) {
+                       if (lights.environment.enabled || lights.camera_environment.enabled) {
                            Var<float> weight = 1.f;
                            if_(has_measure(previous_pdf.load(), PdfMeasure::SolidAngle), [&] {
                                const auto competing = environment_light_pdf(lights, light_sampler,
@@ -219,10 +219,11 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                            });
 
                            radiance.store(radiance.load() +
-                                          scale_path_color<Color>(throughput.load() *
-                                                                      path_color<Color>(environment_radiance(
-                                                                          lights, direction.load(), state.spectral)),
-                                                                  weight.load()));
+                                          scale_path_color<Color>(
+                                              throughput.load() *
+                                                  path_color<Color>(environment_radiance(
+                                                      lights, direction.load(), bounce.load() == 0u, state.spectral)),
+                                              weight.load()));
                        }
                        break_();
                    });

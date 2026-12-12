@@ -81,6 +81,8 @@ PreparedSceneResources prepare_scene_resources(const runes::Device &device, cons
         host.environment ? make_environment_distribution(*host.environment) : EnvironmentDistribution{};
     lights = make_scene_light_set(host, environment);
     result.lights = upload_light_set(device, lights, environment);
+    if (host.camera_environment)
+        result.lights.camera_environment = upload_camera_environment(device, *host.camera_environment);
     if (shadow_boundaries && !host.instances.empty())
         result.boundaries = check_runes(device.create_buffer<std::uint32_t>(boundary_masks(host.meshes)));
     return prepared;

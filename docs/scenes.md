@@ -4,7 +4,7 @@ Sowilo reads standard JSON with `format: "sowilo.scene"`.
 Scenes use static triangle meshes or generated quads/boxes,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
-checker and linear RGB image textures, area emitters, one PFM/EXR image environment,
+checker and linear RGB image textures, area emitters, separate lighting and camera backgrounds,
 bounded homogeneous/grid media, perspective/thin-lens, orthographic and panorama cameras,
 pixel reconstruction filters and continuous translation motion blur.
 Unsupported properties and types are errors; they are not discarded or approximated
@@ -284,6 +284,11 @@ alone does not crop the view. The [Film response](sampling-and-film.md#film-and-
 is applied before accumulation and is separate from display tone mapping.
 
 ## Material and environment semantics
+
+`camera_environment` uses the same image, projection, scale and rotation
+fields as `environment`. It supplies primary misses without adding a light
+or changing the lighting PDF. Omit it to show the lighting environment on
+primary misses. Either image may be supplied alone.
 
 Matte and plastic colors are reflectances in `[0,1]`. Plastic preserves
 `roughness`, `remap_roughness`, `ior`, nonnegative `absorption` and nonnegative

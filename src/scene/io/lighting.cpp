@@ -62,25 +62,28 @@ void SceneParser::parse_emitters() {
 }
 
 void SceneParser::parse_environment() {
-    if (document.contains("environment")) {
-        const auto &environment = document.at("environment");
-        const auto where = root + "/environment";
+    const auto parse = [&](const char *name) -> std::optional<Environment> {
+        if (!document.contains(name)) return std::nullopt;
+        const auto &environment = document.at(name);
+        const auto where = root + "/" + name;
         fields(environment, {"type", "filename", "scale", "rotation", "projection"}, where);
         if (word(environment, "type", where) != "image") fail(where, "only image environment is supported");
         Environment value;
         value.source_path = asset_path(source, required(environment, "filename", where), where + "/filename");
-        value.image = load_radiance_image(value.source_path);
         const auto projection = environment.contains("projection") ? word(environment, "projection", where) : "latlong";
         if (projection != "latlong" && projection != "equal_area")
             fail(where, "projection must be latlong or equal_area");
         value.projection =
             projection == "equal_area" ? EnvironmentProjection::EqualArea : EnvironmentProjection::LatLong;
+        value.image = load_radiance_image(value.source_path);
         if (environment.contains("scale")) value.scale = color(environment.at("scale"), where + "/scale", false);
         if (environment.contains("rotation"))
             value.rotation = array<9>(environment.at("rotation"), where + "/rotation");
         guarded([&] { validate_environment(value); }, where);
-        scene.environment = std::move(value);
-    }
+        return value;
+    };
+    scene.environment = parse("environment");
+    scene.camera_environment = parse("camera_environment");
 }
 
 } // namespace sowilo::scene_io

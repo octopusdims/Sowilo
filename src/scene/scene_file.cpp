@@ -8,7 +8,7 @@ HostScene SceneParser::parse() {
     fields(document,
            {"format", "format_version", "meters_per_unit", "integrator", "environment_medium", "meta", "camera", "film",
             "textures", "surfaces", "volume_fields", "volume_materials", "media", "volumes", "geometry", "instances",
-            "area_emitters", "lights", "environment"},
+            "area_emitters", "lights", "environment", "camera_environment"},
            root);
     if (word(document, "format", root) != "sowilo.scene") fail(root + "/format", "expected sowilo.scene");
     scene.source_path = source;

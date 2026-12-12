@@ -27,6 +27,7 @@ struct LightResources {
     std::uint32_t count{}, environment_id{invalid_light_id};
     AreaLightResources area;
     EnvironmentResources environment;
+    EnvironmentResources camera_environment;
     // Light ID -> {LightKind, index within that kind}; area record -> light ID.
     runes::ImmutableBuffer<runes::uint2> references;
     runes::ImmutableBuffer<std::uint32_t> triangle_lights;

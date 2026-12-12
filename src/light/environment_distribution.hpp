@@ -42,4 +42,6 @@ struct EnvironmentSample {
 [[nodiscard]] EnvironmentSample environment_sample(const EnvironmentDistribution &, float u_index, float u_alias_phi,
                                                    float v_cos);
 
+[[nodiscard]] EnvironmentResources upload_camera_environment(const runes::Device &, const Environment &);
+
 } // namespace sowilo
