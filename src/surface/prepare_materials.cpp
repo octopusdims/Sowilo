@@ -128,7 +128,7 @@ struct MaterialPreparation::Impl {
                 normal_program = compile_texture(material.normal_texture->index, TextureValue::Color, where);
             if (material.bump_texture)
                 bump_program = compile_texture(material.bump_texture->index, TextureValue::Float, where, false);
-            mappings.push_back({normal_program, bump_program});
+            mappings.push_back({normal_program, bump_program, material.bump_object_space});
             enable(material.normal_texture || material.bump_texture, MaterialFeature::SurfaceMapping);
             bindings.push_back({color_program, roughness_program, checker, image, material.remap_roughness});
             TextureProgram transmission_program{};

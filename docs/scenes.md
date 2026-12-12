@@ -477,8 +477,12 @@ Every surface can use either `normal_texture` (color) or `bump_texture` (float).
 Normal maps decode RGB from [0,1] to [-1,1] in the right-handed shading tangent
 frame; use `encoding:"linear"` for their PNG image nodes. Height maps perturb
 the shading tangents using filtered finite differences and the interpolated
-normal derivatives. Signed heights use world-space distances by default. Neither mapping changes geometry, coverage, medium classification
-or ray-origin offsets. Geometric normals and raw source normals remain separate
+normal derivatives. Signed heights use world-space distances by default.
+With `"bump_space":"object"` the offset follows the normalized object normal
+in source units. The instance transform carries the offset and its derivatives
+into world space. An explicit `bump_space` requires `bump_texture`. Neither
+mapping changes geometry, coverage, medium classification or ray-origin
+offsets. Geometric normals and raw source normals remain separate
 from the mapped shading-normal AOV. A degenerate UV frame falls back to an
 orthogonal geometric frame.
 

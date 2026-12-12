@@ -7,60 +7,60 @@ namespace {
 MaterialKind parse_material_kind(const Json &surface, const std::string &where) {
     const auto type = word(surface, "type", where);
     if (type == "matte") {
-        fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture"},
+        fields(surface, {"id", "type", "color", "color_texture", "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::Matte;
     } else if (type == "diffusetransmission") {
         fields(surface,
                {"id", "type", "color", "color_texture", "transmittance", "transmittance_texture", "scale",
-                "alpha_texture", "normal_texture", "bump_texture"},
+                "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::DiffuseTransmission;
     } else if (type == "coateddiffuse") {
         fields(surface,
                {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "ior", "remap_roughness",
-                "thickness", "albedo", "g", "alpha_texture", "normal_texture", "bump_texture"},
+                "thickness", "albedo", "g", "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::CoatedDiffuse;
     } else if (type == "coatedconductor") {
         fields(surface,
                {"id", "type", "eta", "k", "reflectance", "reflectance_texture", "roughness", "roughness_texture",
                 "substrate_roughness", "ior", "remap_roughness", "thickness", "albedo", "g", "alpha_texture",
-                "normal_texture", "bump_texture"},
+                "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::CoatedConductor;
     } else if (type == "plastic") {
         fields(surface,
                {"id", "type", "color", "color_texture", "roughness", "roughness_texture", "u_roughness", "v_roughness",
                 "u_roughness_texture", "v_roughness_texture", "ior", "remap_roughness", "absorption", "thickness",
-                "alpha_texture", "normal_texture", "bump_texture"},
+                "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::Plastic;
     } else if (type == "conductor") {
         fields(surface,
                {"id", "type", "eta", "k", "roughness", "roughness_texture", "u_roughness", "v_roughness",
                 "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
-                "bump_texture"},
+                "bump_texture", "bump_space"},
                where);
         return MaterialKind::Conductor;
     } else if (type == "dielectric") {
         fields(surface,
                {"id", "type", "ior", "abbe_number", "roughness", "roughness_texture", "u_roughness", "v_roughness",
                 "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
-                "bump_texture"},
+                "bump_texture", "bump_space"},
                where);
         return MaterialKind::Dielectric;
     } else if (type == "thindielectric") {
-        fields(surface, {"id", "type", "ior", "alpha_texture", "normal_texture", "bump_texture"}, where);
+        fields(surface, {"id", "type", "ior", "alpha_texture", "normal_texture", "bump_texture", "bump_space"}, where);
         return MaterialKind::ThinDielectric;
     } else if (type == "dielectricdiffusetransmission") {
         fields(surface,
                {"id", "type", "ior", "roughness", "roughness_texture", "remap_roughness", "transmittance",
-                "transmittance_texture", "scale", "alpha_texture", "normal_texture", "bump_texture"},
+                "transmittance_texture", "scale", "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::DielectricDiffuseTransmission;
     } else if (type == "layered") {
-        fields(surface, {"id", "type", "interfaces", "slabs", "alpha_texture", "normal_texture", "bump_texture"},
+        fields(surface, {"id", "type", "interfaces", "slabs", "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::Layered;
     } else if (type == "mix") {
@@ -110,6 +110,12 @@ MaterialGraph SceneParser::parse_materials() {
             material.normal_texture = color_texture(surface, "normal_texture", where);
         if (surface.contains("bump_texture"))
             material.bump_texture = float_texture(surface, "bump_texture", where, false);
+        if (surface.contains("bump_space")) {
+            const auto space = word(surface, "bump_space", where);
+            if (space != "object" && space != "world") fail(where, "bump_space must be object or world");
+            if (!material.bump_texture) fail(where, "bump_space requires bump_texture");
+            material.bump_object_space = space == "object";
+        }
         if (surface.contains("absorption"))
             material.absorption = color(surface.at("absorption"), where + "/absorption", false);
         const bool coated =

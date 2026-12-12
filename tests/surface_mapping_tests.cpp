@@ -117,6 +117,59 @@ void mapping_values(Device &device) {
             near(result[index][3], 1., "mapping preserves the geometric normal");
         }
     }
+    // A separate UV ramp makes the source-space reference independent of
+    // the right-handed shading frame used by legacy world-space bump.
+    sowilo::HostScene affine;
+    affine.images = host.images;
+    affine.textures.push_back(host.textures[4]);
+    affine.materials.push_back({.name = "object", .bump_texture = sowilo::FloatTextureRef{0},
+                                .bump_object_space = true});
+    for (unsigned i = 0; i < 2; ++i) {
+        sowilo::Mesh mesh;
+        mesh.preserve_normal_magnitude = true;
+        mesh.vertices = {{{0, 0, 0}, {0, 0, 1}, {0, 0}, true, true},
+                         {{1, 0, 0}, {i * .2f, 0, 1}, {1, 0}, true, true},
+                         {{0, 1, 0}, {0, i * .4f, 1}, {0, 1}, true, true}};
+        mesh.triangles = {{0, 1, 2}};
+        affine.meshes.push_back(std::move(mesh));
+        sowilo::Instance instance{.mesh_index = i};
+        auto &m = instance.object_to_world;
+        m(0, 0) = 2.f;
+        m(0, 1) = .3f;
+        m(0, 2) = .5f;
+        m(1, 1) = 3.f;
+        m(1, 2) = -.25f;
+        m(2, 2) = .75f;
+        affine.instances.push_back(instance);
+    }
+    const auto geometry_buffer = sowilo::upload_geometry(device, affine);
+    const auto objects = sowilo::upload_scene_materials(device, affine);
+    auto mapped = device.create_buffer<float3>(2);
+    Kernel1D bump = [&](BufferWrite<float3> out) {
+        const auto i = dispatch_id().x;
+        sowilo::dsl::Hit hit{Bool{true}, Float{1.f}, i, UInt{0u}, Float2{float2{.375f, .375f}}};
+        Var<sowilo::Surface> surface{
+            sowilo::dsl::triangle_surface(geometry_buffer, hit, Float3{float3{0, 0, 1}}, Float{0.f}, true)};
+        sowilo::dsl::map_surface(objects, UInt{0u}, surface);
+        out.write(i, surface.ns.load());
+    };
+    auto map_pipeline = require(device.compile(bump));
+    CommandEncoder map_commands;
+    require(map_commands.dispatch(map_pipeline(mapped), 2u, 1u));
+    require(require(device.submit(std::move(map_commands))).wait());
+    const auto actual = require(mapped.download());
+    for (unsigned i = 0; i < 2; ++i) {
+        auto displaced = [i](double u, double v) {
+            const auto q = V{u, v, 0} + norm({i * .2 * u, i * .4 * v, 1}) * (.45 + .4 * (u - .375) - .8 * (v - .375));
+            return V{2 * q.x + .3 * q.y + .5 * q.z, 3 * q.y - .25 * q.z, .75 * q.z};
+        };
+        const double h = 1e-5, t = .375;
+        const auto reference = norm(cross(displaced(t + h, t) - displaced(t - h, t),
+                                          displaced(t, t + h) - displaced(t, t - h)));
+        for (unsigned c = 0; c < 3; ++c)
+            near(actual[i][c], reference[c], "object-space bump from UV ramp", .001, .0002);
+    }
+
     host.materials[0].bump_texture = sowilo::FloatTextureRef{4};
     bool rejected = false;
     try {

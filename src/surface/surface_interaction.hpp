@@ -33,6 +33,18 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
             result.dpdv.store(frame.bitangent.load());
         });
         const auto d = data.barycentric_derivatives.load();
+        result.uv_du = data.dpdu.load();
+        result.uv_dv = scale(data.triangle.e1, extract<2>(d)) + scale(data.triangle.e2, extract<3>(d));
+        if_(dot3(result.uv_dv, result.uv_dv) == 0.f, [&] {
+            result.uv_du = result.dpdu.load();
+            result.uv_dv = result.dpdv.load();
+        });
+        result.object_x = xyz(data.triangle.transform.x);
+        result.object_y = xyz(data.triangle.transform.y);
+        result.object_z = xyz(data.triangle.transform.z);
+        const auto interpolated = normals.n0 + scale(normals.n1 - normals.n0, b1) +
+                                  scale(normals.n2 - normals.n0, b2);
+        result.normal_interpolation_length = maximum(sqrt(dot3(interpolated, interpolated)), 1e-20f);
         result.dndu.store(scale(normals.n1 - normals.n0, extract<0>(d)) +
                           scale(normals.n2 - normals.n0, extract<1>(d)));
         result.dndv.store(scale(normals.n1 - normals.n0, extract<2>(d)) +
@@ -98,6 +110,12 @@ inline Surface curve_surface(const GeometryResources &scene, const Hit &hit, con
         surface.dpdu.store(frame.tangent.load());
         surface.dpdv.store(frame.bitangent.load());
     });
+    surface.uv_du = surface.dpdu.load();
+    surface.uv_dv = surface.dpdv.load();
+    surface.object_x = xyz(transform.x);
+    surface.object_y = xyz(transform.y);
+    surface.object_z = xyz(transform.z);
+    surface.normal_interpolation_length = 1.f;
     return surface.load();
 }
 

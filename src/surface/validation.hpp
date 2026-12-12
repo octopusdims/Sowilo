@@ -18,6 +18,8 @@ inline void validate_material(const Material &material) {
         if (!condition) throw std::invalid_argument(where + ": " + message);
     };
     const auto where = "material '" + material.name + "'";
+    valid(!material.bump_object_space || material.bump_texture.has_value(), where,
+          "object bump space requires bump_texture");
     valid(material.kind == MaterialKind::Matte || material.kind == MaterialKind::Plastic ||
               material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric ||
               material.kind == MaterialKind::CoatedDiffuse || material.kind == MaterialKind::DiffuseTransmission ||

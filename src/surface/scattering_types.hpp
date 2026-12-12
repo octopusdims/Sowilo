@@ -27,6 +27,10 @@ struct Surface {
     runes::float3 dndu{};
     runes::float3 dndv{};
     std::uint32_t mapping_branch{};
+    // Object-space height uses the original UV metric, even on a sheared instance.
+    runes::float3 uv_du{}, uv_dv{};
+    runes::float3 object_x{1, 0, 0}, object_y{0, 1, 0}, object_z{0, 0, 1};
+    float normal_interpolation_length{1.f};
 };
 
 struct BsdfParameters {
@@ -69,7 +73,8 @@ struct Scatter {
 } // namespace sowilo
 
 RUNES_STRUCT(sowilo::Surface, position, ng, ns, wo, uv, footprint_u, footprint_v, position_error, traversal_error,
-             raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch);
+             raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch, uv_du, uv_dv,
+             object_x, object_y, object_z, normal_interpolation_length);
 RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, alpha_v);
 RUNES_STRUCT(sowilo::Evaluation, f, pdf, mis_density);
 RUNES_STRUCT(sowilo::Scatter, wi, weight, pdf, flags, eta, mis_density, event_measure);

@@ -33,8 +33,37 @@ inline void map_surface(const MaterialResources &materials, U index, Var<sowilo:
         const auto u = extract<0>(surface.uv), v = extract<1>(surface.uv);
         const auto hu = (height(make_float2(u + du, v)) - h) / du;
         const auto hv = (height(make_float2(u, v + dv)) - h) / dv;
-        const auto dpdu = surface.dpdu + scale(surface.ns, hu) + scale(surface.dndu, h);
-        const auto dpdv = surface.dpdv + scale(surface.ns, hv) + scale(surface.dndv, h);
+        Var<runes::float3> base_du = surface.dpdu.load(), base_dv = surface.dpdv.load();
+        Var<runes::float3> normal_du = surface.dndu.load(), normal_dv = surface.dndv.load();
+        Var<runes::float3> offset = surface.ns.load();
+        if_(mapping.object_space, [&] {
+            base_du = surface.uv_du.load();
+            base_dv = surface.uv_dv.load();
+            // Normalize the interpolated shading normal before transforming its derivative.
+            normal_du = scale(normal_du - scale(surface.ns, dot3(surface.ns, normal_du)),
+                              1.f / surface.normal_interpolation_length);
+            normal_dv = scale(normal_dv - scale(surface.ns, dot3(surface.ns, normal_dv)),
+                              1.f / surface.normal_interpolation_length);
+            auto forward = [&](V3 v) {
+                return make_float3(dot3(surface.object_x, v), dot3(surface.object_y, v), dot3(surface.object_z, v));
+            };
+            auto transpose = [&](V3 v) {
+                return scale(surface.object_x, extract<0>(v)) + scale(surface.object_y, extract<1>(v)) +
+                       scale(surface.object_z, extract<2>(v));
+            };
+            const auto q = transpose(surface.ns);
+            const auto inv_length = 1.f / maximum(sqrt(dot3(q, q)), 1e-20f);
+            const auto object_normal = scale(q, inv_length);
+            auto derivative = [&](V3 dn) {
+                const auto dq = transpose(dn);
+                return forward(scale(dq - scale(object_normal, dot3(object_normal, dq)), inv_length));
+            };
+            offset = forward(object_normal);
+            normal_du = derivative(normal_du);
+            normal_dv = derivative(normal_dv);
+        });
+        const auto dpdu = base_du + scale(offset, hu) + scale(normal_du, h);
+        const auto dpdv = base_dv + scale(offset, hv) + scale(normal_dv, h);
         normal = cross3(dpdu, dpdv);
     });
     if_(finite3(normal) & (dot3(normal, normal) > 1e-20f), [&] {

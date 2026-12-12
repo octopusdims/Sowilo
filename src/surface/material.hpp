@@ -39,6 +39,7 @@ struct Material {
     std::optional<FloatTextureRef> alpha_texture;
     std::optional<ColorTextureRef> normal_texture;
     std::optional<FloatTextureRef> bump_texture;
+    bool bump_object_space{};
     Vec3 transmittance{.25f, .25f, .25f};
     float diffuse_scale{1.f};
     std::optional<ColorTextureRef> transmittance_texture;
