@@ -94,7 +94,7 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
     if (scene.accel.valid()) {
         cone_width = cone_width + hit.t * cone_spread;
         Var surface_state{surface_interaction(
-            scene, hit, -direction, cone_width,
+            scene, hit, Ray{origin.load(), direction.load(), Float{0.f}, hit.t}, cone_width,
             (materials.features & mask_of({MaterialFeature::SurfaceMapping, MaterialFeature::Anisotropic})) != 0,
             shutter)};
         if (scene.has_medium_interfaces) {

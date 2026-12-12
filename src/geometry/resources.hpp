@@ -11,7 +11,8 @@ enum GeometryFlag : std::uint32_t {
     SourceOrientation = 2u,
     ReverseOrientation = 4u,
     SwapsHandedness = 8u,
-    TriangleUVs = 16u
+    TriangleUVs = 16u,
+    NativeCurves = 32u
 };
 // Stored affine rows per instance. Row buffers and the instance-count limit use this stride.
 inline constexpr unsigned affine_rows = 3;
@@ -30,6 +31,8 @@ struct GeometryResources {
     runes::Buffer<runes::uint3> triangles;
     // Parallel to triangles when present; unlabeled meshes use their local primitive IDs.
     runes::Buffer<std::uint32_t> source_face_ids;
+    runes::Buffer<runes::float4> curve_controls, curve_normals;
+    runes::Buffer<std::uint32_t> curve_spans, instance_curve_offsets;
     // affine_rows per instance; inverses are recomputed on upload.
     runes::Buffer<runes::float4> transforms, inverses;
     runes::Buffer<runes::float3> traversal_error;

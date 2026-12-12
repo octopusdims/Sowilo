@@ -4,6 +4,7 @@
 #include "geometry/interaction.hpp"
 #include "core/pcg.hpp"
 #include "surface/material_resources.hpp"
+#include "surface/surface_interaction.hpp"
 
 namespace sowilo::dsl {
 
@@ -12,13 +13,22 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
     const auto program = materials.alpha_programs->read(hit.instance_index);
     Var<float> coverage = 1.f;
     if_(program.count != 0u, [&] {
-        const auto data = triangle_hit_data(scene, hit, false, shutter);
         const auto ray_length = sqrt(dot3(ray.direction, ray.direction));
-        const auto cosine = absolute(dot3(data.ng, ray.direction)) / ray_length;
-        const auto width = (cone_width + hit.t * ray_length * cone_spread) / maximum(cosine, 1e-6f);
-        const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
-        const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
-        coverage.store(extract<0>(texture_value(materials.textures, program, data.uv, footprint_u, footprint_v)));
+        const auto extent = cone_width + hit.t * ray_length * cone_spread;
+        if (scene.curve_spans.empty()) {
+            const auto data = triangle_hit_data(scene, hit, false, shutter);
+            const auto cosine = absolute(dot3(data.ng, ray.direction)) / ray_length;
+            const auto width = extent / maximum(cosine, 1e-6f);
+            const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
+            const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
+            coverage.store(extract<0>(texture_value(materials.textures, program, data.uv, footprint_u, footprint_v)));
+        } else {
+            const Ray unit_ray{ray.origin, scale(ray.direction, 1.f / ray_length), ray.t_min, ray.t_max};
+            const Hit scaled{hit.hit, hit.t * ray_length, hit.instance_index, hit.primitive_index, hit.barycentrics};
+            const auto data = surface_interaction(scene, scaled, unit_ray, extent, false, shutter);
+            coverage.store(extract<0>(texture_value(materials.textures, program, data.uv, data.footprint_u,
+                                                   data.footprint_v)));
+        }
     });
     return coverage.load();
 }

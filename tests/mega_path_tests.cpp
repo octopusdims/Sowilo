@@ -442,7 +442,7 @@ void self_intersection_regression(runes::Device &device) {
         const auto hit = scene.accel->trace_closest(ray);
         Var<runes::float4> ledger = float4{};
         if_(hit.hit, [&] {
-            const auto surface = surface_interaction(scene, hit, -ray.direction, Float{0.f});
+            const auto surface = surface_interaction(scene, hit, ray, Float{0.f});
             const auto cosine = dot3(surface.ng, light.wi);
             if_(cosine > 0.f, [&] {
                 const auto magnitude = maximum(absolute_max(surface.position), 1.f);
@@ -512,11 +512,11 @@ void geometric_scale_regression(runes::Device &device) {
         auto output = device.create_buffer<float4>(4);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
-            const auto hit =
-                scene.accel->trace_closest(Ray{Float3{incoming}, Float3{(-n)}, Float{0.f}, Float{2.f * separation}});
+            const Ray ray{Float3{incoming}, Float3{(-n)}, Float{0.f}, Float{2.f * separation}};
+            const auto hit = scene.accel->trace_closest(ray);
             Var<runes::float4> result = float4{-2, 0, 0, 0};
             if_(hit.hit, [&] {
-                const auto surface = surface_interaction(scene, hit, Float3{(n)}, Float{0.f});
+                const auto surface = surface_interaction(scene, hit, ray, Float{0.f});
                 Var<float> side = 1.f, grazing = 0.f;
                 if_(i >= 2u, [&] { side.store(-1.f); });
                 if_(i % 2u != 0u, [&] { grazing.store(1000.f); });

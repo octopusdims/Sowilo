@@ -1,7 +1,8 @@
 # Scene and asset contracts
 
 Sowilo reads standard JSON with `format: "sowilo.scene"`.
-Scenes use static triangle meshes or generated quads/boxes and shared placements,
+Scenes support triangle meshes, generated quads and boxes, native cubic B-splines,
+shared placements,
 matte/plastic surfaces, smooth/rough conductor and dielectric, diffuse transmission,
 layered coated diffuse and coated conductor, UV
 checker and linear RGB image textures, area emitters, separate lighting and camera backgrounds,
@@ -161,7 +162,20 @@ Semantic failures identify the filename and property path, such as
 `scene.json/instances/surface: unknown reference 'missing'`. OBJ diagnostics
 include the asset filename and line; PFM diagnostics identify the image path.
 
-## Shared placements
+## Native curves and shared placements
+
+`{"id":"strand","type":"bspline_curves","filename":"hair.sowcv"}` reads
+nonperiodic cubic B-splines on CPU, Vulkan and Metal. Each group of four
+consecutive controls within a strand defines one span. Widths are diameters
+in source units. Supplying normals selects oriented ribbons. Omitting them
+selects round curves. Curves cannot be area emitters or medium boundaries.
+
+The little-endian `.sowcv` layout starts with the eight bytes `SOWCV001`.
+Three uint32 fields give the strand count, total control count and a normal
+flag (0 or 1). Next come one uint32 control count per strand (at least four),
+all float32 `(x, y, z, width)` records, then one float32 `(nx, ny, nz)` per
+control if enabled. Widths must be nonnegative and normals must be nonzero.
+A hit identifies the instance and the mesh-local span.
 
 The optional top-level `point_instance_batches` array adds placements of
 shared geometry. Each record contains `filename`, an optional row-major

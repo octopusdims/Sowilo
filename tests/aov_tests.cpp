@@ -240,7 +240,7 @@ void offsets(const runes::Device &device, const GeometryResources &scene, const 
         Var<runes::float3> moved = float3{};
         Var<float> status = -1.f;
         if_(hit.hit, [&] {
-            const auto s = surface_interaction(scene, hit, -ray.direction, Float{0.f});
+            const auto s = surface_interaction(scene, hit, ray, Float{0.f});
             moved.store(offset_ray_origin(s.position, s.ng, outgoing, s.position_error));
             status.store(cast<float>(scene.accel->occluded(Ray{moved.load(), outgoing, Float{0.f}, Float{.01f}})));
         });

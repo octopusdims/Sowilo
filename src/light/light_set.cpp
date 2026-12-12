@@ -17,7 +17,7 @@ std::uint32_t LightSetPreparation::add_instance(const Mesh &mesh, const Bounds &
                                                 float shutter_close) {
     const auto index = static_cast<std::uint32_t>(result_.instance_offsets.size());
     result_.instance_offsets.push_back(invalid_light_id);
-    if (!mesh.vertices.empty()) {
+    if (!mesh.vertices.empty() || !mesh.curve_controls.empty()) {
         const auto world = local_bounds.transformed(object_to_world);
         if (!finite(world.lower) || !finite(world.upper))
             throw std::invalid_argument("light bounds require finite world-space positions");

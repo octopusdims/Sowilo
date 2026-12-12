@@ -1,12 +1,13 @@
 #pragma once
 #include "geometry/interaction.hpp"
 #include "surface/scattering.hpp"
+#include "surface/curve_geometry.hpp"
 
 namespace sowilo::dsl {
 // The cone width is a full world-space diameter at this vertex. UV gradients
 // turn its conservative tangent-plane footprint into the checker box widths.
-inline Surface surface_interaction(const GeometryResources &scene, const Hit &hit, V3 wo, F cone_width,
-                                   bool derivatives = false, const runes::Float *shutter = nullptr) {
+inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, V3 wo, F cone_width,
+                                bool derivatives = false, const runes::Float *shutter = nullptr) {
     const auto data = triangle_hit_data(scene, hit, derivatives, shutter);
     const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
     const auto normals = triangle_normals(scene, hit.instance_index, data.triangle, b1, b2);
@@ -41,6 +42,72 @@ inline Surface surface_interaction(const GeometryResources &scene, const Hit &hi
             result.dndv.store(-result.dndv.load());
         });
     }
+    return result.load();
+}
+
+inline Bool hit_native_curve(const GeometryResources &scene, const Hit &hit) {
+    if (scene.curve_spans.empty()) return Bool{false};
+    return (scene.instance_flags->read(hit.instance_index) & NativeCurves) != 0u;
+}
+
+inline Surface curve_surface(const GeometryResources &scene, const Hit &hit, const Ray &ray, F cone_width,
+                             const runes::Float *shutter) {
+    const auto first = scene.curve_spans->read(scene.instance_curve_offsets->read(hit.instance_index) +
+                                               hit.primitive_index);
+    const std::array controls{scene.curve_controls->read(first), scene.curve_controls->read(first + 1u),
+                              scene.curve_controls->read(first + 2u), scene.curve_controls->read(first + 3u)};
+    const auto u = clamp(extract<0>(hit.barycentrics), 0.f, 1.f);
+    const auto curve = bspline_geometry(controls, u);
+    const auto center = xyz(curve.value), velocity = xyz(curve.derivative);
+    const auto position = ray.origin + scale(ray.direction, hit.t);
+    const auto transform = affine(scene.transforms, hit.instance_index);
+    const auto inverse = affine(scene.inverses, hit.instance_index);
+    Var<runes::float3> moving_offset = runes::float3{};
+    if (shutter && !scene.velocities.empty())
+        moving_offset.store(scale(scene.velocities->read(hit.instance_index), *shutter));
+    const auto object_hit = inverse.point(position - moving_offset.load());
+    const auto normal0 = scene.curve_normals->read(first);
+    Var<runes::float3> normal = round_curve_normal(curve, object_hit), tangent = velocity;
+    if_(extract<3>(normal0) != 0.f, [&] {
+        const std::array normals{normal0, scene.curve_normals->read(first + 1u),
+                                 scene.curve_normals->read(first + 2u), scene.curve_normals->read(first + 3u)};
+        const auto ribbon = ribbon_geometry(controls, normals, u);
+        tangent.store(velocity + scale(ribbon.derivative, 2.f * extract<1>(hit.barycentrics) - 1.f));
+        normal.store(cross3(tangent.load(), ribbon.width));
+    });
+    const auto wo = -ray.direction;
+    Var<runes::float3> ng = inverse.transpose_vector(normal.load());
+    if_else(dot3(ng.load(), ng.load()) > 1e-30f, [&] { ng.store(normalized(ng.load())); },
+            [&] { ng.store(normalized(wo)); });
+    if_((scene.instance_flags->read(hit.instance_index) & ReverseOrientation) != 0u,
+        [&] { ng.store(-ng.load()); });
+    const auto world_tangent = transform.vector(tangent.load());
+    const auto radius = extract<3>(curve.value);
+    const auto width = cone_width / maximum(absolute(dot3(ng.load(), wo)), 1e-6f);
+    const auto scale_bound = absolute_max(transform.abs_vector(splat(1.f)));
+    const auto error = scale(abs3(ray.origin) + abs3(scale(ray.direction, hit.t)) +
+                                 transform.abs_vector(abs3(center) + splat(radius)), gamma(12));
+    Var<sowilo::Surface> surface{position, ng.load(), ng.load(), wo, hit.barycentrics,
+                                 width / maximum(sqrt(dot3(world_tangent, world_tangent)), 1e-8f),
+                                 width / maximum(2.f * radius * scale_bound, 1e-8f), error,
+                                 scene.traversal_error->read(hit.instance_index), ng.load()};
+    surface.dpdv.store(cross3(ng.load(), world_tangent));
+    surface.dpdu.store(cross3(surface.dpdv.load(), ng.load()));
+    if_(dot3(surface.dpdu.load(), surface.dpdu.load()) < 1e-20f, [&] {
+        const Frame frame{ng.load()};
+        surface.dpdu.store(frame.tangent.load());
+        surface.dpdv.store(frame.bitangent.load());
+    });
+    return surface.load();
+}
+
+inline Surface surface_interaction(const GeometryResources &scene, const Hit &hit, const Ray &ray, F cone_width,
+                                   bool derivatives = false, const runes::Float *shutter = nullptr) {
+    if (scene.curve_spans.empty()) return triangle_surface(scene, hit, -ray.direction, cone_width, derivatives, shutter);
+    if (!scene.triangle_count) return curve_surface(scene, hit, ray, cone_width, shutter);
+    Var<sowilo::Surface> result;
+    if_else(hit_native_curve(scene, hit), [&] { result.store(curve_surface(scene, hit, ray, cone_width, shutter)); },
+            [&] { result.store(triangle_surface(scene, hit, -ray.direction, cone_width, derivatives, shutter)); });
     return result.load();
 }
 } // namespace sowilo::dsl

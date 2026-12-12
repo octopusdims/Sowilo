@@ -59,7 +59,7 @@ void mapping_values(Device &device) {
         const auto i = dispatch_id().x;
         sowilo::dsl::Hit hit{Bool{true}, Float{1.f}, i / material_count, UInt{0u}, Float2{float2{.375f, .375f}}};
         Var<sowilo::Surface> surface{
-            sowilo::dsl::surface_interaction(scene, hit, Float3{float3{0, 0, 1}}, Float{0.f}, true)};
+            sowilo::dsl::triangle_surface(scene, hit, Float3{float3{0, 0, 1}}, Float{0.f}, true)};
         const auto before = surface.ng.load();
         sowilo::dsl::map_surface(materials, i % material_count, surface);
         out.write(i * 4u, sowilo::dsl::pack(surface.ns.load(), sowilo::dsl::dot3(before, surface.ng.load())));

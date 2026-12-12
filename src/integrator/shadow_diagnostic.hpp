@@ -36,15 +36,19 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
         Var<bool> same = false, near = false, backface = false, boundary = false;
         if_(hit.hit, [&] {
             same.store(hit.instance_index == debug.instance.load());
-            const auto blocker = surface_interaction(scene, hit, -ray.direction, Float{0.f}, false, shutter);
+            const auto blocker = surface_interaction(scene, hit, ray, Float{0.f}, false, shutter);
             backface.store(dot3(blocker.ng, -ray.direction) <= 0.f);
             // Compare world distances; area shadow rays have non-unit directions.
             const auto offset = ray.origin - surface.position;
             near.store(hit.t * sqrt(dot3(ray.direction, ray.direction)) < 16.f * sqrt(dot3(offset, offset)));
-            const auto mask = debug.boundaries->read(triangle_index(scene, hit));
-            const auto u = extract<0>(hit.barycentrics), v = extract<1>(hit.barycentrics);
-            boundary.store((((mask & 1u) != 0u) & (v <= .02f)) | (((mask & 2u) != 0u) & (1.f - u - v <= .02f)) |
-                           (((mask & 4u) != 0u) & (u <= .02f)));
+            if (scene.triangle_count)
+                if_(!hit_native_curve(scene, hit), [&] {
+                    const auto mask = debug.boundaries->read(triangle_index(scene, hit));
+                    const auto u = extract<0>(hit.barycentrics), v = extract<1>(hit.barycentrics);
+                    boundary.store((((mask & 1u) != 0u) & (v <= .02f)) |
+                                   (((mask & 2u) != 0u) & (1.f - u - v <= .02f)) |
+                                   (((mask & 4u) != 0u) & (u <= .02f)));
+                });
         });
         debug.color.store(
             shadow_diagnostic_color((dot3(surface.ns, ray.direction) > 0.f) & (dot3(surface.ng, ray.direction) <= 0.f),

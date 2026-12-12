@@ -39,7 +39,7 @@ inline auto record_primary_aov_kernel(const GeometryResources &scene,
         texcoords.write(index, runes::float2{});
         identifiers.write(index, make_uint2(hit.instance_index, hit.primitive_index));
         if_(hit.hit, [&] {
-            const auto surface = surface_interaction(scene_template, hit, -ray.direction, Float{0.f}, false, shutter);
+            const auto surface = surface_interaction(scene_template, hit, ray, Float{0.f}, false, shutter);
             positions.write(index, pack(surface.position, hit.t));
             geometric_normals.write(index, surface.ng);
             shading_normals.write(index, surface.ns);

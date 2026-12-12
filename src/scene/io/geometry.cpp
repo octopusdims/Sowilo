@@ -10,6 +10,8 @@
 #include <thread>
 
 namespace sowilo::scene_io {
+Mesh load_curves(const std::filesystem::path &path);
+
 void SceneParser::parse_geometry() {
     const auto &geometries = list(document, "geometry", root);
     const auto geometry_where = root + "/geometry";
@@ -19,7 +21,7 @@ void SceneParser::parse_geometry() {
     for (std::size_t i = 0; i < geometries.size(); ++i) {
         insert(mesh_names, word(geometries[i], "id", geometry_where), i, geometry_where);
         const auto type = word(geometries[i], "type", geometry_where);
-        file_meshes += type == "obj" || type == "ply";
+        file_meshes += type == "obj" || type == "ply" || type == "bspline_curves";
     }
     const auto load_geometry = [&](std::size_t i) {
         const auto &geometry = geometries[i];
@@ -49,6 +51,9 @@ void SceneParser::parse_geometry() {
             const auto uv = geometry.contains("uv") ? word(geometry, "uv", where) : "zero";
             if (uv != "zero" && uv != "triangle") fail(where, "missing UV mode must be zero or triangle");
             mesh.triangle_uvs = uv == "triangle";
+        } else if (type == "bspline_curves") {
+            fields(geometry, {"id", "type", "filename"}, where);
+            mesh = load_curves(asset_path(source, required(geometry, "filename", where), where + "/filename"));
         } else if (type == "quad") {
             fields(geometry, {"id", "type", "p0", "p1", "p2", "p3"}, where);
             const auto p0 = vec3(required(geometry, "p0", where), where + "/p0");

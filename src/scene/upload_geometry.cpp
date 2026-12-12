@@ -106,6 +106,25 @@ MeshRange validate_mesh(const Mesh &mesh) {
     const auto check = [&](bool condition, const char *reason) {
         if (!condition) throw std::invalid_argument("geometry upload: " + label + reason);
     };
+    if (!mesh.curve_spans.empty()) {
+        check(mesh.vertices.empty() && mesh.triangles.empty(), " mixes triangles and curves in one geometry");
+        check(mesh.curve_normals.empty() || mesh.curve_normals.size() == mesh.curve_controls.size(),
+              " has a mismatched curve normal count");
+        check(mesh.source_face_ids.empty(), " cannot attach triangle face IDs to curves");
+        for (auto first : mesh.curve_spans)
+            check(std::uint64_t(first) + 4 <= mesh.curve_controls.size(), " has an invalid curve span");
+        for (const auto &control : mesh.curve_controls)
+            check(finite(Vec3{control[0], control[1], control[2]}) && std::isfinite(control[3]) && control[3] >= 0.f,
+                  " has an invalid curve control or radius");
+        for (const auto &normal : mesh.curve_normals)
+            check(finite(normal) && !is_zero(normal), " has an invalid curve normal");
+        MeshRange range;
+        const auto bounds = mesh_bounds(mesh);
+        range.position_bound = max(abs(bounds.lower), abs(bounds.upper));
+        check(finite(range.position_bound), " has invalid curve bounds");
+        return range;
+    }
+    check(mesh.curve_controls.empty() && mesh.curve_normals.empty(), " has curve data without spans");
     check(!mesh.vertices.empty() && !mesh.triangles.empty(), " is empty");
     check(mesh.source_face_ids.empty() || mesh.source_face_ids.size() == mesh.triangles.size(),
           " needs one source face ID per triangle");
@@ -160,22 +179,29 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
     valid(scene.instances.size() <= std::numeric_limits<std::uint32_t>::max() / affine_rows, "too many instances");
     std::uint64_t vertex_count = 0, triangle_count = 0;
     std::vector<MeshRange> ranges;
-    std::vector<std::uint32_t> mesh_offsets;
+    std::vector<std::uint32_t> mesh_offsets, mesh_curve_offsets;
+    std::uint64_t curve_controls = 0, curve_spans = 0;
     for (const auto &mesh : scene.meshes) {
         mesh_offsets.push_back(static_cast<std::uint32_t>(triangle_count));
+        mesh_curve_offsets.push_back(static_cast<std::uint32_t>(curve_spans));
         vertex_count += mesh.vertices.size();
         triangle_count += mesh.triangles.size();
+        curve_controls += mesh.curve_controls.size();
+        curve_spans += mesh.curve_spans.size();
         valid(vertex_count <= std::numeric_limits<std::uint32_t>::max() &&
-                  triangle_count <= std::numeric_limits<std::uint32_t>::max(),
+                  triangle_count <= std::numeric_limits<std::uint32_t>::max() &&
+                  curve_controls <= std::numeric_limits<std::uint32_t>::max() &&
+                  curve_spans <= std::numeric_limits<std::uint32_t>::max(),
               "unique geometry exceeds uint32 addressing");
         ranges.push_back(validate_mesh(mesh));
     }
     validation.finish();
     StartupTimer instance_prepare{metrics, "geometry_instance_prepare"};
-    std::vector<std::uint32_t> offsets, materials, flags;
+    std::vector<std::uint32_t> offsets, materials, flags, curve_offsets;
     offsets.reserve(scene.instances.size());
     materials.reserve(scene.instances.size());
     flags.reserve(scene.instances.size());
+    if (curve_spans) curve_offsets.reserve(scene.instances.size());
     std::vector<runes::float4> transforms, inverses;
     transforms.reserve(scene.instances.size() * affine_rows);
     inverses.reserve(scene.instances.size() * affine_rows);
@@ -193,6 +219,11 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
               "instance emitter index is out of range");
         const auto &material = scene.materials[instance.material_index];
         const auto &mesh = scene.meshes[instance.mesh_index];
+        const bool is_curve = !mesh.curve_spans.empty();
+        if (is_curve) {
+            valid(!instance.medium_interface && !instance.emitter_index,
+                  "native curves cannot emit area light or form medium boundaries");
+        }
         const bool invisible = material.kind == MaterialKind::Interface;
         auto medium_ior = [&](std::uint32_t id) {
             if (id == ~0u) return 1.f;
@@ -241,12 +272,14 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         check(finite(traversal_error * world_bound) && finite(abs_product(m, inverse_translation)),
               " exceeds finite ray error bounds");
         offsets.push_back(mesh_offsets[instance.mesh_index]);
+        if (curve_spans) curve_offsets.push_back(mesh_curve_offsets[instance.mesh_index]);
         materials.push_back(instance.material_index);
         const double determinant = linear_determinant(m);
         flags.push_back(
             (mesh.preserve_normal_magnitude ? WeightedNormals : 0u) | (mesh.triangle_uvs ? TriangleUVs : 0u) |
             (instance.source_orientation ? SourceOrientation : 0u) |
-            (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u));
+            (instance.reverse_orientation ? ReverseOrientation : 0u) | (determinant < 0 ? SwapsHandedness : 0u) |
+            (is_curve ? NativeCurves : 0u));
         append_rows(transforms, m);
         append_rows(inverses, inverse);
         traversal.push_back(traversal_error);
@@ -371,6 +404,27 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         }
         if (!triangles.empty()) flush();
     }
+    if (curve_spans) {
+        std::vector<runes::float4> controls, normals;
+        std::vector<std::uint32_t> indices;
+        controls.reserve(curve_controls);
+        normals.reserve(curve_controls);
+        indices.reserve(curve_spans);
+        for (const auto &mesh : scene.meshes) {
+            const auto offset = static_cast<std::uint32_t>(controls.size());
+            for (auto span : mesh.curve_spans) indices.push_back(offset + span);
+            controls.insert(controls.end(), mesh.curve_controls.begin(), mesh.curve_controls.end());
+            if (mesh.curve_normals.empty())
+                normals.resize(controls.size());
+            else
+                for (const auto &n : mesh.curve_normals) normals.push_back({n[0], n[1], n[2], 1.f});
+        }
+        result.curve_controls = upload(device, controls, "curve controls", metrics);
+        result.curve_normals = upload(device, normals, "curve normals", metrics);
+        result.curve_spans = upload(device, indices, "curve spans", metrics);
+        result.instance_curve_offsets = upload(device, curve_offsets, "instance curve offsets", metrics);
+        if (metrics) metrics->count("curve_spans", curve_spans);
+    }
     return result;
 }
 
@@ -388,7 +442,8 @@ GeometryResources upload_scene_impl(const runes::Device &device, const HostScene
     if (consumed) {
         const auto size = [&](std::size_t index) {
             const auto &mesh = scene.meshes[index];
-            return mesh.vertices.size() * sizeof(Vertex) + mesh.triangles.size() * sizeof(mesh.triangles.front());
+            return mesh.vertices.size() * sizeof(Vertex) + mesh.triangles.size() * sizeof(mesh.triangles.front()) +
+                   mesh.curve_controls.size() * sizeof(runes::float4);
         };
         std::ranges::sort(order, std::greater{}, size);
     } else {
@@ -396,6 +451,16 @@ GeometryResources upload_scene_impl(const runes::Device &device, const HostScene
     }
     for (const auto index : order) {
         const auto &mesh = scene.meshes[index];
+        if (!mesh.curve_spans.empty()) {
+            const auto build_start = std::chrono::steady_clock::now();
+            result.meshes[index] = check_runes(
+                rt.create_bspline_curves(mesh.curve_controls, mesh.curve_spans, mesh.curve_normals),
+                "build curves '" + mesh.name + "'");
+            result.as_build_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
+            if (consumed) consumed->meshes[index] = {};
+            continue;
+        }
         const auto build = [&] {
             StartupTimer pack{metrics, "geometry_attribute_pack"};
             std::vector<runes::float3> positions;

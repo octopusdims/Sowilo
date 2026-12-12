@@ -1421,6 +1421,48 @@ void test_medium_boundaries(const std::filesystem::path &source, const std::file
     document["instances"][0].erase("exterior");
     rejects([&] { (void)load(); }, "requires interior/exterior");
 }
+void test_curve_stream(const std::filesystem::path &temp) {
+    const auto path = temp / "controls.sowcv";
+    const auto write = [&](bool oriented, float width, unsigned count) {
+        std::ofstream stream(path, std::ios::binary);
+        stream.write("SOWCV001", 8);
+        auto integer = [&](std::uint32_t value) {
+            for (unsigned i = 0; i < 4; ++i) stream.put(static_cast<char>(value >> (8 * i)));
+        };
+        auto number = [&](float value) { integer(std::bit_cast<std::uint32_t>(value)); };
+        for (auto value : {2u, 9u, unsigned(oriented), 4u, count}) integer(value);
+        for (unsigned i = 0; i < 9; ++i) {
+            number(i < 4 ? 0.f : 1.f);
+            number(float(i));
+            number(0.f);
+            number(i == 4 ? width : .5f);
+        }
+        if (oriented)
+            for (unsigned i = 0; i < 9; ++i)
+                for (float value : {0.f, 0.f, 1.f}) number(value);
+    };
+    write_text(temp / "curves.json", R"({"format":"sowilo.scene","integrator":{"type":"path"},
+        "camera":{"type":"pinhole","origin":[0,0,3],"target":[0,0,0]},
+        "surfaces":[{"id":"mat","type":"matte"}],
+        "geometry":[{"id":"strand","type":"bspline_curves","filename":"controls.sowcv"}],
+        "instances":[{"id":"hair","geometry":"strand","surface":"mat"}]})");
+    auto load = [&] { return load_scene(temp / "curves.json"); };
+    for (bool oriented : {false, true}) {
+        write(oriented, .75f, 5);
+        const auto scene = load();
+        const auto &mesh = scene.meshes.at(0);
+        check(mesh.curve_spans == std::vector<std::uint32_t>{0, 4, 5}, "no spans across separate strands");
+        check(mesh.curve_normals.size() == (oriented ? 9u : 0u), "preserve ribbon orientation");
+        check(near(mesh.curve_controls.at(4)[3], .375f), "convert authored diameter to radius once");
+    }
+    write(false, -1.f, 5);
+    rejects(load, "invalid curve control or width");
+    write(false, .5f, 6);
+    rejects(load, "invalid control count");
+    write_text(path, "SOWCV001");
+    rejects(load, "truncated curve asset");
+}
+
 void test_point_instance_batches(const std::filesystem::path &source, const std::filesystem::path &temp) {
     Json document = read_json(source / "scenes/cornell_box/scene.json");
     document["meters_per_unit"] = .01;
@@ -1470,6 +1512,7 @@ int main() {
     try {
         TemporaryDirectory temp;
         test_scene_contracts(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
+        test_curve_stream(temp.path);
         test_point_instance_batches(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_json_structure(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);

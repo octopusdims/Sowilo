@@ -75,7 +75,7 @@ void many_instances(const Device &device) {
             primitive.store(0u);
         });
         const Hit hit{Bool{true}, Float{1.f}, instance.load(), primitive.load(), Float2{float2{.25f, .5f}}};
-        const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
+        const auto surface = triangle_surface(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
         out.write(i * 4u, pack(surface.position, surface.footprint_u));
         out.write(i * 4u + 1u, pack(surface.ng, surface.footprint_v));
         out.write(i * 4u + 2u, pack(surface_radiance(lights, geometry, hit, surface.wo),
@@ -142,6 +142,18 @@ void invalid_geometry(const Device &device) {
     bad = source;
     bad.meshes[0].source_face_ids = {1, 2};
     rejects(bad);
+    bad.meshes[0] = {};
+    auto &curve = bad.meshes[0];
+    curve.curve_controls.assign(4, {0, 0, 0, .25f});
+    rejects(bad);
+    curve.curve_spans = {1};
+    rejects(bad);
+    curve.curve_spans = {0};
+    curve.curve_controls[0][3] = -1.f;
+    rejects(bad);
+    curve.curve_controls[0][3] = .25f;
+    curve.curve_normals.assign(4, {});
+    rejects(bad);
 }
 
 void source_orientation(const Device &device) {
@@ -177,7 +189,7 @@ void source_orientation(const Device &device) {
     Kernel1D kernel = [&](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const Hit hit{Bool{true}, Float{1.f}, i, UInt{0u}, Float2{float2{.25f, .5f}}};
-        const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{1.f}, true);
+        const auto surface = triangle_surface(geometry, hit, Float3{float3{0, 0, 1}}, Float{1.f}, true);
         const auto data = triangle_hit_data(geometry, hit, true);
         const auto light = sample_area(lights.area, geometry, i, Float{.5625f}, Float{2.f / 3.f});
         out.write(i * 5u, pack(surface.ng, extract<0>(surface.uv)));
@@ -270,7 +282,7 @@ void mesh_build_inputs(const Device &device) {
         const auto i = dispatch_id().x;
         const Ray ray{origins.read(i), Float3{float3{0, 0, -1}}, Float{0.f}, Float{10.f}};
         const auto hit = trace_scene(geometry, ray);
-        const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
+        const auto surface = surface_interaction(geometry, hit, ray, Float{.01f}, true);
         out.write(i * 3u, make_float4(hit.t, cast<float>(hit.instance_index), cast<float>(hit.primitive_index),
                                       cast<float>(hit.hit & occluded_scene(geometry, ray))));
         out.write(i * 3u + 1u, pack(surface.position, extract<0>(surface.uv)));
@@ -331,7 +343,7 @@ void batched_uploads(const Device &device) {
     auto output = device.create_buffer<float2>(1);
     Kernel1D kernel = [&](BufferWrite<float2> out) {
         const Hit hit{Bool{true}, Float{1}, U{0u}, U{0u}, Float2{float2{.25f, .5f}}};
-        const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
+        const auto surface = triangle_surface(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
         out.write(0u, surface.uv);
     };
     const auto pipeline = require(device.compile(kernel));

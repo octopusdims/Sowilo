@@ -16,6 +16,7 @@ struct Vertex {
     bool has_normal{};
     bool has_uv{};
 };
+
 struct Mesh {
     std::string name;
     std::vector<Vertex> vertices;
@@ -27,6 +28,10 @@ struct Mesh {
     bool triangle_uvs{};
     // An authored face ID per triangle. Multiple triangles may share one source face.
     std::vector<std::uint32_t> source_face_ids;
+    // Native cubic B-spline controls, with radius in W and one first-control index per span.
+    std::vector<runes::float4> curve_controls;
+    std::vector<std::uint32_t> curve_spans;
+    std::vector<Vec3> curve_normals;
 };
 
 } // namespace sowilo

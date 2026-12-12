@@ -290,7 +290,7 @@ void device_values(Device &device) {
         const Hit hit{Bool{true}, Float{1.f}, cast<std::uint32_t>(extract<0>(record)), UInt{0u},
                       make_float2(extract<2>(record), extract<3>(record))};
         const auto surface =
-            sowilo::dsl::surface_interaction(scene, hit, sowilo::dsl::xyz(direction), extract<3>(direction));
+            sowilo::dsl::triangle_surface(scene, hit, sowilo::dsl::xyz(direction), extract<3>(direction));
         const auto material = sowilo::dsl::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
         out.write(i * 5u, sowilo::dsl::pack(surface.position, surface.footprint_u));
         out.write(i * 5u + 1u, sowilo::dsl::pack(surface.ng, surface.footprint_v));

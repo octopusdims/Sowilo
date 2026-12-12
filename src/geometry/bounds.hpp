@@ -21,6 +21,12 @@ struct Bounds {
 inline Bounds mesh_bounds(const Mesh &mesh) {
     Bounds result;
     for (const auto &v : mesh.vertices) result.extend(v.position);
+    for (const auto &control : mesh.curve_controls) {
+        const Vec3 position{control[0], control[1], control[2]};
+        const Vec3 radius{control[3], control[3], control[3]};
+        result.extend(position - radius);
+        result.extend(position + radius);
+    }
     return result;
 }
 } // namespace sowilo
