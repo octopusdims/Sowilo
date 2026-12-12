@@ -17,6 +17,16 @@ double solid_angle(std::uint32_t y, std::uint32_t width, std::uint32_t height, E
     // This sine product avoids cancellation in the polar rows.
     return (2. * pi / width) * 2. * std::sin(pi * (y + .5) / height) * std::sin(pi * .5 / height);
 }
+double proposal_solid_angle(const EnvironmentDistribution &env, std::uint32_t index) {
+    const auto stride = env.proposal_stride;
+    const auto x = (index % env.proposal_width) * stride, y = (index / env.proposal_width) * stride;
+    if (stride == 1) return solid_angle(y, env.width, env.height, env.projection);
+    const auto columns = std::min(stride, env.width - x), rows = std::min(stride, env.height - y);
+    if (env.projection == EnvironmentProjection::EqualArea)
+        return (4. * pi / env.width) * columns * (double(rows) / env.height);
+    return (2. * pi * columns / env.width) * 2. * std::sin(pi * (y + rows * .5) / env.height) *
+           std::sin(pi * rows * .5 / env.height);
+}
 void valid(bool condition, const char *message) {
     if (!condition) throw std::invalid_argument(std::string{"environment distribution: "} + message);
 }
@@ -72,7 +82,7 @@ std::size_t cell(const EnvironmentDistribution &env, Vec3 world) {
     const auto [u, v] = image_position(env, world);
     const auto x = std::min(static_cast<std::uint32_t>(u), env.width - 1);
     const auto y = std::min(static_cast<std::uint32_t>(v), env.height - 1);
-    return static_cast<std::size_t>(y) * env.width + x;
+    return (y / env.proposal_stride) * env.proposal_width + x / env.proposal_stride;
 }
 
 std::vector<double> integrated_luminance(const EnvironmentDistribution &env) {
@@ -91,7 +101,7 @@ std::vector<double> integrated_luminance(const EnvironmentDistribution &env) {
         for (int x = 0; x < static_cast<int>(env.width); ++x)
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx)
-                    weights[std::size_t(y) * env.width + x] +=
+                    weights[std::size_t(y / env.proposal_stride) * env.proposal_width + x / env.proposal_stride] +=
                         area_scale * horizontal[dx + 1] * vertical[dy + 1] * luminance[texel(env, x + dx, y + dy)];
     }
     return weights;
@@ -101,7 +111,9 @@ template <typename T> runes::ImmutableBuffer<T> upload(const runes::Device &devi
 }
 } // namespace
 
-EnvironmentDistribution make_environment_distribution(const Environment &source) {
+EnvironmentDistribution make_environment_distribution(const Environment &source, std::uint32_t max_buckets) {
+    valid(std::has_single_bit(max_buckets) && max_buckets <= (1u << 24),
+          "the alias bucket limit must be a power of two between 1 and 2^24");
     validate_environment(source);
     const auto count = source.image.pixels.size();
     EnvironmentDistribution env;
@@ -110,7 +122,18 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
     env.height = source.image.height;
     env.rotation = source.rotation;
     env.projection = source.projection;
-    env.alias_count = std::bit_ceil(static_cast<std::uint32_t>(count));
+    env.proposal_width = env.width;
+    env.proposal_height = env.height;
+    auto proposal_count = std::uint64_t(env.proposal_width) * env.proposal_height;
+    // Each power-of-two alias bucket must be addressable by a 24-bit draw.
+    // Integrate the original radiance over larger proposal cells if needed.
+    while (proposal_count > max_buckets) {
+        env.proposal_stride *= 2;
+        env.proposal_width = 1 + (env.width - 1) / env.proposal_stride;
+        env.proposal_height = 1 + (env.height - 1) / env.proposal_stride;
+        proposal_count = std::uint64_t(env.proposal_width) * env.proposal_height;
+    }
+    env.alias_count = std::bit_ceil(static_cast<std::uint32_t>(proposal_count));
     env.radiance_pdf.resize(count);
     env.alias_probability.resize(env.alias_count, 1.f);
     env.alias.resize(env.alias_count);
@@ -121,8 +144,7 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
     auto weights = integrated_luminance(env);
     env.integral = std::accumulate(weights.begin(), weights.end(), 0.);
     if (env.integral == 0.) {
-        for (std::size_t i = 0; i != count; ++i)
-            weights[i] = solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height, env.projection);
+        for (std::uint32_t i = 0; i != proposal_count; ++i) weights[i] = proposal_solid_angle(env, i);
     }
     const double total = env.integral > 0. ? env.integral : 4. * pi;
     std::vector<double> scaled(env.alias_count);
@@ -150,9 +172,12 @@ EnvironmentDistribution make_environment_distribution(const Environment &source)
         weights[i] += p / env.alias_count;
         weights[env.alias[i]] += (1. - p) / env.alias_count;
     }
-    for (std::size_t i = 0; i != count; ++i)
-        env.radiance_pdf[i][3] = static_cast<float>(
-            weights[i] / solid_angle(static_cast<std::uint32_t>(i / env.width), env.width, env.height, env.projection));
+    if (env.proposal_stride > 1) env.proposal_pdf.resize(proposal_count);
+    for (std::uint32_t i = 0; i != proposal_count; ++i) {
+        const auto pdf = static_cast<float>(weights[i] / proposal_solid_angle(env, i));
+        if (env.proposal_pdf.empty()) env.radiance_pdf[i][3] = pdf;
+        else env.proposal_pdf[i] = pdf;
+    }
     return env;
 }
 
@@ -165,11 +190,16 @@ EnvironmentResources upload_environment(const runes::Device &device, const Envir
     result.rotation = env.rotation;
     result.projection = env.projection;
     result.alias_count = env.alias_count;
+    result.proposal_width = env.proposal_width;
+    result.proposal_height = env.proposal_height;
+    result.proposal_stride = env.proposal_stride;
     result.radiance_pdf = upload(device, env.radiance_pdf);
+    if (!env.proposal_pdf.empty()) result.proposal_pdf = upload(device, env.proposal_pdf);
     result.alias_probability = upload(device, env.alias_probability);
     result.alias = upload(device, env.alias);
     return result;
 }
+
 EnvironmentResources upload_camera_environment(const runes::Device &device, const Environment &source) {
     validate_environment(source);
     std::vector<runes::float4> radiance(source.image.pixels.size());
@@ -200,7 +230,9 @@ Vec3 environment_eval(const EnvironmentDistribution &env, Vec3 world) {
            (pixel(ix, iy + 1) * (1.f - fx) + pixel(ix + 1, iy + 1) * fx) * fy;
 }
 float environment_pdf(const EnvironmentDistribution &env, Vec3 world) {
-    return env.enabled ? env.radiance_pdf[cell(env, world)][3] : 0.f;
+    if (!env.enabled) return 0.f;
+    const auto i = cell(env, world);
+    return env.proposal_pdf.empty() ? env.radiance_pdf[i][3] : env.proposal_pdf[i];
 }
 EnvironmentSample environment_sample(const EnvironmentDistribution &env, float u_index, float u_alias_phi,
                                      float v_cos) {
@@ -217,14 +249,16 @@ EnvironmentSample environment_sample(const EnvironmentDistribution &env, float u
         jitter = (u_alias_phi - threshold) / (1.f - threshold);
         index = env.alias[index];
     }
-    const auto x = index % env.width, y = index / env.width;
+    const auto stride = env.proposal_stride;
+    const auto x = (index % env.proposal_width) * stride, y = (index / env.proposal_width) * stride;
+    const auto columns = std::min(stride, env.width - x), rows = std::min(stride, env.height - y);
     if (env.projection == EnvironmentProjection::EqualArea) {
-        const auto local = equal_area_direction({(x + jitter) / env.width, (y + v_cos) / env.height});
+        const auto local = equal_area_direction({(x + jitter * columns) / env.width, (y + v_cos * rows) / env.height});
         const auto world = checked_normalize(rotate(env.rotation, local, false));
         return {world, environment_eval(env, world), environment_pdf(env, world)};
     }
-    const double phi = 2. * pi * (x + static_cast<double>(jitter)) / env.width;
-    const double top = std::cos(pi * y / env.height), bottom = std::cos(pi * (y + 1.) / env.height);
+    const double phi = 2. * pi * (x + static_cast<double>(jitter) * columns) / env.width;
+    const double top = std::cos(pi * y / env.height), bottom = std::cos(pi * (y + double(rows)) / env.height);
     const double cosine = top + static_cast<double>(v_cos) * (bottom - top);
     const double sine = std::sqrt(std::max(0., 1. - cosine * cosine));
     const Vec3 local{static_cast<float>(sine * std::cos(phi)), static_cast<float>(cosine),

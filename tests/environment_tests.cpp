@@ -399,12 +399,45 @@ void latitude_reconstruction(runes::Device &device) {
     }
 }
 
-void device_contracts(runes::Device &device, EnvironmentProjection projection) {
+void device_contracts(runes::Device &device, EnvironmentProjection projection, bool grouped = false) {
     using namespace runes;
     auto source = fixture();
     source.projection = projection;
     source.rotation = {-.386527f, -.922278f, 0, 0, 0, 1, .922278f, -.386527f, 0};
-    const auto distribution = sowilo::make_environment_distribution(source);
+    if (grouped) {
+        source.image.width = 7;
+        source.image.height = 5;
+        source.image.pixels.resize(35);
+    }
+    const auto distribution = sowilo::make_environment_distribution(source, grouped ? 16u : 1u << 24);
+    if (grouped) {
+        check(distribution.proposal_stride == 2 && distribution.proposal_width == 4 &&
+                  distribution.proposal_height == 3 && distribution.alias_count == 16,
+              "odd image dimensions require partial edge cells");
+        const auto full = sowilo::make_environment_distribution(source);
+        near(distribution.integral, full.integral, "coarsening retains integrated radiance");
+        double mass = 0.;
+        for (unsigned y = 0; y < 5; ++y)
+            for (unsigned x = 0; x < 7; ++x) {
+                const auto direction = world(source.rotation, center(x, y, 7, 5, projection));
+                const auto pdf = sowilo::environment_pdf(distribution, direction);
+                mass += pdf * area(y, 7, 5, projection);
+                double full_mass = 0., cell_area = 0.;
+                for (auto j = y / 2 * 2; j < std::min(5u, y / 2 * 2 + 2); ++j)
+                    for (auto i = x / 2 * 2; i < std::min(7u, x / 2 * 2 + 2); ++i) {
+                        cell_area += area(j, 7, 5, projection);
+                        full_mass += full.radiance_pdf[j * 7 + i][3] * area(j, 7, 5, projection);
+                    }
+                near(pdf, full_mass / cell_area, "merged proposal density");
+            }
+        near(mass, 1., "merged proposal mass");
+        auto black = source;
+        black.image.pixels.assign(35, {});
+        const auto dark = sowilo::make_environment_distribution(black, 16);
+        for (auto pdf : dark.proposal_pdf) near(pdf, 1. / (4. * pi), "uniform dark proposals");
+        rejects([&] { (void)sowilo::make_environment_distribution(source, 0); });
+        rejects([&] { (void)sowilo::make_environment_distribution(source, 17); });
+    }
     const auto env = sowilo::upload_environment(device, distribution);
     std::vector<float3> randoms;
     sowilo::sampling::Pcg32 rng{13, 6, 1};
@@ -452,9 +485,13 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection) {
         lookup.dispatch(lookup_pipeline(lookup_input, lookup_output), static_cast<unsigned>(lookup_directions.size())));
     require(require(device.submit(std::move(lookup))).wait());
     const auto evaluated = require(lookup_output.download());
-    for (unsigned i = 0; i != evaluated.size(); ++i)
-        for (unsigned c = 0; c != 4; ++c)
-            near(evaluated[i][c], distribution.radiance_pdf[i][c], "device eval/PDF cell agreement");
+    for (unsigned i = 0; i != evaluated.size(); ++i) {
+        for (unsigned c = 0; c != 3; ++c)
+            near(evaluated[i][c], distribution.radiance_pdf[i][c], "device radiance at original resolution");
+        near(evaluated[i][3], sowilo::environment_pdf(distribution, lookup_directions[i]),
+             "device eval/PDF cell agreement");
+    }
+    if (grouped) return;
 
     auto dark_source = fixture();
     dark_source.image.pixels.assign(48, {});
@@ -586,6 +623,7 @@ int main(int argc, char **argv) {
         for (auto projection : {EnvironmentProjection::LatLong, EnvironmentProjection::EqualArea}) {
             host_contracts(projection);
             device_contracts(device, projection);
+            device_contracts(device, projection, true);
         }
         equal_area_mapping(device);
         latitude_reconstruction(device);

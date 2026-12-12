@@ -30,7 +30,10 @@ inline Float4 lookup(const EnvironmentResources &env, V3 world) {
     const auto u = extract<0>(position), v = extract<1>(position);
     const auto column = cast<std::uint32_t>(minimum(u, float(env.width - 1)));
     const auto row = cast<std::uint32_t>(minimum(v, float(env.height - 1)));
-    const auto density = extract<3>(env.radiance_pdf->read(row * env.width + column));
+    const auto density = env.proposal_pdf.empty()
+                             ? extract<3>(env.radiance_pdf->read(row * env.width + column))
+                             : env.proposal_pdf->read((row / env.proposal_stride) * env.proposal_width +
+                                                       column / env.proposal_stride);
     const auto x = u - .5f, y = v - .5f;
     const auto ix = cast<int>(floor(x)), iy = cast<int>(floor(y));
     const auto fx = x - floor(x), fy = y - floor(y);
@@ -70,17 +73,20 @@ inline EnvironmentSample environment_sample(const EnvironmentResources &env, F u
             jitter.store((u_alias_phi - threshold) / (1.f - threshold));
             index.store(env.alias->read(index.load()));
         });
-    const auto x = index.load() % env.width, y = index.load() / env.width;
+    const auto stride = env.proposal_stride;
+    const auto x = (index.load() % env.proposal_width) * stride, y = (index.load() / env.proposal_width) * stride;
+    const auto columns = minimum(cast<float>(env.width - x), static_cast<float>(stride));
+    const auto rows = minimum(cast<float>(env.height - y), static_cast<float>(stride));
     if (env.projection == EnvironmentProjection::EqualArea) {
-        const auto local = equal_area_direction(make_float2((cast<float>(x) + jitter.load()) / float(env.width),
-                                                            (cast<float>(y) + v_cos) / float(env.height)));
+        const auto local = equal_area_direction(make_float2((cast<float>(x) + jitter.load() * columns) / float(env.width),
+                                                            (cast<float>(y) + v_cos * rows) / float(env.height)));
         const auto world = normalized(environment_detail::rotate(env.rotation, local, false));
         const auto value = environment_detail::lookup(env, world);
         return {world, xyz(value), solid_angle_pdf(extract<3>(value))};
     }
-    const auto phi = (cast<float>(x) + jitter.load()) * (2.f * pi / static_cast<float>(env.width));
+    const auto phi = (cast<float>(x) + jitter.load() * columns) * (2.f * pi / static_cast<float>(env.width));
     const auto top = cos(cast<float>(y) * (pi / static_cast<float>(env.height)));
-    const auto bottom = cos((cast<float>(y) + 1.f) * (pi / static_cast<float>(env.height)));
+    const auto bottom = cos((cast<float>(y) + rows) * (pi / static_cast<float>(env.height)));
     const auto cosine = top + v_cos * (bottom - top);
     const auto sine = sqrt(maximum(1.f - cosine * cosine, 0.f));
     const auto local = make_float3(sine * cos(phi), cosine, sine * sin(phi));

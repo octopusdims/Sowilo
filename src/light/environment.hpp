@@ -5,6 +5,7 @@
 
 #include <array>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <cstdint>
@@ -37,8 +38,9 @@ inline void validate_environment(const Environment &source) {
     const std::uint64_t count = static_cast<std::uint64_t>(source.image.width) * source.image.height;
     valid(source.image.width && source.image.height && count == source.image.pixels.size(),
           "invalid image dimensions or pixel count");
-    // Random draws and device arithmetic have 24-bit float precision.
-    valid(count <= (1u << 24), "image exceeds the 24-bit alias sampling address range");
+    valid(count <= std::numeric_limits<std::uint32_t>::max() && source.image.width < (1u << 24) &&
+              source.image.height < (1u << 24),
+          "image exceeds the environment lookup address range");
     valid(source.projection == EnvironmentProjection::LatLong || source.projection == EnvironmentProjection::EqualArea,
           "unsupported projection");
     valid(nonnegative(source.scale), "scale must be finite and nonnegative");
