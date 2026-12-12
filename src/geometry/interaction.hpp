@@ -28,7 +28,8 @@ inline TriangleData triangle_hit_data(const GeometryResources &scene, const Hit 
     const auto ng = scale(area_vector, 1.f / area2);
     const auto triangle_uvs = (scene.instance_flags->read(hit.instance_index) & TriangleUVs) != 0u;
     auto corner_uv = [&](U index, runes::float2 fallback) {
-        Var<runes::float2> uv = scene.uvs->read(index);
+        Var<runes::float2> uv = runes::float2{};
+        if (!scene.uvs.empty()) uv.store(scene.uvs->read(index));
         const auto attributes = cast<unsigned>(extract<3>(scene.normals->read(index)));
         if_(triangle_uvs & ((attributes & authored_uv_bit) == 0u), [&] { uv.store(fallback); });
         return uv.load();

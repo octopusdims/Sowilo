@@ -198,11 +198,21 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         stage("prepare_renderer", [&] {
             const auto prepare = [&] {
                 const RenderSettings &settings = o;
+                const bool consume_geometry = o.backend == "cpu" && host.instances.size() >= 1'000'000;
+                if (consume_geometry) {
+                    resources = prepare_render_resources(*device, host, settings, observe, &startup);
+                    host.environment.reset();
+                    host.camera_environment.reset();
+                    std::vector<ImageTexture>().swap(host.images);
+                    std::vector<Volume>().swap(host.volumes);
+                }
                 {
                     PreparationPhase phase{observe, "upload_scene_and_build"};
-                    geometry = upload_scene(*device, host, &startup);
+                    geometry = consume_geometry ? upload_scene_consuming_geometry(*device, host, &startup)
+                                                : upload_scene(*device, host, &startup);
                 }
-                resources = prepare_render_resources(*device, host, settings, observe, &startup);
+                if (!consume_geometry)
+                    resources = prepare_render_resources(*device, host, settings, observe, &startup);
                 renderer = std::make_unique<PathRenderer>(*device, geometry, resources, o.width, o.height,
                                                                 settings, observe);
             };

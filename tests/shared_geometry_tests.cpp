@@ -139,6 +139,9 @@ void invalid_geometry(const Device &device) {
     bad = source;
     bad.instances[0].object_to_world(0, 3) = INFINITY;
     rejects(bad);
+    bad = source;
+    bad.meshes[0].source_face_ids = {1, 2};
+    rejects(bad);
 }
 
 void source_orientation(const Device &device) {
@@ -291,11 +294,61 @@ void mesh_build_inputs(const Device &device) {
         near(values[i * 3 + 2][2], i == 0 || i == 5 ? 1.f : std::sqrt(.5f), "shared build changed authored normals");
     }
 }
+void batched_uploads(const Device &device) {
+    constexpr std::uint32_t count = (1u << 18) + 1u;
+    HostScene host;
+    host.materials.emplace_back();
+    Mesh mesh;
+    const std::array<Vec3, 3> positions{{{0, 0, 0}, {2, 0, 0}, {0, 3, 0}}};
+    mesh.vertices.resize(count);
+    for (std::uint32_t i = 0; i < count; ++i) mesh.vertices[i].position = positions[i % 3];
+    mesh.triangles.assign(count, {0, 1, 2});
+    mesh.source_face_ids.resize(count);
+    for (std::uint32_t i = 0; i < count; ++i) mesh.source_face_ids[i] = i;
+    mesh.triangle_uvs = true;
+    host.meshes.push_back(std::move(mesh));
+    Mesh tail;
+    for (const auto position : positions) tail.vertices.push_back({.position = position});
+    tail.triangles.push_back({0, 1, 2});
+    host.meshes.push_back(std::move(tail));
+    host.instances.push_back({});
+    host.instances.push_back({.mesh_index = 1});
+    const auto geometry = upload_geometry(device, host);
+    check(geometry.uvs.empty(), "untextured geometry does not allocate unused UV storage");
+    check(host.meshes[0].vertices.size() == count && host.instances.size() == 2,
+          "bounded uploads preserve caller-owned source geometry");
+    const auto uploaded = require(geometry.positions.download());
+    const auto indices = require(geometry.triangles.download());
+    const auto ids = require(geometry.source_face_ids.download());
+    check(uploaded.size() == count + 3 && indices.size() == count + 1 && ids.size() == count + 1,
+          "partial final batches retain all vertices and faces");
+    for (const auto i : {0u, count - 2, count - 1}) {
+        check(uploaded[i] == positions[i % 3], "vertex packing boundary preserves values");
+        check(indices[i] == uint3{0, 1, 2} && ids[i] == i, "triangle packing boundary preserves indices and face IDs");
+    }
+    check(indices.back() == uint3{count, count + 1, count + 2} && ids.back() == 0,
+          "mesh boundary applies global vertex offsets and local fallback face IDs");
+    auto output = device.create_buffer<float2>(1);
+    Kernel1D kernel = [&](BufferWrite<float2> out) {
+        const Hit hit{Bool{true}, Float{1}, U{0u}, U{0u}, Float2{float2{.25f, .5f}}};
+        const auto surface = surface_interaction(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
+        out.write(0u, surface.uv);
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto uv = require(output.download()).front();
+    near(uv[0], .75f, "missing UV buffer retains canonical triangle U");
+    near(uv[1], .5f, "missing UV buffer retains canonical triangle V");
+}
+
 } // namespace
 int main(int argc, char **argv) {
     try {
         const auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         many_instances(device);
+        batched_uploads(device);
         invalid_geometry(device);
         source_orientation(device);
         mesh_build_inputs(device);
