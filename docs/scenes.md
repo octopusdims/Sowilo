@@ -457,7 +457,7 @@ A product uses `{"id":"scaled","type":"scale","value_type":"color",
 float products require two float inputs. References may point forward, but
 cycles, missing inputs and incompatible types are rejected. `color_texture`
 accepts color roots; `roughness_texture` accepts float roots for plastic,
-conductor, dielectric and both coated materials. Roots must stay in [0,1]. Evaluation preserves
+conductor, dielectric and both coated materials. Reflectance and roughness roots must stay in [0,1]. Evaluation preserves
 spatial variation and is limited to 64 reachable nodes per root.
 
 Use `{"id":"alpha","type":"sqrt","value_type":"float","input":"roughness"}`
@@ -465,12 +465,19 @@ for a scalar square root, evaluated after its input's filtering and products.
 This preserves imported roughness mapping without rewriting texture pixels;
 the material must then use `remap_roughness:false`. Zero stays exactly zero.
 
+`add` takes the same `a` and `b` input types as `scale`. `mix` interpolates
+matching inputs `a` and `b` with a scalar `weight` in [0,1]. `power`
+uses `input` and a positive `exponent` of the same value type. Its input
+must be nonnegative. `channel` selects `r`, `g` or `b` from a color
+`input` and returns a float. `linearize` applies the sRGB transfer function
+to its `input`. Apply it only to encoded color values. A PNG decoded as
+sRGB is already linear. Constants and intermediate values can be signed.
+
 Every surface can use either `normal_texture` (color) or `bump_texture` (float).
 Normal maps decode RGB from [0,1] to [-1,1] in the right-handed shading tangent
 frame; use `encoding:"linear"` for their PNG image nodes. Height maps perturb
 the shading tangents using filtered finite differences and the interpolated
-normal derivatives. Heights are nonnegative world-space distances and may
-exceed one. Neither mapping changes geometry, coverage, medium classification
+normal derivatives. Signed heights use world-space distances by default. Neither mapping changes geometry, coverage, medium classification
 or ray-origin offsets. Geometric normals and raw source normals remain separate
 from the mapped shading-normal AOV. A degenerate UV frame falls back to an
 orthogonal geometric frame.

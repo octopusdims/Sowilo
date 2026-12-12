@@ -27,14 +27,14 @@ TextureProgram TexturePrograms::compile(std::uint32_t root, TextureValue type, c
     for (const auto i : program) {
         const auto &node = inputs_.nodes[i];
         auto a = node.first, b = node.second;
-        if (node.operation == TextureOperation::Scale) {
-            a = slots.at(a);
-            b = slots.at(b);
-        } else if (node.operation == TextureOperation::Sqrt)
-            a = slots.at(a);
+        auto c = node.third;
+        const auto arity = texture_arity(node.operation);
+        if (arity >= 1) a = slots.at(a);
+        if (arity >= 2) b = slots.at(b);
+        if (arity >= 3) c = slots.at(c);
         slots.emplace(i, static_cast<std::uint32_t>(slots.size()));
         instructions_.push_back({static_cast<std::uint32_t>(node.operation), a, b,
-                                 texture_meta(node.channel, node.value_type == TextureValue::Float), node.value});
+                                 texture_meta(node.channel, node.value_type == TextureValue::Float), node.value, c});
     }
     roots_.emplace(root, range);
     return range;

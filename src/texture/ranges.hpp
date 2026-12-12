@@ -1,5 +1,6 @@
 #pragma once
 #include "texture/graph.hpp"
+#include "texture/expression.hpp"
 #include "texture/image.hpp"
 #include "texture/checker.hpp"
 #include "core/startup_metrics.hpp"
@@ -32,8 +33,72 @@ inline std::vector<ImageStatistics> prepare_image_statistics(const std::vector<I
     return result;
 }
 
-// Conservative component-wise bounds, sufficient for reflectance and roughness
-// validation without silently clamping the user's texture expression.
+// Conservative component-wise bounds. Signed data remains linear; the
+// material consumer enforces reflectance/roughness bounds at the use site.
+inline TextureRange texture_node_range(const TextureNode &node, std::span<const TextureRange> bounds,
+                                      const std::vector<ImageTexture> &images,
+                                      const std::vector<Checker> &checkers,
+                                      std::span<const ImageStatistics> statistics) {
+    TextureRange range{node.value, node.value};
+    if (node.operation == TextureOperation::Image) {
+        const auto owner = image_pixel_owner(images, node.first);
+        const auto &s = statistics[owner];
+        range = {s.lower, s.upper};
+        if (node.value_type == TextureValue::Float) {
+            if (node.channel == 4u) {
+                if (!images[owner].has_alpha())
+                    throw std::invalid_argument("alpha channel requires an image with an alpha plane");
+                const auto low = s.alpha_lower, high = s.alpha_upper;
+                range = {Vec3{low, low, low}, Vec3{high, high, high}};
+            } else {
+                auto scalar = [&](Vec3 b) {
+                    const float v = node.channel == 0   ? b[0]
+                                    : node.channel == 1 ? b[1]
+                                    : node.channel == 2 ? b[2]
+                                    : node.channel == 5 ? (b[0] + b[1] + b[2]) / 3.f
+                                                        : .2126f * b[0] + .7152f * b[1] + .0722f * b[2];
+                    return Vec3{v, v, v};
+                };
+                range = {scalar(range.lower), scalar(range.upper)};
+            }
+        }
+    } else if (node.operation == TextureOperation::Checker) {
+        const auto &c = checkers[node.first];
+        if (node.value_type == TextureValue::Float &&
+            (c.even[0] != c.even[1] || c.even[0] != c.even[2] || c.odd[0] != c.odd[1] || c.odd[0] != c.odd[2]))
+            throw std::invalid_argument("float checker channels must agree");
+        if (!nonnegative(c.even) || !nonnegative(c.odd))
+            throw std::invalid_argument("texture product requires finite nonnegative checker colors");
+        range = {min(c.even, c.odd), max(c.even, c.odd)};
+    } else if (node.operation == TextureOperation::Scale) {
+        const auto &a = bounds[node.first], &b = bounds[node.second];
+        const auto aa = a.lower * b.lower, ab = a.lower * b.upper;
+        const auto ba = a.upper * b.lower, bb = a.upper * b.upper;
+        range = {min(min(aa, ab), min(ba, bb)), max(max(aa, ab), max(ba, bb))};
+    } else if (node.operation == TextureOperation::Add) {
+        range = {bounds[node.first].lower + bounds[node.second].lower,
+                 bounds[node.first].upper + bounds[node.second].upper};
+    } else if (node.operation == TextureOperation::Mix) {
+        const auto &a = bounds[node.first], &b = bounds[node.second], &w = bounds[node.third];
+        if (w.lower[0] < 0.f || w.upper[0] > 1.f)
+            throw std::invalid_argument("texture mix weight must stay in [0,1]");
+        range = {min(texture_expression(node, a.lower, b.lower, w.lower),
+                     texture_expression(node, a.lower, b.lower, w.upper)),
+                 max(texture_expression(node, a.upper, b.upper, w.lower),
+                     texture_expression(node, a.upper, b.upper, w.upper))};
+    } else if (texture_arity(node.operation) == 1) {
+        const auto &a = bounds[node.first];
+        if (node.operation == TextureOperation::Sqrt && !nonnegative(a.lower))
+            throw std::invalid_argument("texture sqrt requires nonnegative input values");
+        if (node.operation == TextureOperation::Power && !nonnegative(a.lower))
+            throw std::invalid_argument("texture power requires nonnegative input values");
+        range = {texture_expression(node, a.lower), texture_expression(node, a.upper)};
+    }
+    if (!finite(range.lower) || !finite(range.upper))
+        throw std::invalid_argument("texture expression exceeds finite float range");
+    return range;
+}
+
 inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &nodes,
                                                 const std::vector<std::uint32_t> &topology,
                                                 const std::vector<ImageTexture> &images,
@@ -42,46 +107,7 @@ inline std::vector<TextureRange> texture_ranges(const std::vector<TextureNode> &
     if (statistics.size() != images.size()) throw std::invalid_argument("image statistics dimensions do not match");
     std::vector<TextureRange> bounds(nodes.size());
     for (const auto i : topology) {
-        const auto &node = nodes[i];
-        TextureRange range{node.value, node.value};
-        if (node.operation == TextureOperation::Image) {
-            const auto owner = image_pixel_owner(images, node.first);
-            const auto &s = statistics[owner];
-            range = {s.lower, s.upper};
-            if (node.value_type == TextureValue::Float) {
-                if (node.channel == 4u) {
-                    if (!images[owner].has_alpha())
-                        throw std::invalid_argument("alpha channel requires an image with an alpha plane");
-                    const auto low = s.alpha_lower, high = s.alpha_upper;
-                    range = {Vec3{low, low, low}, Vec3{high, high, high}};
-                } else {
-                    auto scalar = [&](Vec3 b) {
-                        const float v = node.channel == 0   ? b[0]
-                                        : node.channel == 1 ? b[1]
-                                        : node.channel == 2 ? b[2]
-                                        : node.channel == 5 ? (b[0] + b[1] + b[2]) / 3.f
-                                                            : .2126f * b[0] + .7152f * b[1] + .0722f * b[2];
-                        return Vec3{v, v, v};
-                    };
-                    range = {scalar(range.lower), scalar(range.upper)};
-                }
-            }
-        } else if (node.operation == TextureOperation::Checker) {
-            const auto &c = checkers[node.first];
-            if (node.value_type == TextureValue::Float &&
-                (c.even[0] != c.even[1] || c.even[0] != c.even[2] || c.odd[0] != c.odd[1] || c.odd[0] != c.odd[2]))
-                throw std::invalid_argument("float checker channels must agree");
-            range = {min(c.even, c.odd), max(c.even, c.odd)};
-        } else if (node.operation == TextureOperation::Scale) {
-            range = {bounds[node.first].lower * bounds[node.second].lower,
-                     bounds[node.first].upper * bounds[node.second].upper};
-        } else if (node.operation == TextureOperation::Sqrt) {
-            const auto lower = std::sqrt(bounds[node.first].lower[0]), upper = std::sqrt(bounds[node.first].upper[0]);
-            range = {{lower, lower, lower}, {upper, upper, upper}};
-        }
-        if (!nonnegative(range.lower) || !nonnegative(range.upper))
-            throw std::invalid_argument("texture product exceeds finite nonnegative float range");
-        bounds[i] = range;
+        bounds[i] = texture_node_range(nodes[i], bounds, images, checkers, statistics);
     }
     return bounds;
 }

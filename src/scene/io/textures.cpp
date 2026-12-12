@@ -23,8 +23,9 @@ UvMapping parse_uv_mapping(const Json &coordinates, const std::string &where) {
 }
 
 void SceneParser::validate_root(std::uint32_t i, const std::string &where, bool bounded) {
-    const auto b = texture_bounds[i].upper;
-    if (bounded && (b[0] > 1.f || b[1] > 1.f || b[2] > 1.f)) fail(where, "texture root must stay in [0,1]");
+    const auto &range = texture_bounds[i];
+    if (bounded && (!reflectance(range.lower) || !reflectance(range.upper)))
+        fail(where, "texture root must stay in [0,1]");
     if (validated_texture_roots.insert(i).second)
         guarded([&] { (void)texture_program(scene.textures, i); }, where);
 }
@@ -56,21 +57,43 @@ void SceneParser::parse_textures() {
         const auto value_type = texture.contains("value_type") ? word(texture, "value_type", where) : "color";
         if (value_type != "float" && value_type != "color") fail(where, "value_type must be float or color");
         node.value_type = value_type == "float" ? TextureValue::Float : TextureValue::Color;
-        auto texture_value = [&](const Json &value, const std::string &at) {
-            if (node.value_type == TextureValue::Color) return color(value, at, false);
+        auto texture_value = [&](const Json &value, const std::string &at, bool signed_data = false) {
+            if (node.value_type == TextureValue::Color) return signed_data ? vec3(value, at) : color(value, at, false);
             const auto v = number(value, at);
-            if (v < 0.f) fail(at, "texture constant must be nonnegative");
+            if (!signed_data && v < 0.f) fail(at, "texture constant must be nonnegative");
             return Vec3{v, v, v};
         };
         const auto type = word(texture, "type", where);
         if (type == "constant") {
             fields(texture, {"id", "type", "value_type", "value"}, where);
-            node.value = texture_value(required(texture, "value", where), where + "/value");
-        } else if (type == "scale") {
+            node.value = texture_value(required(texture, "value", where), where + "/value", true);
+        } else if (type == "scale" || type == "add") {
             fields(texture, {"id", "type", "value_type", "a", "b"}, where);
-            node.operation = TextureOperation::Scale;
+            node.operation = type == "scale" ? TextureOperation::Scale : TextureOperation::Add;
             node.first = reference(texture_names, word(texture, "a", where), where + "/a");
             node.second = reference(texture_names, word(texture, "b", where), where + "/b");
+        } else if (type == "mix") {
+            fields(texture, {"id", "type", "value_type", "a", "b", "weight"}, where);
+            node.operation = TextureOperation::Mix;
+            node.first = reference(texture_names, word(texture, "a", where), where + "/a");
+            node.second = reference(texture_names, word(texture, "b", where), where + "/b");
+            node.third = reference(texture_names, word(texture, "weight", where), where + "/weight");
+        } else if (type == "power") {
+            fields(texture, {"id", "type", "value_type", "input", "exponent"}, where);
+            node.operation = TextureOperation::Power;
+            node.first = reference(texture_names, word(texture, "input", where), where + "/input");
+            node.value = texture_value(required(texture, "exponent", where), where + "/exponent");
+        } else if (type == "linearize") {
+            fields(texture, {"id", "type", "value_type", "input"}, where);
+            node.operation = TextureOperation::Linearize;
+            node.first = reference(texture_names, word(texture, "input", where), where + "/input");
+        } else if (type == "channel") {
+            fields(texture, {"id", "type", "value_type", "input", "channel"}, where);
+            node.operation = TextureOperation::Channel;
+            node.first = reference(texture_names, word(texture, "input", where), where + "/input");
+            const auto channel = word(texture, "channel", where);
+            if (channel != "r" && channel != "g" && channel != "b") fail(where, "channel must be r, g or b");
+            node.channel = channel == "r" ? 0u : channel == "g" ? 1u : 2u;
         } else if (type == "sqrt") {
             fields(texture, {"id", "type", "value_type", "input"}, where);
             node.operation = TextureOperation::Sqrt;

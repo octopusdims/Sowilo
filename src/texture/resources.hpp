@@ -57,6 +57,35 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
             dispatch_case(unsigned(TextureOperation::Image), image),
             dispatch_case(unsigned(TextureOperation::Checker), checker),
             dispatch_case(unsigned(TextureOperation::Scale), [&] { value.store(values.read(a) * values.read(b)); }),
+            dispatch_case(unsigned(TextureOperation::Add), [&] { value.store(values.read(a) + values.read(b)); }),
+            dispatch_case(unsigned(TextureOperation::Mix), [&] {
+                const auto w = extract<0>(values.read(instruction.third));
+                value.store(scale(values.read(a), 1.f - w) + scale(values.read(b), w));
+            }),
+            dispatch_case(unsigned(TextureOperation::Power), [&] {
+                const auto x = values.read(a), exponent = instruction.constant;
+                value.store(make_float3(pow(extract<0>(x), extract<0>(exponent)),
+                                        pow(extract<1>(x), extract<1>(exponent)),
+                                        pow(extract<2>(x), extract<2>(exponent))));
+            }),
+            dispatch_case(unsigned(TextureOperation::Channel), [&] {
+                const auto x = values.read(a);
+                const auto channel = meta & texture_meta_channel_mask;
+                Var<float> v = extract<0>(x);
+                if_(channel == 1u, [&] { v = extract<1>(x); });
+                if_(channel == 2u, [&] { v = extract<2>(x); });
+                value.store(splat(v.load()));
+            }),
+            dispatch_case(unsigned(TextureOperation::Linearize), [&] {
+                auto decode = [](F x) {
+                    Var<float> v;
+                    if_else(x <= .04045f, [&] { v = x / 12.92f; },
+                            [&] { v = pow((x + .055f) / 1.055f, 2.4f); });
+                    return v.load();
+                };
+                const auto x = values.read(a);
+                value.store(make_float3(decode(extract<0>(x)), decode(extract<1>(x)), decode(extract<2>(x))));
+            }),
             dispatch_case(unsigned(TextureOperation::Sqrt),
                           [&] { value.store(splat(sqrt(extract<0>(values.read(a))))); }));
         values.write(slot, value.load());

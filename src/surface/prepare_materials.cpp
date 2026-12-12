@@ -67,7 +67,9 @@ struct MaterialPreparation::Impl {
                                         bool bounded = true) {
         valid(root < textures.nodes.size(), where, "texture root index is out of range");
         valid(textures.nodes[root].value_type == type, where, "texture root has the wrong value type");
-        valid(!bounded || reflectance(programs->bounds(root).upper), where, "texture root must stay in [0,1]");
+        const auto &range = programs->bounds(root);
+        valid(!bounded || (reflectance(range.lower) && reflectance(range.upper)), where,
+              "texture root must stay in [0,1]");
         return textures.nodes[root];
     }
     TextureProgram compile_texture(std::uint32_t root, TextureValue type, const std::string &where,

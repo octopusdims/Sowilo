@@ -7,11 +7,12 @@
 #include <string>
 #include <vector>
 #include <unordered_set>
+#include <array>
 
 namespace sowilo {
 
 enum class TextureValue { Float, Color };
-enum class TextureOperation { Constant, Image, Checker, Scale, Sqrt };
+enum class TextureOperation { Constant, Image, Checker, Scale, Sqrt, Add, Mix, Power, Channel, Linearize };
 template <TextureValue Value> struct TextureRef {
     std::uint32_t index{};
 };
@@ -26,7 +27,21 @@ struct TextureNode {
     std::uint32_t first{}, second{}; // Resource index, or operation inputs.
     std::uint32_t channel{};         // Scalars from color images: 0=R, 1=G, 2=B, 3=linear luminance;
                                      // 4=linear alpha coverage, 5=RGB arithmetic mean.
+    std::uint32_t third{};           // Float blend weight for Mix.
 };
+
+inline constexpr unsigned texture_arity(TextureOperation operation) {
+    using enum TextureOperation;
+    switch (operation) {
+    case Sqrt: case Power: case Channel: case Linearize: return 1;
+    case Scale: case Add: return 2;
+    case Mix: return 3;
+    default: return 0;
+    }
+}
+inline std::array<std::uint32_t, 3> texture_children(const TextureNode &node) {
+    return {node.first, node.second, node.third};
+}
 
 // Each material evaluates only its reachable nodes. Large scenes may have any
 // number of roots; the explicit per-root limit bounds per-lane device scratch.
@@ -54,10 +69,16 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
         const auto &node = nodes[i];
         if (node.value_type != TextureValue::Float && node.value_type != TextureValue::Color)
             fail(node, "invalid value type");
+        const auto children = texture_children(node);
+        inputs[i] = texture_arity(node.operation);
+        for (unsigned j = 0; j < inputs[i]; ++j) {
+            if (children[j] >= nodes.size()) fail(node, "child index is out of range");
+            parents[children[j]].push_back(i);
+        }
         switch (node.operation) {
         case TextureOperation::Constant:
-            if (!nonnegative(node.value))
-                fail(node, "constant must be finite and nonnegative");
+            if (!finite(node.value))
+                fail(node, "constant must be finite");
             if (node.value_type == TextureValue::Float &&
                 (node.value[0] != node.value[1] || node.value[0] != node.value[2]))
                 fail(node, "scalar constant channels must agree");
@@ -70,23 +91,40 @@ inline std::vector<std::uint32_t> texture_topology(const std::vector<TextureNode
             if (node.first >= checkers) fail(node, "checker index is out of range");
             break;
         case TextureOperation::Sqrt:
-            if (node.first >= nodes.size()) fail(node, "child index is out of range");
             if (node.value_type != TextureValue::Float || nodes[node.first].value_type != TextureValue::Float)
                 fail(node, "sqrt requires a float input and output");
-            parents[node.first].push_back(i);
-            inputs[i] = 1;
             break;
+        case TextureOperation::Power:
+            if (!finite(node.value) || node.value[0] <= 0.f || node.value[1] <= 0.f || node.value[2] <= 0.f)
+                fail(node, "power exponents must be finite and positive");
+            if (node.value_type == TextureValue::Float &&
+                (node.value[0] != node.value[1] || node.value[0] != node.value[2]))
+                fail(node, "scalar power exponents must agree");
+            [[fallthrough]];
+        case TextureOperation::Linearize:
+            if (node.value_type != nodes[node.first].value_type)
+                fail(node, "unary expression must preserve its input value type");
+            break;
+        case TextureOperation::Channel:
+            if (node.value_type != TextureValue::Float || nodes[node.first].value_type != TextureValue::Color ||
+                node.channel > 2u)
+                fail(node, "channel requires a color input, float output and an RGB channel");
+            break;
+        case TextureOperation::Mix:
+            if (nodes[node.first].value_type != node.value_type || nodes[node.second].value_type != node.value_type ||
+                nodes[node.third].value_type != TextureValue::Float)
+                fail(node, "mix requires matching values and a float weight");
+            break;
+        case TextureOperation::Add:
         case TextureOperation::Scale:
-            if (node.first >= nodes.size() || node.second >= nodes.size()) fail(node, "child index is out of range");
             if (node.value_type == TextureValue::Float && (nodes[node.first].value_type != TextureValue::Float ||
                                                            nodes[node.second].value_type != TextureValue::Float))
-                fail(node, "float scale requires two float inputs");
+                fail(node, node.operation == TextureOperation::Scale ? "float scale requires two float inputs"
+                                                                     : "float add requires two float inputs");
             if (node.value_type == TextureValue::Color && nodes[node.first].value_type == TextureValue::Float &&
                 nodes[node.second].value_type == TextureValue::Float)
-                fail(node, "color scale requires a color input");
-            parents[node.first].push_back(i);
-            parents[node.second].push_back(i);
-            inputs[i] = 2;
+                fail(node, node.operation == TextureOperation::Scale ? "color scale requires a color input"
+                                                                     : "color add requires a color input");
             break;
         default:
             fail(node, "invalid operation");
@@ -111,9 +149,8 @@ inline std::vector<std::uint32_t> texture_program(const std::vector<TextureNode>
         if (used.size() > texture_program_capacity)
             throw std::invalid_argument("texture '" + nodes[root].name + "': more than 64 reachable nodes");
         const auto &node = nodes.at(i);
-        if (node.operation == TextureOperation::Scale || node.operation == TextureOperation::Sqrt)
-            self(self, node.first);
-        if (node.operation == TextureOperation::Scale) self(self, node.second);
+        const auto children = texture_children(node);
+        for (unsigned j = 0; j < texture_arity(node.operation); ++j) self(self, children[j]);
         result.push_back(i);
     };
     visit(visit, root);

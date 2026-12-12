@@ -15,6 +15,7 @@ struct TextureInstruction {
     // Texture channel and scalar-result flags are part of the texture VM.
     std::uint32_t metadata{};
     runes::float3 constant{};
+    std::uint32_t third{};
 };
 
 struct CheckerParameters {
@@ -24,5 +25,5 @@ struct CheckerParameters {
 } // namespace sowilo
 
 RUNES_STRUCT(sowilo::TextureProgram, offset, count);
-RUNES_STRUCT(sowilo::TextureInstruction, operation, first, second, metadata, constant);
+RUNES_STRUCT(sowilo::TextureInstruction, operation, first, second, metadata, constant, third);
 RUNES_STRUCT(sowilo::CheckerParameters, even, odd, scale, offset);
