@@ -73,6 +73,13 @@ sample range by value and the shader reads dimensions from the dispatch.
 Primary AOV and display use their own programs. Exposure changes and varying
 image dimensions do not require recording.
 
+The render record reports `program_cache_hit` and `program_cache_lookup_cpu_ms`
+under kernel preparation. A cache hit leaves compilation stages absent or
+zero. Each row in `timing.submissions` has `dispatch_count`, `dependency_count`
+and `submit_cpu_ms`. The last field measures host time spent submitting the
+encoded work. The broader `cpu_ms` includes the wait until the batch result
+is published. `gpu_ms` is absent on devices without GPU timestamps.
+
 Within `integrator/`, `path_tracing.cpp`
 records the sample/bounce loop and accumulation; `path_volume.cpp` and
 `path_surface.cpp` record its medium and surface branches. Their private
