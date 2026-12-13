@@ -36,14 +36,14 @@ inline void sample_analytic_light(F kind, V4 p, V4 d, V4 intensity, Position &&p
                 if_(kind == float(AnalyticLightKind::Spot), [&] {
                     const auto cosine = dot3(-result.wi.load(), xyz(d));
                     if_else(
-                        extract<3>(intensity) == extract<3>(d),
+                        intensity.w == d.w,
                         [&] {
                             falloff.store(0.f);
-                            if_(cosine >= extract<3>(d), [&] { falloff.store(1.f); });
+                            if_(cosine >= d.w, [&] { falloff.store(1.f); });
                         },
                         [&] {
                             const auto t = clamp(
-                                (cosine - extract<3>(d)) / (extract<3>(intensity) - extract<3>(d)), 0.f, 1.f);
+                                (cosine - d.w) / (intensity.w - d.w), 0.f, 1.f);
                             falloff.store(t * t * t * t);
                         });
                 });

@@ -8,9 +8,9 @@ inline Float3 safe_divide(V3 numerator, V3 denominator) {
         if_(d > 0.f, [&] { v.store(n / d); });
         return v.load();
     };
-    return make_float3(component(extract<0>(numerator), extract<0>(denominator)),
-                       component(extract<1>(numerator), extract<1>(denominator)),
-                       component(extract<2>(numerator), extract<2>(denominator)));
+    return make_float3(component(numerator.x, denominator.x),
+                       component(numerator.y, denominator.y),
+                       component(numerator.z, denominator.z));
 }
 // Propagation directions: positive g scatters forward. Stable inverse CDF at g=0.
 inline Float phase(V3 incoming, V3 outgoing, F g) {

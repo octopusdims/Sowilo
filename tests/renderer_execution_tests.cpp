@@ -54,6 +54,32 @@ int main() {
             check(finite(p) && p[0] > 0 && p[1] > p[0] && p[2] < p[0],
                   "environment-only rendering lost its radiance");
         }
+        check(moved.compilation_diagnostics().program_cache_hit == false, "first path specialization should miss");
+        // Replace every allocation and vary the grid.
+        // The interpreter follows the miss path, so its exact reference is
+        // the background radiance, independent of the sample sequence.
+        for (unsigned pass = 0; pass != 2; ++pass) {
+            auto alternate = host;
+            if (!pass) {
+                alternate.camera.position = {.125f, 0.f, 3.f};
+                alternate.materials[0].color = {.125f, .5f, .75f};
+                alternate.environment->image.pixels[0] = {4.f, .25f, .125f};
+            }
+            const auto size = pass ? 2u : 3u;
+            PathRenderer rebound(device, upload_geometry(device, alternate),
+                                 prepare_render_resources(device, alternate, {}), size, 2, {});
+            const auto &compile = rebound.compilation_diagnostics();
+            const auto &record = rebound.recording_diagnostics();
+            check(compile.program_cache_hit == true && compile.program_cache_lookup_ms.has_value() &&
+                      !record.recording_ms && !record.record_validation_ms && !rebound.compile_ms() &&
+                      !compile.backend_lowering_ms && !compile.native_pipeline_creation_ms,
+                  "rebinding repeated compilation or reported stale timings");
+            (void)rebound.render_batch(2);
+            const auto film = rebound.film();
+            for (unsigned i = 0; i < 2 * size; ++i)
+                check(length(film.average(i) - alternate.environment->image.pixels[0]) < 1e-5f,
+                      "a reused program retained stale resources or dispatch dimensions");
+        }
         auto background = environment;
         background.image.pixels[0] = {.125f, .375f, .75f};
         host.camera_environment = background;

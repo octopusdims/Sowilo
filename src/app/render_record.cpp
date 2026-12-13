@@ -27,6 +27,9 @@ Json render_submission_record(const BatchStatistics &batch) {
                 {"sample_count", batch.sample_count},
                 {"completed_spp", batch.completed_spp},
                 {"cpu_ms", batch.cpu_ms},
+                {"submit_cpu_ms", batch.submit_cpu_ms},
+                {"dispatch_count", batch.dispatch_count},
+                {"dependency_count", batch.dependency_count},
                 {"gpu_ms", batch.gpu_ms ? Json(*batch.gpu_ms) : Json(nullptr)},
                 {"elapsed_ms", batch.elapsed_ms}};
 }
@@ -173,6 +176,8 @@ Json kernel_diagnostics(const runes::PreparationDiagnostics &record, const runes
         {"immutable_reads_reused", optimized.immutable_reads_reused},
         {"specialization_nodes_added", optimized.specialization_nodes_added},
         {"specialization_statements_added", optimized.specialization_statements_added},
+        {"program_cache_hit", compile.program_cache_hit ? Json(*compile.program_cache_hit) : Json(nullptr)},
+        {"program_cache_lookup_cpu_ms", compile.program_cache_lookup_ms ? Json(*compile.program_cache_lookup_ms) : Json(nullptr)},
         {"recording_cpu_ms", record.recording_ms},
         {"record_validation_cpu_ms", record.record_validation_ms},
         {"expansion_cpu_ms", expanded.expansion_ms},

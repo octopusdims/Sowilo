@@ -58,13 +58,13 @@ inline void clip_closed_slab(AggregateInterval &result, F o, F d, F lo, F hi) {
 }
 inline void clip_closed_aabb(AggregateInterval &result, V3 origin, V3 direction, V3 lower, V3 upper) {
     // Preserve the generic AABB-only API's arithmetic and closed support.
-    clip_closed_slab(result, extract<0>(origin), extract<0>(direction), extract<0>(lower), extract<0>(upper));
-    clip_closed_slab(result, extract<1>(origin), extract<1>(direction), extract<1>(lower), extract<1>(upper));
-    clip_closed_slab(result, extract<2>(origin), extract<2>(direction), extract<2>(lower), extract<2>(upper));
+    clip_closed_slab(result, origin.x, direction.x, lower.x, upper.x);
+    clip_closed_slab(result, origin.y, direction.y, lower.y, upper.y);
+    clip_closed_slab(result, origin.z, direction.z, lower.z, upper.z);
     result.hit.store(result.hit.load() & (result.begin.load() <= result.end.load()));
 }
 inline Float component_abs_max(V3 v) {
-    return maximum_component(make_float3(absolute(extract<0>(v)), absolute(extract<1>(v)), absolute(extract<2>(v))));
+    return maximum_component(make_float3(absolute(v.x), absolute(v.y), absolute(v.z)));
 }
 // Directed rounding remains conservative when native arithmetic flushes a
 // subnormal endpoint: round towards a normal value or zero instead.
@@ -148,18 +148,18 @@ inline void clip_widening_cone(AggregateInterval &result, V3 origin, V3 directio
     // Record the conservative clip once; each axis retains its original
     // arithmetic and x/y/z order, including the sticky uncertain state.
     for_(3u, [&](UInt axis_index) {
-        Var<float> o = extract<0>(origin), d = extract<0>(direction), lo = extract<0>(lower), hi = extract<0>(upper);
+        Var<float> o = origin.x, d = direction.x, lo = lower.x, hi = upper.x;
         if_(axis_index == 1u, [&] {
-            o.store(extract<1>(origin));
-            d.store(extract<1>(direction));
-            lo.store(extract<1>(lower));
-            hi.store(extract<1>(upper));
+            o.store(origin.y);
+            d.store(direction.y);
+            lo.store(lower.y);
+            hi.store(upper.y);
         });
         if_(axis_index == 2u, [&] {
-            o.store(extract<2>(origin));
-            d.store(extract<2>(direction));
-            lo.store(extract<2>(lower));
-            hi.store(extract<2>(upper));
+            o.store(origin.z);
+            d.store(direction.z);
+            lo.store(lower.z);
+            hi.store(upper.z);
         });
         clip_cone_axis(result, uncertain, o.load(), d.load(), lo.load(), hi.load(), e_origin, e_direction.load(),
                        direction_norm);
@@ -196,8 +196,8 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V
     if (aggregate.meta.empty()) return;
     const auto header = aggregate.meta->read(0u);
     auto group = [&](U identity) {
-        const auto root = aggregate.meta->read(extract<0>(header) + identity);
-        Var<std::uint32_t> node = extract<0>(root);
+        const auto root = aggregate.meta->read(header.x + identity);
+        Var<std::uint32_t> node = root.x;
         // Closest-entry queries visit nearer children first. Escape ordering
         // alone would scan every leaf when a ray reverses the build order.
         // The median host builder's uint32-sized tree has at most 33 levels;
@@ -205,13 +205,13 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V
         if (nearest) {
             Array<std::uint32_t, aggregate_pending_limit> pending;
             Var<std::uint32_t> pending_count = 0u;
-            Var<bool> remaining = node.load() < extract<1>(root);
+            Var<bool> remaining = node.load() < root.y;
             auto hit_node = [&](U index) {
-                const auto row = extract<2>(aggregate.meta->read(index));
+                const auto row = aggregate.meta->read(index).z;
                 if (bounds_tests) bounds_tests->store(bounds_tests->load() + 1u);
                 const auto lo = aggregate.bounds->read(row), hi = aggregate.bounds->read(row + 1u);
-                return aggregate_interval(origin, direction, nearest->load(), xyz(lo), xyz(hi), begin, extract<3>(lo),
-                                          extract<3>(hi));
+                return aggregate_interval(origin, direction, nearest->load(), xyz(lo), xyz(hi), begin, lo.w,
+                                          hi.w);
             };
             while_([&] { return remaining.load(); },
                    [&] {
@@ -220,10 +220,10 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V
                        Var<bool> moved = false;
                        if_(interval.hit.load(), [&] {
                            if_else(
-                               extract<0>(entry) == aggregate_branch,
+                               entry.x == aggregate_branch,
                                [&] {
                                    const auto left = node.load() + 1u;
-                                   const auto right = extract<1>(aggregate.meta->read(left));
+                                   const auto right = aggregate.meta->read(left).y;
                                    const auto a = hit_node(left), b = hit_node(right);
                                    if_else(
                                        a.hit.load() & b.hit.load(),
@@ -251,7 +251,7 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V
                                },
                                [&] {
                                    if (leaf_visits) leaf_visits->store(leaf_visits->load() + 1u);
-                                   visitor(UInt{extract<0>(entry)}, interval.begin.load(), interval.end.load());
+                                   visitor(UInt{entry.x}, interval.begin.load(), interval.end.load());
                                });
                        });
                        if_(!moved.load(), [&] {
@@ -265,34 +265,34 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V
                        });
                    });
         } else {
-            while_([&] { return node.load() < extract<1>(root); },
+            while_([&] { return node.load() < root.y; },
                    [&] {
                        const auto entry = aggregate.meta->read(node.load());
-                       const auto row = extract<2>(entry);
+                       const auto row = entry.z;
                        const auto lo = aggregate.bounds->read(row), hi = aggregate.bounds->read(row + 1u);
                        const auto interval =
                            aggregate_interval(origin, direction, nearest ? F{nearest->load()} : limit, xyz(lo), xyz(hi),
-                                              begin, extract<3>(lo), extract<3>(hi));
+                                              begin, lo.w, hi.w);
                        if (bounds_tests) bounds_tests->store(bounds_tests->load() + 1u);
                        if_else(
                            interval.hit.load(),
                            [&] {
                                if_else(
-                                   extract<0>(entry) == aggregate_branch, [&] { node.store(node.load() + (1u)); },
+                                   entry.x == aggregate_branch, [&] { node.store(node.load() + (1u)); },
                                    [&] {
                                        if (leaf_visits) leaf_visits->store(leaf_visits->load() + 1u);
-                                       visitor(UInt{extract<0>(entry)}, interval.begin.load(), interval.end.load());
-                                       node.store(extract<1>(entry));
+                                       visitor(UInt{entry.x}, interval.begin.load(), interval.end.load());
+                                       node.store(entry.y);
                                    });
                            },
-                           [&] { node.store(extract<1>(entry)); });
+                           [&] { node.store(entry.y); });
                    });
         }
-        Var<std::uint32_t> item = extract<2>(root);
-        while_([&] { return item.load() < extract<3>(root); },
+        Var<std::uint32_t> item = root.z;
+        while_([&] { return item.load() < root.w; },
                [&] {
                    if (leaf_visits) leaf_visits->store(leaf_visits->load() + 1u);
-                   visitor(UInt{extract<0>(aggregate.meta->read(item.load()))}, begin,
+                   visitor(UInt{aggregate.meta->read(item.load()).x}, begin,
                            nearest ? F{nearest->load()} : limit);
                    item.store(item.load() + (1u));
                });
@@ -305,7 +305,7 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, V3 origin, V
         Var<bool> enabled = true;
         if_(group_index != 0u, [&] {
             identity.store(medium);
-            enabled.store((medium > 0u) & (medium < extract<1>(header)));
+            enabled.store((medium > 0u) & (medium < header.y));
         });
         if_(enabled.load(), [&] { group(identity.load()); });
     });

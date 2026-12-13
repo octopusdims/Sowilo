@@ -23,9 +23,10 @@ Float roulette_survival(F throughput, F eta_scale) {
 }
 
 template <class Color>
-void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
+void trace_paths_mode(const PathContext &context, PathView args, UInt2 batch) {
     constexpr bool spectral_mode = std::is_same_v<Color, float>;
-    const auto &camera = context.resources.camera;
+    const auto camera = args.camera;
+    const auto sums = args.sums;
     const auto &camera_settings = context.resources.camera_settings;
     const auto &camera_medium = context.resources.camera_medium;
     const auto &thin_lens = context.resources.thin_lens;
@@ -40,18 +41,16 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
     const auto &mask = context.settings.aovs;
     const auto &estimator = context.settings.transmittance;
     const auto &scene_template = context.scene_template;
-    const auto &width = context.width;
-    const auto &height = context.height;
+    const auto width = dispatch_size().x, height = dispatch_size().y;
     const auto &aovs = context.aovs;
     const auto &counts = context.counts;
     const auto &direct_counts = context.direct_counts;
     const auto &spatial_counts = context.spatial_counts;
     const auto &invalid_pixels = context.invalid_pixels;
 
-    const auto bounds = batch.value();
-    const auto first_sample = extract<0>(bounds), sample_count = extract<1>(bounds);
+    const auto first_sample = batch.x, sample_count = batch.y;
     const auto x = dispatch_id().x, y = dispatch_id().y, pixel = y * width + x;
-    FilmSum sum{sums.read(pixel), context.residuals->read(pixel)};
+    FilmSum sum{sums.read(pixel), args.residuals.read(pixel)};
 
     Var<std::uint32_t> numerical_status = 0u;
     if constexpr (numerical_checks) numerical_status.store(invalid_pixels->read(pixel));
@@ -63,18 +62,18 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
     const volume::TransmittanceOptions options{.statistics = queries};
     if (queries) {
         const auto prior = counts->read(pixel);
-        queries->extinction_queries.store(extract<0>(prior));
-        queries->emission_queries.store(extract<1>(prior));
-        queries->intervals.store(extract<2>(prior));
+        queries->extinction_queries.store(prior.x);
+        queries->emission_queries.store(prior.y);
+        queries->intervals.store(prior.z);
         if (!context.direct_counts.empty()) {
             const auto prior_direct = context.direct_counts->read(pixel);
-            events->direct_tracking_events.store(extract<0>(prior_direct));
-            connections->direct_connections.store(extract<1>(prior_direct));
+            events->direct_tracking_events.store(prior_direct.x);
+            connections->direct_connections.store(prior_direct.y);
         }
         if (!spatial_counts.empty()) {
             const auto prior_spatial = spatial_counts->read(pixel);
-            queries->cell_fallbacks.emplace(extract<0>(prior_spatial));
-            queries->candidate_events.emplace(extract<1>(prior_spatial));
+            queries->cell_fallbacks.emplace(prior_spatial.x);
+            queries->candidate_events.emplace(prior_spatial.y);
         }
     }
     std::array<FilmSum, 4> diagnostic_sums;
@@ -85,7 +84,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         }
     auto store_sample_sums = [&] {
         sums.write(pixel, sum.sum.load());
-        context.residuals->write(pixel, sum.residual.load());
+        args.residuals.write(pixel, sum.residual.load());
         if constexpr (numerical_checks) invalid_pixels->write(pixel, numerical_status.load());
         if (queries)
             counts->write(pixel, make_uint3(queries->extinction_queries.load(), queries->emission_queries.load(),
@@ -110,10 +109,10 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         sampler.observe(context.sample_observer);
         sampler.event("shutter");
         auto &scene = scene_template;
-        Var<float> time = camera_settings.shutter_open;
+        Var<float> time = args.shutter.x;
         if (camera_settings.shutter_close > camera_settings.shutter_open)
             time.store(time.load() +
-                       sampler.next_1d() * (camera_settings.shutter_close - camera_settings.shutter_open));
+                       sampler.next_1d() * args.shutter.y);
         std::optional<Float> shutter_value;
         const Float *shutter = nullptr;
         if (!scene.moving.empty()) {
@@ -122,8 +121,8 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
         }
         sampler.event("jitter");
         const auto jitter = sampler.next_2d();
-        const auto filter_x = sample_filter(filter, extract<0>(jitter)),
-                   filter_y = sample_filter(filter, extract<1>(jitter));
+        const auto filter_x = sample_filter(filter, jitter.x),
+                   filter_y = sample_filter(filter, jitter.y);
         const auto jitter_x = filter_x.offset, jitter_y = filter_y.offset;
         const auto filter_weight = filter_x.weight * filter_y.weight;
         Var<runes::float2> lens = runes::float2{.5f, .5f};
@@ -135,10 +134,10 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
             spectral.emplace(context.resources.spectral, sample_wavelength(sampler.next_1d()));
         }
         const auto primary = camera_ray(camera_settings.kind, camera, x, y, UInt{width}, UInt{height}, jitter_x,
-                                        jitter_y, thin_lens, extract<0>(lens.load()), extract<1>(lens.load()));
+                                        jitter_y, thin_lens, lens.load().x, lens.load().y);
         Var<runes::float3> origin = primary.ray.origin, direction = primary.ray.direction;
         const auto velocity = camera_settings.velocity;
-        if (!is_zero(velocity)) origin.store(origin.load() + scale(Float3{(velocity)}, time.load()));
+        if (!is_zero(velocity)) origin.store(origin.load() + scale(args.velocity, time.load()));
         const auto primary_segment = camera_settings.clipping_range
                                          ? clip_camera_ray(primary.ray, camera_settings.kind, camera)
                                          : primary.ray;
@@ -199,8 +198,7 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
                    // Interface-only crossings retain the primary far plane.
                    if (camera_settings.clipping_range)
                        if_(bounce.load() == 0u, [&] {
-                           const auto forward = Float3{checked_normalize(camera_settings.target -
-                                                                        camera_settings.position)};
+                           const auto forward = camera.read(1u).xyz();
                            const auto traveled = dot3(origin.load() - clipped_origin, forward) /
                                                  dot3(primary.ray.direction, forward);
                            ray_limit.store(maximum(0.f, primary_segment.t_max - primary_segment.t_min - traveled));
@@ -255,16 +253,16 @@ void trace_paths_mode(const PathContext &context, BufferReadWrite<runes::float3>
     store_sample_sums();
 }
 
-void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
+void trace_paths(const PathContext &context, PathView args, UInt2 batch) {
     const bool has_spectral_resources = !context.resources.spectral.observer.empty();
     if (context.settings.color_mode == ColorMode::Spectral) {
         if (!has_spectral_resources)
             throw std::invalid_argument("spectral rendering requires spectral resources");
-        trace_paths_mode<float>(context, sums, batch);
+        trace_paths_mode<float>(context, args, batch);
     } else {
         if (context.settings.color_mode != ColorMode::Rgb || has_spectral_resources)
             throw std::invalid_argument("path color mode does not match prepared resources");
-        trace_paths_mode<runes::float3>(context, sums, batch);
+        trace_paths_mode<runes::float3>(context, args, batch);
     }
 }
 

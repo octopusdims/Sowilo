@@ -85,7 +85,7 @@ void many_instances(const Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 3u, 1u));
+    require(commands.dispatch(pipeline(output), 3u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned i = 0; i < 3; ++i) {
@@ -201,7 +201,7 @@ void source_orientation(const Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 32u, 1u));
+    require(commands.dispatch(pipeline(output), 32u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned i = 0; i < 32; ++i) {
@@ -290,7 +290,7 @@ void mesh_build_inputs(const Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(rays, output), 6u, 1u));
+    require(commands.dispatch(pipeline(rays, output), 6u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned i = 0; i < origins.size(); ++i) {
@@ -348,7 +348,7 @@ void batched_uploads(const Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 1u, 1u));
+    require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto uv = require(output.download()).front();
     near(uv[0], .75f, "missing UV buffer retains canonical triangle U");

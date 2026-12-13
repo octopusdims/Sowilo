@@ -82,7 +82,7 @@ void run(Device &device, const std::filesystem::path &path) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(out), unsigned(roots.size() * 2), 1u));
+    require(commands.dispatch(pipeline(out), unsigned(roots.size() * 2)));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(out.download());
     // Published sRGB transfer endpoints and independently tabulated power-law

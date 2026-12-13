@@ -61,8 +61,10 @@ void colors(runes::Device &device) {
                     }
                 }
                 const auto stats = display.statistics();
-                check((ev > 100.f) == (stats.downloaded_bytes > 0), "normal display read back the film");
-                if (ev <= 100.f) check(stats.uploaded_bytes == sizeof(runes::float4), "display uploads only settings");
+                const auto transferred = ev > 100.f ? width : 0u;
+                check(stats.downloaded_bytes == transferred * sizeof(runes::float3) * 2 &&
+                          stats.uploaded_bytes == transferred * sizeof(runes::float4),
+                      "unexpected display transfer volume");
                 check(stats.cpu_ms >= 0 && (!stats.gpu_ms || *stats.gpu_ms >= 0), "invalid display timings");
             }
         rejects([&] { (void)display.convert(device_film, {1024.f}); });
@@ -155,7 +157,20 @@ void recorded_conversion(runes::Device &device) {
                 (void)display.record(discarded, device_film, settings);
             }
         }
-    (void)display.convert(device_film);
+    const ToneSettings first{0.f, ToneMapping::Standard}, second{-1.f, ToneMapping::Reinhard};
+    const auto expected_a = sowilo::test::require(display.convert(device_film, first).download());
+    const auto expected_b = sowilo::test::require(display.convert(device_film, second).download());
+    runes::CommandEncoder pair;
+    const auto a = sowilo::test::require(pair.download(display.record(pair, device_film, first)));
+    const auto b = sowilo::test::require(pair.download(display.record(pair, device_film, second)));
+    auto submission = sowilo::test::require(device.submit(std::move(pair)));
+    sowilo::test::require(submission.wait());
+    const auto profile = sowilo::test::require(submission.profile());
+    check(profile.dispatch_count == 2 && profile.dependency_count == 4,
+          "display parameters introduced an extra command dependency");
+    check(expected_a != expected_b && sowilo::test::require(a.wait()) == expected_a &&
+              sowilo::test::require(b.wait()) == expected_b,
+          "display settings changed across commands in one submission");
 }
 void measure(runes::Device &device, unsigned width, unsigned height) {
     const Film cpu{width, height, std::vector<Vec3>(std::size_t(width) * height, {.25f, .5f, 4.f}), 4};

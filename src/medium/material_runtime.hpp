@@ -78,7 +78,7 @@ inline PhaseParameters runtime_phase(const MediumDataView &region, V3 local, boo
         const auto material = region.material();
         kind.store(material.phase);
         const auto read = [&](U field) -> Float {
-            if (constant_fields) return extract<0>(table_field(region.tables, field).lower);
+            if (constant_fields) return table_field(region.tables, field).lower.x;
             return runtime_material_field_scalar(region.tables, field, local);
         };
         auto read_hg = [&] { g1.store(read(material.g1)); };

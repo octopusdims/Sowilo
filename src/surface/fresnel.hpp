@@ -46,9 +46,9 @@ inline Float conductor_fresnel_channel(F cosine, F eta, F k) {
 }
 
 inline Float3 conductor_fresnel(F cosine, V3 eta, V3 k) {
-    return make_float3(conductor_fresnel_channel(cosine, extract<0>(eta), extract<0>(k)),
-                       conductor_fresnel_channel(cosine, extract<1>(eta), extract<1>(k)),
-                       conductor_fresnel_channel(cosine, extract<2>(eta), extract<2>(k)));
+    return make_float3(conductor_fresnel_channel(cosine, eta.x, k.x),
+                       conductor_fresnel_channel(cosine, eta.y, k.y),
+                       conductor_fresnel_channel(cosine, eta.z, k.z));
 }
 
 } // namespace sowilo::dsl

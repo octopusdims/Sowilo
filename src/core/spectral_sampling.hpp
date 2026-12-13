@@ -33,19 +33,19 @@ struct SpectralContext {
     if (knots.empty()) return result.load();
     if_(count >= 2u, [&] {
         const auto last = offset + (count - 1u);
-        const auto first_nm = extract<0>(knots->read(offset)), last_nm = extract<0>(knots->read(last));
+        const auto first_nm = knots->read(offset).x, last_nm = knots->read(last).x;
         if_((wavelength.nm >= first_nm) & (wavelength.nm <= last_nm), [&] {
             Var<std::uint32_t> lo = offset, hi = last;
             while_([&] { return hi.load() - lo.load() > 1u; },
                    [&] {
                        const auto mid = lo.load() + (hi.load() - lo.load()) / 2u;
                        if_else(
-                           wavelength.nm < extract<0>(knots->read(mid)), [&] { hi.store(mid); },
+                           wavelength.nm < knots->read(mid).x, [&] { hi.store(mid); },
                            [&] { lo.store(mid); });
                    });
             const auto a = knots->read(lo.load()), b = knots->read(hi.load());
-            const auto t = (wavelength.nm - extract<0>(a)) / (extract<0>(b) - extract<0>(a));
-            const auto v0 = extract<1>(a), v1 = extract<1>(b);
+            const auto t = (wavelength.nm - a.x) / (b.x - a.x);
+            const auto v0 = a.y, v1 = b.y;
             // Preserve the host knot bounds after FP32 rounding.
             result.store(clamp((1.f - t) * v0 + t * v1, minimum(v0, v1), maximum(v0, v1)));
         });
@@ -56,7 +56,7 @@ struct SpectralContext {
 namespace spectral_detail {
 // Jakob/Hanika bounded sigmoid fit to linear sRGB in D65, as in PBRT's RGB2Spec lookup.
 [[nodiscard]] inline Float fit(const SpectralResources &resources, V3 rgb, Wavelength wavelength) {
-    const auto r = extract<0>(rgb), g = extract<1>(rgb), b = extract<2>(rgb);
+    const auto r = rgb.x, g = rgb.y, b = rgb.z;
     Var<float> result = r;
     if_((r != g) | (r != b), [&] {
         Var<std::uint32_t> sector = 2u;
@@ -98,7 +98,7 @@ namespace spectral_detail {
         const auto plane = [&](U start) { return lerp(row(start), row(start + resolution), dy); };
         const auto c = lerp(plane(base), plane(base + resolution * resolution), dz);
         const auto p = (wavelength.nm - spectral_lambda_min_nm) / spectral_lambda_span_nm;
-        const auto q = (extract<0>(c) * p + extract<1>(c)) * p + extract<2>(c);
+        const auto q = (c.x * p + c.y) * p + c.z;
         const auto root = sqrt(1.f + q * q);
         // Rationalize the negative tail to avoid subtracting two values near .5.
         if_else(
@@ -116,7 +116,7 @@ namespace spectral_detail {
 
 // Legacy optical coefficients are values at 450, 550 and 650 nm, not RGB colors.
 [[nodiscard]] inline Float coefficient(const SpectralResources &, V3 rgb, Wavelength wavelength) {
-    const auto r = extract<0>(rgb), g = extract<1>(rgb), b = extract<2>(rgb);
+    const auto r = rgb.x, g = rgb.y, b = rgb.z;
     const auto interpolate = [](F a, F b, F t) { return clamp((1.f - t) * a + t * b, minimum(a, b), maximum(a, b)); };
     Var<float> result = g;
     if_else(
@@ -132,9 +132,9 @@ namespace spectral_detail {
     if_(maximum > 0.f, [&] {
         // Normalize first to avoid overflow in 2*maximum and division by tiny scalars.
         const auto normalized =
-            make_float3(extract<0>(rgb) / maximum, extract<1>(rgb) / maximum, extract<2>(rgb) / maximum);
+            make_float3(rgb.x / maximum, rgb.y / maximum, rgb.z / maximum);
         const auto fit = spectral_detail::fit(resources, scale(normalized, .5f), wavelength);
-        result.store(maximum * (2.f * fit * extract<3>(spectral_observer(resources, wavelength))));
+        result.store(maximum * (2.f * fit * spectral_observer(resources, wavelength).w));
     });
     return result.load();
 }

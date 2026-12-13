@@ -24,39 +24,39 @@ inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, V3 
     result.lower.store(region.medium.control_lower);
     result.upper.store(region.medium.control_upper);
     const auto p = origin + scale(direction, t);
-    const auto q = make_float3(runtime_forward(extract<0>(p), extract<0>(direction)),
-                               runtime_forward(extract<1>(p), extract<1>(direction)),
-                               runtime_forward(extract<2>(p), extract<2>(direction)));
+    const auto q = make_float3(runtime_forward(p.x, direction.x),
+                               runtime_forward(p.y, direction.y),
+                               runtime_forward(p.z, direction.z));
     Var<MediumCell> node = region.cell(result.index.load());
     while_([&] { return node.children != 0u; },
            [&] {
                const auto mid = scale(result.lower.load() + result.upper.load(), .5f);
                Var<std::uint32_t> child = 0u;
-               Var<float> lx = extract<0>(result.lower.load()), ly = extract<1>(result.lower.load()),
-                          lz = extract<2>(result.lower.load());
-               Var<float> hx = extract<0>(result.upper.load()), hy = extract<1>(result.upper.load()),
-                          hz = extract<2>(result.upper.load());
+               Var<float> lx = result.lower.load().x, ly = result.lower.load().y,
+                          lz = result.lower.load().z;
+               Var<float> hx = result.upper.load().x, hy = result.upper.load().y,
+                          hz = result.upper.load().z;
                if_else(
-                   extract<0>(q) >= extract<0>(mid),
+                   q.x >= mid.x,
                    [&] {
                        child.store(child.load() + (4u));
-                       lx.store(extract<0>(mid));
+                       lx.store(mid.x);
                    },
-                   [&] { hx.store(extract<0>(mid)); });
+                   [&] { hx.store(mid.x); });
                if_else(
-                   extract<1>(q) >= extract<1>(mid),
+                   q.y >= mid.y,
                    [&] {
                        child.store(child.load() + (2u));
-                       ly.store(extract<1>(mid));
+                       ly.store(mid.y);
                    },
-                   [&] { hy.store(extract<1>(mid)); });
+                   [&] { hy.store(mid.y); });
                if_else(
-                   extract<2>(q) >= extract<2>(mid),
+                   q.z >= mid.z,
                    [&] {
                        child.store(child.load() + (1u));
-                       lz.store(extract<2>(mid));
+                       lz.store(mid.z);
                    },
-                   [&] { hz.store(extract<2>(mid)); });
+                   [&] { hz.store(mid.z); });
                result.lower.store(make_float3(lx.load(), ly.load(), lz.load()));
                result.upper.store(make_float3(hx.load(), hy.load(), hz.load()));
                result.index.store(node.children + child.load());

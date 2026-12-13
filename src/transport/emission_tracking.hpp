@@ -22,8 +22,8 @@ inline Float3 emission_integral(const VolumeResources &volumes, V3 origin, V3 di
                if_(invalid.load() != 0u, [&] { break_(); });
                if (spectral) {
                    const auto analytic = [&] {
-                       spectral_homogeneous_segment(extract<0>(segment.homogeneous_extinction.load()),
-                                                    extract<0>(segment.homogeneous_emission.load()),
+                       spectral_homogeneous_segment(segment.homogeneous_extinction.load().x,
+                                                    segment.homogeneous_emission.load().x,
                                                     segment.end.load() - t.load(), beta, &emitted);
                        t.store(segment.end.load());
                    };
@@ -64,9 +64,9 @@ inline Float3 emission_integral(const VolumeResources &volumes, V3 origin, V3 di
                               record_spatial_candidate(statistics);
                               const auto c = checked_spatial_event(walker, segment, t.load(), invalid);
                               if_(invalid.load() != 0u, [&] { break_(); });
-                              const auto rate = segment.candidate_rate.load(), incident = extract<0>(beta.load());
-                              emitted.store(emitted.load() + splat((incident * extract<0>(c.emission.load())) / rate));
-                              const auto transmitted = incident * (1.f - extract<0>(c.extinction.load()) / rate);
+                              const auto rate = segment.candidate_rate.load(), incident = beta.load().x;
+                              emitted.store(emitted.load() + splat((incident * c.emission.load().x) / rate));
+                              const auto transmitted = incident * (1.f - c.extinction.load().x / rate);
                               beta.store(splat(transmitted));
                               if_(transmitted == 0.f, [&] { break_(); });
                               return;

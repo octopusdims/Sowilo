@@ -34,8 +34,8 @@ inline BsdfParameters leaf_parameters(const MaterialResources &materials, const 
                         const auto reflectance = clamp(r, 0.f, .9999f);
                         return 2.f * sqrt(reflectance / (1.f - reflectance));
                     };
-                    result.absorption = make_float3(k(extract<0>(material.color)), k(extract<1>(material.color)),
-                                                    k(extract<2>(material.color)));
+                    result.absorption = make_float3(k(material.color.x), k(material.color.y),
+                                                    k(material.color.z));
                     result.color = splat(Float{1.f});
                 });
                 const auto relative = 1.f / material.eta;

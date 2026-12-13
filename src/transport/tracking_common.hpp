@@ -23,12 +23,12 @@ inline Float next_candidate(F t, F rate, Var<std::uint32_t> &state) {
     return candidate_from_uniform(t, rate, random(state));
 }
 inline Float3 exponential(V3 extinction, F distance) {
-    return make_float3(exp(-extract<0>(extinction) * distance), exp(-extract<1>(extinction) * distance),
-                       exp(-extract<2>(extinction) * distance));
+    return make_float3(exp(-extinction.x * distance), exp(-extinction.y * distance),
+                       exp(-extinction.z * distance));
 }
 inline Float absolute_max_component(V3 value) {
     return maximum_component(
-        make_float3(absolute(extract<0>(value)), absolute(extract<1>(value)), absolute(extract<2>(value))));
+        make_float3(absolute(value.x), absolute(value.y), absolute(value.z)));
 }
 inline Float attenuation_integral(F extinction, F distance) {
     const auto x = extinction * distance;
@@ -40,13 +40,13 @@ inline Float attenuation_integral(F extinction, F distance) {
     return result.load();
 }
 inline Float3 attenuation_integral(V3 extinction, F distance) {
-    return make_float3(attenuation_integral(extract<0>(extinction), distance),
-                       attenuation_integral(extract<1>(extinction), distance),
-                       attenuation_integral(extract<2>(extinction), distance));
+    return make_float3(attenuation_integral(extinction.x, distance),
+                       attenuation_integral(extinction.y, distance),
+                       attenuation_integral(extinction.z, distance));
 }
 inline void spectral_homogeneous_segment(F extinction, F source, F distance, Var<runes::float3> &beta,
                                          Var<runes::float3> *emitted) {
-    const auto incident = extract<0>(beta.load());
+    const auto incident = beta.load().x;
     if (emitted)
         emitted->store(emitted->load() + splat(incident * source * attenuation_integral(extinction, distance)));
     beta.store(splat(incident * exp(-extinction * distance)));
@@ -80,12 +80,12 @@ inline void check_majorant(const Coefficients &c, F m, Var<std::uint32_t> &inval
 inline Float3 transmittance_event_weight(V3 residual, F rate, Var<std::uint32_t> &state, TransmittanceKind estimator) {
     // Requires a checked positive rate. Direct division stays finite for dilute
     // media; negative residuals legitimately produce weights greater than one.
-    Var<runes::float3> weight = make_float3(1.f - extract<0>(residual) / rate, 1.f - extract<1>(residual) / rate,
-                                            1.f - extract<2>(residual) / rate);
+    Var<runes::float3> weight = make_float3(1.f - residual.x / rate, 1.f - residual.y / rate,
+                                            1.f - residual.z / rate);
     if (estimator == TransmittanceKind::Delta) {
         const auto u = random(state);
-        weight.store(make_float3(cast<float>(u < extract<0>(weight.load())), cast<float>(u < extract<1>(weight.load())),
-                                 cast<float>(u < extract<2>(weight.load()))));
+        weight.store(make_float3(cast<float>(u < weight.load().x), cast<float>(u < weight.load().y),
+                                 cast<float>(u < weight.load().z)));
     }
     return weight.load();
 }

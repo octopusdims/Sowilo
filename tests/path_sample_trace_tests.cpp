@@ -39,24 +39,26 @@ void run_trace(Device &device, const HostScene &host, bool native, const Trace &
     auto resources = prepare_render_resources(device, host, settings);
     const auto scene = native ? upload_scene(device, host) : upload_geometry(device, host);
     auto sums = require(device.create_buffer<float3>(std::vector<float3>(1)));
-    path_tracing::PathContext context{scene, resources, settings, 1, 1};
-    context.residuals = require(device.create_buffer<float3>(std::vector<float3>(1)));
+    path_tracing::PathContext context{scene, resources, settings};
+    auto residuals = require(device.create_buffer<float3>(std::vector<float3>(1)));
     context.invalid_pixels = require(device.create_buffer<unsigned>(std::vector<unsigned>(1)));
     auto result = device.create_buffer<uint2>(129);
-    auto batch = device.create_uniform(uint2{sample, 1});
-    Kernel2D kernel = [context](BufferReadWrite<float3> sums, BufferWrite<uint2> out, Uniform<uint2> batch) {
+    const auto &cam = resources.camera_settings;
+    path_tracing::PathArgs args{sums, residuals, resources.camera, cam.velocity,
+                                {cam.shutter_open, cam.shutter_close - cam.shutter_open}};
+    Kernel2D kernel = [context](path_tracing::PathView view, BufferWrite<uint2> out, UInt2 batch) {
         Var<unsigned> count = 0u;
         auto observed = context;
         observed.sample_observer = [&](std::string_view event, UInt raw) {
             if_(count.load() < 128u, [&] { out.write(count.load() + 1u, make_uint2(UInt{event_id(event)}, raw)); });
             count.store(count.load() + 1u);
         };
-        path_tracing::trace_paths(observed, sums, batch);
+        path_tracing::trace_paths(observed, view, batch);
         out.write(0u, make_uint2(count.load(), UInt{0u}));
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(sums, result, batch), DispatchSize::two(1, 1)));
+    require(commands.dispatch(pipeline(args, result, uint2{sample, 1}), DispatchSize::two(1, 1)));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(result.download());
     check(actual[0][0] == expected.size(), std::string(name) + " draw count: " + std::to_string(actual[0][0]) +

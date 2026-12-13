@@ -52,8 +52,28 @@ The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
 created and used through Runes. Algorithmic helpers remain independent of the
 mega-kernel's path state and scheduling.
 
-`renderer/path_renderer.cpp` owns resources, the single `Kernel2D` construction,
-compilation, submission, replay and readback. Within `integrator/`, `path_tracing.cpp`
+The host Device shares a bounded `RenderPrograms` library among copies.
+`renderer/programs.cpp` and `geometry_bindings.cpp` project a scene to a
+`RenderBindings` resource table plus a `KernelSpecialization`. The key includes
+the pass, DSL signature, block dimensions, active material algorithms, host
+constants, table sizes, enabled features, missing slots and alias patterns.
+Add any new host branch or literal used during recording to this projection.
+A cache entry owns compiled code and capture indices only. Dynamic tables
+compile with immutable fact extraction disabled so changing buffer contents
+or replacing the AS can reuse a program. Changes to baked light distribution
+constants or moving instance transforms require another specialization.
+The library retains the 32 most recently used variants per device.
+
+`PathRenderer` owns the execution state, current bindings and Film. On a
+miss it records and compiles one 2D path kernel. On a hit it binds the
+current scene to the stored indices and reports fresh lookup time and zero
+recording, validation and compilation time. Camera data, Film accumulators
+and shutter parameters use a typed argument group. Each batch passes its
+sample range by value and the shader reads dimensions from the dispatch.
+Primary AOV and display use their own programs. Exposure changes and varying
+image dimensions do not require recording.
+
+Within `integrator/`, `path_tracing.cpp`
 records the sample/bounce loop and accumulation; `path_volume.cpp` and
 `path_surface.cpp` record its medium and surface branches. Their private
 declarations stay in `path_tracing.hpp` beside the implementations. Borrowed

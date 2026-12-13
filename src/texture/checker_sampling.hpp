@@ -30,8 +30,8 @@ inline Float odd_fraction(F center, F width) {
 // UVs and full box widths are in checker-cell coordinates, after uv_scale and
 // uv_offset. A zero width requests point sampling along that axis.
 inline Float3 checker(V2 uv, F width_u, F width_v, V3 even, V3 odd) {
-    auto px = odd_fraction(extract<0>(uv), width_u);
-    auto py = odd_fraction(extract<1>(uv), width_v);
+    auto px = odd_fraction(uv.x, width_u);
+    auto py = odd_fraction(uv.y, width_v);
     auto weight = clamp((1.f - (1.f - 2.f * px) * (1.f - 2.f * py)) * .5f, 0.f, 1.f);
     return scale(even, 1.f - weight) + scale(odd, weight);
 }

@@ -64,7 +64,7 @@ void rays(runes::Device &device) {
                 };
                 const auto pipeline = require(device.compile(kernel));
                 CommandEncoder commands;
-                require(commands.dispatch(pipeline(input, origins, directions, bounds), count, 64u));
+                require(commands.dispatch(pipeline(input, origins, directions, bounds), count));
                 require(require(device.submit(std::move(commands))).wait());
                 const auto o = require(origins.download());
                 const auto d = require(directions.download());

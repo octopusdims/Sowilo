@@ -147,7 +147,7 @@ std::vector<PrincipledResult> execute(Device &device, const std::vector<Principl
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), unsigned(queries.size()), 1u));
+    require(commands.dispatch(pipeline(input, output), unsigned(queries.size())));
     require(require(device.submit(std::move(commands))).wait());
     return require(output.download());
 }

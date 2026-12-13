@@ -14,17 +14,17 @@ class ArenaNanoAccessor {
     void insert(unsigned level, U node, const UInt3 &coord) {
         const unsigned masks[]{7, 127, 4095};
         state.levels[level].node_byte.store(node);
-        state.levels[level].key.store(make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
-                                                 extract<2>(coord) & ~masks[level]));
+        state.levels[level].key.store(make_uint3(coord.x & ~masks[level], coord.y & ~masks[level],
+                                                 coord.z & ~masks[level]));
     }
     Bool cached(unsigned level, const UInt3 &coord) const {
         const unsigned masks[]{7, 127, 4095};
-        const auto key = make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
-                                    extract<2>(coord) & ~masks[level]);
+        const auto key = make_uint3(coord.x & ~masks[level], coord.y & ~masks[level],
+                                    coord.z & ~masks[level]);
         return (state.levels[level].node_byte.load() != 0u) &
-               (extract<0>(key) == extract<0>(state.levels[level].key.load())) &
-               (extract<1>(key) == extract<1>(state.levels[level].key.load())) &
-               (extract<2>(key) == extract<2>(state.levels[level].key.load()));
+               (key.x == state.levels[level].key.load().x) &
+               (key.y == state.levels[level].key.load().y) &
+               (key.z == state.levels[level].key.load().z);
     }
 
   public:
@@ -35,7 +35,7 @@ class ArenaNanoAccessor {
     Float get(const Int3 &ijk) {
         using namespace nano_layout;
         const auto c = bitcast<runes::uint3>(ijk);
-        const auto x = extract<0>(c), y = extract<1>(c), z = extract<2>(c);
+        const auto x = c.x, y = c.y, z = c.z;
         Var<std::uint32_t> node = 0u, level = 3u;
         Var<float> result = value(UInt{root + root_background});
         if_else(
@@ -112,11 +112,11 @@ class ArenaNanoAccessor {
         Var<float> result = 0.f;
         for_(8u, [&](UInt corner) {
             const auto x = (corner >> 2u) & 1u, y = (corner >> 1u) & 1u, z = corner & 1u;
-            Var<float> wx = 1.f - extract<0>(fraction), wy = 1.f - extract<1>(fraction),
-                       wz = 1.f - extract<2>(fraction);
-            if_(x != 0u, [&] { wx.store(extract<0>(fraction)); });
-            if_(y != 0u, [&] { wy.store(extract<1>(fraction)); });
-            if_(z != 0u, [&] { wz.store(extract<2>(fraction)); });
+            Var<float> wx = 1.f - fraction.x, wy = 1.f - fraction.y,
+                       wz = 1.f - fraction.z;
+            if_(x != 0u, [&] { wx.store(fraction.x); });
+            if_(y != 0u, [&] { wy.store(fraction.y); });
+            if_(z != 0u, [&] { wz.store(fraction.z); });
             const auto weight = wx.load() * wy.load() * wz.load();
             result.store(result.load() + (get(ijk + cast<runes::int3>(make_uint3(x, y, z))) * weight));
         });

@@ -1,6 +1,7 @@
 #include "renderer/path_renderer.hpp"
 #include "integrator/path_tracing.hpp"
 #include "renderer/resources.hpp"
+#include "renderer/programs.hpp"
 #include "core/runes.hpp"
 #include "film/response.hpp"
 
@@ -8,14 +9,13 @@
 #include <chrono>
 #include <limits>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 
 namespace sowilo {
 
 struct PathRenderer::Impl {
-    using Pipeline =
-        runes::ComputePipeline<2, std::tuple<runes::BufferReadWrite<runes::float3>, runes::Uniform<runes::uint2>>>;
+    using Pipeline = runes::Shader2D<path_tracing::PathView, runes::UInt2>;
+    path_tracing::PathArgs arguments;
     runes::Device device;
     runes::Buffer<runes::float3> sums, residuals;
     std::array<runes::Buffer<runes::float3>, 4> aovs, aov_residuals;
@@ -23,7 +23,6 @@ struct PathRenderer::Impl {
     runes::Buffer<std::uint32_t> invalid;
     runes::Buffer<runes::uint3> volume_counts;
     runes::Buffer<runes::uint2> direct_counts, spatial_counts;
-    runes::UniformValue<runes::uint2> batch;
     Pipeline pipeline;
     std::uint32_t width{}, height{}, completed{}, validated{};
     bool failed{};
@@ -35,6 +34,7 @@ struct PathRenderer::Impl {
         runes::Submission submission;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
+        double submit_cpu_ms{};
     };
     std::optional<Pending> pending;
     ~Impl() {
@@ -44,7 +44,7 @@ struct PathRenderer::Impl {
 
 PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources &scene,
                            const RenderResources &resources, std::uint32_t width, std::uint32_t height,
-                           const RenderSettings &settings, const PreparationObserver &observer)
+                           const RenderSettings &settings, const PreparationObserver &observer, runes::ThreadgroupSize group)
     : impl_{std::make_unique<Impl>()} {
     const auto max_depth = settings.depth;
     const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
@@ -64,7 +64,9 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
     if (settings.volume_statistics && resources.volumes.spectral_spatial())
         impl_->spatial_counts = device.create_buffer<runes::uint2>(count);
     impl_->film_publication = FilmPublication{impl_->sums, impl_->residuals, width, height, impl_->invalid};
-    impl_->batch = device.create_uniform(runes::uint2{0, 0});
+    const auto &camera = resources.camera_settings;
+    impl_->arguments = {impl_->sums, impl_->residuals, resources.camera, camera.velocity,
+                        {camera.shutter_open, camera.shutter_close - camera.shutter_open}};
     impl_->aov_mask = settings.aovs;
     for (unsigned i = 0; i < 4; ++i)
         if (settings.aovs & (1u << i)) {
@@ -72,22 +74,30 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
             impl_->aov_residuals[i] = device.create_buffer<runes::float3>(count);
         }
     upload.finish();
-    PreparationPhase record{observer, "record_kernel"};
-    auto kernel = path_tracing::record_path_kernel(
-        path_tracing::PathContext{scene, resources, settings, width, height, impl_->aovs, impl_->aov_residuals,
-                                  impl_->residuals, impl_->volume_counts, impl_->direct_counts, impl_->invalid,
-                                  impl_->spatial_counts});
-    record.finish();
-    PreparationPhase compile{observer, "compile_kernel"};
-    const auto compile_start = std::chrono::steady_clock::now();
-    impl_->pipeline = check_runes(device.compile(
-        kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}, .diagnostics = &impl_->compilation}));
-    impl_->compile_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count();
-    impl_->recording.recorded = impl_->compilation.preparation.recorded;
-    impl_->recording.recording_ms = kernel.recording().diagnostics.recording_ms;
-    impl_->recording.record_validation_ms = kernel.recording().diagnostics.validation_ms;
-    compile.finish();
+    RenderBindings bindings;
+    bindings.geometry(scene);
+    bindings.path(resources, settings);
+    bindings.specialize(group.x, group.y, group.z);
+    for (unsigned i = 0; i < 4; ++i) bindings.resources(impl_->aovs[i], impl_->aov_residuals[i]);
+    bindings.resources(impl_->volume_counts, impl_->direct_counts, impl_->invalid, impl_->spatial_counts);
+    impl_->pipeline = bindings.shader(device, "path", [&] {
+        PreparationPhase record{observer, "record_kernel"};
+        auto kernel = path_tracing::record_path_kernel(
+            path_tracing::PathContext{scene, resources, settings, impl_->aovs, impl_->aov_residuals,
+                                      impl_->volume_counts, impl_->direct_counts, impl_->invalid,
+                                      impl_->spatial_counts}, group);
+        record.finish();
+        PreparationPhase compile{observer, "compile_kernel"};
+        const auto start = std::chrono::steady_clock::now();
+        auto pipeline = check_runes(device.compile(
+            kernel, {.fast_math = false, .immutable_fact_bytes = 0, .diagnostics = &impl_->compilation}));
+        impl_->compile_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        impl_->recording.recorded = impl_->compilation.preparation.recorded;
+        impl_->recording.recording_ms = kernel.recording().diagnostics.recording_ms;
+        impl_->recording.record_validation_ms = kernel.recording().diagnostics.validation_ms;
+        compile.finish();
+        return pipeline;
+    }, &impl_->compilation);
 }
 
 PathRenderer::~PathRenderer() = default;
@@ -120,7 +130,7 @@ PathRenderer::Impl &PathRenderer::active() const {
     return *impl_;
 }
 
-void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize group) {
+void PathRenderer::submit_batch(std::uint32_t count) {
     (void)active();
     if (impl_->pending) throw std::logic_error("a path tracing batch is already pending");
     if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
@@ -133,10 +143,12 @@ void PathRenderer::submit_batch(std::uint32_t count, runes::ThreadgroupSize grou
         pending.first = impl_->completed;
         pending.count = count;
         runes::CommandEncoder commands;
-        check_runes(commands.update(impl_->batch, runes::uint2{pending.first, pending.count}));
-        check_runes(commands.dispatch(impl_->pipeline(impl_->sums, impl_->batch),
-                                      runes::DispatchSize::two(impl_->width, impl_->height), group));
+        check_runes(commands.dispatch(impl_->pipeline(impl_->arguments, runes::uint2{pending.first, pending.count}),
+                                      runes::DispatchSize::two(impl_->width, impl_->height)));
+        const auto submit = std::chrono::steady_clock::now();
         pending.submission = check_runes(impl_->device.submit(std::move(commands)));
+        pending.submit_cpu_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit).count();
     } catch (...) {
         impl_->pending.reset();
         impl_->failed = true;
@@ -163,7 +175,7 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
             impl_->completed,
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pending.start).count(),
             profile.gpu_ms,
-            profile.elapsed_ms};
+            profile.elapsed_ms, pending.submit_cpu_ms, profile.dispatch_count, profile.dependency_count};
         impl_->pending.reset();
         return result;
     } catch (...) {
@@ -173,8 +185,8 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
     }
 }
 
-BatchStatistics PathRenderer::render_batch(std::uint32_t count, runes::ThreadgroupSize group) {
-    submit_batch(count, group);
+BatchStatistics PathRenderer::render_batch(std::uint32_t count) {
+    submit_batch(count);
     for (;;) {
         // Wait for the current batch before publishing the completed Film.
         (void)impl_->pending->submission.wait();

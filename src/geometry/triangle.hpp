@@ -4,23 +4,23 @@
 
 namespace sowilo::dsl {
 inline Float3 abs3(V3 v) {
-    return make_float3(absolute(extract<0>(v)), absolute(extract<1>(v)), absolute(extract<2>(v)));
+    return make_float3(absolute(v.x), absolute(v.y), absolute(v.z));
 }
 inline Float3 max3(V3 a, V3 b) {
-    return make_float3(maximum(extract<0>(a), extract<0>(b)), maximum(extract<1>(a), extract<1>(b)),
-                       maximum(extract<2>(a), extract<2>(b)));
+    return make_float3(maximum(a.x, b.x), maximum(a.y, b.y),
+                       maximum(a.z, b.z));
 }
 inline Float absolute_max(V3 v) { return maximum_component(abs3(v)); }
 struct Affine {
     Float4 x, y, z;
     [[nodiscard]] Float3 vector(V3 p) const { return make_float3(dot3(xyz(x), p), dot3(xyz(y), p), dot3(xyz(z), p)); }
-    [[nodiscard]] Float3 translation() const { return make_float3(extract<3>(x), extract<3>(y), extract<3>(z)); }
+    [[nodiscard]] Float3 translation() const { return make_float3(x.w, y.w, z.w); }
     [[nodiscard]] Float3 point(V3 p) const { return vector(p) + translation(); }
     [[nodiscard]] Float3 abs_vector(V3 p) const {
         return make_float3(dot3(abs3(xyz(x)), p), dot3(abs3(xyz(y)), p), dot3(abs3(xyz(z)), p));
     }
     [[nodiscard]] Float3 transpose_vector(V3 p) const {
-        return scale(xyz(x), extract<0>(p)) + scale(xyz(y), extract<1>(p)) + scale(xyz(z), extract<2>(p));
+        return scale(xyz(x), p.x) + scale(xyz(y), p.y) + scale(xyz(z), p.z);
     }
 };
 inline Affine affine(const runes::Buffer<runes::float4> &rows, U instance) {
@@ -46,15 +46,15 @@ struct WorldTriangle {
 inline WorldTriangle world_triangle(const GeometryResources &scene, U instance, U primitive,
                                     const runes::Float *shutter = nullptr) {
     const auto indices = scene.triangles->read(scene.instance_offsets->read(instance) + primitive);
-    const auto a = scene.positions->read(extract<0>(indices)), b = scene.positions->read(extract<1>(indices)),
-               c = scene.positions->read(extract<2>(indices));
+    const auto a = scene.positions->read(indices.x), b = scene.positions->read(indices.y),
+               c = scene.positions->read(indices.z);
     const auto base_transform = affine(scene.transforms, instance);
     Var<runes::float4> x = base_transform.x, y = base_transform.y, z = base_transform.z;
     if (!scene.velocities.empty() && shutter) {
         const auto offset = scale(scene.velocities->read(instance), *shutter);
-        x.store(pack(xyz(x.load()), extract<3>(x.load()) + extract<0>(offset)));
-        y.store(pack(xyz(y.load()), extract<3>(y.load()) + extract<1>(offset)));
-        z.store(pack(xyz(z.load()), extract<3>(z.load()) + extract<2>(offset)));
+        x.store(pack(xyz(x.load()), x.load().w + offset.x));
+        y.store(pack(xyz(y.load()), y.load().w + offset.y));
+        z.store(pack(xyz(z.load()), z.load().w + offset.z));
     }
     const Affine transform{x.load(), y.load(), z.load()};
     return {indices, a, b, c, transform, transform.vector(b - a), transform.vector(c - a)};

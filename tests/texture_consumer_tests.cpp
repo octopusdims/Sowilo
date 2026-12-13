@@ -46,7 +46,7 @@ int main() {
             auto output = device.create_buffer<float3>(roots.size());
             auto pipeline = check_runes(device.compile(kernel));
             CommandEncoder commands;
-            check_runes(commands.dispatch(pipeline(output), 1u, 1u));
+            check_runes(commands.dispatch(pipeline(output), 1u));
             check_runes(check_runes(device.submit(std::move(commands))).wait());
             const auto actual = check_runes(output.download());
             const std::array<float3, 5> expected{{{2, 3, 4}, {2, 3, 4}, {2, 1, .5f}, {4, 9, 16}, {2, 2, 2}}};

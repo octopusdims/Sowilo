@@ -5,6 +5,8 @@
 #include <runes/dsl.hpp>
 #include <chrono>
 #include <cmath>
+#include <mutex>
+#include <optional>
 
 namespace sowilo {
 namespace {
@@ -33,42 +35,41 @@ auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::F
 }
 } // namespace
 struct Display::Impl {
-    using Pipeline = runes::ComputePipeline<
-        2, std::tuple<runes::BufferRead<runes::float3>, runes::BufferRead<runes::float3>,
-                      runes::TextureWrite<runes::float4>, runes::Uniform<runes::float4>, runes::BufferRead<float>>>;
+    using Pipeline = runes::Shader2D<runes::BufferRead<runes::float3>, runes::BufferRead<runes::float3>,
+                                     runes::TextureWrite<runes::float4>, runes::Float, runes::Float, runes::Float,
+                                     runes::Bool, runes::BufferRead<float>>;
+    struct DisplayPrograms {
+        std::mutex mutex;
+        std::optional<Pipeline> shader;
+    };
     runes::Stream stream;
     runes::Texture2D<runes::float4> image;
-    runes::UniformValue<runes::float4> settings;
     runes::Buffer<float> noise;
     Pipeline pipeline;
     DisplayStatistics statistics;
     Impl(const runes::Device &d, std::uint32_t width, std::uint32_t height)
         : stream{check_runes(d.default_stream())}, image{d.create_texture2d<runes::float4>(width, height)},
-          settings{d.create_uniform(runes::float4{1.f, 0.f, 0.f, 0.f})},
-          noise{check_runes(d.create_buffer<float>(std::span<const float>{dither::thresholds}))} {
+          noise{check_runes(d.create_buffer<float>(std::span<const float>{dither::thresholds}))}, pipeline{prepare(d)} {
+    }
+
+    static Pipeline prepare(const runes::Device &d) {
         using namespace runes;
-        Kernel2D kernel = [width, height](BufferRead<float3> sums, BufferRead<float3> residuals,
-                                          TextureWrite<float4> image, Uniform<float4> settings,
-                                          BufferRead<float> noise) {
-            const auto x = dispatch_id().x, y = dispatch_id().y;
-            if_((x < width) & (y < height), [&] {
-                const auto sum = sums.read(y * width + x);
-                const auto low = residuals.read(y * width + x);
-                const auto options = settings.value();
-                const auto spp = runes::dsl::extract<0>(options), ev = runes::dsl::extract<1>(options);
-                const auto spp_low = runes::dsl::extract<3>(options);
-                const auto reinhard = runes::dsl::extract<2>(options) != 0.f;
-                const auto threshold = noise.read((y % blue_noise::size) * blue_noise::size + x % blue_noise::size);
-                image.write(
-                    runes::dsl::make_uint2(x, y),
-                    runes::dsl::make_float4(
-                        channel(runes::dsl::extract<0>(sum), runes::dsl::extract<0>(low), spp, spp_low, ev, reinhard, threshold),
-                        channel(runes::dsl::extract<1>(sum), runes::dsl::extract<1>(low), spp, spp_low, ev, reinhard, threshold),
-                        channel(runes::dsl::extract<2>(sum), runes::dsl::extract<2>(low), spp, spp_low, ev, reinhard, threshold),
-                        1.f));
-            });
+        auto &programs = d.program_library<DisplayPrograms>();
+        std::lock_guard lock{programs.mutex};
+        if (programs.shader) return *programs.shader;
+        Kernel2D kernel = [](BufferRead<float3> sums, BufferRead<float3> residuals, TextureWrite<float4> image,
+                             Float spp, Float spp_low, Float ev, Bool reinhard, BufferRead<float> noise) {
+            set_block_size(8, 8);
+            const auto id = dispatch_id();
+            const auto i = id.y * dispatch_size().x + id.x;
+            const auto sum = sums.read(i), low = residuals.read(i);
+            const auto threshold = noise.read((id.y % blue_noise::size) * blue_noise::size + id.x % blue_noise::size);
+            image.write(runes::dsl::make_uint2(id.x, id.y),
+                        runes::dsl::make_float4(channel(sum.r, low.r, spp, spp_low, ev, reinhard, threshold),
+                                                channel(sum.g, low.g, spp, spp_low, ev, reinhard, threshold),
+                                                channel(sum.b, low.b, spp, spp_low, ev, reinhard, threshold), 1.f));
         };
-        pipeline = check_runes(d.compile(kernel, {.fast_math = false, .initial_threadgroup = {8, 8, 1}}));
+        return programs.shader.emplace(check_runes(d.compile(kernel, {.fast_math = false})));
     }
 };
 Display::Display(const runes::Device &device, std::uint32_t width, std::uint32_t height)
@@ -105,15 +106,12 @@ const runes::Texture2D<runes::float4> &Display::record(runes::CommandEncoder &co
         impl_->statistics.downloaded_bytes = pixels.size() * sizeof(runes::float3) * 2;
         impl_->statistics.uploaded_bytes = pixels.size() * sizeof(runes::float4);
     } else {
-        check_runes(commands.update(
-            impl_->settings,
-            runes::float4{static_cast<float>(film.spp_), settings.exposure_ev,
-                          settings.mapping == ToneMapping::Reinhard ? 1.f : 0.f,
-                          static_cast<float>(static_cast<double>(film.spp_) - static_cast<float>(film.spp_))}));
-        check_runes(
-            commands.dispatch(impl_->pipeline(film.sums_, film.residuals_, impl_->image, impl_->settings, impl_->noise),
-                              runes::DispatchSize::two(film.width(), film.height()), {8, 8, 1}));
-        impl_->statistics.uploaded_bytes = sizeof(runes::float4);
+        const auto spp = static_cast<float>(film.spp_);
+        const auto spp_low = static_cast<float>(static_cast<double>(film.spp_) - spp);
+        check_runes(commands.dispatch(impl_->pipeline(film.sums_, film.residuals_, impl_->image, spp, spp_low,
+                                                      settings.exposure_ev, settings.mapping == ToneMapping::Reinhard,
+                                                      impl_->noise),
+                                      runes::DispatchSize::two(film.width(), film.height())));
     }
     impl_->statistics.cpu_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

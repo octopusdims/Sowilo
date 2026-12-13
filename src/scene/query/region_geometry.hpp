@@ -43,9 +43,9 @@ struct RuntimeRayRegionGeometry {
                             exit.store(minimum(exit.load(), maximum(a, b)));
                         });
                 };
-                axis(extract<0>(origin), extract<0>(direction), extract<0>(lo), extract<0>(hi));
-                axis(extract<1>(origin), extract<1>(direction), extract<1>(lo), extract<1>(hi));
-                axis(extract<2>(origin), extract<2>(direction), extract<2>(lo), extract<2>(hi));
+                axis(origin.x, direction.x, lo.x, hi.x);
+                axis(origin.y, direction.y, lo.y, hi.y);
+                axis(origin.z, direction.z, lo.z, hi.z);
             }
         });
         intersects.store(intersects.load() & !geometry_failed.load());

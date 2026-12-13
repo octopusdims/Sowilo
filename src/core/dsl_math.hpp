@@ -34,11 +34,11 @@ inline Float3 splat(F a) { return runes::dsl::splat<3>(a); }
 inline Float dot3(V3 a, V3 b) { return runes::dsl::dot(a, b); }
 inline Float3 cross3(V3 a, V3 b) { return runes::dsl::cross(a, b); }
 inline Float3 normalized(V3 a) { return runes::dsl::normalize_safe(a, 1e-30f); }
-inline Float3 xyz(V4 a) { return make_float3(extract<0>(a), extract<1>(a), extract<2>(a)); }
-inline Float4 pack(V3 a, F w) { return make_float4(extract<0>(a), extract<1>(a), extract<2>(a), w); }
-inline Float maximum_component(V3 a) { return maximum(extract<0>(a), maximum(extract<1>(a), extract<2>(a))); }
+inline Float3 xyz(V4 a) { return make_float3(a.x, a.y, a.z); }
+inline Float4 pack(V3 a, F w) { return make_float4(a.x, a.y, a.z, w); }
+inline Float maximum_component(V3 a) { return maximum(a.x, maximum(a.y, a.z)); }
 inline Float luminance(V3 a) { return dot3(a, Float3{runes::float3{.2126f, .7152f, .0722f}}); }
-inline Bool finite3(V3 a) { return isfinite(extract<0>(a)) & isfinite(extract<1>(a)) & isfinite(extract<2>(a)); }
+inline Bool finite3(V3 a) { return isfinite(a.x) & isfinite(a.y) & isfinite(a.z); }
 
 struct Frame {
     Var<runes::float3> tangent;
@@ -46,7 +46,7 @@ struct Frame {
     Float3 normal;
     explicit Frame(V3 n) : tangent{runes::float3{}}, bitangent{runes::float3{}}, normal{n} {
         if_else(
-            absolute(extract<2>(n)) < .9999f,
+            absolute(n.z) < .9999f,
             [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 0, 1}}, n))); },
             [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 1, 0}}, n))); });
         bitangent.store(cross3(n, tangent.load()));
@@ -55,8 +55,8 @@ struct Frame {
         return make_float3(dot3(a, tangent.load()), dot3(a, bitangent.load()), dot3(a, normal));
     }
     [[nodiscard]] Float3 world(V3 a) const {
-        return scale(tangent.load(), extract<0>(a)) + scale(bitangent.load(), extract<1>(a)) +
-               scale(normal, extract<2>(a));
+        return scale(tangent.load(), a.x) + scale(bitangent.load(), a.y) +
+               scale(normal, a.z);
     }
 };
 

@@ -91,7 +91,7 @@ std::vector<float4> run(Device &device, const Kernel1D<Definition> &kernel, cons
     auto output = device.create_buffer<float4>(std::size_t(count) * stride);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), count, 1u));
+    require(commands.dispatch(pipeline(input, output), count));
     require(require(device.submit(std::move(commands))).wait());
     return require(output.download());
 }

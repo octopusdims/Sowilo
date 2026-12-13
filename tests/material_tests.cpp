@@ -301,7 +301,7 @@ void device_values(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(cases.size()), 32u));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(cases.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned i = 0; i < cases.size(); ++i) {
@@ -365,7 +365,7 @@ void image_values(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(uv.size()), 32u));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(uv.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned i = 0; i < uv.size(); ++i) {
@@ -1147,7 +1147,7 @@ void principled_texture_contract(Device &device) {
     };
     const auto pipeline = require(device.compile(values));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 2u, 1u));
+    require(commands.dispatch(pipeline(output), 2u));
     require(require(device.submit(std::move(commands))).wait());
     const auto result = require(output.download());
     for (unsigned side = 0; side < 2; ++side) {

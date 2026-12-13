@@ -23,13 +23,13 @@ inline SpectralMediumSample spectral_medium_sample(const VolumeTables &tables, c
     const auto lookup = [&](auto range, auto fallback) -> Float {
         if (!curves) return fallback();
         const auto ref = range(*curves);
-        const auto count = extract<1>(ref);
+        const auto count = ref.y;
         Var<float> value = 0.f;
         if_else(
             count != 0u,
             [&] {
                 value.store(
-                    evaluate_spectral_curve(tables.spectral_curves, extract<0>(ref), count, spectral.wavelength));
+                    evaluate_spectral_curve(tables.spectral_curves, ref.x, count, spectral.wavelength));
             },
             [&] { value.store(fallback()); });
         return value.load();
@@ -88,11 +88,11 @@ class SpatialSpectralLookup {
             return;
         }
         const auto ref = range(*curves_);
-        const auto count = extract<1>(ref);
+        const auto count = ref.y;
         if_else(
             count != 0u,
             [&] {
-                native(evaluate_spectral_curve(tables_.spectral_curves, extract<0>(ref), count, spectral_.wavelength));
+                native(evaluate_spectral_curve(tables_.spectral_curves, ref.x, count, spectral_.wavelength));
             },
             [&] { legacy(); });
     }

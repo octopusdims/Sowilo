@@ -314,7 +314,7 @@ void sampled_values(Device &device, bool native) {
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(draws.size()), 64u));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(draws.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     std::array<std::array<double, 3>, 3> first{}, second{};
@@ -379,7 +379,7 @@ void sampled_values(Device &device, bool native) {
     const auto emission_pipeline = require(device.compile(emission_kernel));
     CommandEncoder emission_commands;
     require(
-        emission_commands.dispatch(emission_pipeline(emission_output), static_cast<unsigned>(reference.size()), 1u));
+        emission_commands.dispatch(emission_pipeline(emission_output), static_cast<unsigned>(reference.size())));
     require(require(device.submit(std::move(emission_commands))).wait());
     const auto values = require(emission_output.download());
     for (unsigned i = 0; i < reference.size(); ++i)
@@ -436,7 +436,7 @@ void shadow_segments(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), static_cast<unsigned>(blockers.size()), 1u));
+    require(commands.dispatch(pipeline(output), static_cast<unsigned>(blockers.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned i = 0; i < blockers.size(); ++i) {
@@ -486,7 +486,7 @@ void source_selection(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output, products), static_cast<unsigned>(words.size()), 64u));
+    require(commands.dispatch(pipeline(input, output, products), static_cast<unsigned>(words.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto selected = require(output.download()), multiplied = require(products.download());
     unsigned retries = 0;
@@ -671,7 +671,7 @@ void reordered_light_dispatch(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), lights.count, 1u));
+    require(commands.dispatch(pipeline(output), lights.count));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     const auto triangles = flatten(host);
@@ -823,7 +823,7 @@ void deferred_finite_endpoints(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), lights.count, 1u));
+    require(commands.dispatch(pipeline(output), lights.count));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned id = 0; id < lights.count; ++id) {
@@ -963,7 +963,7 @@ void receiver_link_contract(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size()), 1u));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned i = 0; i < queries.size(); ++i) {

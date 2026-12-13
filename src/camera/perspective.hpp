@@ -53,36 +53,36 @@ struct CameraSample {
 inline Ray clip_camera_ray(const Ray &ray, CameraKind kind, BufferRead<runes::float4> camera) {
     const auto planes = camera.read(5u);
     if (kind == CameraKind::Orthographic)
-        return {ray.origin, ray.direction, extract<0>(planes), extract<1>(planes)};
-    const auto axial_cosine = dot3(ray.direction, xyz(camera.read(1u)));
-    return {ray.origin, ray.direction, minimum(extract<0>(planes) / axial_cosine, ray_max),
-            minimum(extract<1>(planes) / axial_cosine, ray_max)};
+        return {ray.origin, ray.direction, planes.x, planes.y};
+    const auto axial_cosine = dot3(ray.direction, camera.read(1u).xyz());
+    return {ray.origin, ray.direction, minimum(planes.x / axial_cosine, ray_max),
+            minimum(planes.y / axial_cosine, ray_max)};
 }
 inline CameraSample perspective_ray(BufferRead<runes::float4> camera, U x, U y, U width, U height, F jitter_x,
                                     F jitter_y, bool thin_lens = false, F lens_u = Float{.5f}, F lens_v = Float{.5f}) {
     const auto origin_tangent = camera.read(0u), forward_lens = camera.read(1u);
     const auto right_focus = camera.read(2u), up_window = camera.read(3u);
-    const auto tangent = extract<3>(origin_tangent);
+    const auto tangent = origin_tangent.w;
     const auto aspect = cast<float>(width) / cast<float>(height);
     const auto u = (cast<float>(x) + jitter_x) / cast<float>(width);
     const auto v = (cast<float>(y) + jitter_y) / cast<float>(height);
     Var<float> fx = (u * 2.f - 1.f) * aspect * tangent, fy = (1.f - v * 2.f) * tangent;
     Var<float> spread = 2.f * tangent / cast<float>(height);
-    if_(extract<3>(up_window) != 0.f, [&] {
+    if_(up_window.w != 0.f, [&] {
         const auto w = camera.read(4u);
-        const auto dx = extract<1>(w) - extract<0>(w), dy = extract<3>(w) - extract<2>(w);
-        fx.store((extract<0>(w) + u * dx) * tangent);
-        fy.store((extract<3>(w) - v * dy) * tangent);
+        const auto dx = w.y - w.x, dy = w.w - w.z;
+        fx.store((w.x + u * dx) * tangent);
+        fy.store((w.w - v * dy) * tangent);
         spread.store(tangent * maximum(dx / cast<float>(width), dy / cast<float>(height)));
     });
-    const auto view = xyz(forward_lens) + scale(xyz(right_focus), fx.load()) + scale(xyz(up_window), fy.load());
-    Var<runes::float3> origin = xyz(origin_tangent), direction = normalized(view);
+    const auto view = forward_lens.xyz() + scale(right_focus.xyz(), fx.load()) + scale(up_window.xyz(), fy.load());
+    Var<runes::float3> origin = origin_tangent.xyz(), direction = normalized(view);
     if (thin_lens) {
         const auto disk = concentric_lens(lens_u, lens_v);
-        const auto offset = scale(xyz(right_focus), extract<0>(disk) * extract<3>(forward_lens)) +
-                            scale(xyz(up_window), extract<1>(disk) * extract<3>(forward_lens));
+        const auto offset = scale(right_focus.xyz(), disk.x * forward_lens.w) +
+                            scale(up_window.xyz(), disk.y * forward_lens.w);
         origin.store(origin.load() + offset);
-        direction.store(normalized(scale(view, extract<3>(right_focus)) - offset));
+        direction.store(normalized(scale(view, right_focus.w) - offset));
     }
     return {{origin.load(), direction.load(), Float{0.f}, Float{ray_max}}, spread.load()};
 }
@@ -94,25 +94,25 @@ inline CameraSample camera_ray(CameraKind kind, BufferRead<runes::float4> camera
     const auto p = camera.read(0u), forward = camera.read(1u), right = camera.read(2u), up = camera.read(3u);
     const auto u = (cast<float>(x) + jitter_x) / cast<float>(width),
                v = (cast<float>(y) + jitter_y) / cast<float>(height);
-    Var<runes::float3> origin = xyz(p), direction = xyz(forward);
+    Var<runes::float3> origin = p.xyz(), direction = forward.xyz();
     Var<float> spread = 0.f, cone_width = 0.f;
     if (kind == CameraKind::Panorama) {
         const auto longitude = 2.f * pi * (u - .5f), latitude = pi * (.5f - v);
-        direction.store(normalized(scale(xyz(forward), cos(latitude) * cos(longitude)) +
-                                   scale(xyz(right), cos(latitude) * sin(longitude)) + scale(xyz(up), sin(latitude))));
+        direction.store(normalized(scale(forward.xyz(), cos(latitude) * cos(longitude)) +
+                                   scale(right.xyz(), cos(latitude) * sin(longitude)) + scale(up.xyz(), sin(latitude))));
         spread.store(maximum(2.f * pi / cast<float>(width), pi / cast<float>(height)));
     } else {
-        const auto half = extract<3>(p), aspect = cast<float>(width) / cast<float>(height);
+        const auto half = p.w, aspect = cast<float>(width) / cast<float>(height);
         Var<float> fx = (2.f * u - 1.f) * aspect * half, fy = (1.f - 2.f * v) * half;
         cone_width.store(2.f * half / cast<float>(height));
-        if_(extract<3>(up) != 0.f, [&] {
+        if_(up.w != 0.f, [&] {
             const auto w = camera.read(4u);
-            const auto dx = extract<1>(w) - extract<0>(w), dy = extract<3>(w) - extract<2>(w);
-            fx.store((extract<0>(w) + u * dx) * half);
-            fy.store((extract<3>(w) - v * dy) * half);
+            const auto dx = w.y - w.x, dy = w.w - w.z;
+            fx.store((w.x + u * dx) * half);
+            fy.store((w.w - v * dy) * half);
             cone_width.store(half * maximum(dx / cast<float>(width), dy / cast<float>(height)));
         });
-        origin.store(origin.load() + scale(xyz(right), fx.load()) + scale(xyz(up), fy.load()));
+        origin.store(origin.load() + scale(right.xyz(), fx.load()) + scale(up.xyz(), fy.load()));
     }
     return {{origin.load(), direction.load(), Float{0.f}, Float{ray_max}}, spread.load(), cone_width.load()};
 }

@@ -454,7 +454,7 @@ void device_contracts(runes::Device &device, EnvironmentProjection projection, b
     };
     auto pipeline = require(device.compile(sample));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(inputs, directions, radiances), static_cast<unsigned>(randoms.size()), 64u));
+    require(commands.dispatch(pipeline(inputs, directions, radiances), static_cast<unsigned>(randoms.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto wi_pdf = require(directions.download()), emitted = require(radiances.download());
     for (unsigned i = 0; i != randoms.size(); ++i) {
@@ -601,7 +601,7 @@ void large_map_alias_precision(runes::Device &device, std::uint32_t width, std::
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), samples, 64u));
+    require(commands.dispatch(pipeline(input, output), samples));
     require(require(device.submit(std::move(commands))).wait());
     std::uint32_t device_low = 0;
     for (auto value : require(output.download())) {

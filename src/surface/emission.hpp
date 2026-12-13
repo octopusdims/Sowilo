@@ -9,11 +9,11 @@ inline Float emission_spectrum(const EmissionSpectrumResources &spectra, U id, V
     const auto reconstruct = [&] { return reconstruct_illuminant(spectral.resources, rgb, spectral.wavelength); };
     if (spectra.ranges.empty()) return reconstruct();
     const auto range = spectra.ranges->read(id);
-    const auto count = extract<1>(range);
+    const auto count = range.y;
     Var<float> value = 0.f;
     if_else(
         count != 0u,
-        [&] { value.store(evaluate_spectral_curve(spectra.knots, extract<0>(range), count, spectral.wavelength)); },
+        [&] { value.store(evaluate_spectral_curve(spectra.knots, range.x, count, spectral.wavelength)); },
         [&] { value.store(reconstruct()); });
     return value.load();
 }
@@ -35,14 +35,14 @@ inline Float3 area_emission(const SurfaceEmissionResources &lights, const Geomet
     if_(id != ~0u, [&] {
         const auto value = lights.emission->read(id);
         const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
-        const auto ng = geometric_normal(scene, hit.instance_index, triangle, extract<0>(hit.barycentrics),
-                                         extract<1>(hit.barycentrics));
+        const auto ng = geometric_normal(scene, hit.instance_index, triangle, hit.barycentrics.x,
+                                         hit.barycentrics.y);
         Var<bool> linked = true;
         if (receiver_links && !lights.light_links.empty()) {
             const auto group = lights.light_links->read(id);
             linked = (group == 0u) | ((group & *receiver_links) != 0u);
         }
-        if_(linked & ((extract<3>(value) != 0.f) | (dot3(ng, toward) > 0.f)), [&] {
+        if_(linked & ((value.w != 0.f) | (dot3(ng, toward) > 0.f)), [&] {
             if (spectral)
                 radiance.store(splat(emission_spectrum(lights.spectra, id, xyz(value), *spectral)));
             else

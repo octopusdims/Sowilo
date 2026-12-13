@@ -82,7 +82,7 @@ void mixed_scene(const Device &device, bool consume) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(rays, output), unsigned(origins.size()), 1u));
+    require(commands.dispatch(pipeline(rays, output), unsigned(origins.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const std::array instances{0u, 0u, 1u, 2u, 3u};
@@ -186,7 +186,7 @@ void surface_derivatives(const Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(origin_buffer, direction_buffer, output), unsigned(origins.size()), 1u));
+    require(commands.dispatch(pipeline(origin_buffer, direction_buffer, output), unsigned(origins.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned i = 0; i < origins.size(); ++i) {

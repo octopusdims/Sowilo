@@ -248,7 +248,7 @@ void offsets(const runes::Device &device, const GeometryResources &scene, const 
     };
     const auto shader = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_runes(commands.dispatch(shader(in, out), static_cast<std::uint32_t>(expected_positions.size()), 32u));
+    check_runes(commands.dispatch(shader(in, out), static_cast<std::uint32_t>(expected_positions.size())));
     check_runes(check_runes(device.submit(std::move(commands))).wait());
     const auto actual = check_runes(out.download());
     for (std::size_t i = 0; i < actual.size(); ++i) {
@@ -379,6 +379,16 @@ int main(int argc, char **argv) {
         const auto synthetic_gpu = upload_scene(device, synthetic);
         const auto synthetic_image = render_aovs(device, synthetic_gpu, synthetic.camera, 79, 61);
         compare(synthetic, synthetic_image, "transformed instances");
+        auto rebound = transformed_scene();
+        rebound.camera.fov_degrees = 46.f;
+        rebound.camera.shutter_open = .5f;
+        rebound.camera.shutter_close = 1.5f;
+        rebound.camera.velocity = {.2f, 0.f, 0.f};
+        const auto resized = render_aovs(device, synthetic_gpu, rebound.camera, 67, 54);
+        // The CPU reference uses a static camera. Translate both points to the shutter midpoint.
+        rebound.camera.position = rebound.camera.position + rebound.camera.velocity;
+        rebound.camera.target = rebound.camera.target + rebound.camera.velocity;
+        compare(rebound, resized, "rebound camera and extent");
         offsets(device, synthetic_gpu, synthetic);
         weighted_normals(device);
         if (argc > output_argument) {

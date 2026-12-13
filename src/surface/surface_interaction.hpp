@@ -9,7 +9,7 @@ namespace sowilo::dsl {
 inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, V3 wo, F cone_width,
                                 bool derivatives = false, const runes::Float *shutter = nullptr) {
     const auto data = triangle_hit_data(scene, hit, derivatives, shutter);
-    const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
+    const auto b1 = hit.barycentrics.x, b2 = hit.barycentrics.y;
     const auto normals = triangle_normals(scene, hit.instance_index, data.triangle, b1, b2);
     const auto ns = normals.ns;
     const auto width = cone_width / maximum(absolute(dot3(normals.ng, wo)), 1e-6f);
@@ -34,7 +34,7 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
         });
         const auto d = data.barycentric_derivatives.load();
         result.uv_du = data.dpdu.load();
-        result.uv_dv = scale(data.triangle.e1, extract<2>(d)) + scale(data.triangle.e2, extract<3>(d));
+        result.uv_dv = scale(data.triangle.e1, d.z) + scale(data.triangle.e2, d.w);
         if_(dot3(result.uv_dv, result.uv_dv) == 0.f, [&] {
             result.uv_du = result.dpdu.load();
             result.uv_dv = result.dpdv.load();
@@ -45,10 +45,10 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
         const auto interpolated = normals.n0 + scale(normals.n1 - normals.n0, b1) +
                                   scale(normals.n2 - normals.n0, b2);
         result.normal_interpolation_length = maximum(sqrt(dot3(interpolated, interpolated)), 1e-20f);
-        result.dndu.store(scale(normals.n1 - normals.n0, extract<0>(d)) +
-                          scale(normals.n2 - normals.n0, extract<1>(d)));
-        result.dndv.store(scale(normals.n1 - normals.n0, extract<2>(d)) +
-                          scale(normals.n2 - normals.n0, extract<3>(d)));
+        result.dndu.store(scale(normals.n1 - normals.n0, d.x) +
+                          scale(normals.n2 - normals.n0, d.y));
+        result.dndv.store(scale(normals.n1 - normals.n0, d.z) +
+                          scale(normals.n2 - normals.n0, d.w));
         if_(dot3(normals.raw_ns, ns) < 0.f, [&] {
             result.dndu.store(-result.dndu.load());
             result.dndv.store(-result.dndv.load());
@@ -68,7 +68,7 @@ inline Surface curve_surface(const GeometryResources &scene, const Hit &hit, con
                                                hit.primitive_index);
     const std::array controls{scene.curve_controls->read(first), scene.curve_controls->read(first + 1u),
                               scene.curve_controls->read(first + 2u), scene.curve_controls->read(first + 3u)};
-    const auto u = clamp(extract<0>(hit.barycentrics), 0.f, 1.f);
+    const auto u = clamp(hit.barycentrics.x, 0.f, 1.f);
     const auto curve = bspline_geometry(controls, u);
     const auto center = xyz(curve.value), velocity = xyz(curve.derivative);
     const auto position = ray.origin + scale(ray.direction, hit.t);
@@ -80,11 +80,11 @@ inline Surface curve_surface(const GeometryResources &scene, const Hit &hit, con
     const auto object_hit = inverse.point(position - moving_offset.load());
     const auto normal0 = scene.curve_normals->read(first);
     Var<runes::float3> normal = round_curve_normal(curve, object_hit), tangent = velocity;
-    if_(extract<3>(normal0) != 0.f, [&] {
+    if_(normal0.w != 0.f, [&] {
         const std::array normals{normal0, scene.curve_normals->read(first + 1u),
                                  scene.curve_normals->read(first + 2u), scene.curve_normals->read(first + 3u)};
         const auto ribbon = ribbon_geometry(controls, normals, u);
-        tangent.store(velocity + scale(ribbon.derivative, 2.f * extract<1>(hit.barycentrics) - 1.f));
+        tangent.store(velocity + scale(ribbon.derivative, 2.f * hit.barycentrics.y - 1.f));
         normal.store(cross3(tangent.load(), ribbon.width));
     });
     const auto wo = -ray.direction;
@@ -94,7 +94,7 @@ inline Surface curve_surface(const GeometryResources &scene, const Hit &hit, con
     if_((scene.instance_flags->read(hit.instance_index) & ReverseOrientation) != 0u,
         [&] { ng.store(-ng.load()); });
     const auto world_tangent = transform.vector(tangent.load());
-    const auto radius = extract<3>(curve.value);
+    const auto radius = curve.value.w;
     const auto width = cone_width / maximum(absolute(dot3(ng.load(), wo)), 1e-6f);
     const auto scale_bound = absolute_max(transform.abs_vector(splat(1.f)));
     const auto error = scale(abs3(ray.origin) + abs3(scale(ray.direction, hit.t)) +

@@ -339,7 +339,6 @@ void recording_capabilities(Device &device, Fixture &fixture) {
                       << " IR_nodes=" << nodes[variant] << " captures=" << captures[variant] << std::endl;
             CompilationDiagnostics diagnostics;
             const auto shader = require(device.compile(kernel, {.fast_math = false,
-                                                                .initial_threadgroup = {64, 1, 1},
                                                                 .optimize_ir = variant != 0u,
                                                                 .diagnostics = &diagnostics}));
             nodes[variant] = diagnostics.preparation.optimized.nodes;
@@ -519,7 +518,6 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
         const auto start = std::chrono::steady_clock::now();
         CompilationDiagnostics diagnostics;
         const auto shader = require(device.compile(kernel, {.fast_math = false,
-                                                            .initial_threadgroup = {64, 1, 1},
                                                             .optimize_ir = variant != 0u,
                                                             .diagnostics = &diagnostics}));
         nodes[variant] = diagnostics.preparation.optimized.nodes;
@@ -671,7 +669,7 @@ void field_node_capabilities(Device &device, unsigned node_count) {
                   << " logical_private_bytes=" << elements[variant] * 3u * sizeof(float)
                   << " IR_nodes=" << nodes[variant] << " captures=" << captures[variant] << " compiling" << std::endl;
         const auto start = std::chrono::steady_clock::now();
-        const auto shader = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        const auto shader = require(device.compile(kernel, {.fast_math = false}));
         std::cout << "field capacity nodes=" << node_count << " variant=" << variant << " host_compile_ms="
                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
                   << " dispatch" << std::endl;

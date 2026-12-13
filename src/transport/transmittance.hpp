@@ -16,7 +16,7 @@ inline Float3 transmittance(const VolumeResources &volumes, V3 origin, V3 direct
                    const auto segment = walker.interval(t.load(), limit);
                    const auto end = segment.end.load();
                    check_interval(t.load(), end, invalid);
-                   const auto extinction = extract<0>(segment.homogeneous_extinction.load());
+                   const auto extinction = segment.homogeneous_extinction.load().x;
                    check_tracking_rate(extinction, invalid);
                    if_(invalid.load() != 0u, [&] { break_(); });
                    tr.store(tr.load() * exp(-extinction * (end - t.load())));

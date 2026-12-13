@@ -13,6 +13,18 @@
 #include <type_traits>
 
 namespace sowilo::path_tracing {
+struct PathArgs {
+    runes::Buffer<runes::float3> sums, residuals;
+    runes::ImmutableBuffer<runes::float4> camera;
+    runes::float3 velocity;
+    runes::float2 shutter;
+};
+} // namespace sowilo::path_tracing
+
+RUNES_BINDING_GROUP(sowilo::path_tracing::PathArgs, sums, residuals, camera, velocity, shutter);
+
+namespace sowilo::path_tracing {
+using PathView = runes::BindingGroup<PathArgs>;
 using namespace sowilo::dsl;
 using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
@@ -21,9 +33,7 @@ struct PathContext {
     GeometryResources scene_template;
     PathResources resources;
     RenderSettings settings;
-    std::uint32_t width, height;
     std::array<runes::Buffer<runes::float3>, 4> aovs, aov_residuals;
-    runes::Buffer<runes::float3> residuals;
     runes::Buffer<runes::uint3> counts;
     runes::Buffer<runes::uint2> direct_counts;
     runes::Buffer<std::uint32_t> invalid_pixels;
@@ -62,7 +72,7 @@ using PathStateRefs = BasicPathStateRefs<runes::float3>;
 // evaluation. Transport stores and combines only the sampled scalar.
 template <class Color> auto path_color(V3 value) {
     if constexpr (std::is_same_v<Color, float>)
-        return extract<0>(value);
+        return value.x;
     else
         return value;
 }
@@ -88,12 +98,11 @@ struct PathRecordRefs {
     std::array<FilmSum, 4> &diagnostic_sums;
 };
 
-void trace_paths(const PathContext &context, BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch);
-
-// Records the path kernel. Compilation and submission belong to the renderer.
-inline auto record_path_kernel(const PathContext &context) {
-    return Kernel2D{[context](BufferReadWrite<runes::float3> sums, Uniform<runes::uint2> batch) {
-        trace_paths(context, sums, batch);
+void trace_paths(const PathContext &context, PathView args, UInt2 batch);
+inline auto record_path_kernel(const PathContext &context, runes::ThreadgroupSize group) {
+    return Kernel2D{[context, group](PathView args, UInt2 batch) {
+        runes::set_block_size(group.x, group.y, group.z);
+        trace_paths(context, args, batch);
     }};
 }
 

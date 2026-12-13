@@ -456,7 +456,7 @@ void paper_control(Device &device, unsigned count) {
         }
         std::cout << stage << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto compile_started = std::chrono::steady_clock::now();
-        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel));
         std::cout
             << stage << " compiled host_wall_ms="
             << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_started).count()
@@ -656,7 +656,7 @@ void majorant_violation(Device &device) {
         std::cout << "majorant group=" << group
                   << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
         const auto started = std::chrono::steady_clock::now();
-        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel));
         std::cout << "majorant group=" << group << " compiled host_wall_ms="
                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
                   << std::endl;
@@ -1013,9 +1013,9 @@ void renders(Device &device, bool native) {
     const auto average = mean(film);
     near(average[0], std::exp(-.4f), 1e-5f, "pure absorption camera outside");
     near(average[1], std::exp(-.6f), 1e-5f, "pure absorption RGB green");
-    PathRenderer split(device, geometry, resources, 2, 2, settings);
-    (void)split.render_batch(1, {1, 1, 1});
-    (void)split.render_batch(3, {2, 2, 1});
+    PathRenderer split(device, geometry, resources, 2, 2, settings, {}, {2, 2, 1});
+    (void)split.render_batch(1);
+    (void)split.render_batch(3);
     const auto split_film = split.film_view().download();
     same_film(film, split_film, "volume batching/Film download changed samples");
     host.camera.position = {0, 0, 1};

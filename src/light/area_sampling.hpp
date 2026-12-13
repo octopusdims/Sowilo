@@ -22,8 +22,8 @@ inline AreaSample sample_area(const AreaLightResources &lights, const GeometryRe
     if (!lights.count) return result;
     if_(choice < lights.count, [&] {
         const auto reference = lights.triangles->read(choice);
-        const auto instance = extract<0>(reference);
-        const auto triangle = world_triangle(scene, instance, extract<1>(reference), shutter);
+        const auto instance = reference.x;
+        const auto triangle = world_triangle(scene, instance, reference.y, shutter);
         const auto root = sqrt(u);
         const auto b1 = root * (1.f - v), b2 = root * v;
         const auto emission = lights.emission->read(choice);
@@ -33,8 +33,8 @@ inline AreaSample sample_area(const AreaLightResources &lights, const GeometryRe
         result.traversal_error.store(scene.traversal_error->read(instance));
         result.radiance.store(xyz(emission));
         result.pdf.store(area_pdf(lights.inverse_area->read(choice)));
-        result.double_sided.store(extract<3>(emission) != 0.f);
-        result.hit.store(Hit{Bool{true}, Float{0.f}, instance, extract<1>(reference), make_float2(b1, b2)});
+        result.double_sided.store(emission.w != 0.f);
+        result.hit.store(Hit{Bool{true}, Float{0.f}, instance, reference.y, make_float2(b1, b2)});
     });
     return result;
 }

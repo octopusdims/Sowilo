@@ -80,7 +80,8 @@ HostScene environment_plane() {
     return scene;
 }
 PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GeometryResources &scene,
-                             unsigned width, unsigned height, const RenderSettings &settings) {
+                             unsigned width, unsigned height, const RenderSettings &settings,
+                             runes::ThreadgroupSize group = {8, 8, 1}) {
     const auto resources = prepare_render_resources(device, host, settings);
     const PreparationObserver observer = [&](std::string_view phase, std::optional<double> ms, bool) {
         if (settings.aovs) {
@@ -92,11 +93,62 @@ PathRenderer make_integrator(const runes::Device &device, const HostScene &host,
             std::cout << std::endl;
         }
     };
-    return PathRenderer{device, scene, resources, width, height, settings, observer};
+    return PathRenderer{device, scene, resources, width, height, settings, observer, group};
 }
 PathRenderer make_integrator(const runes::Device &device, const HostScene &host, const GeometryResources &scene,
                              unsigned width, unsigned height, std::uint64_t seed, unsigned depth) {
     return make_integrator(device, host, scene, width, height, RenderSettings{seed, depth});
+}
+void scene_program_reuse(runes::Device &device) {
+    // Disjoint quads make a stale camera or acceleration structure produce a miss.
+    // Both scenes use the same material and light code with different coefficients.
+    const auto make = [&](bool second, runes::ThreadgroupSize group = {8, 8, 1}) {
+        auto host = environment_plane();
+        host.environment.reset();
+        const float x = second ? 5.f : 0.f;
+        host.meshes[0] = make_quad_mesh({x - 2, -2, 0}, {x + 2, -2, 0}, {x + 2, 2, 0}, {x - 2, 2, 0});
+        host.camera.position = {x, 0, 2};
+        host.camera.target = {x, 0, 0};
+        host.camera.shutter_open = second ? .25f : 0.f;
+        host.camera.shutter_close = second ? .75f : 1.f;
+        host.camera.velocity = {second ? -.25f : .125f, 0, 0};
+        host.materials[0].color = second ? Vec3{.2f, .8f, .3f} : Vec3{.8f, .2f, .3f};
+        host.lights.push_back({.kind = AnalyticLightKind::Point,
+                               .position = {x + .25f, 0, 2},
+                               .intensity = second ? Vec3{2, 8, 4} : Vec3{8, 2, 4}});
+        const auto geometry = upload_scene(device, host);
+        return make_integrator(device, host, geometry, second ? 13u : 5u, second ? 7u : 3u,
+                               RenderSettings{.seed = 0xbacf0123u, .depth = 1}, group);
+    };
+    const auto check_hit = [](const PathRenderer &renderer) {
+        const auto &record = renderer.recording_diagnostics();
+        const auto &compile = renderer.compilation_diagnostics();
+        check(compile.program_cache_hit == true, "compatible scene did not reuse the recorded program");
+        check(record.recording_ms == 0 && record.record_validation_ms == 0 && renderer.compile_ms() == 0 &&
+                  compile.backend_lowering_ms == 0 && !compile.native_pipeline_creation_ms &&
+                  !compile.spirv_codegen_and_validation_ms,
+              "program cache hit reported old recording, validation or compilation work");
+    };
+    auto a = make(false);
+    (void)a.render_batch(4);
+    const auto first = a.film();
+    auto b = make(true);
+    check_hit(b);
+    (void)b.render_batch(4);
+    const auto second = b.film();
+    check(average(first)[0] > average(first)[1] && average(second)[1] > average(second)[0],
+          "scene rebind did not change the visible light and material");
+    auto again = make(false);
+    check_hit(again);
+    (void)again.render_batch(4);
+    same(first, again.film());
+    same(first, a.film());
+    // A distinct block size forces a new program recorded directly from scene B.
+    auto reference = make(true, {4, 4, 1});
+    check(reference.compilation_diagnostics().program_cache_hit == false,
+          "reference unexpectedly reused a program with another block size");
+    (void)reference.render_batch(4);
+    same(second, reference.film());
 }
 void analytic_paths(runes::Device &device) {
     for (auto kind : {AnalyticLightKind::Point, AnalyticLightKind::Spot, AnalyticLightKind::Directional}) {
@@ -262,10 +314,10 @@ void batch_and_group(runes::Device &device) {
     same(complete, checked.film());
     const auto mean = average(complete);
     check(finite(mean) && mean[0] > 0 && mean[1] > 0 && mean[2] > 0, "Cornell area-light image is black or invalid");
-    auto split = make_integrator(device, host, geometry, 24, 24, 541, 6);
-    (void)split.render_batch(3, {4, 16, 1});
+    auto split = make_integrator(device, host, geometry, 24, 24, RenderSettings{541, 6}, {4, 16, 1});
+    (void)split.render_batch(3);
     const auto old_view = split.film_view();
-    split.submit_batch(4, {8, 8, 1});
+    split.submit_batch(4);
     check(!old_view.valid(), "pending write left an old Film view valid");
     rejects([&] { (void)old_view.download(); }, "old view read pending sums");
     check(split.completed_spp() == 3, "submitted samples were reported completed");
@@ -507,7 +559,7 @@ void self_intersection_regression(runes::Device &device) {
     };
     const auto pipeline = check_runes(device.compile(kernel));
     CommandEncoder commands;
-    check_runes(commands.dispatch(pipeline(output), count, 64u));
+    check_runes(commands.dispatch(pipeline(output), count));
     check_runes(check_runes(device.submit(std::move(commands))).wait());
     const auto values = check_runes(output.download());
     double before = 0., after_legacy = 0.;
@@ -575,7 +627,7 @@ void geometric_scale_regression(runes::Device &device) {
         };
         const auto pipeline = check_runes(device.compile(kernel));
         CommandEncoder commands;
-        check_runes(commands.dispatch(pipeline(output), 4u, 4u));
+        check_runes(commands.dispatch(pipeline(output), 4u));
         check_runes(check_runes(device.submit(std::move(commands))).wait());
         const auto values = check_runes(output.download());
         for (const auto &value : values) {
@@ -900,7 +952,13 @@ int main(int argc, char **argv) {
             std::cout << "linked light path tests passed\n";
             return 0;
         }
+        if (argc > 2 && std::string{argv[2]} == "reuse") {
+            scene_program_reuse(device);
+            std::cout << "scene program reuse passed\n";
+            return 0;
+        }
         const std::pair<const char *, void (*)(runes::Device &)> tests[]{
+            {"scene program reuse", scene_program_reuse},
             {"batch/group", batch_and_group},
             {"self-intersection", self_intersection_regression},
             {"geometric scales", geometric_scale_regression},

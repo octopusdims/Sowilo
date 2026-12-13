@@ -137,7 +137,7 @@ void run(Device &device) {
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), static_cast<unsigned>(scene.materials.size()), 32u));
+    require(commands.dispatch(pipeline(output), static_cast<unsigned>(scene.materials.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     near(values[0][0], .04f, "forward-referenced DAG red");
@@ -340,7 +340,7 @@ void packed_images(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size()), 32u));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(queries.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned i = 0; i < queries.size(); ++i)

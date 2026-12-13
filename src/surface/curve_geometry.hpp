@@ -22,7 +22,7 @@ inline Float3 round_curve_normal(const CurveEvaluation &curve, V3 position) {
     const auto denominator = dot3(tangent, tangent) - dot3(radial, xyz(curve.second));
     Var<runes::float3> normal = radial;
     if_(absolute(denominator) > 1e-20f, [&] {
-        normal.store(radial - scale(tangent, extract<3>(curve.value) * extract<3>(curve.derivative) / denominator));
+        normal.store(radial - scale(tangent, curve.value.w * curve.derivative.w / denominator));
     });
     return normal.load();
 }
@@ -43,8 +43,8 @@ inline RibbonEvaluation ribbon_geometry(const std::array<Float4, 4> &p, const st
         const auto inverse_length = 1.f / sqrt(length2);
         const auto axis = scale(side, inverse_length);
         const auto da = scale(ds - scale(side, dot3(side, ds) / length2), inverse_length);
-        return RibbonEvaluation{scale(axis, extract<3>(c.value)),
-                                scale(axis, extract<3>(c.derivative)) + scale(da, extract<3>(c.value))};
+        return RibbonEvaluation{scale(axis, c.value.w),
+                                scale(axis, c.derivative.w) + scale(da, c.value.w)};
     };
     const auto a = endpoint(0.f), b = endpoint(1.f);
     const auto t = 1.f - u;

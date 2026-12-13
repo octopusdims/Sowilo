@@ -45,9 +45,9 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                                 exit.store(minimum(exit.load(), maximum(a, b)));
                             });
                     };
-                    axis(extract<0>(origin), extract<0>(direction));
-                    axis(extract<1>(origin), extract<1>(direction));
-                    axis(extract<2>(origin), extract<2>(direction));
+                    axis(origin.x, direction.x);
+                    axis(origin.y, direction.y);
+                    axis(origin.z, direction.z);
                     if_(intersects.load() & (exit.load() > enter.load()), [&] {
                         // Combine scales before cubing, preserving tiny/large emitter
                         // angular Jacobians without forming an FP32 world volume.
@@ -68,11 +68,11 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                                            const auto middle = scale(lower.load() + upper.load(), .5f);
                                            Var<std::uint32_t> child = 0u;
                                            auto high = [&](F p, F m, F d) { return (p > m) | ((p == m) & (d >= 0.f)); };
-                                           if_(high(extract<0>(point), extract<0>(middle), extract<0>(direction)),
+                                           if_(high(point.x, middle.x, direction.x),
                                                [&] { child.store(child.load() + (4u)); });
-                                           if_(high(extract<1>(point), extract<1>(middle), extract<1>(direction)),
+                                           if_(high(point.y, middle.y, direction.y),
                                                [&] { child.store(child.load() + (2u)); });
-                                           if_(high(extract<2>(point), extract<2>(middle), extract<2>(direction)),
+                                           if_(high(point.z, middle.z, direction.z),
                                                [&] { child.store(child.load() + (1u)); });
                                            emitter_child_bounds(child.load(), lower, upper);
                                            index.store(node.children + child.load());
@@ -83,12 +83,12 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                                     if_(d > 0.f, [&] { end.store(minimum(end.load(), (hi - p) / d)); });
                                     if_(d < 0.f, [&] { end.store(minimum(end.load(), (lo - p) / d)); });
                                 };
-                                end_axis(extract<0>(origin), extract<0>(direction), extract<0>(lower.load()),
-                                         extract<0>(upper.load()));
-                                end_axis(extract<1>(origin), extract<1>(direction), extract<1>(lower.load()),
-                                         extract<1>(upper.load()));
-                                end_axis(extract<2>(origin), extract<2>(direction), extract<2>(lower.load()),
-                                         extract<2>(upper.load()));
+                                end_axis(origin.x, direction.x, lower.load().x,
+                                         upper.load().x);
+                                end_axis(origin.y, direction.y, lower.load().y,
+                                         upper.load().y);
+                                end_axis(origin.z, direction.z, lower.load().z,
+                                         upper.load().z);
                                 if_(end.load() > t.load(), [&] {
                                     pdf.store(pdf.load() +
                                               (node.unit_pdf * ((end.load() - t.load()) / jacobian) *

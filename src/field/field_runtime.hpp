@@ -6,15 +6,15 @@
 
 namespace sowilo::dsl::volume {
 inline Bool table_contains(V3 lower, V3 upper, V3 point) {
-    return (extract<0>(point) >= extract<0>(lower)) & (extract<0>(point) <= extract<0>(upper)) &
-           (extract<1>(point) >= extract<1>(lower)) & (extract<1>(point) <= extract<1>(upper)) &
-           (extract<2>(point) >= extract<2>(lower)) & (extract<2>(point) <= extract<2>(upper));
+    return (point.x >= lower.x) & (point.x <= upper.x) &
+           (point.y >= lower.y) & (point.y <= upper.y) &
+           (point.z >= lower.z) & (point.z <= upper.z);
 }
 inline constexpr float nano_coordinate_limit = 2147483648.f;
 inline Bool runtime_nano_index_safe(V3 p) {
-    return finite3(p) & (extract<0>(p) >= -nano_coordinate_limit) & (extract<1>(p) >= -nano_coordinate_limit) &
-           (extract<2>(p) >= -nano_coordinate_limit) & (extract<0>(p) < nano_coordinate_limit) &
-           (extract<1>(p) < nano_coordinate_limit) & (extract<2>(p) < nano_coordinate_limit);
+    return finite3(p) & (p.x >= -nano_coordinate_limit) & (p.y >= -nano_coordinate_limit) &
+           (p.z >= -nano_coordinate_limit) & (p.x < nano_coordinate_limit) &
+           (p.y < nano_coordinate_limit) & (p.z < nano_coordinate_limit);
 }
 inline Float3 table_clamp(V3 value, V3 lower, V3 upper) { return clamp(value, lower, upper); }
 // The recorded program is shared by every field. Immutable typed records let
@@ -44,10 +44,10 @@ inline Float3 runtime_field_value(const FieldTableView &tables, U field_id, V3 q
             };
             auto remap = [&] {
                 value.store(
-                    splat(extract<0>(values.read(node.first)) * extract<0>(parameters) + extract<1>(parameters)));
+                    splat(values.read(node.first).x * parameters.x + parameters.y));
             };
             auto ramp = [&] {
-                const auto input = extract<0>(values.read(node.first));
+                const auto input = values.read(node.first).x;
                 const auto points = node.ramp_begin, points_count = node.ramp_count;
                 const auto first = tables.programs.ramps->read(points);
                 value.store(first.value);
@@ -72,8 +72,8 @@ inline Float3 runtime_field_value(const FieldTableView &tables, U field_id, V3 q
                 });
             };
             auto rgb = [&] {
-                value.store(make_float3(extract<0>(values.read(node.first)), extract<0>(values.read(node.second)),
-                                        extract<0>(values.read(node.third))));
+                value.store(make_float3(values.read(node.first).x, values.read(node.second).x,
+                                        values.read(node.third).x));
             };
             dispatch(
                 op, [] {}, dispatch_case(unsigned(VolumeFieldOp::Grid), grid),

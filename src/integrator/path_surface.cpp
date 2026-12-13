@@ -99,11 +99,11 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             shutter)};
         if (scene.has_medium_interfaces) {
             const auto b = scene.instance_media->read(hit.instance_index);
-            if_((extract<3>(b) & 1u) != 0u, [&] {
+            if_((b.w & 1u) != 0u, [&] {
                 surface_state.ng = boundary_normal(scene, hit, shutter);
                 if_(dot3(surface_state.ns, surface_state.ng) < 0.f, [&] { surface_state.ns = -surface_state.ns; });
             });
-            if_((extract<3>(b) & 2u) != 0u, [&] {
+            if_((b.w & 2u) != 0u, [&] {
                 medium = medium_on_side(scene, hit, surface_state.ng, direction, medium);
                 origin = offset_ray_origin(surface_state.position, surface_state.ng, direction,
                                            surface_state.position_error);
@@ -143,8 +143,8 @@ void record_surface(const PathContext &context, const PathRecordRefs &record, co
             const auto refracts = (parameters.kind == material_tag(MaterialKind::Dielectric)) |
                                   (parameters.kind == material_tag(MaterialKind::DielectricDiffuseTransmission)) |
                                   (parameters.kind == material_tag(MaterialKind::Principled));
-            if_(((extract<3>(boundary) & 1u) != 0u) & refracts,
-                [&] { adjusted.eta = bitcast<float>(extract<2>(boundary)); });
+            if_(((boundary.w & 1u) != 0u) & refracts,
+                [&] { adjusted.eta = bitcast<float>(boundary.z); });
             return adjusted;
         }();
         if (lights.count) {

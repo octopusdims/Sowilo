@@ -44,7 +44,7 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
             if (scene.triangle_count)
                 if_(!hit_native_curve(scene, hit), [&] {
                     const auto mask = debug.boundaries->read(triangle_index(scene, hit));
-                    const auto u = extract<0>(hit.barycentrics), v = extract<1>(hit.barycentrics);
+                    const auto u = hit.barycentrics.x, v = hit.barycentrics.y;
                     boundary.store((((mask & 1u) != 0u) & (v <= .02f)) |
                                    (((mask & 2u) != 0u) & (1.f - u - v <= .02f)) |
                                    (((mask & 4u) != 0u) & (u <= .02f)));

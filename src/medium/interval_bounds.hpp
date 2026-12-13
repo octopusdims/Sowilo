@@ -9,13 +9,13 @@ inline Float3 runtime_add_upper(V3 a, V3 b) {
         if_(y > 0.f, [&] { result.store(next_float_up(x + y)); });
         return result.load();
     };
-    return make_float3(component(extract<0>(a), extract<0>(b)), component(extract<1>(a), extract<1>(b)),
-                       component(extract<2>(a), extract<2>(b)));
+    return make_float3(component(a.x, b.x), component(a.y, b.y),
+                       component(a.z, b.z));
 }
 inline Float3 runtime_add_lower(V3 a, V3 b) {
-    return make_float3(maximum(next_float_down(extract<0>(a) + extract<0>(b)), 0.f),
-                       maximum(next_float_down(extract<1>(a) + extract<1>(b)), 0.f),
-                       maximum(next_float_down(extract<2>(a) + extract<2>(b)), 0.f));
+    return make_float3(maximum(next_float_down(a.x + b.x), 0.f),
+                       maximum(next_float_down(a.y + b.y), 0.f),
+                       maximum(next_float_down(a.z + b.z), 0.f));
 }
 // Local extinction bounds. Residual control and proposal rates stay with transport.
 template <class Value>

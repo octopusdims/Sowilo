@@ -24,19 +24,19 @@ class PathRenderer {
 
   public:
     PathRenderer(const runes::Device &, const GeometryResources &, const RenderResources &, std::uint32_t width,
-                       std::uint32_t height, const RenderSettings &, const PreparationObserver & = {});
+                       std::uint32_t height, const RenderSettings &, const PreparationObserver & = {},
+                       runes::ThreadgroupSize group = {8, 8, 1});
     ~PathRenderer();
     PathRenderer(PathRenderer &&) noexcept;
     PathRenderer &operator=(PathRenderer &&) noexcept;
     PathRenderer(const PathRenderer &) = delete;
     PathRenderer &operator=(const PathRenderer &) = delete;
     // One outstanding batch at a time. Polling/waiting checks submission errors.
-    void submit_batch(std::uint32_t count, runes::ThreadgroupSize group = {8, 8, 1});
+    void submit_batch(std::uint32_t count);
     [[nodiscard]] std::optional<BatchStatistics> poll_batch();
     // Wake on completion or timeout; an unfinished batch returns no result.
     [[nodiscard]] std::optional<BatchStatistics> wait_batch_for(std::chrono::nanoseconds timeout);
-    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count,
-                                               runes::ThreadgroupSize group = runes::ThreadgroupSize{8, 8, 1});
+    [[nodiscard]] BatchStatistics render_batch(std::uint32_t count);
     [[nodiscard]] std::uint32_t completed_spp() const noexcept;
     // Host time in Device::compile; recording and resource uploads are excluded.
     [[nodiscard]] double compile_ms() const noexcept;

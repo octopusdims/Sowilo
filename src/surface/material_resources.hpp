@@ -47,8 +47,7 @@ inline Float mix_amount(const MaterialResources &materials, const Value<sowilo::
     Var<float> amount = mix.amount;
     if (has_feature(materials.features, MaterialFeature::TextureGraph))
         if_(mix.texture.count != 0u, [&] {
-            amount = extract<0>(
-                texture_value(materials.textures, mix.texture, surface));
+            amount = texture_value(materials.textures, mix.texture, surface).x;
         });
     return amount.load();
 }
@@ -79,11 +78,11 @@ template <class Fallback>
 inline Float material_spectral_value(const MaterialResources &materials, const Value<runes::uint2> &curve,
                                      const Wavelength &wavelength, Fallback &&fallback) {
     if (materials.spectral_knots.empty()) return fallback();
-    const auto count = extract<1>(curve);
+    const auto count = curve.y;
     Var<float> value;
     if_else(
         count != 0u,
-        [&] { value = evaluate_spectral_curve(materials.spectral_knots, extract<0>(curve), count, wavelength); },
+        [&] { value = evaluate_spectral_curve(materials.spectral_knots, curve.x, count, wavelength); },
         [&] { value = fallback(); });
     return value.load();
 }
@@ -113,7 +112,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
             color.store(texture_value(materials.textures, bindings.color, surface));
         });
         if_(bindings.roughness.count != 0u, [&] {
-            const auto source_roughness = extract<0>(texture_value(materials.textures, bindings.roughness, surface));
+            const auto source_roughness = texture_value(materials.textures, bindings.roughness, surface).x;
             const auto roughness = maximum(source_roughness, .001f);
             alpha.store(roughness);
             if_(bindings.remap_roughness, [&] { alpha.store(roughness * roughness); });
@@ -135,7 +134,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
             Var<float> a = alpha.load(), r = constant;
             if (!materials.textures.instructions.empty())
                 if_(program.count > 0u, [&] {
-                    r.store(extract<0>(texture_value(materials.textures, program, surface)));
+                    r.store(texture_value(materials.textures, program, surface).x);
                 });
             if_(r.load() >= 0.f, [&] {
                 a.store(maximum(r.load(), .001f));
@@ -145,8 +144,8 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
             });
             return a.load();
         };
-        result.alpha.store(axis(extract<0>(axes.roughness), axes.u));
-        result.alpha_v.store(axis(extract<1>(axes.roughness), axes.v));
+        result.alpha.store(axis(axes.roughness.x, axes.u));
+        result.alpha_v.store(axis(axes.roughness.y, axes.v));
         if_((result.alpha.load() > 0.f) | (result.alpha_v.load() > 0.f), [&] {
             result.alpha.store(maximum(result.alpha.load(), 1e-6f));
             result.alpha_v.store(maximum(result.alpha_v.load(), 1e-6f));
@@ -172,7 +171,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
                     if_(slot == 8u, [&] { program = source.diffuse_transmission; });
                     if_(slot == 9u, [&] { program = source.flatness; });
                     if_(program.count.load() != 0u, [&] {
-                        const auto value = extract<0>(texture_value(materials.textures, program.load(), surface));
+                        const auto value = texture_value(materials.textures, program.load(), surface).x;
                         if_(slot == 0u, [&] { result.principled.metallic = value; });
                         if_(slot == 1u, [&] { result.principled.specular_tint = value; });
                         if_(slot == 2u, [&] { result.principled.anisotropy = value; });
@@ -243,13 +242,13 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, U 
                     material_spectral_value(materials, spectra->transmittance, spectral->wavelength, [&] {
                         return reflectance(spectral->resources, transmittance.load(), spectral->wavelength);
                     });
-                result.color.store(splat(minimum(factor * extract<0>(result.color.load()), 1.f)));
+                result.color.store(splat(minimum(factor * result.color.load().x, 1.f)));
                 result.transmittance.store(splat(minimum(factor * value, 1.f)));
                 return;
             }
             auto scaled = [&](V3 v) {
-                return make_float3(minimum(factor * extract<0>(v), 1.f), minimum(factor * extract<1>(v), 1.f),
-                                   minimum(factor * extract<2>(v), 1.f));
+                return make_float3(minimum(factor * v.x, 1.f), minimum(factor * v.y, 1.f),
+                                   minimum(factor * v.z, 1.f));
             };
             result.color.store(scaled(color.load()));
             result.transmittance.store(scaled(transmittance.load()));

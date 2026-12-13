@@ -69,7 +69,7 @@ void mapping_values(Device &device) {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), count, 1u));
+    require(commands.dispatch(pipeline(output), count));
     require(require(device.submit(std::move(commands))).wait());
     const auto result = require(output.download());
     for (unsigned g = 0; g < geometry.size(); ++g) {
@@ -155,7 +155,7 @@ void mapping_values(Device &device) {
     };
     auto map_pipeline = require(device.compile(bump));
     CommandEncoder map_commands;
-    require(map_commands.dispatch(map_pipeline(mapped), 2u, 1u));
+    require(map_commands.dispatch(map_pipeline(mapped), 2u));
     require(require(device.submit(std::move(map_commands))).wait());
     const auto actual = require(mapped.download());
     for (unsigned i = 0; i < 2; ++i) {

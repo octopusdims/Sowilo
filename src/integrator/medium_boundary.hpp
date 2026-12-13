@@ -19,9 +19,9 @@ inline UInt medium_on_side(const GeometryResources &scene, const Hit &hit, V3 n,
     Var<std::uint32_t> result = current;
     if (scene.has_medium_interfaces) {
         const auto b = scene.instance_media->read(hit.instance_index);
-        if_((extract<3>(b) & 1u) != 0u, [&] {
+        if_((b.w & 1u) != 0u, [&] {
             if_else(
-                dot3(n, direction) > 0.f, [&] { result.store(extract<1>(b)); }, [&] { result.store(extract<0>(b)); });
+                dot3(n, direction) > 0.f, [&] { result.store(b.y); }, [&] { result.store(b.x); });
         });
     }
     return result.load();
@@ -57,7 +57,7 @@ void visit_straight_medium_segments(const GeometryResources &scene, const Materi
                if (scene.has_medium_interfaces) {
                    const auto boundary = scene.instance_media->read(hit.instance_index);
                    // Only a null interface leaves a straight connection unchanged.
-                   if_((extract<3>(boundary) & 2u) == 0u, [&] {
+                   if_((boundary.w & 2u) == 0u, [&] {
                        blocked();
                        break_();
                    });

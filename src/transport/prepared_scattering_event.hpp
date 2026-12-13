@@ -91,7 +91,7 @@ class PreparedScatteringEvent {
             // moment internally, expose the direction vector at the boundary.
             const auto moment = phase_first_moment(closure, Float3{runes::float3{0, 0, 1}});
             moment_valid_.store(moment_valid_.load() & ((mass == 0.f) | moment.valid));
-            axial_moment_.store(axial_moment_.load() + mass * extract<2>(moment.direction));
+            axial_moment_.store(axial_moment_.load() + mass * moment.direction.z);
         }
     }
     void prepare() {

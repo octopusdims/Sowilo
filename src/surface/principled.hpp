@@ -10,7 +10,7 @@ inline Float schlick_weight(F cosine) {
     return a2 * a2 * a;
 }
 inline Float3 tint(V3 color) {
-    const auto y = .3f * extract<0>(color) + .6f * extract<1>(color) + .1f * extract<2>(color);
+    const auto y = .3f * color.x + .6f * color.y + .1f * color.z;
     Var<runes::float3> result{splat(Float{1.f})};
     if_(y > 0.f, [&] { result = scale(color, 1.f / y); });
     return result.load();
@@ -40,8 +40,8 @@ inline Float2 axes(const BsdfParameters &m, bool transmission = false) {
     const auto aspect = sqrt(1.f - .9f * m.principled.anisotropy);
     return make_float2(maximum(alpha.load() / aspect, 1e-6f), maximum(alpha.load() * aspect, 1e-6f));
 }
-inline Float g1(V3 w, V2 axes) { return 1.f / (1.f + ggx_lambda(w, extract<0>(axes), extract<1>(axes))); }
-inline Float distribution(V3 h, V2 axes) { return ggx_D(h, extract<0>(axes), extract<1>(axes)); }
+inline Float g1(V3 w, V2 axes) { return 1.f / (1.f + ggx_lambda(w, axes.x, axes.y)); }
+inline Float distribution(V3 h, V2 axes) { return ggx_D(h, axes.x, axes.y); }
 inline Float relative_eta(const BsdfParameters &m, const Surface &surface) {
     Var<float> eta{m.eta};
     if_(!m.principled.thin & (dot3(surface.wo, surface.ng) < 0.f), [&] { eta = 1.f / m.eta; });
@@ -60,7 +60,7 @@ inline Float gtr1(V3 h, F alpha) {
     const auto a2 = alpha * alpha;
     // Preserve sin(theta)^2 directly: subtracting cos(theta)^2 from one
     // loses the narrow alpha=0.001 clearcoat peak in single precision.
-    const auto x = extract<0>(h), y = extract<1>(h), z = extract<2>(h);
+    const auto x = h.x, y = h.y, z = h.z;
     return (a2 - 1.f) / (pi * (std::numbers::ln2_v<float> * log2(a2)) * (x * x + y * y + a2 * z * z));
 }
 struct Weights { Float diffuse, back, reflection, transmission, coat, total; };
@@ -88,7 +88,7 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
     using namespace principled_detail;
     const auto basis = frame(surface, m);
     const auto o = basis.local(surface.wo), i = basis.local(wi);
-    const auto co = extract<2>(o), ci = extract<2>(i);
+    const auto co = o.z, ci = i.z;
     const auto w = weights(m);
     const auto p = m.principled;
     const auto eta = relative_eta(m, surface);
@@ -124,7 +124,7 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
             const auto coat_f = .04f + .96f * schlick_weight(om);
             const Float2 coat_axes{runes::float2{.25f, .25f}};
             f = f.load() + splat(.25f * p.clearcoat * d * coat_f * g1(o, coat_axes) * g1(i, coat_axes) / (4.f * co * ci));
-            pdf = pdf.load() + w.coat * d * extract<2>(h) / (4.f * om);
+            pdf = pdf.load() + w.coat * d * h.z / (4.f * om);
         });
         if_((ci < 0.f) & transmission_hemisphere(surface, wi), [&] {
             const auto ai = -ci;
@@ -132,7 +132,7 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
             pdf = w.back * ai / pi;
             if_((m.alpha > 0.f) & (eta != 1.f), [&] {
                 if_else(p.thin, [&] {
-                    const auto reflected = make_float3(extract<0>(i), extract<1>(i), ai);
+                    const auto reflected = make_float3(i.x, i.y, ai);
                     const auto h = normalized(o + reflected);
                     const auto om = maximum(dot3(o, h), 1e-8f);
                     const auto at = axes(m, true);
@@ -144,7 +144,7 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
                     const auto sum = o + scale(i, eta);
                     if_(dot3(sum, sum) > 1e-20f, [&] {
                         Var<runes::float3> h{normalized(sum)};
-                        if_(extract<2>(h.load()) < 0.f, [&] { h = -h.load(); });
+                        if_(h.load().z < 0.f, [&] { h = -h.load(); });
                         const auto om = dot3(o, h.load()), im = dot3(i, h.load());
                         if_((om > 0.f) & (im < 0.f), [&] {
                             const auto offset = dielectric_detail::refraction_offset(om, -im, eta);
@@ -169,7 +169,7 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
     const auto basis = frame(surface, m);
     const auto w = weights(m);
     const auto o = basis.local(surface.wo);
-    const auto co = extract<2>(o), eta = relative_eta(m, surface);
+    const auto co = o.z, eta = relative_eta(m, surface);
     Var<sowilo::Scatter> result{null_scatter()};
     if_(co > 1e-8f, [&] {
         const auto draw = component * w.total;
@@ -183,23 +183,23 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
         if_(lobe.load() < 2u, [&] {
             incoming = cosine_hemisphere(u, v);
             if_(lobe.load() == 1u, [&] {
-                incoming = make_float3(extract<0>(incoming.load()), extract<1>(incoming.load()), -extract<2>(incoming.load()));
+                incoming = make_float3(incoming.load().x, incoming.load().y, -incoming.load().z);
                 transmission = true;
             });
             valid = true;
         });
         if_(lobe.load() == 2u, [&] {
             if_else(m.alpha == 0.f, [&] {
-                const auto wi = normalized(basis.world(make_float3(-extract<0>(o), -extract<1>(o), co)));
+                const auto wi = normalized(basis.world(make_float3(-o.x, -o.y, co)));
                 if_(reflection_hemisphere(surface, wi), [&] {
                     result = discrete_scatter(wi, fresnel(m, co, eta), w.reflection / w.total, ScatterFlags::Reflection);
                 });
                 delta = true;
             }, [&] {
                 const auto a = axes(m);
-                const auto h = ggx_visible_normal(o, extract<0>(a), extract<1>(a), u, v);
+                const auto h = ggx_visible_normal(o, a.x, a.y, u, v);
                 incoming = scale(h, 2.f * dot3(o, h)) - o;
-                valid = extract<2>(incoming.load()) > 1e-8f;
+                valid = incoming.load().z > 1e-8f;
             });
         });
         if_(lobe.load() == 3u, [&] {
@@ -225,17 +225,17 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
                 delta = true;
             }, [&] {
                 const auto a = axes(m, true);
-                const auto h = ggx_visible_normal(o, extract<0>(a), extract<1>(a), u, v);
+                const auto h = ggx_visible_normal(o, a.x, a.y, u, v);
                 const auto om = dot3(o, h);
                 if_else(m.principled.thin, [&] {
                     const auto r = scale(h, 2.f * om) - o;
-                    incoming = make_float3(extract<0>(r), extract<1>(r), -extract<2>(r));
-                    valid = extract<2>(incoming.load()) < -1e-8f;
+                    incoming = make_float3(r.x, r.y, -r.z);
+                    valid = incoming.load().z < -1e-8f;
                 }, [&] {
                     const auto sin2 = maximum(1.f - om * om, 0.f) / (eta * eta);
                     if_(sin2 < 1.f, [&] {
                         incoming = scale(o, -1.f / eta) + scale(h, dielectric_detail::refraction_offset(om, sqrt(1.f - sin2), eta));
-                        valid = extract<2>(incoming.load()) < -1e-8f;
+                        valid = incoming.load().z < -1e-8f;
                     });
                 });
             });
@@ -246,7 +246,7 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
             const auto ch = sqrt(1.f - sin2), sh = sqrt(sin2), phi = (2.f * pi) * v;
             const auto h = make_float3(sh * cos(phi), sh * sin(phi), ch);
             incoming = scale(h, 2.f * dot3(o, h)) - o;
-            valid = (dot3(o, h) > 0.f) & (extract<2>(incoming.load()) > 1e-8f);
+            valid = (dot3(o, h) > 0.f) & (incoming.load().z > 1e-8f);
         });
         if_(valid.load() & !delta.load(), [&] {
             const auto wi = normalized(basis.world(incoming.load()));

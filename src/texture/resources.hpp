@@ -17,9 +17,9 @@ using TextureProgram = Value<sowilo::TextureProgram>;
 
 inline Float3 checker_color(const TextureResources &textures, U index, V2 uv, F footprint_u, F footprint_v) {
     const auto parameters = textures.checkers->read(index);
-    const auto scale_u = extract<0>(parameters.scale), scale_v = extract<1>(parameters.scale);
-    const auto mapped = make_float2(extract<0>(uv) * scale_u + extract<0>(parameters.offset),
-                                    extract<1>(uv) * scale_v + extract<1>(parameters.offset));
+    const auto scale_u = parameters.scale.x, scale_v = parameters.scale.y;
+    const auto mapped = make_float2(uv.x * scale_u + parameters.offset.x,
+                                    uv.y * scale_v + parameters.offset.y);
     return checker(mapped, footprint_u * absolute(scale_u), footprint_v * absolute(scale_v), parameters.even,
                    parameters.odd);
 }
@@ -37,14 +37,14 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
                 const auto sample = image_sample(textures.images, a, uv, footprint_u, footprint_v);
                 value.store(xyz(sample));
                 if_((meta & (1u << texture_meta_scalar_bit)) != 0u, [&] {
-                    Var<float> scalar{extract<0>(sample)};
+                    Var<float> scalar{sample.x};
                     const auto channel = meta & texture_meta_channel_mask;
-                    if_(channel == 1u, [&] { scalar.store(extract<1>(sample)); });
-                    if_(channel == 2u, [&] { scalar.store(extract<2>(sample)); });
+                    if_(channel == 1u, [&] { scalar.store(sample.y); });
+                    if_(channel == 2u, [&] { scalar.store(sample.z); });
                     if_(channel == 3u, [&] { scalar.store(luminance(xyz(sample))); });
-                    if_(channel == 4u, [&] { scalar.store(extract<3>(sample)); });
+                    if_(channel == 4u, [&] { scalar.store(sample.w); });
                     if_(channel == 5u,
-                        [&] { scalar.store((extract<0>(sample) + extract<1>(sample) + extract<2>(sample)) / 3.f); });
+                        [&] { scalar.store((sample.x + sample.y + sample.z) / 3.f); });
                     value.store(make_float3(scalar.load(), scalar.load(), scalar.load()));
                 });
             }
@@ -59,21 +59,21 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
             dispatch_case(unsigned(TextureOperation::Scale), [&] { value.store(values.read(a) * values.read(b)); }),
             dispatch_case(unsigned(TextureOperation::Add), [&] { value.store(values.read(a) + values.read(b)); }),
             dispatch_case(unsigned(TextureOperation::Mix), [&] {
-                const auto w = extract<0>(values.read(instruction.third));
+                const auto w = values.read(instruction.third).x;
                 value.store(scale(values.read(a), 1.f - w) + scale(values.read(b), w));
             }),
             dispatch_case(unsigned(TextureOperation::Power), [&] {
                 const auto x = values.read(a), exponent = instruction.constant;
-                value.store(make_float3(pow(extract<0>(x), extract<0>(exponent)),
-                                        pow(extract<1>(x), extract<1>(exponent)),
-                                        pow(extract<2>(x), extract<2>(exponent))));
+                value.store(make_float3(pow(x.x, exponent.x),
+                                        pow(x.y, exponent.y),
+                                        pow(x.z, exponent.z)));
             }),
             dispatch_case(unsigned(TextureOperation::Channel), [&] {
                 const auto x = values.read(a);
                 const auto channel = meta & texture_meta_channel_mask;
-                Var<float> v = extract<0>(x);
-                if_(channel == 1u, [&] { v = extract<1>(x); });
-                if_(channel == 2u, [&] { v = extract<2>(x); });
+                Var<float> v = x.x;
+                if_(channel == 1u, [&] { v = x.y; });
+                if_(channel == 2u, [&] { v = x.z; });
                 value.store(splat(v.load()));
             }),
             dispatch_case(unsigned(TextureOperation::Linearize), [&] {
@@ -84,10 +84,10 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
                     return v.load();
                 };
                 const auto x = values.read(a);
-                value.store(make_float3(decode(extract<0>(x)), decode(extract<1>(x)), decode(extract<2>(x))));
+                value.store(make_float3(decode(x.x), decode(x.y), decode(x.z)));
             }),
             dispatch_case(unsigned(TextureOperation::Sqrt),
-                          [&] { value.store(splat(sqrt(extract<0>(values.read(a))))); }));
+                          [&] { value.store(splat(sqrt(values.read(a).x))); }));
         values.write(slot, value.load());
     });
     return values.read(program.count - 1u);

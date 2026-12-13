@@ -12,8 +12,8 @@ inline Evaluation evaluate_conductor(const BsdfParameters &m, const Surface &sur
     const auto frame = microfacet_frame(surface, m);
     const auto wo_l = frame.local(surface.wo);
     const auto wi_l = frame.local(wi);
-    const auto co = extract<2>(wo_l);
-    const auto ci = extract<2>(wi_l);
+    const auto co = wo_l.z;
+    const auto ci = wi_l.z;
     if_((m.alpha > 0.f) & (co > 1e-8f) & (ci > 1e-8f) & reflection_hemisphere(surface, wi), [&] {
         const auto wm = normalized(wo_l + wi_l);
         const auto fresnel = conductor_fresnel(clamp(dot3(wo_l, wm), 0.f, 1.f), m.color, m.absorption);
@@ -52,10 +52,10 @@ inline Scatter sample_conductor(const BsdfParameters &m, const Surface &surface,
         [&] {
             const auto frame = microfacet_frame(surface, m);
             const auto wo = frame.local(surface.wo);
-            if_((m.alpha > 0.f) & (extract<2>(wo) > 1e-8f), [&] {
+            if_((m.alpha > 0.f) & (wo.z > 1e-8f), [&] {
                 const auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
                 const auto wi_l = normalized(scale(wm, 2.f * dot3(wo, wm)) - wo);
-                if_(extract<2>(wi_l) > 1e-8f, [&] {
+                if_(wi_l.z > 1e-8f, [&] {
                     const auto wi = normalized(frame.world(wi_l));
                     if_(reflection_hemisphere(surface, wi), [&] {
                         result.store(continuous_scatter(evaluate_conductor(m, surface, wi, mode), surface, wi,

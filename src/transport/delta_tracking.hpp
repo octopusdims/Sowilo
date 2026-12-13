@@ -33,10 +33,10 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
             check_tracking_rate(segment.candidate_rate.load(), invalid);
             if_(invalid.load() != 0u, [&] { break_(); });
             if (spectral) {
-                const auto no_scattering = extract<0>(segment.homogeneous_scattering.load()) == 0.f;
+                const auto no_scattering = segment.homogeneous_scattering.load().x == 0.f;
                 if_(spectral_spatial ? !segment.heterogeneous.load() & no_scattering : no_scattering, [&] {
-                    spectral_homogeneous_segment(extract<0>(segment.homogeneous_extinction.load()),
-                                                 extract<0>(segment.homogeneous_emission.load()),
+                    spectral_homogeneous_segment(segment.homogeneous_extinction.load().x,
+                                                 segment.homogeneous_emission.load().x,
                                                  segment.end.load() - t.load(), beta,
                                                  volumes.emissive() ? radiance : nullptr);
                     t.store(segment.end.load());
@@ -87,7 +87,7 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                            const auto rate = segment.candidate_rate.load();
                            const auto continue_spectral = [&](F extinction, F scattering, const auto &emission) {
                                if_(invalid.load() != 0u, [&] { break_(); });
-                               const auto incident = extract<0>(beta.load());
+                               const auto incident = beta.load().x;
                                if (radiance && volumes.emissive())
                                    radiance->store(radiance->load() + splat((incident * emission()) / rate));
                                const auto continuation = scattering + (rate - extinction);
@@ -109,14 +109,14 @@ inline Collision sample(const VolumeResources &volumes, V3 origin, V3 direction,
                            if (spectral_spatial) {
                                record_spatial_candidate(queries);
                                const auto c = checked_spatial_event(walker, segment, t.load(), invalid);
-                               continue_spectral(extract<0>(c.extinction.load()), extract<0>(c.scattering.load()),
-                                                 [&] { return extract<0>(c.emission.load()); });
+                               continue_spectral(c.extinction.load().x, c.scattering.load().x,
+                                                 [&] { return c.emission.load().x; });
                            } else {
                                const auto extinction = segment.homogeneous_extinction.load();
                                check_extinction(extinction, Float3{runes::float3{}}, splat(rate), invalid);
-                               continue_spectral(extract<0>(extinction),
-                                                 extract<0>(segment.homogeneous_scattering.load()),
-                                                 [&] { return extract<0>(segment.homogeneous_emission.load()); });
+                               continue_spectral(extinction.x,
+                                                 segment.homogeneous_scattering.load().x,
+                                                 [&] { return segment.homogeneous_emission.load().x; });
                            }
                            return;
                        }

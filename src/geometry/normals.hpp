@@ -17,25 +17,25 @@ inline TriangleNormals triangle_normals(const GeometryResources &scene, U instan
     auto normal = [&](U index) {
         const auto source = scene.normals->read(index);
         Var<runes::float3> n = ng.load();
-        if_((cast<unsigned>(extract<3>(source)) & authored_normal_bit) != 0u, [&] {
+        if_((cast<unsigned>(source.w) & authored_normal_bit) != 0u, [&] {
             n.store(inverse.transpose_vector(xyz(source)));
             if_((flags & WeightedNormals) == 0u, [&] {
                 const auto magnitude = absolute_max(n.load());
-                n.store(normalized(make_float3(extract<0>(n.load()) / magnitude, extract<1>(n.load()) / magnitude,
-                                               extract<2>(n.load()) / magnitude)));
+                n.store(normalized(make_float3(n.load().x / magnitude, n.load().y / magnitude,
+                                               n.load().z / magnitude)));
             });
             if_(reverse, [&] { n.store(-n.load()); });
         });
         return n.load();
     };
-    const auto n0 = normal(extract<0>(triangle.indices)), n1 = normal(extract<1>(triangle.indices)),
-               n2 = normal(extract<2>(triangle.indices));
+    const auto n0 = normal(triangle.indices.x), n1 = normal(triangle.indices.y),
+               n2 = normal(triangle.indices.z);
     Var<runes::float3> ns = scale(n0, 1.f - b1 - b2) + scale(n1, b1) + scale(n2, b2);
     // Preserve arbitrarily small weighted normals without a length cutoff.
     const auto magnitude = absolute_max(ns.load());
     if_(magnitude > 0.f, [&] {
-        ns.store(normalized(make_float3(extract<0>(ns.load()) / magnitude, extract<1>(ns.load()) / magnitude,
-                                        extract<2>(ns.load()) / magnitude)));
+        ns.store(normalized(make_float3(ns.load().x / magnitude, ns.load().y / magnitude,
+                                        ns.load().z / magnitude)));
     });
     const Float3 raw_ns = ns.load();
     if_(dot3(ns.load(), ns.load()) < .5f, [&] { ns.store(ng.load()); });

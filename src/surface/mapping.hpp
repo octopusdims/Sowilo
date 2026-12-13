@@ -16,13 +16,12 @@ inline void map_surface(const MaterialResources &materials, U index, Var<sowilo:
         const auto local = scale(encoded, 2.f) - splat(Float{1.f});
         const auto tangent = normalized(surface.dpdu);
         const auto bitangent = normalized(cross3(surface.ns, tangent));
-        normal = scale(tangent, extract<0>(local)) + scale(bitangent, extract<1>(local)) +
-                 scale(surface.ns, extract<2>(local));
+        normal = scale(tangent, local.x) + scale(bitangent, local.y) +
+                 scale(surface.ns, local.z);
     });
     if_(mapping.bump.count != 0u, [&] {
         auto height = [&](V2 uv) {
-            return extract<0>(
-                texture_value(materials.textures, mapping.bump, uv, surface.footprint_u, surface.footprint_v));
+            return texture_value(materials.textures, mapping.bump, uv, surface.footprint_u, surface.footprint_v).x;
         };
         // Ray-cone footprints supply finite-difference steps when differentials
         // are unavailable. Keep every evaluation at the same texture LOD.
@@ -30,7 +29,8 @@ inline void map_surface(const MaterialResources &materials, U index, Var<sowilo:
         if_(du == 0.f, [&] { du = .0005f; });
         if_(dv == 0.f, [&] { dv = .0005f; });
         const auto h = height(surface.uv);
-        const auto u = extract<0>(surface.uv), v = extract<1>(surface.uv);
+        const auto uv = surface.uv.load();
+        const auto u = uv.x, v = uv.y;
         const auto hu = (height(make_float2(u + du, v)) - h) / du;
         const auto hv = (height(make_float2(u, v + dv)) - h) / dv;
         Var<runes::float3> base_du = surface.dpdu.load(), base_dv = surface.dpdv.load();
@@ -48,8 +48,8 @@ inline void map_surface(const MaterialResources &materials, U index, Var<sowilo:
                 return make_float3(dot3(surface.object_x, v), dot3(surface.object_y, v), dot3(surface.object_z, v));
             };
             auto transpose = [&](V3 v) {
-                return scale(surface.object_x, extract<0>(v)) + scale(surface.object_y, extract<1>(v)) +
-                       scale(surface.object_z, extract<2>(v));
+                return scale(surface.object_x, v.x) + scale(surface.object_y, v.y) +
+                       scale(surface.object_z, v.z);
             };
             const auto q = transpose(surface.ns);
             const auto inv_length = 1.f / maximum(sqrt(dot3(q, q)), 1e-20f);

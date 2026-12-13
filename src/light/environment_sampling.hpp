@@ -7,7 +7,7 @@
 namespace sowilo::dsl {
 namespace environment_detail {
 inline Float3 rotate(const std::array<float, 9> &r, V3 v, bool transpose) {
-    const auto x = extract<0>(v), y = extract<1>(v), z = extract<2>(v);
+    const auto x = v.x, y = v.y, z = v.z;
     if (transpose)
         return make_float3(r[0] * x + r[3] * y + r[6] * z, r[1] * x + r[4] * y + r[7] * z,
                            r[2] * x + r[5] * y + r[8] * z);
@@ -17,21 +17,21 @@ inline Float2 image_position(const EnvironmentResources &env, V3 world) {
     const auto local = normalized(rotate(env.rotation, normalized(world), true));
     if (env.projection == EnvironmentProjection::EqualArea) {
         const auto uv = equal_area_uv(local);
-        return make_float2(extract<0>(uv) * float(env.width), extract<1>(uv) * float(env.height));
+        return make_float2(uv.x * float(env.width), uv.y * float(env.height));
     }
-    Var<float> phi = atan2(extract<2>(local), extract<0>(local));
+    Var<float> phi = atan2(local.z, local.x);
     if_(phi.load() < 0.f, [&] { phi.store(phi.load() + 2.f * pi); });
     return make_float2(phi.load() * (float(env.width) / (2.f * pi)),
-                       acos(clamp(extract<1>(local), -1.f, 1.f)) * (float(env.height) / pi));
+                       acos(clamp(local.y, -1.f, 1.f)) * (float(env.height) / pi));
 }
 inline Float4 lookup(const EnvironmentResources &env, V3 world) {
     if (!env.enabled) return Float4{runes::float4{}};
     const auto position = image_position(env, world);
-    const auto u = extract<0>(position), v = extract<1>(position);
+    const auto u = position.x, v = position.y;
     const auto column = cast<std::uint32_t>(minimum(u, float(env.width - 1)));
     const auto row = cast<std::uint32_t>(minimum(v, float(env.height - 1)));
     const auto density = env.proposal_pdf.empty()
-                             ? extract<3>(env.radiance_pdf->read(row * env.width + column))
+                             ? env.radiance_pdf->read(row * env.width + column).w
                              : env.proposal_pdf->read((row / env.proposal_stride) * env.proposal_width +
                                                        column / env.proposal_stride);
     const auto x = u - .5f, y = v - .5f;
@@ -54,7 +54,7 @@ inline Float3 environment_eval(const EnvironmentResources &env, V3 world) {
     return xyz(environment_detail::lookup(env, world));
 }
 inline Pdf environment_pdf(const EnvironmentResources &env, V3 world) {
-    return solid_angle_pdf(extract<3>(environment_detail::lookup(env, world)));
+    return solid_angle_pdf(environment_detail::lookup(env, world).w);
 }
 struct EnvironmentSample {
     Float3 wi;
@@ -82,7 +82,7 @@ inline EnvironmentSample environment_sample(const EnvironmentResources &env, F u
                                                             (cast<float>(y) + v_cos * rows) / float(env.height)));
         const auto world = normalized(environment_detail::rotate(env.rotation, local, false));
         const auto value = environment_detail::lookup(env, world);
-        return {world, xyz(value), solid_angle_pdf(extract<3>(value))};
+        return {world, xyz(value), solid_angle_pdf(value.w)};
     }
     const auto phi = (cast<float>(x) + jitter.load() * columns) * (2.f * pi / static_cast<float>(env.width));
     const auto top = cos(cast<float>(y) * (pi / static_cast<float>(env.height)));
@@ -92,6 +92,6 @@ inline EnvironmentSample environment_sample(const EnvironmentResources &env, F u
     const auto local = make_float3(sine * cos(phi), cosine, sine * sin(phi));
     const auto world = normalized(environment_detail::rotate(env.rotation, local, false));
     const auto value = environment_detail::lookup(env, world);
-    return {world, xyz(value), solid_angle_pdf(extract<3>(value))};
+    return {world, xyz(value), solid_angle_pdf(value.w)};
 }
 } // namespace sowilo::dsl

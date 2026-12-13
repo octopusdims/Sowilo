@@ -222,7 +222,7 @@ void parity(Device &device) {
         check(!kernel.build_error(), "runtime parity kernel recording failed");
         std::cout << "runtime parity group=" << group
                   << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
-        const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
         std::cout << "runtime parity group=" << group << " dispatch" << std::endl;
         require(commands.dispatch(pipeline(input, output), unsigned(times.size())));
@@ -287,7 +287,7 @@ void overflow(Device &device) {
         out.write(2u, pack(p.value, p.pdf.value));
         out.write(3u, make_float4(cast<float>(phase.overflowed()), cast<float>(phase.cached_regions()), 0.f, 0.f));
     };
-    const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+    const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
@@ -358,7 +358,7 @@ void query_cache_geometry(Device &device) {
             });
         };
         check(!kernel.build_error(), "source-only cache geometry kernel recording failed");
-        const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(input, output), 2u));
         require(require(device.submit(std::move(commands))).wait());
@@ -452,7 +452,7 @@ void prepared_event_ownership(Device &device, unsigned count) {
                                  statistics.query.emission_queries.load(), 0u));
     };
     check(!kernel.build_error(), "prepared event ownership kernel recording failed");
-    const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+    const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
@@ -508,7 +508,7 @@ void cursor_ownership(Device &device) {
                                   cast<float>(b.cached_count()), 0.f));
     };
     check(!kernel.build_error(), "independent cursor kernel recording failed");
-    const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+    const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
@@ -569,7 +569,7 @@ void query_roles(Device &device) {
         };
         check(!kernel.build_error(), "query role kernel recording failed");
         nodes[role] = sowilo::test::executable(kernel).nodes.size();
-        const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(output), 1u));
         require(require(device.submit(std::move(commands))).wait());
@@ -669,7 +669,7 @@ void query_cache(Device &device) {
         check(density_arrays == 1u, "ray query did not record one typed density cache with the exact logical extent");
         std::cout << "query cache variant=" << variant << " IR_nodes=" << sowilo::test::executable(kernel).nodes.size()
                   << " private_allocations=" << allocations.size() << " density_cache_records=2 compiling" << std::endl;
-        const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(input, output), 2u));
         require(require(device.submit(std::move(commands))).wait());
@@ -775,7 +775,7 @@ void query_cache_overflow(Device &device) {
             ++density_arrays;
         }
     check(density_arrays == 1u, "cursor must record one typed density cache");
-    const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+    const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
@@ -870,7 +870,6 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
         const auto compile_begin = std::chrono::steady_clock::now();
         CompilationDiagnostics diagnostics;
         const auto shader = require(device.compile(kernel, {.fast_math = false,
-                                                            .initial_threadgroup = {64, 1, 1},
                                                             .optimize_ir = variant != 0u,
                                                             .diagnostics = &diagnostics}));
         nodes[variant] = diagnostics.preparation.optimized.nodes;
@@ -964,7 +963,7 @@ void constant_physical_coefficients(Device &device) {
                                  cast<unsigned>(interval.heterogeneous.load())));
     };
     check(!kernel.build_error(), "constant material coefficient kernel recording failed");
-    const auto shader = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+    const auto shader = require(device.compile(kernel, {.fast_math = false}));
     CommandEncoder commands;
     require(commands.dispatch(shader(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
@@ -1068,7 +1067,7 @@ void scale_and_local_cost(Device &device, bool interpreter) {
                               [&](const auto &capture) { return capture.resource.get() == expected; }),
                   "coefficient traversal changed its consumed resource set");
         const auto compile_begin = std::chrono::steady_clock::now();
-        const auto pipeline = require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+        const auto pipeline = require(device.compile(kernel, {.fast_math = false}));
         const auto compile_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_begin).count();
         double gpu_ms = 0.;
@@ -1127,7 +1126,7 @@ void large_thin_geometry(Device &device) {
         TrackingCursor p(point);
         out.write(2u, pack(p.coefficients(Float{0.f}).extinction.load(), Float{0.f}));
     };
-    const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+    const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
@@ -1157,7 +1156,7 @@ void emitter_parity(Device &device) {
                                             cast<float>(state.load() != old_state.load()),
                                             cast<float>(a.valid.load() != b.valid.load()), 0.f));
     };
-    const auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+    const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 8u));
     require(require(device.submit(std::move(commands))).wait());
@@ -1187,7 +1186,7 @@ void emitter_parity(Device &device) {
                                  cast<unsigned>(old_pdf.value == 0.f)));
     };
     check(!invalid_kernel.build_error(), "invalid emitter query kernel recording failed");
-    const auto invalid_pipeline = require(device.compile(invalid_kernel, {.initial_threadgroup = {64, 1, 1}}));
+    const auto invalid_pipeline = require(device.compile(invalid_kernel));
     CommandEncoder invalid_commands;
     require(invalid_commands.dispatch(invalid_pipeline(failures), 6u));
     require(require(device.submit(std::move(invalid_commands))).wait());
@@ -1267,7 +1266,7 @@ void robust_phase(Device &device, unsigned only_case = ~0u) {
             out.write(4u, pack(last, phase.evaluate(direction, last).pdf.value));
         };
         check(!kernel.build_error(), "robust runtime phase kernel recording failed");
-        const auto shader = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        const auto shader = require(device.compile(kernel));
         CommandEncoder commands;
         require(commands.dispatch(shader(output), 1u));
         require(require(device.submit(std::move(commands))).wait());
@@ -1405,7 +1404,6 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
         const auto start = std::chrono::steady_clock::now();
         CompilationDiagnostics diagnostics;
         const auto shader = require(device.compile(kernel, {.fast_math = false,
-                                                            .initial_threadgroup = {64, 1, 1},
                                                             .optimize_ir = variant != 0u,
                                                             .diagnostics = &diagnostics}));
         nodes[variant] = diagnostics.preparation.optimized.nodes;
@@ -1737,7 +1735,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                       << " compiling" << std::endl;
             const auto start = std::chrono::steady_clock::now();
             const auto shader =
-                require(device.compile(kernel, {.fast_math = false, .initial_threadgroup = {64, 1, 1}}));
+                require(device.compile(kernel, {.fast_math = false}));
             std::cout << (overflow_capability ? "overflow capability R=" : "region storage R=") << region_count
                       << " family=" << family << " variant=" << variant << " host_compile_ms="
                       << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
@@ -2043,7 +2041,7 @@ void geometry_failures(Device &device) {
                                      kernel.build_error()->message);
         std::cout << "runtime geometry group=" << group
                   << " compiling IR_nodes=" << sowilo::test::executable(kernel).nodes.size() << std::endl;
-        const auto shader = require(device.compile(kernel, {.initial_threadgroup = {64, 1, 1}}));
+        const auto shader = require(device.compile(kernel));
         CommandEncoder commands;
         require(commands.dispatch(shader(output), 1u));
         require(require(device.submit(std::move(commands))).wait());

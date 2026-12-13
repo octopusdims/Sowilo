@@ -19,7 +19,7 @@ struct TriangleData {
 inline TriangleData triangle_hit_data(const GeometryResources &scene, const Hit &hit, bool derivatives = false,
                                    const runes::Float *shutter = nullptr) {
     const auto triangle = world_triangle(scene, hit.instance_index, hit.primitive_index, shutter);
-    const auto b1 = extract<0>(hit.barycentrics), b2 = extract<1>(hit.barycentrics);
+    const auto b1 = hit.barycentrics.x, b2 = hit.barycentrics.y;
     const auto b0 = 1.f - b1 - b2;
     const auto position = triangle.point(b1, b2);
     const auto e1 = triangle.e1, e2 = triangle.e2;
@@ -30,16 +30,16 @@ inline TriangleData triangle_hit_data(const GeometryResources &scene, const Hit 
     auto corner_uv = [&](U index, runes::float2 fallback) {
         Var<runes::float2> uv = runes::float2{};
         if (!scene.uvs.empty()) uv.store(scene.uvs->read(index));
-        const auto attributes = cast<unsigned>(extract<3>(scene.normals->read(index)));
+        const auto attributes = cast<unsigned>(scene.normals->read(index).w);
         if_(triangle_uvs & ((attributes & authored_uv_bit) == 0u), [&] { uv.store(fallback); });
         return uv.load();
     };
-    const auto uv0 = corner_uv(extract<0>(triangle.indices), {0, 0}),
-               uv1 = corner_uv(extract<1>(triangle.indices), {1, 0}),
-               uv2 = corner_uv(extract<2>(triangle.indices), {1, 1});
-    const auto u0 = extract<0>(uv0), v0 = extract<1>(uv0);
-    const auto u1 = extract<0>(uv1), v1 = extract<1>(uv1);
-    const auto u2 = extract<0>(uv2), v2 = extract<1>(uv2);
+    const auto uv0 = corner_uv(triangle.indices.x, {0, 0}),
+               uv1 = corner_uv(triangle.indices.y, {1, 0}),
+               uv2 = corner_uv(triangle.indices.z, {1, 1});
+    const auto u0 = uv0.x, v0 = uv0.y;
+    const auto u1 = uv1.x, v1 = uv1.y;
+    const auto u2 = uv2.x, v2 = uv2.y;
     const auto uv = make_float2(u0 * b0 + u1 * b1 + u2 * b2, v0 * b0 + v1 * b1 + v2 * b2);
     const auto dual1 = scale(cross3(e2, ng), 1.f / area2);
     const auto dual2 = scale(cross3(ng, e1), 1.f / area2);

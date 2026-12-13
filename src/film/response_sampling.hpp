@@ -6,7 +6,7 @@
 
 namespace sowilo::dsl {
 inline Float3 film_matrix(const std::array<float, 9> &m, V3 v) {
-    const auto x = extract<0>(v), y = extract<1>(v), z = extract<2>(v);
+    const auto x = v.x, y = v.y, z = v.z;
     return make_float3(m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z);
 }
 // Per-path sensor response, before accumulation. Defaults preserve raw RGB exactly.

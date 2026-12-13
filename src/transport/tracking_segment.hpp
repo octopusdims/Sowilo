@@ -40,9 +40,9 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
     if (estimator == TransmittanceKind::ResidualRatio)
         if_(result.candidate_rate.load() > 0.f, [&] {
             if (spectral_spatial) {
-                const auto lower = extract<0>(segment.heterogeneous_extinction_minimum.load());
-                const auto upper = extract<0>(segment.heterogeneous_extinction_bound.load());
-                const auto control = extract<0>(result.control.load());
+                const auto lower = segment.heterogeneous_extinction_minimum.load().x;
+                const auto upper = segment.heterogeneous_extinction_bound.load().x;
+                const auto control = result.control.load().x;
                 result.candidate_rate.store(0.f);
                 if_(upper > lower, [&] {
                     const auto residual = maximum(control - lower, upper - control);

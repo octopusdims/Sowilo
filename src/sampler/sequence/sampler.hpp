@@ -55,6 +55,9 @@ class PreparedSampler {
     friend PreparedSampler prepare_sampler(const runes::Device &, SamplerKind, std::uint64_t);
 
   public:
+    [[nodiscard]] SamplerKind kind() const noexcept { return kind_; }
+    [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
+    [[nodiscard]] const auto &directions() const noexcept { return directions_; }
     [[nodiscard]] sowilo::dsl::Sampler create(runes::UInt pixel, runes::UInt sample) const {
         const auto low = static_cast<std::uint32_t>(seed_);
         const auto high = static_cast<std::uint32_t>(seed_ >> 32);

@@ -51,10 +51,10 @@ class TrackingCursor : public MediumTraversalCursor {
         const auto cell = runtime_control_cell(region, ray.origin, ray.direction, t, &depth);
         Var<std::uint32_t> index = cell.index.load();
         const auto lower = cell.lower.load(), upper = cell.upper.load();
-        const auto lo = make_float3(next_float_down(extract<0>(lower)), next_float_down(extract<1>(lower)),
-                                    next_float_down(extract<2>(lower)));
-        const auto hi = make_float3(next_float_up(extract<0>(upper)), next_float_up(extract<1>(upper)),
-                                    next_float_up(extract<2>(upper)));
+        const auto lo = make_float3(next_float_down(lower.x), next_float_down(lower.y),
+                                    next_float_down(lower.z));
+        const auto hi = make_float3(next_float_up(upper.x), next_float_up(upper.y),
+                                    next_float_up(upper.z));
         const auto fallback = !table_contains(lo, hi, ray.local(t));
         auto *fallbacks = statistics && statistics->cell_fallbacks ? &*statistics->cell_fallbacks : nullptr;
         if_else(
@@ -73,9 +73,9 @@ class TrackingCursor : public MediumTraversalCursor {
                                                                       result.end.load(), fallbacks));
                     });
                 };
-                axis(extract<0>(ray.origin), extract<0>(ray.direction), extract<0>(lo), extract<0>(hi));
-                axis(extract<1>(ray.origin), extract<1>(ray.direction), extract<1>(lo), extract<1>(hi));
-                axis(extract<2>(ray.origin), extract<2>(ray.direction), extract<2>(lo), extract<2>(hi));
+                axis(ray.origin.x, ray.direction.x, lo.x, hi.x);
+                axis(ray.origin.y, ray.direction.y, lo.y, hi.y);
+                axis(ray.origin.z, ray.direction.z, lo.z, hi.z);
             });
         const auto record = region.cell(index.load());
         // Outside a leaf certificate, the root upper covers every point and
@@ -196,12 +196,12 @@ class TrackingCursor : public MediumTraversalCursor {
             if_(d > 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (hi - o) / d))); });
             if_(d < 0.f, [&] { result.end.store(minimum(result.end.load(), maximum(next, (lo - o) / d))); });
         };
-        axis(extract<0>(ray.origin), extract<0>(ray.direction), extract<0>(cell.lower.load()),
-             extract<0>(cell.upper.load()));
-        axis(extract<1>(ray.origin), extract<1>(ray.direction), extract<1>(cell.lower.load()),
-             extract<1>(cell.upper.load()));
-        axis(extract<2>(ray.origin), extract<2>(ray.direction), extract<2>(cell.lower.load()),
-             extract<2>(cell.upper.load()));
+        axis(ray.origin.x, ray.direction.x, cell.lower.load().x,
+             cell.upper.load().x);
+        axis(ray.origin.y, ray.direction.y, cell.lower.load().y,
+             cell.upper.load().y);
+        axis(ray.origin.z, ray.direction.z, cell.lower.load().z,
+             cell.upper.load().z);
         const auto record = v.cell(cell.index.load());
         const auto hi = record.extinction_upper, lo = record.extinction_lower, mean = record.extinction_mean;
         accumulate_grid_scattering_guide(v, record, role_ == QueryRole::Transport, result);

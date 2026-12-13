@@ -70,21 +70,21 @@ inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt
 inline Float4 image_sample(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {
     const auto info = images.info->read(index);
     const auto transform = images.transforms->read(index);
-    const auto width = extract<0>(info), height = extract<1>(info);
-    const auto mip_count = extract<3>(info);
-    const auto u = extract<0>(uv) * extract<0>(transform) + extract<2>(transform);
-    const auto v = 1.f - (extract<1>(uv) * extract<1>(transform) + extract<3>(transform));
-    const auto texel_u = maximum(footprint_u * absolute(extract<0>(transform)) * cast<float>(width), 1.f);
-    const auto texel_v = maximum(footprint_v * absolute(extract<1>(transform)) * cast<float>(height), 1.f);
+    const auto width = info.x, height = info.y;
+    const auto mip_count = info.w;
+    const auto u = uv.x * transform.x + transform.z;
+    const auto v = 1.f - (uv.y * transform.y + transform.w);
+    const auto texel_u = maximum(footprint_u * absolute(transform.x) * cast<float>(width), 1.f);
+    const auto texel_v = maximum(footprint_v * absolute(transform.y) * cast<float>(height), 1.f);
     const auto lod = clamp(log2(maximum(texel_u, texel_v)), 0.f, cast<float>(mip_count - 1u));
     const auto lod0 = floor(lod);
     const auto level0 = cast<std::uint32_t>(lod0);
     const auto level1 = cast<std::uint32_t>(minimum(lod0 + 1.f, cast<float>(mip_count - 1u)));
-    const auto first = extract<2>(info);
+    const auto first = info.z;
     const auto a = images.levels->read(first + level0);
     const auto b = images.levels->read(first + level1);
-    const auto sample0 = image_level_sample(images, extract<2>(a), extract<0>(a), extract<1>(a), extract<3>(a), u, v);
-    const auto sample1 = image_level_sample(images, extract<2>(b), extract<0>(b), extract<1>(b), extract<3>(b), u, v);
+    const auto sample0 = image_level_sample(images, a.z, a.x, a.y, a.w, u, v);
+    const auto sample1 = image_level_sample(images, b.z, b.x, b.y, b.w, u, v);
     return scale(sample0, 1.f - (lod - lod0)) + scale(sample1, lod - lod0);
 }
 inline Float3 image_color(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {

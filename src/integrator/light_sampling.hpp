@@ -59,7 +59,7 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
     const auto source = lights.references->read(selected.id);
     auto area = [&] {
         result.finite.store(true);
-        const auto light = sample_area(lights.area, scene, extract<1>(source), u, v, shutter);
+        const auto light = sample_area(lights.area, scene, source.y, u, v, shutter);
         const auto delta = light.position.load() - Float3{reference.position};
         const auto distance_squared = dot3(delta, delta);
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
@@ -72,7 +72,7 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                 if (spectral) {
                     result.source_support->store(true);
                     result.radiance.store(splat(
-                        emission_spectrum(lights.area.spectra, extract<1>(source), light.radiance.load(), *spectral)));
+                        emission_spectrum(lights.area.spectra, source.y, light.radiance.load(), *spectral)));
                 } else
                     result.radiance.store(light.radiance.load());
                 result.endpoint.store(light.hit.load());
@@ -101,12 +101,12 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                                                   Float3{reference.position_error}),
                                 light.wi, Float{0.f}, Float{ray_max}});
     };
-    if (lights.area.count) if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Area), area);
+    if (lights.area.count) if_(source.x == static_cast<std::uint32_t>(LightKind::Area), area);
     if (lights.environment.enabled)
-        if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Environment), environment);
+        if_(source.x == static_cast<std::uint32_t>(LightKind::Environment), environment);
     if (lights.analytic_count)
-        if_(extract<0>(source) == static_cast<std::uint32_t>(LightKind::Analytic), [&] {
-            const auto id = extract<1>(source);
+        if_(source.x == static_cast<std::uint32_t>(LightKind::Analytic), [&] {
+            const auto id = source.y;
             const auto p = lights.analytic_position->read(id), d = lights.analytic_direction->read(id);
             std::optional<Value<runes::uint2>> spectrum;
             const auto intensity = [&] {
@@ -115,16 +115,16 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                 result.source_support->store(true);
                 if (lights.analytic_spectra.ranges.empty()) return value;
                 spectrum.emplace(lights.analytic_spectra.ranges->read(id));
-                const auto count = extract<1>(*spectrum);
+                const auto count = (*spectrum).y;
                 Var<runes::float4> sampled = value;
                 if_(count != 0u, [&] {
-                    const auto power = evaluate_spectral_curve(lights.analytic_spectra.knots, extract<0>(*spectrum),
+                    const auto power = evaluate_spectral_curve(lights.analytic_spectra.knots, (*spectrum).x,
                                                                count, spectral->wavelength);
-                    sampled.store(pack(splat(power), extract<3>(value)));
+                    sampled.store(pack(splat(power), value.w));
                 });
                 return sampled.load();
             }();
-            const auto kind = extract<3>(p);
+            const auto kind = p.w;
             result.pdf.store(discrete_pdf(selected.pmf));
             sample_analytic_light(
                 kind, p, d, intensity, [&] { return Float3{reference.position}; },
@@ -153,7 +153,7 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                         reconstruct_illuminant(spectral->resources, result.radiance.load(), spectral->wavelength)));
                 };
                 if (spectrum)
-                    if_(extract<1>(*spectrum) == 0u, reconstruct);
+                    if_((*spectrum).y == 0u, reconstruct);
                 else
                     reconstruct();
             }

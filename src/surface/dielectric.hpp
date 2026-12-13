@@ -21,7 +21,7 @@ inline VisibleNormalTerms visible_normal_terms(const BsdfParameters &m, V3 wo, V
     const auto ay = alpha_y(m);
     const auto lambda_o = 1.f + ggx_lambda(wo, m.alpha, ay);
     const auto lambda_i = ggx_lambda(wi, m.alpha, ay);
-    return {ggx_D(wm, m.alpha, ay) * cos_o / (lambda_o * extract<2>(wo)), lambda_o / (lambda_o + lambda_i)};
+    return {ggx_D(wm, m.alpha, ay) * cos_o / (lambda_o * wo.z), lambda_o / (lambda_o + lambda_i)};
 }
 
 inline Float refraction_offset(F cos_o, F cos_t, F eta) {
@@ -46,7 +46,7 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
     if_((m.alpha > 0.f) & (m.eta != 1.f), [&] {
         const auto frame = microfacet_frame(surface, m);
         const auto wo = frame.local(surface.wo), incoming = frame.local(wi);
-        const auto co = extract<2>(wo), ci = extract<2>(incoming);
+        const auto co = wo.z, ci = incoming.z;
         const auto reflection = ci > 0.f;
         const auto eta = dielectric_detail::relative_eta(m.eta, surface);
         const auto valid =
@@ -56,7 +56,7 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
             if_(reflection, [&] { h.store(wo + incoming); });
             if_(dot3(h.load(), h.load()) > 1e-20f, [&] {
                 Var<runes::float3> wm = normalized(h.load());
-                if_(extract<2>(wm.load()) < 0.f, [&] { wm.store(-wm.load()); });
+                if_(wm.load().z < 0.f, [&] { wm.store(-wm.load()); });
                 const auto om = dot3(wo, wm.load()), im = dot3(incoming, wm.load());
                 if_((om > 0.f) & (im * ci > 0.f), [&] {
                     const auto normal = dielectric_detail::visible_normal_terms(m, wo, incoming, wm.load(), om);
@@ -139,14 +139,14 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
             const auto frame = microfacet_frame(surface, m);
             const auto wo = frame.local(surface.wo);
             const auto eta = dielectric_detail::relative_eta(m.eta, surface);
-            if_(extract<2>(wo) > 1e-8f, [&] {
+            if_(wo.z > 1e-8f, [&] {
                 const auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
                 const auto cosine = clamp(dot3(wo, wm), 0.f, 1.f);
                 const auto r = dielectric_fresnel(cosine, eta);
                 if_else((component < r) | (r >= 1.f),
                         [&] {
                             const auto incoming = scale(wm, 2.f * cosine) - wo;
-                            if_(extract<2>(incoming) > 1e-8f, [&] {
+                            if_(incoming.z > 1e-8f, [&] {
                                 const auto wi = normalized(frame.world(incoming));
                                 result.store(continuous_scatter(evaluate_dielectric(m, surface, wi, mode), surface, wi,
                                                                 ScatterFlags::Reflection));
@@ -158,7 +158,7 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
                                 const auto cos_t = sqrt(1.f - sin2_t);
                                 const auto offset = dielectric_detail::refraction_offset(cosine, cos_t, eta);
                                 const auto incoming = scale(wo, -1.f / eta) + scale(wm, offset);
-                                if_(extract<2>(incoming) < -1e-8f, [&] {
+                                if_(incoming.z < -1e-8f, [&] {
                                     const auto wi = normalized(frame.world(incoming));
                                     if_(transmission_hemisphere(surface, wi), [&] {
                                         const auto normal =

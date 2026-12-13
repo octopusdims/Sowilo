@@ -62,7 +62,7 @@ inline Float signed_magnitude(F magnitude, F sign) {
     return result.load();
 }
 inline Float3 equal_area_direction(V2 p) {
-    const auto u = 2.f * extract<0>(p) - 1.f, v = 2.f * extract<1>(p) - 1.f;
+    const auto u = 2.f * p.x - 1.f, v = 2.f * p.y - 1.f;
     const auto distance = 1.f - absolute(u) - absolute(v), r = 1.f - absolute(distance);
     Var<float> phi = pi / 4.f;
     if_(r > 0.f, [&] { phi.store(((absolute(v) - absolute(u)) / r + 1.f) * (pi / 4.f)); });
@@ -71,7 +71,7 @@ inline Float3 equal_area_direction(V2 p) {
                        signed_magnitude(1.f - r * r, distance));
 }
 inline Float2 equal_area_uv(V3 d) {
-    const auto x = absolute(extract<0>(d)), y = absolute(extract<1>(d)), z = extract<2>(d);
+    const auto x = absolute(d.x), y = absolute(d.y), z = d.z;
     const auto r = sqrt(maximum(1.f - absolute(z), 0.f));
     Var<float> phi = 0.f;
     if_((x > 0.f) | (y > 0.f), [&] { phi.store(clamp(atan2(y, x) * (2.f / pi), 0.f, 1.f)); });
@@ -81,8 +81,8 @@ inline Float2 equal_area_uv(V3 d) {
         u.store(1.f - v.load());
         v.store(next_v);
     });
-    return make_float2(.5f * (signed_magnitude(u.load(), extract<0>(d)) + 1.f),
-                       .5f * (signed_magnitude(v.load(), extract<1>(d)) + 1.f));
+    return make_float2(.5f * (signed_magnitude(u.load(), d.x) + 1.f),
+                       .5f * (signed_magnitude(v.load(), d.y) + 1.f));
 }
 inline UInt equal_area_texel(Var<std::int32_t> x, Var<std::int32_t> y, std::uint32_t width, std::uint32_t height) {
     const int w = static_cast<int>(width), h = static_cast<int>(height);

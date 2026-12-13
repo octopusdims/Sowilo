@@ -87,12 +87,12 @@ void device_sequence(Device &device, sowilo::SamplerKind kind, std::uint64_t see
             });
         });
     };
-    const auto pipeline = require(device.compile(kernel));
     auto batch = device.create_uniform(uint2{});
     auto dispatch = [&](std::uint32_t first, std::uint32_t count, ThreadgroupSize group) {
+        const auto pipeline = require(device.compile(kernel.with_block_size(group)));
         CommandEncoder commands;
         require(commands.update(batch, uint2{first, count}));
-        require(commands.dispatch(pipeline(output, raw_output, batch), DispatchSize::two(7, 5), group));
+        require(commands.dispatch(pipeline(output, raw_output, batch), DispatchSize::two(7, 5)));
         require(require(device.submit(std::move(commands))).wait());
     };
     dispatch(0, samples, ThreadgroupSize::two(4, 4));

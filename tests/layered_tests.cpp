@@ -243,7 +243,7 @@ void transport(Device &device, unsigned count) {
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(ids, sample_indices, output), unsigned(sample_lanes.size()), 1u));
+    require(commands.dispatch(pipeline(ids, sample_indices, output), unsigned(sample_lanes.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     std::vector<Moments> reflection(roots.size() * 2), transmission(roots.size() * 2), energy(roots.size() * 2);
@@ -353,7 +353,7 @@ void transport(Device &device, unsigned count) {
     };
     auto evaluator = require(device.compile(evaluate));
     CommandEncoder evaluation;
-    require(evaluation.dispatch(evaluator(ids, evaluation_indices, output), unsigned(evaluation_lanes.size()), 1u));
+    require(evaluation.dispatch(evaluator(ids, evaluation_indices, output), unsigned(evaluation_lanes.size())));
     require(require(device.submit(std::move(evaluation))).wait());
     const auto evaluated = require(output.download());
     for (unsigned s = 0; s < roots.size() * 2u; ++s) {
