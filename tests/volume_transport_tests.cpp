@@ -1398,7 +1398,7 @@ void volume_emission(Device &device, unsigned count) {
             const auto id = dispatch_id().x;
             Var<std::uint32_t> invalid = 0u;
             const Float3 direction = float3{0, 0, 1};
-            auto integrate = [&](const VolumeResources &volumes, V3 origin, F distance) {
+            auto integrate = [&](const VolumeResources &volumes, Float3 origin, Float distance) {
                 Var<runes::float3> beta = float3{1, 1, 1}, emitted = float3{};
 
                 (void)volume::sample(volumes, origin, direction, distance, beta, sampling::pcg_hash(id), invalid,

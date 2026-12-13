@@ -1,28 +1,25 @@
 #pragma once
+#include "core/shader.hpp"
 
 #include "sampler/light/sampler.hpp"
 #include "core/dsl_math.hpp"
 
 namespace sowilo::dsl::light_sampler_detail {
-inline UInt sample_power_light(const PowerLightDistribution &sampler, U raw) {
-    Var<std::uint32_t> node = sampler.root;
-    Var<float> u = sowilo::dsl::unit_float(raw);
-    while_([&] { return sampler.links->read(node.load()).w == ~0u; },
-           [&] {
-               const auto links = sampler.links->read(node.load());
-               const auto probability = sampler.left_probability->read(node.load());
-               if_else(
-                   u.load() < probability,
-                   [&] {
-                       u.store(u.load() / probability);
-                       node.store(links.x);
-                   },
-                   [&] {
-                       u.store((u.load() - probability) / (1.f - probability));
-                       node.store(links.y);
-                   });
-               u.store(clamp(u.load(), 0.f, 0x1.fffffep-1f));
-           });
-    return sampler.links->read(node.load()).w;
+inline UInt sample_power_light(const PowerLightDistribution &sampler, UInt raw) {
+    Var node = sampler.root;
+    Var u = sowilo::dsl::unit_float(raw);
+    $while (sampler.links->read(node).w == ~0u) {
+        const auto links = sampler.links->read(node);
+        const auto probability = sampler.left_probability->read(node);
+        $if (u < probability) {
+            u /= probability;
+            node = links.x;
+        } $else {
+            u = (u - probability) / (1.f - probability);
+            node = links.y;
+        };
+        u = clamp(u, 0.f, 0x1.fffffep-1f);
+    };
+    return sampler.links->read(node).w;
 }
 } // namespace sowilo::dsl::light_sampler_detail

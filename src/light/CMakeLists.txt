@@ -1,5 +1,5 @@
 add_library(sowilo_environment STATIC environment_distribution.cpp)
-target_link_libraries(sowilo_environment PUBLIC sowilo_core Runes::Runtime)
+target_link_libraries(sowilo_environment PUBLIC sowilo_shader)
 
 # Majorant direction proposals only. Light selection belongs to sowilo_light_sampler.
 add_library(sowilo_emission_proposals STATIC emitter_distribution.cpp)

@@ -22,7 +22,7 @@ struct FieldTableView {
 } // namespace sowilo
 namespace sowilo::dsl::volume {
 // Preserve the affine dot products and translation order used by ray/field queries.
-inline Float3 table_transform(Value<runes::float4x4> matrix, V3 p, bool point = true) {
+inline Float3 table_transform(Value<runes::float4x4> matrix, Float3 p, bool point = true) {
     const auto component = [&]<unsigned Row>() {
         const auto axis = make_float3(extract<Row>(extract<0>(matrix)), extract<Row>(extract<1>(matrix)),
                                       extract<Row>(extract<2>(matrix)));
@@ -32,6 +32,6 @@ inline Float3 table_transform(Value<runes::float4x4> matrix, V3 p, bool point = 
     return make_float3(component.template operator()<0>(), component.template operator()<1>(),
                        component.template operator()<2>());
 }
-inline auto table_asset(const FieldTableView &tables, U id) { return tables.programs.assets->read(id); }
-inline auto table_field(const FieldTableView &tables, U id) { return tables.programs.fields->read(id); }
+inline auto table_asset(const FieldTableView &tables, UInt id) { return tables.programs.assets->read(id); }
+inline auto table_field(const FieldTableView &tables, UInt id) { return tables.programs.fields->read(id); }
 } // namespace sowilo::dsl::volume

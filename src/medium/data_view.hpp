@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "field/table_view.hpp"
 #include "medium/material_record.hpp"
 #include "medium/local_record.hpp"
@@ -23,11 +24,15 @@ struct MediumDataView {
     Value<MediumInstance> medium;
     Bool has(unsigned mask) const { return (medium.flags & mask) != 0u; }
     auto material() const { return tables.programs.materials->read(medium.material); }
-    auto cell(U index) const { return tables.programs.cells->read(medium.cells + index); }
-    Float3 to_temperature(V3 p, bool point = true) const { return table_transform(medium.to_temperature, p, point); }
+    auto cell(UInt index) const { return tables.programs.cells->read(medium.cells + index); }
+    Float3 to_temperature(Float3 p, bool point = true) const {
+        return table_transform(medium.to_temperature, p, point);
+    }
     Float3 extinction_proxy() const {
-        Var<runes::float3> result = medium.sigma_a + medium.sigma_s;
-        if_(has(volume_table::Material), [&] { result = material().extinction_mean; });
+        Var result = medium.sigma_a + medium.sigma_s;
+        $if (has(volume_table::Material)) {
+            result = material().extinction_mean;
+        };
         return result;
     }
     Float3 extinction_upper() const { return cell(UInt{0u}).extinction_upper; }

@@ -1,3 +1,4 @@
+#include "core/shader.hpp"
 #include "integrator/path_tracing.hpp"
 #include "integrator/direct_lighting.hpp"
 #include "transport/phase_mixture.hpp"
@@ -6,7 +7,7 @@ namespace sowilo::path_tracing {
 
 template <class Color>
 void record_volume(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
-                   const Hit &hit, F ray_limit, const path_sampling::BounceSamples &random,
+                   const Hit &hit, Float ray_limit, const path_sampling::BounceSamples &random,
                    Var<std::uint32_t> &volume_shadow_seed) {
     const auto &materials = context.resources.materials;
     const auto &volumes = context.resources.volumes;
@@ -44,93 +45,86 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
     if (!volumes.empty()) {
         sampler.event("volume");
         const auto volume_seed = sampler.next_raw();
-        volume_shadow_seed.store(sampler.next_raw());
-        Var<float> distance = ray_limit;
-        if_(hit.hit, [&] { distance.store(hit.t); });
-        Var<Color> segment_emission = Color{};
+        volume_shadow_seed = sampler.next_raw();
+        Var distance = ray_limit;
+        $if (hit.hit) {
+            distance = hit.t;
+        };
+        Var segment_emission = Color{};
         volume::Collision collision;
         if (!volumes.scattering() && !volumes.emissive())
-            throughput.store(throughput.load() * path_color<Color>(volume::transmittance(
-                volumes, origin.load(), direction.load(), distance.load(), volume_seed, invalid, medium.load(), method,
-                options, spectral)));
+            throughput *= path_color<Color>(volume::transmittance(volumes, origin, direction, distance, volume_seed,
+                                                                  invalid, medium, method, options, spectral));
         else {
             const auto segment = volume::sample_collision_segment(
-                volumes, origin.load(), direction.load(), distance.load(), volume_color(throughput.load()), volume_seed,
-                invalid, medium.load(), queries, events, context.settings.sampler == SamplerKind::Sobol, spectral);
-            throughput.store(path_color<Color>(segment.continuation.throughput.load()));
+                volumes, origin, direction, distance, Float3{throughput}, volume_seed, invalid, medium, queries, events,
+                context.settings.sampler == SamplerKind::Sobol, spectral);
+            throughput = path_color<Color>(segment.continuation.throughput);
             collision = segment.continuation.collision;
-            segment_emission.store(path_color<Color>(segment.source_radiance.load()));
-            if (!volumes.has_emitters()) radiance.store(radiance.load() + (segment_emission.load()));
+            segment_emission = path_color<Color>(segment.source_radiance);
+            if (!volumes.has_emitters()) radiance += segment_emission;
         }
-        if (volumes.has_emitters())
-            radiance.store(radiance.load() + scale_path_color<Color>(segment_emission.load(), emission_mis_weight.load()));
+        if (volumes.has_emitters()) radiance += segment_emission * emission_mis_weight;
         const auto zero_throughput = [&] {
             if constexpr (std::is_same_v<Color, float>)
-                return throughput.load() == 0.f;
+                return throughput == 0.f;
             else
-                return volume::absolute_max_component(throughput.load()) == 0.f;
+                return volume::absolute_max_component(throughput) == 0.f;
         }();
-        if_((invalid.load() != 0u) | zero_throughput, [&] { break_(); });
+        $if (any(invalid != 0u, zero_throughput)) {
+            $break;
+        };
         // The upload summary is conservative physical support. A
         // purely absorbing scene cannot reach this continuation.
         if (volumes.scattering())
-            if_(collision.scattered.load(), [&] {
-                if_(bounce.load() == max_depth, [&] { break_(); });
-                const auto position = origin.load() + scale(direction.load(), collision.distance.load());
-                cone_width.store(cone_width.load() + (collision.distance.load() * cone_spread.load()));
-                cone_spread.store(minimum(cone_spread.load() + 1.f, 2.f));
-                volume::PhaseMixture phase(
-                    volumes,
-                    volume::RayPoint{origin.load(), direction.load(), collision.distance.load(), distance.load()},
-                    medium.load(), false, spectral);
-                if (queries) queries->extinction_queries.store(queries->extinction_queries.load() + (1u));
+            $if (collision.scattered) {
+                $if (bounce == max_depth) {
+                    $break;
+                };
+                const auto position = origin + direction * collision.distance;
+                cone_width += collision.distance * cone_spread;
+                cone_spread = minimum(cone_spread + 1.f, 2.f);
+                volume::PhaseMixture phase(volumes, volume::RayPoint{origin, direction, collision.distance, distance},
+                                           medium, false, spectral);
+                if (queries) queries->extinction_queries += 1u;
                 if (lights.count) {
-                    const auto light = sample_volume_light(lights, light_sampler, scene, position, random.selection_raw,
-                                                           random[dimension(Dimension::light_index)],
-                                                           random[dimension(Dimension::light_u)],
-                                                           random[dimension(Dimension::light_v)], invalid, shutter,
-                                                           spectral);
-                    if_(light.valid.load() & (has_measure(light.pdf.load(), PdfMeasure::SolidAngle) |
-                                              has_measure(light.pdf.load(), PdfMeasure::Discrete)),
-                        [&] {
-                            const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
-                            Var<runes::float3> emitted = light.radiance.load();
-                            if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
-                                if_(light.endpoint.hit.load(), [&] {
-                                    const Ray connection{position, light.wi.load(), Float{0.f}, Float{ray_max}};
-                                    emitted.store(
-                                        scale(emitted.load(), cutout_coverage(scene, materials, light.endpoint.load(),
-                                                                              cone_width.load(), cone_spread.load(),
-                                                                              connection, shutter)));
-                                });
-                            if (connections)
-                                if_(light.finite.load(), [&] {
-                                    connections->direct_connections.store(connections->direct_connections.load() +
-                                                                          (1u));
-                                });
-                            connect_direct_radiance(
-                                scene, materials, volumes, light.shadow.load(), cone_width.load(), cone_spread.load(),
-                                random.shadow_cutout_raw.load(), volume_shadow_seed.load(), medium.load(), invalid,
-                                method, options, shutter, spectral, [&](V3 tr) {
-                                    radiance.store(radiance.load() + scale_path_color<Color>(
-                                        throughput.load() * path_color<Color>(evaluation.value) *
-                                            path_color<Color>(emitted.load()) * path_color<Color>(tr),
-                                        mis_weight(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
-                                });
-                        });
+                    const auto light = sample_volume_light(
+                        lights, light_sampler, scene, position, random.selection_raw,
+                        random[dimension(Dimension::light_index)], random[dimension(Dimension::light_u)],
+                        random[dimension(Dimension::light_v)], invalid, shutter, spectral);
+                    $if (all(light.valid, any(has_measure(light.pdf, PdfMeasure::SolidAngle),
+                                              has_measure(light.pdf, PdfMeasure::Discrete)))) {
+                        const auto evaluation = phase.evaluate(direction, light.wi);
+                        Var emitted = def(light.radiance);
+                        if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
+                            $if (light.endpoint.hit) {
+                                const Ray connection{position, light.wi, Float{0.f}, Float{ray_max}};
+                                emitted *= cutout_coverage(scene, materials, light.endpoint, cone_width, cone_spread,
+                                                           connection, shutter);
+                            };
+                        if (connections)
+                            $if (light.finite) {
+                                connections->direct_connections += 1u;
+                            };
+                        connect_direct_radiance(
+                            scene, materials, volumes, light.shadow, cone_width, cone_spread, random.shadow_cutout_raw,
+                            volume_shadow_seed, medium, invalid, method, options, shutter, spectral, [&](Float3 tr) {
+                                radiance += throughput * path_color<Color>(evaluation.value) *
+                                            path_color<Color>(emitted) * path_color<Color>(tr) *
+                                            (mis_weight(light.pdf, evaluation.pdf) / light.pdf.value);
+                            });
+                    };
                 }
                 if (volumes.has_emitters()) {
                     connect_volume_emitters(
                         volumes, position, sampler, invalid, [&](const auto &light, Var<std::uint32_t> &source_state) {
-                            const auto evaluation = phase.evaluate(direction.load(), light.wi.load());
+                            const auto evaluation = phase.evaluate(direction, light.wi);
                             connect_emission_radiance(
-                                scene, materials, volumes, position, light.wi.load(), cone_width.load(),
-                                cone_spread.load(), medium.load(), source_state, invalid, options.statistics, shutter,
-                                spectral, [&](const auto &emitted) {
-                                    radiance.store(radiance.load() + scale_path_color<Color>(
-                                        throughput.load() * path_color<Color>(evaluation.value) *
-                                            path_color<Color>(emitted),
-                                        mis_weight(light.pdf.load(), evaluation.pdf) / light.pdf.value.load()));
+                                scene, materials, volumes, position, light.wi, cone_width, cone_spread, medium,
+                                source_state, invalid, options.statistics, shutter, spectral, [&](const auto &emitted) {
+                                    radiance += throughput * path_color<Color>(evaluation.value) *
+                                                path_color<Color>(emitted) *
+                                                (mis_weight(light.pdf, evaluation.pdf) / light.pdf.value);
                                 });
                         });
                 }
@@ -138,45 +132,47 @@ void record_volume(const PathContext &context, const PathRecordRefs &record, con
                 // Direct-only volume shading terminates a sampled collision
                 // after next-event estimation. No phase proposal competes with it.
                 if (!multiple_scattering) {
-                    bounce.store(max_depth + 1u);
+                    bounce = max_depth + 1u;
                     return;
                 }
 
                 const auto wi =
-                    phase.sample(direction.load(), random[dimension(Dimension::bsdf_component)],
+                    phase.sample(direction, random[dimension(Dimension::bsdf_component)],
                                  random[dimension(Dimension::bsdf_u)], random[dimension(Dimension::bsdf_v)]);
-                const auto evaluation = phase.evaluate(direction.load(), wi);
-                if_(SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumePhaseSupport,
-                                                !has_measure(evaluation.pdf, PdfMeasure::SolidAngle)),
-                    [&] { break_(); });
-                throughput.store(scale_path_color<Color>(throughput.load() * path_color<Color>(evaluation.value),
-                                                        1.f / evaluation.pdf.value));
+                const auto evaluation = phase.evaluate(direction, wi);
+                $if (SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumePhaseSupport,
+                                                 !has_measure(evaluation.pdf, PdfMeasure::SolidAngle))) {
+                    $break;
+                };
+                throughput = throughput * path_color<Color>(evaluation.value) * (1.f / evaluation.pdf.value);
                 if constexpr (std::is_same_v<Color, float>)
                     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeWeightNonFinite,
-                                                !isfinite(throughput.load()));
+                                                !isfinite(throughput));
                 else
-                    volume::check_tracking_weight(throughput.load(), invalid);
-                if_(invalid.load() != 0u, [&] { break_(); });
+                    volume::check_tracking_weight(throughput, invalid);
+                $if (invalid != 0u) {
+                    $break;
+                };
                 apply_path_roulette(bounce, random, throughput, eta_scale);
-                previous_position.store(position);
+                previous_position = position;
                 state.previous_light_links = 0u;
-                finite_selection_reference.store(Float3{position});
-                previous_pdf.store(evaluation.pdf);
+                finite_selection_reference = Float3{position};
+                previous_pdf = evaluation.pdf;
 
                 if (volumes.has_emitters())
-                    emission_mis_weight.store(power_heuristic(
-                        evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid)));
-                origin.store(position);
-                direction.store(wi);
-                bounce.store(bounce.load() + (1u));
-                continue_();
-            });
+                    emission_mis_weight =
+                        power_heuristic(evaluation.pdf, volume::emission_direction_pdf(volumes, position, wi, invalid));
+                origin = position;
+                direction = wi;
+                bounce += 1u;
+                $continue;
+            };
     }
 }
 
-template void record_volume(const PathContext &, const PathRecordRefs &, const PathStateRefs &, const Hit &, F,
+template void record_volume(const PathContext &, const PathRecordRefs &, const PathStateRefs &, const Hit &, Float,
                             const path_sampling::BounceSamples &, Var<std::uint32_t> &);
-template void record_volume(const PathContext &, const PathRecordRefs &, const BasicPathStateRefs<float> &,
-                            const Hit &, F, const path_sampling::BounceSamples &, Var<std::uint32_t> &);
+template void record_volume(const PathContext &, const PathRecordRefs &, const BasicPathStateRefs<float> &, const Hit &,
+                            Float, const path_sampling::BounceSamples &, Var<std::uint32_t> &);
 
 } // namespace sowilo::path_tracing

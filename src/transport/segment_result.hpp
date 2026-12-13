@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "transport/delta_tracking.hpp"
 #include "transport/statistics.hpp"
 
@@ -15,29 +16,29 @@ struct MediumSegmentResult {
     // Incident-throughput weighted; the caller owns angular emission MIS.
     Var<runes::float3> source_radiance = runes::float3{};
 };
-inline MediumContinuation medium_continuation(const Collision &collision, V3 beta) {
+inline MediumContinuation medium_continuation(const Collision &collision, Float3 beta) {
     MediumContinuation result;
     result.collision = collision;
-    result.throughput.store(beta);
-    if_else(
-        collision.scattered.load(), [&] { result.event.store(static_cast<unsigned>(MediumEvent::Scatter)); },
-        [&] {
-            if_(absolute_max_component(beta) == 0.f,
-                [&] { result.event.store(static_cast<unsigned>(MediumEvent::Terminated)); });
-        });
+    result.throughput = beta;
+    $if (collision.scattered) {
+        result.event = static_cast<unsigned>(MediumEvent::Scatter);
+    } $else {
+        $if (absolute_max_component(beta) == 0.f) {
+            result.event = static_cast<unsigned>(MediumEvent::Terminated);
+        };
+    };
     return result;
 }
-inline MediumSegmentResult sample_collision_segment(const VolumeResources &volumes, V3 origin, V3 direction, F limit,
-                                                    V3 incident, UInt seed, Var<std::uint32_t> &invalid, UInt medium,
-                                                    QueryStatistics *queries = nullptr,
-                                                    TrackingEventStatistics *events = nullptr,
-                                                    bool stratified_first = false,
-                                                    const SpectralContext *spectral = nullptr) {
+inline MediumSegmentResult
+sample_collision_segment(const VolumeResources &volumes, Float3 origin, Float3 direction, Float limit, Float3 incident,
+                         UInt seed, Var<std::uint32_t> &invalid, UInt medium, QueryStatistics *queries = nullptr,
+                         TrackingEventStatistics *events = nullptr, bool stratified_first = false,
+                         const SpectralContext *spectral = nullptr) {
     MediumSegmentResult result;
-    Var<runes::float3> beta = incident;
+    Var beta = incident;
     const auto collision = sample(volumes, origin, direction, limit, beta, seed, invalid, medium,
                                   &result.source_radiance, queries, events, stratified_first, spectral);
-    result.continuation = medium_continuation(collision, beta.load());
+    result.continuation = medium_continuation(collision, beta);
     return result;
 }
 } // namespace sowilo::dsl::volume

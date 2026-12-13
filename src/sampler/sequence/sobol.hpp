@@ -2,7 +2,7 @@
 #include "sampler/sequence/sobol_directions.hpp"
 #include <array>
 #include <cstdint>
-#include <runes/dsl.hpp>
+#include "core/shader.hpp"
 #include <runes/runtime.hpp>
 
 namespace sowilo::sampling {
@@ -96,22 +96,19 @@ class SobolSampler {
 
     [[nodiscard]] runes::UInt next_raw() {
         using namespace runes;
-        Var<std::uint32_t> word = 0u;
-        if_else(
-            dimension_.load() < sampling::sobol_dimensions,
-            [&] {
-                word.store(sampling::sobol_hash(pixel_.load(), dimension_.load(), seed_.load(), UInt{high_}));
-                for_(0u, 32u, 1u, [&](UInt bit) {
-                    if_(((sample_.load() >> bit) & 1u) != 0u,
-                        [&] { word.store(word.load() ^ directions_->read(dimension_.load() * 32u + bit)); });
-                });
-            },
-            [&] {
-                word.store(
-                    sampling::sobol_hash(pixel_.load(), sample_.load(), dimension_.load(), UInt{seed_.load() ^ high_}));
-            });
-        dimension_.store(dimension_.load() + 1u);
-        return word.load();
+        Var word = 0u;
+        $if (dimension_ < sampling::sobol_dimensions) {
+            word = sampling::sobol_hash(UInt{pixel_}, UInt{dimension_}, UInt{seed_}, UInt{high_});
+            $for (bit, 32u) {
+                $if (((sample_ >> bit) & 1u) != 0u) {
+                    word ^= directions_->read(dimension_ * 32u + bit);
+                };
+            };
+        } $else {
+            word = sampling::sobol_hash(UInt{pixel_}, UInt{sample_}, UInt{dimension_}, UInt{seed_ ^ high_});
+        };
+        dimension_ += 1u;
+        return word;
     }
 };
 

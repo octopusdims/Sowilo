@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "medium/data_view.hpp"
 
 namespace sowilo::dsl::volume {
@@ -6,97 +7,101 @@ struct RuntimeControlCell {
     Var<std::uint32_t> index = 0u;
     Var<runes::float3> lower = runes::float3{}, upper = runes::float3{};
 };
-inline Float runtime_forward(F p, F d) {
-    Var<float> q = p;
-    if_(d > 0.f, [&] {
-        q.store(next_float_up(q.load()));
-        if_(q.load() == 0.f, [&] { q.store(0x1p-126f); });
-    });
-    if_(d < 0.f, [&] {
-        q.store(next_float_down(q.load()));
-        if_(q.load() == 0.f, [&] { q.store(-0x1p-126f); });
-    });
-    return q.load();
+inline Float runtime_forward(Float p, Float d) {
+    Var q = p;
+    $if (d > 0.f) {
+        q = next_float_up(q);
+        $if (q == 0.f) {
+            q = 0x1p-126f;
+        };
+    };
+    $if (d < 0.f) {
+        q = next_float_down(q);
+        $if (q == 0.f) {
+            q = -0x1p-126f;
+        };
+    };
+    return q;
 }
-inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, V3 origin, V3 direction, F t,
+inline RuntimeControlCell runtime_control_cell(const MediumDataView &region, Float3 origin, Float3 direction, Float t,
                                                Var<std::uint32_t> *depth = nullptr) {
     RuntimeControlCell result;
-    result.lower.store(region.medium.control_lower);
-    result.upper.store(region.medium.control_upper);
-    const auto p = origin + scale(direction, t);
-    const auto q = make_float3(runtime_forward(p.x, direction.x),
-                               runtime_forward(p.y, direction.y),
+    result.lower = region.medium.control_lower;
+    result.upper = region.medium.control_upper;
+    const auto p = origin + direction * t;
+    const auto q = make_float3(runtime_forward(p.x, direction.x), runtime_forward(p.y, direction.y),
                                runtime_forward(p.z, direction.z));
-    Var<MediumCell> node = region.cell(result.index.load());
-    while_([&] { return node.children != 0u; },
-           [&] {
-               const auto mid = scale(result.lower.load() + result.upper.load(), .5f);
-               Var<std::uint32_t> child = 0u;
-               Var<float> lx = result.lower.load().x, ly = result.lower.load().y,
-                          lz = result.lower.load().z;
-               Var<float> hx = result.upper.load().x, hy = result.upper.load().y,
-                          hz = result.upper.load().z;
-               if_else(
-                   q.x >= mid.x,
-                   [&] {
-                       child.store(child.load() + (4u));
-                       lx.store(mid.x);
-                   },
-                   [&] { hx.store(mid.x); });
-               if_else(
-                   q.y >= mid.y,
-                   [&] {
-                       child.store(child.load() + (2u));
-                       ly.store(mid.y);
-                   },
-                   [&] { hy.store(mid.y); });
-               if_else(
-                   q.z >= mid.z,
-                   [&] {
-                       child.store(child.load() + (1u));
-                       lz.store(mid.z);
-                   },
-                   [&] { hz.store(mid.z); });
-               result.lower.store(make_float3(lx.load(), ly.load(), lz.load()));
-               result.upper.store(make_float3(hx.load(), hy.load(), hz.load()));
-               result.index.store(node.children + child.load());
-               node.store(region.cell(result.index.load()));
-               if (depth) depth->store(depth->load() + 1u);
-           });
+    Var node = region.cell(result.index);
+    $while (node.children != 0u) {
+        const auto mid = (result.lower + result.upper) * .5f;
+        Var child = 0u;
+        Var lx = result.lower.x, ly = result.lower.y, lz = result.lower.z;
+        Var hx = result.upper.x, hy = result.upper.y, hz = result.upper.z;
+        $if (q.x >= mid.x) {
+            child += 4u;
+            lx = mid.x;
+        } $else {
+            hx = mid.x;
+        };
+        $if (q.y >= mid.y) {
+            child += 2u;
+            ly = mid.y;
+        } $else {
+            hy = mid.y;
+        };
+        $if (q.z >= mid.z) {
+            child += 1u;
+            lz = mid.z;
+        } $else {
+            hz = mid.z;
+        };
+        result.lower = make_float3(lx, ly, lz);
+        result.upper = make_float3(hx, hy, hz);
+        result.index = node.children + child;
+        node = region.cell(result.index);
+        if (depth) *depth += 1u;
+    };
     return result;
 }
 
 // Find the first represented t after begin whose strict FP32 ray coordinate
 // lies outside this closed, outward-expanded forward face. Before that t,
 // every point sample is covered by the selected cell's trilinear stencil.
-inline Float certified_spectral_cell_exit(F origin, F direction, F face, F begin, F limit,
+inline Float certified_spectral_cell_exit(Float origin, Float direction, Float face, Float begin, Float limit,
                                           Var<std::uint32_t> *fallbacks = nullptr) {
-    const auto crosses = [&](F t) {
+    const auto crosses = [&](Float t) {
         const auto position = origin + direction * t;
-        return ((direction > 0.f) & (position > face)) | ((direction < 0.f) & (position < face));
+        return any(all(direction > 0.f, position > face), all(direction < 0.f, position < face));
     };
-    Var<float> result = limit;
-    if_((limit > begin) & crosses(limit), [&] {
+    Var result = limit;
+    $if (all(limit > begin, crosses(limit))) {
         const auto estimate = clamp((face - origin) / direction, next_float_up(begin), limit);
         const auto estimate_crosses = crosses(estimate);
-        if_else(
-            estimate_crosses & !crosses(next_float_down(estimate)), [&] { result.store(estimate); },
-            [&] {
-                if (fallbacks) fallbacks->store(fallbacks->load() + 1u);
-                // Nonnegative finite floats are ordered by their unsigned bits.
-                // The limit is already known to cross, even if the quotient rounded early.
-                Var<std::uint32_t> lo = bitcast<std::uint32_t>(begin) & 0x7fffffffu;
-                Var<std::uint32_t> hi = bitcast<std::uint32_t>(limit);
-                const auto estimate_bits = bitcast<std::uint32_t>(estimate) & 0x7fffffffu;
-                if_else(estimate_crosses, [&] { hi.store(estimate_bits); }, [&] { lo.store(estimate_bits); });
-                while_([&] { return hi.load() - lo.load() > 1u; },
-                       [&] {
-                           const auto mid = lo.load() + (hi.load() - lo.load()) / 2u;
-                           if_else(crosses(bitcast<float>(mid)), [&] { hi.store(mid); }, [&] { lo.store(mid); });
-                       });
-                result.store(bitcast<float>(hi.load()));
-            });
-    });
-    return result.load();
+        $if (all(estimate_crosses, !crosses(next_float_down(estimate)))) {
+            result = estimate;
+        } $else {
+            if (fallbacks) *fallbacks += 1u;
+            // Nonnegative finite floats are ordered by their unsigned bits.
+            // The limit is already known to cross, even if the quotient rounded early.
+            Var<std::uint32_t> lo = bitcast<std::uint32_t>(begin) & 0x7fffffffu;
+            Var hi = bitcast<std::uint32_t>(limit);
+            const auto estimate_bits = bitcast<std::uint32_t>(estimate) & 0x7fffffffu;
+            $if (estimate_crosses) {
+                hi = estimate_bits;
+            } $else {
+                lo = estimate_bits;
+            };
+            $while (hi - lo > 1u) {
+                const auto mid = lo + (hi - lo) / 2u;
+                $if (crosses(bitcast<float>(mid))) {
+                    hi = mid;
+                } $else {
+                    lo = mid;
+                };
+            };
+            result = bitcast<float>(hi);
+        };
+    };
+    return result;
 }
 } // namespace sowilo::dsl::volume

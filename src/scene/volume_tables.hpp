@@ -44,13 +44,13 @@ struct TableRegion : MediumDataView {
     Value<VolumeRegion> record;
 
   private:
-    TableRegion(const VolumeTables &tables, U index, Value<VolumeRegion> value)
+    TableRegion(const VolumeTables &tables, UInt index, Value<VolumeRegion> value)
         : MediumDataView{tables, value.medium}, id(index), record(value) {}
 
   public:
-    explicit TableRegion(const VolumeTables &tables, U index)
+    explicit TableRegion(const VolumeTables &tables, UInt index)
         : TableRegion(tables, index, tables.regions->read(index)) {}
-    Float3 to_local(V3 p, bool point = true) const { return table_transform(record.world_to_local, p, point); }
-    Float3 to_world(V3 p, bool point = true) const { return table_transform(record.local_to_world, p, point); }
+    Float3 to_local(Float3 p, bool point = true) const { return table_transform(record.world_to_local, p, point); }
+    Float3 to_world(Float3 p, bool point = true) const { return table_transform(record.local_to_world, p, point); }
 };
 } // namespace sowilo::dsl::volume

@@ -16,7 +16,7 @@ class PhaseMixture {
     Var<float> proposal_scale = 0.f, proposal_total = 0.f;
     Var<float> proposal_moment = 0.f;
     bool prepare_proposal_moment_;
-    void add(const ReferenceVolume &v, V3 local, F density) {
+    void add(const ReferenceVolume &v, Float3 local, Float density) {
         const auto coefficient = scattering_at(v, local, density);
         total.store(total.load() + coefficient);
         proposal_scale.store(maximum(proposal_scale.load(), maximum_component(coefficient)));
@@ -66,7 +66,7 @@ class PhaseMixture {
         }
         prepare_proposal();
     }
-    PhaseMixture(const ReferenceVolumes &volumes, V3 position, const UInt &medium = UInt{0u},
+    PhaseMixture(const ReferenceVolumes &volumes, Float3 position, const UInt &medium = UInt{0u},
                  bool prepare_proposal_moment = false)
         : prepare_proposal_moment_(prepare_proposal_moment) {
         for (const auto &v : volumes.regions) {
@@ -94,7 +94,7 @@ class PhaseMixture {
             if_(proposal_total.load() > 0.f, [&] { result.store(proposal_moment.load() / proposal_total.load()); });
         return result.load();
     }
-    Evaluation evaluate(V3 w, V3 wi) const {
+    Evaluation evaluate(Float3 w, Float3 wi) const {
         Var<runes::float3> sum = runes::float3{};
         Var<float> pdf = 0.f;
         for (unsigned i = 0; i < scattering.size(); ++i) {
@@ -108,7 +108,7 @@ class PhaseMixture {
         if_(proposal_total.load() > 0.f, [&] { density.store(pdf.load() / proposal_total.load()); });
         return {sum.load(), solid_angle_pdf(density.load())};
     }
-    Float3 sample(V3 w, F component, F u, F v) const {
+    Float3 sample(Float3 w, Float component, Float u, Float v) const {
         Var<float> selection = component * proposal_total.load(), g = 0.f;
         Var<bool> chosen = false;
         for (unsigned i = 0; i < scattering.size(); ++i) {

@@ -18,7 +18,7 @@ constexpr unsigned invalid = ~0u;
 void check(bool value, const std::string &message) {
     if (!value) throw std::runtime_error(message);
 }
-template <class F> void rejects(F call, const char *message) {
+template <class Float> void rejects(Float call, const char *message) {
     bool rejected = false;
     try {
         call();
@@ -230,7 +230,7 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
         const auto medium = identities.read(query);
         const auto width = stride.value();
         Var<std::uint32_t> bounds_tests = 0u, leaf_visits = 0u;
-        auto visitor = [&](UInt id, F begin, F end) {
+        auto visitor = [&](UInt id, Float begin, Float end) {
             const auto index = query * width + id;
             visited.write(index, visited.read(index) + 1u);
             intervals.write(index, make_float2(begin, end));
@@ -409,7 +409,7 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
         Var<std::uint32_t> chosen = invalid, bounds_tests = 0u, leaf_visits = 0u;
         visit_aggregate_ray(
             aggregate, xyz(origin), xyz(direction), extract<3>(origin), identities.read(query),
-            [&](UInt id, F entry, F) {
+            [&](UInt id, Float entry, Float) {
                 if_((entry < nearest.load()) | ((entry == nearest.load()) & (id < chosen.load())), [&] {
                     nearest.store(entry);
                     chosen.store(id);
@@ -460,7 +460,7 @@ void groups_and_empty(Device &device) {
         Var<std::uint32_t> callbacks = 0u;
         const VolumeAggregateResources absent;
         visit_aggregate_ray(absent, Float3{float3{}}, Float3{float3{1, 0, 0}}, Float{1.f}, UInt{0u},
-                            [&](UInt, F, F) { callbacks.store(callbacks.load() + (1u)); });
+                            [&](UInt, Float, Float) { callbacks.store(callbacks.load() + (1u)); });
         visit_aggregate_point(absent, Float3{float3{}}, UInt{0u},
                               [&](UInt) { callbacks.store(callbacks.load() + (1u)); });
         out.write(0u, callbacks.load());
@@ -665,7 +665,7 @@ void conservative_local_frames(Device &device) {
             using namespace sowilo::dsl;
             using namespace sowilo::dsl::volume;
             const Float3 origin = (test.origin), direction = (test.direction);
-            auto local = [&](V3 p, bool point) {
+            auto local = [&](Float3 p, bool point) {
                 auto row = [&](unsigned r) {
                     Var<float> value = extract<0>(p) * test.world_to_local(r, 0) +
                                        extract<1>(p) * test.world_to_local(r, 1) +
@@ -678,7 +678,7 @@ void conservative_local_frames(Device &device) {
             const auto o = local(origin, true), d = local(direction, false);
             Var<float> enter = 0.f, exit = test.limit;
             Var<bool> hit = true;
-            auto narrow = [&](F p, F w, float lo, float hi) {
+            auto narrow = [&](Float p, Float w, float lo, float hi) {
                 if_else(
                     w == 0.f, [&] { hit.store(hit.load() & (p >= lo) & (p <= hi)); },
                     [&] {
@@ -696,10 +696,10 @@ void conservative_local_frames(Device &device) {
             // These are [t,t] broad queries of the original world ray. The
             // independent narrow calculation never reconstructs a world point.
             visit_aggregate_ray(
-                aggregate, origin, direction, t, UInt{0u}, [&](UInt, F, F) { covered.store(covered.load() + (1u)); },
+                aggregate, origin, direction, t, UInt{0u}, [&](UInt, Float, Float) { covered.store(covered.load() + (1u)); },
                 nullptr, nullptr, t);
             visit_aggregate_ray(
-                plain, origin, direction, t, UInt{0u}, [&](UInt, F, F) { lost.store(lost.load() + (1u)); }, nullptr,
+                plain, origin, direction, t, UInt{0u}, [&](UInt, Float, Float) { lost.store(lost.load() + (1u)); }, nullptr,
                 nullptr, t);
             visit_aggregate_point(aggregate, Float3{(test.point)}, UInt{0u},
                                   [&](UInt) { point_covered.store(point_covered.load() + (1u)); });

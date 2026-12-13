@@ -2,7 +2,7 @@
 #include "film/dither.hpp"
 #include "film/resolve.hpp"
 #include "core/runes.hpp"
-#include <runes/dsl.hpp>
+#include "core/shader.hpp"
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -13,25 +13,29 @@ namespace {
 auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::Float spp_residual,
              runes::Float exposure, runes::Bool reinhard, runes::Float noise) {
     using namespace runes;
-    Var<float> result = 0.f;
+    Var result = 0.f;
     // Correct the quotient using both the accumulated residual and the exact
     // uint32 sample count's residual, without requiring native FP64 support.
     const auto average = sowilo::dsl::resolve_channel(sum, residual, spp, spp_residual);
-    if_(average > 0.f, [&] {
+    $if (average > 0.f) {
         // Log space avoids overflowing the exposure scale or the HDR product.
         // Values outside this range already quantize to black or white.
         const auto z = log2(average) + exposure;
-        Var<float> mapped = 0.f;
-        if_else(
-            reinhard, [&] { mapped.store(1.f / (1.f + exp2(-clamp(z, -32.f, 32.f)))); },
-            [&] { mapped.store(exp2(clamp(z, -32.f, 0.f))); });
-        Var<float> srgb = 0.f;
-        if_else(
-            mapped.load() <= .0031308f, [&] { srgb.store(mapped.load() * 12.92f); },
-            [&] { srgb.store(1.055f * pow(mapped.load(), 1.f / 2.4f) - .055f); });
-        result.store(clamp(floor(clamp(srgb.load(), 0.f, 1.f) * 255.f + .5f + noise), 0.f, 255.f) / 255.f);
-    });
-    return result.load();
+        Var mapped = 0.f;
+        $if (reinhard) {
+            mapped = 1.f / (1.f + exp2(-clamp(z, -32.f, 32.f)));
+        } $else {
+            mapped = exp2(clamp(z, -32.f, 0.f));
+        };
+        Var srgb = 0.f;
+        $if (mapped <= .0031308f) {
+            srgb = mapped * 12.92f;
+        } $else {
+            srgb = 1.055f * pow(mapped, 1.f / 2.4f) - .055f;
+        };
+        result = clamp(floor(clamp(srgb, 0.f, 1.f) * 255.f + .5f + noise), 0.f, 255.f) / 255.f;
+    };
+    return def(result);
 }
 } // namespace
 struct Display::Impl {

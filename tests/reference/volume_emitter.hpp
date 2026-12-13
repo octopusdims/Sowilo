@@ -12,7 +12,7 @@ namespace sowilo::dsl::volume::reference {
 // q_omega(w) = integral q_V(x+t*w) t^2 dt.
 // Every overlapping cell/emitter contributes. Neither a sampled endpoint PDF
 // nor q_V*r^2 at one point is a solid-angle PDF suitable for angular MIS.
-inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, V3 reference, V3 wi, Var<std::uint32_t> &invalid) {
+inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, Float3 reference, Float3 wi, Var<std::uint32_t> &invalid) {
     Var<float> pdf = 0.f;
     for (const auto &emitter : volumes.emitters) {
         const auto origin = transformed(emitter.world_to_unit, reference, true);
@@ -24,7 +24,7 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, V3 reference,
                 const auto d = scale(local_direction, 1.f / rate);
                 Var<float> enter = 0.f, exit = ray_max;
                 Var<bool> intersects = true;
-                auto axis = [&](F p, F w) {
+                auto axis = [&](Float p, Float w) {
                     if_else(
                         w == 0.f, [&] { if_((p < 0.f) | (p > 1.f), [&] { intersects.store(false); }); },
                         [&] {
@@ -55,7 +55,7 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, V3 reference,
                                    [&] {
                                        const auto mid = scale(lo.load() + hi.load(), .5f);
                                        Var<std::uint32_t> child = 0u;
-                                       auto high = [&](F p, F m, F w) { return (p > m) | ((p == m) & (w >= 0.f)); };
+                                       auto high = [&](Float p, Float m, Float w) { return (p > m) | ((p == m) & (w >= 0.f)); };
                                        if_(high(extract<0>(p), extract<0>(mid), extract<0>(d)),
                                            [&] { child.store(child.load() + (4u)); });
                                        if_(high(extract<1>(p), extract<1>(mid), extract<1>(d)),
@@ -67,7 +67,7 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, V3 reference,
                                        node.store(emitter.nodes->read(index.load()));
                                    });
                             Var<float> end = exit.load();
-                            auto end_axis = [&](F p, F w, F a, F b) {
+                            auto end_axis = [&](Float p, Float w, Float a, Float b) {
                                 if_(w > 0.f, [&] { end.store(minimum(end.load(), (b - p) / w)); });
                                 if_(w < 0.f, [&] { end.store(minimum(end.load(), (a - p) / w)); });
                             };
@@ -92,7 +92,7 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, V3 reference,
     return solid_angle_pdf(pdf.load());
 }
 
-inline EmissionDirectionSample sample_emission_direction(const ReferenceVolumes &volumes, V3 reference,
+inline EmissionDirectionSample sample_emission_direction(const ReferenceVolumes &volumes, Float3 reference,
                                                          Var<std::uint32_t> &state, Var<std::uint32_t> &invalid) {
     EmissionDirectionSample result;
     const auto choice = random(state), x = random(state), y = random(state), z = random(state);

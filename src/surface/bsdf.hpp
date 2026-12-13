@@ -17,7 +17,8 @@
 
 namespace sowilo::dsl {
 namespace bsdf_detail {
-template <MaterialKind Kind> Evaluation evaluate(const BsdfParameters &m, const Surface &s, V3 wi, TransportMode mode) {
+template <MaterialKind Kind>
+Evaluation evaluate(const BsdfParameters &m, const Surface &s, Float3 wi, TransportMode mode) {
     if constexpr (Kind == MaterialKind::Matte)
         return evaluate_matte(m, s, wi, mode);
     else if constexpr (Kind == MaterialKind::Plastic)
@@ -36,7 +37,7 @@ template <MaterialKind Kind> Evaluation evaluate(const BsdfParameters &m, const 
     }
 }
 template <MaterialKind Kind>
-Scatter sample(const BsdfParameters &m, const Surface &s, F component, F u, F v, TransportMode mode) {
+Scatter sample(const BsdfParameters &m, const Surface &s, Float component, Float u, Float v, TransportMode mode) {
     if constexpr (Kind == MaterialKind::Matte)
         return sample_matte(m, s, u, v, mode);
     else if constexpr (Kind == MaterialKind::Plastic)
@@ -84,20 +85,22 @@ template <MaterialKind Kind> const auto &sampler(TransportMode mode) {
 }
 } // namespace bsdf_detail
 
-inline Evaluation evaluate_bsdf(const BsdfParameters &material, const Surface &surface, V3 wi,
+inline Evaluation evaluate_bsdf(const BsdfParameters &material, const Surface &surface, Float3 wi,
                                 TransportMode mode = TransportMode::Radiance,
                                 const runes::DispatchCandidates &candidates = {}) {
     using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission, DielectricDiffuseTransmission, Principled>(
+    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission, DielectricDiffuseTransmission,
+                    Principled>(
         material.kind, candidates, [] { return Evaluation{}; },
         [&]<auto Kind> { return bsdf_detail::evaluator<Kind>(mode)(material, surface, wi); });
 }
 
-inline Scatter sample_bsdf(const BsdfParameters &material, const Surface &surface, F component, F u, F v,
+inline Scatter sample_bsdf(const BsdfParameters &material, const Surface &surface, Float component, Float u, Float v,
                            TransportMode mode = TransportMode::Radiance,
                            const runes::DispatchCandidates &candidates = {}) {
     using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission, DielectricDiffuseTransmission, Principled>(
+    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission,
+                    DielectricDiffuseTransmission, Principled>(
         material.kind, candidates, [] { return Scatter{}; },
         [&]<auto Kind> { return bsdf_detail::sampler<Kind>(mode)(material, surface, component, u, v); });
 }

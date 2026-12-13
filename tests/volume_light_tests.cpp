@@ -622,7 +622,7 @@ void grid_sources(Device &device, unsigned count) {
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u, state = sampling::pcg_hash(id + 133u);
         const Float3 w = float3{0, 0, 1};
-        auto integral = [&](const VolumeResources &v, V3 o, F length) {
+        auto integral = [&](const VolumeResources &v, Float3 o, Float length) {
             Var<runes::float3> beta = float3{1, 1, 1};
             return volume::emission_integral(v, o, w, length, beta, sampling::pcg_step(state), invalid);
         };

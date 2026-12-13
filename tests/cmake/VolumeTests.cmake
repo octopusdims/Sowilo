@@ -68,7 +68,7 @@ file(GLOB scene_query_headers CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/
 list(APPEND volume_headers ${scene_query_headers})
 add_library(sowilo_scene_volume_headers OBJECT)
 set_target_properties(sowilo_scene_volume_headers PROPERTIES UNITY_BUILD OFF DISABLE_PRECOMPILE_HEADERS ON)
-target_link_libraries(sowilo_scene_volume_headers PRIVATE sowilo_core Runes::Runtime)
+target_link_libraries(sowilo_scene_volume_headers PRIVATE sowilo_shader)
 foreach(header IN LISTS volume_headers)
     string(REPLACE "/" "_" header_name "${header}")
     set(header_check "${PROJECT_BINARY_DIR}/generated/scene_volume_headers/${header_name}.cpp")

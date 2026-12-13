@@ -217,9 +217,9 @@ def main() -> int:
                 errors.append(f"CPU target transitive dependency: {' -> '.join(trail)}")
             pending.extend((dep, trail + [dep]) for dep in targets.get(current, ()))
     independent_targets = {
-        "sowilo_sampler": {"sowilo_core"},
-        "sowilo_light_sampler": {"sowilo_core"},
-        "sowilo_filter_sampler": {"sowilo_core"},
+        "sowilo_sampler": {"sowilo_core", "sowilo_shader"},
+        "sowilo_light_sampler": {"sowilo_core", "sowilo_shader"},
+        "sowilo_filter_sampler": {"sowilo_core", "sowilo_shader"},
     }
     for start, allowed in independent_targets.items():
         pending, seen = list(targets.get(start, ())), set()

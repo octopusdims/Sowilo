@@ -1,25 +1,29 @@
 #pragma once
+#include "core/shader.hpp"
 #include "core/dsl_math.hpp"
 
 namespace sowilo::dsl::volume {
-inline Float3 safe_divide(V3 numerator, V3 denominator) {
-    auto component = [&](F n, F d) {
-        Var<float> v = 0.f;
-        if_(d > 0.f, [&] { v.store(n / d); });
-        return v.load();
+inline Float3 safe_divide(Float3 numerator, Float3 denominator) {
+    auto component = [&](Float n, Float d) {
+        Var v = 0.f;
+        $if (d > 0.f) {
+            v = n / d;
+        };
+        return def(v);
     };
-    return make_float3(component(numerator.x, denominator.x),
-                       component(numerator.y, denominator.y),
+    return make_float3(component(numerator.x, denominator.x), component(numerator.y, denominator.y),
                        component(numerator.z, denominator.z));
 }
 // Propagation directions: positive g scatters forward. Stable inverse CDF at g=0.
-inline Float phase(V3 incoming, V3 outgoing, F g) {
+inline Float phase(Float3 incoming, Float3 outgoing, Float g) {
     const auto c = clamp(dot3(incoming, outgoing), -1.f, 1.f);
-    Var<float> d = (1.f - g) * (1.f - g) + 2.f * g * (1.f - c);
-    if_(g < 0.f, [&] { d.store((1.f + g) * (1.f + g) - 2.f * g * (1.f + c)); });
-    return (1.f - g) * (1.f + g) / (4.f * pi * d.load() * sqrt(d.load()));
+    Var d = (1.f - g) * (1.f - g) + 2.f * g * (1.f - c);
+    $if (g < 0.f) {
+        d = (1.f + g) * (1.f + g) - 2.f * g * (1.f + c);
+    };
+    return (1.f - g) * (1.f + g) / (4.f * pi * d * sqrt(d));
 }
-inline Float3 sample_phase(V3 w, F g, F u, F v) {
+inline Float3 sample_phase(Float3 w, Float g, Float u, Float v) {
     const auto t = 2.f * u - 1.f, d = 1.f + g * t;
     const auto c = clamp((t * (1.f + g * g) + .5f * g * (3.f + t * t + g * g * (t * t - 1.f))) / (d * d), -1.f, 1.f);
     const auto s = sqrt(maximum(1.f - c * c, 0.f)), phi = 2.f * pi * v;

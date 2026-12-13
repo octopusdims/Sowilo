@@ -46,17 +46,17 @@ ReferenceField bind_field(const ReferenceField &, const Mat4 &query_to_material)
 } // namespace sowilo
 
 namespace sowilo::dsl::volume {
-inline Float3 field_transformed(const Mat4 &m, V3 p) {
+inline Float3 field_transformed(const Mat4 &m, Float3 p) {
     auto row = [&](unsigned r) {
         return extract<0>(p) * m(r, 0) + extract<1>(p) * m(r, 1) + extract<2>(p) * m(r, 2) + m(r, 3);
     };
     return make_float3(row(0), row(1), row(2));
 }
-inline Float3 field_clamp(V3 value, Vec3 lower, Vec3 upper) {
+inline Float3 field_clamp(Float3 value, Vec3 lower, Vec3 upper) {
     return make_float3(clamp(extract<0>(value), lower[0], upper[0]), clamp(extract<1>(value), lower[1], upper[1]),
                        clamp(extract<2>(value), lower[2], upper[2]));
 }
-template <class Point> inline Float3 field_ramp(F input, const std::vector<Point> &points) {
+template <class Point> inline Float3 field_ramp(Float input, const std::vector<Point> &points) {
     auto value = [](const Point &point) {
         if constexpr (std::is_same_v<Point, ScalarRampPoint>)
             return Vec3{point.value, point.value, point.value};
@@ -85,7 +85,7 @@ template <class Point> inline Float3 field_ramp(F input, const std::vector<Point
 // Material-local coordinates by default, or the query frame selected by
 // bind_field(). Region/field/grid transforms are kept
 // explicit, and attribute backgrounds remain valid outside their active voxels.
-inline Float3 field_value(const ReferenceField &field, V3 material_point) {
+inline Float3 field_value(const ReferenceField &field, Float3 material_point) {
     if (field.constant) return Float3{(field.constant_value)};
     if (!field.expression || field.expression->nodes.empty())
         throw std::invalid_argument("reference volume field has no prepared expression");
@@ -132,7 +132,7 @@ inline Float3 field_value(const ReferenceField &field, V3 material_point) {
     }
     return values.back();
 }
-inline Float field_scalar(const ReferenceField &field, V3 material_point) {
+inline Float field_scalar(const ReferenceField &field, Float3 material_point) {
     if (field.type != VolumeFieldType::Scalar) throw std::invalid_argument("reference volume field is not scalar");
     return Float{extract<0>(field_value(field, material_point))};
 }

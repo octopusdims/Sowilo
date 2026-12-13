@@ -44,8 +44,8 @@ struct FiniteLightEndpoint {
 
 inline FiniteLightEndpoint sample_finite_light_endpoint(const LightResources &lights,
                                                         const PreparedLightSampler &sampler,
-                                                        const GeometryResources &scene, V3 selection_reference,
-                                                        U selection, F u, F v, const runes::Float *shutter = nullptr) {
+                                                        const GeometryResources &scene, Float3 selection_reference,
+                                                        UInt selection, Float u, Float v, const runes::Float *shutter = nullptr) {
     FiniteLightEndpoint result;
     if (!lights.count) return result;
     const auto selected = sample_light_source(sampler, selection_reference, selection);
@@ -147,7 +147,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
     return result;
 }
 
-inline DirectLightSample evaluate_finite_endpoint(V3 receiver, const FiniteLightEndpoint &endpoint,
+inline DirectLightSample evaluate_finite_endpoint(Float3 receiver, const FiniteLightEndpoint &endpoint,
                                                   Var<std::uint32_t> &invalid) {
     const Surface reference{Float3{receiver},
                             Float3{runes::float3{}},

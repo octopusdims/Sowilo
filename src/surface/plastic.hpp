@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 
 #include "surface/fresnel.hpp"
 #include "surface/microfacet.hpp"
@@ -6,28 +7,30 @@
 
 namespace sowilo::dsl {
 
-inline Float substrate_probability(const BsdfParameters &m, F cosine_o) {
+inline Float substrate_probability(const BsdfParameters &m, Float cosine_o) {
     auto fresnel = dielectric_fresnel(cosine_o, m.eta);
     auto absorption = (m.absorption.x + m.absorption.y + m.absorption.z) / 3.f;
     auto average_t = exp(-2.f * absorption * m.thickness);
     auto color = (m.color.x + m.color.y + m.color.z) / 3.f;
     auto diffuse = maximum(color * average_t * (1.f - fresnel), 0.f);
     auto total = diffuse + fresnel;
-    Var<float> probability = 0.f;
-    if_(total > 0.f, [&] { probability.store(diffuse / total); });
-    return probability.load();
+    Var probability = 0.f;
+    $if (total > 0.f) {
+        probability = diffuse / total;
+    };
+    return probability;
 }
 
-inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surface, V3 wi,
+inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surface, Float3 wi,
                                    TransportMode mode = TransportMode::Radiance) {
     auto frame = microfacet_frame(surface, m);
     auto wo_l = frame.local(surface.wo);
     auto wi_l = frame.local(wi);
     auto co = wo_l.z;
     auto ci = wi_l.z;
-    Var<runes::float3> f = runes::float3{};
-    Var<float> pdf = 0.f;
-    if_((co > 1e-8f) & (ci > 1e-8f) & reflection_hemisphere(surface, wi), [&] {
+    Var f = runes::float3{};
+    Var pdf = 0.f;
+    $if (all(co > 1e-8f, ci > 1e-8f, reflection_hemisphere(surface, wi))) {
         auto wm = normalized(wo_l + wi_l);
         auto wo_wm = maximum(absolute(dot3(wo_l, wm)), 1e-8f);
         auto d = ggx_D(wm, m.alpha, alpha_y(m));
@@ -37,44 +40,44 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
         auto fi = dielectric_fresnel(ci, m.eta);
         auto fo = dielectric_fresnel(co, m.eta);
         auto fdr = diffuse_fresnel(m.eta);
-        auto compensation = make_float3(1.f / maximum(1.f - m.color.x * fdr, 1e-4f),
-                                        1.f / maximum(1.f - m.color.y * fdr, 1e-4f),
-                                        1.f / maximum(1.f - m.color.z * fdr, 1e-4f));
+        auto compensation =
+            make_float3(1.f / maximum(1.f - m.color.x * fdr, 1e-4f), 1.f / maximum(1.f - m.color.y * fdr, 1e-4f),
+                        1.f / maximum(1.f - m.color.z * fdr, 1e-4f));
         auto path = m.thickness * (1.f / maximum(co, 1e-6f) + 1.f / maximum(ci, 1e-6f));
-        auto attenuation = exp(scale(m.absorption, -path));
-        auto substrate = scale(m.color * compensation * attenuation, (1.f - fi) * (1.f - fo) / (m.eta * m.eta * pi));
-        f.store(splat(coat) + substrate);
+        auto attenuation = exp(m.absorption * -path);
+        auto substrate = m.color * compensation * attenuation * ((1.f - fi) * (1.f - fo) / (m.eta * m.eta * pi));
+        f = coat + substrate;
         auto p_diffuse = substrate_probability(m, co);
         auto p_coat = d * go / (4.f * co);
-        pdf.store((1.f - p_diffuse) * p_coat + p_diffuse * ci / pi);
-        f.store(scale(f.load(), shading_correction(surface, wi, mode)));
-    });
-    return {f.load(), solid_angle_pdf(pdf.load())};
+        pdf = (1.f - p_diffuse) * p_coat + p_diffuse * ci / pi;
+        f *= shading_correction(surface, wi, mode);
+    };
+    return {f, solid_angle_pdf(pdf)};
 }
 
-inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, F component, F u, F v,
+inline Scatter sample_plastic(const BsdfParameters &m, const Surface &surface, Float component, Float u, Float v,
                               TransportMode mode = TransportMode::Radiance) {
     auto frame = microfacet_frame(surface, m);
     auto wo = frame.local(surface.wo);
-    Var<sowilo::Scatter> result{null_scatter()};
-    if_(wo.z > 1e-8f, [&] {
-        Var<runes::float3> wi_local = cosine_hemisphere(u, v);
+    Var result = null_scatter();
+    $if (wo.z > 1e-8f) {
+        Var wi_local = cosine_hemisphere(u, v);
         auto probability = substrate_probability(m, wo.z);
-        if_(component >= probability, [&] {
+        $if (component >= probability) {
             auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
-            wi_local.store(normalized(scale(wm, 2.f * dot3(wo, wm)) - wo));
-        });
+            wi_local = normalized(wm * (2.f * dot3(wo, wm)) - wo);
+        };
         // VNDF reflection can land below the surface. It is a null sample,
         // rather than a renormalized or resampled proposal.
-        if_(wi_local.load().z > 0.f, [&] {
-            auto wi = normalized(frame.world(wi_local.load()));
-            if_(reflection_hemisphere(surface, wi), [&] {
+        $if (wi_local.z > 0.f) {
+            auto wi = normalized(frame.world(wi_local));
+            $if (reflection_hemisphere(surface, wi)) {
                 auto evaluation = evaluate_plastic(m, surface, wi, mode);
-                result.store(continuous_scatter(evaluation, surface, wi, ScatterFlags::Reflection));
-            });
-        });
-    });
-    return result.load();
+                result = continuous_scatter(evaluation, surface, wi, ScatterFlags::Reflection);
+            };
+        };
+    };
+    return result;
 }
 
 } // namespace sowilo::dsl

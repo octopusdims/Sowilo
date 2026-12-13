@@ -1,2 +1,2 @@
 add_library(sowilo_material_resources STATIC prepare_materials.cpp)
-target_link_libraries(sowilo_material_resources PUBLIC sowilo_core sowilo_texture_upload Runes::Runtime)
+target_link_libraries(sowilo_material_resources PUBLIC sowilo_core sowilo_texture_upload sowilo_shader)

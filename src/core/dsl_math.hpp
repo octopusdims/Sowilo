@@ -3,61 +3,57 @@
 #include "core/numerical_checks.hpp"
 
 #include "core/pcg.hpp"
-#include <runes/dsl.hpp>
+#include "core/shader.hpp"
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>
 
 namespace sowilo::dsl {
 
 using namespace runes::dsl;
-using F = Value<float>;
-using V2 = Value<runes::float2>;
-using V3 = Value<runes::float3>;
-using V4 = Value<runes::float4>;
-using U = Value<std::uint32_t>;
+
 // DSL counterpart of sampling::unit_float; keep the same conversion order.
-inline Float unit_float(U raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
+inline Float unit_float(UInt raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
 inline Float random(Var<std::uint32_t> &state) { return unit_float(sampling::pcg_step(state)); }
 inline constexpr float pi = 3.14159265358979323846f;
 
-inline Float minimum(F a, F b) { return runes::dsl::min(a, b); }
-inline Float maximum(F a, F b) { return runes::dsl::max(a, b); }
-inline Float minimum(F a, float b) { return runes::dsl::min(a, b); }
-inline Float maximum(F a, float b) { return runes::dsl::max(a, b); }
+inline Float minimum(Float a, Float b) { return runes::dsl::min(a, b); }
+inline Float maximum(Float a, Float b) { return runes::dsl::max(a, b); }
+inline Float minimum(Float a, float b) { return runes::dsl::min(a, b); }
+inline Float maximum(Float a, float b) { return runes::dsl::max(a, b); }
 // Preserve the renderer's historical negative-zero result. Runes abs clears its sign.
-inline Float absolute(F a) {
-    Var<float> result = a;
-    if_(a < 0.f, [&] { result.store(-a); });
-    return result.load();
+inline Float absolute(Float a) {
+    Var result = a;
+    $if (a < 0.f) {
+        result = -a;
+    };
+    return result;
 }
-inline Float3 splat(F a) { return runes::dsl::splat<3>(a); }
-inline Float dot3(V3 a, V3 b) { return runes::dsl::dot(a, b); }
-inline Float3 cross3(V3 a, V3 b) { return runes::dsl::cross(a, b); }
-inline Float3 normalized(V3 a) { return runes::dsl::normalize_safe(a, 1e-30f); }
-inline Float3 xyz(V4 a) { return make_float3(a.x, a.y, a.z); }
-inline Float4 pack(V3 a, F w) { return make_float4(a.x, a.y, a.z, w); }
-inline Float maximum_component(V3 a) { return maximum(a.x, maximum(a.y, a.z)); }
-inline Float luminance(V3 a) { return dot3(a, Float3{runes::float3{.2126f, .7152f, .0722f}}); }
-inline Bool finite3(V3 a) { return isfinite(a.x) & isfinite(a.y) & isfinite(a.z); }
+inline Float3 splat(Float a) { return runes::dsl::splat<3>(a); }
+inline Float dot3(Float3 a, Float3 b) { return runes::dsl::dot(a, b); }
+inline Float3 cross3(Float3 a, Float3 b) { return runes::dsl::cross(a, b); }
+inline Float3 normalized(Float3 a) { return runes::dsl::normalize_safe(a, 1e-30f); }
+inline Float3 xyz(Float4 a) { return a.xyz(); }
+inline Float4 pack(Float3 a, Float w) { return make_float4(a.x, a.y, a.z, w); }
+inline Float maximum_component(Float3 a) { return maximum(a.x, maximum(a.y, a.z)); }
+inline Float luminance(Float3 a) { return dot3(a, Float3{runes::float3{.2126f, .7152f, .0722f}}); }
+inline Bool finite3(Float3 a) { return all(isfinite(a.x), isfinite(a.y), isfinite(a.z)); }
 
 struct Frame {
     Var<runes::float3> tangent;
     Var<runes::float3> bitangent;
     Float3 normal;
-    explicit Frame(V3 n) : tangent{runes::float3{}}, bitangent{runes::float3{}}, normal{n} {
-        if_else(
-            absolute(n.z) < .9999f,
-            [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 0, 1}}, n))); },
-            [&] { tangent.store(normalized(cross3(Float3{runes::float3{0, 1, 0}}, n))); });
-        bitangent.store(cross3(n, tangent.load()));
+    explicit Frame(Float3 n) : tangent{runes::float3{}}, bitangent{runes::float3{}}, normal{n} {
+        $if (absolute(n.z) < .9999f) {
+            tangent = normalized(cross3(Float3{runes::float3{0, 0, 1}}, n));
+        } $else {
+            tangent = normalized(cross3(Float3{runes::float3{0, 1, 0}}, n));
+        };
+        bitangent = cross3(n, tangent);
     }
-    [[nodiscard]] Float3 local(V3 a) const {
-        return make_float3(dot3(a, tangent.load()), dot3(a, bitangent.load()), dot3(a, normal));
+    [[nodiscard]] Float3 local(Float3 a) const {
+        return make_float3(dot3(a, tangent), dot3(a, bitangent), dot3(a, normal));
     }
-    [[nodiscard]] Float3 world(V3 a) const {
-        return scale(tangent.load(), a.x) + scale(bitangent.load(), a.y) +
-               scale(normal, a.z);
-    }
+    [[nodiscard]] Float3 world(Float3 a) const { return tangent * a.x + bitangent * a.y + normal * a.z; }
 };
 
 } // namespace sowilo::dsl

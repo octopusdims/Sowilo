@@ -9,7 +9,7 @@ if(SOWILO_CPU_DESCRIPTIONS_ONLY)
 endif()
 
 add_library(sowilo_image_upload STATIC upload_images.cpp)
-target_link_libraries(sowilo_image_upload PUBLIC sowilo_core Runes::Runtime)
+target_link_libraries(sowilo_image_upload PUBLIC sowilo_shader)
 
 add_library(sowilo_texture_upload STATIC upload_textures.cpp)
-target_link_libraries(sowilo_texture_upload PUBLIC sowilo_texture_program sowilo_image_upload Runes::Runtime)
+target_link_libraries(sowilo_texture_upload PUBLIC sowilo_texture_program sowilo_image_upload sowilo_shader)

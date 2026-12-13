@@ -1,54 +1,71 @@
 #pragma once
+#include "core/shader.hpp"
 #include "geometry/triangle.hpp"
 
 namespace sowilo::dsl {
 struct TriangleNormals {
     Float3 ng, ns, raw_ns, n0, n1, n2;
 };
-inline TriangleNormals triangle_normals(const GeometryResources &scene, U instance, const WorldTriangle &triangle, F b1, F b2) {
+inline TriangleNormals triangle_normals(const GeometryResources &scene, UInt instance, const WorldTriangle &triangle,
+                                        Float b1, Float b2) {
     const auto flags = scene.instance_flags->read(instance);
     const auto reverse = (flags & ReverseOrientation) != 0u;
     const auto source_orientation = (flags & SourceOrientation) != 0u;
-    Var<runes::float3> ng = triangle.normal();
+    Var ng = triangle.normal();
     Var<bool> flip = reverse;
-    if_(source_orientation & ((flags & SwapsHandedness) != 0u), [&] { flip.store(!flip.load()); });
-    if_(flip.load(), [&] { ng.store(-ng.load()); });
-    const auto inverse = affine(scene.inverses, instance);
-    auto normal = [&](U index) {
-        const auto source = scene.normals->read(index);
-        Var<runes::float3> n = ng.load();
-        if_((cast<unsigned>(source.w) & authored_normal_bit) != 0u, [&] {
-            n.store(inverse.transpose_vector(xyz(source)));
-            if_((flags & WeightedNormals) == 0u, [&] {
-                const auto magnitude = absolute_max(n.load());
-                n.store(normalized(make_float3(n.load().x / magnitude, n.load().y / magnitude,
-                                               n.load().z / magnitude)));
-            });
-            if_(reverse, [&] { n.store(-n.load()); });
-        });
-        return n.load();
+    $if (all(source_orientation, (flags & SwapsHandedness) != 0u)) {
+        flip = !flip;
     };
-    const auto n0 = normal(triangle.indices.x), n1 = normal(triangle.indices.y),
-               n2 = normal(triangle.indices.z);
-    Var<runes::float3> ns = scale(n0, 1.f - b1 - b2) + scale(n1, b1) + scale(n2, b2);
+    $if (flip) {
+        ng = -ng;
+    };
+    const auto inverse = affine(scene.inverses, instance);
+    auto normal = [&](UInt index) {
+        const auto source = scene.normals->read(index);
+        Var n = def(ng);
+        $if ((cast<unsigned>(source.w) & authored_normal_bit) != 0u) {
+            n = inverse.transpose_vector(xyz(source));
+            $if ((flags & WeightedNormals) == 0u) {
+                const auto magnitude = absolute_max(n);
+                n = normalized(make_float3(n.x / magnitude, n.y / magnitude, n.z / magnitude));
+            };
+            $if (reverse) {
+                n = -n;
+            };
+        };
+        return def(n);
+    };
+    const auto n0 = normal(triangle.indices.x), n1 = normal(triangle.indices.y), n2 = normal(triangle.indices.z);
+    Var ns = n0 * (1.f - b1 - b2) + n1 * b1 + n2 * b2;
     // Preserve arbitrarily small weighted normals without a length cutoff.
-    const auto magnitude = absolute_max(ns.load());
-    if_(magnitude > 0.f, [&] {
-        ns.store(normalized(make_float3(ns.load().x / magnitude, ns.load().y / magnitude,
-                                        ns.load().z / magnitude)));
-    });
-    const Float3 raw_ns = ns.load();
-    if_(dot3(ns.load(), ns.load()) < .5f, [&] { ns.store(ng.load()); });
-    if_(dot3(ns.load(), ng.load()) < 0.f,
-        [&] { if_else(source_orientation, [&] { ng.store(-ng.load()); }, [&] { ns.store(-ns.load()); }); });
-    return {ng.load(), ns.load(), raw_ns, n0, n1, n2};
+    const auto magnitude = absolute_max(ns);
+    $if (magnitude > 0.f) {
+        ns = normalized(make_float3(ns.x / magnitude, ns.y / magnitude, ns.z / magnitude));
+    };
+    const Float3 raw_ns = ns;
+    $if (dot3(ns, ns) < .5f) {
+        ns = ng;
+    };
+    $if (dot3(ns, ng) < 0.f) {
+        $if (source_orientation) {
+            ng = -ng;
+        } $else {
+            ns = -ns;
+        };
+    };
+    return {ng, ns, raw_ns, n0, n1, n2};
 }
-inline Float3 geometric_normal(const GeometryResources &scene, U instance, const WorldTriangle &triangle, F b1, F b2) {
+inline Float3 geometric_normal(const GeometryResources &scene, UInt instance, const WorldTriangle &triangle, Float b1,
+                               Float b2) {
     const auto flags = scene.instance_flags->read(instance);
-    Var<runes::float3> ng = triangle.normal();
-    if_else((flags & SourceOrientation) != 0u,
-            [&] { ng.store(triangle_normals(scene, instance, triangle, b1, b2).ng); },
-            [&] { if_((flags & ReverseOrientation) != 0u, [&] { ng.store(-ng.load()); }); });
-    return ng.load();
+    Var ng = triangle.normal();
+    $if ((flags & SourceOrientation) != 0u) {
+        ng = triangle_normals(scene, instance, triangle, b1, b2).ng;
+    } $else {
+        $if ((flags & ReverseOrientation) != 0u) {
+            ng = -ng;
+        };
+    };
+    return ng;
 }
 } // namespace sowilo::dsl

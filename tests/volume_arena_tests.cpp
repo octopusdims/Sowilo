@@ -28,7 +28,7 @@ unsigned region_flags(const HostVolumeTables &tables) {
 void near(float value, float expected, float tolerance, const char *message) {
     if (!std::isfinite(value) || std::abs(value - expected) > tolerance) throw std::runtime_error(message);
 }
-template <class F> void rejects(F call, const char *message) {
+template <class Float> void rejects(Float call, const char *message) {
     bool rejected = false;
     try {
         call();
@@ -320,7 +320,7 @@ void recording_capabilities(Device &device, Fixture &fixture) {
                 const auto density = runtime_density(region, local);
                 const auto c = runtime_coefficients(region, local, density);
                 const auto phase = runtime_phase(region, local);
-                auto bits = [&](V3 v, F w) {
+                auto bits = [&](Float3 v, Float w) {
                     return make_uint4(bitcast<unsigned>(extract<0>(v)), bitcast<unsigned>(extract<1>(v)),
                                       bitcast<unsigned>(extract<2>(v)), bitcast<unsigned>(w));
                 };
@@ -498,7 +498,7 @@ void field_opcode_capabilities(Device &device, unsigned configuration) {
             const auto density = runtime_density(region, local.load());
             const auto c = runtime_coefficients(region, local.load(), density);
             const auto properties = runtime_phase(region, local.load());
-            auto bits = [&](V3 value, F w) {
+            auto bits = [&](Float3 value, Float w) {
                 return make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                                   bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(w));
             };
@@ -642,7 +642,7 @@ void field_node_capabilities(Device &device, unsigned node_count) {
             const auto coefficients = runtime_coefficients(region, local.load(), density);
             const auto phase = runtime_phase(region, local.load());
             const auto orphan = runtime_field_value(tables, UInt{field_id}, local.load());
-            auto bits = [&](V3 value, F w) {
+            auto bits = [&](Float3 value, Float w) {
                 return make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                                   bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(w));
             };

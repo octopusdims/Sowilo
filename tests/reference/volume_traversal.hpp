@@ -28,13 +28,13 @@ struct RegionTraversalCursor {
         cell_high.store(runes::float3{});
         cell_index.store(0u);
     }
-    Bool active(F t) const { return geometry.active(t); }
-    Float density(F t) {
+    Bool active(Float t) const { return geometry.active(t); }
+    Float density(Float t) {
         Var<float> result = 0.f;
         if_(active(t), [&] { result.store(density_at(*region, origin + scale(direction, t), reader.get())); });
         return result.load();
     }
-    void interval(F t, Interval &segment, bool include_emission) {
+    void interval(Float t, Interval &segment, bool include_emission) {
         const auto &v = *region;
         if_(intersects.load() & (enter.load() > t),
             [&] { segment.end.store(minimum(segment.end.load(), enter.load())); });
@@ -98,7 +98,7 @@ struct RegionTraversalCursor {
                 // Lookup the cell immediately in front of the ray at a split plane.
                 // Native devices may flush nextafter(0) to zero; keep the side
                 // and forward progress representable without subnormals.
-                auto forward = [](F p, F d) {
+                auto forward = [](Float p, Float d) {
                     Var<float> q = p;
                     if_(d > 0.f, [&] {
                         q.store(next_float_up(q.load()));
@@ -148,7 +148,7 @@ struct RegionTraversalCursor {
                            index.store(extract<1>(node.load()) + child.load());
                            node.store(v.majorants->read(index.load()));
                        });
-                auto end_axis = [&](F o, F d, F a, F b) {
+                auto end_axis = [&](Float o, Float d, Float a, Float b) {
                     const auto next = maximum(next_float_up(t), 0x1p-126f);
                     if_(d > 0.f, [&] { segment.end.store(minimum(segment.end.load(), maximum(next, (b - o) / d))); });
                     if_(d < 0.f, [&] { segment.end.store(minimum(segment.end.load(), maximum(next, (a - o) / d))); });
@@ -186,7 +186,7 @@ struct RegionTraversalCursor {
                                                     (maximum_density * v.density_scale));
                 // Keep per-channel grid bounds separate from homogeneous media
                 // and emission proposals for residual transmittance tracking.
-                auto add_bound = [](F accumulated, F value) {
+                auto add_bound = [](Float accumulated, Float value) {
                     Var<float> result = accumulated;
                     if_(value > 0.f, [&] { result.store(next_float_up(accumulated + value)); });
                     return result.load();
@@ -198,7 +198,7 @@ struct RegionTraversalCursor {
                                           extract<1>(extinction_bound.load())),
                                 add_bound(extract<2>(segment.heterogeneous_extinction_bound.load()),
                                           extract<2>(extinction_bound.load()))));
-                auto add_minimum = [](F accumulated, F value) {
+                auto add_minimum = [](Float accumulated, Float value) {
                     return maximum(next_float_down(accumulated + value), 0.f);
                 };
                 segment.heterogeneous_extinction_minimum.store(
@@ -234,7 +234,7 @@ class RegionRay : public RegionTraversalCursor {
         : RegionTraversalCursor(*geometry), owned_geometry_(std::move(geometry)) {}
 
   public:
-    RegionRay(const ReferenceVolume &v, V3 o, V3 d, F limit, UInt medium = UInt{0u})
+    RegionRay(const ReferenceVolume &v, Float3 o, Float3 d, Float limit, UInt medium = UInt{0u})
         : RegionRay(std::make_unique<const RayRegionGeometry>(v, o, d, limit, medium)) {}
 };
 
@@ -254,7 +254,7 @@ class MediumTraversalCursor {
     void reset() {
         for (auto &ray : rays) ray->reset();
     }
-    Interval interval(F t, F limit, bool control = true) {
+    Interval interval(Float t, Float limit, bool control = true) {
         if (statistics) statistics->intervals.store(statistics->intervals.load() + (1u));
         Interval result{{Float{limit}}};
         for (auto &r : rays) r->interval(t, result, include_emission);
@@ -266,7 +266,7 @@ class MediumTraversalCursor {
             [&] { result.candidate_rate.store(next_float_up(result.candidate_rate.load() + h)); });
         return result;
     }
-    Coefficients coefficients(F t) {
+    Coefficients coefficients(Float t) {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Coefficients result;
         for (auto &r : rays) {
@@ -281,7 +281,7 @@ class MediumTraversalCursor {
         }
         return result;
     }
-    Float3 scattering(F t) {
+    Float3 scattering(Float t) {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         for (auto &r : rays) {
@@ -290,7 +290,7 @@ class MediumTraversalCursor {
         }
         return result.load();
     }
-    Float3 heterogeneous_extinction(F t) {
+    Float3 heterogeneous_extinction(Float t) {
         if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         for (auto &r : rays)
@@ -300,7 +300,7 @@ class MediumTraversalCursor {
         return result.load();
     }
     // Source terms not integrated analytically by homogeneous_emission.
-    Float3 grid_emission(F t) {
+    Float3 grid_emission(Float t) {
         if (statistics) statistics->emission_queries.store(statistics->emission_queries.load() + (1u));
         Var<runes::float3> result = runes::float3{};
         for (auto &r : rays)
@@ -321,7 +321,7 @@ class Walker {
     MediumTraversalCursor cursor_;
 
   public:
-    Walker(const ReferenceVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false,
+    Walker(const ReferenceVolumes &volumes, Float3 o, Float3 d, Float limit, UInt medium = UInt{0u}, bool emission = false,
            QueryStatistics *stats = nullptr, bool control = true)
         : query_(volumes, o, d, limit, medium, emission), cursor_(query_, stats, control) {}
     Walker(const Walker &) = delete;
@@ -330,10 +330,10 @@ class Walker {
     Walker &operator=(Walker &&) = delete;
     const MediumRayQuery &query() const { return query_; }
     void reset() { cursor_.reset(); }
-    Interval interval(F t, F limit, bool control = true) { return cursor_.interval(t, limit, control); }
-    Coefficients coefficients(F t) { return cursor_.coefficients(t); }
-    Float3 scattering(F t) { return cursor_.scattering(t); }
-    Float3 heterogeneous_extinction(F t) { return cursor_.heterogeneous_extinction(t); }
-    Float3 grid_emission(F t) { return cursor_.grid_emission(t); }
+    Interval interval(Float t, Float limit, bool control = true) { return cursor_.interval(t, limit, control); }
+    Coefficients coefficients(Float t) { return cursor_.coefficients(t); }
+    Float3 scattering(Float t) { return cursor_.scattering(t); }
+    Float3 heterogeneous_extinction(Float t) { return cursor_.heterogeneous_extinction(t); }
+    Float3 grid_emission(Float t) { return cursor_.grid_emission(t); }
 };
 } // namespace sowilo::dsl::volume::reference

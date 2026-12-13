@@ -19,7 +19,7 @@ int main() {
                             sample_analytic_light(Float{float(kind)},Float4{float4{0,0,0,float(kind)}},
                                 Float4{float4{std::sqrt(1-cosine*cosine),0,cosine,outer}},
                                 Float4{float4{8,4,2,inner}},[&]{return Float3{float3{0,0,distance}};},
-                                {valid,finite,wi,radiance},[](F){},[]{},[]{});
+                                {valid,finite,wi,radiance},[](Float){},[]{},[]{});
                             out.write(0u,make_float4(extract<0>(radiance.load()),cast<float>(valid.load()),
                                                    cast<float>(finite.load()),analytic_light_pdf().value));
                         };

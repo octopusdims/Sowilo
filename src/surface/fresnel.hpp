@@ -1,33 +1,36 @@
 #pragma once
+#include "core/shader.hpp"
 
 #include "surface/scattering.hpp"
 
 namespace sowilo::dsl {
 
-inline Float dielectric_fresnel(F cosine, F eta) {
+inline Float dielectric_fresnel(Float cosine, Float eta) {
     auto c = clamp(cosine, 0.f, 1.f);
     auto sin2_t = maximum(1.f - c * c, 0.f) / (eta * eta);
-    Var<float> result = 1.f;
-    if_(sin2_t < 1.f, [&] {
+    Var result = 1.f;
+    $if (sin2_t < 1.f) {
         auto ct = sqrt(maximum(1.f - sin2_t, 0.f));
         auto parallel = (eta * c - ct) / maximum(eta * c + ct, 1e-20f);
         auto perpendicular = (c - eta * ct) / maximum(c + eta * ct, 1e-20f);
-        result.store((parallel * parallel + perpendicular * perpendicular) * .5f);
-    });
-    return result.load();
+        result = (parallel * parallel + perpendicular * perpendicular) * .5f;
+    };
+    return result;
 }
 
 // Diffuse Fresnel approximation for a dielectric coating. The branch for
 // eta<1 remains meaningful for explicitly authored coating indices below 1.
-inline Float diffuse_fresnel(F eta) {
-    Var<float> result = 0.f;
-    if_else(
-        eta < 1.f, [&] { result.store(-.4399f + .7099f / eta - .3319f / (eta * eta) + .0636f / (eta * eta * eta)); },
-        [&] { result.store(-1.4399f / (eta * eta) + .7099f / eta + .6681f + .0636f * eta); });
-    return clamp(result.load(), 0.f, .999f);
+inline Float diffuse_fresnel(Float eta) {
+    Var result = 0.f;
+    $if (eta < 1.f) {
+        result = -.4399f + .7099f / eta - .3319f / (eta * eta) + .0636f / (eta * eta * eta);
+    } $else {
+        result = -1.4399f / (eta * eta) + .7099f / eta + .6681f + .0636f * eta;
+    };
+    return clamp(result, 0.f, .999f);
 }
 
-inline Float conductor_fresnel_channel(F cosine, F eta, F k) {
+inline Float conductor_fresnel_channel(Float cosine, Float eta, Float k) {
     auto c = clamp(cosine, 0.f, 1.f);
     auto c2 = c * c;
     auto s2 = maximum(1.f - c2, 0.f);
@@ -45,9 +48,8 @@ inline Float conductor_fresnel_channel(F cosine, F eta, F k) {
     return clamp(.5f * (rs + rp), 0.f, 1.f);
 }
 
-inline Float3 conductor_fresnel(F cosine, V3 eta, V3 k) {
-    return make_float3(conductor_fresnel_channel(cosine, eta.x, k.x),
-                       conductor_fresnel_channel(cosine, eta.y, k.y),
+inline Float3 conductor_fresnel(Float cosine, Float3 eta, Float3 k) {
+    return make_float3(conductor_fresnel_channel(cosine, eta.x, k.x), conductor_fresnel_channel(cosine, eta.y, k.y),
                        conductor_fresnel_channel(cosine, eta.z, k.z));
 }
 

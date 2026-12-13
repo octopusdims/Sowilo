@@ -24,7 +24,7 @@ namespace {
 using namespace sowilo;
 using namespace runes;
 using sowilo::test::require;
-sowilo::dsl::Surface flat_surface(sowilo::dsl::V3 wo) {
+sowilo::dsl::Surface flat_surface(sowilo::dsl::Float3 wo) {
     return {Float3{float3{}}, Float3{float3{0, 0, 1}}, Float3{float3{0, 0, 1}}, wo};
 }
 unsigned checks = 0;

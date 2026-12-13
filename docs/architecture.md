@@ -14,6 +14,36 @@ Texture reachability and Environment constraints remain rendering domain logic.
 Stopping a render drains its active Runes submission before saving completed
 samples. The module boundary checker enforces the production include/link layers.
 
+## Writing device code
+
+Use the [Runes shader guide](../src/runes/docs/shader-writing.md) for the
+language rules. Include `core/shader.hpp` in files using device control flow
+and link the `sowilo_shader` interface in the target that exposes those headers.
+
+- Use `Float`, `Float3`, `UInt` and `Bool` for immutable device values.
+  Use `Var sum = 0.f` for mutable locals. A typed value initialized from a
+  variable captures its value at that point.
+- Assign fields directly and use compound updates. A copied component
+  such as `const auto z = wi.z` stays fixed when `wi.z` changes.
+- Use host `if` for recording-time choices and `$if` for device conditions.
+  Terminate the complete device block with a semicolon. A loop condition
+  must read its changing state inside `$while`.
+- Use `all`, `any` and `none` for independent predicates. These helpers and
+  `select` evaluate every argument. Guard resource reads, division and
+  side effects with a device branch.
+
+For example, the host chooses whether to record a transport calculation.
+A device branch can then guard an operation for one sample.
+
+```cpp
+Var result = Float3{0.f};
+if (transport) {
+    $if (all(valid, pdf > 0.f)) {
+        result += weight / pdf;
+    };
+}
+```
+
 ## Runes components
 
 Sowilo uses Runes 0.2. Host types and layouts come from Core. DSL records an

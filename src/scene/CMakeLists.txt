@@ -14,7 +14,7 @@ target_link_libraries(sowilo_scene
     PRIVATE sowilo_mesh_io sowilo_image_io nlohmann_json::nlohmann_json Threads::Threads sowilo_volume_io)
 
 add_library(sowilo_geometry_upload STATIC upload_geometry.cpp)
-target_link_libraries(sowilo_geometry_upload PUBLIC sowilo_core Runes::Runtime Runes::RayTracing)
+target_link_libraries(sowilo_geometry_upload PUBLIC sowilo_shader Runes::RayTracing)
 
 # Scene owns the shared table cursor, validation, aggregate, and device upload.
 add_library(sowilo_volume_assembly STATIC
@@ -25,7 +25,7 @@ add_library(sowilo_volume_assembly STATIC
     volume_arena.cpp
     volumes_runtime.cpp)
 target_link_libraries(sowilo_volume_assembly
-    PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium sowilo_emission_proposals Runes::Runtime
+    PUBLIC sowilo_core sowilo_volume_data sowilo_field sowilo_medium sowilo_emission_proposals sowilo_shader
     PRIVATE sowilo_spectral)
 
 add_library(sowilo_scene_materials STATIC build_materials.cpp)

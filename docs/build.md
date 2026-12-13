@@ -30,6 +30,11 @@ presets only configure/build; validate through `tests/cpu_consumer` as shown in
 Standard `cmake -S . -B build` also works. Repeat the build command for
 incremental work. Visual Studio Debug uses `--config Debug` and CTest `-C Debug`.
 
+Full renderer builds require a C++23 compiler that accepts `$` in identifiers.
+Runes probes this extension during configuration. The `sowilo_shader` interface
+propagates the DollarSyntax definitions to device code. The CPU description
+build (`SOWILO_CPU_DESCRIPTIONS_ONLY=ON`) does not require the extension.
+
 ## Dependency policy
 
 Fresh caches default `SOWILO_FETCH_DEPENDENCIES` and `SOWILO_BUILD_OPENVDB` to ON.

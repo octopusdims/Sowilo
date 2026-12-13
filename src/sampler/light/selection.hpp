@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 
 #include "sampler/light/sampler.hpp"
 #include "sampler/light/uniform.hpp"
@@ -12,7 +13,7 @@ struct SelectedLight {
     Float pmf;
 };
 
-inline SelectedLight sample_light_source(const PreparedLightSampler &sampler, V3 position, U raw) {
+inline SelectedLight sample_light_source(const PreparedLightSampler &sampler, Float3 position, UInt raw) {
     if (!sampler.count) return {UInt{invalid_light_id}, Float{0.f}};
     return std::visit(
         [&](const auto &distribution) -> SelectedLight {
@@ -30,22 +31,22 @@ inline SelectedLight sample_light_source(const PreparedLightSampler &sampler, V3
         sampler.distribution);
 }
 
-inline Float light_source_pmf(const PreparedLightSampler &sampler, U id, V3 position) {
-    Var<float> probability = 0.f;
-    if (!sampler.count) return probability.load();
-    if_(id < sampler.count, [&] {
+inline Float light_source_pmf(const PreparedLightSampler &sampler, UInt id, Float3 position) {
+    Var probability = 0.f;
+    if (!sampler.count) return probability;
+    $if (id < sampler.count) {
         std::visit(
             [&](const auto &distribution) {
                 using Distribution = std::decay_t<decltype(distribution)>;
                 if constexpr (std::is_same_v<Distribution, UniformLightDistribution>)
-                    probability.store(1.f / sampler.count);
+                    probability = 1.f / sampler.count;
                 else if constexpr (std::is_same_v<Distribution, PowerLightDistribution>)
-                    probability.store(distribution.pmf->read(id));
+                    probability = distribution.pmf->read(id);
                 else
-                    probability.store(light_sampler_detail::bvh_light_pmf(distribution, id, position));
+                    probability = light_sampler_detail::bvh_light_pmf(distribution, id, position);
             },
             sampler.distribution);
-    });
-    return probability.load();
+    };
+    return probability;
 }
 } // namespace sowilo::dsl

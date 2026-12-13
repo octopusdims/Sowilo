@@ -342,7 +342,7 @@ void batched_uploads(const Device &device) {
           "mesh boundary applies global vertex offsets and local fallback face IDs");
     auto output = device.create_buffer<float2>(1);
     Kernel1D kernel = [&](BufferWrite<float2> out) {
-        const Hit hit{Bool{true}, Float{1}, U{0u}, U{0u}, Float2{float2{.25f, .5f}}};
+        const Hit hit{Bool{true}, Float{1}, UInt{0u}, UInt{0u}, Float2{float2{.25f, .5f}}};
         const auto surface = triangle_surface(geometry, hit, Float3{float3{0, 0, 1}}, Float{.01f}, true);
         out.write(0u, surface.uv);
     };

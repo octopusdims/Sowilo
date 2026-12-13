@@ -1,5 +1,5 @@
 add_library(sowilo_device STATIC device.cpp)
-target_link_libraries(sowilo_device PUBLIC sowilo_core Runes::Runtime)
+target_link_libraries(sowilo_device PUBLIC sowilo_shader)
 if(SOWILO_ENABLE_CPU)
     target_link_libraries(sowilo_device PRIVATE Runes::CPU)
     target_compile_definitions(sowilo_device PRIVATE SOWILO_HAS_CPU=1)

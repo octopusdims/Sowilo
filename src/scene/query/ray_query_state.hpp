@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "scene/query/medium_ray_query.hpp"
 #include "scene/query/cache_types.hpp"
 #include <optional>
@@ -27,113 +28,122 @@ class RuntimeRayQueryState {
     Var<bool> entry_ready = false;
     Var<float> entry_begin = 0.f, entry_end = 0.f, entry_limit = 0.f, entry_next = 0.f;
     void extend_cache_window() {
-        if_(!point_query_ & ready.load() & !overflow.load() & cached_window_safe.load() & entry_ready.load() &
-                (cached_distance.load() >= entry_begin.load()) & (cached_distance.load() < entry_end.load()),
-            [&] {
-                cached_end.store(entry_end.load());
-                for_(count.load(),
-                     [&](UInt i) { cached_end.store(minimum(cached_end.load(), cached_rays.read(i).exit)); });
-            });
+        if (point_query_) return;
+        $if (all(ready, !overflow, cached_window_safe, entry_ready, cached_distance >= entry_begin,
+                 cached_distance < entry_end)) {
+            cached_end = entry_end;
+            $for (i, count) {
+                cached_end = minimum(cached_end, cached_rays.read(i).exit);
+            };
+        };
     }
     Bool contributes(const TableRegion &region) const {
-        Var<bool> result = maximum_component(region.extinction_upper()) > 0.f;
-        if (include_emission_) result.store(result.load() | region.has(volume_table::Emissive));
-        return result.load();
+        Var result = maximum_component(region.extinction_upper()) > 0.f;
+        if (include_emission_) result = any(result, region.has(volume_table::Emissive));
+        return result;
     }
     template <class Visitor>
-    void stream_active(F t, Visitor &&visitor, Var<std::uint32_t> *bounds_tests = nullptr,
+    void stream_active(Float t, Visitor &&visitor, Var<std::uint32_t> *bounds_tests = nullptr,
                        Var<std::uint32_t> *leaf_visits = nullptr, Var<bool> *window_safe = nullptr) {
-        if_(!geometry_failed_.load(), [&] {
+        $if (!geometry_failed_) {
             visit_runtime_aggregate_window(
                 aggregate_, origin_, direction_, t, limit_, medium_, true,
-                [&](UInt id, F, F) {
+                [&](UInt id, Float, Float) {
                     RuntimeRayRegionGeometry ray(TableRegion{tables_, id}, origin_, direction_, limit_, medium_,
                                                  point_query_);
                     // A failed transformed frame can make intersects false. Record
                     // it before elision; an off-ray BVH leaf is never consulted.
-                    SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load());
-                    if_(ray.active(t), [&] {
+                    SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed);
+                    $if (ray.active(t)) {
                         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !finite3(ray.local(t)));
                         const auto contributes_here = contributes(ray.region);
                         // Elided source-only frames still participate in numerical
                         // status. Their local(t) must be checked at every new point.
                         if constexpr (numerical_checks)
-                            if (window_safe) if_(!contributes_here, [&] { window_safe->store(false); });
-                        if_(!geometry_failed_.load() & contributes_here, [&] { visitor(ray); });
-                    });
+                            if (window_safe)
+                                $if (!contributes_here) {
+                                    *window_safe = false;
+                                };
+                        $if (all(!geometry_failed_, contributes_here)) {
+                            visitor(ray);
+                        };
+                    };
                 },
                 bounds_tests, leaf_visits);
-        });
+        };
     }
     void insert_cached_ray(const RuntimeRayRegionGeometry &ray) {
-        if_else(
-            count.load() < runtime_active_capacity,
-            [&] {
-                // Stable ID insertion order preserves overlapping sums
-                // independent of tree leaf order for the cached route.
-                Var<std::uint32_t> slot = count.load();
-                while_([&] { return slot.load() > 0u; },
-                       [&] {
-                           const auto previous = slot.load() - 1u;
-                           if_else(
-                               cached_rays.read(previous).region > ray.region.id,
-                               [&] {
-                                   cached_rays.write(slot.load(), cached_rays.read(previous));
-                                   slot.store(slot.load() - (1u));
-                               },
-                               [&] { break_(); });
-                       });
-                cached_rays.write(
-                    slot.load(), Value<CachedMediumRay>{ray.region.id, ray.origin, ray.direction, ray.enter, ray.exit});
-                count.store(count.load() + (1u));
-            },
-            [&] { overflow.store(true); });
+        $if (count < runtime_active_capacity) {
+            // Stable ID insertion order preserves overlapping sums
+            // independent of tree leaf order for the cached route.
+            Var slot = def(count);
+            $while (slot > 0u) {
+                const auto previous = slot - 1u;
+                $if (cached_rays.read(previous).region > ray.region.id) {
+                    cached_rays.write(slot, cached_rays.read(previous));
+                    slot -= 1u;
+                } $else {
+                    $break;
+                };
+            };
+            cached_rays.write(slot,
+                              Value<CachedMediumRay>{ray.region.id, ray.origin, ray.direction, ray.enter, ray.exit});
+            count += 1u;
+        } $else {
+            overflow = true;
+        };
     }
-    void refresh(F t, Var<std::uint32_t> *bounds_tests, Var<std::uint32_t> *leaf_visits) {
-        const auto in_window = !overflow.load() & (t >= cached_distance.load()) & (t < cached_end.load());
-        if_(!ready.load() | ((t != cached_distance.load()) & !in_window), [&] {
-            count.store(0u);
-            overflow.store(false);
-            cached_distance.store(t);
-            cached_end.store(t);
-            cached_window_safe.store(true);
+    void refresh(Float t, Var<std::uint32_t> *bounds_tests, Var<std::uint32_t> *leaf_visits) {
+        const auto in_window = all(!overflow, t >= cached_distance, t < cached_end);
+        $if (any(!ready, all(t != cached_distance, !in_window))) {
+            count = 0u;
+            overflow = false;
+            cached_distance = t;
+            cached_end = t;
+            cached_window_safe = true;
             stream_active(
                 t, [&](const RuntimeRayRegionGeometry &ray) { insert_cached_ray(ray); }, bounds_tests, leaf_visits,
                 &cached_window_safe);
-            if (density_states) for_(count.load(), [&](UInt i) { density_states->write(i, NanoAccessorState{}); });
-            ready.store(true);
+            if (density_states)
+                $for (i, count) {
+                    density_states->write(i, NanoAccessorState{});
+                };
+            ready = true;
             extend_cache_window();
-        });
+        };
     }
 
-    void search_next_entry(F t, F limit, Var<float> &result, Var<std::uint32_t> *bounds_tests,
+    void search_next_entry(Float t, Float limit, Var<float> &result, Var<std::uint32_t> *bounds_tests,
                            Var<std::uint32_t> *leaf_visits) {
         // Expanding a previously certified limit need not discard its
         // earlier prefix: the old and new no-entry intervals overlap at t.
-        Var<float> certified_begin = t;
-        Var<float> certified_end = limit;
-        if_(entry_ready.load() & (t >= entry_begin.load()) & (t < entry_end.load()),
-            [&] { certified_begin.store(entry_begin.load()); });
+        Var certified_begin = t;
+        Var certified_end = limit;
+        $if (all(entry_ready, t >= entry_begin, t < entry_end)) {
+            certified_begin = entry_begin;
+        };
         visit_runtime_aggregate_window(
-            aggregate_, origin_, direction_, t, result.load(), medium_, false,
-            [&](UInt id, F, F) {
+            aggregate_, origin_, direction_, t, result, medium_, false,
+            [&](UInt id, Float, Float) {
                 RuntimeRayRegionGeometry ray(TableRegion{tables_, id}, origin_, direction_, limit_, medium_,
                                              point_query_);
-                SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load());
+                SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed);
                 // Cache certificates stop at every geometric entry, including
                 // source-only frames elided by an extinction-only query. The
                 // tracker still receives its original contributing entry.
-                if_(!geometry_failed_.load() & ray.intersects.load() & (ray.enter.load() > t),
-                    [&] { certified_end.store(minimum(certified_end.load(), ray.enter.load())); });
-                if_(!geometry_failed_.load() & ray.intersects.load() & contributes(ray.region) & (ray.enter.load() > t),
-                    [&] { result.store(minimum(result.load(), ray.enter.load())); });
+                $if (all(!geometry_failed_, ray.intersects, ray.enter > t)) {
+                    certified_end = minimum(certified_end, ray.enter);
+                };
+                $if (all(!geometry_failed_, ray.intersects, contributes(ray.region), ray.enter > t)) {
+                    result = minimum(result, ray.enter);
+                };
             },
             bounds_tests, leaf_visits, &result);
-        entry_begin.store(certified_begin.load());
-        entry_end.store(minimum(certified_end.load(), result.load()));
-        entry_limit.store(limit);
-        entry_next.store(result.load());
-        entry_ready.store(true);
+        entry_begin = certified_begin;
+        entry_end = minimum(certified_end, result);
+        entry_limit = limit;
+        entry_next = result;
+        entry_ready = true;
     }
 
   public:
@@ -152,9 +162,9 @@ class RuntimeRayQueryState {
     RuntimeRayQueryState &operator=(const RuntimeRayQueryState &) = delete;
     RuntimeRayQueryState(RuntimeRayQueryState &&) = delete;
     RuntimeRayQueryState &operator=(RuntimeRayQueryState &&) = delete;
-    Bool cache_overflow() const { return overflow.load(); }
-    UInt cached_count() const { return count.load(); }
-    Bool geometry_failed() const { return geometry_failed_.load(); }
+    Bool cache_overflow() const { return overflow; }
+    UInt cached_count() const { return count; }
+    Bool geometry_failed() const { return geometry_failed_; }
     // Only traversal cursors request persistent density state. Event-local
     // phase/support queries retain their original storage and short-lived reader.
     void enable_density_cache() {
@@ -162,25 +172,25 @@ class RuntimeRayQueryState {
             const auto capacity = runtime_storage_capacity(tables_.recording.region_count);
             density_states = std::make_unique<runes::PrivateArray<NanoAccessorState>>(capacity);
             // A cursor may be attached after a geometry-only query filled slots.
-            ready.store(false);
+            ready = false;
         }
     }
     // Invalidate acceleration data only. A numerical failure belongs to this
     // cursor's entire physical ray and must survive a backwards query or reset.
     void reset() {
-        ready.store(false);
-        overflow.store(false);
-        count.store(0u);
-        entry_ready.store(false);
+        ready = false;
+        overflow = false;
+        count = 0u;
+        entry_ready = false;
     }
     template <class Visitor>
-    void for_each_active(F t, Visitor &&visitor, Var<std::uint32_t> *bounds_tests = nullptr,
+    void for_each_active(Float t, Visitor &&visitor, Var<std::uint32_t> *bounds_tests = nullptr,
                          Var<std::uint32_t> *leaf_visits = nullptr) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !isfinite(t));
         refresh(t, bounds_tests, leaf_visits);
         auto cached = [&] {
-            if_(!geometry_failed_.load(), [&] {
-                for_(count.load(), [&](UInt i) {
+            $if (!geometry_failed_) {
+                $for (i, count) {
                     const auto frame = cached_rays.read(i);
                     RuntimeRayRegionGeometry ray(TableRegion{tables_, frame.region}, frame.origin, frame.direction,
                                                  frame.enter, frame.exit, point_query_);
@@ -189,32 +199,41 @@ class RuntimeRayQueryState {
                         density.emplace((*density_states)[i]);
                         ray.density_cache = &*density;
                     }
-                    SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, ray.geometry_failed.load() | !finite3(ray.local(t)));
-                    if_(!geometry_failed_.load(), [&] { visitor(ray); });
-                });
-            });
+                    SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, any(ray.geometry_failed, !finite3(ray.local(t))));
+                    $if (!geometry_failed_) {
+                        visitor(ray);
+                    };
+                };
+            };
         };
         if (tables_.recording.may_overflow_region_cache)
-            if_else(overflow.load(), [&] { stream_active(t, visitor, bounds_tests, leaf_visits); }, cached);
+            $if (overflow) {
+                stream_active(t, visitor, bounds_tests, leaf_visits);
+            } $else {
+                cached();
+            };
         else
             cached();
     }
-    Float next_entry(F t, F limit, Var<std::uint32_t> *bounds_tests = nullptr,
+    Float next_entry(Float t, Float limit, Var<std::uint32_t> *bounds_tests = nullptr,
                      Var<std::uint32_t> *leaf_visits = nullptr) {
-        Var<float> result = limit;
-        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, !isfinite(t) | !isfinite(limit));
-        if_(!geometry_failed_.load(), [&] {
+        Var result = limit;
+        SOWILO_NUMERICAL_FAILURE_IF(geometry_failed_, any(!isfinite(t), !isfinite(limit)));
+        $if (!geometry_failed_) {
             // The original closest-entry traversal certifies this ray window.
             // Reuse only its covered range; a larger limit or a backwards query
             // before entry_begin performs the original traversal again.
-            if_else(
-                entry_ready.load() & (t >= entry_begin.load()) & (t < entry_end.load()) & (limit <= entry_limit.load()),
-                [&] { result.store(minimum(result.load(), entry_next.load())); },
-                [&] { search_next_entry(t, limit, result, bounds_tests, leaf_visits); });
+            $if (all(entry_ready, t >= entry_begin, t < entry_end, limit <= entry_limit)) {
+                result = minimum(result, entry_next);
+            } $else {
+                search_next_entry(t, limit, result, bounds_tests, leaf_visits);
+            };
             extend_cache_window();
-        });
-        if_(geometry_failed_.load(), [&] { result.store(runtime_geometry_nan()); });
-        return result.load();
+        };
+        $if (geometry_failed_) {
+            result = runtime_geometry_nan();
+        };
+        return result;
     }
 };
 } // namespace sowilo::dsl::volume

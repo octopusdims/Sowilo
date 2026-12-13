@@ -17,7 +17,7 @@ class MediumRayQuery {
     bool include_emission_;
 
   public:
-    MediumRayQuery(const ReferenceVolumes &volumes, V3 o, V3 d, F limit, UInt medium = UInt{0u}, bool emission = false)
+    MediumRayQuery(const ReferenceVolumes &volumes, Float3 o, Float3 d, Float limit, UInt medium = UInt{0u}, bool emission = false)
         : origin_(o), direction_(d), limit_(limit), include_emission_(emission) {
         for (const auto &v : volumes.regions) {
             const auto extinction = volume_extinction(v);

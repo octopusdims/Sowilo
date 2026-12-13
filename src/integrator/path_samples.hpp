@@ -41,8 +41,8 @@ struct BounceSamples {
                          runes::UInt{0u}};
     if (cutouts) {
         sampler.event("cutout");
-        result.cutout_raw.store(sampler.next_raw());
-        result.shadow_cutout_raw.store(sampler.next_raw());
+        result.cutout_raw = sampler.next_raw();
+        result.shadow_cutout_raw = sampler.next_raw();
     }
     return result;
 }

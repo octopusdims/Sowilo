@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 
 #include "core/runes.hpp"
 #include "core/dsl_math.hpp"
@@ -24,11 +25,14 @@ struct ImageResources {
 
 namespace sowilo::dsl {
 
-inline Float4 image_texel(const ImageResources &images, U offset, U encoding) {
-    Var<runes::float4> result = runes::float4{};
-    if (!images.pixels.empty()) if_(encoding == 0u, [&] { result.store(images.pixels->read(offset)); });
+inline Float4 image_texel(const ImageResources &images, UInt offset, UInt encoding) {
+    Var result = runes::float4{};
+    if (!images.pixels.empty())
+        $if (encoding == 0u) {
+            result = images.pixels->read(offset);
+        };
     if (!images.packed.empty())
-        if_(encoding != 0u, [&] {
+        $if (encoding != 0u) {
             const auto bank = offset / images.bank_size, local = offset % images.bank_size;
             auto read_bank = [&](unsigned i) { return [&, i] { return images.packed[i]->read(local); }; };
             using Candidate = decltype(dispatch_case(0u, read_bank(0u)));
@@ -36,25 +40,29 @@ inline Float4 image_texel(const ImageResources &images, U offset, U encoding) {
             banks.reserve(images.packed.size());
             for (unsigned i = 0; i < images.packed.size(); ++i) banks.push_back(dispatch_case(i, read_bank(i)));
             const auto packed = dispatch(bank, [] { return UInt{0u}; }, std::span<const Candidate>{banks});
-            auto decode = [&](U byte) {
-                Var<float> value = cast<float>(byte) / 255.f;
-                if_((encoding & 3u) == 2u, [&] { value.store(images.srgb->read(byte)); });
-                return value.load();
+            auto decode = [&](UInt byte) {
+                Var value = cast<float>(byte) / 255.f;
+                $if ((encoding & 3u) == 2u) {
+                    value = images.srgb->read(byte);
+                };
+                return def(value);
             };
-            Var<float> alpha = 1.f;
-            if_((encoding & 4u) != 0u, [&] { alpha.store(cast<float>(packed >> 24u) / 255.f); });
-            result.store(make_float4(decode(packed & 255u), decode((packed >> 8u) & 255u),
-                                     decode((packed >> 16u) & 255u), alpha.load()));
-        });
-    return result.load();
+            Var alpha = 1.f;
+            $if ((encoding & 4u) != 0u) {
+                alpha = cast<float>(packed >> 24u) / 255.f;
+            };
+            result = make_float4(decode(packed & 255u), decode((packed >> 8u) & 255u), decode((packed >> 16u) & 255u),
+                                 alpha);
+        };
+    return result;
 }
 
 // Repeat addressing, bilinear reconstruction, trilinear across the mip chain.
 // Image rows are top-down; PBRT UV coordinates put (0,0) at the bottom-left
 // corner. The ray-cone footprints select the LOD: a footprint of one source
 // texel lands on level 0, doubling per level.
-inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt width, UInt height, U encoding, F u,
-                                 F v) {
+inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt width, UInt height, UInt encoding,
+                                 Float u, Float v) {
     const auto x = (u - floor(u)) * cast<float>(width) - .5f;
     const auto y = (v - floor(v)) * cast<float>(height) - .5f;
     const auto fx = x - floor(x), fy = y - floor(y);
@@ -65,9 +73,9 @@ inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt
     const auto b = image_texel(images, offset + y0 * width + x1, encoding);
     const auto c = image_texel(images, offset + y1 * width + x0, encoding);
     const auto d = image_texel(images, offset + y1 * width + x1, encoding);
-    return scale(scale(a, 1.f - fx) + scale(b, fx), 1.f - fy) + scale(scale(c, 1.f - fx) + scale(d, fx), fy);
+    return (a * (1.f - fx) + b * fx) * (1.f - fy) + (c * (1.f - fx) + d * fx) * fy;
 }
-inline Float4 image_sample(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {
+inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v) {
     const auto info = images.info->read(index);
     const auto transform = images.transforms->read(index);
     const auto width = info.x, height = info.y;
@@ -85,9 +93,9 @@ inline Float4 image_sample(const ImageResources &images, U index, V2 uv, F footp
     const auto b = images.levels->read(first + level1);
     const auto sample0 = image_level_sample(images, a.z, a.x, a.y, a.w, u, v);
     const auto sample1 = image_level_sample(images, b.z, b.x, b.y, b.w, u, v);
-    return scale(sample0, 1.f - (lod - lod0)) + scale(sample1, lod - lod0);
+    return sample0 * (1.f - (lod - lod0)) + sample1 * (lod - lod0);
 }
-inline Float3 image_color(const ImageResources &images, U index, V2 uv, F footprint_u, F footprint_v) {
+inline Float3 image_color(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v) {
     return xyz(image_sample(images, index, uv, footprint_u, footprint_v));
 }
 

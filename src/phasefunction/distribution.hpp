@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "phasefunction/phase_closure.hpp"
 #include "core/pdf.hpp"
 
@@ -10,48 +11,49 @@ struct PhaseParameters {
 };
 template <class Visitor> void for_each_phase_lobe(const PhaseParameters &p, Visitor &&visitor) {
     auto single = [&] { visitor(PhaseClosure{p.kind, p.g1}, Float{1.f}); };
-    if_else(
-        p.kind == unsigned(PhaseKind::DualHg),
-        [&] {
-            visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
-            visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
-        },
-        single);
+    $if (p.kind == unsigned(PhaseKind::DualHg)) {
+        visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
+        visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
+    } $else {
+        single();
+    };
 }
-inline Float evaluate_phase(const PhaseParameters &p, V3 incoming, V3 outgoing) {
-    Var<float> result = 0.f;
-    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, F weight) {
-        result.store(result.load() + weight * evaluate_phase(lobe, incoming, outgoing));
+inline Float evaluate_phase(const PhaseParameters &p, Float3 incoming, Float3 outgoing) {
+    Var result = 0.f;
+    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, Float weight) {
+        result += weight * evaluate_phase(lobe, incoming, outgoing);
     });
-    return result.load();
+    return result;
 }
-inline Pdf phase_pdf(const PhaseParameters &p, V3 incoming, V3 outgoing) {
+inline Pdf phase_pdf(const PhaseParameters &p, Float3 incoming, Float3 outgoing) {
     return solid_angle_pdf(evaluate_phase(p, incoming, outgoing));
 }
 // component, u and v are external independent uniforms in [0,1). Selecting a
 // lobe never advances an RNG; the returned direction uses the full mixture PDF.
-inline Float3 sample_phase(const PhaseParameters &p, V3 incoming, F component, F u, F v) {
-    Var<float> selection = component, g = p.g1;
-    Var<std::uint32_t> kind = p.kind;
-    Var<bool> chosen = false;
-    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, F weight) {
-        if_(!chosen.load() & (weight > 0.f), [&] {
-            g.store(lobe.g);
-            kind.store(lobe.kind);
-            if_(selection.load() < weight, [&] { chosen.store(true); });
-            selection.store(selection.load() - weight);
-        });
+inline Float3 sample_phase(const PhaseParameters &p, Float3 incoming, Float component, Float u, Float v) {
+    Var selection = component, g = p.g1;
+    Var kind = p.kind;
+    Var chosen = false;
+    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, Float weight) {
+        $if (all(!chosen, weight > 0.f)) {
+            g = lobe.g;
+            kind = lobe.kind;
+            $if (selection < weight) {
+                chosen = true;
+            };
+            selection -= weight;
+        };
     });
-    return sample_phase(PhaseClosure{kind.load(), g.load()}, incoming, u, v);
+    return sample_phase(PhaseClosure{kind, g}, incoming, u, v);
 }
-inline PhaseFirstMoment phase_first_moment(const PhaseParameters &p, V3 incoming) {
-    Var<runes::float3> mean = runes::float3{};
-    Var<bool> valid = true;
-    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, F weight) {
+inline PhaseFirstMoment phase_first_moment(const PhaseParameters &p, Float3 incoming) {
+    Var mean = runes::float3{};
+    Var valid = true;
+    for_each_phase_lobe(p, [&](const PhaseClosure &lobe, Float weight) {
         const auto moment = phase_first_moment(lobe, incoming);
-        mean.store(mean.load() + scale(moment.direction, weight));
-        valid.store(valid.load() & ((weight == 0.f) | moment.valid));
+        mean += moment.direction * weight;
+        valid = all(valid, any(weight == 0.f, moment.valid));
     });
-    return {mean.load(), valid.load()};
+    return {mean, valid};
 }
 } // namespace sowilo::dsl::volume

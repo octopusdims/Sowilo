@@ -10,16 +10,10 @@ namespace sowilo::sampling {
 // PCG RXS-M-XS (32-bit state/output), as evaluated by Jarzynski and Olano,
 // "Hash Functions for GPU Rendering", JCGT 9(3), 2020. Unsigned arithmetic wraps.
 template <typename U> [[nodiscard]] auto pcg_step(U &state) {
-    if constexpr (requires { state.load(); }) {
-        const auto next = state.load() * 747796405u + 2891336453u;
-        state.store(next);
-        const auto word = ((next >> ((next >> 28u) + 4u)) ^ next) * 277803737u;
-        return (word >> 22u) ^ word;
-    } else {
-        state = state * 747796405u + 2891336453u;
-        const auto word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-        return (word >> 22u) ^ word;
-    }
+    const auto next = state * 747796405u + 2891336453u;
+    state = next;
+    const auto word = ((next >> ((next >> 28u) + 4u)) ^ next) * 277803737u;
+    return (word >> 22u) ^ word;
 }
 
 template <typename U> [[nodiscard]] auto pcg_hash(U value) {

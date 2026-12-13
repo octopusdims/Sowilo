@@ -10,9 +10,9 @@ class NanoAccessor {
     std::uint32_t root;
     Var<std::uint32_t> nodes[3]{0u, 0u, 0u};
     Var<runes::uint3> keys[3]{runes::uint3{}, runes::uint3{}, runes::uint3{}};
-    UInt word(U byte) const { return words->read(byte >> 2u); }
-    Float value(U byte) const { return bitcast<float>(word(byte)); }
-    void insert(unsigned level, U node, const UInt3 &coord) {
+    UInt word(UInt byte) const { return words->read(byte >> 2u); }
+    Float value(UInt byte) const { return bitcast<float>(word(byte)); }
+    void insert(unsigned level, UInt node, const UInt3 &coord) {
         const unsigned masks[]{7, 127, 4095};
         nodes[level].store(node);
         keys[level].store(make_uint3(extract<0>(coord) & ~masks[level], extract<1>(coord) & ~masks[level],
@@ -110,7 +110,7 @@ class NanoAccessor {
         });
         return result.load();
     }
-    Float trilinear(V3 p) {
+    Float trilinear(Float3 p) {
         const auto base = floor(p), fraction = p - base;
         const auto ijk = cast<runes::int3>(base);
         Var<float> result = 0.f;

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "transport/tracking_common.hpp"
 #include "transport/tracking_options.hpp"
 #include "transport/traversal.hpp"
@@ -7,17 +8,17 @@
 
 namespace sowilo::dsl::volume {
 inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
-    const auto lower = segment.heterogeneous_extinction_minimum.load();
-    const auto bound = segment.heterogeneous_extinction_bound.load();
+    const auto lower = def(segment.heterogeneous_extinction_minimum);
+    const auto bound = def(segment.heterogeneous_extinction_bound);
     const auto selected = kind == ResidualControl::Minimum   ? lower
-                          : kind == ResidualControl::Average ? segment.heterogeneous_extinction_average.load()
-                                                             : segment.heterogeneous_extinction_control.load();
+                          : kind == ResidualControl::Average ? def(segment.heterogeneous_extinction_average)
+                                                             : def(segment.heterogeneous_extinction_control);
     return clamp(selected, lower, bound);
 }
 inline Float residual_rate(const Interval &segment, const Var<runes::float3> &control) {
 
-    return next_float_up(maximum(maximum_component(control.load() - segment.heterogeneous_extinction_minimum.load()),
-                                 maximum_component(segment.heterogeneous_extinction_bound.load() - control.load())));
+    return next_float_up(maximum(maximum_component(control - segment.heterogeneous_extinction_minimum),
+                                 maximum_component(segment.heterogeneous_extinction_bound - control)));
 }
 
 // Shared setup for terminal estimates and streamed realizations. This rate
@@ -33,47 +34,46 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
     if (!(rate_scale >= 1.f) || !std::isfinite(rate_scale))
         throw std::invalid_argument("tracking rate scale must be finite and at least one");
     TrackingSegment result;
-    if (estimator == TransmittanceKind::ResidualRatio) result.control.store(residual_control(segment, kind));
+    if (estimator == TransmittanceKind::ResidualRatio) result.control = residual_control(segment, kind);
 
-    result.candidate_rate.store(maximum_component(segment.heterogeneous_extinction_bound.load()));
+    result.candidate_rate = maximum_component(segment.heterogeneous_extinction_bound);
 
     if (estimator == TransmittanceKind::ResidualRatio)
-        if_(result.candidate_rate.load() > 0.f, [&] {
+        $if (result.candidate_rate > 0.f) {
             if (spectral_spatial) {
-                const auto lower = segment.heterogeneous_extinction_minimum.load().x;
-                const auto upper = segment.heterogeneous_extinction_bound.load().x;
-                const auto control = result.control.load().x;
-                result.candidate_rate.store(0.f);
-                if_(upper > lower, [&] {
+                const auto lower = segment.heterogeneous_extinction_minimum.x;
+                const auto upper = segment.heterogeneous_extinction_bound.x;
+                const auto control = result.control.x;
+                result.candidate_rate = 0.f;
+                $if (upper > lower) {
                     const auto residual = maximum(control - lower, upper - control);
                     const auto rate = maximum(next_float_up(residual), 0x1p-126f);
-                    result.candidate_rate.store(rate_scale == 1.f ? rate : next_float_up(rate_scale * rate));
-                });
+                    result.candidate_rate = rate_scale == 1.f ? rate : next_float_up(rate_scale * rate);
+                };
             } else {
-                result.candidate_rate.store(residual_rate(segment, result.control));
-                if (rate_scale != 1.f)
-                    result.candidate_rate.store(next_float_up(rate_scale * result.candidate_rate.load()));
+                result.candidate_rate = residual_rate(segment, result.control);
+                if (rate_scale != 1.f) result.candidate_rate = next_float_up(rate_scale * result.candidate_rate);
             }
-        });
-    check_tracking_rate(result.candidate_rate.load(), invalid);
+        };
+    check_tracking_rate(result.candidate_rate, invalid);
     return result;
 }
-inline Float3 checked_residual(Walker &walker, const Interval &segment, const Var<runes::float3> &control, F position,
-                               Var<std::uint32_t> &invalid) {
+inline Float3 checked_residual(Walker &walker, const Interval &segment, const Var<runes::float3> &control,
+                               Float position, Var<std::uint32_t> &invalid) {
     const auto extinction = walker.heterogeneous_extinction(position);
-    check_extinction(extinction, segment.heterogeneous_extinction_minimum.load(),
-                     segment.heterogeneous_extinction_bound.load(), invalid);
-    const auto residual = extinction - control.load();
+    check_extinction(extinction, segment.heterogeneous_extinction_minimum, segment.heterogeneous_extinction_bound,
+                     invalid);
+    const auto residual = extinction - control;
 
     return residual;
 }
-inline Coefficients checked_spatial_event(Walker &walker, const Interval &segment, F position,
+inline Coefficients checked_spatial_event(Walker &walker, const Interval &segment, Float position,
                                           Var<std::uint32_t> &invalid) {
-    Var<runes::float3> varying = runes::float3{};
+    Var varying = runes::float3{};
     auto coefficients = walker.coefficients(position, &varying);
-    check_extinction(varying.load(), segment.heterogeneous_extinction_minimum.load(),
-                     segment.heterogeneous_extinction_bound.load(), invalid);
-    check_majorant(coefficients, segment.extinction_majorant.load(), invalid);
+    check_extinction(varying, segment.heterogeneous_extinction_minimum, segment.heterogeneous_extinction_bound,
+                     invalid);
+    check_majorant(coefficients, segment.extinction_majorant, invalid);
     return coefficients;
 }
 } // namespace sowilo::dsl::volume

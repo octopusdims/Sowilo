@@ -1,4 +1,5 @@
 #pragma once
+#include "core/shader.hpp"
 #include "medium/material_runtime.hpp"
 #include "scene/query/ray_query_state.hpp"
 #include "scene/query/spectral_medium.hpp"
@@ -20,7 +21,7 @@ class MediumTraversalCursor {
         if (role_ != QueryRole::Transport)
             throw std::logic_error("transport coefficients requested from an extinction-only cursor");
     }
-    SpectralMediumSample spectral_sample(const RuntimeRayRegionGeometry &ray, F t, bool transport,
+    SpectralMediumSample spectral_sample(const RuntimeRayRegionGeometry &ray, Float t, bool transport,
                                          bool emission = false) const {
         if (query.tables().recording.spectral_spatial)
             return spatial_spectral_medium_sample(query.tables(), ray.region, *spectral_, ray.local(t), ray.density(t),
@@ -39,104 +40,109 @@ class MediumTraversalCursor {
     MediumTraversalCursor(const MediumTraversalCursor &) = delete;
     MediumTraversalCursor &operator=(const MediumTraversalCursor &) = delete;
     void reset() { state_.reset(); }
-    Float next_entry(F t, F limit, Var<std::uint32_t> *bounds = nullptr, Var<std::uint32_t> *leaves = nullptr) {
+    Float next_entry(Float t, Float limit, Var<std::uint32_t> *bounds = nullptr, Var<std::uint32_t> *leaves = nullptr) {
         return state_.next_entry(t, limit, bounds, leaves);
     }
     template <class Visitor>
-    void for_each_active(F t, Visitor &&visitor, Var<std::uint32_t> *bounds = nullptr,
+    void for_each_active(Float t, Visitor &&visitor, Var<std::uint32_t> *bounds = nullptr,
                          Var<std::uint32_t> *leaves = nullptr) {
         state_.for_each_active(t, std::forward<Visitor>(visitor), bounds, leaves);
     }
     Bool geometry_failed() const { return state_.geometry_failed(); }
     UInt cached_count() const { return state_.cached_count(); }
     Bool cache_overflow() const { return state_.cache_overflow(); }
-    Coefficients coefficients(F t, Var<runes::float3> *heterogeneous = nullptr) {
+    Coefficients coefficients(Float t, Var<runes::float3> *heterogeneous = nullptr) {
         require_transport();
-        if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
+        if (statistics) statistics->extinction_queries += 1u;
         Coefficients result;
-        if (heterogeneous) heterogeneous->store(runes::float3{});
+        if (heterogeneous) *heterogeneous = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            const auto accumulate_heterogeneous = [&](V3 extinction) {
+            const auto accumulate_heterogeneous = [&](Float3 extinction) {
                 if (heterogeneous)
-                    if_(ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying),
-                        [&] { heterogeneous->store(heterogeneous->load() + extinction); });
+                    $if (ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying)) {
+                        *heterogeneous += extinction;
+                    };
             };
             if (spectral_) {
                 const auto sample = spectral_sample(ray, t, true, includes_emission());
-                const auto extinction = splat(sample.extinction);
-                result.extinction.store(result.extinction.load() + extinction);
-                result.scattering.store(result.scattering.load() + splat(sample.scattering));
-                result.absorption.store(result.absorption.load() + splat(sample.absorption));
-                if (includes_emission()) result.emission.store(result.emission.load() + splat(sample.emission));
+                const auto extinction = Float3{sample.extinction};
+                result.extinction += extinction;
+                result.scattering += sample.scattering;
+                result.absorption += sample.absorption;
+                if (includes_emission()) result.emission += sample.emission;
                 accumulate_heterogeneous(extinction);
                 return;
             }
             const auto value = runtime_coefficients(ray.region, ray.local(t), ray.density(t), includes_emission());
-            result.extinction.store(result.extinction.load() + (value.extinction.load()));
-            result.scattering.store(result.scattering.load() + (value.scattering.load()));
-            result.absorption.store(result.absorption.load() + (value.absorption.load()));
-            if (includes_emission()) result.emission.store(result.emission.load() + (value.emission.load()));
-            if (heterogeneous) accumulate_heterogeneous(value.extinction.load());
+            result.extinction += value.extinction;
+            result.scattering += value.scattering;
+            result.absorption += value.absorption;
+            if (includes_emission()) result.emission += value.emission;
+            if (heterogeneous) accumulate_heterogeneous(value.extinction);
         });
-        if_(state_.geometry_failed(), [&] {
-            result.extinction.store(runtime_geometry_nan3());
-            result.scattering.store(runtime_geometry_nan3());
-            result.absorption.store(runtime_geometry_nan3());
-            if (includes_emission()) result.emission.store(runtime_geometry_nan3());
-            if (heterogeneous) heterogeneous->store(runtime_geometry_nan3());
-        });
+        $if (state_.geometry_failed()) {
+            result.extinction = runtime_geometry_nan3();
+            result.scattering = runtime_geometry_nan3();
+            result.absorption = runtime_geometry_nan3();
+            if (includes_emission()) result.emission = runtime_geometry_nan3();
+            if (heterogeneous) *heterogeneous = runtime_geometry_nan3();
+        };
         return result;
     }
-    Float3 scattering(F t) {
+    Float3 scattering(Float t) {
         require_transport();
-        if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
-        Var<runes::float3> result = runes::float3{};
+        if (statistics) statistics->extinction_queries += 1u;
+        Var result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
             if (spectral_) {
                 const auto sample = spectral_sample(ray, t, true);
-                result.store(result.load() + splat(sample.scattering));
+                result += sample.scattering;
             } else {
-                result.store(result.load() + (runtime_scattering(ray.region, ray.local(t), ray.density(t))));
+                result += runtime_scattering(ray.region, ray.local(t), ray.density(t));
             }
         });
-        if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
-        return result.load();
+        $if (state_.geometry_failed()) {
+            result = runtime_geometry_nan3();
+        };
+        return result;
     }
-    Float3 heterogeneous_extinction(F t) {
-        if (statistics) statistics->extinction_queries.store(statistics->extinction_queries.load() + (1u));
-        Var<runes::float3> result = runes::float3{};
+    Float3 heterogeneous_extinction(Float t) {
+        if (statistics) statistics->extinction_queries += 1u;
+        Var result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            if_(ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying), [&] {
+            $if (ray.region.has(volume_table::Grid | volume_table::ExtinctionVarying)) {
                 if (spectral_)
-                    result.store(result.load() + splat(spectral_sample(ray, t, false).extinction));
+                    result += spectral_sample(ray, t, false).extinction;
                 else
-                    result.store(result.load() + (runtime_extinction(ray.region, ray.local(t), ray.density(t))));
-            });
+                    result += runtime_extinction(ray.region, ray.local(t), ray.density(t));
+            };
         });
-        if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
-        return result.load();
+        $if (state_.geometry_failed()) {
+            result = runtime_geometry_nan3();
+        };
+        return result;
     }
-    Float3 grid_emission(F t) {
+    Float3 grid_emission(Float t) {
         require_transport();
-        if (statistics) statistics->emission_queries.store(statistics->emission_queries.load() + (1u));
-        Var<runes::float3> result = runes::float3{};
+        if (statistics) statistics->emission_queries += 1u;
+        Var result = runes::float3{};
         state_.for_each_active(t, [&](const RuntimeRayRegionGeometry &ray) {
-            if_(ray.region.has(volume_table::Grid | volume_table::EmissionVarying) &
-                    ray.region.has(volume_table::Emissive),
-                [&] {
-                    if (spectral_) {
-                        result.store(result.load() + splat(spectral_sample(ray, t, false, true).emission));
-                        return;
-                    }
-                    const auto density = ray.density(t);
-                    const auto local = ray.local(t);
-                    const auto absorption = runtime_absorption(ray.region, local, density);
-                    result.store(result.load() +
-                                 (runtime_emission_from_absorption(ray.region, local, density, absorption)));
-                });
+            $if (all(ray.region.has(volume_table::Grid | volume_table::EmissionVarying),
+                     ray.region.has(volume_table::Emissive))) {
+                if (spectral_) {
+                    result += spectral_sample(ray, t, false, true).emission;
+                    return;
+                }
+                const auto density = ray.density(t);
+                const auto local = ray.local(t);
+                const auto absorption = runtime_absorption(ray.region, local, density);
+                result += runtime_emission_from_absorption(ray.region, local, density, absorption);
+            };
         });
-        if_(state_.geometry_failed(), [&] { result.store(runtime_geometry_nan3()); });
-        return result.load();
+        $if (state_.geometry_failed()) {
+            result = runtime_geometry_nan3();
+        };
+        return result;
     }
 };
 } // namespace sowilo::dsl::volume

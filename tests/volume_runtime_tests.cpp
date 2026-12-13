@@ -416,7 +416,7 @@ void prepared_event_ownership(Device &device, unsigned count) {
                                   &statistics.query);
         const auto before = first.evaluate(incoming, outgoing);
         const auto sampled_before = first.sample(incoming, Float{.37f}, Float{.43f}, Float{.61f});
-        auto bits = [&](V3 value, F fourth) {
+        auto bits = [&](Float3 value, Float fourth) {
             return make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                               bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(fourth));
         };
@@ -823,12 +823,12 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const Float t = extract<3>(origin), limit = extract<3>(direction);
             VolumeRecords statistics;
             Walker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query);
-            auto raw = [&](unsigned row, V4 value) {
+            auto raw = [&](unsigned row, Float4 value) {
                 out.write(base + row,
                           make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                                      bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(extract<3>(value))));
             };
-            auto rgb = [&](unsigned row, V3 value) { raw(row, pack(value, Float{0.f})); };
+            auto rgb = [&](unsigned row, Float3 value) { raw(row, pack(value, Float{0.f})); };
             const auto interval = walker.interval(t, limit);
             raw(0u, make_float4(interval.end.load(), interval.extinction_majorant.load(),
                                 interval.candidate_rate.load(), interval.grid_source_bound.load()));
@@ -1380,7 +1380,7 @@ void phase_kind_capabilities(Device &device, unsigned configuration) {
                                         active_medium.load(), &statistics.query);
             const auto evaluation = mixture.evaluate(direction, Float3{float3{0.f, 1.f, 0.f}});
             const auto sampled = mixture.sample(direction, Float{.37f}, Float{.43f}, Float{.61f});
-            auto bits = [&](V3 value, F w) {
+            auto bits = [&](Float3 value, Float w) {
                 return make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                                   bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(w));
             };
@@ -1606,7 +1606,7 @@ void region_storage_capabilities(Device &device, unsigned region_count, bool ove
                 Var<std::uint32_t> active_medium = 2u;
                 if_(id == 1u, [&] { active_medium.store(0u); });
                 if_(id == 2u, [&] { origin.store(float3{std::numeric_limits<float>::quiet_NaN(), .5f, .5f}); });
-                auto bits = [&](V3 value, F w) {
+                auto bits = [&](Float3 value, Float w) {
                     return make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),
                                       bitcast<unsigned>(extract<2>(value)), bitcast<unsigned>(w));
                 };
