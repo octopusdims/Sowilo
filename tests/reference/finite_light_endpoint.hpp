@@ -106,7 +106,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                         result.endpoint.t.store(distance);
                         result.pdf.store(
                             selected_light_pdf(checked_light_area_pdf(endpoint.conditional_area_pdf.load(),
-                                                                      distance_squared, abs_preserve_negative_zero(cosine), invalid),
+                                                                      distance_squared, abs(cosine), invalid),
                                                endpoint.source_pmf.load()));
                         result.shadow.store(area_shadow_ray(receiver.position, receiver.ng, endpoint.position.load(),
                                                             endpoint.normal.load(), result.wi.load(),
@@ -138,7 +138,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                     const auto origin =
                         offset_ray_origin(receiver.position, receiver.ng, result.wi.load(), receiver.position_error);
                     const auto connection = endpoint.position.load() - origin;
-                    const auto shadow_distance = sqrt(dot(connection, connection));
+                    const auto shadow_distance = length(connection);
                     result.shadow.store(Ray{origin, scale(connection, 1.f / shadow_distance), Float{0.f},
                                             next_float_down(shadow_distance)});
                 });

@@ -54,7 +54,8 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
         const auto eta = dielectric_detail::relative_eta(m.eta, surface);
         const auto valid = any(all(reflection, reflection_hemisphere(surface, wi)),
                                all(!reflection, transmission_hemisphere(surface, wi)));
-        $if (all(co > 1e-8f, abs(ci) > 1e-8f, valid)) {
+        const auto abs_ci = abs(ci);
+        $if (all(co > 1e-8f, abs_ci > 1e-8f, valid)) {
             Var h = wo + incoming * eta;
             $if (reflection) {
                 h = wo + incoming;
@@ -77,8 +78,7 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
                         if (mode == TransportMode::Radiance) transport_eta = eta;
                     };
                     const auto density = solid_angle_pdf(pdf);
-                    const auto value = density.value * normal.masking * shading_correction(surface, wi, mode) /
-                                       abs_preserve_negative_zero(ci);
+                    const auto value = density.value * normal.masking * shading_correction(surface, wi, mode) / abs_ci;
                     result =
                         Evaluation{Float3{dielectric_detail::transport_weight(value, transport_eta, mode)}, density};
                 };

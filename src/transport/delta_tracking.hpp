@@ -23,7 +23,7 @@ inline Collision sample(const VolumeResources &volumes, Float3 origin, Float3 di
     Var t = 0.f;
     std::unique_ptr<Var<bool>> first_candidate;
     if (stratified_first) first_candidate = std::make_unique<Var<bool>>(true);
-    $while (all(t < limit, invalid == 0u, !result.scattered, absolute_max_component(beta) > 0.f)) {
+    $while (all(t < limit, invalid == 0u, !result.scattered, absolute_max(beta) > 0.f)) {
         const auto segment = walker.interval(t, limit);
         check_interval(t, segment.end, invalid);
         check_tracking_rate(segment.candidate_rate, invalid);
@@ -119,7 +119,7 @@ inline Collision sample(const VolumeResources &volumes, Float3 origin, Float3 di
             // scattering/null continuation, including absorption-only sources.
             if (radiance && volumes.emissive()) *radiance += beta * c.emission * (1.f / segment.candidate_rate);
             const auto null = segment.candidate_rate - c.extinction;
-            const auto s = absolute_max_component(beta * c.scattering), n = absolute_max_component(beta * null);
+            const auto s = absolute_max(beta * c.scattering), n = absolute_max(beta * null);
             $if (s + n <= 0.f) {
                 beta = runes::float3{};
                 $break;

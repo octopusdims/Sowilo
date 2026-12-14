@@ -16,18 +16,11 @@ inline Float unit_float(UInt raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
 inline Float random(Var<std::uint32_t> &state) { return unit_float(sampling::pcg_step(state)); }
 inline constexpr float pi = 3.14159265358979323846f;
 
-// Preserve the renderer's historical negative-zero result. Runes abs clears its sign.
-inline Float abs_preserve_negative_zero(Float a) {
-    Var result = a;
-    $if (a < 0.f) {
-        result = -a;
-    };
-    return result;
-}
 inline Float4 pack(Float3 a, Float w) { return make_float4(a.x, a.y, a.z, w); }
 inline Float maximum_component(Float3 a) { return max(a.x, max(a.y, a.z)); }
+inline Float absolute_max(Float3 v) { return maximum_component(abs(v)); }
 inline Float luminance(Float3 a) { return dot(a, Float3{runes::float3{.2126f, .7152f, .0722f}}); }
-inline Bool finite3(Float3 a) { return all(isfinite(a.x), isfinite(a.y), isfinite(a.z)); }
+inline Bool finite3(Float3 a) { return all(isfinite(a)); }
 
 struct Frame {
     Var<runes::float3> tangent;

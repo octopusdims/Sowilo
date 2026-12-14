@@ -14,7 +14,7 @@ inline Float3 emission_integral(const VolumeResources &volumes, Float3 origin, F
     Var emitted = runes::float3{};
     Var state = seed;
     Var t = 0.f;
-    $while (all(t < limit, invalid == 0u, absolute_max_component(beta) > 0.f)) {
+    $while (all(t < limit, invalid == 0u, absolute_max(beta) > 0.f)) {
         const auto segment = walker.interval(t, limit);
         check_interval(t, segment.end, invalid);
         check_tracking_rate(segment.candidate_rate, invalid);

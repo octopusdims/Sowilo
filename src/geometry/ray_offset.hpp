@@ -20,11 +20,9 @@ inline Float3 offset_ray_origin(Float3 point, Float3 ng, Float3 outgoing, Float3
     $if (dot(normal, outgoing) < 0.f) {
         normal = -normal;
     };
-    const auto abs_normal = make_float3(abs_preserve_negative_zero(normal.x), abs_preserve_negative_zero(normal.y),
-                                        abs_preserve_negative_zero(normal.z));
     // Project the complete position uncertainty onto the geometric normal.
     // Adjacent representable values account for rounding the final offset.
-    const auto distance = dot(position_error, abs_normal);
+    const auto distance = dot(position_error, abs(normal));
     return make_float3(offset_component(point.x, normal.x, distance), offset_component(point.y, normal.y, distance),
                        offset_component(point.z, normal.z, distance));
 }

@@ -13,7 +13,7 @@ void connect_direct_radiance(const GeometryResources &scene, const MaterialResou
                              const runes::Float *shutter, const SpectralContext *spectral, Add &&add) {
     const auto tr = connection_transmittance(scene, materials, volumes, shadow, cone_width, cone_spread, cutout_seed,
                                              volume_seed, medium, invalid, method, options, shutter, spectral);
-    $if (volume::absolute_max_component(tr) > 0.f) {
+    $if (absolute_max(tr) > 0.f) {
         add(tr);
     };
 }

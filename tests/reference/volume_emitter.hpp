@@ -17,7 +17,7 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, Float3 refere
     for (const auto &emitter : volumes.emitters) {
         const auto origin = transformed(emitter.world_to_unit, reference, true);
         const auto local_direction = transformed(emitter.world_to_unit, wi, false);
-        const auto rate = emission_max_abs(local_direction);
+        const auto rate = absolute_max(local_direction);
         if_else(
             (rate > 0.f) & isfinite(rate) & finite3(origin),
             [&] {
@@ -115,7 +115,7 @@ inline EmissionDirectionSample sample_emission_direction(const ReferenceVolumes 
                    });
             const auto point = lo.load() + (hi.load() - lo.load()) * make_float3(x, y, z);
             const auto delta = transformed(emitter.unit_to_world, point, true) - reference;
-            const auto magnitude = emission_max_abs(delta);
+            const auto magnitude = absolute_max(delta);
             if_(!finite3(delta), [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
             if_(magnitude > 0.f, [&] {
                 result.wi.store(normalize_safe(scale(delta, 1.f / magnitude), 1e-30f));

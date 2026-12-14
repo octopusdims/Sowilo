@@ -15,14 +15,14 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
     const auto program = materials.alpha_programs->read(hit.instance_index);
     Var coverage = 1.f;
     $if (program.count != 0u) {
-        const auto ray_length = sqrt(dot(ray.direction, ray.direction));
+        const auto ray_length = length(ray.direction);
         const auto extent = cone_width + hit.t * ray_length * cone_spread;
         if (scene.curve_spans.empty()) {
             const auto data = triangle_hit_data(scene, hit, false, shutter);
-            const auto cosine = abs_preserve_negative_zero(dot(data.ng, ray.direction)) / ray_length;
+            const auto cosine = abs(dot(data.ng, ray.direction)) / ray_length;
             const auto width = extent / max(cosine, 1e-6f);
-            const auto footprint_u = width * sqrt(dot(data.grad_u, data.grad_u));
-            const auto footprint_v = width * sqrt(dot(data.grad_v, data.grad_v));
+            const auto footprint_u = width * length(data.grad_u);
+            const auto footprint_v = width * length(data.grad_v);
             coverage = texture_value(materials.textures, program, data.uv, footprint_u, footprint_v).x;
         } else {
             const Ray unit_ray{ray.origin, ray.direction * (1.f / ray_length), ray.t_min, ray.t_max};

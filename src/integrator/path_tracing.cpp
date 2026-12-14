@@ -19,10 +19,10 @@ Float roulette_survival_for_weight(Float weight) {
 } // namespace
 
 Float roulette_survival(Float3 throughput, Float eta_scale) {
-    return roulette_survival_for_weight(volume::absolute_max_component(throughput * eta_scale));
+    return roulette_survival_for_weight(absolute_max(throughput * eta_scale));
 }
 Float roulette_survival(Float throughput, Float eta_scale) {
-    return roulette_survival_for_weight(abs_preserve_negative_zero(throughput * eta_scale));
+    return roulette_survival_for_weight(abs(throughput * eta_scale));
 }
 
 PixelAccumulator::PixelAccumulator(const PathView &args, const PathOutputBuffers &outputs, UInt pixel)

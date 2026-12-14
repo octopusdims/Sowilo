@@ -140,7 +140,7 @@ namespace spectral_detail {
     Var result = 0.f;
     $if (maximum > 0.f) {
         // Normalize first to avoid overflow in 2*maximum and division by tiny scalars.
-        const auto normalized = make_float3(rgb.x / maximum, rgb.y / maximum, rgb.z / maximum);
+        const auto normalized = rgb / maximum;
         const auto fit = spectral_detail::fit(resources, normalized * .5f, wavelength);
         result = maximum * (2.f * fit * spectral_observer(resources, wavelength).w);
     };

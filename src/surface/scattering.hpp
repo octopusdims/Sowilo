@@ -58,7 +58,7 @@ inline Scatter null_scatter() { return {}; }
 inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &surface, Float3 wi, ScatterFlags flags) {
     Var result = null_scatter();
     $if (has_measure(evaluation.pdf, PdfMeasure::SolidAngle)) {
-        result = Scatter{wi, evaluation.f * (abs_preserve_negative_zero(dot(surface.ns, wi)) / evaluation.pdf.value),
+        result = Scatter{wi, evaluation.f * (abs(dot(surface.ns, wi)) / evaluation.pdf.value),
                          evaluation.pdf, static_cast<std::uint32_t>(flags)};
     };
     return result;
@@ -127,10 +127,10 @@ inline Float alpha_y(const BsdfParameters &m) {
 }
 
 inline Float shading_correction(const Surface &surface, Float3 wi, TransportMode mode = TransportMode::Radiance) {
-    auto wo_ng = abs_preserve_negative_zero(dot(surface.wo, surface.ng));
-    auto wi_ng = abs_preserve_negative_zero(dot(wi, surface.ng));
-    auto wo_ns = abs_preserve_negative_zero(dot(surface.wo, surface.ns));
-    auto wi_ns = abs_preserve_negative_zero(dot(wi, surface.ns));
+    auto wo_ng = abs(dot(surface.wo, surface.ng));
+    auto wi_ng = abs(dot(wi, surface.ng));
+    auto wo_ns = abs(dot(surface.wo, surface.ns));
+    auto wi_ns = abs(dot(wi, surface.ns));
     Var result = 0.f;
     $if (all(wo_ng > 0.f, wi_ng > 0.f, wo_ns > 0.f, wi_ns > 0.f)) {
         if (mode == TransportMode::Importance) {

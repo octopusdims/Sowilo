@@ -97,11 +97,11 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
         };
         return tr;
     }
-    const auto length = sqrt(dot(shadow.direction, shadow.direction));
-    const auto direction = shadow.direction * (1.f / length);
+    const auto ray_length = length(shadow.direction);
+    const auto direction = shadow.direction * (1.f / ray_length);
     Var limit = ray_max;
     $if (shadow.t_max < ray_max) {
-        limit = min(shadow.t_max * length, ray_max);
+        limit = min(shadow.t_max * ray_length, ray_max);
     };
     if (!scene.has_medium_interfaces) {
         $if (unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter)) {
@@ -114,9 +114,9 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
         return tr;
     }
     visit_straight_medium_segments(
-        scene, materials, shadow.origin, direction, limit, shadow.t_min * length, cone_width, cone_spread, cutout_seed,
+        scene, materials, shadow.origin, direction, limit, shadow.t_min * ray_length, cone_width, cone_spread, cutout_seed,
         medium, invalid, shutter,
-        [&](Float tmin) { return all(tmin < limit, volume::absolute_max_component(tr) > 0.f); },
+        [&](Float tmin) { return all(tmin < limit, absolute_max(tr) > 0.f); },
         [&](Float start, Float end, UInt current_medium) {
             if (!volumes.empty())
                 tr *= volume::transmittance(volumes, shadow.origin + direction * start, direction, end - start,

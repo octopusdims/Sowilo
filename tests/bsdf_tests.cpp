@@ -7,7 +7,7 @@ void shader_math_contract(Device &device) {
         const auto i = dispatch_id().x;
         const auto v = in.read(i);
         const auto direction = normalize_safe(v.xyz(), 1e-30f);
-        out.write(i, sowilo::dsl::pack(direction, sowilo::dsl::abs_preserve_negative_zero(v.w)));
+        out.write(i, sowilo::dsl::pack(direction, runes::dsl::abs(v.w)));
     };
     const auto inf = std::numeric_limits<float>::infinity();
     const auto nan = std::numeric_limits<float>::quiet_NaN();
@@ -15,13 +15,13 @@ void shader_math_contract(Device &device) {
     const auto result = run(device, kernel, {{0, 0, 0, -0.f}, {1e-18f, 0, 0, -inf}, {0, 3, 4, nan}, {0, 0, 0, tiny}},
                             4u, 1u);
     for (unsigned i = 0; i < 3; ++i) check(result[0][i] == 0.f, "zero normal became nonzero");
-    check(result[0][3] == 0.f && std::signbit(result[0][3]), "negative zero lost its sign");
+    check(result[0][3] == 0.f && !std::signbit(result[0][3]), "abs(-0) must return positive zero");
     near(result[1][0], .001, "squared length threshold for normalization");
     check(result[1][3] == inf, "negative infinity was not made positive");
     near(result[2][1], .6, "normalized direction y");
     near(result[2][2], .8, "normalized direction z");
-    check(std::isnan(result[2][3]), "NaN was hidden by the sign-preserving operation");
-    check(result[3][3] == tiny, "positive subnormal did not survive the sign-preserving operation");
+    check(std::isnan(result[2][3]), "abs must propagate NaN");
+    check(result[3][3] == tiny, "abs must preserve positive subnormals");
 }
 
 void named_record_contract(Device &device) {
@@ -189,7 +189,7 @@ void bsdf_values(Device &device) {
                                            sowilo::dsl::shading_correction(s, wi.xyz(),
                                                                            sowilo::dsl::TransportMode::Importance),
                                            cast<float>(e.pdf.measure), sowilo::dsl::diffuse_fresnel(m.eta)));
-        const auto co = sowilo::dsl::abs_preserve_negative_zero(runes::dsl::dot(s.wo, s.ns));
+        const auto co = runes::dsl::abs(runes::dsl::dot(s.wo, s.ns));
         out.write(i * 5u + 4u,
                   make_float4(sowilo::dsl::dielectric_fresnel(co, m.eta), sowilo::dsl::substrate_probability(m, co),
                               importance.pdf.value, extract<0>(importance.f)));
@@ -278,6 +278,30 @@ void microfacet_boundaries(Device &device) {
         near(actual[k][2], std::pow((double(input[k][1]) - 1.) / (double(input[k][1]) + 1.), 2),
              "normal-incidence Fresnel");
         check(actual[k][3] == 0.f, "GGX below-surface half-vector density must be zero");
+    }
+}
+
+void ggx_lambda_symmetry(Device &device) {
+    const auto above = std::nextafter(1e-8f, 1.f);
+    const std::vector<float4> input{{1, 0, 0.f, .5f},    {1, 0, -0.f, .5f},
+                                    {1, 0, 1e-8f, .5f}, {1, 0, -1e-8f, .5f},
+                                    {1, 0, above, .5f}, {1, 0, -above, .5f},
+                                    {.8f, 0, .6f, .5f}, {.8f, 0, -.6f, .5f}};
+    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto v = in.read(i);
+        out.write(i, make_float4(sowilo::dsl::ggx_lambda(v.xyz(), v.w), 0.f, 0.f, 0.f));
+    };
+    const auto actual = run(device, kernel, input, static_cast<unsigned>(input.size()), 1u);
+    for (unsigned i = 0; i < input.size(); i += 2) {
+        const auto expected = lambda(unpack(input[i]), input[i][3]);
+        check(actual[i][0] == actual[i + 1][0], "GGX lambda must be symmetric across the horizon");
+        if (std::isinf(expected)) {
+            check(actual[i][0] == std::numeric_limits<float>::infinity(),
+                  "GGX grazing lambda must be positive infinity");
+        } else {
+            near(actual[i][0], expected, "GGX lambda above the grazing cutoff");
+        }
     }
 }
 
@@ -593,6 +617,7 @@ int main(int argc, char **argv) {
         stochastic_pdf_contract(device);
         bsdf_values(device);
         microfacet_boundaries(device);
+        ggx_lambda_symmetry(device);
         energy_conservation(device);
         conductor_dielectric_values(device);
         std::cout << checks << " plastic, conductor and dielectric BSDF numeric checks passed\n";

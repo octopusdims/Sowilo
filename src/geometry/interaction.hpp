@@ -25,7 +25,7 @@ inline TriangleData triangle_hit_data(const GeometryResources &scene, const Hit 
     const auto position = triangle.point(b1, b2);
     const auto e1 = triangle.e1, e2 = triangle.e2;
     const auto area_vector = cross(e1, e2);
-    const auto area2 = sqrt(dot(area_vector, area_vector));
+    const auto area2 = length(area_vector);
     const auto ng = area_vector * (1.f / area2);
     const auto triangle_uvs = (scene.instance_flags->read(hit.instance_index) & TriangleUVs) != 0u;
     auto corner_uv = [&](UInt index, runes::float2 fallback) -> Float2 {

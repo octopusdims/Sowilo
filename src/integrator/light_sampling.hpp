@@ -79,7 +79,7 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                 result.endpoint = light.hit;
                 result.endpoint.t = sqrt(distance_squared);
                 result.pdf = selected_light_pdf(
-                    checked_light_area_pdf(light.pdf, distance_squared, abs_preserve_negative_zero(cosine), invalid),
+                    checked_light_area_pdf(light.pdf, distance_squared, abs(cosine), invalid),
                     selected.pmf);
                 result.shadow = area_shadow_ray(reference.position, reference.ng, light.position, light.normal, wi,
                                                 reference.position_error, light.position_error, light.traversal_error);
@@ -144,7 +144,7 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                     const auto origin =
                         offset_ray_origin(reference.position, reference.ng, result.wi, reference.position_error);
                     const auto connection = p.xyz() - origin;
-                    const auto distance = sqrt(dot(connection, connection));
+                    const auto distance = length(connection);
                     result.shadow = Ray{origin, connection * (1.f / distance), 0.f, next_float_down(distance)};
                 });
             if (spectral) {
@@ -230,7 +230,7 @@ inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSa
         const auto toward_reference = -delta * (1.f / sqrt(distance_squared));
         const auto conditional =
             checked_light_area_pdf(area_pdf(lights.area.inverse_area->read(triangle)), distance_squared,
-                                   abs_preserve_negative_zero(dot(surface.ng, toward_reference)), invalid);
+                                   abs(dot(surface.ng, toward_reference)), invalid);
         result = selected_light_pdf(
             conditional, light_source_pmf(sampler, lights.triangle_lights->read(triangle), selection_reference));
     };

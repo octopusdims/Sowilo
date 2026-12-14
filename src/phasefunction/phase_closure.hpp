@@ -22,7 +22,7 @@ inline Float3 sample_rayleigh(Float3 incoming, Float u, Float v) {
     // Invert c^3+3c=8u-4. Using |2u-1| avoids subtracting close
     // positive terms inside the cube root, including the CDF endpoints.
     const auto t = 2.f * u - 1.f;
-    const auto x = 2.f * abs_preserve_negative_zero(t);
+    const auto x = 2.f * abs(t);
     const auto a = pow(x + sqrt(x * x + 1.f), 1.f / 3.f);
     Var cosine = a - 1.f / a;
     $if (t < 0.f) {

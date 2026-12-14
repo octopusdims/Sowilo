@@ -47,7 +47,7 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
             backface = dot(blocker.ng, -ray.direction) <= 0.f;
             // Compare world distances; area shadow rays have non-unit directions.
             const auto offset = ray.origin - surface.position;
-            near = hit.t * sqrt(dot(ray.direction, ray.direction)) < 16.f * sqrt(dot(offset, offset));
+            near = hit.t * length(ray.direction) < 16.f * length(offset);
             if (scene.triangle_count)
                 $if (!hit_native_curve(scene, hit)) {
                     const auto mask = debug.boundaries->read(triangle_index(scene, hit));

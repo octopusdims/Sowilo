@@ -29,8 +29,10 @@ and link the `sowilo_shader` interface in the target that exposes those headers.
   such as `const auto z = wi.z` stays fixed when `wi.z` changes.
 - Use Runes `min`, `max`, `clamp`, `dot`, `cross` and `abs`. In transport
   code, `normalize_safe(v, 1e-30f)` floors the **squared** length before
-  taking its square root. Use `abs_preserve_negative_zero` only where the
-  sign of a zero input must survive the operation.
+  taking its square root. Use vector operations directly for componentwise
+  arithmetic. `abs` maps both zeros to positive zero. Where a sign selects a
+  side of a seam, copy the sign bit from the original input as in the
+  equal-area environment map.
 - Use host `if` for recording-time choices and `$if` for device conditions.
   Terminate the complete device block with a semicolon. A loop condition
   must read its changing state inside `$while`.

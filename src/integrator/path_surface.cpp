@@ -50,7 +50,7 @@ void direct_contribution(const PathEnvironment &env, SampleContext &sample, Path
                 cutout_seed, volume_seed, medium, path.invalid, env.settings.transmittance,
                 sample.film.tracking_options(), sample.shutter(), sample.spectral(), [&](Float3 tr) {
                     const auto weight = power_heuristic(light_pdf, mis_pdf(bsdf));
-                    const auto cosine = abs_preserve_negative_zero(dot(surface.ns, light.wi));
+                    const auto cosine = abs(dot(surface.ns, light.wi));
                     Value<Color> connection = path.throughput * path_color<Color>(tr);
                     const auto contribution = connection * path_color<Color>(bsdf.f) * path_color<Color>(emitted) *
                                               (cosine * weight / light_pdf.value);
@@ -198,7 +198,7 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
                                 options.statistics, shutter, spectral, [&](const auto &emitted) {
                                     path.radiance += path.throughput * path_color<Color>(bsdf.f) *
                                                      path_color<Color>(emitted) *
-                                                     (abs_preserve_negative_zero(dot(surface.ns, light.wi)) *
+                                                     (abs(dot(surface.ns, light.wi)) *
                                                       power_heuristic(light.pdf, density) / light.pdf.value);
                                 });
                         };

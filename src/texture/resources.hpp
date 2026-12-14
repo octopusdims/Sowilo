@@ -19,10 +19,9 @@ using TextureProgram = Value<sowilo::TextureProgram>;
 inline Float3 checker_color(const TextureResources &textures, UInt index, Float2 uv, Float footprint_u,
                             Float footprint_v) {
     const auto parameters = textures.checkers->read(index);
-    const auto scale_u = parameters.scale.x, scale_v = parameters.scale.y;
-    const auto mapped = make_float2(uv.x * scale_u + parameters.offset.x, uv.y * scale_v + parameters.offset.y);
-    return checker(mapped, footprint_u * abs_preserve_negative_zero(scale_u),
-                   footprint_v * abs_preserve_negative_zero(scale_v), parameters.even, parameters.odd);
+    const auto mapped = uv * parameters.scale + parameters.offset;
+    const auto scale = abs(parameters.scale);
+    return checker(mapped, footprint_u * scale.x, footprint_v * scale.y, parameters.even, parameters.odd);
 }
 inline Float3 texture_value(const TextureResources &textures, const TextureProgram &program, Float2 uv,
                             Float footprint_u, Float footprint_v) {
@@ -55,7 +54,7 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
                     $if (channel == 5u) {
                         scalar = (sample.x + sample.y + sample.z) / 3.f;
                     };
-                    value = make_float3(scalar, scalar, scalar);
+                    value = Float3{scalar};
                 };
             }
         };
@@ -76,7 +75,7 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
             dispatch_case(unsigned(TextureOperation::Power),
                           [&] {
                               const auto x = values.read(a), exponent = instruction.constant;
-                              value = make_float3(pow(x.x, exponent.x), pow(x.y, exponent.y), pow(x.z, exponent.z));
+                              value = pow(x, exponent);
                           }),
             dispatch_case(unsigned(TextureOperation::Channel),
                           [&] {

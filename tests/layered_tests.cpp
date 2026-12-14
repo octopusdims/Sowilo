@@ -348,7 +348,7 @@ void transport(Device &device, unsigned count) {
         surface.dpdv = float3{0, 1, 0};
         surface.scattering_seed = sampling::pcg_hash(i + 0x73e189u);
         const auto e = layered::evaluate(resources, id, surface.load(), wi, TransportMode::Radiance, invalid);
-        output.write(i * 3u, pack(scale(e.f, 4.f * pi * abs_preserve_negative_zero(z)), cast<float>(z * sign.load() < 0.f)));
+        output.write(i * 3u, pack(scale(e.f, 4.f * pi * abs(z)), cast<float>(z * sign.load() < 0.f)));
         output.write(i * 3u + 1u, make_float4(cast<float>(invalid.load()), e.pdf.value, mis_pdf(e).value, Float{0.f}));
     };
     auto evaluator = require(device.compile(evaluate));

@@ -23,7 +23,7 @@ inline MediumContinuation medium_continuation(const Collision &collision, Float3
     $if (collision.scattered) {
         result.event = static_cast<unsigned>(MediumEvent::Scatter);
     } $else {
-        $if (absolute_max_component(beta) == 0.f) {
+        $if (absolute_max(beta) == 0.f) {
             result.event = static_cast<unsigned>(MediumEvent::Terminated);
         };
     };

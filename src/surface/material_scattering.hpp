@@ -73,14 +73,14 @@ inline Float3 value(const MaterialResources &materials, UInt root, const Surface
                      reverse_mode, Suffix, invalid,       true,
                      spectral};
         auto segment = [&](Walk &suffix, const Medium &medium, const StackFrame &, Float target, Float cosine) {
-            $if (all(forward.medium_vertex(), forward.slab == suffix.slab, abs(cosine) > 0.f)) {
+            const auto abs_cosine = abs(cosine);
+            $if (all(forward.medium_vertex(), forward.slab == suffix.slab, abs_cosine > 0.f)) {
                 const auto probability = forward.connection_probability(suffix, true);
                 const auto distance = (suffix.z - forward.z) / cosine;
                 const auto length = (suffix.z - target) / cosine;
                 $if (all(probability > 0.f, distance >= 0.f, distance <= length)) {
                     const auto phase = volume::phase(forward.w, -suffix.w, medium.g);
-                    result = result + forward.beta * suffix.beta *
-                                          (phase * exp(-distance) / (abs_preserve_negative_zero(cosine) * probability));
+                    result += forward.beta * suffix.beta * (phase * exp(-distance) / (abs_cosine * probability));
                 };
             };
         };
@@ -100,8 +100,8 @@ inline Float3 value(const MaterialResources &materials, UInt root, const Surface
                     const auto f = evaluate_bsdf(forward.parameters, forward.event_surface, outgoing, mode,
                                                  materials.bsdf_candidates)
                                        .f;
-                    const auto geometric = abs_preserve_negative_zero(dot(forward.event_surface.ng, outgoing));
-                    const auto shading = abs_preserve_negative_zero(dot(forward.event_surface.ns, outgoing));
+                    const auto geometric = abs(dot(forward.event_surface.ng, outgoing));
+                    const auto shading = abs(dot(forward.event_surface.ns, outgoing));
                     $if (geometric > 0.f) {
                         result += forward.beta * reverse.beta * f * (shading / (geometric * probability));
                     };
@@ -130,9 +130,9 @@ inline Evaluation evaluate(const MaterialResources &materials, UInt root, const 
     };
     // Connections use geometric projected solid angle. The integrator's
     // Evaluation contract applies the root shading-normal cosine instead.
-    const auto shading = abs_preserve_negative_zero(dot(surface.ns, wi));
+    const auto shading = abs(dot(surface.ns, wi));
     $if (shading > 0.f) {
-        f *= (abs_preserve_negative_zero(dot(surface.ng, wi)) / shading);
+        f *= (abs(dot(surface.ng, wi)) / shading);
     } $else {
         f = runes::float3{};
     };

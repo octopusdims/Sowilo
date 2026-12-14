@@ -37,7 +37,7 @@ inline void evaluate_filter_positive(const FilterSettings &s, Float x, Var<float
 }
 inline Float filter_value(const FilterSettings &settings, Float coordinate) {
     validate_filter(settings);
-    const auto x = abs_preserve_negative_zero(coordinate);
+    const auto x = abs(coordinate);
     Var value = 0.f;
     $if (x < settings.radius) {
         evaluate_filter_positive(settings, x, value);

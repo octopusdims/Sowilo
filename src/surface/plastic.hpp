@@ -40,9 +40,7 @@ inline Evaluation evaluate_plastic(const BsdfParameters &m, const Surface &surfa
         auto fi = dielectric_fresnel(ci, m.eta);
         auto fo = dielectric_fresnel(co, m.eta);
         auto fdr = diffuse_fresnel(m.eta);
-        auto compensation =
-            make_float3(1.f / max(1.f - m.color.x * fdr, 1e-4f), 1.f / max(1.f - m.color.y * fdr, 1e-4f),
-                        1.f / max(1.f - m.color.z * fdr, 1e-4f));
+        const auto compensation = 1.f / max(1.f - m.color * fdr, 1e-4f);
         auto path = m.thickness * (1.f / max(co, 1e-6f) + 1.f / max(ci, 1e-6f));
         auto attenuation = exp(m.absorption * -path);
         auto substrate = m.color * compensation * attenuation * ((1.f - fi) * (1.f - fo) / (m.eta * m.eta * pi));

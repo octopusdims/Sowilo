@@ -30,7 +30,7 @@ inline Float diffuse_fresnel(Float eta) {
     return clamp(result, 0.f, .999f);
 }
 
-inline Float conductor_fresnel_channel(Float cosine, Float eta, Float k) {
+inline Float3 conductor_fresnel(Float cosine, Float3 eta, Float3 k) {
     auto c = clamp(cosine, 0.f, 1.f);
     auto c2 = c * c;
     auto s2 = max(1.f - c2, 0.f);
@@ -46,11 +46,6 @@ inline Float conductor_fresnel_channel(Float cosine, Float eta, Float k) {
     auto t4 = t2 * s2;
     auto rp = rs * (t3 - t4) / max(t3 + t4, 1e-20f);
     return clamp(.5f * (rs + rp), 0.f, 1.f);
-}
-
-inline Float3 conductor_fresnel(Float cosine, Float3 eta, Float3 k) {
-    return make_float3(conductor_fresnel_channel(cosine, eta.x, k.x), conductor_fresnel_channel(cosine, eta.y, k.y),
-                       conductor_fresnel_channel(cosine, eta.z, k.z));
 }
 
 } // namespace sowilo::dsl

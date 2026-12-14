@@ -57,28 +57,28 @@ inline std::uint32_t equal_area_texel(int x, int y, std::uint32_t width, std::ui
 }
 
 namespace dsl {
-inline Float signed_magnitude(Float magnitude, Float sign) {
-    Var result = abs_preserve_negative_zero(magnitude);
-    $if (sign < 0.f) {
-        result = -result;
-    };
-    return result;
+// At the south pole the signs of the two zero components select the UV corner.
+inline Float copysign(Float magnitude, Float sign) {
+    constexpr auto sign_mask = 0x80000000u;
+    const auto bits = (bitcast<std::uint32_t>(magnitude) & ~sign_mask) | (bitcast<std::uint32_t>(sign) & sign_mask);
+    return bitcast<float>(bits);
 }
 inline Float3 equal_area_direction(Float2 p) {
     const auto u = 2.f * p.x - 1.f, v = 2.f * p.y - 1.f;
-    const auto distance = 1.f - abs_preserve_negative_zero(u) - abs_preserve_negative_zero(v),
-               r = 1.f - abs_preserve_negative_zero(distance);
+    const auto x = abs(u), y = abs(v);
+    const auto distance = 1.f - x - y, r = 1.f - abs(distance);
     Var phi = pi / 4.f;
     $if (r > 0.f) {
-        phi = ((abs_preserve_negative_zero(v) - abs_preserve_negative_zero(u)) / r + 1.f) * (pi / 4.f);
+        phi = ((y - x) / r + 1.f) * (pi / 4.f);
     };
     const auto radius = r * sqrt(max(2.f - r * r, 0.f));
-    return make_float3(signed_magnitude(cos(phi) * radius, u), signed_magnitude(sin(phi) * radius, v),
-                       signed_magnitude(1.f - r * r, distance));
+    return make_float3(copysign(cos(phi) * radius, u), copysign(sin(phi) * radius, v),
+                       copysign(1.f - r * r, distance));
 }
 inline Float2 equal_area_uv(Float3 d) {
-    const auto x = abs_preserve_negative_zero(d.x), y = abs_preserve_negative_zero(d.y), z = d.z;
-    const auto r = sqrt(max(1.f - abs_preserve_negative_zero(z), 0.f));
+    const auto x = abs(d.x), y = abs(d.y);
+    const auto z = d.z;
+    const auto r = sqrt(max(1.f - abs(z), 0.f));
     Var phi = 0.f;
     $if (any(x > 0.f, y > 0.f)) {
         phi = clamp(atan2(y, x) * (2.f / pi), 0.f, 1.f);
@@ -89,7 +89,7 @@ inline Float2 equal_area_uv(Float3 d) {
         u = 1.f - v;
         v = next_v;
     };
-    return make_float2(.5f * (signed_magnitude(u, d.x) + 1.f), .5f * (signed_magnitude(v, d.y) + 1.f));
+    return make_float2(.5f * (copysign(u, d.x) + 1.f), .5f * (copysign(v, d.y) + 1.f));
 }
 inline UInt equal_area_texel(Var<std::int32_t> x, Var<std::int32_t> y, std::uint32_t width, std::uint32_t height) {
     const int w = static_cast<int>(width), h = static_cast<int>(height);

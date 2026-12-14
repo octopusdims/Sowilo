@@ -82,8 +82,8 @@ inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, 
     const auto mip_count = info.w;
     const auto u = uv.x * transform.x + transform.z;
     const auto v = 1.f - (uv.y * transform.y + transform.w);
-    const auto texel_u = max(footprint_u * abs_preserve_negative_zero(transform.x) * cast<float>(width), 1.f);
-    const auto texel_v = max(footprint_v * abs_preserve_negative_zero(transform.y) * cast<float>(height), 1.f);
+    const auto texel_u = max(footprint_u * abs(transform.x) * cast<float>(width), 1.f);
+    const auto texel_v = max(footprint_v * abs(transform.y) * cast<float>(height), 1.f);
     const auto lod = clamp(log2(max(texel_u, texel_v)), 0.f, cast<float>(mip_count - 1u));
     const auto lod0 = floor(lod);
     const auto level0 = cast<std::uint32_t>(lod0);

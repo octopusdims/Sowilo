@@ -310,6 +310,32 @@ void latitude_polar_integrals() {
     }
 }
 
+void equal_area_signed_seams(runes::Device &device) {
+    using namespace runes;
+    // All four corners sample the same filtered color. Compare the UVs directly
+    // to verify that the sign bits select the same edge on host and device.
+    const std::array<float3, 8> directions{{
+        {0.f, 0.f, -1.f}, {-0.f, 0.f, -1.f}, {0.f, -0.f, -1.f}, {-0.f, -0.f, -1.f},
+        {0.f, .6f, -.8f}, {-0.f, .6f, -.8f}, {.6f, 0.f, -.8f}, {.6f, -0.f, -.8f},
+    }};
+    const auto input = require(device.create_buffer<float3>(directions));
+    auto output = device.create_buffer<float2>(directions.size());
+    Kernel1D kernel = [](BufferRead<float3> in, BufferWrite<float2> out) {
+        const auto id = dispatch_id().x;
+        out.write(id, sowilo::dsl::equal_area_uv(in.read(id)));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(directions.size())));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < directions.size(); ++i) {
+        const auto uv = sowilo::equal_area_uv(directions[i]);
+        near(values[i][0], uv[0], "equal-area signed seam U");
+        near(values[i][1], uv[1], "equal-area signed seam V");
+    }
+}
+
 void equal_area_mapping(runes::Device &device) {
     using namespace runes;
     const std::array<sowilo::Vec2, 6> axes{{{.5f, .5f}, {1, 1}, {1, .5f}, {0, .5f}, {.5f, 1}, {.5f, 0}}};
@@ -626,6 +652,7 @@ int main(int argc, char **argv) {
             device_contracts(device, projection, true);
         }
         equal_area_mapping(device);
+        equal_area_signed_seams(device);
         latitude_reconstruction(device);
         latitude_polar_integrals();
         large_map_alias_precision(device, 2048, 1024);

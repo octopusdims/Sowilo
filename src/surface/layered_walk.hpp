@@ -16,7 +16,7 @@ using StackFrame = Value<sowilo::LayerFrame>;
 enum class WalkPolicy { Analog, TransmissionSuffix, DeltaSuffix };
 
 inline Pdf proxy(const Surface &surface, Float3 wi) {
-    return solid_angle_pdf(abs_preserve_negative_zero(dot(surface.ng, wi)) / (2.f * pi));
+    return solid_angle_pdf(abs(dot(surface.ng, wi)) / (2.f * pi));
 }
 
 inline BsdfParameters leaf_parameters(const MaterialResources &materials, const Node &node, const Surface &surface,
@@ -33,11 +33,8 @@ inline BsdfParameters leaf_parameters(const MaterialResources &materials, const 
             result.alpha = node.substrate_alpha;
             result.alpha_v = node.substrate_alpha;
             $if ((node.flags & layer_substrate_reflectance) != 0u) {
-                const auto k = [](Float r) {
-                    const auto reflectance = clamp(r, 0.f, .9999f);
-                    return 2.f * sqrt(reflectance / (1.f - reflectance));
-                };
-                result.absorption = make_float3(k(material.color.x), k(material.color.y), k(material.color.z));
+                const auto reflectance = clamp(material.color, 0.f, .9999f);
+                result.absorption = 2.f * sqrt(reflectance / (1.f - reflectance));
                 result.color = Float3{1.f};
             };
             const auto relative = 1.f / material.eta;
@@ -129,8 +126,8 @@ class Walk {
                         frame.plane = -frame.plane;
                         frame.flip = 1u;
                     };
-                    const auto cg = abs_preserve_negative_zero(dot(mapped.ng, w));
-                    const auto cs = abs_preserve_negative_zero(dot(mapped.ns, w));
+                    const auto cg = abs(dot(mapped.ng, w));
+                    const auto cs = abs(dot(mapped.ns, w));
                     $if (all(cg > 0.f, cs > 0.f)) {
                         beta *= (mode == TransportMode::Radiance ? cs / cg : cg / cs);
                         if (adjoint_measure) beta *= (cs / cg);
@@ -185,8 +182,8 @@ class Walk {
                         $if (!reflection_hemisphere(frame.surface, w)) {
                             kill();
                         };
-                        const auto cg = abs_preserve_negative_zero(dot(frame.surface.ng, w));
-                        const auto cs = abs_preserve_negative_zero(dot(frame.surface.ns, w));
+                        const auto cg = abs(dot(frame.surface.ng, w));
+                        const auto cs = abs(dot(frame.surface.ns, w));
                         $if (all(cg > 0.f, cs > 0.f)) {
                             beta *= (mode == TransportMode::Radiance ? cg / cs : cs / cg);
                             if (adjoint_measure) beta *= (cg / cs);
@@ -317,10 +314,10 @@ class Walk {
                 // respect to the layer's geometric projected measure.
                 // This also supplies the Jacobian for tilted delta maps.
                 if (adjoint_measure) {
-                    const auto so = abs_preserve_negative_zero(dot(event_surface.ns, event_surface.wo));
-                    const auto go = abs_preserve_negative_zero(dot(event_surface.ng, event_surface.wo));
-                    const auto si = abs_preserve_negative_zero(dot(event_surface.ns, sample.wi));
-                    const auto gi = abs_preserve_negative_zero(dot(event_surface.ng, sample.wi));
+                    const auto so = abs(dot(event_surface.ns, event_surface.wo));
+                    const auto go = abs(dot(event_surface.ng, event_surface.wo));
+                    const auto si = abs(dot(event_surface.ns, sample.wi));
+                    const auto gi = abs(dot(event_surface.ng, sample.wi));
                     $if (all(go > 0.f, si > 0.f)) {
                         beta *= ((so * gi) / (go * si));
                     } $else {

@@ -39,7 +39,7 @@ inline Scatter sample_dielectric_diffuse_transmission(const BsdfParameters &m, c
     $if (has_measure(sample.pdf, PdfMeasure::SolidAngle)) {
         const auto eval = evaluate_dielectric_diffuse_transmission(m, surface, sample.wi, mode);
         $if (has_measure(eval.pdf, PdfMeasure::SolidAngle)) {
-            const auto cosine = abs_preserve_negative_zero(dot(surface.ns, sample.wi));
+            const auto cosine = abs(dot(surface.ns, sample.wi));
             result.weight = eval.f * (cosine / eval.pdf.value);
             result.pdf = eval.pdf;
         } $else {

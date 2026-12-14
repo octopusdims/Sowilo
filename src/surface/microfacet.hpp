@@ -19,7 +19,7 @@ inline Float ggx_D(Float3 wm, Float alpha, Float alpha_y) {
 }
 
 inline Float ggx_lambda(Float3 w, Float alpha, Float alpha_y) {
-    auto z = abs_preserve_negative_zero(w.z);
+    const auto z = abs(w.z);
     Var result = std::numeric_limits<float>::infinity();
     $if (z > 1e-8f) {
         auto x = alpha * w.x, y = alpha_y * w.y;

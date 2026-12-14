@@ -57,7 +57,7 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
                 return surface.object_x * v.x + surface.object_y * v.y + surface.object_z * v.z;
             };
             const auto q = transpose(surface.ns);
-            const auto inv_length = 1.f / max(sqrt(dot(q, q)), 1e-20f);
+            const auto inv_length = 1.f / max(length(q), 1e-20f);
             const auto object_normal = q * inv_length;
             auto derivative = [&](Float3 dn) {
                 const auto dq = transpose(dn);

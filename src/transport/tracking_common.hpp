@@ -28,11 +28,7 @@ inline Float next_candidate(Float t, Float rate, Var<std::uint32_t> &state) {
     return candidate_from_uniform(t, rate, random(state));
 }
 inline Float3 exponential(Float3 extinction, Float distance) {
-    return make_float3(exp(-extinction.x * distance), exp(-extinction.y * distance), exp(-extinction.z * distance));
-}
-inline Float absolute_max_component(Float3 value) {
-    return maximum_component(make_float3(abs_preserve_negative_zero(value.x), abs_preserve_negative_zero(value.y),
-                                         abs_preserve_negative_zero(value.z)));
+    return exp(-extinction * distance);
 }
 inline Float attenuation_integral(Float extinction, Float distance) {
     const auto x = extinction * distance;
@@ -86,7 +82,7 @@ inline Float3 transmittance_event_weight(Float3 residual, Float rate, Var<std::u
                                          TransmittanceKind estimator) {
     // Requires a checked positive rate. Direct division stays finite for dilute
     // media; negative residuals legitimately produce weights greater than one.
-    Var weight = make_float3(1.f - residual.x / rate, 1.f - residual.y / rate, 1.f - residual.z / rate);
+    Var weight = 1.f - residual / rate;
     if (estimator == TransmittanceKind::Delta) {
         const auto u = random(state);
         weight = make_float3(cast<float>(u < weight.x), cast<float>(u < weight.y), cast<float>(u < weight.z));

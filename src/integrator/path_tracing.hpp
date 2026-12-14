@@ -111,7 +111,7 @@ template <class Color> struct PathState {
         if constexpr (std::is_same_v<Color, float>)
             return throughput == 0.f;
         else
-            return volume::absolute_max_component(throughput) == 0.f;
+            return absolute_max(throughput) == 0.f;
     }
 
     PathState(const PathEnvironment &env, const SampleContext &sample)

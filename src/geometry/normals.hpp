@@ -27,7 +27,7 @@ inline TriangleNormals triangle_normals(const GeometryResources &scene, UInt ins
             n = inverse.transpose_vector(source.xyz());
             $if ((flags & WeightedNormals) == 0u) {
                 const auto magnitude = absolute_max(n);
-                n = normalize_safe(make_float3(n.x / magnitude, n.y / magnitude, n.z / magnitude), 1e-30f);
+                n = normalize_safe(n / magnitude, 1e-30f);
             };
             $if (reverse) {
                 n = -n;
@@ -40,7 +40,7 @@ inline TriangleNormals triangle_normals(const GeometryResources &scene, UInt ins
     // Preserve arbitrarily small weighted normals without a length cutoff.
     const auto magnitude = absolute_max(ns);
     $if (magnitude > 0.f) {
-        ns = normalize_safe(make_float3(ns.x / magnitude, ns.y / magnitude, ns.z / magnitude), 1e-30f);
+        ns = normalize_safe(ns / magnitude, 1e-30f);
     };
     const Float3 raw_ns = ns;
     $if (dot(ns, ns) < .5f) {

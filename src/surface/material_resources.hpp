@@ -289,11 +289,8 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
                 result.transmittance = Float3{min(factor * value, 1.f)};
                 return;
             }
-            auto scaled = [&](Float3 v) {
-                return make_float3(min(factor * v.x, 1.f), min(factor * v.y, 1.f), min(factor * v.z, 1.f));
-            };
-            result.color = scaled(color);
-            result.transmittance = scaled(transmittance);
+            result.color = min(factor * color, 1.f);
+            result.transmittance = min(factor * transmittance, 1.f);
         };
     return result;
 }

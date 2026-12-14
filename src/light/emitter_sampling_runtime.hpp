@@ -26,12 +26,12 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
     const UInt emitters = static_cast<unsigned>(tables.emitters.size());
     SOWILO_NUMERICAL_FAILURE_IF(
         invalid, NumericalFailure::VolumeProposal,
-        all(emitters > 0u, any(!finite3(reference), !finite3(wi), !(emission_max_abs(wi) > 0.f))));
+        all(emitters > 0u, any(!finite3(reference), !finite3(wi), !(absolute_max(wi) > 0.f))));
     $if (invalid == 0u) {
         visit_aggregate_ray(emitter_aggregate, reference, wi, ray_max, 0u, [&](UInt id, Float, Float) {
             const TableEmitter emitter(tables, id);
             const auto origin = emitter.to_unit(reference), local_direction = emitter.to_unit(wi, false);
-            const auto rate = emission_max_abs(local_direction);
+            const auto rate = absolute_max(local_direction);
             $if (numerical_checks ? all(rate > 0.f, isfinite(rate), finite3(origin)) : Bool{true}) {
                 const auto direction = local_direction * (1.f / rate);
                 Var enter = 0.f, exit = ray_max;
@@ -144,7 +144,7 @@ inline EmissionDirectionSample runtime_sample_emission_direction(const VolumeTab
             };
             const auto point = lo + (hi - lo) * make_float3(x, y, z);
             const auto delta = emitter.to_world(point) - reference;
-            const auto magnitude = emission_max_abs(delta);
+            const auto magnitude = absolute_max(delta);
             SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal, !finite3(delta));
             $if (magnitude > 0.f) {
                 result.wi = normalize_safe(delta * (1.f / magnitude), 1e-30f);

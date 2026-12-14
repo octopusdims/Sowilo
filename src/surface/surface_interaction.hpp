@@ -19,8 +19,8 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
                                 ns,
                                 wo,
                                 data.uv,
-                                width * sqrt(dot(data.grad_u, data.grad_u)),
-                                width * sqrt(dot(data.grad_v, data.grad_v)),
+                                width * length(data.grad_u),
+                                width * length(data.grad_v),
                                 triangle_position_error(scene, hit.instance_index, data.triangle, data.position),
                                 scene.traversal_error->read(hit.instance_index),
                                 normals.raw_ns};
@@ -44,7 +44,7 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
         result.object_y = data.triangle.transform.y.xyz();
         result.object_z = data.triangle.transform.z.xyz();
         const auto interpolated = normals.n0 + (normals.n1 - normals.n0) * b1 + (normals.n2 - normals.n0) * b2;
-        result.normal_interpolation_length = max(sqrt(dot(interpolated, interpolated)), 1e-20f);
+        result.normal_interpolation_length = max(length(interpolated), 1e-20f);
         result.dndu = (normals.n1 - normals.n0) * d.x + (normals.n2 - normals.n0) * d.y;
         result.dndv = (normals.n1 - normals.n0) * d.z + (normals.n2 - normals.n0) * d.w;
         $if (dot(normals.raw_ns, ns) < 0.f) {
@@ -99,13 +99,13 @@ inline Surface curve_surface(const GeometryResources &scene, const Hit &hit, con
     const auto width = cone_width / max(abs(dot(ng, wo)), 1e-6f);
     const auto scale_bound = absolute_max(transform.abs_vector(Float3{1.f}));
     const auto error =
-        (abs3(ray.origin) + abs3(ray.direction * hit.t) + transform.abs_vector(abs3(center) + radius)) * gamma(12);
+        (abs(ray.origin) + abs(ray.direction * hit.t) + transform.abs_vector(abs(center) + radius)) * gamma(12);
     Var<sowilo::Surface> surface{position,
                                  ng,
                                  ng,
                                  wo,
                                  hit.barycentrics,
-                                 width / max(sqrt(dot(world_tangent, world_tangent)), 1e-8f),
+                                 width / max(length(world_tangent), 1e-8f),
                                  width / max(2.f * radius * scale_bound, 1e-8f),
                                  error,
                                  scene.traversal_error->read(hit.instance_index),

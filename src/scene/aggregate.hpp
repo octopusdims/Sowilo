@@ -64,10 +64,6 @@ inline void clip_closed_aabb(AggregateInterval &result, Float3 origin, Float3 di
     clip_closed_slab(result, origin.z, direction.z, lower.z, upper.z);
     result.hit = all(result.hit, result.begin <= result.end);
 }
-inline Float component_abs_max(Float3 v) {
-    return maximum_component(
-        make_float3(abs_preserve_negative_zero(v.x), abs_preserve_negative_zero(v.y), abs_preserve_negative_zero(v.z)));
-}
 // Directed rounding remains conservative when native arithmetic flushes a
 // subnormal endpoint: round towards a normal value or zero instead.
 inline Float round_flushed_outward(Float value, bool up) {
@@ -147,7 +143,7 @@ inline void clip_widening_cone(AggregateInterval &result, Float3 origin, Float3 
                                Float begin, Float limit, Float k, Float bias) {
     const Bool valid = result.hit;
     Var uncertain = any(bias == uncullable_ray_bias, !isfinite(k), !isfinite(bias));
-    const auto origin_norm = component_abs_max(origin), direction_norm = component_abs_max(direction);
+    const auto origin_norm = absolute_max(origin), direction_norm = absolute_max(direction);
     const auto e_origin = round_flushed_outward(round_flushed_outward(k * origin_norm, true) + bias, true);
     Var e_direction = 0.f;
     $if (k > 0.f) {
