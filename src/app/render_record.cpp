@@ -119,15 +119,21 @@ Json kernel_diagnostics(const runes::PreparationDiagnostics &record, const runes
     for (const auto &region : prepared.recording_regions)
         regions.push_back({{"name", region.name}, {"nodes", region.nodes}, {"cpu_ms", region.elapsed_ms}});
     Json sources = Json::array();
-    for (const auto &source : expanded.expansion_sources)
+    for (const auto &source : expanded.expansion_sources) {
+        Json calls = Json::array();
+        for (const auto &call : source.decisions)
+            calls.push_back({{"file", call.location.file}, {"line", call.location.line},
+                             {"operations", call.operations}, {"retained", call.retained}, {"reason", call.reason}});
         sources.push_back({{"function", source.function},
                            {"recorded_hash", source.recorded_hash},
+                           {"calls", std::move(calls)},
                            {"invocations", source.invocations},
                            {"nodes", source.nodes},
                            {"statements", source.statements},
                            {"private_array_declarations", source.private_allocations},
                            {"file", source.call_site.file},
                            {"line", source.call_site.line}});
+    }
     const auto &optimized = prepared.optimizations;
     Json passes = Json::array(), fallbacks = Json::array();
     for (const auto &pass : prepared.optimization_passes)
@@ -213,6 +219,7 @@ Json kernel_diagnostics(const runes::PreparationDiagnostics &record, const runes
            "Per-request backend stages. Vulkan: SPIR-V generation/validation and synchronous pipeline creation. CPU: LLVM lowering, optimization, native codegen/link and verified object-cache reuse. Unexecuted or unreported stages are null; the parent includes additional setup and cache work."}}},
         {"backend_cache_lookup_reported", compile.backend_cache_lookup},
         {"backend_cache_hit", compile.backend_cache_hit},
+        {"artifact_bytes", compile.artifact_bytes ? Json(*compile.artifact_bytes) : Json(nullptr)},
         {"spirv_local_storage",
          {{"supported", compile.local_storage.supported},
           {"enabled", compile.local_storage.enabled},

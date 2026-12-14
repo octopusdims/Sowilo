@@ -148,6 +148,27 @@ stays fixed when an interface changes the live ray, so the camera far plane
 still applies through null crossings. The depth limit counts real scattering
 events and leaves a terminal ray for emission or environment evaluation.
 
+### Device function boundaries
+
+The path loop and its volume and surface recording helpers share the path
+locals. Material evaluators and samplers use typed Runes `Callable` definitions.
+Sowilo compiles the graph with the default `CallPolicy::Auto`. The current
+runtime keeps calls inline after comparing throughput on each tested backend.
+Runes can also retain eligible repeated bodies under `CallPolicy::Preserve`.
+An IR function boundary does not imply a reduction in physical registers.
+
+Use the [Runes policy benchmark](../src/runes/docs/examples.md) to isolate
+scalar and aggregate call overhead. Check the resulting render against a
+fixed scene, seed, depth and sample count before changing a production call
+boundary. Compare compilation time and steady GPU time separately.
+
+For example, a Vulkan trial on an RTX 4060 Laptop GPU extracted dielectric
+Fresnel into one function shared by nine sites. With the mixed plastic scene
+at 192 × 144, 128 spp, depth 4 and seed 20261013, the five paired PFM outputs
+matched exactly. Median compilation grew from 1.34 to 2.21 seconds and steady
+GPU time from 0.075 to 0.117 ms per sample. The production formula stays
+inline. These measurements apply to this scene and driver.
+
 ## Surface transport
 
 `surface/material_kind.hpp` defines the shared material enumeration and

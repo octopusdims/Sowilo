@@ -84,6 +84,15 @@ and compilation separately, retaining elapsed phases on failure. `--time` also
 prints submission CPU/GPU totals and first-submission latency; unavailable GPU timing is
 explicitly labelled.
 
+For a newly recorded path program, `kernel_preparation.recording_regions`
+reports host time and AST nodes in `path.volume` and `path.surface` when those
+regions are present. These spans are included in kernel recording time.
+Each `expansion_sources[].calls[]` entry gives the source location, operation
+estimate, retention decision and reason. `artifact_bytes` reports the SPIR-V
+binary, LLVM object or MSL source size when available. A null value means the
+backend did not report a size. Compare like formats on the same backend.
+A program cache hit may skip these phases entirely.
+
 Sampling is scheduled automatically: the first submission is 1 SPP, then measured
 completion times choose groups of 1–64 SPP, targeting 16 ms with preview or 100 ms
 without it. Growth is limited to twice the previous group; slow samples still
