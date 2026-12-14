@@ -10,7 +10,7 @@ Sowilo scenes are standard JSON files with `"format": "sowilo.scene"`. Asset pat
 | --- | :---: | --- |
 | `format` | Yes | Must be `"sowilo.scene"` |
 | `meters_per_unit` | No | World scale applied once to cameras, instances, and volume placements (default `1`) |
-| `integrator` | No | Default render flags overridden by CLI (`spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode`, `transmittance`, `volume_multiple_scattering`, `volume_statistics`) |
+| `integrator` | Yes | Requires `"type": "path"`; optional defaults for `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode`, `transmittance`, `volume_multiple_scattering`, and `volume_statistics` |
 | `camera` | Yes | Perspective, orthographic, or panorama camera + shutter/motion/clipping |
 | `film` | No | Resolution, reconstruction filter, CIE sensor response, and default output/display settings |
 | `textures` | No | Typed color/float texture graphs (image, checker, constant, scale, add, mix, power, sqrt, channel, linearize) |
@@ -26,7 +26,7 @@ A pure volume scene can omit `geometry`, `surfaces`, and `instances`.
 
 ## Integrator and spectral inputs
 
-`integrator` accepts `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode` (`"rgb"` or `"spectral"`), `transmittance` (`"rrt"`, `"rt"`, `"dt"`), `volume_multiple_scattering` (default `true`; `false` ends paths after first volume scatter), and `volume_statistics`. Any matching CLI flag overrides the scene value.
+`integrator` requires `"type": "path"` and accepts optional `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode` (`"rgb"` or `"spectral"`), `transmittance` (`"rrt"`, `"rt"`, `"dt"`), `volume_multiple_scattering` (default `true`; `false` ends paths after the first volume scatter), and `volume_statistics`. Any matching CLI flag overrides the scene value.
 
 ### Spectral mode (`"color_mode": "spectral"`)
 
@@ -56,7 +56,7 @@ Traces one sampled wavelength per camera sample over **360–830 nm** and projec
 | `"panorama"` (alias `"spherical"`) | `origin`, `target`, `up`, `horizontal_flip` | 360° × 180° lat-long (`target` at center); rejects `screen_window`, `lens_radius`, and `clipping_range` |
 
 - **Motion blur:** add `shutter_open` / `shutter_close` (seconds, default `0`) on `camera` and `velocity: [vx, vy, vz]` (scene units/s) on `camera` and/or `instances`. Translation is continuous across each path's sampled shutter time (moving instances each add one native ray query; rotation/deformation and animated media are unsupported).
-- **Camera medium:** set `camera.medium` to a medium ID if the camera starts inside a medium (defaults to vacuum).
+- **Camera medium:** set `camera.medium` to a medium ID if the camera starts inside a medium (defaults to vacuum). With `clipping_range`, medium boundaries crossed before the near plane update the starting medium, while the clipped segment contributes no absorption, scattering, or emission.
 
 ### Film
 
@@ -152,7 +152,7 @@ Nodes in `textures` have `value_type: "color"` (default) or `"float"` and form a
 
 `distant` aliases `directional`; `direction` points from light into the scene; spot angles are half-angles in degrees with quartic falloff. Attach mesh emission via `area_emitters` (with `radiance`, single-sided following instance orientation).
 
-**Light linking:** list up to 32 group names in top-level `light_link_groups`. A light or area emitter with `"light_link": "key"` illuminates only receivers whose `light_links` array includes `"key"` (ungrouped lights illuminate everything; camera rays still see linked emitters directly; environments and volume receivers are unaffected).
+**Light linking:** list up to 32 group names in top-level `light_link_groups`. A light or area emitter with `"light_link": "key"` illuminates only surfaces whose `light_links` array includes `"key"`; ungrouped emitters and the environment illuminate everything. Volumes receive only ungrouped emitters and the environment, and camera rays still see linked emitters directly.
 
 ### Environments (`environment` & `camera_environment`)
 
