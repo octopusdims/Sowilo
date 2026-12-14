@@ -1176,9 +1176,22 @@ void mesh_boundaries(Device &device) {
         near(actual[2], std::exp(-outer * .4f - inner * .7f), 3e-5f, label);
     };
     expected(render(), 2, 2, "nested mesh absorption at zero scattering depth");
+    // The camera is at z=-1. The outer shell spans [0,4] and the inner [1,3].
+    host.camera.clipping_range = std::array{0.f, 6.f};
+    expected(render(), 2, 2, "zero near distance preserves the camera medium");
+    host.camera.clipping_range = std::array{1.5f, 4.5f};
+    expected(render(), 1, 2, "clipped outer medium retains the far plane across inner interfaces");
+    host.camera.clipping_range = std::array{2.5f, 6.f};
+    expected(render(), 1, 1.5f, "near plane inside nested medium excludes clipped absorption");
+    host.camera.clipping_range = std::array{4.5f, 6.f};
+    expected(render(), .5f, 0, "near plane after inner exit restores the outer medium");
+    host.camera.clipping_range.reset();
     host.camera.position = {0, 0, 2};
     host.camera.medium_index = 1u;
     expected(render(), 1, 1, "camera inside inner mesh medium");
+    host.camera.clipping_range = std::array{2.5f, 4.f};
+    expected(render(), 0, 0, "near plane beyond both exits starts in vacuum");
+    host.camera.clipping_range.reset();
     host.camera.position = {0, 0, .5f};
     host.camera.medium_index = 0u;
     expected(render(), 1.5f, 2, "camera inside outer mesh medium");

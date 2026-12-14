@@ -83,6 +83,7 @@ struct SampleContext {
     std::optional<SpectralContext> spectrum;
     Float filter_weight;
     Float3 clipped_origin, primary_direction;
+    UInt initial_medium;
     Float cone_width, cone_spread;
     std::optional<Float> clip_length;
 
@@ -115,7 +116,7 @@ template <class Color> struct PathState {
     }
 
     PathState(const PathEnvironment &env, const SampleContext &sample)
-        : origin{sample.clipped_origin}, direction{sample.primary_direction}, medium{env.resources.camera_medium},
+        : origin{sample.clipped_origin}, direction{sample.primary_direction}, medium{sample.initial_medium},
           cone_width{sample.cone_width}, cone_spread{sample.cone_spread} {
         if ((env.settings.aovs & aov_bit(Aov::Shadow)) && env.scene.accel.valid()) {
             auto &shadow = debug.emplace();

@@ -2,7 +2,7 @@
 #include "integrator/path_tracing.hpp"
 #include "camera/perspective.hpp"
 #include "film/response_sampling.hpp"
-#include "integrator/visibility.hpp"
+#include "integrator/medium_boundary.hpp"
 #include <utility>
 #include <optional>
 
@@ -85,6 +85,27 @@ void PixelAccumulator::commit() const {
 }
 
 namespace {
+// The clipped segment changes medium membership only. Even an opaque
+// surface before the near plane must not block the search for later boundaries.
+UInt medium_at_near_plane(const GeometryResources &scene, Float3 origin, Float3 direction, Float distance,
+                          UInt camera_medium, const Float *shutter) {
+    if (!scene.has_medium_interfaces) return camera_medium;
+    Var medium = camera_medium;
+    Var start = 0.f;
+    $while (start < distance) {
+        const auto hit = trace_scene(scene, Ray{origin, direction, start, distance}, shutter);
+        // A hit on the near plane belongs to the visible primary ray.
+        $if (any(!hit.hit, hit.t >= distance)) {
+            $break;
+        };
+        $if ((scene.instance_media->read(hit.instance_index).w & 1u) != 0u) {
+            medium = medium_on_side(scene, hit, boundary_normal(scene, hit, shutter), direction, medium);
+        };
+        start = max(next_float_up(hit.t), 0x1p-126f);
+    };
+    return medium;
+}
+
 template <class Color>
 SampleContext begin_sample(const PathContext &context, const PathView &args, PixelAccumulator &film, UInt pixel,
                            UInt sample_index) {
@@ -117,6 +138,10 @@ SampleContext begin_sample(const PathContext &context, const PathView &args, Pix
     const Float3 origin = is_zero(camera.velocity) ? primary.ray.origin : primary.ray.origin + args.velocity * time;
     const auto segment = camera.clipping_range ? clip_camera_ray(primary.ray, camera.kind, args.camera) : primary.ray;
     const Float3 clipped_origin = camera.clipping_range ? origin + primary.ray.direction * segment.t_min : origin;
+    const auto initial_medium =
+        camera.clipping_range ? medium_at_near_plane(env.scene, origin, primary.ray.direction, segment.t_min,
+                                                     resources.camera_medium, motion_time ? &*motion_time : nullptr)
+                              : UInt{resources.camera_medium};
     const Float cone_width =
         camera.clipping_range ? primary.cone_width + segment.t_min * primary.cone_spread : primary.cone_width;
     std::optional<Float> clip_length;
@@ -128,6 +153,7 @@ SampleContext begin_sample(const PathContext &context, const PathView &args, Pix
             .filter_weight = filter_weight,
             .clipped_origin = clipped_origin,
             .primary_direction = primary.ray.direction,
+            .initial_medium = initial_medium,
             .cone_width = cone_width,
             .cone_spread = primary.cone_spread,
             .clip_length = std::move(clip_length)};
