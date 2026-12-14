@@ -33,7 +33,7 @@ inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float
         // in every RGB channel. Homogeneous extinction never inflates the rate.
         const Float rate = parameters.candidate_rate;
         $while (all(t < segment.end, invalid == 0u, maximum_component(tr) > 0.f)) {
-            Var candidate = def(segment.end);
+            Var candidate = clone(segment.end);
             $if (rate > 0.f) {
                 candidate = next_candidate(t, rate, state);
             };

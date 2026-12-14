@@ -94,7 +94,6 @@ namespace spectral_detail {
         const auto z0 = resources.rgb_scale->read(lo), z1 = resources.rgb_scale->read(hi);
         const auto dz = (z - z0) / (z1 - z0);
         const auto base = ((sector * resolution + lo) * resolution + iy) * resolution + ix;
-        const auto lerp = [](Float3 a, Float3 b, Float t) { return a + (b - a) * t; };
         const auto row = [&](UInt start) {
             return lerp(resources.rgb_coefficients->read(start), resources.rgb_coefficients->read(start + 1u), dx);
         };
@@ -107,7 +106,7 @@ namespace spectral_detail {
         $if (q < 0.f) {
             result = .5f / (root * (root - q));
         } $else {
-            result = clamp(.5f + .5f * q / root, 0.f, 1.f);
+            result = saturate(.5f + .5f * q / root);
         };
     };
     return result;
@@ -115,8 +114,7 @@ namespace spectral_detail {
 } // namespace spectral_detail
 
 [[nodiscard]] inline Float reflectance(const SpectralResources &resources, Float3 rgb, Wavelength wavelength) {
-    return spectral_detail::fit(resources, clamp(rgb, runes::float3{0.f, 0.f, 0.f}, runes::float3{1.f, 1.f, 1.f}),
-                                wavelength);
+    return spectral_detail::fit(resources, saturate(rgb), wavelength);
 }
 
 // Legacy optical coefficients are values at 450, 550 and 650 nm, not RGB colors.
@@ -125,13 +123,9 @@ namespace spectral_detail {
     const auto interpolate = [](Float a, Float b, Float t) {
         return clamp((1.f - t) * a + t * b, min(a, b), max(a, b));
     };
-    Var result = g;
-    $if (wavelength.nm < 550.f) {
-        result = interpolate(b, g, clamp((wavelength.nm - 450.f) / 100.f, 0.f, 1.f));
-    } $else {
-        result = interpolate(g, r, clamp((wavelength.nm - 550.f) / 100.f, 0.f, 1.f));
-    };
-    return result;
+    return if_value(wavelength.nm < 550.f,
+                    [&] { return interpolate(b, g, saturate((wavelength.nm - 450.f) / 100.f)); },
+                    [&] { return interpolate(g, r, saturate((wavelength.nm - 550.f) / 100.f)); });
 }
 
 [[nodiscard]] inline Float reconstruct_illuminant(const SpectralResources &resources, Float3 rgb,

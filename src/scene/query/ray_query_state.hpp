@@ -76,7 +76,7 @@ class RuntimeRayQueryState {
         $if (count < runtime_active_capacity) {
             // Stable ID insertion order preserves overlapping sums
             // independent of tree leaf order for the cached route.
-            Var slot = def(count);
+            Var slot = clone(count);
             $while (slot > 0u) {
                 const auto previous = slot - 1u;
                 $if (cached_rays.read(previous).region > ray.region.id) {

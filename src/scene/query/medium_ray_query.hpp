@@ -56,7 +56,7 @@ class MediumRayQuery {
     ScatteringSupport scattering_support() const {
         ScatteringSupport result;
         result.begin = limit_;
-        Var failed = def(geometry_failed_);
+        Var failed = clone(geometry_failed_);
         $if (!failed) {
             visit_runtime_aggregate_window(
                 aggregate_, origin_, direction_, 0.f, limit_, medium_, false, [&](UInt id, Float, Float) {

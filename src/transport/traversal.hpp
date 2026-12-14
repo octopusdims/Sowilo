@@ -54,7 +54,7 @@ class TrackingCursor : public MediumTraversalCursor {
         note_grid_variation(region, role_ == QueryRole::Transport, includes_emission(), result);
         Var depth = 0u;
         const auto cell = runtime_control_cell(region, ray.origin, ray.direction, t, &depth);
-        Var index = def(cell.index);
+        Var index = clone(cell.index);
         const Float3 lower = cell.lower, upper = cell.upper;
         const auto lo = make_float3(next_float_down(lower.x), next_float_down(lower.y), next_float_down(lower.z));
         const auto hi = make_float3(next_float_up(upper.x), next_float_up(upper.y), next_float_up(upper.z));

@@ -16,8 +16,8 @@ inline Float unit_float(UInt raw) { return cast<float>(raw >> 8u) * 0x1p-24f; }
 inline Float random(Var<std::uint32_t> &state) { return unit_float(sampling::pcg_step(state)); }
 inline constexpr float pi = 3.14159265358979323846f;
 
-inline Float4 pack(Float3 a, Float w) { return make_float4(a.x, a.y, a.z, w); }
-inline Float maximum_component(Float3 a) { return max(a.x, max(a.y, a.z)); }
+inline Float4 pack(Float3 a, Float w) { return make_float4(a, w); }
+inline Float maximum_component(Float3 a) { return max_component(a); }
 inline Float absolute_max(Float3 v) { return maximum_component(abs(v)); }
 inline Float luminance(Float3 a) { return dot(a, Float3{runes::float3{.2126f, .7152f, .0722f}}); }
 inline Bool finite3(Float3 a) { return all(isfinite(a)); }

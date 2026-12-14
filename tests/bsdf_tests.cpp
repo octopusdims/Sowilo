@@ -62,6 +62,30 @@ void named_record_contract(Device &device) {
     }
 }
 
+void thin_glass_table(Device &device) {
+    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        constexpr auto tag = sowilo::material_tag(sowilo::MaterialKind::ThinDielectric);
+        const DispatchCandidates thin_only{std::array{tag}};
+        const BsdfParameters material{sowilo::BsdfParameters{.kind = tag, .eta = 1.5f}};
+        const Surface surface{float3{}, float3{0, 0, 1}, float3{0, 0, 1}, float3{0, 0, 1}};
+        const auto i = dispatch_id().x;
+        const auto draw = in.read(i);
+        const auto scatter = sample_bsdf(material, surface, draw.x, draw.y, draw.z,
+                                         TransportMode::Importance, thin_only);
+        const auto eval = evaluate_bsdf(material, surface, scatter.wi, TransportMode::Importance, thin_only);
+        out.write(i, make_float4(scatter.wi.z, scatter.pdf.value, eval.f.x, eval.pdf.value));
+    };
+    check(!kernel.build_error() && kernel.ast_function().calls.size() == 1,
+          "thin dielectric must only register a sampler");
+    const auto values = run(device, kernel, {{0, 1, 1, 0}, {.9f, 0, 0, 0}}, 2u, 1u);
+    near(values[0][0], 1., "thin glass reflected direction");
+    near(values[1][0], -1., "thin glass transmitted direction");
+    near(values[0][1] + values[1][1], 1., "thin glass discrete probabilities");
+    for (const auto &v : values)
+        check(v[2] == 0.f && v[3] == 0.f, "thin glass acquired a continuous evaluation");
+}
+
 // Independent FP64 reference for dielectric Fresnel, GGX VNDF and coated diffuse scattering.
 double fresnel(double c, double eta) {
     c = std::clamp(c, 0., 1.);
@@ -614,6 +638,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
         shader_math_contract(device);
         named_record_contract(device);
+        thin_glass_table(device);
         stochastic_pdf_contract(device);
         bsdf_values(device);
         microfacet_boundaries(device);

@@ -12,7 +12,7 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
     $if (dot(surface.raw_ns, surface.ns) < 0.f) {
         surface.mapping_branch = 4u;
     };
-    Var normal = def(surface.ns);
+    Var normal = clone(surface.ns);
     $if (mapping.normal.count != 0u) {
         const auto encoded =
             texture_value(materials.textures, mapping.normal, surface.uv, surface.footprint_u, surface.footprint_v);
@@ -39,9 +39,9 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
         const auto u = uv.x, v = uv.y;
         const auto hu = (height(make_float2(u + du, v)) - h) / du;
         const auto hv = (height(make_float2(u, v + dv)) - h) / dv;
-        Var base_du = def(surface.dpdu), base_dv = def(surface.dpdv);
-        Var normal_du = def(surface.dndu), normal_dv = def(surface.dndv);
-        Var offset = def(surface.ns);
+        Var base_du = clone(surface.dpdu), base_dv = clone(surface.dpdv);
+        Var normal_du = clone(surface.dndu), normal_dv = clone(surface.dndv);
+        Var offset = clone(surface.ns);
         $if (mapping.object_space) {
             base_du = surface.uv_du;
             base_dv = surface.uv_dv;

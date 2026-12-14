@@ -115,7 +115,7 @@ class Walk {
             frame.surface.wo = -w;
             frame.plane = context.ng;
             auto enter_stack = [&] {
-                Var mapped = def(frame.surface);
+                Var mapped = clone(frame.surface);
                 $if (depth > 0u) {
                     map_surface(materials, node.source, mapped);
                 };

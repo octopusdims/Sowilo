@@ -57,7 +57,7 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                     const auto jacobian = scaled_rate * scaled_rate * scaled_rate;
                     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal,
                                                 any(!(jacobian > 0.f), !isfinite(jacobian)));
-                    Var t = def(enter);
+                    Var t = clone(enter);
                     $while (all(t < exit, invalid == 0u)) {
                         const auto point = origin + direction * t;
                         Var index = 0u;
@@ -80,7 +80,7 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                             index = node.children + child;
                             node = emitter.node(index);
                         };
-                        Var end = def(exit);
+                        Var end = clone(exit);
                         auto end_axis = [&](Float p, Float d, Float lo, Float hi) {
                             $if (d > 0.f) {
                                 end = min(end, (hi - p) / d);

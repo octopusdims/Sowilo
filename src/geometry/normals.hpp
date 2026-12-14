@@ -22,7 +22,7 @@ inline TriangleNormals triangle_normals(const GeometryResources &scene, UInt ins
     const auto inverse = affine(scene.inverses, instance);
     auto normal = [&](UInt index) -> Float3 {
         const auto source = scene.normals->read(index);
-        Var n = def(ng);
+        Var n = clone(ng);
         $if ((cast<unsigned>(source.w) & authored_normal_bit) != 0u) {
             n = inverse.transpose_vector(source.xyz());
             $if ((flags & WeightedNormals) == 0u) {

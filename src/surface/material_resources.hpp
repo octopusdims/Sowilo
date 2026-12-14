@@ -135,7 +135,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
     if (has_feature(materials.features, MaterialFeature::Anisotropic)) {
         const auto axes = materials.axes->read(index);
         auto axis = [&](Float constant, const TextureProgram &program) -> Float {
-            Var a = def(alpha), r = constant;
+            Var a = clone(alpha), r = constant;
             if (!materials.textures.instructions.empty())
                 $if (program.count > 0u) {
                     r = texture_value(materials.textures, program, surface).x;

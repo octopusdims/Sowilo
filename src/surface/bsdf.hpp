@@ -11,98 +11,78 @@
 #include "surface/principled.hpp"
 
 #include <runes/dsl/callable.hpp>
-#include <array>
-#include <mutex>
-#include <optional>
+#include <runes/dsl/dispatch.hpp>
 
 namespace sowilo::dsl {
 namespace bsdf_detail {
-template <MaterialKind Kind>
-Evaluation evaluate(const BsdfParameters &m, const Surface &s, Float3 wi, TransportMode mode) {
-    if constexpr (Kind == MaterialKind::Matte)
-        return evaluate_matte(m, s, wi, mode);
-    else if constexpr (Kind == MaterialKind::Plastic)
-        return evaluate_plastic(m, s, wi, mode);
-    else if constexpr (Kind == MaterialKind::Conductor)
-        return evaluate_conductor(m, s, wi, mode);
-    else if constexpr (Kind == MaterialKind::Dielectric)
-        return evaluate_dielectric(m, s, wi, mode);
-    else if constexpr (Kind == MaterialKind::Principled)
-        return evaluate_principled(m, s, wi, mode);
-    else if constexpr (Kind == MaterialKind::DielectricDiffuseTransmission)
-        return evaluate_dielectric_diffuse_transmission(m, s, wi, mode);
-    else {
-        static_assert(Kind == MaterialKind::DiffuseTransmission);
-        return evaluate_diffuse_transmission(m, s, wi, mode);
-    }
+template <MaterialKind Kind, auto Evaluate, auto Sample> struct Implementation {
+    static constexpr auto tag = Kind;
+    static constexpr auto evaluate = Evaluate;
+    static constexpr auto sample = Sample;
+};
+
+inline Scatter matte(const BsdfParameters &m, const Surface &s, Float, Float u, Float v, TransportMode mode) {
+    return sample_matte(m, s, u, v, mode);
 }
-template <MaterialKind Kind>
-Scatter sample(const BsdfParameters &m, const Surface &s, Float component, Float u, Float v, TransportMode mode) {
-    if constexpr (Kind == MaterialKind::Matte)
-        return sample_matte(m, s, u, v, mode);
-    else if constexpr (Kind == MaterialKind::Plastic)
-        return sample_plastic(m, s, component, u, v, mode);
-    else if constexpr (Kind == MaterialKind::Conductor)
-        return sample_conductor(m, s, component, u, v, mode);
-    else if constexpr (Kind == MaterialKind::Dielectric)
-        return sample_dielectric(m, s, component, u, v, mode);
-    else if constexpr (Kind == MaterialKind::DielectricDiffuseTransmission)
-        return sample_dielectric_diffuse_transmission(m, s, component, u, v, mode);
-    else if constexpr (Kind == MaterialKind::Principled)
-        return sample_principled(m, s, component, u, v, mode);
-    else if constexpr (Kind == MaterialKind::ThinDielectric)
-        return sample_thin_dielectric(m, s, component);
-    else {
-        static_assert(Kind == MaterialKind::DiffuseTransmission);
-        return sample_diffuse_transmission(m, s, component, u, v, mode);
-    }
+inline Scatter thin(const BsdfParameters &m, const Surface &s, Float component, Float, Float, TransportMode) {
+    return sample_thin_dielectric(m, s, component);
 }
 
-// Record one reusable semantic implementation per transport algorithm. Material
-// contents and tags remain DSL inputs; preparation decides which calls survive.
-template <MaterialKind Kind> const auto &evaluator(TransportMode mode) {
-    using Function = Callable<sowilo::Evaluation(sowilo::BsdfParameters, sowilo::Surface, runes::float3)>;
-    static std::array<std::optional<Function>, 2> functions;
-    static std::mutex mutex;
-    const unsigned key = unsigned(mode == TransportMode::Importance);
-    const std::lock_guard lock{mutex};
-    if (!functions[key])
-        functions[key].emplace(
-            [mode](BsdfParameters m, Surface s, Float3 wi) { return evaluate<Kind>(m, s, wi, mode); });
-    return *functions[key];
+// Thin glass has only a discrete sampler. The evaluation table omits its tag.
+using Materials = DispatchTable<
+    Implementation<MaterialKind::Matte, evaluate_matte, matte>,
+    Implementation<MaterialKind::Plastic, evaluate_plastic, sample_plastic>,
+    Implementation<MaterialKind::Conductor, evaluate_conductor, sample_conductor>,
+    Implementation<MaterialKind::Dielectric, evaluate_dielectric, sample_dielectric>,
+    Implementation<MaterialKind::ThinDielectric, nullptr, thin>,
+    Implementation<MaterialKind::DiffuseTransmission, evaluate_diffuse_transmission, sample_diffuse_transmission>,
+    Implementation<MaterialKind::DielectricDiffuseTransmission, evaluate_dielectric_diffuse_transmission,
+                   sample_dielectric_diffuse_transmission>,
+    Implementation<MaterialKind::Principled, evaluate_principled, sample_principled>>;
+
+template <class M>
+concept Evaluable = requires(BsdfParameters m, Surface s, Float3 wi, TransportMode mode) {
+    { M::evaluate(m, s, wi, mode) } -> std::same_as<Evaluation>;
+};
+
+// These device bodies capture no scene state. Initialize each only when its
+// implementation is admitted during recording. Preparation still owns inlining.
+template <Evaluable M, TransportMode Mode> const auto &evaluator() {
+    static const Callable function = [](BsdfParameters m, Surface s, Float3 wi) { return M::evaluate(m, s, wi, Mode); };
+    return function;
 }
-template <MaterialKind Kind> const auto &sampler(TransportMode mode) {
-    using Function = Callable<sowilo::Scatter(sowilo::BsdfParameters, sowilo::Surface, float, float, float)>;
-    static std::array<std::optional<Function>, 2> functions;
-    static std::mutex mutex;
-    const unsigned key = unsigned(mode == TransportMode::Importance);
-    const std::lock_guard lock{mutex};
-    if (!functions[key])
-        functions[key].emplace([mode](BsdfParameters m, Surface s, Float component, Float u, Float v) {
-            return sample<Kind>(m, s, component, u, v, mode);
-        });
-    return *functions[key];
+template <class M, TransportMode Mode> const auto &sampler() {
+    static const Callable function = [](BsdfParameters m, Surface s, Float component, Float u, Float v) {
+        return M::sample(m, s, component, u, v, Mode);
+    };
+    return function;
 }
 } // namespace bsdf_detail
 
 inline Evaluation evaluate_bsdf(const BsdfParameters &material, const Surface &surface, Float3 wi,
                                 TransportMode mode = TransportMode::Radiance,
                                 const runes::DispatchCandidates &candidates = {}) {
-    using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, DiffuseTransmission, DielectricDiffuseTransmission,
-                    Principled>(
+    return bsdf_detail::Materials::dispatch(
         material.kind, candidates, [] { return Evaluation{}; },
-        [&]<auto Kind> { return bsdf_detail::evaluator<Kind>(mode)(material, surface, wi); });
+        [&]<bsdf_detail::Evaluable M> {
+            const auto &evaluate = mode == TransportMode::Importance
+                                       ? bsdf_detail::evaluator<M, TransportMode::Importance>()
+                                       : bsdf_detail::evaluator<M, TransportMode::Radiance>();
+            return evaluate(material, surface, wi);
+        });
 }
 
 inline Scatter sample_bsdf(const BsdfParameters &material, const Surface &surface, Float component, Float u, Float v,
                            TransportMode mode = TransportMode::Radiance,
                            const runes::DispatchCandidates &candidates = {}) {
-    using enum MaterialKind;
-    return dispatch<Matte, Plastic, Conductor, Dielectric, ThinDielectric, DiffuseTransmission,
-                    DielectricDiffuseTransmission, Principled>(
+    return bsdf_detail::Materials::dispatch(
         material.kind, candidates, [] { return Scatter{}; },
-        [&]<auto Kind> { return bsdf_detail::sampler<Kind>(mode)(material, surface, component, u, v); });
+        [&]<class M> {
+            const auto &sample = mode == TransportMode::Importance
+                                     ? bsdf_detail::sampler<M, TransportMode::Importance>()
+                                     : bsdf_detail::sampler<M, TransportMode::Radiance>();
+            return sample(material, surface, component, u, v);
+        });
 }
 
 } // namespace sowilo::dsl

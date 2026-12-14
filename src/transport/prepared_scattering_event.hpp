@@ -65,7 +65,7 @@ class PreparedScatteringEvent {
         return result;
     }
     template <class Visitor> Bool visit_prepared(Visitor &&visitor) {
-        Var failed = def(geometry_failed_);
+        Var failed = clone(geometry_failed_);
         auto cached = [&] {
             $for (i, lobe_count_) {
                 const auto kind = kind_.read(i);
@@ -179,18 +179,11 @@ class PreparedScatteringEvent {
     Bool geometry_failed() const { return geometry_failed_; }
     Bool overflowed() const { return overflow_; }
     UInt cached_regions() const {
-        Var result = def(region_count_);
-        $if (result > region_capacity) {
-            result = region_capacity;
-        };
-        return result;
+        const auto count = snapshot(region_count_);
+        return select(count > region_capacity, region_capacity, count);
     }
     Float3 scattering_coefficient() const {
-        Var result = def(total_);
-        $if (geometry_failed()) {
-            result = runtime_geometry_nan3();
-        };
-        return result;
+        return if_value(geometry_failed(), [] { return runtime_geometry_nan3(); }, [&] { return snapshot(total_); });
     }
     PhaseFirstMoment proposal_first_moment(Float3 incoming) const {
         Var mean = 0.f;
