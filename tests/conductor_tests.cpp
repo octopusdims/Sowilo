@@ -120,17 +120,17 @@ void numerical_values(Device &device) {
         const auto eta = in.read(index * 6u), k = in.read(index * 6u + 1u), ng = in.read(index * 6u + 2u);
         const auto ns = in.read(index * 6u + 3u), wo = in.read(index * 6u + 4u), wi = in.read(index * 6u + 5u);
         const sowilo::dsl::BsdfParameters m{
-            UInt{2u}, sowilo::dsl::xyz(eta), sowilo::dsl::xyz(k), extract<3>(eta), Float{1.f}, Float{0.f}};
+            UInt{2u}, eta.xyz(), k.xyz(), extract<3>(eta), Float{1.f}, Float{0.f}};
         const sowilo::dsl::Surface s{Float3{float3{}},
-                                     sowilo::dsl::xyz(ng),
-                                     sowilo::dsl::xyz(ns),
-                                     sowilo::dsl::xyz(wo),
+                                     ng.xyz(),
+                                     ns.xyz(),
+                                     wo.xyz(),
                                      Float2{float2{}},
                                      Float{0.f},
                                      Float{0.f}};
-        const auto e = sowilo::dsl::evaluate_conductor(m, s, sowilo::dsl::xyz(wi));
+        const auto e = sowilo::dsl::evaluate_conductor(m, s, wi.xyz());
         const auto importance =
-            sowilo::dsl::evaluate_conductor(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+            sowilo::dsl::evaluate_conductor(m, s, wi.xyz(), sowilo::dsl::TransportMode::Importance);
         const auto sample = sowilo::dsl::sample_conductor(m, s, Float{.7f}, extract<3>(k), extract<3>(ng));
         out.write(index * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
         out.write(index * 5u + 1u, sowilo::dsl::pack(importance.f, importance.pdf.value));
@@ -215,7 +215,7 @@ void integrated_energy_and_density(Device &device) {
         const sowilo::dsl::Surface s{Float3{float3{}},
                                      Float3{float3{0, 0, 1}},
                                      Float3{float3{0, 0, 1}},
-                                     sowilo::dsl::xyz(wo),
+                                     wo.xyz(),
                                      Float2{float2{}},
                                      Float{0.f},
                                      Float{0.f}};

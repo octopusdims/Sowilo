@@ -62,15 +62,15 @@ std::vector<float4> evaluate_cases(Device &device, const std::vector<Case> &inpu
         const sowilo::dsl::BsdfParameters m{UInt{3u},       Float3{float3{}}, Float3{float3{}},
                                             extract<3>(wo), extract<3>(ns),   Float{0.f}};
         const sowilo::dsl::Surface s{Float3{float3{}},
-                                     sowilo::dsl::xyz(ng),
-                                     sowilo::dsl::xyz(ns),
-                                     sowilo::dsl::xyz(wo),
+                                     ng.xyz(),
+                                     ns.xyz(),
+                                     wo.xyz(),
                                      Float2{float2{}},
                                      Float{0.f},
                                      Float{0.f}};
-        const auto e = sowilo::dsl::evaluate_dielectric(m, s, sowilo::dsl::xyz(wi));
+        const auto e = sowilo::dsl::evaluate_dielectric(m, s, wi.xyz());
         const auto ei =
-            sowilo::dsl::evaluate_dielectric(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+            sowilo::dsl::evaluate_dielectric(m, s, wi.xyz(), sowilo::dsl::TransportMode::Importance);
         const auto sample = sowilo::dsl::sample_dielectric(m, s, extract<3>(ng), extract<3>(wi), extract<0>(draws));
         const auto importance = sowilo::dsl::sample_dielectric(m, s, extract<3>(ng), extract<3>(wi), extract<0>(draws),
                                                                sowilo::dsl::TransportMode::Importance);

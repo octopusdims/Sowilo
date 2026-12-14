@@ -45,11 +45,11 @@ inline Float3 area_emission(const SurfaceEmissionResources &lights, const Geomet
             const auto group = lights.light_links->read(id);
             linked = any(group == 0u, (group & *receiver_links) != 0u);
         }
-        $if (all(linked, any(value.w != 0.f, dot3(ng, toward) > 0.f))) {
+        $if (all(linked, any(value.w != 0.f, dot(ng, toward) > 0.f))) {
             if (spectral)
-                radiance = Float3{emission_spectrum(lights.spectra, id, xyz(value), *spectral)};
+                radiance = Float3{emission_spectrum(lights.spectra, id, value.xyz(), *spectral)};
             else
-                radiance = xyz(value);
+                radiance = value.xyz();
         };
     };
     return radiance;

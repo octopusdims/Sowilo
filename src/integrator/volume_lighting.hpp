@@ -13,12 +13,12 @@ inline Float3 volume_light_radiance(const GeometryResources &scene, const Materi
                                     const runes::Float *shutter = nullptr, const SpectralContext *spectral = nullptr) {
     Var emitted = runes::float3{}, beta = runes::float3{1, 1, 1};
     visit_straight_medium_segments(
-        scene, materials, origin, direction, Float{ray_max}, Float{0.f}, cone_width, cone_spread, cutout_seed, medium,
-        invalid, shutter, [&](Float) { return volume::absolute_max_component(beta) > 0.f; },
+        scene, materials, origin, direction, ray_max, 0.f, cone_width, cone_spread, cutout_seed, medium, invalid,
+        shutter, [&](Float) { return volume::absolute_max_component(beta) > 0.f; },
         [&](Float start, Float end, UInt current_medium) {
-            emitted += volume::emission_integral(volumes, origin + direction * start, direction, end - start,
-                                                          beta, sampling::pcg_step(volume_seed), invalid,
-                                                          current_medium, statistics, spectral);
+            emitted += volume::emission_integral(volumes, origin + direction * start, direction, end - start, beta,
+                                                 sampling::pcg_step(volume_seed), invalid, current_medium, statistics,
+                                                 spectral);
         },
         [] {});
     return emitted;

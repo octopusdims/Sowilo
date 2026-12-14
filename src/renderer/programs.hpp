@@ -54,6 +54,7 @@ class RenderBindings {
   public:
     template <class... T> void specialize(T... v) { (constant(v), ...); }
     template <class... T> void resources(const T &...v) { (slots.add(v), ...); }
+    [[nodiscard]] const runes::BindingTable &resource_slots() const noexcept { return slots; }
     void geometry(const GeometryResources &);
     void path(const PathResources &, const RenderSettings &);
     void sampler(const PreparedSampler &);

@@ -102,7 +102,7 @@ class PreparedScatteringEvent {
     void prepare() {
         const auto failed = visit_physical([&](Float3 coefficient, const PhaseParameters &p) {
             total_ += coefficient;
-            scale_ = maximum(scale_, maximum_component(coefficient));
+            scale_ = max(scale_, maximum_component(coefficient));
             const auto fits = region_count_ < region_capacity;
             $if (!fits) {
                 overflow_ = true;
@@ -160,17 +160,16 @@ class PreparedScatteringEvent {
     PreparedScatteringEvent(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent &operator=(PreparedScatteringEvent &&) = delete;
     PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate,
-                            const RayPoint &point, UInt medium = UInt{0u}, QueryStatistics *statistics = nullptr,
+                            const RayPoint &point, UInt medium = 0u, QueryStatistics *statistics = nullptr,
                             bool moment = false, const SpectralContext *spectral = nullptr)
         : PreparedScatteringEvent(tables,
                                   MediumRayQuery{tables, aggregate, point.origin, point.direction, point.limit, medium},
                                   point, medium, statistics, moment, spectral) {}
     PreparedScatteringEvent(const VolumeTables &tables, const VolumeAggregateResources &aggregate, Float3 position,
-                            UInt medium = UInt{0u}, QueryStatistics *statistics = nullptr, bool moment = false,
+                            UInt medium = 0u, QueryStatistics *statistics = nullptr, bool moment = false,
                             const SpectralContext *spectral = nullptr)
         : PreparedScatteringEvent(tables, MediumRayQuery{tables, aggregate, position, medium},
-                                  RayPoint{position, Float3{runes::float3{}}, Float{0.f}, Float{0.f}}, medium,
-                                  statistics, moment, spectral) {}
+                                  RayPoint{position, Float3{0.f}, 0.f, 0.f}, medium, statistics, moment, spectral) {}
     const RayPoint &point() const { return point_; }
     UInt medium() const { return medium_; }
     struct Evaluation {

@@ -12,8 +12,8 @@ struct PhaseParameters {
 template <class Visitor> void for_each_phase_lobe(const PhaseParameters &p, Visitor &&visitor) {
     auto single = [&] { visitor(PhaseClosure{p.kind, p.g1}, Float{1.f}); };
     $if (p.kind == unsigned(PhaseKind::DualHg)) {
-        visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g1}, p.weight);
-        visitor(PhaseClosure{UInt{unsigned(PhaseKind::Hg)}, p.g2}, 1.f - p.weight);
+        visitor(PhaseClosure{unsigned(PhaseKind::Hg), p.g1}, p.weight);
+        visitor(PhaseClosure{unsigned(PhaseKind::Hg), p.g2}, 1.f - p.weight);
     } $else {
         single();
     };

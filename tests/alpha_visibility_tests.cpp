@@ -289,7 +289,7 @@ void cutout_emitters(runes::Device &device) {
         const auto sample = sample_area(resources.lights.area, scene, id, Float{.36f}, Float{.7f});
         const Float3 origin = float3{0, 0, 2};
         const auto delta = sample.position.load() - origin;
-        const auto distance = sqrt(dot3(delta, delta));
+        const auto distance = sqrt(dot(delta, delta));
         const Ray ray{origin, scale(delta, 1.f / distance), Float{0.f}, Float{10.f}};
         const auto hit = scene.accel->trace_closest(ray);
         HitState endpoint{sample.hit.load()};

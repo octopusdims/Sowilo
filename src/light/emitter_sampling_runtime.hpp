@@ -23,12 +23,12 @@ struct TableEmitter {
 inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const VolumeAggregateResources &emitter_aggregate,
                                           Float3 reference, Float3 wi, Var<std::uint32_t> &invalid) {
     Var pdf = 0.f;
-    const auto emitters = UInt{static_cast<unsigned>(tables.emitters.size())};
+    const UInt emitters = static_cast<unsigned>(tables.emitters.size());
     SOWILO_NUMERICAL_FAILURE_IF(
         invalid, NumericalFailure::VolumeProposal,
         all(emitters > 0u, any(!finite3(reference), !finite3(wi), !(emission_max_abs(wi) > 0.f))));
     $if (invalid == 0u) {
-        visit_aggregate_ray(emitter_aggregate, reference, wi, Float{ray_max}, UInt{0u}, [&](UInt id, Float, Float) {
+        visit_aggregate_ray(emitter_aggregate, reference, wi, ray_max, 0u, [&](UInt id, Float, Float) {
             const TableEmitter emitter(tables, id);
             const auto origin = emitter.to_unit(reference), local_direction = emitter.to_unit(wi, false);
             const auto rate = emission_max_abs(local_direction);
@@ -43,8 +43,8 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                         };
                     } $else {
                         const auto a = -p / d, b = (1.f - p) / d;
-                        enter = maximum(enter, minimum(a, b));
-                        exit = minimum(exit, maximum(a, b));
+                        enter = max(enter, min(a, b));
+                        exit = min(exit, max(a, b));
                     };
                 };
                 axis(origin.x, direction.x);
@@ -83,10 +83,10 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                         Var end = def(exit);
                         auto end_axis = [&](Float p, Float d, Float lo, Float hi) {
                             $if (d > 0.f) {
-                                end = minimum(end, (hi - p) / d);
+                                end = min(end, (hi - p) / d);
                             };
                             $if (d < 0.f) {
-                                end = minimum(end, (lo - p) / d);
+                                end = min(end, (lo - p) / d);
                             };
                         };
                         end_axis(origin.x, direction.x, lower.x, upper.x);
@@ -95,7 +95,7 @@ inline Pdf runtime_emission_direction_pdf(const VolumeTables &tables, const Volu
                         $if (end > t) {
                             pdf += node.unit_pdf * ((end - t) / jacobian) * (t * t + t * end + end * end) / 3.f;
                         };
-                        t = maximum(end, maximum(next_float_up(t), 0x1p-126f));
+                        t = max(end, max(next_float_up(t), 0x1p-126f));
                     };
                 };
             } $else {
@@ -131,7 +131,7 @@ inline EmissionDirectionSample runtime_sample_emission_direction(const VolumeTab
         const TableEmitter emitter(tables, lower);
         const auto properties = emitter.record;
         $if (all(choice >= properties.cdf_lower, choice < properties.cdf_upper)) {
-            Var node = emitter.node(UInt{0u});
+            Var node = emitter.node(0u);
             Var lo = runes::float3{}, hi = runes::float3{1, 1, 1};
             $while (node.children != 0u) {
                 const UInt first{node.children};
@@ -147,7 +147,7 @@ inline EmissionDirectionSample runtime_sample_emission_direction(const VolumeTab
             const auto magnitude = emission_max_abs(delta);
             SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::VolumeProposal, !finite3(delta));
             $if (magnitude > 0.f) {
-                result.wi = normalized(delta * (1.f / magnitude));
+                result.wi = normalize_safe(delta * (1.f / magnitude), 1e-30f);
                 result.valid = true;
             };
         };

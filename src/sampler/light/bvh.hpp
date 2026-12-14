@@ -10,12 +10,12 @@ inline Float bvh_importance(const BvhLightDistribution &sampler, UInt node, Floa
     const auto lower = sampler.lower_power->read(node), upper = sampler.upper->read(node);
     const auto point = position * (1.f / sampler.coordinate_scale);
     const auto axis = [&](Float p, Float lo, Float hi) {
-        const auto d = maximum(maximum(lo - p, p - hi), 0.f);
+        const auto d = max(max(lo - p, p - hi), 0.f);
         return d * d;
     };
     const auto distance =
         axis(point.x, lower.x, upper.x) + axis(point.y, lower.y, upper.y) + axis(point.z, lower.z, upper.z);
-    return lower.w / maximum(distance, 1e-12f);
+    return lower.w / max(distance, 1e-12f);
 }
 inline Float bvh_left_probability(const BvhLightDistribution &sampler, UInt node, Float3 position) {
     const auto links = sampler.links->read(node);

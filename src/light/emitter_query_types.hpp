@@ -4,7 +4,9 @@
 #include "core/pdf.hpp"
 
 namespace sowilo::dsl::volume {
-inline Float emission_max_abs(Float3 v) { return maximum(absolute(v.x), maximum(absolute(v.y), absolute(v.z))); }
+inline Float emission_max_abs(Float3 v) {
+    return max(abs_preserve_negative_zero(v.x), max(abs_preserve_negative_zero(v.y), abs_preserve_negative_zero(v.z)));
+}
 inline void emitter_child_bounds(UInt child, Var<runes::float3> &lo, Var<runes::float3> &hi) {
     const auto mid = (lo + hi) * .5f;
     Var lx = lo.x, ly = lo.y, lz = lo.z;
@@ -30,6 +32,6 @@ inline void emitter_child_bounds(UInt child, Var<runes::float3> &lo, Var<runes::
 struct EmissionDirectionSample {
     Var<bool> valid = false;
     Var<runes::float3> wi = runes::float3{};
-    PdfState pdf{solid_angle_pdf(Float{0.f})};
+    PdfState pdf{solid_angle_pdf(0.f)};
 };
 } // namespace sowilo::dsl::volume

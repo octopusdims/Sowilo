@@ -372,7 +372,7 @@ void sampled_values(Device &device, bool native) {
         out.write(triangle * 3u, sowilo::dsl::pack(sowilo::dsl::area_emission(lights, scene, hit, normal), Float{0.f}));
         out.write(triangle * 3u + 1u,
                   sowilo::dsl::pack(sowilo::dsl::area_emission(lights, scene, hit, -normal), Float{0.f}));
-        const auto tangent = sowilo::dsl::normalized(geometry.e1);
+        const auto tangent = runes::dsl::normalize_safe(geometry.e1, 1e-30f);
         out.write(triangle * 3u + 2u,
                   sowilo::dsl::pack(sowilo::dsl::area_emission(lights, scene, hit, tangent), Float{0.f}));
     };

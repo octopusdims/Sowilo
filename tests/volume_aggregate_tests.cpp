@@ -239,11 +239,11 @@ Measurements compare(Device &device, std::span<const AggregateRegion> regions, u
             extract<3>(direction) != 0.f,
             [&] {
                 visit_aggregate_point(
-                    aggregate, xyz(origin), medium, [&](UInt id) { visitor(id, Float{0.f}, Float{0.f}); },
+                    aggregate, origin.xyz(), medium, [&](UInt id) { visitor(id, Float{0.f}, Float{0.f}); },
                     &bounds_tests, &leaf_visits);
             },
             [&] {
-                visit_aggregate_ray(aggregate, xyz(origin), xyz(direction), extract<3>(origin), medium, visitor,
+                visit_aggregate_ray(aggregate, origin.xyz(), direction.xyz(), extract<3>(origin), medium, visitor,
                                     &bounds_tests, &leaf_visits, begins.read(query));
             });
         costs.write(query, make_uint2(bounds_tests.load(), leaf_visits.load()));
@@ -408,7 +408,7 @@ Measurements compare_closest(Device &device, std::span<const AggregateRegion> re
         Var<float> nearest = extract<3>(origin);
         Var<std::uint32_t> chosen = invalid, bounds_tests = 0u, leaf_visits = 0u;
         visit_aggregate_ray(
-            aggregate, xyz(origin), xyz(direction), extract<3>(origin), identities.read(query),
+            aggregate, origin.xyz(), direction.xyz(), extract<3>(origin), identities.read(query),
             [&](UInt id, Float entry, Float) {
                 if_((entry < nearest.load()) | ((entry == nearest.load()) & (id < chosen.load())), [&] {
                     nearest.store(entry);
@@ -683,8 +683,8 @@ void conservative_local_frames(Device &device) {
                     w == 0.f, [&] { hit.store(hit.load() & (p >= lo) & (p <= hi)); },
                     [&] {
                         const auto a0 = (lo - p) / w, a1 = (hi - p) / w;
-                        enter.store(maximum(enter.load(), minimum(a0, a1)));
-                        exit.store(minimum(exit.load(), maximum(a0, a1)));
+                        enter.store(max(enter.load(), min(a0, a1)));
+                        exit.store(min(exit.load(), max(a0, a1)));
                     });
             };
             narrow(extract<0>(o), extract<0>(d), test.local.min[0], test.local.max[0]);
@@ -808,7 +808,7 @@ void conservative_clip_edges(Device &device) {
         const auto id = dispatch_id().x;
         const auto origin = data.read(id * 3u), direction = data.read(id * 3u + 1u), options = data.read(id * 3u + 2u);
         const auto interval =
-            aggregate_interval(xyz(origin), xyz(direction), extract<1>(options), Float3{float3{}},
+            aggregate_interval(origin.xyz(), direction.xyz(), extract<1>(options), Float3{float3{}},
                                Float3{float3{1, 1, 1}}, extract<0>(options), extract<2>(options), extract<3>(options));
         out.write(id, make_uint3(cast<unsigned>(interval.hit.load()), bitcast<unsigned>(interval.begin.load()),
                                  bitcast<unsigned>(interval.end.load())));

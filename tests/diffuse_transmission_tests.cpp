@@ -16,16 +16,16 @@ void contracts(Device &device) {
     Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         Var<sowilo::BsdfParameters> m{
-            UInt{5u}, sowilo::dsl::xyz(in.read(i * 6u)), Float3{float3{}}, Float{0.f}, Float{1.f}, Float{0.f}};
+            UInt{5u}, in.read(i * 6u).xyz(), Float3{float3{}}, Float{0.f}, Float{1.f}, Float{0.f}};
         m.transmittance.store(float3{.8f, .4f, .1f});
         const sowilo::dsl::Surface surface{Float3{float3{}},
-                                           sowilo::dsl::xyz(in.read(i * 6u + 1u)),
-                                           sowilo::dsl::xyz(in.read(i * 6u + 2u)),
-                                           sowilo::dsl::xyz(in.read(i * 6u + 3u)),
+                                           in.read(i * 6u + 1u).xyz(),
+                                           in.read(i * 6u + 2u).xyz(),
+                                           in.read(i * 6u + 3u).xyz(),
                                            Float2{float2{}},
                                            Float{0.f},
                                            Float{0.f}};
-        const auto wi = sowilo::dsl::xyz(in.read(i * 6u + 4u));
+        const auto wi = in.read(i * 6u + 4u).xyz();
         const auto p = in.read(i * 6u + 5u);
         const auto e = sowilo::dsl::evaluate_bsdf(m.load(), surface, wi);
         const auto adjoint = sowilo::dsl::evaluate_bsdf(m.load(), surface, wi, sowilo::dsl::TransportMode::Importance);
@@ -79,8 +79,8 @@ void furnace(Device &device) {
         const auto i = dispatch_id().x, variant = i / count;
         const auto parameters = in.read(variant);
         Var<sowilo::BsdfParameters> m{
-            UInt{5u}, sowilo::dsl::splat(extract<0>(parameters)), Float3{float3{}}, Float{0.f}, Float{1.f}, Float{0.f}};
-        m.transmittance.store(sowilo::dsl::splat(extract<1>(parameters)));
+            UInt{5u}, runes::dsl::Float3{extract<0>(parameters)}, Float3{float3{}}, Float{0.f}, Float{1.f}, Float{0.f}};
+        m.transmittance.store(runes::dsl::Float3{extract<1>(parameters)});
         const sowilo::dsl::Surface surface{Float3{float3{}},
                                            Float3{float3{0, 0, 1}},
                                            Float3{float3{0, 0, 1}},

@@ -33,11 +33,11 @@ class TrackingCursor : public MediumTraversalCursor {
                                      Float density_mean, Float density_upper, Float scale, Float diagonal) {
         // Match point evaluation's k * (rho * density_scale) grouping. Raw
         // cell bounds already cover the padded trilinear stencil.
-        const auto low = maximum(next_float_down(k.lower * (density_lower * scale)), 0.f);
+        const auto low = max(next_float_down(k.lower * (density_lower * scale)), 0.f);
         Var high = 0.f;
         $if (all(positive_spectral_bound(k.upper), positive_spectral_bound(density_upper),
                  positive_spectral_bound(scale))) {
-            high = maximum(next_float_up(k.upper * (density_upper * scale)), 0x1p-126f);
+            high = max(next_float_up(k.upper * (density_upper * scale)), 0x1p-126f);
         };
         const auto mean = clamp(k.mean * (density_mean * scale), low, high);
         add_grid_extinction_bounds(result, Float3{high}, Float3{low}, Float3{mean});
@@ -55,7 +55,7 @@ class TrackingCursor : public MediumTraversalCursor {
         Var depth = 0u;
         const auto cell = runtime_control_cell(region, ray.origin, ray.direction, t, &depth);
         Var index = def(cell.index);
-        const auto lower = def(cell.lower), upper = def(cell.upper);
+        const Float3 lower = cell.lower, upper = cell.upper;
         const auto lo = make_float3(next_float_down(lower.x), next_float_down(lower.y), next_float_down(lower.z));
         const auto hi = make_float3(next_float_up(upper.x), next_float_up(upper.y), next_float_up(upper.z));
         const auto fallback = !table_contains(lo, hi, ray.local(t));
@@ -83,7 +83,7 @@ class TrackingCursor : public MediumTraversalCursor {
         // a zero lower also covers the zero-density exterior.
         // The relative stencil margin accounts for rounding of normal values.
         // Subtract a separate absolute guard for flushed trilinear terms.
-        Var density_lower = maximum(record.density_lower - 0x1p-122f, 0.f);
+        Var density_lower = max(record.density_lower - 0x1p-122f, 0.f);
         $if (fallback) {
             density_lower = 0.f;
         };
@@ -109,11 +109,11 @@ class TrackingCursor : public MediumTraversalCursor {
         Var rate = 0.f;
         $if (region.has(volume_table::ExtinctionVarying)) {
             result.heterogeneous = true;
-            rate = add_spectral_bounds(result, k, Float{1.f}, Float{1.f}, Float{1.f}, Float{1.f}, diameter);
+            rate = add_spectral_bounds(result, k, 1.f, 1.f, 1.f, 1.f, diameter);
         } $else {
             result.homogeneous_extinction += k.upper;
             $if (positive_spectral_bound(k.upper)) {
-                rate = maximum(k.upper, 0x1p-126f);
+                rate = max(k.upper, 0x1p-126f);
             };
         };
         raise_extinction_majorant(result, rate);
@@ -166,7 +166,7 @@ class TrackingCursor : public MediumTraversalCursor {
                         };
                         // A nonvarying thermal field has an empty temperature grid.
                         const auto thermal = spectral_thermal_source(region, *spectral_, absorption, [&] {
-                            return (Float{0.f} - region.medium.temperature_offset) * region.medium.temperature_scale;
+                            return (0.f - region.medium.temperature_offset) * region.medium.temperature_scale;
                         });
                         source += thermal;
                     };
@@ -181,12 +181,12 @@ class TrackingCursor : public MediumTraversalCursor {
         note_grid_variation(v, role_ == QueryRole::Transport, includes_emission(), result);
         const auto cell = runtime_control_cell(ray.region, ray.origin, ray.direction, t);
         auto axis = [&](Float o, Float d, Float lo, Float hi) {
-            const auto next = maximum(next_float_up(t), 0x1p-126f);
+            const auto next = max(next_float_up(t), 0x1p-126f);
             $if (d > 0.f) {
-                result.end = minimum(result.end, maximum(next, (hi - o) / d));
+                result.end = min(result.end, max(next, (hi - o) / d));
             };
             $if (d < 0.f) {
-                result.end = minimum(result.end, maximum(next, (lo - o) / d));
+                result.end = min(result.end, max(next, (lo - o) / d));
             };
         };
         axis(ray.origin.x, ray.direction.x, cell.lower.x, cell.upper.x);
@@ -222,7 +222,7 @@ class TrackingCursor : public MediumTraversalCursor {
         accumulate_uniform_emission(v, ray, t, includes_emission(), result, result, result);
     }
     void interval_region(const RuntimeRayRegionGeometry &ray, Float t, Interval &result) const {
-        result.end = minimum(result.end, ray.exit);
+        result.end = min(result.end, ray.exit);
         if (spectral_) {
             if (query.tables().recording.spectral_spatial) {
                 const SpatialSpectralLookup lookup(query.tables(), ray.region, *spectral_);
@@ -275,11 +275,11 @@ class Walker {
 
   public:
     Walker(const VolumeTables &tables, const VolumeAggregateResources &aggregate, Float3 o, Float3 d, Float limit,
-           UInt medium = UInt{0u}, bool emission = false, QueryStatistics *statistics = nullptr,
+           UInt medium = 0u, bool emission = false, QueryStatistics *statistics = nullptr,
            QueryRole role = QueryRole::Transport, const SpectralContext *spectral = nullptr)
         : query_(tables, aggregate, o, d, limit, medium, emission), cursor_(query_, statistics, role, spectral) {}
-    Walker(const VolumeResources &volumes, Float3 o, Float3 d, Float limit, UInt medium = UInt{0u},
-           bool emission = false, QueryStatistics *statistics = nullptr, QueryRole role = QueryRole::Transport,
+    Walker(const VolumeResources &volumes, Float3 o, Float3 d, Float limit, UInt medium = 0u, bool emission = false,
+           QueryStatistics *statistics = nullptr, QueryRole role = QueryRole::Transport,
            const SpectralContext *spectral = nullptr)
         : Walker(require_runtime_volumes(volumes).tables, require_runtime_volumes(volumes).aggregate, o, d, limit,
                  medium, emission, statistics, role, spectral) {}

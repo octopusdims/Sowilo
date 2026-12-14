@@ -822,7 +822,7 @@ void capability_bit_parity(Device &device, const RuntimeScene &scene, const char
             const auto origin = ray_data.read(id * 2u), direction = ray_data.read(id * 2u + 1u);
             const Float t = extract<3>(origin), limit = extract<3>(direction);
             VolumeRecords statistics;
-            Walker walker(tables, aggregate, xyz(origin), xyz(direction), limit, UInt{0u}, true, &statistics.query);
+            Walker walker(tables, aggregate, origin.xyz(), direction.xyz(), limit, UInt{0u}, true, &statistics.query);
             auto raw = [&](unsigned row, Float4 value) {
                 out.write(base + row,
                           make_uint4(bitcast<unsigned>(extract<0>(value)), bitcast<unsigned>(extract<1>(value)),

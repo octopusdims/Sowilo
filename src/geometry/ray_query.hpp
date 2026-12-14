@@ -6,7 +6,7 @@
 
 namespace sowilo::dsl {
 inline Hit trace_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
-    if (!scene.accel.valid()) return {Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+    if (!scene.accel.valid()) return {false, ray.t_max, ~0u, ~0u, Float2{0.f}};
     HitState result{scene.accel->trace_closest(ray)};
     for (const auto &moving : scene.moving) {
         Var time = 0.f;
@@ -34,9 +34,9 @@ inline Hit trace_scene_if(const GeometryResources &scene, const Ray &ray, const 
         $if (accept(hit)) {
             $break;
         };
-        const auto tmin = maximum(next_float_up(hit.t), 0x1p-126f);
+        const auto tmin = max(next_float_up(hit.t), 0x1p-126f);
         $if (tmin > ray.t_max) {
-            hit = Hit{Bool{false}, Float{ray.t_max}, UInt{~0u}, UInt{~0u}, Float2{runes::float2{}}};
+            hit = Hit{false, ray.t_max, ~0u, ~0u, Float2{0.f}};
             $break;
         };
         hit = trace_scene(scene, Ray{ray.origin, ray.direction, tmin, ray.t_max}, shutter);
@@ -54,7 +54,7 @@ inline Hit trace_camera_scene(const GeometryResources &scene, const Ray &ray, co
 }
 
 inline Bool occluded_scene(const GeometryResources &scene, const Ray &ray, const runes::Float *shutter = nullptr) {
-    if (!scene.accel.valid()) return Bool{false};
+    if (!scene.accel.valid()) return false;
     if (scene.moving.empty()) {
         return scene.accel->occluded(ray);
     }

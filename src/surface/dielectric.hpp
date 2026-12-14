@@ -9,7 +9,7 @@ namespace dielectric_detail {
 
 inline Float relative_eta(Float eta, const Surface &surface) {
     Var relative = eta;
-    $if (dot3(surface.wo, surface.ng) < 0.f) {
+    $if (dot(surface.wo, surface.ng) < 0.f) {
         relative = 1.f / eta;
     };
     return relative;
@@ -54,17 +54,17 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
         const auto eta = dielectric_detail::relative_eta(m.eta, surface);
         const auto valid = any(all(reflection, reflection_hemisphere(surface, wi)),
                                all(!reflection, transmission_hemisphere(surface, wi)));
-        $if (all(co > 1e-8f, absolute(ci) > 1e-8f, valid)) {
+        $if (all(co > 1e-8f, abs(ci) > 1e-8f, valid)) {
             Var h = wo + incoming * eta;
             $if (reflection) {
                 h = wo + incoming;
             };
-            $if (dot3(h, h) > 1e-20f) {
-                Var wm = normalized(h);
+            $if (dot(h, h) > 1e-20f) {
+                Var wm = normalize_safe(h, 1e-30f);
                 $if (wm.z < 0.f) {
                     wm = -wm;
                 };
-                const auto om = dot3(wo, wm), im = dot3(incoming, wm);
+                const auto om = dot(wo, wm), im = dot(incoming, wm);
                 $if (all(om > 0.f, im * ci > 0.f)) {
                     const auto normal = dielectric_detail::visible_normal_terms(m, wo, incoming, wm, om);
                     const auto r = dielectric_fresnel(om, eta);
@@ -77,8 +77,8 @@ inline Evaluation evaluate_dielectric(const BsdfParameters &m, const Surface &su
                         if (mode == TransportMode::Radiance) transport_eta = eta;
                     };
                     const auto density = solid_angle_pdf(pdf);
-                    const auto value =
-                        density.value * normal.masking * shading_correction(surface, wi, mode) / absolute(ci);
+                    const auto value = density.value * normal.masking * shading_correction(surface, wi, mode) /
+                                       abs_preserve_negative_zero(ci);
                     result =
                         Evaluation{Float3{dielectric_detail::transport_weight(value, transport_eta, mode)}, density};
                 };
@@ -95,29 +95,29 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
     // the scattering frame, not which side of that boundary contains glass.
     Var n = surface.ns;
     const auto eta = dielectric_detail::relative_eta(m.eta, surface);
-    $if (dot3(surface.wo, n) < 0.f) {
+    $if (dot(surface.wo, n) < 0.f) {
         n = -n;
     };
     // An index-matched boundary is an exact straight-through event, including
     // grazing incidence where 1-cos^2 can round to one in FP32.
     $if (eta == 1.f) {
         $if (transmission_hemisphere(surface, -surface.wo)) {
-            result = discrete_scatter(-surface.wo, Float3{1.f}, Float{1.f}, ScatterFlags::Transmission);
+            result = discrete_scatter(-surface.wo, Float3{1.f}, 1.f, ScatterFlags::Transmission);
         };
     } $else {
-        auto cos_i = clamp(dot3(surface.wo, n), 0.f, 1.f);
+        auto cos_i = clamp(dot(surface.wo, n), 0.f, 1.f);
         $if (cos_i > 0.f) {
             auto reflectance = dielectric_fresnel(cos_i, eta);
             $if (any(component < reflectance, reflectance >= 1.f)) {
-                auto wi = normalized(n * (2.f * cos_i) - surface.wo);
+                auto wi = normalize_safe(n * (2.f * cos_i) - surface.wo, 1e-30f);
                 $if (reflection_hemisphere(surface, wi)) {
                     result = discrete_scatter(wi, Float3{reflectance}, reflectance, ScatterFlags::Reflection);
                 };
             } $else {
-                auto sin2_t = maximum(1.f - cos_i * cos_i, 0.f) / (eta * eta);
+                auto sin2_t = max(1.f - cos_i * cos_i, 0.f) / (eta * eta);
                 $if (sin2_t < 1.f) {
-                    auto cos_t = sqrt(maximum(1.f - sin2_t, 0.f));
-                    auto wi = normalized(surface.wo * (-1.f / eta) + n * (cos_i / eta - cos_t));
+                    auto cos_t = sqrt(max(1.f - sin2_t, 0.f));
+                    auto wi = normalize_safe(surface.wo * (-1.f / eta) + n * (cos_i / eta - cos_t), 1e-30f);
                     $if (transmission_hemisphere(surface, wi)) {
                         const auto transmittance = 1.f - reflectance;
                         const auto coefficient = dielectric_detail::transport_weight(transmittance, eta, mode);
@@ -142,23 +142,23 @@ inline Scatter sample_dielectric(const BsdfParameters &m, const Surface &surface
         const auto eta = dielectric_detail::relative_eta(m.eta, surface);
         $if (wo.z > 1e-8f) {
             const auto wm = ggx_visible_normal(wo, m.alpha, alpha_y(m), u, v);
-            const auto cosine = clamp(dot3(wo, wm), 0.f, 1.f);
+            const auto cosine = clamp(dot(wo, wm), 0.f, 1.f);
             const auto r = dielectric_fresnel(cosine, eta);
             $if (any(component < r, r >= 1.f)) {
                 const auto incoming = wm * (2.f * cosine) - wo;
                 $if (incoming.z > 1e-8f) {
-                    const auto wi = normalized(frame.world(incoming));
+                    const auto wi = normalize_safe(frame.world(incoming), 1e-30f);
                     result = continuous_scatter(evaluate_dielectric(m, surface, wi, mode), surface, wi,
                                                 ScatterFlags::Reflection);
                 };
             } $else {
-                const auto sin2_t = maximum(1.f - cosine * cosine, 0.f) / (eta * eta);
+                const auto sin2_t = max(1.f - cosine * cosine, 0.f) / (eta * eta);
                 $if (sin2_t < 1.f) {
                     const auto cos_t = sqrt(1.f - sin2_t);
                     const auto offset = dielectric_detail::refraction_offset(cosine, cos_t, eta);
                     const auto incoming = wo * (-1.f / eta) + wm * offset;
                     $if (incoming.z < -1e-8f) {
-                        const auto wi = normalized(frame.world(incoming));
+                        const auto wi = normalize_safe(frame.world(incoming), 1e-30f);
                         $if (transmission_hemisphere(surface, wi)) {
                             const auto normal = dielectric_detail::visible_normal_terms(m, wo, incoming, wm, cosine);
                             const auto density = solid_angle_pdf(

@@ -37,8 +37,8 @@ struct BounceSamples {
     BounceSamples result{{sowilo::dsl::unit_float(raw), sampler.next_1d(), sampler.next_1d(), sampler.next_1d(),
                           sampler.next_1d(), sampler.next_1d(), sampler.next_1d(), sampler.next_1d()},
                          raw,
-                         runes::UInt{0u},
-                         runes::UInt{0u}};
+                         0u,
+                         0u};
     if (cutouts) {
         sampler.event("cutout");
         result.cutout_raw = sampler.next_raw();

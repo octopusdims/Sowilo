@@ -106,7 +106,9 @@ void scene_program_reuse(runes::Device &device) {
         auto host = environment_plane();
         host.environment.reset();
         const float x = second ? 5.f : 0.f;
-        host.meshes[0] = make_quad_mesh({x - 2, -2, 0}, {x + 2, -2, 0}, {x + 2, 2, 0}, {x - 2, 2, 0});
+        // B also tilts the plane so a stale normal AOV is independently observable.
+        const float z = second ? .25f : 0.f;
+        host.meshes[0] = make_quad_mesh({x - 2, -2, -z}, {x + 2, -2, z}, {x + 2, 2, z}, {x - 2, 2, -z});
         host.camera.position = {x, 0, 2};
         host.camera.target = {x, 0, 0};
         host.camera.shutter_open = second ? .25f : 0.f;
@@ -117,8 +119,9 @@ void scene_program_reuse(runes::Device &device) {
                                .position = {x + .25f, 0, 2},
                                .intensity = second ? Vec3{2, 8, 4} : Vec3{8, 2, 4}});
         const auto geometry = upload_scene(device, host);
-        return make_integrator(device, host, geometry, second ? 13u : 5u, second ? 7u : 3u,
-                               RenderSettings{.seed = 0xbacf0123u, .depth = 1}, group);
+        const RenderSettings settings{.seed = 0xbacf0123u, .depth = 1, .aovs = aov_bit(Aov::Ng),
+                                      .volume_statistics = true};
+        return make_integrator(device, host, geometry, second ? 13u : 5u, second ? 7u : 3u, settings, group);
     };
     const auto check_hit = [](const PathRenderer &renderer) {
         const auto &record = renderer.recording_diagnostics();
@@ -132,10 +135,14 @@ void scene_program_reuse(runes::Device &device) {
     auto a = make(false);
     (void)a.render_batch(4);
     const auto first = a.film();
+    const auto first_normal = a.aov(Aov::Ng);
     auto b = make(true);
     check_hit(b);
     (void)b.render_batch(4);
     const auto second = b.film();
+    const auto second_normal = b.aov(Aov::Ng);
+    check(std::abs(average(first_normal)[0] - average(second_normal)[0]) > .02f,
+          "scene rebind retained the previous normal AOV");
     check(average(first)[0] > average(first)[1] && average(second)[1] > average(second)[0],
           "scene rebind did not change the visible light and material");
     auto again = make(false);
@@ -143,12 +150,36 @@ void scene_program_reuse(runes::Device &device) {
     (void)again.render_batch(4);
     same(first, again.film());
     same(first, a.film());
+    same(first_normal, again.aov(Aov::Ng));
+    same(first_normal, a.aov(Aov::Ng));
     // A distinct block size forces a new program recorded directly from scene B.
     auto reference = make(true, {4, 4, 1});
     check(reference.compilation_diagnostics().program_cache_hit == false,
           "reference unexpectedly reused a program with another block size");
     (void)reference.render_batch(4);
     same(second, reference.film());
+    same(second_normal, reference.aov(Aov::Ng));
+
+    // A detached output group remains usable even after the producer renders
+    // into a different grid, including residuals and optional diagnostic planes.
+    const auto published = b.film_view();
+    auto retired = b.rebind_outputs(b.make_outputs(5, 3));
+    check_hit(b);
+    check(retired && !b.completed_spp() && published.valid(), "fresh output publication lost the previous group");
+    (void)b.render_batch(1);
+    check(b.film().width() == 5 && b.aov(Aov::Ng).samples_per_pixel() == 1,
+          "rebinding did not reset dimensions and accumulation together");
+    same(second, published.download());
+    same(second, retired->film());
+    same(second_normal, retired->aov(Aov::Ng));
+    check(!retired->numerical_failure_pixels() && !retired->volume_statistics().queries.intervals,
+          "empty-volume diagnostics were lost");
+    auto small = b.rebind_outputs(b.make_outputs(13, 7));
+    check_hit(b);
+    (void)b.render_batch(4);
+    same(second, b.film());
+    same(second_normal, b.aov(Aov::Ng));
+    check(small && small->aov(Aov::Ng).width() == 5, "retired AOV changed size");
 }
 void analytic_paths(runes::Device &device) {
     for (auto kind : {AnalyticLightKind::Point, AnalyticLightKind::Spot, AnalyticLightKind::Directional}) {
@@ -528,27 +559,27 @@ void self_intersection_regression(runes::Device &device) {
     const auto prepared = prepare_sampler(device, SamplerKind::Independent, 23);
     Kernel1D kernel = [=](BufferWrite<float4> out) {
         const auto i = dispatch_id().x, pixel = i / 256u, sample = i % 256u;
-        auto sampler = prepared.create(UInt{pixel}, UInt{sample});
+        auto sampler = prepared.create(pixel, sample);
         const auto jx = sampler.next_1d(), jy = sampler.next_1d();
-        const auto ray = perspective_ray(camera, pixel % 16u, pixel / 16u, UInt{16u}, UInt{16u}, jx, jy).ray;
+        const auto ray = perspective_ray(camera, pixel % 16u, pixel / 16u, 16u, 16u, jx, jy).ray;
         const auto random = path_sampling::sample_bounce(sampler);
         const auto light = sowilo::dsl::environment_sample(env, random[1], random[2], random[3]);
         const auto hit = scene.accel->trace_closest(ray);
         Var<runes::float4> ledger = float4{};
         if_(hit.hit, [&] {
-            const auto surface = surface_interaction(scene, hit, ray, Float{0.f});
-            const auto cosine = dot3(surface.ng, light.wi);
+            const auto surface = surface_interaction(scene, hit, ray, 0.f);
+            const auto cosine = dot(surface.ng, light.wi);
             if_(cosine > 0.f, [&] {
-                const auto magnitude = maximum(absolute_max(surface.position), 1.f);
+                const auto magnitude = max(absolute_max(surface.position), 1.f);
                 const auto distance = magnitude * (32.f * 0x1p-23f);
                 const auto legacy_error = make_float3(distance, distance, distance);
                 const auto old_origin = offset_ray_origin(surface.position, surface.ng, light.wi, legacy_error);
                 const auto new_origin =
                     offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
                 const auto old_hit =
-                    scene.accel->trace_closest(Ray{old_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
+                    scene.accel->trace_closest(Ray{old_origin, light.wi, 0.f, 0x1.fffffep127f});
                 const auto new_hit =
-                    scene.accel->trace_closest(Ray{new_origin, light.wi, Float{0.f}, Float{0x1.fffffep127f}});
+                    scene.accel->trace_closest(Ray{new_origin, light.wi, 0.f, 0x1.fffffep127f});
                 Var<float> old_t = 0.f;
                 if_(old_hit.hit, [&] { old_t.store(old_hit.t); });
                 ledger.store(
@@ -606,21 +637,21 @@ void geometric_scale_regression(runes::Device &device) {
         auto output = device.create_buffer<float4>(4);
         Kernel1D kernel = [=](BufferWrite<float4> out) {
             const auto i = dispatch_id().x;
-            const Ray ray{Float3{incoming}, Float3{(-n)}, Float{0.f}, Float{2.f * separation}};
+            const Ray ray{Float3{incoming}, Float3{(-n)}, 0.f, 2.f * separation};
             const auto hit = scene.accel->trace_closest(ray);
             Var<runes::float4> result = float4{-2, 0, 0, 0};
             if_(hit.hit, [&] {
-                const auto surface = surface_interaction(scene, hit, ray, Float{0.f});
+                const auto surface = surface_interaction(scene, hit, ray, 0.f);
                 Var<float> side = 1.f, grazing = 0.f;
                 if_(i >= 2u, [&] { side.store(-1.f); });
                 if_(i % 2u != 0u, [&] { grazing.store(1000.f); });
                 const auto outgoing =
-                    normalized(scale(surface.ng, side.load()) + scale(Float3{(tangent)}, grazing.load()));
+                    normalize_safe(surface.ng * side + Float3{tangent} * grazing, 1e-30f);
                 const auto moved = offset_ray_origin(surface.position, surface.ng, outgoing, surface.position_error);
-                const auto blocked = scene.accel->occluded(Ray{moved, outgoing, Float{0.f}, Float{separation}});
-                const auto distance = dot3(moved - surface.position, scale(surface.ng, side.load()));
+                const auto blocked = scene.accel->occluded(Ray{moved, outgoing, 0.f, separation});
+                const auto distance = dot(moved - surface.position, surface.ng * side);
                 result.store(make_float4(cast<float>(blocked), distance,
-                                         sqrt(dot3(moved - surface.position, moved - surface.position)),
+                                         sqrt(dot(moved - surface.position, moved - surface.position)),
                                          Float{separation}));
             });
             out.write(i, result.load());
@@ -931,7 +962,7 @@ void shadow_palette(runes::Device &device) {
         debug.boundaries = boundaries;
         if_(i == 2u, [&] { debug.instance.store(1u); });
         sowilo::dsl::record_shadow(scene, surface.load(),
-                                   Ray{origin.load(), direction.load(), Float{0.f}, Float{100.f}}, debug);
+                                   Ray{origin.load(), direction.load(), 0.f, 100.f}, debug);
         out.write(i, debug.color.load());
     };
     const auto trace_pipeline = check_runes(device.compile(trace));

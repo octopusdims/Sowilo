@@ -17,13 +17,13 @@ struct SpectralContext {
 };
 
 [[nodiscard]] inline Wavelength sample_wavelength(Float u) {
-    return {Float{spectral_lambda_min_nm + spectral_lambda_span_nm * u}};
+    return {spectral_lambda_min_nm + spectral_lambda_span_nm * u};
 }
 
 [[nodiscard]] inline Float4 spectral_observer(const SpectralResources &resources, Wavelength wavelength) {
     const auto p =
         clamp((wavelength.nm - spectral_lambda_min_nm) / spectral_cie_step_nm, 0.f, static_cast<float>(cie.size() - 1));
-    const auto lower = cast<std::uint32_t>(minimum(p, static_cast<float>(cie.size() - 2)));
+    const auto lower = cast<std::uint32_t>(min(p, static_cast<float>(cie.size() - 2)));
     const auto a = resources.observer->read(lower), b = resources.observer->read(lower + 1u);
     return a + (b - a) * (p - cast<float>(lower));
 }
@@ -49,7 +49,7 @@ struct SpectralContext {
             const auto t = (wavelength.nm - a.x) / (b.x - a.x);
             const auto v0 = a.y, v1 = b.y;
             // Preserve the host knot bounds after FP32 rounding.
-            result = clamp((1.f - t) * v0 + t * v1, minimum(v0, v1), maximum(v0, v1));
+            result = clamp((1.f - t) * v0 + t * v1, min(v0, v1), max(v0, v1));
         };
     };
     return result;
@@ -79,8 +79,8 @@ namespace spectral_detail {
         constexpr auto resolution = spectral_rgb_table_resolution;
         const auto sx = (x / z) * float(resolution - 1u);
         const auto sy = (y / z) * float(resolution - 1u);
-        const auto ix = cast<std::uint32_t>(minimum(sx, float(resolution - 2u)));
-        const auto iy = cast<std::uint32_t>(minimum(sy, float(resolution - 2u)));
+        const auto ix = cast<std::uint32_t>(min(sx, float(resolution - 2u)));
+        const auto iy = cast<std::uint32_t>(min(sy, float(resolution - 2u)));
         const auto dx = sx - cast<float>(ix), dy = sy - cast<float>(iy);
         Var lo = 0u, hi = resolution - 1u;
         $while (hi - lo > 1u) {
@@ -123,7 +123,7 @@ namespace spectral_detail {
 [[nodiscard]] inline Float coefficient(const SpectralResources &, Float3 rgb, Wavelength wavelength) {
     const auto r = rgb.x, g = rgb.y, b = rgb.z;
     const auto interpolate = [](Float a, Float b, Float t) {
-        return clamp((1.f - t) * a + t * b, minimum(a, b), maximum(a, b));
+        return clamp((1.f - t) * a + t * b, min(a, b), max(a, b));
     };
     Var result = g;
     $if (wavelength.nm < 550.f) {

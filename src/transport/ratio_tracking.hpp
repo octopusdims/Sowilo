@@ -20,7 +20,7 @@ inline Float3 tracking_transmittance(const VolumeResources &volumes, Float3 orig
         };
         const auto parameters = tracking_segment(segment, estimator, options.control, invalid);
         tr *= exponential(segment.homogeneous_extinction + parameters.control, segment.end - t);
-        const auto rate = def(parameters.candidate_rate);
+        const Float rate = parameters.candidate_rate;
         $if (invalid != 0u) {
             $break;
         };

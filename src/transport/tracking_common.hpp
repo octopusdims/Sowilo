@@ -21,8 +21,8 @@ inline void transmittance_roulette(Var<runes::float3> &tr, Var<std::uint32_t> &s
     };
 }
 inline Float candidate_from_uniform(Float t, Float rate, Float uniform) {
-    const auto step = -log2(maximum(1.f - uniform, 0x1p-24f)) * std::numbers::ln2_v<float> / rate;
-    return maximum(maximum(next_float_up(t), 0x1p-126f), t + step);
+    const auto step = -log2(max(1.f - uniform, 0x1p-24f)) * std::numbers::ln2_v<float> / rate;
+    return max(max(next_float_up(t), 0x1p-126f), t + step);
 }
 inline Float next_candidate(Float t, Float rate, Var<std::uint32_t> &state) {
     return candidate_from_uniform(t, rate, random(state));
@@ -31,7 +31,8 @@ inline Float3 exponential(Float3 extinction, Float distance) {
     return make_float3(exp(-extinction.x * distance), exp(-extinction.y * distance), exp(-extinction.z * distance));
 }
 inline Float absolute_max_component(Float3 value) {
-    return maximum_component(make_float3(absolute(value.x), absolute(value.y), absolute(value.z)));
+    return maximum_component(make_float3(abs_preserve_negative_zero(value.x), abs_preserve_negative_zero(value.y),
+                                         abs_preserve_negative_zero(value.z)));
 }
 inline Float attenuation_integral(Float extinction, Float distance) {
     const auto x = extinction * distance;
@@ -79,7 +80,7 @@ inline void check_tracking_weight(Float3 value, Var<std::uint32_t> &invalid) {
 }
 inline void check_majorant(const Coefficients &c, Float m, Var<std::uint32_t> &invalid) {
     // Uploaded nonnegative coefficients guarantee scattering <= extinction.
-    check_extinction(c.extinction, Float3{runes::float3{}}, Float3{m}, invalid);
+    check_extinction(c.extinction, Float3{0.f}, Float3{m}, invalid);
 }
 inline Float3 transmittance_event_weight(Float3 residual, Float rate, Var<std::uint32_t> &state,
                                          TransmittanceKind estimator) {

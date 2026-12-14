@@ -43,11 +43,11 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
         Var same = false, near = false, backface = false, boundary = false;
         $if (hit.hit) {
             same = hit.instance_index == debug.instance;
-            const auto blocker = surface_interaction(scene, hit, ray, Float{0.f}, false, shutter);
-            backface = dot3(blocker.ng, -ray.direction) <= 0.f;
+            const auto blocker = surface_interaction(scene, hit, ray, 0.f, false, shutter);
+            backface = dot(blocker.ng, -ray.direction) <= 0.f;
             // Compare world distances; area shadow rays have non-unit directions.
             const auto offset = ray.origin - surface.position;
-            near = hit.t * sqrt(dot3(ray.direction, ray.direction)) < 16.f * sqrt(dot3(offset, offset));
+            near = hit.t * sqrt(dot(ray.direction, ray.direction)) < 16.f * sqrt(dot(offset, offset));
             if (scene.triangle_count)
                 $if (!hit_native_curve(scene, hit)) {
                     const auto mask = debug.boundaries->read(triangle_index(scene, hit));
@@ -57,7 +57,7 @@ inline void record_shadow(const GeometryResources &scene, const Surface &surface
                 };
         };
         debug.color =
-            shadow_diagnostic_color(all(dot3(surface.ns, ray.direction) > 0.f, dot3(surface.ng, ray.direction) <= 0.f),
+            shadow_diagnostic_color(all(dot(surface.ns, ray.direction) > 0.f, dot(surface.ng, ray.direction) <= 0.f),
                                     hit.hit, same, near, backface, boundary);
     };
 }

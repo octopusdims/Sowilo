@@ -155,7 +155,7 @@ std::array<ExpectedTracking, density_cases> grid_interval_certificates(const Dev
                    const auto lower = extract<0>(interval.heterogeneous_extinction_minimum.load());
                    const auto upper = extract<0>(interval.heterogeneous_extinction_bound.load());
                    const auto middle = begin.load() + .5f * (end - begin.load());
-                   const auto last = maximum(begin.load(), next_float_down(end));
+                   const auto last = max(begin.load(), next_float_down(end));
                    const auto index = lane * certificate_rows + 1u + count.load() * interval_stride;
                    out.write(index, make_float4(begin.load(), end, lower, upper));
                    out.write(index + 1u,
@@ -489,17 +489,17 @@ void spectral_bound_diagnostics(const Device &device, const SpectralResources &s
         auto interval = walker.interval(t, limit);
         if_(lane == 1u, [&] {
             interval.heterogeneous_extinction_minimum.store(runes::float3{});
-            interval.heterogeneous_extinction_bound.store(splat(Float{.03125f}));
+            interval.heterogeneous_extinction_bound.store(Float3{.03125f});
         });
         if_(lane == 2u, [&] {
-            interval.heterogeneous_extinction_minimum.store(splat(Float{.125f}));
-            interval.heterogeneous_extinction_bound.store(splat(Float{.25f}));
+            interval.heterogeneous_extinction_minimum.store(Float3{.125f});
+            interval.heterogeneous_extinction_bound.store(Float3{.25f});
         });
         if_(lane >= 3u, [&] {
             Var<float> constant = 0.f;
             if_(lane == 4u, [&] { constant.store(.0625f); });
-            interval.heterogeneous_extinction_minimum.store(splat(constant.load()));
-            interval.heterogeneous_extinction_bound.store(splat(constant.load()));
+            interval.heterogeneous_extinction_minimum.store(Float3{constant.load()});
+            interval.heterogeneous_extinction_bound.store(Float3{constant.load()});
         });
         Var<unsigned> setup_error = 0u, shadow_error = 0u, transport_error = 0u;
         const auto tracking = volume::tracking_segment(interval, TransmittanceKind::ResidualRatio,

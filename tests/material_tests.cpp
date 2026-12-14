@@ -290,7 +290,7 @@ void device_values(Device &device) {
         const Hit hit{Bool{true}, Float{1.f}, cast<std::uint32_t>(extract<0>(record)), UInt{0u},
                       make_float2(extract<2>(record), extract<3>(record))};
         const auto surface =
-            sowilo::dsl::triangle_surface(scene, hit, sowilo::dsl::xyz(direction), extract<3>(direction));
+            sowilo::dsl::triangle_surface(scene, hit, direction.xyz(), extract<3>(direction));
         const auto material = sowilo::dsl::material_parameters(table, cast<std::uint32_t>(extract<1>(record)), surface);
         out.write(i * 5u, sowilo::dsl::pack(surface.position, surface.footprint_u));
         out.write(i * 5u + 1u, sowilo::dsl::pack(surface.ng, surface.footprint_v));
@@ -515,7 +515,7 @@ void glass_diffuse_values(Device &device) {
                                          TransportMode::Radiance, modes);
         out.write(2u, pack(diffuse.weight, cast<float>(transmits(diffuse))));
         const auto rough = material_parameters(materials, UInt{1u}, surface);
-        const auto wi = normalized(Float3{float3{.3f, 0, -1}});
+        const auto wi = normalize_safe(Float3{float3{.3f, 0, -1}}, 1e-30f);
         const auto glass = evaluate_dielectric(rough, surface, wi);
         const auto both = evaluate_bsdf(rough, surface, wi, TransportMode::Radiance, modes);
         out.write(3u, pack(both.f - glass.f, both.pdf.value - glass.pdf.value / 1.2f));
@@ -751,7 +751,7 @@ void extended_materials(Device &device) {
         const auto thin = sowilo::dsl::material_parameters(materials, UInt{1u}, surface);
         const auto event = sowilo::dsl::sample_thin_dielectric(thin, surface, u);
         const auto branch = sowilo::dsl::resolve_material(materials, UInt{2u}, surface, u);
-        const auto wm = sowilo::dsl::normalized(sowilo::dsl::make_float3(.4f, .2f, 1.f));
+        const auto wm = runes::dsl::normalize_safe(sowilo::dsl::make_float3(.4f, .2f, 1.f), 1e-30f);
         out.write(i, sowilo::dsl::make_float4(sowilo::dsl::ggx_D(wm, m.alpha, sowilo::dsl::alpha_y(m)), event.pdf.value,
                                               extract<2>(event.wi), cast<float>(branch)));
         if_(!sowilo::dsl::valid_scatter_pdf(event) | (event.eta != 1.f) | (extract<0>(event.weight) != 1.f),
@@ -842,7 +842,7 @@ void material_dispatch_contract(Device &device, bool optimize = true) {
         const auto leaf = sowilo::dsl::resolve_material(materials, root, surface, draw);
         const auto material = sowilo::dsl::material_parameters(materials, leaf, surface);
         labels.write(i, sowilo::dsl::make_uint2(leaf, material.kind));
-        const auto wi = sowilo::dsl::normalized(Float3{float3{.2f, .1f, 1.f}});
+        const auto wi = runes::dsl::normalize_safe(Float3{float3{.2f, .1f, 1.f}}, 1e-30f);
         auto store = [&](auto &target, const sowilo::dsl::Evaluation &evaluation, const sowilo::dsl::Scatter &scatter) {
             target.write(i * rows, sowilo::dsl::pack(evaluation.f, evaluation.pdf.value));
             target.write(i * rows + 1u, sowilo::dsl::pack(scatter.wi, scatter.pdf.value));
@@ -987,11 +987,11 @@ void plastic_absorption_contract(Device &device) {
             const auto draw = (cast<float>(id % draws) + .5f) / float(draws);
             Var<float> cosine = draw * draw;
             if_(id % draws == 0u, [&] { cosine.store(2e-8f); });
-            auto surface = flat_surface(normalized(make_float3(.2f, .1f, cosine.load())));
+            auto surface = flat_surface(normalize_safe(make_float3(.2f, .1f, cosine.load()), 1e-30f));
             const auto leaf = resolve_material(materials, id / draws, surface, draw);
             const auto loaded = material_parameters(materials, leaf, surface);
             const auto m = loaded;
-            const auto wi = normalized(make_float3(.3f, .2f, cosine.load()));
+            const auto wi = normalize_safe(make_float3(.3f, .2f, cosine.load()), 1e-30f);
             const auto evaluation = evaluate_plastic(m, surface, wi);
             const auto sampled = sample_plastic(m, surface, draw, Float{.3f}, Float{.7f});
             const auto base = id * rows;
@@ -1060,7 +1060,7 @@ void candidate_budget_contract(Device &device) {
             const auto i = dispatch_id().x;
             auto surface = flat_surface(Float3{float3{0, 0, 1}});
             const auto material = material_parameters(resources, ids.read(i), surface);
-            const auto wi = normalized(Float3{float3{.2f, .1f, 1.f}});
+            const auto wi = normalize_safe(Float3{float3{.2f, .1f, 1.f}}, 1e-30f);
             auto write = [&](auto &target, const sowilo::dsl::Evaluation &e, const sowilo::dsl::Scatter &s) {
                 target.write(i * 3u, pack(e.f, e.pdf.value));
                 target.write(i * 3u + 1u, pack(s.wi, s.pdf.value));

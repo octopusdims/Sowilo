@@ -4,7 +4,7 @@
 
 namespace sowilo::dsl::volume {
 inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float3 origin, Float3 direction, Float limit,
-                                           UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
+                                           UInt seed, Var<std::uint32_t> &invalid, UInt medium = 0u,
                                            const TransmittanceOptions &options = {}, float rate_scale = 1.f,
                                            const SpectralContext *spectral = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, false, options.statistics, QueryRole::Extinction,
@@ -18,7 +18,7 @@ inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float
         $if (invalid != 0u) {
             $break;
         };
-        const auto bound = def(segment.heterogeneous_extinction_bound);
+        const Float3 bound = segment.heterogeneous_extinction_bound;
         $if (maximum_component(bound) == 0.f) {
             tr *= exponential(segment.homogeneous_extinction, segment.end - t);
             t = segment.end;
@@ -31,7 +31,7 @@ inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float
         const auto &control = parameters.control;
         // Extinction is in [lower,bound], so this rate bounds the absolute residual
         // in every RGB channel. Homogeneous extinction never inflates the rate.
-        const auto rate = def(parameters.candidate_rate);
+        const Float rate = parameters.candidate_rate;
         $while (all(t < segment.end, invalid == 0u, maximum_component(tr) > 0.f)) {
             Var candidate = def(segment.end);
             $if (rate > 0.f) {
@@ -39,7 +39,7 @@ inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float
             };
             // Interleave analytic attenuation and residual weights; multiplying
             // exp(-control * full_length) first can underflow before compensation.
-            const auto end = minimum(candidate, segment.end);
+            const auto end = min(candidate, segment.end);
             tr *= exponential(segment.homogeneous_extinction + control, end - t);
             $if (candidate >= segment.end) {
                 t = segment.end;

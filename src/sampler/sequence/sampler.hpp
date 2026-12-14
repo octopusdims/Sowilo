@@ -62,8 +62,8 @@ class PreparedSampler {
         const auto low = static_cast<std::uint32_t>(seed_);
         const auto high = static_cast<std::uint32_t>(seed_ >> 32);
         if (kind_ == SamplerKind::Sobol)
-            return sowilo::dsl::Sampler{sowilo::dsl::SobolSampler{runes::UInt{low}, pixel, sample, high, directions_}};
-        return sowilo::dsl::Sampler{sowilo::dsl::IndependentSampler{runes::UInt{low}, pixel, sample, high}};
+            return sowilo::dsl::Sampler{sowilo::dsl::SobolSampler{low, pixel, sample, high, directions_}};
+        return sowilo::dsl::Sampler{sowilo::dsl::IndependentSampler{low, pixel, sample, high}};
     }
 };
 

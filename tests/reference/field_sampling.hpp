@@ -110,11 +110,11 @@ inline Float3 field_value(const ReferenceField &field, Float3 material_point) {
                                   (extract<1>(index) >= -2147483648.f) & (extract<2>(index) >= -2147483648.f) &
                                   (extract<0>(index) < 2147483648.f) & (extract<1>(index) < 2147483648.f) &
                                   (extract<2>(index) < 2147483648.f);
-                if_(safe, [&] { value.store(splat(reader.trilinear(index))); });
+                if_(safe, [&] { value.store(Float3{reader.trilinear(index)}); });
                 break;
             }
             case VolumeFieldOp::Remap:
-                value.store(splat(extract<0>(values[node.inputs[0]]) * source.scale + source.offset));
+                value.store(Float3{extract<0>(values[node.inputs[0]]) * source.scale + source.offset});
                 break;
             case VolumeFieldOp::ScalarRamp:
                 value.store(field_ramp(extract<0>(values[node.inputs[0]]), source.scalar_points));

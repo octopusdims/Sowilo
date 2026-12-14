@@ -16,7 +16,7 @@ using StackFrame = Value<sowilo::LayerFrame>;
 enum class WalkPolicy { Analog, TransmissionSuffix, DeltaSuffix };
 
 inline Pdf proxy(const Surface &surface, Float3 wi) {
-    return solid_angle_pdf(absolute(dot3(surface.ng, wi)) / (2.f * pi));
+    return solid_angle_pdf(abs_preserve_negative_zero(dot(surface.ng, wi)) / (2.f * pi));
 }
 
 inline BsdfParameters leaf_parameters(const MaterialResources &materials, const Node &node, const Surface &surface,
@@ -77,7 +77,7 @@ class Walk {
     }
     void checked_weight() {
         // Detect failures even when optional detailed numerical checks are off.
-        $if (any(!finite3(beta), !finite3(w), !(dot3(w, w) > 0.f), !isfinite(eta), !(eta > 0.f))) {
+        $if (any(!finite3(beta), !finite3(w), !(dot(w, w) > 0.f), !isfinite(eta), !(eta > 0.f))) {
             invalid |= failure_bit(NumericalFailure::PathArithmetic);
             kill();
         };
@@ -125,12 +125,12 @@ class Walk {
                 frame.surface = mapped;
                 $if ((node.flags & layer_mirrored) != 0u) {
                     frame.plane = mapped.ns;
-                    $if (dot3(frame.plane, -w) < 0.f) {
+                    $if (dot(frame.plane, -w) < 0.f) {
                         frame.plane = -frame.plane;
                         frame.flip = 1u;
                     };
-                    const auto cg = absolute(dot3(mapped.ng, w));
-                    const auto cs = absolute(dot3(mapped.ns, w));
+                    const auto cg = abs_preserve_negative_zero(dot(mapped.ng, w));
+                    const auto cs = abs_preserve_negative_zero(dot(mapped.ns, w));
                     $if (all(cg > 0.f, cs > 0.f)) {
                         beta *= (mode == TransportMode::Radiance ? cs / cg : cg / cs);
                         if (adjoint_measure) beta *= (cs / cg);
@@ -138,7 +138,7 @@ class Walk {
                         kill();
                     };
                 };
-                $if (dot3(w, frame.plane) > 0.f) {
+                $if (dot(w, frame.plane) > 0.f) {
                     frame.index = node.count - 1u;
                 };
                 pending = materials.stack_interfaces->read(node.offset + frame.index);
@@ -176,7 +176,7 @@ class Walk {
             $if (node.kind == unsigned(LayerNodeKind::Mix)) {
                 depth -= 1u;
             } $else {
-                const auto up = dot3(w, frame.plane) > 0.f;
+                const auto up = dot(w, frame.plane) > 0.f;
                 const auto exits = any(all(up, frame.index == 0u), all(!up, frame.index + 1u == node.count));
                 $if (exits) {
                     $if ((node.flags & layer_mirrored) != 0u) {
@@ -185,8 +185,8 @@ class Walk {
                         $if (!reflection_hemisphere(frame.surface, w)) {
                             kill();
                         };
-                        const auto cg = absolute(dot3(frame.surface.ng, w));
-                        const auto cs = absolute(dot3(frame.surface.ns, w));
+                        const auto cg = abs_preserve_negative_zero(dot(frame.surface.ng, w));
+                        const auto cs = abs_preserve_negative_zero(dot(frame.surface.ns, w));
                         $if (all(cg > 0.f, cs > 0.f)) {
                             beta *= (mode == TransportMode::Radiance ? cg / cs : cs / cg);
                             if (adjoint_measure) beta *= (cg / cs);
@@ -211,7 +211,7 @@ class Walk {
         const auto frame = frames.read(depth - 1u);
         const auto node = materials.stack_nodes->read(frame.node_index);
         const auto medium = materials.stack_media->read(node.slab_offset + slab);
-        const auto cosine = dot3(w, frame.plane);
+        const auto cosine = dot(w, frame.plane);
         const auto up = cosine > 0.f;
         Var target = medium.thickness, distance = ray_max;
         $if (medium.thickness == 0.f) {
@@ -220,8 +220,8 @@ class Walk {
         $if (up) {
             target = 0.f;
         };
-        $if (absolute(cosine) > 0.f) {
-            distance = maximum((z - target) / cosine, 0.f);
+        $if (abs(cosine) > 0.f) {
+            distance = max((z - target) / cosine, 0.f);
         };
         segment(*this, medium, frame, target, cosine);
         Var collision = false;
@@ -261,7 +261,7 @@ class Walk {
 
   public:
     runes::PrivateArray<sowilo::LayerFrame> frames;
-    Var<std::uint32_t> depth{UInt{0u}}, leaf{UInt{0u}}, slab{UInt{0u}}, events{UInt{0u}}, rng;
+    Var<std::uint32_t> depth{0u}, leaf{0u}, slab{0u}, events{0u}, rng;
     Var<float> z{0.f}, eta{1.f};
     Var<runes::float3> beta{Float3{1.f}}, w;
     Var<bool> continuous{false};
@@ -317,10 +317,10 @@ class Walk {
                 // respect to the layer's geometric projected measure.
                 // This also supplies the Jacobian for tilted delta maps.
                 if (adjoint_measure) {
-                    const auto so = absolute(dot3(event_surface.ns, event_surface.wo));
-                    const auto go = absolute(dot3(event_surface.ng, event_surface.wo));
-                    const auto si = absolute(dot3(event_surface.ns, sample.wi));
-                    const auto gi = absolute(dot3(event_surface.ng, sample.wi));
+                    const auto so = abs_preserve_negative_zero(dot(event_surface.ns, event_surface.wo));
+                    const auto go = abs_preserve_negative_zero(dot(event_surface.ng, event_surface.wo));
+                    const auto si = abs_preserve_negative_zero(dot(event_surface.ns, sample.wi));
+                    const auto gi = abs_preserve_negative_zero(dot(event_surface.ng, sample.wi));
                     $if (all(go > 0.f, si > 0.f)) {
                         beta *= ((so * gi) / (go * si));
                     } $else {
@@ -361,7 +361,7 @@ class Walk {
                 const auto node = materials.stack_nodes->read(a.node_index);
                 match = all(match, a.node_index == b.node_index, a.flip == b.flip);
                 $if ((node.flags & layer_mirrored) != 0u) {
-                    match = all(match, dot3(a.surface.ng, a.surface.wo) * dot3(b.surface.ng, b.surface.wo) > 0.f);
+                    match = all(match, dot(a.surface.ng, a.surface.wo) * dot(b.surface.ng, b.surface.wo) > 0.f);
                 };
                 if (volume) {
                     $if (i + 1u < depth) {

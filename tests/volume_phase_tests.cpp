@@ -92,10 +92,10 @@ void overlap_contract(Device &device, unsigned count) {
         const auto component = random(state), u = random(state), v = random(state);
         const auto wi = phase.sample(w, component, u, v);
         const auto evaluated = phase.evaluate(w, wi);
-        out.write(id * 3u, make_float4(dot3(w, wi), evaluated.pdf.value, extract<0>(evaluated.value.load()),
+        out.write(id * 3u, make_float4(dot(w, wi), evaluated.pdf.value, extract<0>(evaluated.value.load()),
                                        extract<1>(evaluated.value.load())));
         const auto cosine = 2.f * random(state) - 1.f;
-        const auto uniform = make_float3(sqrt(maximum(1.f - cosine * cosine, 0.f)), 0.f, cosine);
+        const auto uniform = make_float3(sqrt(max(1.f - cosine * cosine, 0.f)), 0.f, cosine);
         const auto integral = phase.evaluate(w, uniform);
         out.write(id * 3u + 1u, pack(scale(integral.value.load(), 4.f * pi), integral.pdf.value * (4.f * pi)));
         out.write(id * 3u + 2u, pack(phase.scattering_coefficient(), Float{0.f}));
@@ -313,11 +313,11 @@ void rayleigh_contract(Device &device, unsigned regions_count, unsigned count) {
         const auto direction = event.sample(w, choice, u, v);
         const auto evaluated = event.evaluate(w, direction);
         const auto moment = event.proposal_first_moment(w);
-        out.write(id * 3u, make_float4(dot3(w, direction), evaluated.pdf.value, extract<2>(moment.direction),
+        out.write(id * 3u, make_float4(dot(w, direction), evaluated.pdf.value, extract<2>(moment.direction),
                                        cast<float>(event.overflowed())));
-        out.write(id * 3u + 1u, pack(evaluated.value, dot3(direction, direction)));
+        out.write(id * 3u + 1u, pack(evaluated.value, dot(direction, direction)));
         const auto c = 2.f * ((cast<float>(id) + .5f) / float(count)) - 1.f;
-        const auto uniform = make_float3(sqrt(maximum(1.f - c * c, 0.f)), 0.f, c);
+        const auto uniform = make_float3(sqrt(max(1.f - c * c, 0.f)), 0.f, c);
         const auto integral = event.evaluate(w, uniform);
         out.write(id * 3u + 2u, pack(scale(integral.value, 4.f * pi), integral.pdf.value * (4.f * pi)));
     };

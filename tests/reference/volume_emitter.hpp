@@ -29,8 +29,8 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, Float3 refere
                         w == 0.f, [&] { if_((p < 0.f) | (p > 1.f), [&] { intersects.store(false); }); },
                         [&] {
                             const auto a = -p / w, b = (1.f - p) / w;
-                            enter.store(maximum(enter.load(), minimum(a, b)));
-                            exit.store(minimum(exit.load(), maximum(a, b)));
+                            enter.store(max(enter.load(), min(a, b)));
+                            exit.store(min(exit.load(), max(a, b)));
                         });
                 };
                 axis(extract<0>(origin), extract<0>(d));
@@ -68,8 +68,8 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, Float3 refere
                                    });
                             Var<float> end = exit.load();
                             auto end_axis = [&](Float p, Float w, Float a, Float b) {
-                                if_(w > 0.f, [&] { end.store(minimum(end.load(), (b - p) / w)); });
-                                if_(w < 0.f, [&] { end.store(minimum(end.load(), (a - p) / w)); });
+                                if_(w > 0.f, [&] { end.store(min(end.load(), (b - p) / w)); });
+                                if_(w < 0.f, [&] { end.store(min(end.load(), (a - p) / w)); });
                             };
                             end_axis(extract<0>(origin), extract<0>(d), extract<0>(lo.load()), extract<0>(hi.load()));
                             end_axis(extract<1>(origin), extract<1>(d), extract<1>(lo.load()), extract<1>(hi.load()));
@@ -82,7 +82,7 @@ inline Pdf emission_direction_pdf(const ReferenceVolumes &volumes, Float3 refere
                             });
                             // Recompute the leaf on the forward side even if FP32
                             // cancellation places the point just behind a split plane.
-                            t.store(maximum(end.load(), maximum(next_float_up(t.load()), 0x1p-126f)));
+                            t.store(max(end.load(), max(next_float_up(t.load()), 0x1p-126f)));
                         });
                 });
             },
@@ -118,7 +118,7 @@ inline EmissionDirectionSample sample_emission_direction(const ReferenceVolumes 
             const auto magnitude = emission_max_abs(delta);
             if_(!finite3(delta), [&] { tracking_failure(invalid, NumericalFailure::VolumeProposal); });
             if_(magnitude > 0.f, [&] {
-                result.wi.store(normalized(scale(delta, 1.f / magnitude)));
+                result.wi.store(normalize_safe(scale(delta, 1.f / magnitude), 1e-30f));
                 result.valid.store(true);
             });
         });

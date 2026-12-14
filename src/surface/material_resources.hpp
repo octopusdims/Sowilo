@@ -114,7 +114,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
         };
         $if (bindings.roughness.count != 0u) {
             const auto source_roughness = texture_value(materials.textures, bindings.roughness, surface).x;
-            const auto roughness = maximum(source_roughness, .001f);
+            const auto roughness = max(source_roughness, .001f);
             alpha = roughness;
             $if (bindings.remap_roughness) {
                 alpha = roughness * roughness;
@@ -134,14 +134,14 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
                                        coefficients.thickness};
     if (has_feature(materials.features, MaterialFeature::Anisotropic)) {
         const auto axes = materials.axes->read(index);
-        auto axis = [&](Float constant, const TextureProgram &program) {
+        auto axis = [&](Float constant, const TextureProgram &program) -> Float {
             Var a = def(alpha), r = constant;
             if (!materials.textures.instructions.empty())
                 $if (program.count > 0u) {
                     r = texture_value(materials.textures, program, surface).x;
                 };
             $if (r >= 0.f) {
-                a = maximum(r, .001f);
+                a = max(r, .001f);
                 $if (bindings.remap_roughness) {
                     a *= a;
                 };
@@ -149,13 +149,13 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
                     a = 0.f;
                 };
             };
-            return def(a);
+            return a;
         };
         result.alpha = axis(axes.roughness.x, axes.u);
         result.alpha_v = axis(axes.roughness.y, axes.v);
         $if (any(result.alpha > 0.f, result.alpha_v > 0.f)) {
-            result.alpha = maximum(result.alpha, 1e-6f);
-            result.alpha_v = maximum(result.alpha_v, 1e-6f);
+            result.alpha = max(result.alpha, 1e-6f);
+            result.alpha_v = max(result.alpha_v, 1e-6f);
         };
     }
     std::optional<Value<sowilo::MaterialSpectra>> spectra;
@@ -285,12 +285,12 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
                     material_spectral_value(materials, spectra->transmittance, spectral->wavelength, [&] {
                         return reflectance(spectral->resources, transmittance, spectral->wavelength);
                     });
-                result.color = Float3{minimum(factor * result.color.x, 1.f)};
-                result.transmittance = Float3{minimum(factor * value, 1.f)};
+                result.color = Float3{min(factor * result.color.x, 1.f)};
+                result.transmittance = Float3{min(factor * value, 1.f)};
                 return;
             }
             auto scaled = [&](Float3 v) {
-                return make_float3(minimum(factor * v.x, 1.f), minimum(factor * v.y, 1.f), minimum(factor * v.z, 1.f));
+                return make_float3(min(factor * v.x, 1.f), min(factor * v.y, 1.f), min(factor * v.z, 1.f));
             };
             result.color = scaled(color);
             result.transmittance = scaled(transmittance);

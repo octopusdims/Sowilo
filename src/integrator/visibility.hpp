@@ -15,14 +15,14 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
     const auto program = materials.alpha_programs->read(hit.instance_index);
     Var coverage = 1.f;
     $if (program.count != 0u) {
-        const auto ray_length = sqrt(dot3(ray.direction, ray.direction));
+        const auto ray_length = sqrt(dot(ray.direction, ray.direction));
         const auto extent = cone_width + hit.t * ray_length * cone_spread;
         if (scene.curve_spans.empty()) {
             const auto data = triangle_hit_data(scene, hit, false, shutter);
-            const auto cosine = absolute(dot3(data.ng, ray.direction)) / ray_length;
-            const auto width = extent / maximum(cosine, 1e-6f);
-            const auto footprint_u = width * sqrt(dot3(data.grad_u, data.grad_u));
-            const auto footprint_v = width * sqrt(dot3(data.grad_v, data.grad_v));
+            const auto cosine = abs_preserve_negative_zero(dot(data.ng, ray.direction)) / ray_length;
+            const auto width = extent / max(cosine, 1e-6f);
+            const auto footprint_u = width * sqrt(dot(data.grad_u, data.grad_u));
+            const auto footprint_v = width * sqrt(dot(data.grad_v, data.grad_v));
             coverage = texture_value(materials.textures, program, data.uv, footprint_u, footprint_v).x;
         } else {
             const Ray unit_ray{ray.origin, ray.direction * (1.f / ray_length), ray.t_min, ray.t_max};
@@ -44,7 +44,7 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
     const bool camera_visibility = camera_ray && scene.has_camera_invisible;
     if (!cutouts && !camera_visibility) return trace_scene(scene, ray, shutter);
     Var state = cutout_seed;
-    return trace_scene_if(scene, ray, shutter, [&](const Hit &hit) {
+    return trace_scene_if(scene, ray, shutter, [&](const Hit &hit) -> Bool {
         Var accepted = true;
         if (camera_visibility) accepted = any(!*camera_ray, camera_visible(scene, hit));
         if (cutouts)
@@ -54,7 +54,7 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
                 const auto coverage = cutout_coverage(scene, materials, hit, cone_width, cone_spread, ray, shutter);
                 accepted = u < coverage;
             };
-        return def(accepted);
+        return accepted;
     });
 }
 
@@ -62,7 +62,7 @@ inline Hit trace_accepted(const GeometryResources &scene, const MaterialResource
 // to the next candidate, so an occluder only blocks when its coverage wins.
 inline Bool unoccluded(const GeometryResources &scene, const MaterialResources &materials, Ray shadow, Float cone_width,
                        Float cone_spread, UInt cutout_seed, const runes::Float *shutter = nullptr) {
-    if (!scene.accel.valid()) return Bool{true};
+    if (!scene.accel.valid()) return true;
     if (!has_feature(materials.features, MaterialFeature::Cutouts)) return !occluded_scene(scene, shadow, shutter);
     const auto hit = trace_accepted(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter);
     return !hit.hit;

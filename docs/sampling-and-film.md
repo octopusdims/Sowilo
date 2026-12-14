@@ -138,21 +138,22 @@ and headers may be supplied instead of fetching these revisions.
 
 ## Device film and preview
 
-`PathRenderer::film_view()` returns an owning,
-read-only view of both components of completed sums and their SPP. A view survives the
-producer's destruction, but the next sampling step invalidates existing views
-before writing the shared buffer. Empty, stale and failed-batch views cannot be
-downloaded or converted. These calls and rendering must be serialized; this is
-not an asynchronous snapshot API. `film()` still downloads the unchanged CPU
-Film for file output. `DeviceFilmView::upload()` creates an independent immutable
-device copy of an existing CPU Film.
+`PathRenderer::film_view()` returns a read-only view of the two completed
+beauty planes and their SPP. It retains the device buffers after the producer
+is destroyed. The next batch **on those same buffers** invalidates existing
+views before writing. Finish downloading or displaying the view before starting
+that batch. Empty, stale and failed-batch views cannot be downloaded or
+converted. `film()` downloads a CPU Film for file output.
+`DeviceFilmView::upload()` creates an independent immutable device copy
+of an existing CPU Film.
 
 `Display` converts that view to a reusable RGBA32F texture. For exposure at or
 below 100 EV, it resolves the pair using a compensated quotient and an exact
 two-component representation of the uint32 SPP, then applies exposure and the selected Standard
 or Reinhard mapping in bounded log space, then sRGB, blue-noise dithering and
 8-bit quantization on the selected device.
-A uniform selects the tone mapping without recompiling the kernel. The accepted
+Each dispatch takes both SPP components, the exposure and the tone mapping
+choice by value. These changes reuse the same kernel. The accepted
 preview error for either mapping is at most one 8-bit code value per channel
 relative to the CPU helper.
 Above 100 EV it uses the CPU
@@ -166,8 +167,7 @@ added after the sRGB transform and before rounding/clamping to 8 bits. RGB
 shares one threshold to keep neutral pixels neutral. Coordinates are anchored
 to the top-left Film pixel, independent of SPP and frame number, so repeated
 previews do not flicker. Linear EXR/PFM, accumulation and diagnostic AOVs are
-unchanged. The tile is uploaded once when Display is created (16 KiB); normal
-conversion still transfers only the settings uniform. Regenerate the original
+unchanged. Display uploads the 16 KiB tile once at construction. Regenerate the original
 tile with `python tools/generate_blue_noise.py` (NumPy required); no generation
 or new dependency is needed at runtime. `sowilo.blue_noise` checks the rank
 distribution and suppression of low spatial frequencies.
@@ -187,7 +187,7 @@ share one encoder and the sampling stream; presentation waits for their completi
 A missing drawable discards the unsubmitted display commands. Resizing changes the
 window extent only. The display texture is overwritten on the next conversion;
 consumers must finish using it first. Normal preview conversion downloads zero
-image bytes and uploads only the 16-byte SPP/exposure/tone uniform. In checks-enabled builds, numerical failures
+image bytes and needs no separate settings upload. In checks-enabled builds, numerical failures
 are recorded per pixel and read at explicit checkpoints or before saving, outside
 sampling batches. A failed checkpoint rejects output with the pixel and reason.
 
@@ -212,13 +212,50 @@ round trips. Transport and CLI suites also cover preview and cancellation.
 These describe available coverage; actual backend execution results belong
 in the independent archive.
 
-`submit_batch(count)` starts one batch without waiting; `poll_batch()` returns
+`submit_batch(count)` starts one batch without waiting. `poll_batch()` returns
 no result until it has finished, then checks submission errors and publishes
 completion exactly once. `wait_batch_for(timeout)` waits for completion or the
-timeout, using the same completion path. A second submission and all Film/AOV reads are rejected
-while a batch is pending. Destruction drains outstanding work before releasing
-integrator resources. `BatchStatistics::elapsed_ms` is the backend submission's
+timeout, using the same completion path. While a batch is pending, the renderer
+rejects further submissions and any attempt to read the active Film or AOVs.
+Destruction drains outstanding work before releasing integrator resources.
+`BatchStatistics::elapsed_ms` is the backend submission's
 enqueue-to-completion time, independent of application polling delay.
+
+## Replacing path outputs
+
+Use [`PathRenderer::make_outputs`](../src/renderer/path_renderer.hpp) to
+allocate a fresh set of beauty and AOV sums and residuals, numerical status
+and volume counters as enabled by the renderer. The new dimensions can differ.
+Once the renderer is idle, `rebind_outputs` replaces the complete set and
+restarts sampling at index zero. The scene, camera and compiled program stay
+in place.
+
+```cpp
+// renderer is a newly constructed sowilo::PathRenderer.
+(void)renderer.render_batch(4);
+auto view = renderer.film_view();
+auto previous = renderer.rebind_outputs(renderer.make_outputs(1280, 720));
+// The renderer now has 0 spp. Both previous and view retain the 4 spp result.
+(void)renderer.render_batch(1);
+auto original = previous->film();
+auto resized = renderer.film();
+```
+
+The return type is `std::optional<PathOutputs>`. If the old destination had
+no completed samples, the renderer returns `std::nullopt`. Otherwise, the
+move-only `PathOutputs` keeps the old result readable through `film()`,
+`film_view()`, `aov(kind)`, `volume_statistics()` and
+`numerical_failure_pixels()`. Only requested AOVs are available. In builds
+with numerical checks, downloading beauty or an AOV checks the status of
+that output set. Keep the retired set to retain its AOVs and counters.
+
+The renderer accepts only a fresh set on the same device with the same AOV
+mask and statistics layout. A pending batch, a moved-from set or a completed
+set also prevents replacement. A rejected bind leaves both the current
+publication and the proposed set untouched. On success,
+`compilation_diagnostics().program_cache_hit` is true and
+`program_cache_lookup_ms` is absent because the renderer already holds the
+program. Recording, validation and compilation times reset to zero.
 
 ## Automatic application scheduling
 

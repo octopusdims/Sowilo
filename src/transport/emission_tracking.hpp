@@ -7,9 +7,8 @@ namespace sowilo::dsl::volume {
 // scattering) in the transmittance. No phase direction is sampled on this ray.
 // beta is retained across null mesh interfaces by the integrator.
 inline Float3 emission_integral(const VolumeResources &volumes, Float3 origin, Float3 direction, Float limit,
-                                Var<runes::float3> &beta, UInt seed, Var<std::uint32_t> &invalid,
-                                UInt medium = UInt{0u}, QueryStatistics *statistics = nullptr,
-                                const SpectralContext *spectral = nullptr) {
+                                Var<runes::float3> &beta, UInt seed, Var<std::uint32_t> &invalid, UInt medium = 0u,
+                                QueryStatistics *statistics = nullptr, const SpectralContext *spectral = nullptr) {
     Walker walker(volumes, origin, direction, limit, medium, true, statistics, QueryRole::Transport, spectral);
     const bool spectral_spatial = spectral && volumes.spectral_spatial();
     Var emitted = runes::float3{};
@@ -78,7 +77,7 @@ inline Float3 emission_integral(const VolumeResources &volumes, Float3 origin, F
                 $break;
             };
             emitted += beta * c.emission * (1.f / segment.candidate_rate);
-            beta *= Float{1.f} - c.extinction * (1.f / segment.candidate_rate);
+            beta *= 1.f - c.extinction * (1.f / segment.candidate_rate);
         };
     };
     // Validated extinction and checked majorants keep transmittance in [0,1].

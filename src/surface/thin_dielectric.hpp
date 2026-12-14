@@ -15,10 +15,10 @@ inline Float thin_dielectric_reflectance(Float cosine, Float eta) {
 inline Scatter sample_thin_dielectric(const BsdfParameters &m, const Surface &surface, Float component) {
     Var result = null_scatter();
     const auto frame = shading_frame(surface);
-    const auto cosine = clamp(dot3(surface.wo, frame.normal), 0.f, 1.f);
+    const auto cosine = clamp(dot(surface.wo, frame.normal), 0.f, 1.f);
     const auto r = thin_dielectric_reflectance(cosine, m.eta);
     $if (component < r) {
-        const auto wi = normalized(frame.normal * (2.f * cosine) - surface.wo);
+        const auto wi = normalize_safe(frame.normal * (2.f * cosine) - surface.wo, 1e-30f);
         $if (reflection_hemisphere(surface, wi)) {
             result = discrete_scatter(wi, Float3{r}, r, ScatterFlags::Reflection);
         };

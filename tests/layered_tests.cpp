@@ -339,7 +339,7 @@ void transport(Device &device, unsigned count) {
         if_((scenario % 2u) != 0u, [&] { sign = -1.f; });
         Var<std::uint32_t> rng = sampling::pcg_hash(i + 0x641b87u), invalid = 0u;
         const auto z = 2.f * random(rng) - 1.f, phi = 2.f * pi * random(rng);
-        const auto radius = sqrt(maximum(1.f - z * z, 0.f));
+        const auto radius = sqrt(max(1.f - z * z, 0.f));
         const auto wi = make_float3(radius * cos(phi), radius * sin(phi), z);
         Var<sowilo::Surface> surface{float3{}, float3{0, 0, 1}, float3{0, 0, 1},
                                      make_float3(Float{0.f}, Float{0.f}, sign.load())};
@@ -348,7 +348,7 @@ void transport(Device &device, unsigned count) {
         surface.dpdv = float3{0, 1, 0};
         surface.scattering_seed = sampling::pcg_hash(i + 0x73e189u);
         const auto e = layered::evaluate(resources, id, surface.load(), wi, TransportMode::Radiance, invalid);
-        output.write(i * 3u, pack(scale(e.f, 4.f * pi * absolute(z)), cast<float>(z * sign.load() < 0.f)));
+        output.write(i * 3u, pack(scale(e.f, 4.f * pi * abs_preserve_negative_zero(z)), cast<float>(z * sign.load() < 0.f)));
         output.write(i * 3u + 1u, make_float4(cast<float>(invalid.load()), e.pdf.value, mis_pdf(e).value, Float{0.f}));
     };
     auto evaluator = require(device.compile(evaluate));

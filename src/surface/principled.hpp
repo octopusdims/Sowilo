@@ -19,14 +19,14 @@ inline Float3 tint(Float3 color) {
     return result;
 }
 inline Float3 mix_color(Float3 a, Float3 b, Float t) { return a * (1.f - t) + b * t; }
-inline Float3 schlick(Float3 r0, Float cosine) { return r0 + (Float{1.f} - r0) * schlick_weight(cosine); }
+inline Float3 schlick(Float3 r0, Float cosine) { return r0 + (1.f - r0) * schlick_weight(cosine); }
 inline Frame frame(const Surface &surface, const BsdfParameters &m) {
     auto result = shading_frame(surface);
     $if (m.principled.anisotropy > 0.f) {
-        const auto tangent = surface.dpdu - result.normal * dot3(surface.dpdu, result.normal);
-        $if (dot3(tangent, tangent) > 1e-20f) {
-            result.tangent = normalized(tangent);
-            result.bitangent = cross3(result.normal, result.tangent);
+        const auto tangent = surface.dpdu - result.normal * dot(surface.dpdu, result.normal);
+        $if (dot(tangent, tangent) > 1e-20f) {
+            result.tangent = normalize_safe(tangent, 1e-30f);
+            result.bitangent = cross(result.normal, result.tangent);
         };
     };
     return result;
@@ -39,13 +39,13 @@ inline Float2 axes(const BsdfParameters &m, bool transmission = false) {
             alpha = alpha * scale * scale;
         };
     const auto aspect = sqrt(1.f - .9f * m.principled.anisotropy);
-    return make_float2(maximum(alpha / aspect, 1e-6f), maximum(alpha * aspect, 1e-6f));
+    return make_float2(max(alpha / aspect, 1e-6f), max(alpha * aspect, 1e-6f));
 }
 inline Float g1(Float3 w, Float2 axes) { return 1.f / (1.f + ggx_lambda(w, axes.x, axes.y)); }
 inline Float distribution(Float3 h, Float2 axes) { return ggx_D(h, axes.x, axes.y); }
 inline Float relative_eta(const BsdfParameters &m, const Surface &surface) {
     Var eta = m.eta;
-    $if (all(!m.principled.thin, dot3(surface.wo, surface.ng) < 0.f)) {
+    $if (all(!m.principled.thin, dot(surface.wo, surface.ng) < 0.f)) {
         eta = 1.f / m.eta;
     };
     return eta;
@@ -84,7 +84,7 @@ inline Weights weights(const BsdfParameters &m) {
     const auto back = diffuse * dt;
     const auto transmission = (1.f - p.metallic) * p.specular_transmission;
     const auto coat = .25f * p.clearcoat;
-    return {front, back, Float{1.f}, transmission, coat, front + back + 1.f + transmission + coat};
+    return {front, back, 1.f, transmission, coat, front + back + 1.f + transmission + coat};
 }
 } // namespace principled_detail
 
@@ -104,11 +104,11 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
     const auto ax = axes(m);
     Var f = runes::float3{};
     Var pdf = 0.f;
-    $if (all(co > 1e-8f, absolute(ci) > 1e-8f)) {
+    $if (all(co > 1e-8f, abs(ci) > 1e-8f)) {
         const auto diffuse_weight = (1.f - p.metallic) * (1.f - p.specular_transmission);
         $if (all(ci > 0.f, reflection_hemisphere(surface, wi))) {
-            const auto h = normalized(o + i);
-            const auto om = maximum(dot3(o, h), 1e-8f);
+            const auto h = normalize_safe(o + i, 1e-30f);
+            const auto om = max(dot(o, h), 1e-8f);
             const auto fl = schlick_weight(ci), fv = schlick_weight(co);
             const auto rr = 2.f * sqrt(m.alpha) * om * om;
             const auto retro = rr * (fl + fv + fl * fv * (rr - 1.f));
@@ -142,8 +142,8 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
             $if (all(m.alpha > 0.f, eta != 1.f)) {
                 $if (p.thin) {
                     const auto reflected = make_float3(i.x, i.y, ai);
-                    const auto h = normalized(o + reflected);
-                    const auto om = maximum(dot3(o, h), 1e-8f);
+                    const auto h = normalize_safe(o + reflected, 1e-30f);
+                    const auto om = max(dot(o, h), 1e-8f);
                     const auto at = axes(m, true);
                     const auto d = distribution(h, at), go = g1(o, at);
                     const auto t = (1.f - p.metallic) * p.specular_transmission * (1.f - dielectric_fresnel(om, eta));
@@ -151,12 +151,12 @@ inline Evaluation evaluate_principled(const BsdfParameters &m, const Surface &su
                     pdf += w.transmission * d * go / (4.f * co);
                 } $else {
                     const auto sum = o + i * eta;
-                    $if (dot3(sum, sum) > 1e-20f) {
-                        Var h = normalized(sum);
+                    $if (dot(sum, sum) > 1e-20f) {
+                        Var h = normalize_safe(sum, 1e-30f);
                         $if (h.z < 0.f) {
                             h = -h;
                         };
-                        const auto om = dot3(o, h), im = dot3(i, h);
+                        const auto om = dot(o, h), im = dot(i, h);
                         $if (all(om > 0.f, im < 0.f)) {
                             const auto offset = dielectric_detail::refraction_offset(om, -im, eta);
                             const auto normal_pdf = distribution(h, ax) * g1(o, ax) * om / co;
@@ -211,7 +211,7 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
         };
         $if (lobe == 2u) {
             $if (m.alpha == 0.f) {
-                const auto wi = normalized(basis.world(make_float3(-o.x, -o.y, co)));
+                const auto wi = normalize_safe(basis.world(make_float3(-o.x, -o.y, co)), 1e-30f);
                 $if (reflection_hemisphere(surface, wi)) {
                     result =
                         discrete_scatter(wi, fresnel(m, co, eta), w.reflection / w.total, ScatterFlags::Reflection);
@@ -220,7 +220,7 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
             } $else {
                 const auto a = axes(m);
                 const auto h = ggx_visible_normal(o, a.x, a.y, u, v);
-                incoming = h * (2.f * dot3(o, h)) - o;
+                incoming = h * (2.f * dot(o, h)) - o;
                 valid = incoming.z > 1e-8f;
             };
         };
@@ -229,13 +229,14 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
             $if (any(m.alpha == 0.f, eta == 1.f)) {
                 Var wi = -surface.wo;
                 Var transport_eta = 1.f;
-                const auto sin2 = maximum(1.f - co * co, 0.f) / (eta * eta);
+                const auto sin2 = max(1.f - co * co, 0.f) / (eta * eta);
                 $if (any(m.principled.thin, sin2 < 1.f)) {
                     $if (all(!m.principled.thin, eta != 1.f)) {
-                        const auto ct = sqrt(maximum(1.f - sin2, 0.f));
-                        wi = normalized(basis.world(
-                            o * (-1.f / eta) +
-                            make_float3(Float{0.f}, Float{0.f}, dielectric_detail::refraction_offset(co, ct, eta))));
+                        const auto ct = sqrt(max(1.f - sin2, 0.f));
+                        wi = normalize_safe(
+                            basis.world(o * (-1.f / eta) +
+                                        make_float3(0.f, 0.f, dielectric_detail::refraction_offset(co, ct, eta))),
+                            1e-30f);
                         transport_eta = eta;
                     };
                     $if (transmission_hemisphere(surface, wi)) {
@@ -250,13 +251,13 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
             } $else {
                 const auto a = axes(m, true);
                 const auto h = ggx_visible_normal(o, a.x, a.y, u, v);
-                const auto om = dot3(o, h);
+                const auto om = dot(o, h);
                 $if (m.principled.thin) {
                     const auto r = h * (2.f * om) - o;
                     incoming = make_float3(r.x, r.y, -r.z);
                     valid = incoming.z < -1e-8f;
                 } $else {
-                    const auto sin2 = maximum(1.f - om * om, 0.f) / (eta * eta);
+                    const auto sin2 = max(1.f - om * om, 0.f) / (eta * eta);
                     $if (sin2 < 1.f) {
                         incoming =
                             o * (-1.f / eta) + h * dielectric_detail::refraction_offset(om, sqrt(1.f - sin2), eta);
@@ -270,11 +271,11 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
             const auto sin2 = clamp((pow(a2, 1.f - u) - a2) / (1.f - a2), 0.f, 1.f);
             const auto ch = sqrt(1.f - sin2), sh = sqrt(sin2), phi = (2.f * pi) * v;
             const auto h = make_float3(sh * cos(phi), sh * sin(phi), ch);
-            incoming = h * (2.f * dot3(o, h)) - o;
-            valid = all(dot3(o, h) > 0.f, incoming.z > 1e-8f);
+            incoming = h * (2.f * dot(o, h)) - o;
+            valid = all(dot(o, h) > 0.f, incoming.z > 1e-8f);
         };
         $if (all(valid, !delta)) {
-            const auto wi = normalized(basis.world(incoming));
+            const auto wi = normalize_safe(basis.world(incoming), 1e-30f);
             const auto evaluation = evaluate_principled(m, surface, wi, mode);
             $if (transmission) {
                 result = continuous_scatter(evaluation, surface, wi, ScatterFlags::Transmission);

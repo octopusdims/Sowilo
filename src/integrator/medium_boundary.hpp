@@ -25,7 +25,7 @@ inline UInt medium_on_side(const GeometryResources &scene, const Hit &hit, Float
     if (scene.has_medium_interfaces) {
         const auto b = scene.instance_media->read(hit.instance_index);
         $if ((b.w & 1u) != 0u) {
-            $if (dot3(n, direction) > 0.f) {
+            $if (dot(n, direction) > 0.f) {
                 result = b.y;
             } $else {
                 result = b.x;
@@ -39,7 +39,7 @@ inline UInt outgoing_medium(const GeometryResources &scene, const Hit &hit, cons
                             UInt current) {
     Var result = current;
     if (scene.has_medium_interfaces)
-        $if (dot3(surface.ng, surface.wo) * dot3(surface.ng, wi) < 0.f) {
+        $if (dot(surface.ng, surface.wo) * dot(surface.ng, wi) < 0.f) {
             result = medium_on_side(scene, hit, surface.ng, wi, current);
         };
     return result;
@@ -75,7 +75,7 @@ void visit_straight_medium_segments(const GeometryResources &scene, const Materi
             };
             medium = medium_on_side(scene, hit, boundary_normal(scene, hit, shutter), direction, medium);
             start = end;
-            tmin = maximum(next_float_up(end), 0x1p-126f);
+            tmin = max(next_float_up(end), 0x1p-126f);
         } else {
             blocked();
             $break;
@@ -97,11 +97,11 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
         };
         return tr;
     }
-    const auto length = sqrt(dot3(shadow.direction, shadow.direction));
+    const auto length = sqrt(dot(shadow.direction, shadow.direction));
     const auto direction = shadow.direction * (1.f / length);
     Var limit = ray_max;
     $if (shadow.t_max < ray_max) {
-        limit = minimum(shadow.t_max * length, ray_max);
+        limit = min(shadow.t_max * length, ray_max);
     };
     if (!scene.has_medium_interfaces) {
         $if (unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter)) {

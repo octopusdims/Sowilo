@@ -19,10 +19,10 @@ inline CurveEvaluation bspline_geometry(const std::array<Float4, 4> &p, Float u)
 // The tube is a family of normal-plane circles, not a union of spheres.
 // Differentiate dot(Q-P,P')=0 and |Q-P|^2=r^2 to obtain its surface normal.
 inline Float3 round_curve_normal(const CurveEvaluation &curve, Float3 position) {
-    const auto radial = position - xyz(curve.value), tangent = xyz(curve.derivative);
-    const auto denominator = dot3(tangent, tangent) - dot3(radial, xyz(curve.second));
+    const auto radial = position - curve.value.xyz(), tangent = curve.derivative.xyz();
+    const auto denominator = dot(tangent, tangent) - dot(radial, curve.second.xyz());
     Var normal = radial;
-    $if (absolute(denominator) > 1e-20f) {
+    $if (abs(denominator) > 1e-20f) {
         normal = radial - tangent * (curve.value.w * curve.derivative.w / denominator);
     };
     return normal;
@@ -37,13 +37,13 @@ struct RibbonEvaluation {
 // Reconstruct that same surface here, independently of the tracing backend.
 inline RibbonEvaluation ribbon_geometry(const std::array<Float4, 4> &p, const std::array<Float4, 4> &n, Float u) {
     auto endpoint = [&](float parameter) {
-        const auto c = bspline_geometry(p, Float{parameter}), normal = bspline_geometry(n, Float{parameter});
-        const auto side = cross3(xyz(normal.value), xyz(c.derivative));
-        const auto ds = cross3(xyz(normal.derivative), xyz(c.derivative));
-        const auto length2 = maximum(dot3(side, side), 1e-30f);
+        const auto c = bspline_geometry(p, parameter), normal = bspline_geometry(n, parameter);
+        const auto side = cross(normal.value.xyz(), c.derivative.xyz());
+        const auto ds = cross(normal.derivative.xyz(), c.derivative.xyz());
+        const auto length2 = max(dot(side, side), 1e-30f);
         const auto inverse_length = 1.f / sqrt(length2);
         const auto axis = side * inverse_length;
-        const auto da = (ds - side * (dot3(side, ds) / length2)) * inverse_length;
+        const auto da = (ds - side * (dot(side, ds) / length2)) * inverse_length;
         return RibbonEvaluation{axis * c.value.w, axis * c.derivative.w + da * c.value.w};
     };
     const auto a = endpoint(0.f), b = endpoint(1.f);

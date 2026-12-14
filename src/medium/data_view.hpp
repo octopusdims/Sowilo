@@ -35,8 +35,8 @@ struct MediumDataView {
         };
         return result;
     }
-    Float3 extinction_upper() const { return cell(UInt{0u}).extinction_upper; }
-    Float3 extinction_lower() const { return cell(UInt{0u}).extinction_lower; }
+    Float3 extinction_upper() const { return cell(0u).extinction_upper; }
+    Float3 extinction_lower() const { return cell(0u).extinction_lower; }
     Bool extinction_constant() const { return !has(volume_table::Grid | volume_table::ExtinctionVarying); }
     Bool scattering_constant() const {
         return !has(volume_table::Grid | volume_table::ExtinctionVarying | volume_table::ScatteringVarying);

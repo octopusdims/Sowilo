@@ -8,7 +8,7 @@
 #include <utility>
 
 namespace sowilo::dsl::volume {
-inline Float runtime_geometry_nan() { return Float{std::numeric_limits<float>::quiet_NaN()}; }
+inline Float runtime_geometry_nan() { return std::numeric_limits<float>::quiet_NaN(); }
 inline Float3 runtime_geometry_nan3() { return Float3{runtime_geometry_nan()}; }
 struct RuntimeRayRegionGeometry {
     TableRegion region;
@@ -18,7 +18,7 @@ struct RuntimeRayRegionGeometry {
     Var<bool> geometry_failed = false;
     bool point_query{};
     const RuntimeDensityCacheView *density_cache{};
-    RuntimeRayRegionGeometry(const TableRegion &r, Float3 o, Float3 d, Float limit, UInt medium = UInt{0u},
+    RuntimeRayRegionGeometry(const TableRegion &r, Float3 o, Float3 d, Float limit, UInt medium = 0u,
                              bool point = false)
         : region(r), origin(r.to_local(o)), direction(r.to_local(d, false)), exit(limit), point_query(point) {
         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, any(!finite3(origin), !finite3(direction), !isfinite(limit)));
@@ -40,8 +40,8 @@ struct RuntimeRayRegionGeometry {
                         // invalid intermediate and must reach numerical status.
                         SOWILO_NUMERICAL_FAILURE_IF(geometry_failed, any(!isfinite(lo), !isfinite(hi)));
                         const auto a = lo / w, b = hi / w;
-                        enter = maximum(enter, minimum(a, b));
-                        exit = minimum(exit, maximum(a, b));
+                        enter = max(enter, min(a, b));
+                        exit = min(exit, max(a, b));
                     };
                 };
                 axis(origin.x, direction.x, lo.x, hi.x);
@@ -95,7 +95,7 @@ void visit_runtime_aggregate_window(const VolumeAggregateResources &aggregate, F
 template <class Visitor>
 void visit_runtime_ray_regions(const VolumeTables &tables, const VolumeAggregateResources &aggregate, Float3 o,
                                Float3 d, Float limit, UInt medium, Visitor &&visitor) {
-    visit_runtime_aggregate_window(aggregate, o, d, Float{0.f}, limit, medium, false, [&](UInt id, Float, Float) {
+    visit_runtime_aggregate_window(aggregate, o, d, 0.f, limit, medium, false, [&](UInt id, Float, Float) {
         RuntimeRayRegionGeometry ray(TableRegion{tables, id}, o, d, limit, medium);
         $if (ray.intersects) {
             visitor(ray);
@@ -119,8 +119,7 @@ template <class Visitor>
 void visit_runtime_point_regions(const VolumeTables &tables, const VolumeAggregateResources &aggregate, Float3 position,
                                  UInt medium, Visitor &&visitor) {
     visit_aggregate_point(aggregate, position, medium, [&](UInt id) {
-        RuntimeRayRegionGeometry ray(TableRegion{tables, id}, position, Float3{runes::float3{}}, Float{0.f}, medium,
-                                     true);
+        RuntimeRayRegionGeometry ray(TableRegion{tables, id}, position, Float3{0.f}, 0.f, medium, true);
         $if (ray.intersects) {
             visitor(ray);
         };

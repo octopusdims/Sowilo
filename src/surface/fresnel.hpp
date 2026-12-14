@@ -7,12 +7,12 @@ namespace sowilo::dsl {
 
 inline Float dielectric_fresnel(Float cosine, Float eta) {
     auto c = clamp(cosine, 0.f, 1.f);
-    auto sin2_t = maximum(1.f - c * c, 0.f) / (eta * eta);
+    auto sin2_t = max(1.f - c * c, 0.f) / (eta * eta);
     Var result = 1.f;
     $if (sin2_t < 1.f) {
-        auto ct = sqrt(maximum(1.f - sin2_t, 0.f));
-        auto parallel = (eta * c - ct) / maximum(eta * c + ct, 1e-20f);
-        auto perpendicular = (c - eta * ct) / maximum(c + eta * ct, 1e-20f);
+        auto ct = sqrt(max(1.f - sin2_t, 0.f));
+        auto parallel = (eta * c - ct) / max(eta * c + ct, 1e-20f);
+        auto perpendicular = (c - eta * ct) / max(c + eta * ct, 1e-20f);
         result = (parallel * parallel + perpendicular * perpendicular) * .5f;
     };
     return result;
@@ -33,18 +33,18 @@ inline Float diffuse_fresnel(Float eta) {
 inline Float conductor_fresnel_channel(Float cosine, Float eta, Float k) {
     auto c = clamp(cosine, 0.f, 1.f);
     auto c2 = c * c;
-    auto s2 = maximum(1.f - c2, 0.f);
+    auto s2 = max(1.f - c2, 0.f);
     auto eta2 = eta * eta;
     auto k2 = k * k;
     auto t0 = eta2 - k2 - s2;
-    auto a2b2 = sqrt(maximum(t0 * t0 + 4.f * eta2 * k2, 0.f));
-    auto a = sqrt(maximum(.5f * (a2b2 + t0), 0.f));
+    auto a2b2 = sqrt(max(t0 * t0 + 4.f * eta2 * k2, 0.f));
+    auto a = sqrt(max(.5f * (a2b2 + t0), 0.f));
     auto t1 = a2b2 + c2;
     auto t2 = 2.f * c * a;
-    auto rs = (t1 - t2) / maximum(t1 + t2, 1e-20f);
+    auto rs = (t1 - t2) / max(t1 + t2, 1e-20f);
     auto t3 = c2 * a2b2 + s2 * s2;
     auto t4 = t2 * s2;
-    auto rp = rs * (t3 - t4) / maximum(t3 + t4, 1e-20f);
+    auto rp = rs * (t3 - t4) / max(t3 + t4, 1e-20f);
     return clamp(.5f * (rs + rp), 0.f, 1.f);
 }
 

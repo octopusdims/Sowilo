@@ -286,6 +286,17 @@ checkpoint reports numeric failure.
 CLI checks cover the `sowilo.render` JSON fields, removed-option diagnostics and cancellation output
 against an equivalent uninterrupted render, without assuming a fixed group size.
 
+Run `sowilo_renderer_execution_tests` for the Interpreter contracts around
+[output replacement](sampling-and-film.md#replacing-path-outputs). Check
+that a rejected bind preserves both sets, a successful bind resets the sample
+count and a later batch invalidates only views of the active buffers.
+Run `sowilo_mega_path_tests <backend> reuse` on a native backend to compare
+scene A, scene B and scene A again, including camera, geometry, material,
+light and resolution changes. The independent reference uses another block
+size to require a separate compilation. The same test replaces the outputs
+of one renderer and compares the retired beauty and normal AOV with their
+original values after rendering into a smaller grid.
+
 With numerical checks enabled, failures are recorded per pixel on the device without a readback during
 sampling. Checkpoints and exports reject output with a failing pixel location. Normal
 rendering stops a failed path while preserving earlier contributions.
@@ -369,8 +380,8 @@ thermal, power and cache conditions with the experiment in `archive/`.
 Report scene loading, scene upload/build, AS factory CPU time, kernel compile
 CPU time, first completed submission latency, submission CPU/GPU time and image output
 separately. AS factory time is already included in scene upload/build. GPU
-timestamps cover the whole batch submission, including uniform transfers,
-rather than an isolated path kernel. Checks-enabled rendering records numerical status during sampling and reads it once
+timestamps cover the whole batch submission. The path kernel takes its
+sample range by value. Checks-enabled rendering records numerical status during sampling and reads it once
 before output to reject failed pixels. Numerical validation
 rejects a failed checkpoint or export. Sampling does not read status after
 each batch; account for the readback outside GPU sampling time.

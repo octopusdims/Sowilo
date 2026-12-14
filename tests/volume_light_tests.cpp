@@ -342,7 +342,7 @@ void mis_energy(Device &device, unsigned count, float size, bool phase) {
         const auto emitted = volume::emission_integral(volumes, origin, light.wi.load(), Float{100.f}, tr,
                                                        sampling::pcg_step(state), invalid);
         const auto scatter_pdf =
-            solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : maximum(extract<2>(light.wi.load()), 0.f) / pi);
+            solid_angle_pdf(phase ? Float{1.f / (4 * pi)} : max(extract<2>(light.wi.load()), 0.f) / pi);
         Var<float> nee = 0.f, mis = 0.f;
         if_(light.valid.load(), [&] {
             nee.store(extract<0>(emitted) * scatter_pdf.value / light.pdf.value.load());

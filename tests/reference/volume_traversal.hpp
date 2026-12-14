@@ -37,9 +37,9 @@ struct RegionTraversalCursor {
     void interval(Float t, Interval &segment, bool include_emission) {
         const auto &v = *region;
         if_(intersects.load() & (enter.load() > t),
-            [&] { segment.end.store(minimum(segment.end.load(), enter.load())); });
+            [&] { segment.end.store(min(segment.end.load(), enter.load())); });
         if_(active(t), [&] {
-            segment.end.store(minimum(segment.end.load(), exit.load()));
+            segment.end.store(min(segment.end.load(), exit.load()));
             if (!v.grid) {
                 if (v.extinction_varying) {
                     segment.heterogeneous.store(true);
@@ -50,8 +50,8 @@ struct RegionTraversalCursor {
                                                                              next_float_up(extract<1>(bound)),
                                                                              next_float_up(extract<2>(bound))));
                     segment.heterogeneous_extinction_minimum.store(make_float3(
-                        maximum(next_float_down(extract<0>(low)), 0.f), maximum(next_float_down(extract<1>(low)), 0.f),
-                        maximum(next_float_down(extract<2>(low)), 0.f)));
+                        max(next_float_down(extract<0>(low)), 0.f), max(next_float_down(extract<1>(low)), 0.f),
+                        max(next_float_down(extract<2>(low)), 0.f)));
                     segment.heterogeneous_extinction_average.store(segment.heterogeneous_extinction_average.load() +
                                                                    (Float3{(v.extinction_average)}));
                     segment.heterogeneous_extinction_control.store(segment.heterogeneous_extinction_control.load() +
@@ -149,9 +149,9 @@ struct RegionTraversalCursor {
                            node.store(v.majorants->read(index.load()));
                        });
                 auto end_axis = [&](Float o, Float d, Float a, Float b) {
-                    const auto next = maximum(next_float_up(t), 0x1p-126f);
-                    if_(d > 0.f, [&] { segment.end.store(minimum(segment.end.load(), maximum(next, (b - o) / d))); });
-                    if_(d < 0.f, [&] { segment.end.store(minimum(segment.end.load(), maximum(next, (a - o) / d))); });
+                    const auto next = max(next_float_up(t), 0x1p-126f);
+                    if_(d > 0.f, [&] { segment.end.store(min(segment.end.load(), max(next, (b - o) / d))); });
+                    if_(d < 0.f, [&] { segment.end.store(min(segment.end.load(), max(next, (a - o) / d))); });
                 };
                 end_axis(extract<0>(origin), extract<0>(direction), extract<0>(lo.load()), extract<0>(hi.load()));
                 end_axis(extract<1>(origin), extract<1>(direction), extract<1>(lo.load()), extract<1>(hi.load()));
@@ -199,7 +199,7 @@ struct RegionTraversalCursor {
                                 add_bound(extract<2>(segment.heterogeneous_extinction_bound.load()),
                                           extract<2>(extinction_bound.load()))));
                 auto add_minimum = [](Float accumulated, Float value) {
-                    return maximum(next_float_down(accumulated + value), 0.f);
+                    return max(next_float_down(accumulated + value), 0.f);
                 };
                 segment.heterogeneous_extinction_minimum.store(
                     make_float3(add_minimum(extract<0>(segment.heterogeneous_extinction_minimum.load()),

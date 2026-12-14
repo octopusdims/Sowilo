@@ -8,7 +8,7 @@ inline Float3 runtime_material_field_value(const MediumTableView &tables, UInt f
     return runtime_field_value(tables, field_id, point);
 }
 inline Float runtime_material_field_scalar(const MediumTableView &tables, UInt field_id, Float3 point) {
-    return Float{runtime_material_field_value(tables, field_id, point).x};
+    return runtime_material_field_value(tables, field_id, point).x;
 }
 // This view belongs to one sorted active slot in an immutable ray frame.
 // Its owner invalidates every level whenever the active set is rebuilt.

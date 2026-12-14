@@ -11,7 +11,7 @@ struct Collision {
     Var<float> distance = 0.f;
 };
 inline Collision sample(const VolumeResources &volumes, Float3 origin, Float3 direction, Float limit,
-                        Var<runes::float3> &beta, UInt seed, Var<std::uint32_t> &invalid, UInt medium = UInt{0u},
+                        Var<runes::float3> &beta, UInt seed, Var<std::uint32_t> &invalid, UInt medium = 0u,
                         Var<runes::float3> *radiance = nullptr, QueryStatistics *queries = nullptr,
                         TrackingEventStatistics *events = nullptr, bool stratified_first = false,
                         const SpectralContext *spectral = nullptr) {
@@ -73,7 +73,7 @@ inline Collision sample(const VolumeResources &volumes, Float3 origin, Float3 di
             t = candidate;
             if (events) events->direct_tracking_events += 1u;
             if (spectral) {
-                const auto rate = def(segment.candidate_rate);
+                const Float rate = segment.candidate_rate;
                 const auto continue_spectral = [&](Float extinction, Float scattering, const auto &emission) {
                     $if (invalid != 0u) {
                         $break;
@@ -103,8 +103,8 @@ inline Collision sample(const VolumeResources &volumes, Float3 origin, Float3 di
                     const auto c = checked_spatial_event(walker, segment, t, invalid);
                     continue_spectral(c.extinction.x, c.scattering.x, [&] { return c.emission.x; });
                 } else {
-                    const auto extinction = def(segment.homogeneous_extinction);
-                    check_extinction(extinction, Float3{runes::float3{}}, Float3{rate}, invalid);
+                    const Float3 extinction = segment.homogeneous_extinction;
+                    check_extinction(extinction, Float3{0.f}, Float3{rate}, invalid);
                     continue_spectral(extinction.x, segment.homogeneous_scattering.x,
                                       [&] { return segment.homogeneous_emission.x; });
                 }

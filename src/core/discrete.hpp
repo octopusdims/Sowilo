@@ -20,13 +20,13 @@ inline UInt multiply_high(UInt a, UInt b) {
 // retry stream preserves the caller's dimension consumption. It supplies
 // deterministic pseudorandomness, not independent new entropy.
 inline UInt sample_uniform_index(std::uint32_t count, UInt first_raw) {
-    if (!count) return UInt{~std::uint32_t{0}};
+    if (!count) return ~std::uint32_t{0};
     const auto threshold = (0u - count) % count;
     Var word = first_raw, local_state = first_raw ^ 0x85ebca6bu;
-    Var result = multiply_high(word, UInt{count});
-    $while (word * count < threshold) {
+    Var result = multiply_high(word, count);
+    $while (word *count < threshold) {
         word = sampling::pcg_step(local_state);
-        result = multiply_high(word, UInt{count});
+        result = multiply_high(word, count);
     };
     return result;
 }

@@ -10,8 +10,8 @@
 
 namespace sowilo {
 namespace {
-auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::Float spp_residual,
-             runes::Float exposure, runes::Bool reinhard, runes::Float noise) {
+runes::Float channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::Float spp_residual,
+                     runes::Float exposure, runes::Bool reinhard, runes::Float noise) {
     using namespace runes;
     Var result = 0.f;
     // Correct the quotient using both the accumulated residual and the exact
@@ -35,7 +35,7 @@ auto channel(runes::Float sum, runes::Float residual, runes::Float spp, runes::F
         };
         result = clamp(floor(clamp(srgb, 0.f, 1.f) * 255.f + .5f + noise), 0.f, 255.f) / 255.f;
     };
-    return def(result);
+    return result;
 }
 } // namespace
 struct Display::Impl {

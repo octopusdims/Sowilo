@@ -53,8 +53,8 @@ inline void clip_closed_slab(AggregateInterval &result, Float o, Float d, Float 
         result.hit = all(result.hit, o >= lo, o <= hi);
     } $else {
         const auto a = (lo - o) / d, b = (hi - o) / d;
-        result.begin = maximum(result.begin, minimum(a, b));
-        result.end = minimum(result.end, maximum(a, b));
+        result.begin = max(result.begin, min(a, b));
+        result.end = min(result.end, max(a, b));
     };
 }
 inline void clip_closed_aabb(AggregateInterval &result, Float3 origin, Float3 direction, Float3 lower, Float3 upper) {
@@ -65,7 +65,8 @@ inline void clip_closed_aabb(AggregateInterval &result, Float3 origin, Float3 di
     result.hit = all(result.hit, result.begin <= result.end);
 }
 inline Float component_abs_max(Float3 v) {
-    return maximum_component(make_float3(absolute(v.x), absolute(v.y), absolute(v.z)));
+    return maximum_component(
+        make_float3(abs_preserve_negative_zero(v.x), abs_preserve_negative_zero(v.y), abs_preserve_negative_zero(v.z)));
 }
 // Directed rounding remains conservative when native arithmetic flushes a
 // subnormal endpoint: round towards a normal value or zero instead.
@@ -112,9 +113,9 @@ inline void clip_cone_halfspace(AggregateInterval &result, Var<bool> &uncertain,
                     uncertain = true;
                 } $else {
                     $if (entering) {
-                        result.begin = maximum(result.begin, enter);
+                        result.begin = max(result.begin, enter);
                     } $else {
-                        result.end = minimum(result.end, exit);
+                        result.end = min(result.end, exit);
                     };
                 };
             };
@@ -181,7 +182,7 @@ inline void clip_widening_cone(AggregateInterval &result, Float3 origin, Float3 
 }
 } // namespace detail
 inline AggregateInterval aggregate_interval(Float3 origin, Float3 direction, Float limit, Float3 lower, Float3 upper,
-                                            Float begin = Float{0.f}, Float k = Float{0.f}, Float bias = Float{0.f}) {
+                                            Float begin = 0.f, Float k = 0.f, Float bias = 0.f) {
     AggregateInterval result;
     result.begin = begin;
     result.end = limit;
@@ -200,7 +201,7 @@ inline AggregateInterval aggregate_interval(Float3 origin, Float3 direction, Flo
 template <class Visitor>
 void visit_aggregate_ray(const VolumeAggregateResources &aggregate, Float3 origin, Float3 direction, Float limit,
                          UInt medium, Visitor &&visitor, Var<std::uint32_t> *bounds_tests = nullptr,
-                         Var<std::uint32_t> *leaf_visits = nullptr, Float begin = Float{0.f},
+                         Var<std::uint32_t> *leaf_visits = nullptr, Float begin = 0.f,
                          const Var<float> *nearest = nullptr) {
     if (aggregate.meta.empty()) return;
     const auto header = aggregate.meta->read(0u);
@@ -219,7 +220,7 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, Float3 origi
                 const auto row = aggregate.meta->read(index).z;
                 if (bounds_tests) *bounds_tests += 1u;
                 const auto lo = aggregate.bounds->read(row), hi = aggregate.bounds->read(row + 1u);
-                return aggregate_interval(origin, direction, *nearest, xyz(lo), xyz(hi), begin, lo.w, hi.w);
+                return aggregate_interval(origin, direction, *nearest, lo.xyz(), hi.xyz(), begin, lo.w, hi.w);
             };
             $while (remaining) {
                 const auto entry = aggregate.meta->read(node);
@@ -252,7 +253,7 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, Float3 origi
                         };
                     } $else {
                         if (leaf_visits) *leaf_visits += 1u;
-                        visitor(UInt{entry.x}, interval.begin, interval.end);
+                        visitor(entry.x, interval.begin, interval.end);
                     };
                 };
                 $if (!moved) {
@@ -269,15 +270,15 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, Float3 origi
                 const auto entry = aggregate.meta->read(node);
                 const auto row = entry.z;
                 const auto lo = aggregate.bounds->read(row), hi = aggregate.bounds->read(row + 1u);
-                const auto interval = aggregate_interval(origin, direction, nearest ? Float{*nearest} : limit, xyz(lo),
-                                                         xyz(hi), begin, lo.w, hi.w);
+                const auto interval = aggregate_interval(origin, direction, nearest ? Float{*nearest} : limit, lo.xyz(),
+                                                         hi.xyz(), begin, lo.w, hi.w);
                 if (bounds_tests) *bounds_tests += 1u;
                 $if (interval.hit) {
                     $if (entry.x == aggregate_branch) {
                         node += 1u;
                     } $else {
                         if (leaf_visits) *leaf_visits += 1u;
-                        visitor(UInt{entry.x}, interval.begin, interval.end);
+                        visitor(entry.x, interval.begin, interval.end);
                         node = entry.y;
                     };
                 } $else {
@@ -288,7 +289,7 @@ void visit_aggregate_ray(const VolumeAggregateResources &aggregate, Float3 origi
         Var item = root.z;
         $while (item < root.w) {
             if (leaf_visits) *leaf_visits += 1u;
-            visitor(UInt{aggregate.meta->read(item).x}, begin, nearest ? Float{*nearest} : limit);
+            visitor(aggregate.meta->read(item).x, begin, nearest ? Float{*nearest} : limit);
             item += 1u;
         };
     };
@@ -311,7 +312,7 @@ template <class Visitor>
 void visit_aggregate_point(const VolumeAggregateResources &aggregate, Float3 position, UInt medium, Visitor &&visitor,
                            Var<std::uint32_t> *bounds_tests = nullptr, Var<std::uint32_t> *leaf_visits = nullptr) {
     visit_aggregate_ray(
-        aggregate, position, Float3{runes::float3{}}, Float{0.f}, medium, [&](UInt id, Float, Float) { visitor(id); },
-        bounds_tests, leaf_visits);
+        aggregate, position, Float3{0.f}, 0.f, medium, [&](UInt id, Float, Float) { visitor(id); }, bounds_tests,
+        leaf_visits);
 }
 } // namespace sowilo::dsl::volume

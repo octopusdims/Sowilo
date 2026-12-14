@@ -3,7 +3,7 @@
 #include "camera/perspective.hpp"
 #include "film/response_sampling.hpp"
 #include "integrator/visibility.hpp"
-#include <algorithm>
+#include <utility>
 #include <optional>
 
 namespace sowilo::path_tracing {
@@ -22,234 +22,194 @@ Float roulette_survival(Float3 throughput, Float eta_scale) {
     return roulette_survival_for_weight(volume::absolute_max_component(throughput * eta_scale));
 }
 Float roulette_survival(Float throughput, Float eta_scale) {
-    return roulette_survival_for_weight(absolute(throughput * eta_scale));
+    return roulette_survival_for_weight(abs_preserve_negative_zero(throughput * eta_scale));
 }
 
-template <class Color> void trace_paths_mode(const PathContext &context, PathView args, UInt2 batch) {
-    constexpr bool spectral_mode = std::is_same_v<Color, float>;
-    const auto camera = args.camera;
-    const auto sums = args.sums;
-    const auto &camera_settings = context.resources.camera_settings;
-    const auto &camera_medium = context.resources.camera_medium;
-    const auto &thin_lens = context.resources.thin_lens;
-    const auto &filter = context.resources.filter;
-    const auto &materials = context.resources.materials;
-    const auto &lights = context.resources.lights;
-    const auto &light_sampler = context.resources.light_sampler;
-    const auto &boundaries = context.resources.boundaries;
-    const auto &response = context.resources.film;
-    const auto &prepared_sampler = context.resources.sampler;
-    const auto &max_depth = context.settings.depth;
-    const auto &mask = context.settings.aovs;
-    const auto &estimator = context.settings.transmittance;
-    const auto &scene_template = context.scene_template;
-    const auto width = dispatch_size().x, height = dispatch_size().y;
-    const auto &aovs = context.aovs;
-    const auto &counts = context.counts;
-    const auto &direct_counts = context.direct_counts;
-    const auto &spatial_counts = context.spatial_counts;
-    const auto &invalid_pixels = context.invalid_pixels;
-
-    const auto first_sample = batch.x, sample_count = batch.y;
-    const auto x = dispatch_id().x, y = dispatch_id().y, pixel = y * width + x;
-    FilmSum sum{sums.read(pixel), args.residuals.read(pixel)};
-
-    Var numerical_status = 0u;
-    if constexpr (numerical_checks) numerical_status = invalid_pixels->read(pixel);
-    volume::VolumeRecords statistics;
-    auto *queries = counts.empty() ? nullptr : &statistics.query;
-    auto *events = counts.empty() ? nullptr : &statistics.events;
-    auto *connections = counts.empty() ? nullptr : &statistics.connections;
-    const volume::TransmittanceMethod method{estimator};
-    const volume::TransmittanceOptions options{.statistics = queries};
-    if (queries) {
-        const auto prior = counts->read(pixel);
-        queries->extinction_queries = prior.x;
-        queries->emission_queries = prior.y;
-        queries->intervals = prior.z;
-        if (!context.direct_counts.empty()) {
-            const auto prior_direct = context.direct_counts->read(pixel);
-            events->direct_tracking_events = prior_direct.x;
-            connections->direct_connections = prior_direct.y;
+PixelAccumulator::PixelAccumulator(const PathView &args, const PathOutputBuffers &outputs, UInt pixel)
+    : args_{args}, outputs_{outputs}, pixel_{pixel}, sum_{args.sums.read(pixel), args.residuals.read(pixel)} {
+    if constexpr (numerical_checks) numerical_status_.emplace(outputs.invalid_pixels->read(pixel));
+    if (!outputs.counts.empty()) {
+        auto &stats = statistics.emplace();
+        const auto prior = outputs.counts->read(pixel);
+        stats.query.extinction_queries = prior.x;
+        stats.query.emission_queries = prior.y;
+        stats.query.intervals = prior.z;
+        if (!outputs.direct_counts.empty()) {
+            const auto direct = outputs.direct_counts->read(pixel);
+            stats.events.direct_tracking_events = direct.x;
+            stats.connections.direct_connections = direct.y;
         }
-        if (!spatial_counts.empty()) {
-            const auto prior_spatial = spatial_counts->read(pixel);
-            queries->cell_fallbacks.emplace(prior_spatial.x);
-            queries->candidate_events.emplace(prior_spatial.y);
+        if (!outputs.spatial_counts.empty()) {
+            const auto spatial = outputs.spatial_counts->read(pixel);
+            stats.query.cell_fallbacks.emplace(spatial.x);
+            stats.query.candidate_events.emplace(spatial.y);
         }
     }
-    std::array<FilmSum, 4> diagnostic_sums;
-    for (unsigned i = 0; i < 4; ++i)
-        if (mask & (1u << i)) {
-            diagnostic_sums[i].sum = aovs[i]->read(pixel);
-            diagnostic_sums[i].residual = context.aov_residuals[i]->read(pixel);
-        }
-    auto store_sample_sums = [&] {
-        sums.write(pixel, sum.sum);
-        args.residuals.write(pixel, sum.residual);
-        if constexpr (numerical_checks) invalid_pixels->write(pixel, numerical_status);
-        if (queries)
-            counts->write(pixel,
-                          make_uint3(queries->extinction_queries, queries->emission_queries, queries->intervals));
-        if (!direct_counts.empty())
-            direct_counts->write(pixel, make_uint2(events->direct_tracking_events, connections->direct_connections));
-        if (!spatial_counts.empty())
-            spatial_counts->write(pixel, make_uint2(*queries->cell_fallbacks, *queries->candidate_events));
-        for (unsigned i = 0; i < 4; ++i)
-            if (mask & (1u << i)) {
-                aovs[i]->write(pixel, diagnostic_sums[i].sum);
-                context.aov_residuals[i]->write(pixel, diagnostic_sums[i].residual);
-            }
-    };
+    for (unsigned i = 0; i < diagnostics_.size(); ++i)
+        if (!outputs.aovs[i].empty())
+            diagnostics_[i].emplace(outputs.aovs[i]->read(pixel), outputs.aov_residuals[i]->read(pixel));
+}
 
-    const PathRecordRefs record{queries, events, connections, method, options, diagnostic_sums};
-    $for (offset, sample_count) {
-        Var invalid = 0u;
-        auto sampler = prepared_sampler.create(UInt{pixel}, UInt{first_sample + offset});
-        sampler.observe(context.sample_observer);
-        sampler.event("shutter");
-        auto &scene = scene_template;
-        Var time = args.shutter.x;
-        if (camera_settings.shutter_close > camera_settings.shutter_open) time += sampler.next_1d() * args.shutter.y;
-        std::optional<Float> shutter_value;
-        const Float *shutter = nullptr;
-        if (!scene.moving.empty()) {
-            shutter_value.emplace(time);
-            shutter = &*shutter_value;
+void PixelAccumulator::add_aov(unsigned index, Float3 color, Var<std::uint32_t> &invalid) {
+    const auto valid = diagnostics_[index].value().add(color);
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !valid);
+}
+
+void PixelAccumulator::accumulate(Float3 value, Float weight, const std::optional<ShadowDiagnostic> &debug,
+                                  Var<std::uint32_t> &invalid) {
+    const auto valid = sum_.add(value * weight);
+    SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !valid);
+    if (debug) add_aov(0, debug->color * weight, invalid);
+    if constexpr (numerical_checks) *numerical_status_ |= invalid;
+}
+
+void PixelAccumulator::commit() const {
+    args_.sums.write(pixel_, sum_.sum);
+    args_.residuals.write(pixel_, sum_.residual);
+    if constexpr (numerical_checks) outputs_.invalid_pixels->write(pixel_, *numerical_status_);
+    if (statistics) {
+        const auto &queries = statistics->query;
+        outputs_.counts->write(pixel_,
+                               make_uint3(queries.extinction_queries, queries.emission_queries, queries.intervals));
+        if (!outputs_.direct_counts.empty())
+            outputs_.direct_counts->write(pixel_, make_uint2(statistics->events.direct_tracking_events,
+                                                             statistics->connections.direct_connections));
+        if (!outputs_.spatial_counts.empty())
+            outputs_.spatial_counts->write(pixel_, make_uint2(*queries.cell_fallbacks, *queries.candidate_events));
+    }
+    for (unsigned i = 0; i < diagnostics_.size(); ++i)
+        if (diagnostics_[i]) {
+            outputs_.aovs[i]->write(pixel_, diagnostics_[i]->sum);
+            outputs_.aov_residuals[i]->write(pixel_, diagnostics_[i]->residual);
         }
-        sampler.event("jitter");
-        const auto jitter = sampler.next_2d();
-        const auto filter_x = sample_filter(filter, jitter.x), filter_y = sample_filter(filter, jitter.y);
-        const auto jitter_x = filter_x.offset, jitter_y = filter_y.offset;
-        const auto filter_weight = filter_x.weight * filter_y.weight;
-        Var lens = runes::float2{.5f, .5f};
-        sampler.event("lens");
-        if (thin_lens) lens = sampler.next_2d();
-        std::optional<SpectralContext> spectral;
-        if constexpr (spectral_mode) {
-            sampler.event("wavelength");
-            spectral.emplace(context.resources.spectral, sample_wavelength(sampler.next_1d()));
-        }
-        const auto primary = camera_ray(camera_settings.kind, camera, x, y, UInt{width}, UInt{height}, jitter_x,
-                                        jitter_y, thin_lens, lens.x, lens.y);
-        Var origin = primary.ray.origin, direction = primary.ray.direction;
-        const auto velocity = camera_settings.velocity;
-        if (!is_zero(velocity)) origin += args.velocity * time;
-        const auto primary_segment =
-            camera_settings.clipping_range ? clip_camera_ray(primary.ray, camera_settings.kind, camera) : primary.ray;
-        if (camera_settings.clipping_range) origin += primary.ray.direction * primary_segment.t_min;
-        const auto clipped_origin = def(origin);
-        constexpr auto unit_throughput = [] {
-            if constexpr (std::is_same_v<Color, float>)
-                return 1.f;
-            else
-                return runes::float3{1, 1, 1};
-        }();
-        Var radiance = Color{}, throughput = unit_throughput;
-        Var eta_scale = 1.f;
-        Var medium = camera_medium;
-        Var cone_width = primary.cone_width, cone_spread = primary.cone_spread;
-        if (camera_settings.clipping_range) cone_width += primary_segment.t_min * primary.cone_spread;
-        Var previous_position = runes::float3{};
-        Var previous_light_links = ~0u; // Camera visibility includes every light.
-        Var finite_selection_reference = runes::float3{};
-        PdfState previous_pdf{solid_angle_pdf(Float{0.f})};
-        // Angular MIS applies to the entire source integral until the next
-        // real scattering event. Null interfaces preserve this weight.
-        Var emission_mis_weight = 1.f;
-        ShadowDiagnostic debug;
-        debug.enabled = (mask & aov_bit(Aov::Shadow)) != 0 && scene.accel.valid();
-        debug.boundaries = boundaries;
-        // max_depth counts real surface and volume scattering events. The additional terminal
-        // ray still evaluates emission/environment, completing both MIS strategies.
-        Var bounce = 0u;
-        const BasicPathStateRefs<Color> state{scene,
-                                              sampler,
-                                              invalid,
-                                              medium,
-                                              bounce,
-                                              origin,
-                                              direction,
-                                              radiance,
-                                              throughput,
-                                              previous_position,
-                                              finite_selection_reference,
-                                              eta_scale,
-                                              cone_width,
-                                              cone_spread,
-                                              emission_mis_weight,
-                                              previous_pdf,
-                                              debug,
-                                              filter_weight,
-                                              shutter,
-                                              spectral ? &*spectral : nullptr,
-                                              previous_light_links};
-        $while (bounce <= max_depth) {
+}
+
+namespace {
+template <class Color>
+SampleContext begin_sample(const PathContext &context, const PathView &args, PixelAccumulator &film, UInt pixel,
+                           UInt sample_index) {
+    const auto &env = context.environment;
+    const auto &resources = env.resources;
+    const auto &camera = resources.camera_settings;
+    auto sampler = resources.sampler.create(pixel, sample_index);
+    sampler.observe(context.sample_observer);
+    sampler.event("shutter");
+    Var time = args.shutter.x;
+    if (camera.shutter_close > camera.shutter_open) time += sampler.next_1d() * args.shutter.y;
+    std::optional<Float> motion_time;
+    if (!env.scene.moving.empty()) motion_time.emplace(time);
+    sampler.event("jitter");
+    const auto jitter = sampler.next_2d();
+    const auto filter_x = sample_filter(resources.filter, jitter.x),
+               filter_y = sample_filter(resources.filter, jitter.y);
+    const auto filter_weight = filter_x.weight * filter_y.weight;
+    Var lens = runes::float2{.5f, .5f};
+    sampler.event("lens");
+    if (resources.thin_lens) lens = sampler.next_2d();
+    std::optional<SpectralContext> wavelength;
+    if constexpr (std::is_same_v<Color, float>) {
+        sampler.event("wavelength");
+        wavelength.emplace(resources.spectral, sample_wavelength(sampler.next_1d()));
+    }
+    const auto id = dispatch_id(), size = dispatch_size();
+    const auto primary = camera_ray(camera.kind, args.camera, id.x, id.y, size.x, size.y, filter_x.offset,
+                                    filter_y.offset, resources.thin_lens, lens.x, lens.y);
+    const Float3 origin = is_zero(camera.velocity) ? primary.ray.origin : primary.ray.origin + args.velocity * time;
+    const auto segment = camera.clipping_range ? clip_camera_ray(primary.ray, camera.kind, args.camera) : primary.ray;
+    const Float3 clipped_origin = camera.clipping_range ? origin + primary.ray.direction * segment.t_min : origin;
+    const Float cone_width =
+        camera.clipping_range ? primary.cone_width + segment.t_min * primary.cone_spread : primary.cone_width;
+    std::optional<Float> clip_length;
+    if (camera.clipping_range) clip_length.emplace(segment.t_max - segment.t_min);
+    return {.film = film,
+            .sampler = std::move(sampler),
+            .motion_time = std::move(motion_time),
+            .spectrum = std::move(wavelength),
+            .filter_weight = filter_weight,
+            .clipped_origin = clipped_origin,
+            .primary_direction = primary.ray.direction,
+            .cone_width = cone_width,
+            .cone_spread = primary.cone_spread,
+            .clip_length = std::move(clip_length)};
+}
+
+template <class Color>
+void add_environment(const PathEnvironment &env, const SampleContext &sample, PathState<Color> &path) {
+    const auto &lights = env.resources.lights;
+    if (!lights.environment.enabled && !lights.camera_environment.enabled) return;
+    Var weight = 1.f;
+    $if (has_measure(path.previous_pdf, PdfMeasure::SolidAngle)) {
+        const auto competing =
+            environment_light_pdf(lights, env.resources.light_sampler, path.previous_position, path.direction);
+        weight = power_heuristic(path.previous_pdf, competing);
+    };
+    const auto emitted = environment_radiance(lights, path.direction, path.bounce == 0u, sample.spectral());
+    path.radiance += path.throughput * path_color<Color>(emitted) * weight;
+}
+
+template <class Color> void trace_paths_mode(const PathContext &context, const PathView &args, UInt2 batch) {
+    const auto &env = context.environment;
+    const auto &materials = env.resources.materials;
+    const auto &response = env.resources.film;
+    const auto id = dispatch_id();
+    const auto pixel = id.y * dispatch_size().x + id.x;
+    PixelAccumulator film{args, context.outputs, pixel};
+    $for (offset, batch.y) {
+        auto sample = begin_sample<Color>(context, args, film, pixel, batch.x + offset);
+        PathState<Color> path{env, sample};
+        // Depth counts real surface and volume scattering events. The terminal
+        // ray still evaluates emission or environment, completing both MIS strategies.
+        $while (path.bounce <= env.settings.depth) {
             const auto random =
-                path_sampling::sample_bounce(sampler, has_feature(materials.features, MaterialFeature::Cutouts));
+                path_sampling::sample_bounce(sample.sampler, has_feature(materials.features, MaterialFeature::Cutouts));
             Var ray_limit = ray_max;
             // Interface-only crossings retain the primary far plane.
-            if (camera_settings.clipping_range)
-                $if (bounce == 0u) {
-                    const auto forward = camera.read(1u).xyz();
-                    const auto traveled = dot3(origin - clipped_origin, forward) / dot3(primary.ray.direction, forward);
-                    ray_limit = maximum(0.f, primary_segment.t_max - primary_segment.t_min - traveled);
+            if (sample.clip_length)
+                $if (path.bounce == 0u) {
+                    const auto forward = args.camera.read(1u).xyz();
+                    const auto traveled =
+                        dot(path.origin - sample.clipped_origin, forward) / dot(sample.primary_direction, forward);
+                    ray_limit = max(0.f, *sample.clip_length - traveled);
                 };
-            const auto camera_ray = bounce == 0u;
-            const auto hit = trace_accepted(scene, materials, Ray{origin, direction, Float{0.f}, ray_limit}, cone_width,
-                                            cone_spread, random.cutout_raw, shutter, &camera_ray);
+            const auto camera_ray = path.bounce == 0u;
+            const auto hit =
+                trace_accepted(env.scene, materials, Ray{path.origin, path.direction, 0.f, ray_limit}, path.cone_width,
+                               path.cone_spread, random.cutout_raw, sample.shutter(), &camera_ray);
             Var volume_shadow_seed = 0u;
-            record_volume(context, record, state, hit, ray_limit, random, volume_shadow_seed);
-            if (!context.settings.volume_multiple_scattering)
-                $if (bounce > max_depth) {
+            record_region("path.volume",
+                          [&] { record_volume(env, sample, path, hit, ray_limit, random, volume_shadow_seed); });
+            if (!env.settings.volume_multiple_scattering)
+                $if (path.bounce > env.settings.depth) {
                     $break;
                 };
             $if (!hit.hit) {
-                if (lights.environment.enabled || lights.camera_environment.enabled) {
-                    Var weight = 1.f;
-                    $if (has_measure(previous_pdf, PdfMeasure::SolidAngle)) {
-                        const auto competing =
-                            environment_light_pdf(lights, light_sampler, previous_position, direction);
-                        weight = power_heuristic(previous_pdf, competing);
-                    };
-
-                    radiance +=
-                        throughput *
-                        path_color<Color>(environment_radiance(lights, direction, bounce == 0u, state.spectral)) *
-                        weight;
-                }
+                add_environment(env, sample, path);
                 $break;
             };
-            record_surface(context, record, state, hit, random, volume_shadow_seed);
-            bounce += 1u;
+            record_region("path.surface", [&] { record_surface(env, sample, path, hit, random, volume_shadow_seed); });
+            path.bounce += 1u;
         };
-        // Path termination preserves prior contributions. Check once for
-        // non-finite radiance, sensor response and accumulation overflow.
-
-        const auto film_value = [&] {
-            if constexpr (spectral_mode)
-                return spectral_film_response(response, spectral->resources, spectral->wavelength, radiance);
+        // Termination preserves all contributions accumulated before the break.
+        const auto value = [&] {
+            if constexpr (std::is_same_v<Color, float>)
+                return spectral_film_response(response, sample.spectrum->resources, sample.spectrum->wavelength,
+                                              path.radiance);
             else
-                return film_response(response, radiance);
+                return film_response(response, path.radiance);
         }();
-        const auto valid = sum.add(film_value * filter_weight);
-        SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !valid);
-        if (debug.enabled) {
-            const auto aov_valid = diagnostic_sums[0].add(debug.color * filter_weight);
-            SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !aov_valid);
-        }
-        if constexpr (numerical_checks) numerical_status |= invalid;
+        film.accumulate(value, sample.filter_weight, path.debug, path.invalid);
     };
-    store_sample_sums();
+    film.commit();
 }
+} // namespace
 
 void trace_paths(const PathContext &context, PathView args, UInt2 batch) {
-    const bool has_spectral_resources = !context.resources.spectral.observer.empty();
-    if (context.settings.color_mode == ColorMode::Spectral) {
+    const bool has_spectral_resources = !context.environment.resources.spectral.observer.empty();
+    if (context.environment.settings.color_mode == ColorMode::Spectral) {
         if (!has_spectral_resources) throw std::invalid_argument("spectral rendering requires spectral resources");
         trace_paths_mode<float>(context, args, batch);
     } else {
-        if (context.settings.color_mode != ColorMode::Rgb || has_spectral_resources)
+        if (context.environment.settings.color_mode != ColorMode::Rgb || has_spectral_resources)
             throw std::invalid_argument("path color mode does not match prepared resources");
         trace_paths_mode<runes::float3>(context, args, batch);
     }

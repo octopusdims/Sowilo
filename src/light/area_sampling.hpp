@@ -12,7 +12,7 @@
 namespace sowilo::dsl {
 struct AreaSample {
     Var<runes::float3> position = runes::float3{}, normal = runes::float3{}, radiance = runes::float3{};
-    PdfState pdf = area_pdf(Float{0.f});
+    PdfState pdf = area_pdf(0.f);
     Var<bool> double_sided = false;
     Var<runes::float3> position_error = runes::float3{}, traversal_error = runes::float3{};
     HitState hit;
@@ -32,10 +32,10 @@ inline AreaSample sample_area(const AreaLightResources &lights, const GeometryRe
         result.normal = geometric_normal(scene, instance, triangle, b1, b2);
         result.position_error = triangle_position_error(scene, instance, triangle, result.position);
         result.traversal_error = scene.traversal_error->read(instance);
-        result.radiance = xyz(emission);
+        result.radiance = emission.xyz();
         result.pdf = area_pdf(lights.inverse_area->read(choice));
         result.double_sided = emission.w != 0.f;
-        result.hit = Hit{Bool{true}, Float{0.f}, instance, reference.y, make_float2(b1, b2)};
+        result.hit = Hit{true, 0.f, instance, reference.y, make_float2(b1, b2)};
     };
     return result;
 }
@@ -51,6 +51,6 @@ inline Ray area_shadow_ray(Float3 point, Float3 geometric_normal, Float3 light_p
     const auto connection_scale = absolute_max(origin) + absolute_max(delta);
     const auto error = endpoint_error + endpoint_traversal_error * connection_scale;
     const auto endpoint = offset_ray_origin(light_position, light_normal, -wi, error);
-    return Ray{origin, endpoint - origin, Float{0.f}, next_float_down(Float{1.f})};
+    return Ray{origin, endpoint - origin, 0.f, next_float_down(Float{1.f})};
 }
 } // namespace sowilo::dsl

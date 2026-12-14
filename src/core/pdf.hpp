@@ -43,7 +43,7 @@ inline Float power_heuristic(const Pdf &sampled, const Pdf &other) {
              isfinite(sampled.value))) {
         weight = 1.f;
         $if (all(other.measure == sampled.measure, other.value > 0.f, isfinite(other.value))) {
-            auto scale = maximum(sampled.value, other.value);
+            auto scale = max(sampled.value, other.value);
             auto a = sampled.value / scale;
             auto b = other.value / scale;
             weight = a * a / (a * a + b * b);

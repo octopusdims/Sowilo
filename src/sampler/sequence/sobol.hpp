@@ -98,14 +98,14 @@ class SobolSampler {
         using namespace runes;
         Var word = 0u;
         $if (dimension_ < sampling::sobol_dimensions) {
-            word = sampling::sobol_hash(UInt{pixel_}, UInt{dimension_}, UInt{seed_}, UInt{high_});
+            word = sampling::sobol_hash<UInt>(pixel_, dimension_, seed_, high_);
             $for (bit, 32u) {
                 $if (((sample_ >> bit) & 1u) != 0u) {
                     word ^= directions_->read(dimension_ * 32u + bit);
                 };
             };
         } $else {
-            word = sampling::sobol_hash(UInt{pixel_}, UInt{sample_}, UInt{dimension_}, UInt{seed_ ^ high_});
+            word = sampling::sobol_hash<UInt>(pixel_, sample_, dimension_, seed_ ^ high_);
         };
         dimension_ += 1u;
         return word;

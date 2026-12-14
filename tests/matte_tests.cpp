@@ -29,23 +29,23 @@ void matte_values(Device &device) {
         const auto color = in.read(i * 5u), ng = in.read(i * 5u + 1u), ns = in.read(i * 5u + 2u);
         const auto wo = in.read(i * 5u + 3u), wi = in.read(i * 5u + 4u);
         const sowilo::dsl::BsdfParameters m{
-            UInt{0u}, sowilo::dsl::xyz(color), Float3{float3{}}, Float{.2f}, Float{1.5f}, Float{1.f}};
+            UInt{0u}, color.xyz(), Float3{float3{}}, Float{.2f}, Float{1.5f}, Float{1.f}};
         const sowilo::dsl::Surface s{Float3{float3{}},
-                                     sowilo::dsl::xyz(ng),
-                                     sowilo::dsl::xyz(ns),
-                                     sowilo::dsl::xyz(wo),
+                                     ng.xyz(),
+                                     ns.xyz(),
+                                     wo.xyz(),
                                      Float2{float2{}},
                                      Float{0.f},
                                      Float{0.f}};
-        const auto e = sowilo::dsl::evaluate_matte(m, s, sowilo::dsl::xyz(wi));
+        const auto e = sowilo::dsl::evaluate_matte(m, s, wi.xyz());
         const auto importance =
-            sowilo::dsl::evaluate_matte(m, s, sowilo::dsl::xyz(wi), sowilo::dsl::TransportMode::Importance);
+            sowilo::dsl::evaluate_matte(m, s, wi.xyz(), sowilo::dsl::TransportMode::Importance);
         const auto sample = sowilo::dsl::sample_matte(m, s, extract<3>(wo), extract<3>(wi));
         out.write(i * 5u, sowilo::dsl::pack(e.f, e.pdf.value));
         out.write(i * 5u + 1u, sowilo::dsl::pack(sample.wi, sample.pdf.value));
         out.write(i * 5u + 2u, sowilo::dsl::pack(sample.weight, cast<float>(sample.pdf.measure)));
-        out.write(i * 5u + 3u, make_float4(sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi)),
-                                           sowilo::dsl::shading_correction(s, sowilo::dsl::xyz(wi),
+        out.write(i * 5u + 3u, make_float4(sowilo::dsl::shading_correction(s, wi.xyz()),
+                                           sowilo::dsl::shading_correction(s, wi.xyz(),
                                                                            sowilo::dsl::TransportMode::Importance),
                                            cast<float>(e.pdf.measure), importance.pdf.value));
         out.write(i * 5u + 4u, sowilo::dsl::pack(importance.f, cast<float>(sample.flags)));

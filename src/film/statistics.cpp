@@ -29,22 +29,22 @@ FilmStatistics::FilmStatistics(const runes::Device &device, DeviceFilmView view,
         (status.state() == workspace.invalid.state() || status.state() == workspace.invalid_scratch.state() ||
          status.state() == workspace.invalid_count.state()))
         throw std::invalid_argument("film statistics must not overwrite diagnostic status");
-    map_ = check_runes(
-        prepare_map(device, std::tuple{read_view(view_.sums_)},
-                    std::tuple{write_view(workspace.luminance), write_view(workspace.invalid)}, [=](Float3 sum) {
-                        const auto i = dispatch_id().x;
-                        const auto residual = residuals.empty() ? Float3{float3{}} : residuals->read(i);
-                        const auto x = sowilo::dsl::resolve_channel(sum.x, residual.x, Float{spp}, Float{low});
-                        const auto y = sowilo::dsl::resolve_channel(sum.y, residual.y, Float{spp}, Float{low});
-                        const auto z = sowilo::dsl::resolve_channel(sum.z, residual.z, Float{spp}, Float{low});
-                        const auto bad = any(!isfinite(x), !isfinite(y), !isfinite(z),
-                                             status.empty() ? Bool{false} : status->read(i) != 0u);
-                        Var luminance = 0.f;
-                        $if (!bad) {
-                            luminance = sowilo::dsl::luminance(make_float3(x, y, z));
-                        };
-                        return std::tuple{Float{luminance}, cast<std::uint32_t>(bad)};
-                    }));
+    map_ = check_runes(prepare_map(device, std::tuple{read_view(view_.sums_)},
+                                   std::tuple{write_view(workspace.luminance), write_view(workspace.invalid)},
+                                   [=](Float3 sum) {
+                                       const auto i = dispatch_id().x;
+                                       const auto residual = residuals.empty() ? Float3{0.f} : residuals->read(i);
+                                       const auto x = sowilo::dsl::resolve_channel(sum.x, residual.x, spp, low);
+                                       const auto y = sowilo::dsl::resolve_channel(sum.y, residual.y, spp, low);
+                                       const auto z = sowilo::dsl::resolve_channel(sum.z, residual.z, spp, low);
+                                       const auto bad = any(!isfinite(x), !isfinite(y), !isfinite(z),
+                                                            status.empty() ? Bool{false} : status->read(i) != 0u);
+                                       Var luminance = 0.f;
+                                       $if (!bad) {
+                                           luminance = sowilo::dsl::luminance(make_float3(x, y, z));
+                                       };
+                                       return std::tuple{Float{luminance}, cast<std::uint32_t>(bad)};
+                                   }));
     luminance_ = check_runes(prepare_reduce_sum(device, read_view(workspace.luminance),
                                                 write_view(workspace.luminance_sum), workspace.luminance_scratch));
     invalid_ = check_runes(prepare_reduce_sum(device, read_view(workspace.invalid), write_view(workspace.invalid_count),

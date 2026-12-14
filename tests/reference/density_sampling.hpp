@@ -47,7 +47,7 @@ inline Float3 scattering_at(const ReferenceVolume &region, Float3 local, Float d
 inline Float3 absorption_at(const ReferenceVolume &region, Float3 local, Float density) {
     if (!region.material) return scale(Float3{(region.sigma_a)}, density);
     const auto extinction = extinction_at(region, local, density);
-    return extinction * (splat(Float{1.f}) - albedo_at(region, local));
+    return extinction * (Float3{1.f} - albedo_at(region, local));
 }
 inline Float anisotropy_at(const ReferenceVolume &region, Float3 local) {
     if (!region.material) return Float{region.g};
@@ -72,8 +72,8 @@ struct RayRegionGeometry {
                 w == 0.f, [&] { if_((p < lo[a]) | (p > hi[a]), [&] { intersects.store(false); }); },
                 [&] {
                     const auto a0 = (lo[a] - p) / w, a1 = (hi[a] - p) / w;
-                    enter.store(maximum(enter.load(), minimum(a0, a1)));
-                    exit.store(minimum(exit.load(), maximum(a0, a1)));
+                    enter.store(max(enter.load(), min(a0, a1)));
+                    exit.store(min(exit.load(), max(a0, a1)));
                 });
         };
         if (!v.unbounded) {
@@ -111,7 +111,7 @@ inline Float3 emission_from_absorption(const ReferenceVolume &region, Float3 loc
         if_(kelvin > float(minimum_blackbody_temperature), [&] {
             const auto coordinate =
                 clamp(kelvin * volume_table::blackbody_lut_scale, 0.f, volume_table::blackbody_lut_last);
-            const auto index = cast<unsigned>(minimum(coordinate, volume_table::blackbody_lut_last - 1.f));
+            const auto index = cast<unsigned>(min(coordinate, volume_table::blackbody_lut_last - 1.f));
             const auto fraction = coordinate - cast<float>(index);
             const auto rgb = scale(region.blackbody->read(index), 1.f - fraction) +
                              scale(region.blackbody->read(index + 1u), fraction);
@@ -137,7 +137,7 @@ inline Coefficients coefficients_at(const ReferenceVolume &region, Float3 local,
     if (region.material) {
         const auto albedo = albedo_at(region, local);
         result.scattering.store(result.extinction.load() * albedo);
-        result.absorption.store(result.extinction.load() * (splat(Float{1.f}) - albedo));
+        result.absorption.store(result.extinction.load() * (Float3{1.f} - albedo));
     } else {
         result.scattering.store(scale(Float3{(region.sigma_s)}, density));
         result.absorption.store(scale(Float3{(region.sigma_a)}, density));

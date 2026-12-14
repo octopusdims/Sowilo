@@ -58,7 +58,7 @@ inline std::uint32_t equal_area_texel(int x, int y, std::uint32_t width, std::ui
 
 namespace dsl {
 inline Float signed_magnitude(Float magnitude, Float sign) {
-    Var result = absolute(magnitude);
+    Var result = abs_preserve_negative_zero(magnitude);
     $if (sign < 0.f) {
         result = -result;
     };
@@ -66,18 +66,19 @@ inline Float signed_magnitude(Float magnitude, Float sign) {
 }
 inline Float3 equal_area_direction(Float2 p) {
     const auto u = 2.f * p.x - 1.f, v = 2.f * p.y - 1.f;
-    const auto distance = 1.f - absolute(u) - absolute(v), r = 1.f - absolute(distance);
+    const auto distance = 1.f - abs_preserve_negative_zero(u) - abs_preserve_negative_zero(v),
+               r = 1.f - abs_preserve_negative_zero(distance);
     Var phi = pi / 4.f;
     $if (r > 0.f) {
-        phi = ((absolute(v) - absolute(u)) / r + 1.f) * (pi / 4.f);
+        phi = ((abs_preserve_negative_zero(v) - abs_preserve_negative_zero(u)) / r + 1.f) * (pi / 4.f);
     };
-    const auto radius = r * sqrt(maximum(2.f - r * r, 0.f));
+    const auto radius = r * sqrt(max(2.f - r * r, 0.f));
     return make_float3(signed_magnitude(cos(phi) * radius, u), signed_magnitude(sin(phi) * radius, v),
                        signed_magnitude(1.f - r * r, distance));
 }
 inline Float2 equal_area_uv(Float3 d) {
-    const auto x = absolute(d.x), y = absolute(d.y), z = d.z;
-    const auto r = sqrt(maximum(1.f - absolute(z), 0.f));
+    const auto x = abs_preserve_negative_zero(d.x), y = abs_preserve_negative_zero(d.y), z = d.z;
+    const auto r = sqrt(max(1.f - abs_preserve_negative_zero(z), 0.f));
     Var phi = 0.f;
     $if (any(x > 0.f, y > 0.f)) {
         phi = clamp(atan2(y, x) * (2.f / pi), 0.f, 1.f);

@@ -34,7 +34,7 @@ class ArenaNanoAccessor {
         const auto c = bitcast<runes::uint3>(ijk);
         const auto x = c.x, y = c.y, z = c.z;
         Var node = 0u, level = 3u;
-        Var result = value(UInt{root + root_background});
+        Var result = value(root + root_background);
         $if (cached(0, c)) {
             node = state.levels[0].node_byte;
             level = 0u;
@@ -54,7 +54,7 @@ class ArenaNanoAccessor {
             // NanoVDB's 64-bit root key, split into two words for portable Metal/Vulkan IR.
             const auto kx = x >> 12u, ky = y >> 12u, kz = z >> 12u;
             const auto low = kz | (ky << 21u), high = (ky >> 11u) | (kx << 10u);
-            $for (i, word(UInt{root + root_count})) {
+            $for (i, word(root + root_count)) {
                 const auto tile = root + root_size + i * root_tile_size;
                 $if (all(word(tile) == low, word(tile + 4u) == high)) {
                     $if ((word(tile + root_child) | word(tile + root_child + 4u)) != 0u) {

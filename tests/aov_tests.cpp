@@ -234,8 +234,8 @@ void offsets(const runes::Device &device, const GeometryResources &scene, const 
     Kernel1D kernel = [scene](BufferRead<float4> in, BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         const auto origin = in.read(i * 3u), direction = in.read(i * 3u + 1u);
-        const auto outgoing = xyz(in.read(i * 3u + 2u));
-        const Ray ray{xyz(origin), xyz(direction), Float{0.f}, Float{10.f}};
+        const auto outgoing = in.read(i * 3u + 2u).xyz();
+        const Ray ray{origin.xyz(), direction.xyz(), Float{0.f}, Float{10.f}};
         const auto hit = scene.accel->trace_closest(ray);
         Var<runes::float3> moved = float3{};
         Var<float> status = -1.f;

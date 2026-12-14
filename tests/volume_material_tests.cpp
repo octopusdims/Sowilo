@@ -213,11 +213,11 @@ void phase_contract(Device &device, unsigned count) {
         volume::PhaseMixture mixture(volumes, volume::RayPoint{origin, w, Float{2.f}, Float{8.f}});
         const auto direction = mixture.sample(w, random(state), random(state), random(state));
         const auto sampled = mixture.evaluate(w, direction);
-        out.write(id * 5u, make_float3(dot3(w, direction), sampled.pdf.value, extract<0>(sampled.value)));
+        out.write(id * 5u, make_float3(dot(w, direction), sampled.pdf.value, extract<0>(sampled.value)));
         const auto uniform = volume::sample_phase(w, Float{0.f}, random(state), random(state));
         const auto evaluated = mixture.evaluate(w, uniform);
         out.write(id * 5u + 1u, scale(evaluated.value, 4.f * pi));
-        out.write(id * 5u + 2u, make_float3(evaluated.pdf.value * (4.f * pi), dot3(w, uniform), 0.f));
+        out.write(id * 5u + 2u, make_float3(evaluated.pdf.value * (4.f * pi), dot(w, uniform), 0.f));
         out.write(id * 5u + 3u, mixture.scattering_coefficient());
         volume::PhaseMixture local(thin,
                                    volume::RayPoint{Float3{float3{1000000.f, 3, 3}}, w, Float{.0002f}, Float{.0008f}});

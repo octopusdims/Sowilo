@@ -8,6 +8,8 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace {
 void check(bool value, const char *message) {
@@ -55,6 +57,72 @@ int main() {
                   "environment-only rendering lost its radiance");
         }
         check(moved.compilation_diagnostics().program_cache_hit == false, "first path specialization should miss");
+        static_assert(!std::is_copy_constructible_v<PathOutputs> && std::is_nothrow_move_constructible_v<PathOutputs>);
+        rejects([&] { (void)moved.make_outputs(0, 2); });
+        rejects([&] { (void)moved.make_outputs(65536, 65536); });
+        auto next = moved.make_outputs(3, 1);
+        rejects([&] { (void)next.film_view(); });
+        moved.submit_batch(1);
+        rejects([&] { (void)moved.rebind_outputs(std::move(next)); });
+        while (!moved.wait_batch_for(std::chrono::milliseconds{5})) {}
+        const auto last_view = moved.film_view();
+        auto retired = moved.rebind_outputs(std::move(next));
+        check(retired && retired->completed_spp() == 4 && last_view.valid() && !moved.completed_spp(),
+              "rebinding did not preserve the previous completed publication");
+        rejects([&] { (void)moved.film_view(); });
+        rejects([&] { (void)moved.rebind_outputs(std::move(next)); });
+        rejects([&] { (void)moved.rebind_outputs(std::move(*retired)); });
+        rejects([&] { (void)retired->aov(Aov::Ng); });
+        check(!moved.rebind_outputs(moved.make_outputs(3, 1)), "an untouched output set was published");
+        check(moved.compilation_diagnostics().program_cache_hit == true &&
+                  !moved.compilation_diagnostics().program_cache_lookup_ms && !moved.compile_ms() &&
+                  !moved.recording_diagnostics().recording_ms && !moved.recording_diagnostics().record_validation_ms,
+              "direct output rebinding reported a cache lookup or stale preparation");
+        (void)moved.render_batch(1);
+        check(moved.completed_spp() == 1 && moved.film().width() == 3 && moved.film().height() == 1 &&
+                  last_view.valid() && last_view.download().samples_per_pixel() == 4 &&
+                  retired->film().samples_per_pixel() == 4 && !retired->numerical_failure_pixels(),
+              "previous and current output accumulations interfered");
+        const auto current = moved.film_view();
+        const auto other = test::device("interpreter");
+        PathRenderer foreign(other, upload_geometry(other, host), prepare_render_resources(other, host, {}), 2, 2, {});
+        auto foreign_outputs = foreign.make_outputs(2, 2);
+        rejects([&] { (void)moved.rebind_outputs(std::move(foreign_outputs)); });
+        check(!foreign.rebind_outputs(std::move(foreign_outputs)), "failed rebind consumed the destination");
+        RenderSettings requested{.aovs = aov_bit(Aov::Ng)};
+        PathRenderer with_aov(device, geometry, resources, 2, 2, requested);
+        check(with_aov.compilation_diagnostics().program_cache_hit == false, "changed AOV mask reused a program");
+        auto diagnostic = with_aov.make_outputs(2, 2);
+        rejects([&] { (void)moved.rebind_outputs(std::move(diagnostic)); });
+        requested.volume_statistics = true;
+        PathRenderer with_counts(device, geometry, resources, 2, 2, requested);
+        check(with_counts.compilation_diagnostics().program_cache_hit == false, "statistics reused the AOV-only program");
+        rejects([&] { (void)with_counts.rebind_outputs(std::move(diagnostic)); });
+        check(current.valid() && moved.completed_spp() == 1 && current.download().width() == 3,
+              "a rejected output set changed the active publication");
+        check(!with_aov.rebind_outputs(std::move(diagnostic)), "failed layout check consumed the output set");
+        (void)moved.render_batch(1);
+        check(!current.valid() && last_view.valid(), "a batch invalidated the wrong publication");
+        {
+            // Every primary ray crosses the same absorbing slab. The interval
+            // count per sample is independent of jitter and image dimensions.
+            auto fog = host;
+            fog.media.push_back(Medium{.kind = MediumKind::Homogeneous, .sigma_a = {.1f, .1f, .1f}});
+            fog.volumes.push_back(Volume{.bounds = {{-4, -4, .5f}, {4, 4, 1}}});
+            const RenderSettings settings{.depth = 1, .volume_statistics = true};
+            PathRenderer tracked(device, geometry, prepare_render_resources(device, fog, settings), 2, 2, settings);
+            (void)tracked.render_batch(1);
+            const auto original = tracked.volume_statistics().queries.intervals;
+            auto previous = tracked.rebind_outputs(tracked.make_outputs(1, 1));
+            check(previous && original > 0, "absorbing volume produced no interval counts");
+            (void)tracked.render_batch(1);
+            const auto per_sample = tracked.volume_statistics().queries.intervals;
+            check(4 * per_sample == original, "resized output inherited or lost interval counts");
+            (void)tracked.render_batch(1);
+            check(tracked.volume_statistics().queries.intervals == 2 * per_sample &&
+                      previous->volume_statistics().queries.intervals == original,
+                  "subsequent batches changed the retired volume counters");
+        }
         // Replace every allocation and vary the grid.
         // The interpreter follows the miss path, so its exact reference is
         // the background radiance, independent of the sample sequence.

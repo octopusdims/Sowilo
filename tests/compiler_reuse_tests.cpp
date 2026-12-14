@@ -77,7 +77,7 @@ void environment(const Device &device, std::span<const float4> samples) {
         Kernel1D kernel = [env](BufferRead<float4> in, BufferWrite<float4> out) {
             const auto id = dispatch_id().x;
             const auto random = in.read(id);
-            const auto direction = normalized(make_float3(extract<0>(random) - .5f, extract<1>(random) - .5f, .75f));
+            const auto direction = normalize_safe(make_float3(extract<0>(random) - .5f, extract<1>(random) - .5f, .75f), 1e-30f);
             // These public entry points independently reconstruct the same
             // image coordinates and bilinear texels in the renderer.
             const auto radiance = environment_eval(env, direction);
@@ -99,8 +99,8 @@ void bsdf(const Device &device, std::span<const float4> samples) {
         const auto random = in.read(id);
         Var<sowilo::Surface> surface;
         surface.ng.store(float3{0, 0, 1});
-        surface.ns.store(normalized(make_float3(.05f, .1f, 1.f)));
-        surface.wo.store(normalized(make_float3(extract<2>(random) - .5f, .25f, 1.f)));
+        surface.ns.store(normalize_safe(make_float3(.05f, .1f, 1.f), 1e-30f));
+        surface.wo.store(normalize_safe(make_float3(extract<2>(random) - .5f, .25f, 1.f), 1e-30f));
         Var<sowilo::BsdfParameters> material;
         material.color.store(float3{.2f, .4f, .8f});
         const auto scatter = sample_matte(material.load(), surface.load(), extract<0>(random), extract<1>(random));

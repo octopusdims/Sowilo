@@ -21,8 +21,8 @@ inline Float3 checker_color(const TextureResources &textures, UInt index, Float2
     const auto parameters = textures.checkers->read(index);
     const auto scale_u = parameters.scale.x, scale_v = parameters.scale.y;
     const auto mapped = make_float2(uv.x * scale_u + parameters.offset.x, uv.y * scale_v + parameters.offset.y);
-    return checker(mapped, footprint_u * absolute(scale_u), footprint_v * absolute(scale_v), parameters.even,
-                   parameters.odd);
+    return checker(mapped, footprint_u * abs_preserve_negative_zero(scale_u),
+                   footprint_v * abs_preserve_negative_zero(scale_v), parameters.even, parameters.odd);
 }
 inline Float3 texture_value(const TextureResources &textures, const TextureProgram &program, Float2 uv,
                             Float footprint_u, Float footprint_v) {
@@ -36,7 +36,7 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
         auto image = [&] {
             if (!textures.images.info.empty()) {
                 const auto sample = image_sample(textures.images, a, uv, footprint_u, footprint_v);
-                value = xyz(sample);
+                value = sample.xyz();
                 $if ((meta & (1u << texture_meta_scalar_bit)) != 0u) {
                     Var scalar = sample.x;
                     const auto channel = meta & texture_meta_channel_mask;
@@ -47,7 +47,7 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
                         scalar = sample.z;
                     };
                     $if (channel == 3u) {
-                        scalar = luminance(xyz(sample));
+                        scalar = luminance(sample.xyz());
                     };
                     $if (channel == 4u) {
                         scalar = sample.w;
@@ -93,14 +93,14 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
                           }),
             dispatch_case(unsigned(TextureOperation::Linearize),
                           [&] {
-                              auto decode = [](Float x) {
+                              auto decode = [](Float x) -> Float {
                                   Var<float> v;
                                   $if (x <= .04045f) {
                                       v = x / 12.92f;
                                   } $else {
                                       v = pow((x + .055f) / 1.055f, 2.4f);
                                   };
-                                  return def(v);
+                                  return v;
                               };
                               const auto x = values.read(a);
                               value = make_float3(decode(x.x), decode(x.y), decode(x.z));

@@ -33,7 +33,7 @@ inline Float2 concentric_lens(Float u, Float v) {
     const auto x = 2.f * u - 1.f, y = 2.f * v - 1.f;
     Var radius = 0.f, phi = 0.f;
     $if (any(x != 0.f, y != 0.f)) {
-        $if (absolute(x) > absolute(y)) {
+        $if (abs(x) > abs(y)) {
             radius = x;
             phi = (pi / 4.f) * (y / x);
         } $else {
@@ -51,13 +51,12 @@ struct CameraSample {
 inline Ray clip_camera_ray(const Ray &ray, CameraKind kind, BufferRead<runes::float4> camera) {
     const auto planes = camera.read(5u);
     if (kind == CameraKind::Orthographic) return {ray.origin, ray.direction, planes.x, planes.y};
-    const auto axial_cosine = dot3(ray.direction, camera.read(1u).xyz());
-    return {ray.origin, ray.direction, minimum(planes.x / axial_cosine, ray_max),
-            minimum(planes.y / axial_cosine, ray_max)};
+    const auto axial_cosine = dot(ray.direction, camera.read(1u).xyz());
+    return {ray.origin, ray.direction, min(planes.x / axial_cosine, ray_max), min(planes.y / axial_cosine, ray_max)};
 }
 inline CameraSample perspective_ray(BufferRead<runes::float4> camera, UInt x, UInt y, UInt width, UInt height,
-                                    Float jitter_x, Float jitter_y, bool thin_lens = false, Float lens_u = Float{.5f},
-                                    Float lens_v = Float{.5f}) {
+                                    Float jitter_x, Float jitter_y, bool thin_lens = false, Float lens_u = .5f,
+                                    Float lens_v = .5f) {
     const auto origin_tangent = camera.read(0u), forward_lens = camera.read(1u);
     const auto right_focus = camera.read(2u), up_window = camera.read(3u);
     const auto tangent = origin_tangent.w;
@@ -71,21 +70,21 @@ inline CameraSample perspective_ray(BufferRead<runes::float4> camera, UInt x, UI
         const auto dx = w.y - w.x, dy = w.w - w.z;
         fx = (w.x + u * dx) * tangent;
         fy = (w.w - v * dy) * tangent;
-        spread = tangent * maximum(dx / cast<float>(width), dy / cast<float>(height));
+        spread = tangent * max(dx / cast<float>(width), dy / cast<float>(height));
     };
     const auto view = forward_lens.xyz() + right_focus.xyz() * fx + up_window.xyz() * fy;
-    Var origin = origin_tangent.xyz(), direction = normalized(view);
+    Var origin = origin_tangent.xyz(), direction = normalize_safe(view, 1e-30f);
     if (thin_lens) {
         const auto disk = concentric_lens(lens_u, lens_v);
         const auto offset = right_focus.xyz() * (disk.x * forward_lens.w) + up_window.xyz() * (disk.y * forward_lens.w);
         origin += offset;
-        direction = normalized(view * right_focus.w - offset);
+        direction = normalize_safe(view * right_focus.w - offset, 1e-30f);
     }
-    return {{origin, direction, Float{0.f}, Float{ray_max}}, spread};
+    return {{origin, direction, 0.f, ray_max}, spread};
 }
 inline CameraSample camera_ray(CameraKind kind, BufferRead<runes::float4> camera, UInt x, UInt y, UInt width,
-                               UInt height, Float jitter_x, Float jitter_y, bool thin_lens = false,
-                               Float lens_u = Float{.5f}, Float lens_v = Float{.5f}) {
+                               UInt height, Float jitter_x, Float jitter_y, bool thin_lens = false, Float lens_u = .5f,
+                               Float lens_v = .5f) {
     if (kind == CameraKind::Perspective)
         return perspective_ray(camera, x, y, width, height, jitter_x, jitter_y, thin_lens, lens_u, lens_v);
     const auto p = camera.read(0u), forward = camera.read(1u), right = camera.read(2u), up = camera.read(3u);
@@ -95,9 +94,10 @@ inline CameraSample camera_ray(CameraKind kind, BufferRead<runes::float4> camera
     Var spread = 0.f, cone_width = 0.f;
     if (kind == CameraKind::Panorama) {
         const auto longitude = 2.f * pi * (u - .5f), latitude = pi * (.5f - v);
-        direction = normalized(forward.xyz() * (cos(latitude) * cos(longitude)) +
-                               right.xyz() * (cos(latitude) * sin(longitude)) + up.xyz() * sin(latitude));
-        spread = maximum(2.f * pi / cast<float>(width), pi / cast<float>(height));
+        direction = normalize_safe(forward.xyz() * (cos(latitude) * cos(longitude)) +
+                                       right.xyz() * (cos(latitude) * sin(longitude)) + up.xyz() * sin(latitude),
+                                   1e-30f);
+        spread = max(2.f * pi / cast<float>(width), pi / cast<float>(height));
     } else {
         const auto half = p.w, aspect = cast<float>(width) / cast<float>(height);
         Var fx = (2.f * u - 1.f) * aspect * half, fy = (1.f - 2.f * v) * half;
@@ -107,10 +107,10 @@ inline CameraSample camera_ray(CameraKind kind, BufferRead<runes::float4> camera
             const auto dx = w.y - w.x, dy = w.w - w.z;
             fx = (w.x + u * dx) * half;
             fy = (w.w - v * dy) * half;
-            cone_width = half * maximum(dx / cast<float>(width), dy / cast<float>(height));
+            cone_width = half * max(dx / cast<float>(width), dy / cast<float>(height));
         };
         origin = origin + right.xyz() * fx + up.xyz() * fy;
     }
-    return {{origin, direction, Float{0.f}, Float{ray_max}}, spread, cone_width};
+    return {{origin, direction, 0.f, ray_max}, spread, cone_width};
 }
 } // namespace sowilo::dsl

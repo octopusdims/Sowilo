@@ -39,13 +39,13 @@ inline Float4 image_texel(const ImageResources &images, UInt offset, UInt encodi
             std::vector<Candidate> banks;
             banks.reserve(images.packed.size());
             for (unsigned i = 0; i < images.packed.size(); ++i) banks.push_back(dispatch_case(i, read_bank(i)));
-            const auto packed = dispatch(bank, [] { return UInt{0u}; }, std::span<const Candidate>{banks});
-            auto decode = [&](UInt byte) {
+            const auto packed = dispatch(bank, []() -> UInt { return 0u; }, std::span<const Candidate>{banks});
+            auto decode = [&](UInt byte) -> Float {
                 Var value = cast<float>(byte) / 255.f;
                 $if ((encoding & 3u) == 2u) {
                     value = images.srgb->read(byte);
                 };
-                return def(value);
+                return value;
             };
             Var alpha = 1.f;
             $if ((encoding & 4u) != 0u) {
@@ -82,12 +82,12 @@ inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, 
     const auto mip_count = info.w;
     const auto u = uv.x * transform.x + transform.z;
     const auto v = 1.f - (uv.y * transform.y + transform.w);
-    const auto texel_u = maximum(footprint_u * absolute(transform.x) * cast<float>(width), 1.f);
-    const auto texel_v = maximum(footprint_v * absolute(transform.y) * cast<float>(height), 1.f);
-    const auto lod = clamp(log2(maximum(texel_u, texel_v)), 0.f, cast<float>(mip_count - 1u));
+    const auto texel_u = max(footprint_u * abs_preserve_negative_zero(transform.x) * cast<float>(width), 1.f);
+    const auto texel_v = max(footprint_v * abs_preserve_negative_zero(transform.y) * cast<float>(height), 1.f);
+    const auto lod = clamp(log2(max(texel_u, texel_v)), 0.f, cast<float>(mip_count - 1u));
     const auto lod0 = floor(lod);
     const auto level0 = cast<std::uint32_t>(lod0);
-    const auto level1 = cast<std::uint32_t>(minimum(lod0 + 1.f, cast<float>(mip_count - 1u)));
+    const auto level1 = cast<std::uint32_t>(min(lod0 + 1.f, cast<float>(mip_count - 1u)));
     const auto first = info.z;
     const auto a = images.levels->read(first + level0);
     const auto b = images.levels->read(first + level1);
@@ -96,7 +96,7 @@ inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, 
     return sample0 * (1.f - (lod - lod0)) + sample1 * (lod - lod0);
 }
 inline Float3 image_color(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v) {
-    return xyz(image_sample(images, index, uv, footprint_u, footprint_v));
+    return image_sample(images, index, uv, footprint_u, footprint_v).xyz();
 }
 
 } // namespace sowilo::dsl

@@ -73,9 +73,9 @@ inline FiniteLightEndpoint sample_finite_light_endpoint(const LightResources &li
             const auto intensity = lights.analytic_intensity->read(id);
             result.analytic_kind.store(extract<3>(p));
             result.valid.store(result.analytic_kind.load() != float(AnalyticLightKind::Directional));
-            result.position.store(xyz(p));
-            result.radiance.store(xyz(intensity));
-            result.spot_direction.store(xyz(d));
+            result.position.store(p.xyz());
+            result.radiance.store(intensity.xyz());
+            result.spot_direction.store(d.xyz());
             result.spot_inner_cos.store(extract<3>(intensity));
             result.spot_outer_cos.store(extract<3>(d));
         });
@@ -90,7 +90,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
     result.finite.store(endpoint.valid.load());
     if_(endpoint.valid.load(), [&] {
         const auto delta = endpoint.position.load() - receiver.position;
-        const auto distance_squared = dot3(delta, delta);
+        const auto distance_squared = dot(delta, delta);
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
         if_((distance_squared > 0.f) & isfinite(distance_squared), [&] {
             const auto distance = sqrt(distance_squared);
@@ -98,7 +98,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
             if_else(
                 endpoint.source_kind.load() == static_cast<std::uint32_t>(LightKind::Area),
                 [&] {
-                    const auto cosine = dot3(endpoint.normal.load(), -result.wi.load());
+                    const auto cosine = dot(endpoint.normal.load(), -result.wi.load());
                     if_(endpoint.double_sided.load() | (cosine > 0.f), [&] {
                         result.valid.store(true);
                         result.radiance.store(endpoint.radiance.load());
@@ -106,7 +106,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                         result.endpoint.t.store(distance);
                         result.pdf.store(
                             selected_light_pdf(checked_light_area_pdf(endpoint.conditional_area_pdf.load(),
-                                                                      distance_squared, absolute(cosine), invalid),
+                                                                      distance_squared, abs_preserve_negative_zero(cosine), invalid),
                                                endpoint.source_pmf.load()));
                         result.shadow.store(area_shadow_ray(receiver.position, receiver.ng, endpoint.position.load(),
                                                             endpoint.normal.load(), result.wi.load(),
@@ -117,7 +117,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                 [&] {
                     Var<float> falloff = 1.f;
                     if_(endpoint.analytic_kind.load() == float(AnalyticLightKind::Spot), [&] {
-                        const auto cosine = dot3(-result.wi.load(), endpoint.spot_direction.load());
+                        const auto cosine = dot(-result.wi.load(), endpoint.spot_direction.load());
                         if_else(
                             endpoint.spot_inner_cos.load() == endpoint.spot_outer_cos.load(),
                             [&] {
@@ -138,7 +138,7 @@ inline DirectLightSample evaluate_finite_endpoint(const Surface &receiver, const
                     const auto origin =
                         offset_ray_origin(receiver.position, receiver.ng, result.wi.load(), receiver.position_error);
                     const auto connection = endpoint.position.load() - origin;
-                    const auto shadow_distance = sqrt(dot3(connection, connection));
+                    const auto shadow_distance = sqrt(dot(connection, connection));
                     result.shadow.store(Ray{origin, scale(connection, 1.f / shadow_distance), Float{0.f},
                                             next_float_down(shadow_distance)});
                 });

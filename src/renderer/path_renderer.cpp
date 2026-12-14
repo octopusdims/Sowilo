@@ -1,4 +1,5 @@
 #include "renderer/path_renderer.hpp"
+#include "integrator/path_outputs.hpp"
 #include "integrator/path_tracing.hpp"
 #include "renderer/resources.hpp"
 #include "renderer/programs.hpp"
@@ -13,20 +14,85 @@
 
 namespace sowilo {
 
+struct PathOutputs::Storage {
+    runes::DeviceId device;
+    path_tracing::PathOutputLayout layout;
+    std::uint32_t width, height, completed{}, validated{};
+    runes::Buffer<runes::float3> sums, residuals;
+    path_tracing::PathOutputBuffers buffers;
+    FilmPublication publication;
+
+    Storage(const runes::Device &owner, path_tracing::PathOutputLayout requested, std::uint32_t w, std::uint32_t h)
+        : device{owner.id()}, layout{requested}, width{w}, height{h} {
+        if (!w || !h || !within_image_encoder_limits(w, h) || !within_pixel_index_limits(w, h))
+            throw std::invalid_argument("path tracing dimensions must be positive and fit image/pixel addressing limits");
+        const auto count = std::uint64_t(w) * h;
+        sums = owner.create_buffer<runes::float3>(count);
+        residuals = owner.create_buffer<runes::float3>(count);
+        layout.visit(buffers, [&]<class T>(runes::Buffer<T> &slot) { slot = owner.create_buffer<T>(count); });
+        publication = FilmPublication{sums, residuals, w, h, buffers.invalid_pixels};
+    }
+
+    void bind(RenderBindings &bindings) const {
+        layout.visit(buffers, [&](const auto &slot) {
+            if (slot.size() != std::uint64_t(width) * height)
+                throw std::invalid_argument("optional output size does not match the film");
+            bindings.resources(slot);
+        });
+    }
+
+    Film download(const runes::Buffer<runes::float3> &values, const runes::Buffer<runes::float3> &low) const {
+        auto sum = check_runes(values.download());
+        auto residual = check_runes(low.download());
+        return Film{width, height, std::move(sum), completed, std::move(residual)};
+    }
+
+    Film aov(Aov kind) const {
+        const auto i = static_cast<unsigned>(kind);
+        if (i >= buffers.aovs.size() || !(layout.aovs & (1u << i))) throw std::logic_error("AOV was not requested");
+        return download(buffers.aovs[i], buffers.aov_residuals[i]);
+    }
+
+    std::uint32_t numerical_failure_pixels() const {
+        if constexpr (!numerical_checks) return 0;
+        const auto status = check_runes(buffers.invalid_pixels.download());
+        return static_cast<std::uint32_t>(
+            std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
+    }
+
+    VolumeStatistics volume_statistics() const;
+};
+
+PathOutputs::PathOutputs(std::unique_ptr<Storage> storage) noexcept : storage_{std::move(storage)} {}
+PathOutputs::~PathOutputs() = default;
+PathOutputs::PathOutputs(PathOutputs &&) noexcept = default;
+PathOutputs &PathOutputs::operator=(PathOutputs &&) noexcept = default;
+
+const PathOutputs::Storage &PathOutputs::completed() const {
+    if (!completed_spp()) throw std::logic_error("path outputs have no completed samples");
+    return *storage_;
+}
+std::uint32_t PathOutputs::completed_spp() const noexcept { return storage_ ? storage_->completed : 0u; }
+DeviceFilmView PathOutputs::film_view() const { return completed().publication.view(); }
+Film PathOutputs::film() const { return film_view().download(); }
+Film PathOutputs::aov(Aov kind) const {
+    film_view().validate_numerics();
+    return storage_->aov(kind);
+}
+VolumeStatistics PathOutputs::volume_statistics() const { return completed().volume_statistics(); }
+std::uint32_t PathOutputs::numerical_failure_pixels() const { return completed().numerical_failure_pixels(); }
+
 struct PathRenderer::Impl {
     using Pipeline = runes::Shader2D<path_tracing::PathView, runes::UInt2>;
     path_tracing::PathArgs arguments;
     runes::Device device;
-    runes::Buffer<runes::float3> sums, residuals;
-    std::array<runes::Buffer<runes::float3>, 4> aovs, aov_residuals;
-    std::uint32_t aov_mask{};
-    runes::Buffer<std::uint32_t> invalid;
-    runes::Buffer<runes::uint3> volume_counts;
-    runes::Buffer<runes::uint2> direct_counts, spatial_counts;
+    std::unique_ptr<PathOutputs::Storage> outputs;
+    // Keep a scene-only slot prefix and detached program. No retired output
+    // is retained here, and direct rebinding survives program cache eviction.
+    RenderBindings scene_bindings;
+    std::optional<runes::UnboundShader<Pipeline>> program;
     Pipeline pipeline;
-    std::uint32_t width{}, height{}, completed{}, validated{};
     bool failed{};
-    FilmPublication film_publication;
     double compile_ms{};
     runes::PreparationDiagnostics recording;
     runes::CompilationDiagnostics compilation;
@@ -47,45 +113,27 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
                            const RenderSettings &settings, const PreparationObserver &observer, runes::ThreadgroupSize group)
     : impl_{std::make_unique<Impl>()} {
     const auto max_depth = settings.depth;
-    const std::uint64_t count = static_cast<std::uint64_t>(width) * height;
-    if (!width || !height || !within_image_encoder_limits(width, height) || !within_pixel_index_limits(width, height))
-        throw std::invalid_argument("path tracing dimensions must be positive and fit image/pixel addressing limits");
     if (max_depth == std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("path tracing scattering depth must leave room for the terminal ray");
     PreparationPhase upload{observer, "upload_integrator"};
     impl_->device = device;
-    impl_->width = width;
-    impl_->height = height;
-    impl_->sums = device.create_buffer<runes::float3>(count);
-    impl_->residuals = device.create_buffer<runes::float3>(count);
-    if constexpr (numerical_checks) impl_->invalid = device.create_buffer<std::uint32_t>(count);
-    if (settings.volume_statistics) impl_->volume_counts = device.create_buffer<runes::uint3>(count);
-    if (settings.volume_statistics) impl_->direct_counts = device.create_buffer<runes::uint2>(count);
-    if (settings.volume_statistics && resources.volumes.spectral_spatial())
-        impl_->spatial_counts = device.create_buffer<runes::uint2>(count);
-    impl_->film_publication = FilmPublication{impl_->sums, impl_->residuals, width, height, impl_->invalid};
+    const path_tracing::PathOutputLayout layout{
+        settings.aovs, settings.volume_statistics, settings.volume_statistics && resources.volumes.spectral_spatial()};
+    impl_->outputs = std::make_unique<PathOutputs::Storage>(device, layout, width, height);
+    const auto &output = *impl_->outputs;
     const auto &camera = resources.camera_settings;
-    impl_->arguments = {impl_->sums, impl_->residuals, resources.camera, camera.velocity,
+    impl_->arguments = {output.sums, output.residuals, resources.camera, camera.velocity,
                         {camera.shutter_open, camera.shutter_close - camera.shutter_open}};
-    impl_->aov_mask = settings.aovs;
-    for (unsigned i = 0; i < 4; ++i)
-        if (settings.aovs & (1u << i)) {
-            impl_->aovs[i] = device.create_buffer<runes::float3>(count);
-            impl_->aov_residuals[i] = device.create_buffer<runes::float3>(count);
-        }
     upload.finish();
-    RenderBindings bindings;
-    bindings.geometry(scene);
-    bindings.path(resources, settings);
-    bindings.specialize(group.x, group.y, group.z);
-    for (unsigned i = 0; i < 4; ++i) bindings.resources(impl_->aovs[i], impl_->aov_residuals[i]);
-    bindings.resources(impl_->volume_counts, impl_->direct_counts, impl_->invalid, impl_->spatial_counts);
+    impl_->scene_bindings.geometry(scene);
+    impl_->scene_bindings.path(resources, settings);
+    impl_->scene_bindings.specialize(group.x, group.y, group.z);
+    auto bindings = impl_->scene_bindings;
+    output.bind(bindings);
     impl_->pipeline = bindings.shader(device, "path", [&] {
         PreparationPhase record{observer, "record_kernel"};
         auto kernel = path_tracing::record_path_kernel(
-            path_tracing::PathContext{scene, resources, settings, impl_->aovs, impl_->aov_residuals,
-                                      impl_->volume_counts, impl_->direct_counts, impl_->invalid,
-                                      impl_->spatial_counts}, group);
+            path_tracing::PathContext{scene, resources, settings, output.buffers}, group);
         record.finish();
         PreparationPhase compile{observer, "compile_kernel"};
         const auto start = std::chrono::steady_clock::now();
@@ -98,25 +146,61 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
         compile.finish();
         return pipeline;
     }, &impl_->compilation);
+    impl_->program.emplace(bindings.resource_slots(), impl_->pipeline);
 }
 
 PathRenderer::~PathRenderer() = default;
+PathOutputs PathRenderer::make_outputs(std::uint32_t width, std::uint32_t height) const {
+    const auto &state = active();
+    return PathOutputs{std::make_unique<PathOutputs::Storage>(state.device, state.outputs->layout, width, height)};
+}
+
+std::optional<PathOutputs> PathRenderer::rebind_outputs(PathOutputs &&next) {
+    auto &state = active();
+    if (state.pending) throw std::logic_error("cannot replace path outputs during a pending batch");
+    if (!next.storage_ || next.storage_->completed)
+        throw std::invalid_argument("path renderer requires a fresh output set");
+    const auto &fresh = *next.storage_;
+    if (fresh.device != state.device.id() || fresh.layout != state.outputs->layout)
+        throw std::invalid_argument("path output device or layout does not match the renderer");
+
+    // Finish all allocations and validate the capture types and alias layout
+    // before consuming the new set or changing the current publication.
+    auto bindings = state.scene_bindings;
+    fresh.bind(bindings);
+    auto pipeline = state.program->bind(bindings.resource_slots());
+    state.pipeline = std::move(pipeline);
+    state.arguments.sums = fresh.sums;
+    state.arguments.residuals = fresh.residuals;
+    PathOutputs old{std::exchange(state.outputs, std::move(next.storage_))};
+    state.compile_ms = 0.;
+    state.recording = {};
+    state.compilation = {};
+    state.compilation.program_cache_hit = true;
+    if (!old.completed_spp()) return std::nullopt;
+    return old;
+}
+
 VolumeStatistics PathRenderer::volume_statistics() const {
     if (active().pending) throw std::logic_error("cannot read volume statistics while a batch is pending");
+    return impl_->outputs->volume_statistics();
+}
+
+VolumeStatistics PathOutputs::Storage::volume_statistics() const {
     VolumeStatistics result;
-    if (!impl_->volume_counts.empty())
-        for (const auto value : check_runes(impl_->volume_counts.download())) {
+    if (!buffers.counts.empty())
+        for (const auto value : check_runes(buffers.counts.download())) {
             result.queries.coefficient_queries += value[0];
             result.queries.emission_queries += value[1];
             result.queries.intervals += value[2];
         }
-    if (!impl_->direct_counts.empty())
-        for (const auto value : check_runes(impl_->direct_counts.download())) {
+    if (!buffers.direct_counts.empty())
+        for (const auto value : check_runes(buffers.direct_counts.download())) {
             result.tracking.direct_tracking_events += value[0];
             result.connections.direct_connections += value[1];
         }
-    if (!impl_->spatial_counts.empty())
-        for (const auto value : check_runes(impl_->spatial_counts.download())) {
+    if (!buffers.spatial_counts.empty())
+        for (const auto value : check_runes(buffers.spatial_counts.download())) {
             result.queries.cell_fallbacks += value[0];
             result.queries.candidate_events += value[1];
         }
@@ -133,18 +217,18 @@ PathRenderer::Impl &PathRenderer::active() const {
 void PathRenderer::submit_batch(std::uint32_t count) {
     (void)active();
     if (impl_->pending) throw std::logic_error("a path tracing batch is already pending");
-    if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->completed)
+    if (!count || count > std::numeric_limits<std::uint32_t>::max() - impl_->outputs->completed)
         throw std::invalid_argument("batch samples must be positive and fit the global sample index");
     const auto start = std::chrono::steady_clock::now();
-    impl_->film_publication.invalidate();
+    impl_->outputs->publication.invalidate();
     try {
         auto &pending = impl_->pending.emplace();
         pending.start = start;
-        pending.first = impl_->completed;
+        pending.first = impl_->outputs->completed;
         pending.count = count;
         runes::CommandEncoder commands;
         check_runes(commands.dispatch(impl_->pipeline(impl_->arguments, runes::uint2{pending.first, pending.count}),
-                                      runes::DispatchSize::two(impl_->width, impl_->height)));
+                                      runes::DispatchSize::two(impl_->outputs->width, impl_->outputs->height)));
         const auto submit = std::chrono::steady_clock::now();
         pending.submission = check_runes(impl_->device.submit(std::move(commands)));
         pending.submit_cpu_ms =
@@ -167,12 +251,12 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
     try {
         check_runes(pending.submission.wait());
         const auto profile = check_runes(pending.submission.profile());
-        impl_->film_publication.publish_completed(impl_->completed + pending.count);
-        impl_->completed += pending.count;
+        impl_->outputs->publication.publish_completed(impl_->outputs->completed + pending.count);
+        impl_->outputs->completed += pending.count;
         const BatchStatistics result{
             pending.first,
             pending.count,
-            impl_->completed,
+            impl_->outputs->completed,
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pending.start).count(),
             profile.gpu_ms,
             profile.elapsed_ms, pending.submit_cpu_ms, profile.dispatch_count, profile.dependency_count};
@@ -194,51 +278,41 @@ BatchStatistics PathRenderer::render_batch(std::uint32_t count) {
     }
 }
 
-std::uint32_t PathRenderer::completed_spp() const noexcept { return impl_ ? impl_->completed : 0u; }
+std::uint32_t PathRenderer::completed_spp() const noexcept { return impl_ ? impl_->outputs->completed : 0u; }
 double PathRenderer::compile_ms() const noexcept { return impl_ ? impl_->compile_ms : 0.; }
 const runes::PreparationDiagnostics &PathRenderer::recording_diagnostics() const { return active().recording; }
 const runes::CompilationDiagnostics &PathRenderer::compilation_diagnostics() const { return active().compilation; }
 void PathRenderer::validate() const {
     if (active().pending) throw std::logic_error("cannot validate a pending or failed path integrator");
-    if (!numerical_checks || impl_->validated == impl_->completed) return;
+    if (!numerical_checks || impl_->outputs->validated == impl_->outputs->completed) return;
     try {
         film_view().validate_numerics();
-        impl_->validated = impl_->completed;
+        impl_->outputs->validated = impl_->outputs->completed;
     } catch (...) {
         impl_->failed = true;
-        impl_->film_publication.invalidate();
+        impl_->outputs->publication.invalidate();
         throw;
     }
 }
 std::uint32_t PathRenderer::numerical_failure_pixels() const {
-    if (active().pending || !impl_->completed)
+    if (active().pending || !impl_->outputs->completed)
         throw std::logic_error("numerical diagnostics require a completed batch");
-    if constexpr (!numerical_checks) return 0;
-    const auto status = check_runes(impl_->invalid.download());
-    return static_cast<std::uint32_t>(
-        std::count_if(status.begin(), status.end(), [](auto value) { return value != 0u; }));
+    return impl_->outputs->numerical_failure_pixels();
 }
 DeviceFilmView PathRenderer::film_view() const {
     if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
-    if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return impl_->film_publication.view();
-}
-Film PathRenderer::download_film(const runes::Buffer<runes::float3> &buffer,
-                                 const runes::Buffer<runes::float3> &residuals) const {
-    validate();
-    auto sum = check_runes(buffer.download());
-    auto residual = check_runes(residuals.download());
-    return Film{impl_->width, impl_->height, std::move(sum), impl_->completed, std::move(residual)};
+    if (!impl_->outputs->completed) throw std::logic_error("render at least one sample before reading the film");
+    return impl_->outputs->publication.view();
 }
 Film PathRenderer::film() const {
-    if (active().pending) throw std::logic_error("cannot read a pending or failed path integrator");
-    if (!impl_->completed) throw std::logic_error("render at least one sample before reading the film");
-    return download_film(impl_->sums, impl_->residuals);
+    if (active().pending || !impl_->outputs->completed)
+        throw std::logic_error("film requires a completed, valid batch");
+    validate();
+    return impl_->outputs->download(impl_->outputs->sums, impl_->outputs->residuals);
 }
 Film PathRenderer::aov(Aov kind) const {
-    if (active().pending || !impl_->completed) throw std::logic_error("AOV requires a completed, valid batch");
-    const auto index = static_cast<unsigned>(kind);
-    if (index >= 4 || !(impl_->aov_mask & (1u << index))) throw std::logic_error("AOV was not requested");
-    return download_film(impl_->aovs[index], impl_->aov_residuals[index]);
+    if (active().pending || !impl_->outputs->completed) throw std::logic_error("AOV requires a completed, valid batch");
+    validate();
+    return impl_->outputs->aov(kind);
 }
 } // namespace sowilo

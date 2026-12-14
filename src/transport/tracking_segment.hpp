@@ -8,17 +8,16 @@
 
 namespace sowilo::dsl::volume {
 inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
-    const auto lower = def(segment.heterogeneous_extinction_minimum);
-    const auto bound = def(segment.heterogeneous_extinction_bound);
-    const auto selected = kind == ResidualControl::Minimum   ? lower
-                          : kind == ResidualControl::Average ? def(segment.heterogeneous_extinction_average)
-                                                             : def(segment.heterogeneous_extinction_control);
-    return clamp(selected, lower, bound);
+    const auto &lower = segment.heterogeneous_extinction_minimum;
+    const auto &selected = kind == ResidualControl::Minimum   ? lower
+                           : kind == ResidualControl::Average ? segment.heterogeneous_extinction_average
+                                                              : segment.heterogeneous_extinction_control;
+    return clamp(selected, lower, segment.heterogeneous_extinction_bound);
 }
 inline Float residual_rate(const Interval &segment, const Var<runes::float3> &control) {
 
-    return next_float_up(maximum(maximum_component(control - segment.heterogeneous_extinction_minimum),
-                                 maximum_component(segment.heterogeneous_extinction_bound - control)));
+    return next_float_up(max(maximum_component(control - segment.heterogeneous_extinction_minimum),
+                             maximum_component(segment.heterogeneous_extinction_bound - control)));
 }
 
 // Shared setup for terminal estimates and streamed realizations. This rate
@@ -46,8 +45,8 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
                 const auto control = result.control.x;
                 result.candidate_rate = 0.f;
                 $if (upper > lower) {
-                    const auto residual = maximum(control - lower, upper - control);
-                    const auto rate = maximum(next_float_up(residual), 0x1p-126f);
+                    const auto residual = max(control - lower, upper - control);
+                    const auto rate = max(next_float_up(residual), 0x1p-126f);
                     result.candidate_rate = rate_scale == 1.f ? rate : next_float_up(rate_scale * rate);
                 };
             } else {

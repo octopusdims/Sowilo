@@ -9,16 +9,16 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
     if (!has_feature(materials.features, MaterialFeature::SurfaceMapping)) return;
     const auto mapping = materials.mappings->read(index);
     surface.mapping_branch = 0u;
-    $if (dot3(surface.raw_ns, surface.ns) < 0.f) {
+    $if (dot(surface.raw_ns, surface.ns) < 0.f) {
         surface.mapping_branch = 4u;
     };
     Var normal = def(surface.ns);
     $if (mapping.normal.count != 0u) {
         const auto encoded =
             texture_value(materials.textures, mapping.normal, surface.uv, surface.footprint_u, surface.footprint_v);
-        const auto local = encoded * 2.f - Float{1.f};
-        const auto tangent = normalized(surface.dpdu);
-        const auto bitangent = normalized(cross3(surface.ns, tangent));
+        const auto local = encoded * 2.f - 1.f;
+        const auto tangent = normalize_safe(surface.dpdu, 1e-30f);
+        const auto bitangent = normalize_safe(cross(surface.ns, tangent), 1e-30f);
         normal = tangent * local.x + bitangent * local.y + surface.ns * local.z;
     };
     $if (mapping.bump.count != 0u) {
@@ -35,7 +35,7 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
             dv = .0005f;
         };
         const auto h = height(surface.uv);
-        const auto uv = def(surface.uv);
+        const Float2 uv = surface.uv;
         const auto u = uv.x, v = uv.y;
         const auto hu = (height(make_float2(u + du, v)) - h) / du;
         const auto hv = (height(make_float2(u, v + dv)) - h) / dv;
@@ -47,21 +47,21 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
             base_dv = surface.uv_dv;
             // Normalize the interpolated shading normal before transforming its derivative.
             normal_du =
-                (normal_du - surface.ns * dot3(surface.ns, normal_du)) * (1.f / surface.normal_interpolation_length);
+                (normal_du - surface.ns * dot(surface.ns, normal_du)) * (1.f / surface.normal_interpolation_length);
             normal_dv =
-                (normal_dv - surface.ns * dot3(surface.ns, normal_dv)) * (1.f / surface.normal_interpolation_length);
+                (normal_dv - surface.ns * dot(surface.ns, normal_dv)) * (1.f / surface.normal_interpolation_length);
             auto forward = [&](Float3 v) {
-                return make_float3(dot3(surface.object_x, v), dot3(surface.object_y, v), dot3(surface.object_z, v));
+                return make_float3(dot(surface.object_x, v), dot(surface.object_y, v), dot(surface.object_z, v));
             };
             auto transpose = [&](Float3 v) {
                 return surface.object_x * v.x + surface.object_y * v.y + surface.object_z * v.z;
             };
             const auto q = transpose(surface.ns);
-            const auto inv_length = 1.f / maximum(sqrt(dot3(q, q)), 1e-20f);
+            const auto inv_length = 1.f / max(sqrt(dot(q, q)), 1e-20f);
             const auto object_normal = q * inv_length;
             auto derivative = [&](Float3 dn) {
                 const auto dq = transpose(dn);
-                return forward((dq - object_normal * dot3(object_normal, dq)) * inv_length);
+                return forward((dq - object_normal * dot(object_normal, dq)) * inv_length);
             };
             offset = forward(object_normal);
             normal_du = derivative(normal_du);
@@ -69,12 +69,12 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
         };
         const auto dpdu = base_du + offset * hu + normal_du * h;
         const auto dpdv = base_dv + offset * hv + normal_dv * h;
-        normal = cross3(dpdu, dpdv);
+        normal = cross(dpdu, dpdv);
     };
-    $if (all(finite3(normal), dot3(normal, normal) > 1e-20f)) {
+    $if (all(finite3(normal), dot(normal, normal) > 1e-20f)) {
         surface.mapping_branch = surface.mapping_branch | 1u;
-        normal = normalized(normal);
-        $if (dot3(normal, surface.ng) < 0.f) {
+        normal = normalize_safe(normal, 1e-30f);
+        $if (dot(normal, surface.ng) < 0.f) {
             normal = -normal;
             surface.mapping_branch = surface.mapping_branch | 2u;
         };

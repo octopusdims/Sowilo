@@ -14,15 +14,15 @@ struct SelectedLight {
 };
 
 inline SelectedLight sample_light_source(const PreparedLightSampler &sampler, Float3 position, UInt raw) {
-    if (!sampler.count) return {UInt{invalid_light_id}, Float{0.f}};
+    if (!sampler.count) return {invalid_light_id, 0.f};
     return std::visit(
         [&](const auto &distribution) -> SelectedLight {
             using Distribution = std::decay_t<decltype(distribution)>;
             if constexpr (std::is_same_v<Distribution, UniformLightDistribution>)
-                return {select_uniform_light(sampler.count, raw), Float{1.f / sampler.count}};
+                return {select_uniform_light(sampler.count, raw), 1.f / sampler.count};
             else if constexpr (std::is_same_v<Distribution, PowerLightDistribution>) {
                 const auto id = light_sampler_detail::sample_power_light(distribution, raw);
-                return {id, Float{distribution.pmf->read(id)}};
+                return {id, distribution.pmf->read(id)};
             } else {
                 const auto selected = light_sampler_detail::sample_bvh_light(distribution, position, raw);
                 return {selected.first, selected.second};

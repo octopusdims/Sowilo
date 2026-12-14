@@ -115,6 +115,9 @@ Json kernel_diagnostics(const runes::PreparationDiagnostics &record, const runes
                     {"shared_array_declarations", m.shared_allocations},
                     {"shared_array_declared_bytes", m.shared_bytes}};
     };
+    Json regions = Json::array();
+    for (const auto &region : prepared.recording_regions)
+        regions.push_back({{"name", region.name}, {"nodes", region.nodes}, {"cpu_ms", region.elapsed_ms}});
     Json sources = Json::array();
     for (const auto &source : expanded.expansion_sources)
         sources.push_back({{"function", source.function},
@@ -154,6 +157,7 @@ Json kernel_diagnostics(const runes::PreparationDiagnostics &record, const runes
         {"recorded", metrics(record.recorded)},
         {"expanded", metrics(expanded.expanded)},
         {"optimized", metrics(prepared.optimized)},
+        {"recording_regions", regions},
         {"expansion_sources", sources},
         {"optimization_passes", passes},
         {"optimization_fallbacks", fallbacks},

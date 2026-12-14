@@ -29,7 +29,7 @@ inline Float3 film_response(const FilmResponse &response, Float3 radiance) {
 inline Float3 spectral_film_response(const FilmResponse &response, const SpectralResources &resources,
                                      Wavelength wavelength, Float radiance) {
     constexpr auto projection_weight = static_cast<float>(spectral_lambda_span_nm / spectral_cie_y_integral);
-    const auto observer = xyz(spectral_observer(resources, wavelength));
+    const auto observer = spectral_observer(resources, wavelength).xyz();
     Var sensor = observer * projection_weight * radiance;
     if (response.scale != 1.f) sensor *= response.scale;
     if (std::isfinite(response.max_component)) {

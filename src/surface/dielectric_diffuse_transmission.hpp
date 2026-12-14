@@ -29,10 +29,9 @@ inline Scatter sample_dielectric_diffuse_transmission(const BsdfParameters &m, c
     $if (component < p) {
         result = sample_dielectric(m, surface, component / p, u, v, mode);
     } $else {
-        result =
-            sample_diffuse_transmission(dielectric_diffuse_detail::diffuse_lobe(m), surface, Float{.5f}, u, v, mode);
+        result = sample_diffuse_transmission(dielectric_diffuse_detail::diffuse_lobe(m), surface, .5f, u, v, mode);
     };
-    const auto sample = def(result);
+    const Scatter sample = result;
     $if (has_measure(sample.pdf, PdfMeasure::Discrete)) {
         result.weight = sample.weight * (1.f / p);
         result.pdf = discrete_pdf(p * sample.pdf.value);
@@ -40,7 +39,7 @@ inline Scatter sample_dielectric_diffuse_transmission(const BsdfParameters &m, c
     $if (has_measure(sample.pdf, PdfMeasure::SolidAngle)) {
         const auto eval = evaluate_dielectric_diffuse_transmission(m, surface, sample.wi, mode);
         $if (has_measure(eval.pdf, PdfMeasure::SolidAngle)) {
-            const auto cosine = absolute(dot3(surface.ns, sample.wi));
+            const auto cosine = abs_preserve_negative_zero(dot(surface.ns, sample.wi));
             result.weight = eval.f * (cosine / eval.pdf.value);
             result.pdf = eval.pdf;
         } $else {

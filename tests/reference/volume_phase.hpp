@@ -19,7 +19,7 @@ class PhaseMixture {
     void add(const ReferenceVolume &v, Float3 local, Float density) {
         const auto coefficient = scattering_at(v, local, density);
         total.store(total.load() + coefficient);
-        proposal_scale.store(maximum(proposal_scale.load(), maximum_component(coefficient)));
+        proposal_scale.store(max(proposal_scale.load(), maximum_component(coefficient)));
         const auto g1 = v.material ? field_scalar(v.phase.g1, local) : Float{v.g};
         if (v.material && v.phase.kind == PhaseKind::DualHg) {
             const auto weight = field_scalar(v.phase.weight, local);

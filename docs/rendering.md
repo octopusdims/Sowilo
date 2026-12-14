@@ -120,7 +120,8 @@ enqueue-to-completion `elapsed_ms`. The old `batch_spp` and `timing.batches`
 fields are removed. `timing.preview_updates` records successful presentation
 completion times relative to sampling and process start.
 Kernel compilation, AS factory calls and first completed submission have
-separate CPU timings; GPU sampling times include uniform transfers. The separate
+separate CPU timings. GPU sampling times cover the entire submission.
+Each dispatch takes its first sample index and count by value. The separate
 `validate_result` stage in checks-enabled builds reads numerical status before
 output, including on cancellation.
 

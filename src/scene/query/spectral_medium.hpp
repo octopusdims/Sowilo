@@ -37,7 +37,7 @@ inline Float spectral_thermal_source(const TableRegion &region, const SpectralCo
 
     Var source = 0.f;
     $if (all(region.has(volume_table::Thermal), absorption_bits != 0u, scale_bits != 0u)) {
-        const auto kelvin = minimum(temperature(), float(maximum_blackbody_temperature));
+        const auto kelvin = min(temperature(), float(maximum_blackbody_temperature));
         $if (kelvin > float(minimum_blackbody_temperature)) {
             // Keep the Wien tail and products representable until the final exp2.
             // CIE Y normalization cancels the spectral film integration divisor.

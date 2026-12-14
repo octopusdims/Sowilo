@@ -13,7 +13,7 @@ inline Float3 runtime_absorption(const MediumDataView &region, Float3 local, Flo
     Var result = region.medium.sigma_a * density;
     $if (region.has(volume_table::Material)) {
         result = runtime_extinction(region, local, density) *
-                 (Float{1.f} - runtime_material_field_value(region.tables, region.material().albedo, local));
+                 (1.f - runtime_material_field_value(region.tables, region.material().albedo, local));
     };
     return result;
 }
@@ -38,7 +38,7 @@ inline Float3 runtime_emission_from_absorption(const MediumDataView &region, Flo
         $if (kelvin > float(minimum_blackbody_temperature)) {
             const auto coordinate =
                 clamp(kelvin * volume_table::blackbody_lut_scale, 0.f, volume_table::blackbody_lut_last);
-            const auto index = cast<std::uint32_t>(minimum(coordinate, volume_table::blackbody_lut_last - 1.f));
+            const auto index = cast<std::uint32_t>(min(coordinate, volume_table::blackbody_lut_last - 1.f));
             const auto fraction = coordinate - cast<float>(index);
             const auto color = region.tables.programs.blackbody->read(index) * (1.f - fraction) +
                                region.tables.programs.blackbody->read(index + 1u) * fraction;
@@ -64,7 +64,7 @@ inline RuntimeCoefficients runtime_coefficients(const MediumDataView &region, Fl
     $if (region.has(volume_table::Material)) {
         const auto albedo = runtime_material_field_value(region.tables, region.material().albedo, local);
         result.scattering = result.extinction * albedo;
-        result.absorption = result.extinction * (Float{1.f} - albedo);
+        result.absorption = result.extinction * (1.f - albedo);
     };
     if (emission)
         $if (region.has(volume_table::Emissive)) {

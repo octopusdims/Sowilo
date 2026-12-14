@@ -15,7 +15,7 @@ inline Float diffuse_reflection_probability(const BsdfParameters &m) {
 inline Evaluation evaluate_diffuse_transmission(const BsdfParameters &m, const Surface &surface, Float3 wi,
                                                 TransportMode mode = TransportMode::Radiance) {
     const auto frame = shading_frame(surface);
-    const auto co = dot3(surface.wo, frame.normal), ci = dot3(wi, frame.normal);
+    const auto co = dot(surface.wo, frame.normal), ci = dot(wi, frame.normal);
     const auto pr = diffuse_reflection_probability(m);
     Var f = runes::float3{};
     Var pdf = 0.f;
@@ -40,7 +40,7 @@ inline Scatter sample_diffuse_transmission(const BsdfParameters &m, const Surfac
         $if (!reflection) {
             local.z = -local.z;
         };
-        const auto wi = normalized(shading_frame(surface).world(local));
+        const auto wi = normalize_safe(shading_frame(surface).world(local), 1e-30f);
         const auto evaluation = evaluate_diffuse_transmission(m, surface, wi, mode);
         result = continuous_scatter(evaluation, surface, wi, ScatterFlags::Reflection);
         $if (all(!reflection, result.pdf.value > 0.f)) {

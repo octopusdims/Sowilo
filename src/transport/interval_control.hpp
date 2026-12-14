@@ -53,7 +53,7 @@ inline void raise_candidate_rate(MajorantRates &result, Var<float> &rate) {
 template <class Region, class Upper>
 inline void accumulate_uniform_varying_control(const Region &region, const Upper &upper, ResidualControlValue &residual,
                                                MajorantRates &rates) {
-    residual.heterogeneous_extinction_control += region.cell(UInt{0u}).residual_control;
+    residual.heterogeneous_extinction_control += region.cell(0u).residual_control;
     const auto rate = maximum_component(upper);
     $if (rate > 0.f) {
         rates.extinction_majorant = next_float_up(rates.extinction_majorant + rate);
@@ -95,8 +95,7 @@ inline void accumulate_uniform_emission(const Region &region, const Ray &ray, Fl
             flags.heterogeneous = true;
         } $else {
             $if (region.has(volume_table::Thermal)) {
-                homogeneous.homogeneous_emission +=
-                    def(runtime_coefficients(region, ray.local(t), Float{1.f}).emission);
+                homogeneous.homogeneous_emission += runtime_coefficients(region, ray.local(t), 1.f).emission;
             } $else {
                 homogeneous.homogeneous_emission += region.medium.emission;
             };

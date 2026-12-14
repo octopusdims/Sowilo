@@ -10,6 +10,9 @@
 #include "transport/segment_result.hpp"
 #include "film/accumulation_sampling.hpp"
 #include "integrator/path_resources.hpp"
+#include "integrator/path_outputs.hpp"
+#include <array>
+#include <optional>
 #include <runes/compute.hpp>
 #include <type_traits>
 
@@ -30,44 +33,97 @@ using namespace sowilo::dsl;
 using Dimension = path_sampling::BounceDimension;
 constexpr unsigned dimension(Dimension d) { return static_cast<unsigned>(d); }
 
-struct PathContext {
-    GeometryResources scene_template;
+// The recording environment owns the resources used to build a path. Output
+// slots are separate so a compiled program can be rebound to another Film.
+struct PathEnvironment {
+    GeometryResources scene;
     PathResources resources;
     RenderSettings settings;
-    std::array<runes::Buffer<runes::float3>, 4> aovs, aov_residuals;
-    runes::Buffer<runes::uint3> counts;
-    runes::Buffer<runes::uint2> direct_counts;
-    runes::Buffer<std::uint32_t> invalid_pixels;
-    runes::Buffer<runes::uint2> spatial_counts;
-    Sampler::DrawObserver sample_observer;
 };
 
-// These aggregates only borrow objects created by trace_paths. Constructing
-// them records no nodes, loads, allocations or sampler draws.
-template <class Color> struct BasicPathStateRefs {
-    const GeometryResources &scene;
-    Sampler &sampler;
-    Var<std::uint32_t> &invalid;
-    Var<std::uint32_t> &medium;
-    Var<std::uint32_t> &bounce;
-    Var<runes::float3> &origin;
-    Var<runes::float3> &direction;
-    Var<Color> &radiance;
-    Var<Color> &throughput;
-    Var<runes::float3> &previous_position;
-    Var<runes::float3> &finite_selection_reference;
-    Var<float> &eta_scale;
-    Var<float> &cone_width;
-    Var<float> &cone_spread;
-    Var<float> &emission_mis_weight;
-    PdfState &previous_pdf;
-    ShadowDiagnostic &debug;
-    const Float &filter_weight;
-    const Float *shutter;
-    const SpectralContext *spectral;
-    Var<std::uint32_t> &previous_light_links;
+struct PathContext {
+    PathEnvironment environment;
+    PathOutputBuffers outputs;
+    Sampler::DrawObserver sample_observer;
+
+    PathContext(const GeometryResources &scene, const PathResources &resources, const RenderSettings &settings,
+                const PathOutputBuffers &outputs = {})
+        : environment{scene, resources, settings}, outputs{outputs} {}
 };
-using PathStateRefs = BasicPathStateRefs<runes::float3>;
+
+// One pixel owns the compensated planes and counters across the whole batch.
+// Disabled diagnostics create no device locals and require no placeholder planes.
+class PixelAccumulator {
+    const PathView &args_;
+    const PathOutputBuffers &outputs_;
+    UInt pixel_;
+    FilmSum sum_;
+    std::optional<Var<std::uint32_t>> numerical_status_;
+    std::array<std::optional<FilmSum>, aov_choices.size()> diagnostics_;
+
+  public:
+    std::optional<volume::VolumeRecords> statistics;
+
+    PixelAccumulator(const PathView &args, const PathOutputBuffers &outputs, UInt pixel);
+    [[nodiscard]] volume::TransmittanceOptions tracking_options() {
+        return {.statistics = statistics ? &statistics->query : nullptr};
+    }
+    void add_aov(unsigned index, Float3 color, Var<std::uint32_t> &invalid);
+    void accumulate(Float3 value, Float weight, const std::optional<ShadowDiagnostic> &debug,
+                    Var<std::uint32_t> &invalid);
+    void commit() const;
+};
+
+// Sample inputs stay immutable over null interfaces. In particular the clipped
+// origin and direction must survive updates of the live path ray.
+struct SampleContext {
+    PixelAccumulator &film;
+    Sampler sampler;
+    std::optional<Float> motion_time;
+    std::optional<SpectralContext> spectrum;
+    Float filter_weight;
+    Float3 clipped_origin, primary_direction;
+    Float cone_width, cone_spread;
+    std::optional<Float> clip_length;
+
+    [[nodiscard]] const Float *shutter() const { return motion_time ? &*motion_time : nullptr; }
+    [[nodiscard]] const SpectralContext *spectral() const { return spectrum ? &*spectrum : nullptr; }
+};
+
+// Own individual positions so helpers can read and write only the fields they use.
+template <class Color> struct PathState {
+    Var<std::uint32_t> invalid = 0u;
+    Var<runes::float3> origin, direction;
+    Var<Color> radiance = Color{}, throughput = Value<Color>{1.f};
+    Var<float> eta_scale = 1.f;
+    Var<std::uint32_t> medium;
+    Var<float> cone_width, cone_spread;
+    Var<runes::float3> previous_position = runes::float3{};
+    Var<std::uint32_t> previous_light_links = ~0u; // Camera visibility includes every light.
+    Var<runes::float3> finite_selection_reference = runes::float3{};
+    PdfState previous_pdf = solid_angle_pdf(0.f);
+    // Angular MIS weights the entire source integral until the next real scatter.
+    Var<float> emission_mis_weight = 1.f;
+    std::optional<ShadowDiagnostic> debug;
+    Var<std::uint32_t> bounce = 0u;
+
+    [[nodiscard]] Bool zero_throughput() const {
+        if constexpr (std::is_same_v<Color, float>)
+            return throughput == 0.f;
+        else
+            return volume::absolute_max_component(throughput) == 0.f;
+    }
+
+    PathState(const PathEnvironment &env, const SampleContext &sample)
+        : origin{sample.clipped_origin}, direction{sample.primary_direction}, medium{env.resources.camera_medium},
+          cone_width{sample.cone_width}, cone_spread{sample.cone_spread} {
+        if ((env.settings.aovs & aov_bit(Aov::Shadow)) && env.scene.accel.valid()) {
+            auto &shadow = debug.emplace();
+            shadow.enabled = true;
+            shadow.boundaries = env.resources.boundaries;
+        }
+    }
+};
 
 // Existing BSDF and light records carry three equal values after spectral
 // evaluation. Transport stores and combines only the sampled scalar.
@@ -78,15 +134,6 @@ template <class Color> auto path_color(Float3 value) {
         return value;
 }
 
-struct PathRecordRefs {
-    volume::QueryStatistics *const &queries;
-    volume::TrackingEventStatistics *const &events;
-    volume::ConnectionStatistics *const &connections;
-    const volume::TransmittanceMethod &method;
-    const volume::TransmittanceOptions &options;
-    std::array<FilmSum, 4> &diagnostic_sums;
-};
-
 void trace_paths(const PathContext &context, PathView args, UInt2 batch);
 inline auto record_path_kernel(const PathContext &context, runes::ThreadgroupSize group) {
     return Kernel2D{[context, group](PathView args, UInt2 batch) {
@@ -96,26 +143,24 @@ inline auto record_path_kernel(const PathContext &context, runes::ThreadgroupSiz
 }
 
 template <class Color>
-void record_volume(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
-                   const Hit &hit, Float ray_limit, const path_sampling::BounceSamples &random,
-                   Var<std::uint32_t> &volume_shadow_seed);
+void record_volume(const PathEnvironment &env, SampleContext &sample, PathState<Color> &path, const Hit &hit,
+                   Float ray_limit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
 template <class Color>
-void record_surface(const PathContext &context, const PathRecordRefs &record, const BasicPathStateRefs<Color> &state,
-                    const Hit &hit, const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
+void record_surface(const PathEnvironment &env, SampleContext &sample, PathState<Color> &path, const Hit &hit,
+                    const path_sampling::BounceSamples &random, Var<std::uint32_t> &volume_shadow_seed);
 
 Float roulette_survival(Float3 throughput, Float eta_scale);
 Float roulette_survival(Float throughput, Float eta_scale);
 
 // The first decision follows the third scattering event.
 template <class Color>
-inline void apply_path_roulette(const Var<std::uint32_t> &bounce, const path_sampling::BounceSamples &random,
-                                Var<Color> &throughput, const Var<float> &eta_scale) {
-    $if (bounce + 1u >= 3u) {
-        const auto survival = roulette_survival(throughput, eta_scale);
+inline void apply_path_roulette(PathState<Color> &path, const path_sampling::BounceSamples &random) {
+    $if (path.bounce + 1u >= 3u) {
+        const auto survival = roulette_survival(path.throughput, path.eta_scale);
         $if (random[dimension(Dimension::roulette)] >= survival) {
             $break;
         };
-        throughput *= 1.f / survival;
+        path.throughput *= 1.f / survival;
     };
 }
 

@@ -23,7 +23,6 @@ inline Pdf selected_light_pdf(const Pdf &conditional, Float pmf) {
     };
     return solid_angle_pdf(density);
 }
-inline Pdf selected_light_pdf(const Pdf &conditional, float pmf) { return selected_light_pdf(conditional, Float{pmf}); }
 
 inline Pdf checked_light_area_pdf(const Pdf &area, Float distance_squared, Float cosine, Var<std::uint32_t> &invalid) {
     Var density = 0.f;
@@ -40,7 +39,7 @@ struct DirectLightSample {
     // Classification of the selected source, independent of receiver validity.
     Var<bool> finite = false;
     Var<runes::float3> wi = runes::float3{}, radiance = runes::float3{};
-    PdfState pdf = solid_angle_pdf(Float{0.f});
+    PdfState pdf = solid_angle_pdf(0.f);
     RayState shadow;
     // Area endpoint for texture coverage; t is the unoffset world distance.
     HitState endpoint;
@@ -57,17 +56,17 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
     DirectLightSample result;
     if (!lights.count) return result;
     if (spectral) result.source_support.emplace(false);
-    const auto selected = sample_light_source(sampler, Float3{reference.position}, selection);
+    const auto selected = sample_light_source(sampler, reference.position, selection);
     const auto source = lights.references->read(selected.id);
     auto area = [&] {
         result.finite = true;
         const auto light = sample_area(lights.area, scene, source.y, u, v, shutter);
-        const auto delta = light.position - Float3{reference.position};
-        const auto distance_squared = dot3(delta, delta);
+        const auto delta = light.position - reference.position;
+        const auto distance_squared = dot(delta, delta);
         SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
         $if (all(distance_squared > 0.f, isfinite(distance_squared))) {
             const auto wi = delta * (1.f / sqrt(distance_squared));
-            const auto cosine = dot3(light.normal, -wi);
+            const auto cosine = dot(light.normal, -wi);
             $if (any(light.double_sided, cosine > 0.f)) {
                 result.valid = true;
                 result.wi = wi;
@@ -80,10 +79,10 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                 result.endpoint = light.hit;
                 result.endpoint.t = sqrt(distance_squared);
                 result.pdf = selected_light_pdf(
-                    checked_light_area_pdf(light.pdf, distance_squared, absolute(cosine), invalid), selected.pmf);
-                result.shadow =
-                    area_shadow_ray(Float3{reference.position}, Float3{reference.ng}, light.position, light.normal, wi,
-                                    Float3{reference.position_error}, light.position_error, light.traversal_error);
+                    checked_light_area_pdf(light.pdf, distance_squared, abs_preserve_negative_zero(cosine), invalid),
+                    selected.pmf);
+                result.shadow = area_shadow_ray(reference.position, reference.ng, light.position, light.normal, wi,
+                                                reference.position_error, light.position_error, light.traversal_error);
             };
         };
     };
@@ -97,9 +96,8 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
         } else
             result.radiance = light.radiance;
         result.pdf = selected_light_pdf(light.pdf, selected.pmf);
-        result.shadow = Ray{offset_ray_origin(Float3{reference.position}, Float3{reference.ng}, light.wi,
-                                              Float3{reference.position_error}),
-                            light.wi, Float{0.f}, Float{ray_max}};
+        result.shadow = Ray{offset_ray_origin(reference.position, reference.ng, light.wi, reference.position_error),
+                            light.wi, 0.f, ray_max};
     };
     if (lights.area.count)
         $if (source.x == static_cast<std::uint32_t>(LightKind::Area)) {
@@ -114,7 +112,7 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
             const auto id = source.y;
             const auto p = lights.analytic_position->read(id), d = lights.analytic_direction->read(id);
             std::optional<Value<runes::uint2>> spectrum;
-            const auto intensity = [&] {
+            const auto intensity = [&]() -> Float4 {
                 const auto value = lights.analytic_intensity->read(id);
                 if (!spectral) return value;
                 *result.source_support = true;
@@ -127,27 +125,27 @@ sample_light(const LightResources &lights, const PreparedLightSampler &sampler, 
                                                                spectral->wavelength);
                     sampled = pack(Float3{power}, value.w);
                 };
-                return def(sampled);
+                return sampled;
             }();
             const auto kind = p.w;
             result.pdf = discrete_pdf(selected.pmf);
             sample_analytic_light(
-                kind, p, d, intensity, [&] { return Float3{reference.position}; },
+                kind, p, d, intensity, [&]() -> Float3 { return reference.position; },
                 {result.valid, result.finite, result.wi, result.radiance},
                 [&](Float distance2) {
                     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance2));
                 },
                 [&] {
-                    result.shadow = Ray{offset_ray_origin(Float3{reference.position}, Float3{reference.ng}, result.wi,
-                                                          Float3{reference.position_error}),
-                                        result.wi, Float{0.f}, Float{ray_max}};
+                    result.shadow =
+                        Ray{offset_ray_origin(reference.position, reference.ng, result.wi, reference.position_error),
+                            result.wi, 0.f, ray_max};
                 },
                 [&] {
-                    const auto origin = offset_ray_origin(Float3{reference.position}, Float3{reference.ng}, result.wi,
-                                                          Float3{reference.position_error});
-                    const auto connection = xyz(p) - origin;
-                    const auto distance = sqrt(dot3(connection, connection));
-                    result.shadow = Ray{origin, connection * (1.f / distance), Float{0.f}, next_float_down(distance)};
+                    const auto origin =
+                        offset_ray_origin(reference.position, reference.ng, result.wi, reference.position_error);
+                    const auto connection = p.xyz() - origin;
+                    const auto distance = sqrt(dot(connection, connection));
+                    result.shadow = Ray{origin, connection * (1.f / distance), 0.f, next_float_down(distance)};
                 });
             if (spectral) {
                 // Reconstruction is homogeneous in RGB. Applying it after the
@@ -210,9 +208,9 @@ inline DirectLightSample sample_volume_light(const LightResources &lights, const
 }
 inline Pdf environment_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler, Float3 reference,
                                  Float3 direction) {
-    if (!lights.environment.enabled) return solid_angle_pdf(Float{0.f});
+    if (!lights.environment.enabled) return solid_angle_pdf(0.f);
     return selected_light_pdf(environment_pdf(lights.environment, direction),
-                              light_source_pmf(sampler, UInt{lights.environment_id}, reference));
+                              light_source_pmf(sampler, lights.environment_id, reference));
 }
 inline Float3 surface_radiance(const LightResources &lights, const GeometryResources &scene, const Hit &hit,
                                Float3 toward, const runes::Float *shutter = nullptr,
@@ -222,17 +220,17 @@ inline Float3 surface_radiance(const LightResources &lights, const GeometryResou
 inline Pdf surface_light_pdf(const LightResources &lights, const PreparedLightSampler &sampler,
                              const GeometryResources &scene, const Hit &hit, const Surface &surface, Float3 reference,
                              Float3 selection_reference, Var<std::uint32_t> &invalid) {
-    PdfState result{solid_angle_pdf(Float{0.f})};
+    PdfState result{solid_angle_pdf(0.f)};
     if (!lights.area.count) return result;
     const auto triangle = area_id(lights.area, hit);
     const auto delta = surface.position - reference;
-    const auto distance_squared = dot3(delta, delta);
+    const auto distance_squared = dot(delta, delta);
     SOWILO_NUMERICAL_FAILURE_IF(invalid, NumericalFailure::PathArithmetic, !isfinite(distance_squared));
     $if (all(triangle != ~0u, distance_squared > 0.f, isfinite(distance_squared))) {
         const auto toward_reference = -delta * (1.f / sqrt(distance_squared));
         const auto conditional =
             checked_light_area_pdf(area_pdf(lights.area.inverse_area->read(triangle)), distance_squared,
-                                   absolute(dot3(surface.ng, toward_reference)), invalid);
+                                   abs_preserve_negative_zero(dot(surface.ng, toward_reference)), invalid);
         result = selected_light_pdf(
             conditional, light_source_pmf(sampler, lights.triangle_lights->read(triangle), selection_reference));
     };

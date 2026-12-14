@@ -21,10 +21,16 @@ language rules. Include `core/shader.hpp` in files using device control flow
 and link the `sowilo_shader` interface in the target that exposes those headers.
 
 - Use `Float`, `Float3`, `UInt` and `Bool` for immutable device values.
-  Use `Var sum = 0.f` for mutable locals. A typed value initialized from a
-  variable captures its value at that point.
+  Use `Var sum = 0.f` for mutable locals.
+- Pass matching literals and expressions directly to typed arguments and
+  record fields, for example `Ray{path.origin, path.direction, 0.f, limit}`.
+  Use a typed value when a snapshot must outlive an update to a variable.
 - Assign fields directly and use compound updates. A copied component
   such as `const auto z = wi.z` stays fixed when `wi.z` changes.
+- Use Runes `min`, `max`, `clamp`, `dot`, `cross` and `abs`. In transport
+  code, `normalize_safe(v, 1e-30f)` floors the **squared** length before
+  taking its square root. Use `abs_preserve_negative_zero` only where the
+  sign of a zero input must survive the operation.
 - Use host `if` for recording-time choices and `$if` for device conditions.
   Terminate the complete device block with a semicolon. A loop condition
   must read its changing state inside `$while`.
@@ -82,6 +88,8 @@ The source is grouped by rendering functionality: `core`, `camera`, `geometry`,
 created and used through Runes. Algorithmic helpers remain independent of the
 mega-kernel's path state and scheduling.
 
+## Program reuse and output bindings
+
 The host Device shares a bounded `RenderPrograms` library among copies.
 `renderer/programs.cpp` and `geometry_bindings.cpp` project a scene to a
 `RenderBindings` resource table plus a `KernelSpecialization`. The key includes
@@ -103,6 +111,15 @@ sample range by value and the shader reads dimensions from the dispatch.
 Primary AOV and display use their own programs. Exposure changes and varying
 image dimensions do not require recording.
 
+The path kernel writes beauty through `PathArgs` and binds optional planes
+through `PathOutputBuffers`. `PathOutputLayout::visit` gives allocation,
+validation and binding the same slot order. The renderer retains its scene
+slots and an unbound copy of the program. [Replacing the Film and its
+diagnostics](sampling-and-film.md#replacing-path-outputs) binds the new
+slots directly, even after the shared cache evicts that specialization.
+Changing the requested AOV mask or statistics layout selects another
+specialization when constructing a renderer.
+
 The render record reports `program_cache_hit` and `program_cache_lookup_cpu_ms`
 under kernel preparation. A cache hit leaves compilation stages absent or
 zero. Each row in `timing.submissions` has `dispatch_count`, `dependency_count`
@@ -110,13 +127,28 @@ and `submit_cpu_ms`. The last field measures host time spent submitting the
 encoded work. The broader `cpu_ms` includes the wait until the batch result
 is published. `gpu_ms` is absent on devices without GPU timestamps.
 
-Within `integrator/`, `path_tracing.cpp`
-records the sample/bounce loop and accumulation; `path_volume.cpp` and
-`path_surface.cpp` record its medium and surface branches. Their private
-declarations stay in `path_tracing.hpp` beside the implementations. Borrowed
-state aggregates record no DSL operations, and ordinary C++ calls across these
-translation units use the same active Runes builder. Recording count follows
-kernel construction and host calls, not whether code resides in a header.
+## Path tracing state
+
+In [`integrator/path_tracing.hpp`](../src/integrator/path_tracing.hpp),
+`PathContext` separates the scene, prepared resources and settings in
+`PathEnvironment` from the output slots and optional sampler observer.
+`path_tracing.cpp` records the loops. The scope of each object determines
+which values survive the next iteration.
+
+| Scope | Object | State |
+| --- | --- | --- |
+| One pixel in one dispatch | `PixelAccumulator` | Loads beauty and requested AOV sums and residuals, numerical status and enabled counters. Commits them once after the sample loop. |
+| One camera sample | `SampleContext` | Advances the sampler and retains the filter weight, primary ray, clipping data and optional shutter time and wavelength. |
+| One path through all bounces | `PathState<Color>` | Owns the mutable ray, medium, cone, throughput, radiance, previous sampling information and bounce count. RGB uses `runes::float3` and spectral transport uses `float`. |
+
+`record_volume` and `record_surface` receive the same path by reference.
+Its fields are individual device locals. C++ helpers record their reads
+and writes with the active Runes builder. The primary ray in `SampleContext`
+stays fixed when an interface changes the live ray, so the camera far plane
+still applies through null crossings. The depth limit counts real scattering
+events and leaves a terminal ray for emission or environment evaluation.
+
+## Surface transport
 
 `surface/material_kind.hpp` defines the shared material enumeration and
 `material_tag` conversion used for both upload and device dispatch. Keep Mix
@@ -132,6 +164,8 @@ knowing about layers or BSDFs. The material API returns complete sample weights,
 separate event measures and optional MIS densities; the integrator owns the
 complementary light weights and external scene-medium changes. See
 [layered transport](layered-materials.md) for the estimators and validation.
+
+## Project layout and tests
 
 The root `CMakeLists.txt` keeps project options and dependency discovery.
 `src/CMakeLists.txt` defines the shared source/configuration contract; each

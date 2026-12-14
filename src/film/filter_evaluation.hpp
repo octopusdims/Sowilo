@@ -16,7 +16,7 @@ inline void evaluate_filter_positive(const FilterSettings &s, Float x, Var<float
     }
     if (s.kind == FilterKind::Gaussian) {
         const auto q = s.alpha * s.radius * s.radius;
-        const auto relative = x / s.radius, h = maximum(1.f - relative * relative, 0.f), t = q * h;
+        const auto relative = x / s.radius, h = max(1.f - relative * relative, 0.f), t = q * h;
         Var factor = 0.f;
         $if (t < .01f) {
             factor = h * (1.f - t * (.5f - t * (1.f / 6.f - t / 24.f)));
@@ -37,7 +37,7 @@ inline void evaluate_filter_positive(const FilterSettings &s, Float x, Var<float
 }
 inline Float filter_value(const FilterSettings &settings, Float coordinate) {
     validate_filter(settings);
-    const auto x = absolute(coordinate);
+    const auto x = abs_preserve_negative_zero(coordinate);
     Var value = 0.f;
     $if (x < settings.radius) {
         evaluate_filter_positive(settings, x, value);

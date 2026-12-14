@@ -240,7 +240,7 @@ void independent_cursor_test(Device &device) {
                                          preserved.emission.load() - unrelated.emission.load());
         out.write(id * fields + 14u,
                   make_float3(cast<float>(stats.intervals.load()), cast<float>(stats.extinction_queries.load()),
-                              minimum(forward_interval.end.load() - 14.25f, backward_interval.end.load() - .25f)));
+                              min(forward_interval.end.load() - 14.25f, backward_interval.end.load() - .25f)));
         out.write(id * fields + 15u, reset_legacy.extinction.load() - values.extinction.load() +
                                          reset_legacy.emission.load() - values.emission.load());
     };

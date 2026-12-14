@@ -58,8 +58,8 @@ inline Scatter null_scatter() { return {}; }
 inline Scatter continuous_scatter(const Evaluation &evaluation, const Surface &surface, Float3 wi, ScatterFlags flags) {
     Var result = null_scatter();
     $if (has_measure(evaluation.pdf, PdfMeasure::SolidAngle)) {
-        result = Scatter{wi, evaluation.f * (absolute(dot3(surface.ns, wi)) / evaluation.pdf.value), evaluation.pdf,
-                         static_cast<std::uint32_t>(flags)};
+        result = Scatter{wi, evaluation.f * (abs_preserve_negative_zero(dot(surface.ns, wi)) / evaluation.pdf.value),
+                         evaluation.pdf, static_cast<std::uint32_t>(flags)};
     };
     return result;
 }
@@ -76,7 +76,7 @@ inline Scatter discrete_scatter(Float3 wi, Float3 coefficient, Float probability
     return result;
 }
 inline Scatter discrete_scatter(Float3 wi, Float3 coefficient, Float probability, ScatterFlags flags) {
-    return discrete_scatter(wi, coefficient, probability, flags, Float{1.f});
+    return discrete_scatter(wi, coefficient, probability, flags, 1.f);
 }
 
 enum class TransportMode { Radiance, Importance };
@@ -84,16 +84,16 @@ enum class TransportMode { Radiance, Importance };
 // Reflection must remain on the same side of the actual triangle. A tilted
 // shading normal can otherwise turn a reflection into geometric transmission.
 inline Bool reflection_hemisphere(const Surface &surface, Float3 wi) {
-    const auto outgoing = dot3(surface.ng, surface.wo);
-    const auto incoming = dot3(surface.ng, wi);
+    const auto outgoing = dot(surface.ng, surface.wo);
+    const auto incoming = dot(surface.ng, wi);
     return any(all(outgoing > 0.f, incoming > 0.f), all(outgoing < 0.f, incoming < 0.f));
 }
 
 // Transmission must cross the actual triangle.
 // A tilted shading normal can otherwise turn a transmission into geometric reflection.
 inline Bool transmission_hemisphere(const Surface &surface, Float3 wi) {
-    const auto outgoing = dot3(surface.ng, surface.wo);
-    const auto incoming = dot3(surface.ng, wi);
+    const auto outgoing = dot(surface.ng, surface.wo);
+    const auto incoming = dot(surface.ng, wi);
     return any(all(outgoing > 0.f, incoming < 0.f), all(outgoing < 0.f, incoming > 0.f));
 }
 
@@ -101,7 +101,7 @@ inline Bool transmission_hemisphere(const Surface &surface, Float3 wi) {
 // normals remain unmodified for the transport correction below.
 inline Frame shading_frame(const Surface &surface) {
     Var normal = surface.ns;
-    $if (dot3(normal, surface.wo) < 0.f) {
+    $if (dot(normal, surface.wo) < 0.f) {
         normal = -normal;
     };
     return Frame{normal};
@@ -110,10 +110,10 @@ inline Frame shading_frame(const Surface &surface) {
 inline Frame microfacet_frame(const Surface &surface, const BsdfParameters &m) {
     auto frame = shading_frame(surface);
     $if (all(m.alpha_v >= 0.f, m.alpha_v != m.alpha)) {
-        const auto tangent = surface.dpdu - frame.normal * dot3(surface.dpdu, frame.normal);
-        $if (dot3(tangent, tangent) > 1e-20f) {
-            frame.tangent = normalized(tangent);
-            frame.bitangent = cross3(frame.normal, frame.tangent);
+        const auto tangent = surface.dpdu - frame.normal * dot(surface.dpdu, frame.normal);
+        $if (dot(tangent, tangent) > 1e-20f) {
+            frame.tangent = normalize_safe(tangent, 1e-30f);
+            frame.bitangent = cross(frame.normal, frame.tangent);
         };
     };
     return frame;
@@ -127,10 +127,10 @@ inline Float alpha_y(const BsdfParameters &m) {
 }
 
 inline Float shading_correction(const Surface &surface, Float3 wi, TransportMode mode = TransportMode::Radiance) {
-    auto wo_ng = absolute(dot3(surface.wo, surface.ng));
-    auto wi_ng = absolute(dot3(wi, surface.ng));
-    auto wo_ns = absolute(dot3(surface.wo, surface.ns));
-    auto wi_ns = absolute(dot3(wi, surface.ns));
+    auto wo_ng = abs_preserve_negative_zero(dot(surface.wo, surface.ng));
+    auto wi_ng = abs_preserve_negative_zero(dot(wi, surface.ng));
+    auto wo_ns = abs_preserve_negative_zero(dot(surface.wo, surface.ns));
+    auto wi_ns = abs_preserve_negative_zero(dot(wi, surface.ns));
     Var result = 0.f;
     $if (all(wo_ng > 0.f, wi_ng > 0.f, wo_ns > 0.f, wi_ns > 0.f)) {
         if (mode == TransportMode::Importance) {

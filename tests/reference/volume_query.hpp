@@ -44,8 +44,8 @@ class MediumRayQuery {
             if (!volume_has_scattering(v) || (v.grid && v.density_scale == 0.f)) continue;
             if_(ray->intersects.load(), [&] {
                 result.valid.store(true);
-                result.begin.store(minimum(result.begin.load(), ray->enter.load()));
-                result.end.store(maximum(result.end.load(), ray->exit.load()));
+                result.begin.store(min(result.begin.load(), ray->enter.load()));
+                result.end.store(max(result.end.load(), ray->exit.load()));
             });
         }
         if_(!result.valid.load(), [&] { result.begin.store(0.f); });

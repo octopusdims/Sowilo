@@ -10,7 +10,7 @@ struct AnalyticSampleOutput {
     Var<bool> &valid, &finite;
     Var<runes::float3> &wi, &radiance;
 };
-inline Pdf analytic_light_pdf() { return discrete_pdf(Float{1.f}); }
+inline Pdf analytic_light_pdf() { return discrete_pdf(1.f); }
 // Packed position.w stores kind, direction.w/ intensity.w store cone cosines.
 // Endpoint callbacks allow callers to attach visibility without coupling light
 // physics to surface offsets, scene queries or path diagnostics.
@@ -20,19 +20,19 @@ inline void sample_analytic_light(Float kind, Float4 p, Float4 d, Float4 intensi
                                   InfiniteEndpoint &&infinite_endpoint, FiniteEndpoint &&finite_endpoint) {
     $if (kind == float(AnalyticLightKind::Directional)) {
         result.valid = true;
-        result.wi = -xyz(d);
-        result.radiance = xyz(intensity);
+        result.wi = -d.xyz();
+        result.radiance = intensity.xyz();
         infinite_endpoint();
     } $else {
         result.finite = true;
-        const auto delta = xyz(p) - position();
-        const auto distance2 = dot3(delta, delta);
+        const auto delta = p.xyz() - position();
+        const auto distance2 = dot(delta, delta);
         check_distance(distance2);
         $if (all(distance2 > 0.f, isfinite(distance2))) {
             result.wi = delta * (1.f / sqrt(distance2));
             Var falloff = 1.f;
             $if (kind == float(AnalyticLightKind::Spot)) {
-                const auto cosine = dot3(-result.wi, xyz(d));
+                const auto cosine = dot(-result.wi, d.xyz());
                 $if (intensity.w == d.w) {
                     falloff = 0.f;
                     $if (cosine >= d.w) {
@@ -44,7 +44,7 @@ inline void sample_analytic_light(Float kind, Float4 p, Float4 d, Float4 intensi
                 };
             };
             result.valid = falloff > 0.f;
-            result.radiance = xyz(intensity) * (falloff / distance2);
+            result.radiance = intensity.xyz() * (falloff / distance2);
             finite_endpoint();
         };
     };

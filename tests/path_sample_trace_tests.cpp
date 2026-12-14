@@ -41,7 +41,7 @@ void run_trace(Device &device, const HostScene &host, bool native, const Trace &
     auto sums = require(device.create_buffer<float3>(std::vector<float3>(1)));
     path_tracing::PathContext context{scene, resources, settings};
     auto residuals = require(device.create_buffer<float3>(std::vector<float3>(1)));
-    context.invalid_pixels = require(device.create_buffer<unsigned>(std::vector<unsigned>(1)));
+    context.outputs.invalid_pixels = require(device.create_buffer<unsigned>(std::vector<unsigned>(1)));
     auto result = device.create_buffer<uint2>(129);
     const auto &cam = resources.camera_settings;
     path_tracing::PathArgs args{sums, residuals, resources.camera, cam.velocity,

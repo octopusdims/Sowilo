@@ -15,22 +15,22 @@ struct PhaseFirstMoment {
     Bool valid;
 };
 inline Float rayleigh_phase(Float3 incoming, Float3 outgoing) {
-    const auto c = clamp(dot3(incoming, outgoing), -1.f, 1.f);
+    const auto c = clamp(dot(incoming, outgoing), -1.f, 1.f);
     return (3.f / (16.f * pi)) * (1.f + c * c);
 }
 inline Float3 sample_rayleigh(Float3 incoming, Float u, Float v) {
     // Invert c^3+3c=8u-4. Using |2u-1| avoids subtracting close
     // positive terms inside the cube root, including the CDF endpoints.
     const auto t = 2.f * u - 1.f;
-    const auto x = 2.f * absolute(t);
+    const auto x = 2.f * abs_preserve_negative_zero(t);
     const auto a = pow(x + sqrt(x * x + 1.f), 1.f / 3.f);
     Var cosine = a - 1.f / a;
     $if (t < 0.f) {
         cosine = -cosine;
     };
     const auto c = clamp(cosine, -1.f, 1.f);
-    const auto s = sqrt(maximum(1.f - c * c, 0.f)), phi = 2.f * pi * v;
-    return normalized(Frame{incoming}.world(make_float3(s * cos(phi), s * sin(phi), c)));
+    const auto s = sqrt(max(1.f - c * c, 0.f)), phi = 2.f * pi * v;
+    return normalize_safe(Frame{incoming}.world(make_float3(s * cos(phi), s * sin(phi), c)), 1e-30f);
 }
 inline Float evaluate_phase(const PhaseClosure &closure, Float3 incoming, Float3 outgoing) {
     return dispatch(

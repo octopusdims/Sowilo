@@ -33,7 +33,7 @@ class RuntimeRayQueryState {
                  cached_distance < entry_end)) {
             cached_end = entry_end;
             $for (i, count) {
-                cached_end = minimum(cached_end, cached_rays.read(i).exit);
+                cached_end = min(cached_end, cached_rays.read(i).exit);
             };
         };
     }
@@ -132,15 +132,15 @@ class RuntimeRayQueryState {
                 // source-only frames elided by an extinction-only query. The
                 // tracker still receives its original contributing entry.
                 $if (all(!geometry_failed_, ray.intersects, ray.enter > t)) {
-                    certified_end = minimum(certified_end, ray.enter);
+                    certified_end = min(certified_end, ray.enter);
                 };
                 $if (all(!geometry_failed_, ray.intersects, contributes(ray.region), ray.enter > t)) {
-                    result = minimum(result, ray.enter);
+                    result = min(result, ray.enter);
                 };
             },
             bounds_tests, leaf_visits, &result);
         entry_begin = certified_begin;
-        entry_end = minimum(certified_end, result);
+        entry_end = min(certified_end, result);
         entry_limit = limit;
         entry_next = result;
         entry_ready = true;
@@ -224,7 +224,7 @@ class RuntimeRayQueryState {
             // Reuse only its covered range; a larger limit or a backwards query
             // before entry_begin performs the original traversal again.
             $if (all(entry_ready, t >= entry_begin, t < entry_end, limit <= entry_limit)) {
-                result = minimum(result, entry_next);
+                result = min(result, entry_next);
             } $else {
                 search_next_entry(t, limit, result, bounds_tests, leaf_visits);
             };

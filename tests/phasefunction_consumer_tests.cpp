@@ -27,7 +27,7 @@ int main() {
                 const auto sample = volume::sample_phase(p, incoming, component, u, v);
                 const auto moment = volume::phase_first_moment(p, incoming);
                 out.write(c * count + i, make_float4(volume::evaluate_phase(p, incoming, direction),
-                    volume::phase_pdf(p, incoming, direction).value, dot3(incoming, sample),
+                    volume::phase_pdf(p, incoming, direction).value, dot(incoming, sample),
                     extract<2>(moment.direction)));
             }
         };

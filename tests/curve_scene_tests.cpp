@@ -181,7 +181,7 @@ void surface_derivatives(const Device &device) {
             const auto surface = surface_interaction(geometry, hit, ray, Float{.01f}, true);
             output.write(i * 3u, pack(surface.ng, extract<0>(hit.barycentrics)));
             output.write(i * 3u + 1u, pack(surface.position, cast<float>(hit.instance_index)));
-            output.write(i * 3u + 2u, pack(surface.dpdu, dot3(surface.ns, surface.dpdu)));
+            output.write(i * 3u + 2u, pack(surface.dpdu, dot(surface.ns, surface.dpdu)));
         });
     };
     const auto pipeline = require(device.compile(kernel));
