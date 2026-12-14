@@ -230,7 +230,7 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
                 Var wi = -surface.wo;
                 Var transport_eta = 1.f;
                 const auto sin2 = max(1.f - co * co, 0.f) / (eta * eta);
-                $if (any(m.principled.thin, sin2 < 1.f)) {
+                $if (any(m.principled.thin, eta == 1.f, sin2 < 1.f)) {
                     $if (all(!m.principled.thin, eta != 1.f)) {
                         const auto ct = sqrt(max(1.f - sin2, 0.f));
                         wi = normalize_safe(

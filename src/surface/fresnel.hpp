@@ -9,7 +9,10 @@ inline Float dielectric_fresnel(Float cosine, Float eta) {
     auto c = clamp(cosine, 0.f, 1.f);
     auto sin2_t = max(1.f - c * c, 0.f) / (eta * eta);
     Var result = 1.f;
-    $if (sin2_t < 1.f) {
+    // Matched indices have no Fresnel reflection, even if sin² rounds to one.
+    $if (eta == 1.f) {
+        result = 0.f;
+    } $elif (sin2_t < 1.f) {
         auto ct = sqrt(max(1.f - sin2_t, 0.f));
         auto parallel = (eta * c - ct) / max(eta * c + ct, 1e-20f);
         auto perpendicular = (c - eta * ct) / max(c + eta * ct, 1e-20f);

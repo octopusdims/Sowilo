@@ -181,6 +181,15 @@ void contracts(Device &device) {
             queries.push_back(q);
         }
     }
+    // At grazing incidence FP32 can round 1 - cos^2 to one even at matched IOR.
+    const auto grazing_start = queries.size();
+    for (bool thin : {false, true}) {
+        auto q = models[8];
+        q.material.principled.thin = thin;
+        q.surface.wo = {1.f, 0.f, 1e-4f};
+        q.random[0] = .75f;
+        queries.push_back(q);
+    }
     // Four independent quadrature/statistics checks include null proposals.
     const auto statistical_start = queries.size();
     const std::array<unsigned, 4> indices{0, 1, 3, 4};
@@ -189,6 +198,11 @@ void contracts(Device &device) {
         auto q = models[index]; q.random = {uniform(), uniform(), uniform()}; queries.push_back(q);
     }
     const auto results = execute(device, queries);
+    for (auto n = grazing_start; n < statistical_start; ++n) {
+        const auto &s = results[n].sample;
+        check(s.pdf.measure == unsigned(sowilo::PdfMeasure::Discrete) && (s.flags & 2u),
+              "index-matched grazing ray must transmit");
+    }
     for (unsigned n = 0; n < queries.size(); ++n) {
         const auto &q = queries[n]; const auto &r = results[n];
         for (bool importance : {false, true}) {
