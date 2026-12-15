@@ -12,7 +12,7 @@
   sudo apt-get install ninja-build g++-14 libx11-dev libxrandr-dev libxinerama-dev \
     libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols
   ```
-- **macOS:** macOS 26+ and Xcode 26+ (Sowilo uses floating-point `std::from_chars` and `std::jthread`).
+- **macOS:** macOS 26+ and Xcode 26+ for floating-point `std::from_chars` and `std::jthread`. All macOS presets require Ninja.
 
 ## Presets
 
@@ -82,7 +82,7 @@ cmake --build build/cpu --config Release --parallel 4
 ```
 
 Runtime behavior:
-- Select with `--backend cpu` (or omit `--backend` to fall back to CPU automatically if no supported GPU is found). Control thread count with `--cpu-threads N` (`0` = hardware concurrency).
+- Use `--backend cpu` to select CPU explicitly. With `SOWILO_ENABLE_CPU=ON`, CPU is the last candidate in [automatic backend selection](rendering.md#backend-selection). Control thread count with `--cpu-threads N` (`0` = hardware concurrency).
 - Barrier-free kernels without private arrays auto-vectorize to the host ISA width (**16** AVX-512, **8** AVX2, **4** SSE2/NEON) and issue matching Embree packet queries (`rtcIntersect4/8/16`). Kernels with private arrays (such as volumes or layered walks) stay scalar. Both `cpu_selected_vector_width` and `cpu_effective_vector_width` are recorded in render JSON.
 - Sowilo compiles fresh per process (does not enable Runes' disk object cache) with `fast_math = false`.
 - `--preview` renders through the same `Display` kernel and presents RGBA8 frames via `Runes::GUI` (GDI on Windows, X11/Wayland `wl_shm` on Linux).

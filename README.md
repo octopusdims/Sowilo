@@ -23,7 +23,7 @@ Sowilo is a personal toy path tracer for surfaces and volumes, supporting both R
 Requires Git, CMake 3.25+, Python 3 (plus NumPy for tests), and a C++23 compiler:
 - **Windows:** Visual Studio 2022+ with C++ tools and Windows SDK.
 - **Linux:** Ninja, GCC 14 (or C++23 Clang), and the X11/Wayland dev packages in [Building Sowilo](docs/building.md).
-- **macOS:** macOS 26+ and Xcode 26+.
+- **macOS:** macOS 26+, Xcode 26+, and Ninja for the CMake presets.
 
 Clone with submodules and build using your platform preset (`windows`, `linux`, or `macos`):
 
@@ -46,9 +46,11 @@ Run from the repository root (`build/linux/sowilo`, `build/macos/sowilo`, or `bu
 ./build/linux/sowilo scenes/cornell_box/scene.json --size 640 640 --spp 256 --depth 8 --film png --path out/cornell
 ```
 
-By default Sowilo picks the first compiled backend in `metal` → `vulkan` → `cpu` order, writes the beauty image plus a `sowilo.render` JSON record under `out/<name>/`, and saves completed samples cleanly if you press Ctrl+C or close the preview window.
+By default, Sowilo tries the backends included in your build in `metal` → `vulkan` → `cpu` order. It moves on only if a backend is unavailable or unsupported, or if its device lacks ray tracing. Other device creation errors stop the render.
 
-- Pass `--backend vulkan|metal|cpu` to choose explicitly.
+Sowilo writes the beauty image and a `sowilo.render` JSON record under `out/<name>/`. If you press Ctrl+C or close the preview window, it saves completed samples.
+
+- Pass `--backend vulkan|metal|cpu` to use only that backend, with no fallback.
 - Pass `--preview` to watch progressive rendering in a native window.
 - Pass `--validate scene.json` to check scene syntax and references without touching a GPU.
 - Run `sowilo --help-all` or see [Rendering & CLI](docs/rendering.md) for the complete flag list.

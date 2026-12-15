@@ -15,7 +15,7 @@ Options can appear before or after the scene path; repeated scalar options use t
 
 | Option | Values / Default | Purpose |
 | --- | --- | --- |
-| `--backend` | `auto` (default), `vulkan`, `metal`, `cpu` | Backend selection (`auto` tries Metal → Vulkan → CPU; an explicit unavailable backend fails) |
+| `--backend` | `auto` (default), `vulkan`, `metal`, `cpu` | [Try backends in order](#backend-selection) or select one explicitly without fallback |
 | `--cpu-threads` | `N` (`0` = automatic) | Worker threads for the LLVM CPU backend |
 | `--size` | `W H` (scene `film.resolution`, else `256 256`) | Override output resolution in pixels |
 | `--spp` | `N` (`64`) | Samples per pixel |
@@ -41,6 +41,12 @@ Options can appear before or after the scene path; repeated scalar options use t
 | `--help` / `--help-all` | flag | Show common or complete usage text |
 
 **Exit codes:** `0` success, `1` runtime/render error, `2` CLI argument error, `130` cancelled before completing any sample (no image written).
+
+## Backend selection
+
+With `--backend auto`, Sowilo tries Metal, Vulkan, then CPU, skipping backends omitted from the build. It selects the first device that supports ray tracing. If a backend reports `backend_unavailable` or `unsupported`, or its device lacks ray tracing, Sowilo tries the next backend. Any other device creation error stops selection immediately.
+
+Specifying `--backend metal`, `--backend vulkan`, or `--backend cpu` disables fallback. The [CPU backend](building.md#llvm--embree-cpu-backend) is optional and disabled by default.
 
 ## Output paths and formats
 
