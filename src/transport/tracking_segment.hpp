@@ -14,10 +14,19 @@ inline Float3 residual_control(const Interval &segment, ResidualControl kind) {
                                                               : segment.heterogeneous_extinction_control;
     return clamp(selected, lower, segment.heterogeneous_extinction_bound);
 }
-inline Float residual_rate(const Interval &segment, const Var<runes::float3> &control) {
-
-    return next_float_up(max(maximum_component(control - segment.heterogeneous_extinction_minimum),
-                             maximum_component(segment.heterogeneous_extinction_bound - control)));
+// A GPU can flush a subnormal difference to zero. Compare the nonnegative
+// endpoints before subtracting so only truly constant cells skip sampling.
+inline Bool tracking_range(Float upper, Float lower) {
+    return (bitcast<std::uint32_t>(upper) & 0x7fffffffu) > (bitcast<std::uint32_t>(lower) & 0x7fffffffu);
+}
+inline Bool tracking_range(Float3 upper, Float3 lower) {
+    return any(tracking_range(upper.x, lower.x), tracking_range(upper.y, lower.y), tracking_range(upper.z, lower.z));
+}
+inline Float tracking_bound(Float bound) {
+    // Round up positive subnormals before taking the RGB maximum or dividing.
+    // Preserve zero and leave invalid values for check_tracking_rate.
+    const auto bits = bitcast<std::uint32_t>(bound);
+    return select(all(bits > 0u, bits < 0x00800000u), 0x1p-126f, bound);
 }
 
 // Shared setup for terminal estimates and streamed realizations. This rate
@@ -33,27 +42,22 @@ inline TrackingSegment tracking_segment(const Interval &segment, TransmittanceKi
     if (!(rate_scale >= 1.f) || !std::isfinite(rate_scale))
         throw std::invalid_argument("tracking rate scale must be finite and at least one");
     TrackingSegment result;
-    if (estimator == TransmittanceKind::ResidualRatio) result.control = residual_control(segment, kind);
-
-    result.candidate_rate = maximum_component(segment.heterogeneous_extinction_bound);
-
-    if (estimator == TransmittanceKind::ResidualRatio)
-        $if (result.candidate_rate > 0.f) {
-            if (spectral_spatial) {
-                const auto lower = segment.heterogeneous_extinction_minimum.x;
-                const auto upper = segment.heterogeneous_extinction_bound.x;
-                const auto control = result.control.x;
-                result.candidate_rate = 0.f;
-                $if (upper > lower) {
-                    const auto residual = max(control - lower, upper - control);
-                    const auto rate = max(next_float_up(residual), 0x1p-126f);
-                    result.candidate_rate = rate_scale == 1.f ? rate : next_float_up(rate_scale * rate);
-                };
-            } else {
-                result.candidate_rate = residual_rate(segment, result.control);
-                if (rate_scale != 1.f) result.candidate_rate = next_float_up(rate_scale * result.candidate_rate);
-            }
+    const Float3 upper = segment.heterogeneous_extinction_bound;
+    if (estimator == TransmittanceKind::ResidualRatio) {
+        const Float3 lower = segment.heterogeneous_extinction_minimum;
+        const auto control = residual_control(segment, kind);
+        result.control = control;
+        const auto varies = spectral_spatial ? tracking_range(upper.x, lower.x) : tracking_range(upper, lower);
+        $if (varies) {
+            const auto residual = spectral_spatial
+                                      ? max(control.x - lower.x, upper.x - control.x)
+                                      : max(maximum_component(control - lower), maximum_component(upper - control));
+            const auto rate = max(next_float_up(residual), 0x1p-126f);
+            result.candidate_rate = rate_scale == 1.f ? rate : next_float_up(rate_scale * rate);
         };
+    } else {
+        result.candidate_rate = max(tracking_bound(upper.x), max(tracking_bound(upper.y), tracking_bound(upper.z)));
+    }
     check_tracking_rate(result.candidate_rate, invalid);
     return result;
 }

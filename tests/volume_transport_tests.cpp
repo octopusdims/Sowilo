@@ -333,9 +333,22 @@ void residual_tracking(Device &device, unsigned count) {
     std::cout << "residual samples=" << count
               << " constant_variance=" << squares[0][0] / count - std::pow(sums[0][0] / count, 2)
               << " ramp_mean=" << sums[1][0] / count << ',' << sums[1][1] / count << ',' << sums[1][2] / count << '\n';
+    for (unsigned j : {10u, 9u, 1u}) {
+        const double mean = sums[j][0] / count;
+        const double variance = std::max(0., squares[j][0] / count - mean * mean);
+        std::cout << "ramp red "
+                  << (j == 10  ? "DT"
+                      : j == 9 ? "RT"
+                               : "RRT")
+                  << " expected=" << std::exp(-.63) << " mean=" << mean << " stderr=" << std::sqrt(variance / count)
+                  << '\n';
+    }
 }
 void shadow_roulette(Device &device, unsigned count) {
     auto host = slab();
+    host.media[0].sigma_a = {2.f, 2.f, 2.f};
+    host.media[0].sigma_s = {};
+    const auto homogeneous = test_upload_volumes(device, host.media, host.volumes);
     auto density = constant_grid();
     density->hierarchy.majorants = {{2.f, 0u, 0.f, .5f}}; // Deliberately loose but valid bounds.
     host.media[0].kind = MediumKind::Grid;
@@ -343,17 +356,22 @@ void shadow_roulette(Device &device, unsigned count) {
     host.media[0].sigma_a = {.5f, .6f, .7f};
     host.media[0].sigma_s = {};
     const auto volumes = test_upload_volumes(device, host.media, host.volumes);
-    auto output = device.create_buffer<float3>(count * 2);
+    auto output = device.create_buffer<float3>(count * 4);
     auto status = device.create_buffer<std::uint32_t>(count);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> errors) {
         using namespace sowilo::dsl;
         const auto id = dispatch_id().x;
         Var<std::uint32_t> invalid = 0u;
-        for (unsigned method = 0; method < 2; ++method)
+        for (unsigned method = 0; method < 2; ++method) {
+            const auto estimator = method == 0 ? TransmittanceKind::Ratio : TransmittanceKind::ResidualRatio;
             out.write(id * 2u + method,
                       volume::transmittance(volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{7.f},
-                                            sampling::pcg_hash(id + 9187u), invalid, UInt{0u},
-                                            method == 0 ? TransmittanceKind::Ratio : TransmittanceKind::ResidualRatio));
+                                            sampling::pcg_hash(id + 9187u), invalid, UInt{0u}, estimator));
+            // The slab ends at z=2, before the ray limit. The remaining metre is vacuum.
+            out.write(count * 2u + id * 2u + method,
+                      volume::transmittance(homogeneous, Float3{float3{0, 0, 0}}, Float3{float3{0, 0, 1}}, Float{3.f},
+                                            sampling::pcg_hash(id + 9187u), invalid, UInt{0u}, estimator));
+        }
         errors.write(id, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
@@ -368,6 +386,8 @@ void shadow_roulette(Device &device, unsigned count) {
         for (unsigned c = 0; c < 3; ++c) {
             double sum = 0., squares = 0.;
             for (unsigned i = 0; i < count; ++i) {
+                near(values[count * 2 + i * 2 + method][c], std::exp(-4.f), 1e-7f,
+                     "roulette must preserve analytic slab transmittance before vacuum");
                 const double v = values[i * 2 + method][c];
                 sum += v;
                 squares += v * v;
@@ -380,6 +400,78 @@ void shadow_roulette(Device &device, unsigned count) {
                   "roulette lost survival compensation");
         }
         check(zeros > count / 4 && zeros < count, "opaque connections must terminate and retain nonzero survivors");
+    }
+    // Analytic attenuation can trigger roulette even when no candidate falls in a cell.
+    for (const auto estimator : {TransmittanceKind::ResidualRatio, TransmittanceKind::Ratio}) {
+        auto segmented_density = constant_grid();
+        segmented_density->hierarchy.majorants.assign(73, {1.f, 0u, 1.f, 1.f});
+        segmented_density->hierarchy.majorants[0].children = 1u;
+        for (unsigned c = 0; c < 8u; ++c) segmented_density->hierarchy.majorants[1u + c].children = 9u + c * 8u;
+        auto seg_host = slab();
+        seg_host.media[0].kind = MediumKind::Grid;
+        seg_host.media[0].grid = segmented_density;
+        const float3 seg_sigma{2.f, 2.1f, 2.2f};
+        seg_host.media[0].sigma_a = seg_sigma;
+        seg_host.media[0].sigma_s = {};
+        if (estimator == TransmittanceKind::Ratio) {
+            // RT integrates only the homogeneous part analytically. Keep a nonzero
+            // grid rate small enough that these fixed seeds never sample an event.
+            seg_host.media[0].sigma_a = {1e-10f, 1e-10f, 1e-10f};
+            seg_host.media.push_back({.kind = MediumKind::Homogeneous, .sigma_a = seg_sigma});
+            seg_host.volumes.push_back({.medium_index = 1, .bounds = {{-1, -1, -1}, {9, 9, 9}}});
+        }
+        const auto seg_volumes = test_upload_volumes(device, seg_host.media, seg_host.volumes);
+        auto seg_out = device.create_buffer<float3>(count * 2);
+        auto seg_stats = device.create_buffer<uint3>(count * 2);
+        Kernel1D seg_kernel = [=](BufferWrite<float3> out, BufferWrite<uint3> stats) {
+            using namespace sowilo::dsl;
+            const auto id = dispatch_id().x;
+            for (unsigned mode = 0; mode < 2u; ++mode) {
+                Var<std::uint32_t> invalid = 0u;
+                volume::QueryStatistics queries;
+                volume::TransmittanceOptions options{.roulette = mode == 0u, .statistics = &queries};
+                const auto value =
+                    volume::transmittance(seg_volumes, Float3{float3{0, 3, 3}}, Float3{float3{1, 0, 0}}, Float{7.f},
+                                          sampling::pcg_hash(id + 14411u), invalid, UInt{0u}, estimator, options);
+                out.write(id * 2u + mode, value);
+                stats.write(id * 2u + mode, runes::dsl::make_uint3(queries.extinction_queries.load(),
+                                                                   queries.intervals.load(), invalid.load()));
+            }
+        };
+        const auto seg_pipe = require(device.compile(seg_kernel));
+        CommandEncoder seg_cmd;
+        require(seg_cmd.dispatch(seg_pipe(seg_out, seg_stats), count));
+        require(require(device.submit(std::move(seg_cmd))).wait());
+        const auto seg_vals = require(seg_out.download());
+        const auto seg_counts = require(seg_stats.download());
+        std::uint64_t intervals_rr = 0, intervals_plain = 0;
+        unsigned rr_zeros = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            check(seg_counts[i * 2][2] == 0 && seg_counts[i * 2 + 1][2] == 0, "event-free roulette numerical failure");
+            check(seg_counts[i * 2][0] == 0 && seg_counts[i * 2 + 1][0] == 0,
+                  "cell-exit roulette fixture must use zero stochastic queries");
+            intervals_rr += seg_counts[i * 2][1];
+            intervals_plain += seg_counts[i * 2 + 1][1];
+            if (seg_vals[i * 2][0] == 0.f) ++rr_zeros;
+        }
+        check(rr_zeros > count / 2 && rr_zeros < count,
+              "event-free opaque cells must terminate early via cell-exit roulette");
+        check(intervals_rr * 4 < intervals_plain * 3,
+              "event-free cell-exit roulette must substantially cut traversed intervals");
+        for (unsigned c = 0; c < 3; ++c) {
+            const double expected = std::exp(-double(seg_sigma[c]) * 7.);
+            double sum = 0., squares = 0.;
+            for (unsigned i = 0; i < count; ++i) {
+                near(seg_vals[i * 2 + 1][c], float(expected), float(1e-5 * expected),
+                     "disabling roulette must preserve analytic attenuation across cells");
+                const double v = seg_vals[i * 2][c];
+                sum += v;
+                squares += v * v;
+            }
+            const double mean = sum / count, variance = std::max(0., squares / count - mean * mean);
+            check(std::abs(mean - expected) < 6 * std::sqrt(variance / count) + 1e-5 * expected,
+                  "event-free cell-exit roulette must preserve unbiased transmittance");
+        }
     }
 }
 void paper_control(Device &device, unsigned count) {
@@ -721,8 +813,8 @@ void tracking_contracts(Device &device) {
     host.media.push_back({.kind = MediumKind::Homogeneous, .sigma_a = {.01f, .02f, .03f}});
     host.volumes.push_back({.medium_index = 1, .bounds = {{0, 0, 0}, {8, 8, 8}}});
     const auto mixed = test_upload_volumes(device, host.media, host.volumes);
-    auto output = device.create_buffer<float3>(2);
-    auto errors = device.create_buffer<std::uint32_t>(6);
+    auto output = device.create_buffer<float3>(4);
+    auto errors = device.create_buffer<std::uint32_t>(8);
     Kernel1D kernel = [=](BufferWrite<float3> out, BufferWrite<std::uint32_t> status) {
         using namespace sowilo::dsl;
         const Float3 origin = float3{2, 2, 2}, direction = float3{0, 0, 1};
@@ -737,19 +829,42 @@ void tracking_contracts(Device &device) {
                                          tracking.candidate_rate.load()));
             status.write(index++, invalid.load());
         }
+        // Traversal rounds grid bounds outwards, even for uniform density.
+        // Exercise exact zero and subnormal residuals directly at the estimator.
+        for (bool exact : {true, false}) {
+            Var<std::uint32_t> invalid = 0u;
+            volume::Interval interval{{Float{1.f}}};
+            if (exact) {
+                const Float3 extinction = float3{.1f, .25f, 0.f};
+                interval.heterogeneous_extinction_minimum = extinction;
+                interval.heterogeneous_extinction_bound = extinction;
+                interval.heterogeneous_extinction_control = extinction;
+            } else {
+                interval.heterogeneous_extinction_bound = Float3{bitcast<float>(UInt{1u})};
+            }
+            const auto ratio =
+                volume::tracking_segment(interval, TransmittanceKind::Ratio, volume::ResidualControl::Paper, invalid);
+            const auto rrt = volume::tracking_segment(interval, TransmittanceKind::ResidualRatio,
+                                                      volume::ResidualControl::Paper, invalid);
+            const auto scaled = volume::tracking_segment(interval, TransmittanceKind::ResidualRatio,
+                                                         volume::ResidualControl::Paper, invalid, 2.f);
+            out.write(index, make_float3(ratio.candidate_rate.load(), rrt.candidate_rate.load(),
+                                         scaled.candidate_rate.load()));
+            status.write(index++, invalid.load());
+        }
         Var<std::uint32_t> invalid = 0u;
         volume::check_interval(Float{1.f}, Float{1.f}, invalid);
-        status.write(2u, invalid.load());
+        status.write(4u, invalid.load());
         // Accumulating a later arithmetic failure must preserve the first cause.
         const Float3 infinite = float3{std::numeric_limits<float>::infinity(), 0, 0};
         volume::check_tracking_weight(infinite, invalid);
-        status.write(3u, invalid.load());
+        status.write(5u, invalid.load());
         invalid.store(0u);
         volume::check_extinction(infinite, Float3{float3{}}, Float3{float3{1, 1, 1}}, invalid);
-        status.write(4u, invalid.load());
+        status.write(6u, invalid.load());
         invalid.store(0u);
         volume::check_tracking_rate(Float{-1.f}, invalid);
-        status.write(5u, invalid.load());
+        status.write(7u, invalid.load());
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -760,8 +875,15 @@ void tracking_contracts(Device &device) {
           "source proposals invented extinction or residual events");
     near(values[1][0], .03f, 1e-7f, "pure extinction majorant includes source proposal");
     check(values[1][1] > values[1][0] && values[1][2] == 0.f, "homogeneous extinction inflated residual rate");
+    check(values[2][0] == .25f && values[2][1] == 0.f && values[2][2] == 0.f,
+          "equal nonzero bounds must keep the residual rate zero even when scaled");
+    check(values[3][0] == std::numeric_limits<float>::min(), "subnormal ratio rate must round up to a normal float");
+    check(values[3][1] == std::numeric_limits<float>::min() && values[3][2] > values[3][1],
+          "subnormal residual rate must round up to a normal float before scaling");
     const auto codes = require(errors.download());
     const std::array expected{0u,
+                              0u,
+                              0u,
                               0u,
                               volume_failure_flag | failure_bit(NumericalFailure::VolumeInterval),
                               volume_failure_flag | failure_bit(NumericalFailure::VolumeInterval) |
@@ -771,7 +893,7 @@ void tracking_contracts(Device &device) {
     for (unsigned i = 0; i < expected.size(); ++i)
         check(codes[i] == (numerical_checks ? expected[i] : 0u),
               "tracking diagnostic classification " + std::to_string(i));
-    const auto message = numerical_failure_description(expected[3]);
+    const auto message = numerical_failure_description(expected[5]);
     check(message.find("interval") != std::string::npos && message.find("weight") != std::string::npos,
           "host diagnostics lost combined failure reasons");
     const auto legacy =

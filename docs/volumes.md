@@ -120,11 +120,11 @@ In `"color_mode": "spectral"`, volume absorption, scattering, transmittance, and
 ## Transmittance estimators and `--volume-statistics`
 
 `--transmittance rrt|rt|dt` (default `rrt`) selects the shadow and pure-absorption transmittance estimator:
-- **`rrt`** (residual ratio tracking) — splits extinction into a precomputed constant control + signed residual per octree cell (exact in constant regions).
+- **`rrt`** (residual ratio tracking) — integrates a constant control analytically in each octree cell and samples the signed residual. Equal lower and upper bounds require no residual samples.
 - **`rt`** (ratio tracking) — multiplies fractional survival weights.
 - **`dt`** (delta tracking) — coupled binary survival across RGB.
 
-RT and RRT apply Russian roulette (75% terminate / 4× weight) when all RGB transmittance channels drop below `0.05`.
+RT and RRT check for Russian roulette after sampled events and when leaving a heterogeneous interval if more of the ray remains. This includes intervals where analytic attenuation alone reduced transmittance. When the largest RGB channel is positive and below `0.05`, 75% of paths terminate and survivors receive 4× weight. Purely homogeneous intervals skip roulette.
 
 Passing `--volume-statistics` writes counters into the `sowilo.render` JSON:
 - `coefficient_queries`, `emission_queries`, `intervals`, `direct_tracking_events`, `direct_connections`

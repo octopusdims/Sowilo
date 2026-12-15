@@ -19,7 +19,7 @@ inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float
             $break;
         };
         const Float3 bound = segment.heterogeneous_extinction_bound;
-        $if (maximum_component(bound) == 0.f) {
+        $if (!tracking_range(bound, Float3{0.f})) {
             tr *= exponential(segment.homogeneous_extinction, segment.end - t);
             t = segment.end;
             $continue;
@@ -56,6 +56,13 @@ inline Float3 residual_ratio_transmittance(const VolumeResources &volumes, Float
             check_tracking_weight(tr, invalid);
             if (options.roulette) transmittance_roulette(tr, state);
         };
+        // The analytic tail can cross the roulette threshold without an event.
+        // Only gamble if another interval remains to be traced.
+        if (options.roulette) {
+            $if (all(t < limit, invalid == 0u)) {
+                transmittance_roulette(tr, state);
+            };
+        }
     };
     check_tracking_weight(tr, invalid);
     return tr;

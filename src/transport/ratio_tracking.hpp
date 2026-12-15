@@ -44,6 +44,11 @@ inline Float3 tracking_transmittance(const VolumeResources &volumes, Float3 orig
             check_tracking_weight(tr, invalid);
             if (estimator == TransmittanceKind::Ratio && options.roulette) transmittance_roulette(tr, state);
         };
+        if (estimator == TransmittanceKind::Ratio && options.roulette) {
+            $if (all(t < limit, invalid == 0u)) {
+                transmittance_roulette(tr, state);
+            };
+        }
     };
     check_tracking_weight(tr, invalid);
     return tr;
