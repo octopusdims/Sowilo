@@ -34,7 +34,7 @@ void coated_scattering(Device &device) {
                                        .remap_roughness = false});
     const auto resources = upload_scene_materials(device, scene);
 
-    Kernel1D kernel = [resources](BufferRead<float4>, BufferWrite<float4> out) {
+    Kernel1D kernel = [resources, count](BufferRead<float4>, BufferWrite<float4> out) {
         using namespace sowilo::dsl;
         const auto i = dispatch_id().x, root = i / count;
         Var<sowilo::Surface> surface{float3{}, float3{0, 0, 1}, float3{0, 0, 1}, float3{.6f, 0, .8f}};

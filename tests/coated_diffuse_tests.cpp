@@ -44,7 +44,7 @@ void diffuse_coat_limits(Device &device) {
                                            .ior = settings[0],
                                            .remap_roughness = false});
     const auto resources = upload_scene_materials(device, scene);
-    Kernel1D kernel = [resources](BufferRead<float4>, BufferWrite<float4> out) {
+    Kernel1D kernel = [resources, count](BufferRead<float4>, BufferWrite<float4> out) {
         using namespace sowilo::dsl;
         const auto i = dispatch_id().x, root = i / count;
         const auto seed = sampling::pcg_hash(i % count + 31841u);
