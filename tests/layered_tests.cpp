@@ -106,7 +106,7 @@ void single_interfaces(Device &device) {
     const auto resources = upload_scene_materials(device, scene);
     constexpr unsigned directions = 16;
     auto output = device.create_buffer<float4>(leaves * directions * 3);
-    Kernel1D kernel = [resources, leaves](BufferWrite<float4> out) {
+    Kernel1D kernel = [resources, leaves, directions](BufferWrite<float4> out) {
         using namespace sowilo::dsl;
         const auto i = dispatch_id().x, leaf = i / directions, direction = i % directions;
         const auto z = .03f + .96f * cast<float>(direction / 2u) / 7.f;

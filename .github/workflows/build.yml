@@ -16,20 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - name: Resolve pinned submodules
-        id: submodules
-        shell: bash
-        run: |
-          git submodule update --init --recursive src/ext/openvdb
-          echo "runes=$(git rev-parse HEAD:src/runes)" >> "$GITHUB_OUTPUT"
-      - name: Checkout private Runes dependency
-        uses: actions/checkout@v4
-        with:
-          repository: octopusdims/Runes
-          ref: ${{ steps.submodules.outputs.runes }}
-          path: src/runes
-          ssh-key: ${{ secrets.RUNES_READ_DEPLOY_KEY }}
+          submodules: recursive
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
