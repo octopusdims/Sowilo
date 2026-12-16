@@ -23,7 +23,7 @@ foreach(header IN ITEMS surface/validation.hpp surface/scattering_types.hpp surf
         texture/adopt_image.hpp texture/program.hpp texture/image_asset.hpp film/filter.hpp
         medium/validation.hpp medium/material_table.hpp field/field_table.hpp assets/asset_table.hpp
         assets/mesh.hpp renderer/session.hpp medium/cell_table.hpp medium/local_plan.hpp
-        medium/support.hpp medium/medium.hpp medium/local_record.hpp medium/interval_bounds.hpp)
+        medium/support.hpp medium/medium.hpp medium/local_record.hpp medium/bounds.hpp)
     string(REPLACE "/" "_" name "${header}")
     set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${name}.cpp")
     file(GENERATE OUTPUT "${source}" CONTENT "#include \"${header}\"\n")
