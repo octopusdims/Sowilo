@@ -38,6 +38,11 @@ inline constexpr std::uint32_t cli_film = 1u << 10;
 inline constexpr std::uint32_t cli_path = 1u << 11;
 inline constexpr std::uint32_t cli_out = 1u << 12;
 inline constexpr std::uint32_t cli_color_mode = 1u << 13;
+inline constexpr std::uint32_t cli_integrator = 1u << 14;
+inline constexpr std::uint32_t cli_photons = 1u << 15;
+inline constexpr std::uint32_t cli_initial_radius = 1u << 16;
+inline constexpr std::uint32_t cli_sppm_alpha = 1u << 17;
+inline constexpr std::uint32_t cli_sppm_settings = cli_photons | cli_initial_radius | cli_sppm_alpha;
 inline constexpr ColorMode effective_color_mode(const RenderOptions &options, const RenderSettings &scene) {
     return options.specified & cli_color_mode ? options.color_mode : scene.color_mode;
 }

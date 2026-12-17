@@ -1,5 +1,6 @@
 #include "scene/io/scene_parser.hpp"
 #include "scene/render_settings.hpp"
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -47,10 +48,29 @@ void SceneParser::parse_integrator() {
     const auto where = root + "/integrator";
     fields(integrator,
            {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_statistics",
-            "color_mode", "volume_multiple_scattering"},
+            "color_mode", "volume_multiple_scattering", "photons_per_iteration", "initial_radius", "sppm_alpha"},
            where);
-    if (word(integrator, "type", where) != "path") fail(where, "only path integrator is supported");
     auto &settings = scene.settings;
+    settings.integrator = json_choice(integrator, "type", integrator_choices, where);
+    if (settings.integrator != IntegratorKind::Sppm &&
+        (integrator.contains("photons_per_iteration") || integrator.contains("initial_radius") ||
+         integrator.contains("sppm_alpha")))
+        fail(where, "photons_per_iteration, initial_radius and sppm_alpha require type sppm");
+    if (integrator.contains("photons_per_iteration")) {
+        const auto photons = json_uint(integrator, "photons_per_iteration", where, false);
+        if (photons > std::numeric_limits<std::uint32_t>::max())
+            fail(where + "/photons_per_iteration", "exceeds uint32");
+        settings.photons_per_iteration = static_cast<std::uint32_t>(photons);
+    }
+    if (integrator.contains("initial_radius")) {
+        settings.initial_radius = scalar(integrator, "initial_radius", 0.f, where) * scene.source_meters_per_unit;
+        if (!std::isfinite(settings.initial_radius) || settings.initial_radius <= 0.f)
+            fail(where + "/initial_radius", "must be finite and positive in metres");
+    }
+    if (integrator.contains("sppm_alpha")) {
+        settings.sppm_alpha = scalar(integrator, "sppm_alpha", 0.f, where);
+        if (!(settings.sppm_alpha > 0.f && settings.sppm_alpha < 1.f)) fail(where + "/sppm_alpha", "must be in (0, 1)");
+    }
     if (integrator.contains("spp")) {
         const auto spp = json_uint(integrator, "spp", where, false);
         if (spp > std::numeric_limits<std::uint32_t>::max()) fail(where + "/spp", "spp exceeds uint32");

@@ -55,6 +55,18 @@ OutputPlan resolve_output(const RenderOptions &o, const std::filesystem::path &d
 } // namespace
 void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     const auto keep = [&](std::uint32_t bit) { return (o.specified & bit) == 0; };
+    if (keep(cli_integrator)) o.integrator = scene.settings.integrator;
+    if (o.integrator == IntegratorKind::Sppm) {
+        if (keep(cli_photons)) o.photons_per_iteration = scene.settings.photons_per_iteration;
+        if (keep(cli_initial_radius)) o.initial_radius = scene.settings.initial_radius;
+        if (keep(cli_sppm_alpha)) o.sppm_alpha = scene.settings.sppm_alpha;
+    } else if (!keep(cli_sppm_settings))
+        throw std::invalid_argument(
+            "--photons-per-iteration, --initial-radius and --sppm-alpha require integrator sppm");
+    if (!o.size_set && scene.film.resolution) {
+        o.width = (*scene.film.resolution)[0];
+        o.height = (*scene.film.resolution)[1];
+    }
     if (keep(cli_spp)) o.spp = scene.spp;
     if (keep(cli_depth)) o.depth = scene.settings.depth;
     o.color_mode = effective_color_mode(o, scene.settings);

@@ -90,6 +90,23 @@ int main() {
         rgb_override.specified |= sowilo::cli_color_mode;
         sowilo::adopt_scene_render(rgb_override, scene);
         check(rgb_override.color_mode == sowilo::ColorMode::Rgb, "explicit RGB overrides scene spectral mode");
+        sowilo::HostScene sppm_scene;
+        sppm_scene.settings.integrator = sowilo::IntegratorKind::Sppm;
+        sppm_scene.settings.initial_radius = .125f;
+        sppm_scene.settings.photons_per_iteration = 4096;
+        sppm_scene.settings.sppm_alpha = .5f;
+        sowilo::RenderOptions sppm;
+        sppm.specified = sowilo::cli_photons;
+        sppm.photons_per_iteration = 17;
+        sowilo::adopt_scene_render(sppm, sppm_scene);
+        check(sppm.integrator == sowilo::IntegratorKind::Sppm && sppm.initial_radius == .125f &&
+                  sppm.photons_per_iteration == 17 && sppm.sppm_alpha == .5f,
+              "SPPM scene parameters and CLI overrides");
+        sowilo::RenderOptions path_override;
+        path_override.specified = sowilo::cli_integrator;
+        sowilo::adopt_scene_render(path_override, sppm_scene);
+        check(path_override.integrator == sowilo::IntegratorKind::Path && !path_override.photons_per_iteration,
+              "path override leaves SPPM scene parameters inactive");
         const auto filed = planned(from_scene, scene);
         check(filed.beauty == std::filesystem::path{u8"frames/盒子.exr"} &&
                   filed.record == std::filesystem::path{u8"frames/盒子.json"},

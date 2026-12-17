@@ -1,6 +1,7 @@
 #include "texture/adopt_image.hpp"
 #include "scene/scene.hpp"
 #include "scene/spectral_validation.hpp"
+#include "scene/sppm_validation.hpp"
 #include "core/math.hpp"
 #include "core/path.hpp"
 #include "assets/obj_loader.hpp"
@@ -849,6 +850,50 @@ void test_scene_render(const std::filesystem::path &temp) {
     rejects([&] { (void)load_scene(path); }, "positive");
 }
 
+void test_sppm_scene(const std::filesystem::path &source, const std::filesystem::path &temp) {
+    auto document = read_json(source / "scenes/cornell_box/scene.json");
+    document["meters_per_unit"] = .25;
+    auto &settings = document["integrator"];
+    settings = {{"type", "sppm"}, {"initial_radius", .25}, {"photons_per_iteration", 325}, {"sppm_alpha", .75}};
+    const auto path = temp / "sppm.json";
+    auto load = [&] {
+        write_text(path, document.dump());
+        return load_scene(path);
+    };
+    const auto scene = load();
+    check(scene.settings.integrator == IntegratorKind::Sppm && scene.settings.photons_per_iteration == 325 &&
+              scene.settings.initial_radius == .0625f && scene.settings.sppm_alpha == .75f,
+          "SPPM settings and scene radius units");
+    validate_sppm_scene(scene, scene.settings);
+    const Json bad_fields{
+        {"initial_radius", 0}, {"photons_per_iteration", 4294967296ull}, {"sppm_alpha", 1}, {"type", "ppm"}};
+    for (const auto &[key, value] : bad_fields.items()) {
+        auto saved = settings[key];
+        settings[key] = value;
+        rejects([&] { (void)load(); }, key);
+        settings[key] = saved;
+    }
+    auto reject_feature = [&](auto change, std::string_view reason) {
+        auto invalid = scene;
+        change(invalid);
+        try {
+            validate_sppm_scene(invalid, invalid.settings);
+        } catch (const std::invalid_argument &e) {
+            check(std::string_view{e.what()}.contains(reason), "unexpected SPPM scene rejection");
+            return;
+        }
+        throw std::runtime_error("accepted unsupported SPPM scene feature");
+    };
+    reject_feature([](auto &s) { s.camera.velocity[1] = 1.f; }, "static camera");
+    reject_feature([](auto &s) { s.instances[0].velocity[0] = 1.f; }, "static geometry");
+    reject_feature([](auto &s) { s.media[0].kind = MediumKind::Homogeneous; }, "vacuum");
+    reject_feature([](auto &s) { s.instances[0].medium_interface.emplace(); }, "medium interfaces");
+    reject_feature([](auto &s) { s.instances[0].light_link_mask = 1u; }, "light links");
+    reject_feature([](auto &s) { s.lights.emplace_back().kind = AnalyticLightKind::Spot; }, "point and area");
+    reject_feature([](auto &s) { s.materials[0].kind = MaterialKind::Mix; }, "material");
+    reject_feature([](auto &s) { s.instances[0].alpha_texture.emplace(); }, "cutouts");
+}
+
 void test_spectral_scene(const std::filesystem::path &source, const std::filesystem::path &temp) {
     auto document = read_json(source / "scenes/cornell_box/scene.json");
     const auto path = temp / "spectral.json";
@@ -1616,6 +1661,7 @@ int main() {
         test_camera(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_film(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_scene_render(temp.path);
+        test_sppm_scene(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_spectral_scene(std::filesystem::path{SOWILO_SOURCE_DIR}, temp.path);
         test_volumes(temp.path);
         test_volume_materials(temp.path);
