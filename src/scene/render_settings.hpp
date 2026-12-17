@@ -35,6 +35,8 @@ struct RenderSettings {
     std::uint32_t photons_per_iteration{};
     float initial_radius{};
     float sppm_alpha{2.f / 3.f};
+    bool mnee{}, mnee_statistics{};
+    std::uint32_t mnee_trial_batch{4};
     operator TransportSettings() const { return {transmittance, volume_statistics}; }
 };
 

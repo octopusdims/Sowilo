@@ -10,6 +10,7 @@
 #include "transport/segment_result.hpp"
 #include "film/accumulation_sampling.hpp"
 #include "integrator/path_resources.hpp"
+#include "integrator/manifold.hpp"
 #include "integrator/path_outputs.hpp"
 #include <array>
 #include <optional>
@@ -22,10 +23,11 @@ struct PathArgs {
     runes::ImmutableBuffer<runes::float4> camera;
     runes::float3 velocity;
     runes::float2 shutter;
+    runes::uint4 tile{}; // Full film extent, linear pixel offset and queue selector.
 };
 } // namespace sowilo::path_tracing
 
-RUNES_BINDING_GROUP(sowilo::path_tracing::PathArgs, sums, residuals, camera, velocity, shutter);
+RUNES_BINDING_GROUP(sowilo::path_tracing::PathArgs, sums, residuals, camera, velocity, shutter, tile);
 
 namespace sowilo::path_tracing {
 using PathView = runes::BindingGroup<PathArgs>;
@@ -39,6 +41,7 @@ struct PathEnvironment {
     GeometryResources scene;
     PathResources resources;
     RenderSettings settings;
+    manifold::Workspace manifold;
 };
 
 struct PathContext {
@@ -86,6 +89,7 @@ struct SampleContext {
     UInt initial_medium;
     Float cone_width, cone_spread;
     std::optional<Float> clip_length;
+    std::optional<manifold::Progress> progress;
 
     [[nodiscard]] const Float *shutter() const { return motion_time ? &*motion_time : nullptr; }
     [[nodiscard]] const SpectralContext *spectral() const { return spectrum ? &*spectrum : nullptr; }
@@ -107,6 +111,7 @@ template <class Color> struct PathState {
     Var<float> emission_mis_weight = 1.f;
     std::optional<ShadowDiagnostic> debug;
     Var<std::uint32_t> bounce = 0u;
+    std::optional<manifold::History> history;
 
     [[nodiscard]] Bool zero_throughput() const {
         if constexpr (std::is_same_v<Color, float>)
@@ -118,6 +123,7 @@ template <class Color> struct PathState {
     PathState(const PathEnvironment &env, const SampleContext &sample)
         : origin{sample.clipped_origin}, direction{sample.primary_direction}, medium{sample.initial_medium},
           cone_width{sample.cone_width}, cone_spread{sample.cone_spread} {
+        if (env.settings.mnee && env.resources.lights.area.count) history.emplace();
         if ((env.settings.aovs & aov_bit(Aov::Shadow)) && env.scene.accel.valid()) {
             auto &shadow = debug.emplace();
             shadow.enabled = true;

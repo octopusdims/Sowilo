@@ -88,8 +88,8 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
                                        Float cone_spread, UInt cutout_seed, Var<std::uint32_t> volume_seed, UInt medium,
                                        Var<std::uint32_t> &invalid, volume::TransmittanceMethod method = {},
                                        const volume::TransmittanceOptions &options = {},
-                                       const runes::Float *shutter = nullptr,
-                                       const SpectralContext *spectral = nullptr) {
+                                       const runes::Float *shutter = nullptr, const SpectralContext *spectral = nullptr,
+                                       Var<unsigned> *end_medium = nullptr) {
     Var tr = runes::float3{1, 1, 1};
     if (!scene.has_medium_interfaces && volumes.empty()) {
         $if (!unoccluded(scene, materials, shadow, cone_width, cone_spread, cutout_seed, shutter)) {
@@ -118,6 +118,7 @@ inline Float3 connection_transmittance(const GeometryResources &scene, const Mat
         medium, invalid, shutter,
         [&](Float tmin) { return all(tmin < limit, absolute_max(tr) > 0.f); },
         [&](Float start, Float end, UInt current_medium) {
+            if (end_medium) *end_medium = current_medium;
             if (!volumes.empty())
                 tr *= volume::transmittance(volumes, shadow.origin + direction * start, direction, end - start,
                                             sampling::pcg_step(volume_seed), invalid, current_medium, method, options,
