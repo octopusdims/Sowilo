@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Reproducible PT/SPPM comparisons on scenes from prepare_sppm_scenes.py.
 
-Run smoke first, then bench and reference in either order.
-Each render has one EXR and
+Run smoke first, then bench and reference in either order. Report reads the
+completed runs and never launches the renderer. Each render has one EXR and
 a native Sowilo JSON record. Only visualizations use a display transform.
 The optional long mode renders additional independent SPPM images for visual
 inspection. It never changes the comparison target or the timing trials.
@@ -314,6 +314,269 @@ def reference(session):
     save(session.root / "summary.json", result)
 
 
+METRICS = {"rmse": "linear_rgb_rmse", "nrmse": "linear_rgb_nrmse", "mae": "linear_rgb_mae",
+           "delta_y": "signed_mean_luminance_candidate_minus_reference",
+           "relative_delta_y": "relative_signed_mean_luminance"}
+
+
+def heatmap(error, high):
+    # Dark blue to yellow, clipped at one shared, explicitly labelled threshold.
+    ramp = np.array([[13, 20, 46], [32, 88, 142], [17, 166, 168], [159, 215, 114], [255, 226, 89]])
+    levels = np.linspace(0, high, len(ramp))
+    return np.stack([np.interp(error, levels, x) for x in ramp.T], axis=-1).astype(np.uint8)
+
+
+def figures(root, name, case, panels, target, label):
+    # Use one fixed seed for all panels, never the most favorable seed or a
+    # three-image mean masquerading as a single render at the measured time.
+    scale = exposure([a for _, a in panels])
+    caption = f"Seed {SEEDS[0]}    |    Shared exposure x{scale:.4g}    |    Reinhard + sRGB"
+    info = {"exposure": scale, "seed": SEEDS[0]}
+    rendered = [(k, rgb8(a, scale)) for k, a in panels]
+    sheet(root / "compare.png", name + "   /   full frame", rendered, caption)
+    sheet(root / "detail.png", name + "   /   region of interest",
+          [(k, crop(a, case)) for k, a in rendered], caption + "    |    xyxy " + str(bounds(case)),
+          min_width=case.width)
+    if target is not None:
+        errors = [(k, np.sqrt(np.mean((a - target) ** 2, axis=2))) for k, a in panels if a is not target]
+        high = max(1e-12, max(float(np.percentile(e, 99)) for _, e in errors))
+        info["error_scale_max"] = high
+        sheet(root / "error.png", name + "   /   difference from " + label,
+              [(k, heatmap(e, high)) for k, e in errors],
+              f"Seed {SEEDS[0]}    |    RMS across linear RGB channels    |    Blue 0   to   yellow >= {high:.5g}")
+    return info
+
+
+def get_run(args, image):
+    file = args.out / image
+    row = load(file.with_suffix(".run.json"))
+    if row["image"] != image or row["sha256"] != digest(file) or row["record_sha256"] != digest(file.with_suffix(".json")):
+        raise ValueError(f"stale or corrupted run: {image}")
+    return row
+
+
+def regional_means(image, case):
+    """An 8 by 8 grid of linear means inside the ROI, including partial edge tiles."""
+    values = crop(image, case)
+    rows, cols = (np.linspace(0, n, 9, dtype=int) for n in values.shape[:2])
+    sums = np.add.reduceat(np.add.reduceat(values, rows[:-1], axis=0), cols[:-1], axis=1)
+    return sums / (np.diff(rows)[:, None, None] * np.diff(cols)[None, :, None])
+
+
+def analyze_group(args, case, runs, target, role):
+    images = [read(args, r) for r in runs]
+    mean = np.mean(images, axis=0)
+    values = []
+    for row, image in zip(runs, images):
+        point = {"seed": row["seed"], "sample_ms": row["sample_ms"], "gpu_ms": row["gpu_ms"],
+                 "total_ms": row["total_ms"], "mean_y": row["mean_luminance"],
+                 "roi_mean_y": float((crop(image, case) @ LUMINANCE).mean())}
+        if target is not None:
+            differences = compare(case, target, image)
+            differences["roi_8x8"] = difference_statistics(regional_means(target, case), regional_means(image, case))
+            for region, stats in differences.items():
+                point.update({f"{region}_{short}": stats[key] for short, key in METRICS.items()})
+        for key in ("photons_per_iteration", "photon_hits", "mean_radius", "buffer_bytes"):
+            point[key] = (row["sppm"] or {}).get(key)
+        values.append(point)
+    result = group(runs)
+    result["role"] = role
+    result["per_seed"] = values
+    if target is not None:
+        result["ensemble_difference"] = compare(case, target, mean)
+    result["median"] = {k: median(values, k) for k in values[0] if k != "seed"}
+    if len(images) > 1:
+        result["single_render_noise_rms"] = float(np.sqrt(np.var(images, axis=0, ddof=1).mean()))
+        result["mean_y_stddev"] = float(np.std([v["mean_y"] for v in values], ddof=1))
+    return result, images[0]
+
+
+def statistics_for_target(case, target, noise):
+    diagnostics = {}
+    for key, image in (("full", target), ("roi", crop(target, case)), ("roi_8x8", regional_means(target, case))):
+        y = (image @ LUMINANCE).ravel()
+        brightest = max(1, math.ceil(y.size / 1000))
+        rms = float(np.sqrt(np.mean(image ** 2)))
+        diagnostics[key] = {
+            "mean_y": float(y.mean()), "rgb_rms": rms, "zero_y_fraction": float(np.mean(y == 0)),
+            "top_0_1_percent_y_share": float(np.partition(y, -brightest)[-brightest:].sum() / y.sum())
+            if y.sum() > 0 and y.size >= 1000 else None,
+            "noise_rms": noise.get(key),
+            "noise_to_rms": noise[key] / rms if rms and key in noise else None,
+        }
+    return diagnostics
+
+
+def plot_curves(path, comparison):
+    """Compare actual sample times. Whiskers span the three independent seeds."""
+    groups = comparison["groups"]
+    target = comparison["target_statistics"]["roi"]
+    image = Image.new("RGB", (1540, 590), "#f6f9fc")
+    draw = ImageDraw.Draw(image)
+    dark, muted, grid = "#162c41", "#4c6479", "#d6e2eb"
+    colors = {"path": "#265bc0", "sppm": "#bb4823"}
+    title, body, small = font(31), font(21), font(17)
+    draw.text((42, 23), comparison["case"] + "   /   convergence in the selected region", fill=dark, font=title)
+    draw.text((43, 72), "Sampling time in ms (log scale)    |    Median and range over 3 seeds    |    "
+              + comparison["comparison_target"], fill=muted, font=small)
+    for i, (kind, color) in enumerate(colors.items()):
+        x = 1230 + i * 120
+        draw.line((x, 45, x + 30, 45), fill=color, width=4)
+        draw.text((x + 38, 45), "PT" if i == 0 else "SPPM", fill=color, font=body, anchor="lm")
+
+    times = [g["median_sample_ms"] for g in groups]
+    lo, hi = math.log(min(times)) - .10, math.log(max(times)) + .10
+    plots = [("roi_mean_y", "Mean luminance", target["mean_y"], "target mean"),
+             ("roi_rmse", "Linear RGB RMSE", target["noise_rms"], "estimated reference noise")]
+    for col, (key, label, guide, guide_text) in enumerate(plots):
+        x0, y0, w, h = 110 + col * 750, 177, 608, 282
+        draw.text((x0, 123), label, fill=dark, font=body)
+        peak = max([r[key] for g in groups for r in g["per_seed"]] + [guide or 0, 1e-10]) * 1.08
+
+        def x_at(t):
+            return x0 + round((math.log(t) - lo) / (hi - lo) * w)
+
+        def y_at(value):
+            return y0 + h - round(value / peak * h)
+
+        for tick in np.linspace(0, peak, 5):
+            y = y_at(tick)
+            draw.line((x0, y, x0 + w, y), fill=grid)
+            draw.text((x0 - 9, y), f"{tick:.3g}", fill=muted, font=small, anchor="rm")
+        for tick in np.geomspace(min(times), max(times), 5):
+            draw.text((x_at(tick), y0 + h + 16), f"{tick:.3g}", fill=muted, font=small, anchor="mt")
+        if guide is not None:
+            y = y_at(guide)
+            for x in range(x0, x0 + w, 14):
+                draw.line((x, y, x + 7, y), fill=muted, width=2)
+            draw.text((x0 + w, 127), f"Dashed   {guide_text}  {guide:.4g}", fill=muted, font=small, anchor="rt")
+        for kind, color in colors.items():
+            records = sorted((g for g in groups if g["integrator"] == kind), key=lambda g: g["median_sample_ms"])
+            points = [(x_at(g["median_sample_ms"]), y_at(g["median"][key])) for g in records]
+            draw.line(points, fill=color, width=3)
+            for g, (x, y) in zip(records, points):
+                ys = [y_at(r[key]) for r in g["per_seed"]]
+                draw.line((x, min(ys), x, max(ys)), fill=color, width=2)
+                for end in (min(ys), max(ys)):
+                    draw.line((x - 6, end, x + 6, end), fill=color, width=2)
+                draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill=color, outline="white", width=1)
+    noise = target["noise_to_rms"]
+    caveat = (f"Estimated reference noise / reference RMS in region   {noise:.2%}"
+              if noise is not None else "Long SPPM run measures stability only")
+    draw.text((44, 538), caveat, fill=dark, font=small)
+    gap = comparison["relative_time_gap"]
+    draw.text((1490, 538), f"PT {comparison['matched_pt_spp']} spp vs SPPM 128 iterations    |    time difference {gap:+.1%}",
+              fill=dark, font=small, anchor="rt")
+    image.save(path)
+
+
+def report_case(args, name):
+    case = CASES[name]
+    folder = args.out / name
+    benchmark = folder / "bench" / "summary.json"
+    reference_file = folder / "reference" / "summary.json"
+    if not benchmark.is_file():
+        print(f"{name}: missing completed benchmark, skipped", flush=True)
+        return None
+    bench_info = load(benchmark)
+    root = folder / "report"
+    root.mkdir(exist_ok=True)
+    comparison = {"case": name, "roi_xyxy": bounds(case), "roi_normalized": case.roi,
+                  "size": [case.width, case.height], "depth": case.depth, "initial_radius": case.radius,
+                  "matched_pt_spp": bench_info["pt_match"]["spp"],
+                  "relative_time_gap": bench_info["relative_time_gap"],
+                  "within_5_percent": bench_info["within_5_percent"], "groups": []}
+    first = get_run(args, bench_info["regular"][0]["images"][0])
+    comparison.update(signature=first["signature"], device=first["device"])
+
+    def records(g):
+        rows = [get_run(args, filename) for filename in g["images"]]
+        for row in rows:
+            if (row["signature"] != first["signature"] or row["device"] != first["device"] or
+                    (row["width"], row["height"], row["depth"]) != case[:3] or row["case"] != name):
+                raise ValueError(f"mismatched benchmark and reference settings: {row['image']}")
+        if group(rows) != g:
+            raise ValueError(f"outdated group summary for {name}, rerun the interrupted mode")
+        return rows
+
+    target = None
+    reference_panels = []
+    label = "no reference"
+    if reference_file.exists():
+        ref = load(reference_file)
+        halves = [read(args, row) for row in records(ref["pt"])]
+        pt = np.mean(halves, axis=0)
+        comparison["reference"] = ref
+        if case.point:
+            # A point light seen only via ideal specular events has zero
+            # probability under PT. The long SPPM run is a stability check.
+            label = "SPPM 1024 iter (stability only)"
+            target = read(args, records(ref["stability_only"])[0])
+            reference_panels.append(("PT 8192 spp (baseline)", pt))
+        else:
+            label = "PT 8192 spp (noisy reference)"
+            target = pt
+        reference_panels.append((label, target))
+        noise = {}
+        if not case.point:
+            noise.update(ref["estimated_pt_mean_noise_rms"])
+            grids = [regional_means(h, case) for h in halves]
+            noise["roi_8x8"] = difference_statistics(*grids)["linear_rgb_rmse"] * .5
+        comparison["target_statistics"] = statistics_for_target(case, target, noise)
+    comparison["comparison_target"] = label
+
+    selected = {}
+    groups = list(bench_info["regular"])
+    match = bench_info["pt_match"]
+    if match not in groups:
+        groups.append(match)
+    for g in groups:
+        role = "matched" if g == match else "regular"
+        if g == match and not comparison["within_5_percent"]:
+            role = "nearest"
+        summary, frame = analyze_group(args, case, records(g), target, role)
+        comparison["groups"].append(summary)
+        if g == match or g["spp"] == LEVELS[-1]:
+            selected[g["integrator"], g["spp"]] = frame
+
+    panels = [(f"PT   {LEVELS[-1]} spp", selected["path", LEVELS[-1]]),
+              (f"SPPM   {LEVELS[-1]} iterations", selected["sppm", LEVELS[-1]])]
+    if match["spp"] != LEVELS[-1]:
+        gap = comparison["relative_time_gap"]
+        panels.append((f"PT   {match['spp']} spp   ({gap:+.1%} time)", selected["path", match["spp"]]))
+    comparison["display"] = figures(root, name, case, panels + reference_panels, target, label)
+    if target is not None:
+        plot_curves(root / "curves.png", comparison)
+    save(root / "metrics.json", comparison)
+    print(f"{name}: {root / 'compare.png'}", flush=True)
+    return comparison
+
+
+def report(args):
+    summary, runs, cases, diagnostics = [], [], [], []
+    for name in args.cases:
+        case = report_case(args, name)
+        if case is None:
+            continue
+        cases.append(case)
+        for region, values in case.get("target_statistics", {}).items():
+            diagnostics.append({"case": name, "region": region, "target": case["comparison_target"], **values})
+        for g in case["groups"]:
+            shared = {"case": name, "integrator": g["integrator"], "spp": g["spp"], "role": g["role"],
+                      "comparison_target": case["comparison_target"], "relative_time_gap": case["relative_time_gap"],
+                      "within_5_percent": case["within_5_percent"]}
+            summary.append({**shared, **g["median"], "single_render_noise_rms": g.get("single_render_noise_rms"),
+                            "mean_y_stddev": g.get("mean_y_stddev")})
+            runs.extend({**shared, **row} for row in g["per_seed"])
+    if not cases:
+        raise ValueError("no completed benchmarks to report")
+    save(args.out / "metrics.json", {"cases": cases})
+    table(args.out / "medians.csv", summary)
+    table(args.out / "runs.csv", runs)
+    if diagnostics:
+        table(args.out / "targets.csv", diagnostics)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("build/vk/sowilo.exe"))
@@ -322,10 +585,13 @@ def main():
     parser.add_argument("--scenes", type=Path, default=Path("out/sppm-scenes"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cases", choices=list(CASES), nargs="+", default=list(CASES))
-    parser.add_argument("--mode", choices=("smoke", "bench", "reference", "long"), required=True)
+    parser.add_argument("--mode", choices=("smoke", "bench", "reference", "long", "report"), required=True)
     args = parser.parse_args()
     for key in ("binary", "reader", "scenes", "out"):
         setattr(args, key, getattr(args, key).resolve())
+    if args.mode == "report":
+        report(args)
+        return
     args.binary_hash = digest(args.binary)
     for name in args.cases:
         if args.mode == "long" and name not in LONG:
