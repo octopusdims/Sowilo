@@ -60,12 +60,16 @@ void SceneParser::parse_point_instance_batches(const MaterialGraph &material_gra
             if (!prototype.is_array()) fail(at, "prototype must be an array of geometry parts");
             auto &parts = prototypes.emplace_back();
             for (const auto &part : prototype) {
-                fields(part, {"geometry", "surface", "matrix", "orientation", "reverse_orientation", "interior", "exterior", "light_links", "camera_visible"}, at);
+                fields(part,
+                       {"geometry", "surface", "matrix", "orientation", "reverse_orientation", "interior", "exterior",
+                        "light_links", "camera_visible", "mnee_caster"},
+                       at);
                 PrototypePart converted;
                 converted.instance.mesh_index = reference(mesh_names, word(part, "geometry", at), at);
                 converted.instance.material_index = reference(material_names, word(part, "surface", at), at);
                 converted.instance.light_link_mask = batch_links | receiver_light_links(part, at);
                 const auto part_camera_visible = flag(part, "camera_visible", true, at);
+                converted.instance.mnee_caster = flag(part, "mnee_caster", false, at);
                 converted.instance.camera_visible = batch_camera_visible && part_camera_visible;
                 converted.instance.medium_interface =
                     parse_medium_interface(part, converted.instance.material_index, material_graph, at);

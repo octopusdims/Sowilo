@@ -38,7 +38,16 @@ struct Instance {
     Vec3 velocity{}; // World-space metres/second, relative to transform at t=0.
     std::uint32_t light_link_mask{}; // Membership in optional surface receiver groups.
     bool camera_visible{true};
+    bool mnee_caster{};
 };
+inline bool smooth_manifold_caster(const Instance &instance, const Mesh &mesh, const Material &material) {
+    return (material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric) &&
+           material.u_roughness.value_or(material.roughness) == 0.f &&
+           material.v_roughness.value_or(material.roughness) == 0.f && !material.roughness_texture &&
+           !material.u_roughness_texture && !material.v_roughness_texture && !material.normal_texture &&
+           !material.bump_texture && !instance.alpha_texture && !material.alpha_texture && is_zero(instance.velocity) &&
+           mesh.curve_spans.empty() && !mesh.triangles.empty();
+}
 struct HostScene {
     std::filesystem::path source_path;
     // The source scale is retained for reporting only. Camera and instance transforms

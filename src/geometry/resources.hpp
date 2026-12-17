@@ -13,7 +13,8 @@ enum GeometryFlag : std::uint32_t {
     SwapsHandedness = 8u,
     TriangleUVs = 16u,
     NativeCurves = 32u,
-    CameraInvisible = 64u
+    CameraInvisible = 64u,
+    ManifoldCaster = 128u
 };
 // Stored affine rows per instance. Row buffers and the instance-count limit use this stride.
 inline constexpr unsigned affine_rows = 3;
@@ -41,6 +42,8 @@ struct GeometryResources {
     runes::Buffer<std::uint32_t> instance_light_links;
     // Interior/exterior IDs (host index + 1; zero vacuum), eta bits, flags.
     runes::Buffer<runes::uint4> instance_media;
+    // Marked triangle instances and primitive counts, in instance order.
+    std::vector<runes::uint2> manifold_casters;
     bool has_medium_interfaces{};
     bool has_camera_invisible{};
     std::uint32_t triangle_count{};

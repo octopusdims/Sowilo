@@ -131,7 +131,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         fields(instance,
                {"id", "geometry", "surface", "area_emitter", "alpha_texture", "matrix", "translate", "scale",
                 "rotate_x", "rotate_y", "rotate_z", "orientation", "reverse_orientation", "interior", "exterior",
-                "velocity", "light_links", "camera_visible"},
+                "velocity", "light_links", "camera_visible", "mnee_caster"},
                where);
         Instance value;
         value.name = word(instance, "id", where);
@@ -144,6 +144,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         value.mesh_index = reference(mesh_names, word(instance, "geometry", where), where + "/geometry");
         value.material_index = reference(material_names, word(instance, "surface", where), where + "/surface");
         value.light_link_mask = receiver_light_links(instance, where);
+        value.mnee_caster = flag(instance, "mnee_caster", false, where);
         value.camera_visible = flag(instance, "camera_visible", true, where);
         if (instance.contains("area_emitter"))
             value.emitter_index =
@@ -173,6 +174,12 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
         scene.instances.push_back(value);
     }
     parse_point_instance_batches(material_graph);
+    for (const auto &v : scene.instances)
+        if (v.mnee_caster && !smooth_manifold_caster(v, scene.meshes[v.mesh_index], scene.materials[v.material_index]))
+            fail(
+                root + "/instances",
+                "mnee_caster '" + v.name +
+                    "' requires a static smooth dielectric or conductor triangle mesh without normal, bump or coverage maps");
     instances.finish();
     if (metrics) {
         metrics->count("scene_instances", scene.instances.size());

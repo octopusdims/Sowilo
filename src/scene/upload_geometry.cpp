@@ -291,6 +291,17 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
     }
     instance_prepare.finish();
     GeometryResources result;
+    for (std::uint32_t i = 0; i < scene.instances.size(); ++i) {
+        const auto &instance = scene.instances[i];
+        if (!instance.mnee_caster) continue;
+        const auto &material = scene.materials.at(instance.material_index);
+        const auto &mesh = scene.meshes.at(instance.mesh_index);
+        valid(smooth_manifold_caster(instance, mesh, material),
+              "mnee_caster '" + instance.name +
+                  "' requires static smooth dielectric or conductor triangles without normal, bump or coverage maps");
+        flags[i] |= ManifoldCaster;
+        result.manifold_casters.push_back({i, static_cast<std::uint32_t>(mesh.triangles.size())});
+    }
     result.has_camera_invisible = has_camera_invisible;
     if (!std::isfinite(scene.camera.shutter_open) || !std::isfinite(scene.camera.shutter_close) ||
         scene.camera.shutter_close < scene.camera.shutter_open)
@@ -516,6 +527,9 @@ GeometryResources upload_scene_impl(const runes::Device &device, const HostScene
     instances.reserve(scene.instances.size());
     for (const auto &source : scene.instances) {
         runes::raytracing::Instance instance{.mesh = result.meshes[source.mesh_index]};
+        // Ordinary rays see both sets. Projection rays use the high bit
+        // and never need to march through unrelated mesh or curve hits.
+        if (!source.mnee_caster) instance.mask = 0x7fu;
         for (unsigned r = 0; r < 4; ++r)
             for (unsigned c = 0; c < 4; ++c) instance.object_to_world.columns[c][r] = source.object_to_world(r, c);
         if (!is_zero(source.velocity)) {
