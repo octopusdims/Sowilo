@@ -60,6 +60,8 @@ endif()
 add_test(NAME sowilo.cli.contract.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_contract_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend} ${sowilo_test_backends_argument})
 set_tests_properties(sowilo.cli.contract.${backend} PROPERTIES TIMEOUT 180)
+sowilo_add_budgeted_test(sowilo.cli.sppm.${backend} RELEASE_TIMEOUT 480
+    COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/sppm_cli_tests.py $<TARGET_FILE:sowilo> ${backend})
 add_test(NAME sowilo.cli.cancel.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_cancel_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend})
 set_tests_properties(sowilo.cli.cancel.${backend} PROPERTIES TIMEOUT 240)
