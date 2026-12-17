@@ -11,7 +11,7 @@ target_link_libraries(sowilo_geometry_bindings PUBLIC sowilo_geometry_upload)
 add_library(sowilo_render_resources STATIC resources.cpp programs.cpp)
 target_link_libraries(sowilo_render_resources PUBLIC sowilo_geometry_bindings sowilo_scene_resources sowilo_light_sampler sowilo_sampler sowilo_filter_sampler sowilo_film PRIVATE sowilo_spectral)
 
-add_library(sowilo_path_renderer STATIC path_renderer.cpp)
+add_library(sowilo_path_renderer STATIC path_renderer.cpp sppm_renderer.cpp)
 target_link_libraries(sowilo_path_renderer PUBLIC sowilo_integrator sowilo_render_resources)
 
 add_library(sowilo_aov STATIC aov.cpp)
