@@ -30,6 +30,26 @@ int main() {
                   !defaults.size_set,
               "defaults");
         check(defaults.backend == "auto", "backend defaults to automatic selection");
+        check(defaults.integrator == sowilo::IntegratorKind::Path && !defaults.initial_radius &&
+                  !defaults.photons_per_iteration && defaults.sppm_alpha == 2.f / 3.f,
+              "path and SPPM defaults");
+        const auto sppm = parse({"a.json", "--integrator", "sppm", "--initial-radius", "0.125",
+                                 "--photons-per-iteration", "1097", "--sppm-alpha", "0.5"});
+        check(sppm.integrator == sowilo::IntegratorKind::Sppm && sppm.initial_radius == .125f &&
+                  sppm.photons_per_iteration == 1097 && sppm.sppm_alpha == .5f,
+              "SPPM parameters");
+        const std::array<std::string_view, 6> validate_sppm{"--validate", "a.json",           "--integrator",
+                                                            "sppm",       "--initial-radius", "0.25"};
+        check(sowilo::parse_cli(validate_sppm).render.initial_radius == .25f, "validate accepts SPPM overrides");
+        rejects({"a.json", "--integrator", "ppm"});
+        rejects({"a.json", "--photons-per-iteration", "0"});
+        rejects({"a.json", "--photons-per-iteration", "4294967296"});
+        rejects({"a.json", "--initial-radius", "0"});
+        rejects({"a.json", "--initial-radius", "nan"});
+        rejects({"a.json", "--initial-radius", "inf"});
+        rejects({"a.json", "--sppm-alpha", "-1"});
+        rejects({"a.json", "--sppm-alpha", "1"});
+        rejects({"a.json", "--sppm-alpha", "0.1f"});
         check(defaults.color_mode == sowilo::ColorMode::Rgb && !(defaults.specified & sowilo::cli_color_mode),
               "color mode defaults to RGB without a CLI override");
         check(parse({"a.json", "--color-mode", "spectral"}).color_mode == sowilo::ColorMode::Spectral,

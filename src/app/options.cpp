@@ -26,7 +26,8 @@ constexpr std::array options{
     Option{"--backend", "NAME", "auto (default), vulkan, metal or cpu", 1},
     Option{"--cpu-threads", "N", "CPU worker threads (0: automatic)", 1, true},
     Option{"--size", "W H", "Override scene size (fallback: 256 256)", 2},
-    Option{"--spp", "N", "Samples per pixel (64)", 1},
+    Option{"--integrator", "NAME", "path (default) or sppm", 1},
+    Option{"--spp", "N", "Samples per pixel or SPPM iterations (64)", 1},
     Option{"--depth", "N", "Max scattering events", 1},
     Option{"--color-mode", "NAME", "rgb (default) or spectral", 1},
     Option{"--film", "FORMAT", "ppm (default), pfm, exr or png", 1},
@@ -34,6 +35,9 @@ constexpr std::array options{
     Option{"--path", "DIR", "Output directory (out/NAME)", 1},
     Option{"--preview", "", "Show a native preview window", 0},
     Option{"--time", "", "Show detailed timings", 0},
+    Option{"--photons-per-iteration", "N", "SPPM photon paths per iteration (width x height)", 1, true},
+    Option{"--initial-radius", "R", "SPPM search radius in metres (0.5% of scene diagonal)", 1, true},
+    Option{"--sppm-alpha", "A", "SPPM radius update parameter in (0, 1) (2/3)", 1, true},
     Option{"--seed", "N", "Unsigned 64-bit sampler seed (0)", 1, true},
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
@@ -55,6 +59,13 @@ template <typename T = std::uint32_t> T integer(std::string_view text, std::stri
         throw std::invalid_argument(std::string(option) + " requires " +
                                     (zero ? "an unsigned integer" : "a positive unsigned integer") + " within " +
                                     std::to_string(sizeof(T) * 8) + " bits");
+    return value;
+}
+float positive_scalar(std::string_view text, std::string_view option) {
+    float value{};
+    const auto r = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || !std::isfinite(value) || value <= 0.f)
+        throw std::invalid_argument(std::string(option) + " requires a finite positive number");
     return value;
 }
 float exposure(std::string_view text) {
@@ -89,6 +100,19 @@ void apply_render_option(RenderOptions &o, std::string_view arg, std::span<const
         o.width = integer(take(), arg);
         o.height = integer(take(), arg);
         o.size_set = true;
+    } else if (arg == "--integrator") {
+        o.integrator = parse_choice(take(), integrator_choices, "--integrator must be path or sppm");
+        o.specified |= cli_integrator;
+    } else if (arg == "--photons-per-iteration") {
+        o.photons_per_iteration = integer(take(), arg);
+        o.specified |= cli_photons;
+    } else if (arg == "--initial-radius") {
+        o.initial_radius = positive_scalar(take(), arg);
+        o.specified |= cli_initial_radius;
+    } else if (arg == "--sppm-alpha") {
+        o.sppm_alpha = positive_scalar(take(), arg);
+        if (o.sppm_alpha >= 1.f) throw std::invalid_argument("--sppm-alpha must be in (0, 1)");
+        o.specified |= cli_sppm_alpha;
     } else if (arg == "--spp") {
         o.spp = integer(take(), arg);
         o.specified |= cli_spp;
@@ -147,7 +171,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
         return cli;
     }
     auto &o = cli.render;
-    bool enabled = true, scene = false, render_option = false;
+    bool enabled = true, scene = false;
     auto command = [&](Command c) {
         if (cli.command != Command::Render && cli.command != c)
             throw std::invalid_argument("conflicting diagnostic commands");
@@ -190,7 +214,6 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             } else if (arg == "--cpu-threads") {
                 o.cpu_threads = integer(take(), arg, true);
             } else {
-                render_option |= arg != "--color-mode";
                 apply_render_option(o, arg, args, i);
             }
         } else {
@@ -199,8 +222,9 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             scene = true;
         }
     }
+    const auto permitted = cli.command == Command::Validate ? cli_color_mode | cli_integrator | cli_sppm_settings : 0u;
     if (cli.command != Command::Render &&
-        (render_option || (cli.command != Command::Validate && (o.specified & cli_color_mode))))
+        ((o.specified & ~permitted) || o.size_set || o.log || o.show_timing || o.preview))
         throw std::invalid_argument("render options cannot be used with a diagnostic command");
     if (cli.command == Command::Render || cli.command == Command::Validate) {
         if (!scene) throw std::invalid_argument("a JSON scene is required");
