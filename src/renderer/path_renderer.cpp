@@ -199,7 +199,7 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
             work.checkpoint = device.create_buffer<runes::uint4>(m::capacity);
             group = {64, 1, 1};
         }
-        impl_->scene_bindings.specialize(work.casters.size(), work.replay());
+        impl_->scene_bindings.specialize(work.casters.size(), work.replay(), scene.has_mapped_casters);
         impl_->scene_bindings.resources(work.casters, work.counters, work.size, work.queue, work.prefix,
                                         work.checkpoint, work.trials);
     }

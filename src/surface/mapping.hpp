@@ -5,6 +5,14 @@
 
 namespace sowilo::dsl {
 
+inline Float3 tangent_space_normal(const TextureResources &textures, const TextureProgram &program, Float2 uv,
+                                   Float footprint_u, Float footprint_v, Float3 ns, Float3 dpdu) {
+    const auto local = texture_value(textures, program, uv, footprint_u, footprint_v) * 2.f - 1.f;
+    const auto tangent = normalize_safe(dpdu, 1e-30f);
+    const auto bitangent = normalize_safe(cross(ns, tangent), 1e-30f);
+    return tangent * local.x + bitangent * local.y + ns * local.z;
+}
+
 inline void map_surface(const MaterialResources &materials, UInt index, Var<sowilo::Surface> &surface) {
     if (!has_feature(materials.features, MaterialFeature::SurfaceMapping)) return;
     const auto mapping = materials.mappings->read(index);
@@ -14,12 +22,8 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
     };
     Var normal = clone(surface.ns);
     $if (mapping.normal.count != 0u) {
-        const auto encoded =
-            texture_value(materials.textures, mapping.normal, surface.uv, surface.footprint_u, surface.footprint_v);
-        const auto local = encoded * 2.f - 1.f;
-        const auto tangent = normalize_safe(surface.dpdu, 1e-30f);
-        const auto bitangent = normalize_safe(cross(surface.ns, tangent), 1e-30f);
-        normal = tangent * local.x + bitangent * local.y + surface.ns * local.z;
+        normal = tangent_space_normal(materials.textures, mapping.normal, surface.uv, surface.footprint_u,
+                                      surface.footprint_v, surface.ns, surface.dpdu);
     };
     $if (mapping.bump.count != 0u) {
         auto height = [&](Float2 uv) {

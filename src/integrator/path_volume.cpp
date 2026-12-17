@@ -98,7 +98,8 @@ void record_volume(const PathEnvironment &env, SampleContext &sample, PathState<
                     };
                 }
                 if (sample.progress && multiple_scattering) {
-                    const manifold::Receiver receiver{position, Float3{0.f}, Float3{0.f}, path.medium, nullptr};
+                    const manifold::Receiver receiver{position, Float3{0.f}, Float3{0.f}, path.medium, nullptr,
+                                                       path.cone_width, path.cone_spread};
                     const auto estimate = manifold::connect(env, sample, receiver, path.bounce, path.invalid);
                     $if(sample.progress->pending) { $break; };
                     $if(absolute_max(estimate.radiance) > 0.f) {
@@ -147,7 +148,8 @@ void record_volume(const PathEnvironment &env, SampleContext &sample, PathState<
                     $break;
                 };
                 apply_path_roulette(path, random);
-                if (path.history) path.history->begin(position, Float3{0.f}, Float3{0.f}, wi);
+                if (path.history)
+                    path.history->begin(position, Float3{0.f}, Float3{0.f}, wi, path.cone_width, path.cone_spread);
                 path.previous_position = position;
                 path.previous_light_links = 0u;
                 path.finite_selection_reference = position;

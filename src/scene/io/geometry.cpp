@@ -179,7 +179,7 @@ void SceneParser::parse_instances(const MaterialGraph &material_graph) {
             fail(
                 root + "/instances",
                 "mnee_caster '" + v.name +
-                    "' requires a static smooth dielectric or conductor triangle mesh without normal, bump or coverage maps");
+                    "' requires a static smooth dielectric or conductor triangle mesh without bump or coverage maps");
     instances.finish();
     if (metrics) {
         metrics->count("scene_instances", scene.instances.size());

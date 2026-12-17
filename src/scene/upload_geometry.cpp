@@ -298,7 +298,8 @@ GeometryResources upload_geometry(const runes::Device &device, const HostScene &
         const auto &mesh = scene.meshes.at(instance.mesh_index);
         valid(smooth_manifold_caster(instance, mesh, material),
               "mnee_caster '" + instance.name +
-                  "' requires static smooth dielectric or conductor triangles without normal, bump or coverage maps");
+                  "' requires static smooth dielectric or conductor triangles without bump or coverage maps");
+        result.has_mapped_casters |= material.normal_texture.has_value();
         flags[i] |= ManifoldCaster;
         result.manifold_casters.push_back({i, static_cast<std::uint32_t>(mesh.triangles.size())});
     }

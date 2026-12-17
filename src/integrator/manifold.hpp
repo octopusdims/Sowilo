@@ -11,7 +11,7 @@ struct SampleContext;
 namespace manifold {
 using namespace sowilo::dsl;
 
-inline constexpr unsigned max_chain = 8;
+inline constexpr unsigned max_chain = 32; // One bit per interaction in the event mask.
 inline constexpr unsigned capacity = 65536;
 enum Counter : unsigned {
     Candidates,
@@ -42,7 +42,8 @@ struct History {
     Var<runes::float3> direction = runes::float3{};
     Var<unsigned> first = ~0u, count = 0u, reflections = 0u, topology = 0u;
     Var<bool> active = false;
-    void begin(Float3 p, Float3 n, Float3 e, Float3 d);
+    Var<float> width = 0.f, spread = 0.f;
+    void begin(Float3 p, Float3 n, Float3 e, Float3 d, Float cone_width, Float cone_spread);
     void scatter(const GeometryResources &, UInt instance, Bool reflect);
 };
 
@@ -62,6 +63,7 @@ struct Receiver {
     Float3 position, normal, error;
     UInt medium;
     const Hit *hit;
+    Float width, spread;
 };
 struct Estimate {
     Var<runes::float3> direction = runes::float3{}, radiance = runes::float3{};

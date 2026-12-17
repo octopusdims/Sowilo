@@ -44,6 +44,7 @@ struct GeometryResources {
     runes::Buffer<runes::uint4> instance_media;
     // Marked triangle instances and primitive counts, in instance order.
     std::vector<runes::uint2> manifold_casters;
+    bool has_mapped_casters{};
     bool has_medium_interfaces{};
     bool has_camera_invisible{};
     std::uint32_t triangle_count{};

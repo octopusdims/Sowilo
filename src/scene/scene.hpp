@@ -44,7 +44,7 @@ inline bool smooth_manifold_caster(const Instance &instance, const Mesh &mesh, c
     return (material.kind == MaterialKind::Conductor || material.kind == MaterialKind::Dielectric) &&
            material.u_roughness.value_or(material.roughness) == 0.f &&
            material.v_roughness.value_or(material.roughness) == 0.f && !material.roughness_texture &&
-           !material.u_roughness_texture && !material.v_roughness_texture && !material.normal_texture &&
+           !material.u_roughness_texture && !material.v_roughness_texture &&
            !material.bump_texture && !instance.alpha_texture && !material.alpha_texture && is_zero(instance.velocity) &&
            mesh.curve_spans.empty() && !mesh.triangles.empty();
 }

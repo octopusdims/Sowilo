@@ -2,6 +2,7 @@
 #include "integrator/medium_boundary.hpp"
 #include "core/warp.hpp"
 #include "surface/conductor.hpp"
+#include "surface/mapping.hpp"
 #include "surface/dielectric.hpp"
 #include "surface/surface_interaction.hpp"
 
@@ -96,10 +97,11 @@ Target endpoint(const PathEnvironment &env, const SampleContext &sample, Float3 
 // choices. Inside a solve, freeze the complete instance sequence as well.
 struct Configuration {
     UInt first, triangles, length, mask;
+    Float transmission_mix;
 };
 
 Float3 seed_direction(const GeometryResources &scene, const Receiver &receiver, const Target &target,
-                      const Configuration &config, UInt key) {
+                      const Configuration &config, UInt key, bool spectral) {
     Var rng = key;
     Var d = target.p - receiver.position;
     $if(target.distant) { d = target.p; };
@@ -114,7 +116,25 @@ Float3 seed_direction(const GeometryResources &scene, const Receiver &receiver, 
         d = Frame{axis}.world(cosine_hemisphere(u, v));
     }
     $elif(any(strategy < .6f, all(target.area, strategy < .75f))) {
-        const auto index = lesser(cast<unsigned>(random(rng) * cast<float>(config.triangles)), config.triangles - 1u);
+        auto draw = [&] {
+            return lesser(cast<unsigned>(random(rng) * cast<float>(config.triangles)), config.triangles - 1u);
+        };
+        Var index = draw();
+        // A bevel can occupy dozens of triangles and almost no solid angle.
+        // Resample a small reservoir by apparent area. Keep uniform draws
+        // for grazing facets. Return trials run the identical seed program.
+        if (spectral) $if(all(strategy > .1f, config.triangles > 4u, !target.area)) {
+                Var total = 0.f;
+                $for(i, 6u) {
+                    const auto candidate = draw();
+                    const auto face = world_triangle(scene, config.first, candidate);
+                    const auto center = face.point(1.f / 3.f, 1.f / 3.f) - receiver.position;
+                    const auto dist2 = max(dot(center, center), 1.e-20f);
+                    const auto weight = min(abs(dot(cross(face.e1, face.e2), center)) / (dist2 * sqrt(dist2)), 4.f);
+                    total += weight;
+                    $if(random(rng) * total < weight) { index = candidate; };
+                };
+            };
         const auto tri = world_triangle(scene, config.first, index);
         const auto u = sqrt(random(rng));
         const auto v = random(rng);
@@ -147,6 +167,77 @@ struct NormalGradient {
     Float3 operator()(Float3 dp) const { return nu * dot(gu, dp) + nv * dot(gv, dp); }
 };
 
+// The texture filter is part of the specular constraint. Carry its footprint
+// and two angular derivatives from the receiver through refractions.
+struct Cone {
+    Var<float> width, spread;
+    Var<runes::float2> dw = runes::float2{}, ds = runes::float2{};
+    explicit Cone(const Receiver &r) : width{r.width}, spread{r.spread} {}
+    void advance(Float t, Float2 dt) {
+        dw += ds * t + dt * spread;
+        width += t * spread;
+    }
+    void refract(Float ci, Float ct, Float eta, Float2 dci) {
+        const auto mu = 1.f / eta;
+        const auto a = max(ci, 1.e-6f), b = max(ct, 1.e-6f);
+        Var slope = 0.f;
+        $if(ct > 1.e-6f) { slope += mu * mu * ci / (ct * ct); };
+        $if(ci > 1.e-6f) { slope -= 1.f / ci; };
+        $if(b > a) { dw += dci * (width * slope); };
+        $if(a > b) { ds -= dci * (spread * slope); };
+        const auto w = max(1.f, b / a), s = max(mu, mu * a / b);
+        width *= w;
+        spread *= s;
+        dw *= w;
+        ds *= s;
+    }
+};
+
+// Hold the primitive fixed in a single linearization. Evaluate the filtered
+// tangent normal and its symmetric angular differences in one texture loop.
+// Smooth geometry without a map stays on the analytic derivative path.
+void mapped_frame(const GeometryResources &scene, const MaterialResources &materials, UInt index, const Hit &hit,
+                  const Cone &cone, Float3 d, Float3 pu, Float3 pv, Float3 du, Float3 dv, Var<sowilo::Surface> &surface,
+                  Var<runes::float3> &nu, Var<runes::float3> &nv) {
+    const auto program = materials.mappings->read(index).normal;
+    $if(program.count > 0u) {
+        const auto data = triangle_hit_data(scene, hit, true);
+        const Float3 base = surface.ns, au = nu, av = nv;
+        Var previous = runes::float3{};
+        $for(k, 5u) {
+            Var dp = pu, dd = du, dn = au;
+            Var dw = cone.dw.x + 0.f;
+            $if(k > 2u) {
+                dp = pv;
+                dd = dv;
+                dn = av;
+                dw = cone.dw.y;
+            };
+            const auto delta = make_float2(dot(data.grad_u, dp), dot(data.grad_v, dp));
+            // Limit excursions in UV near grazing hits and small triangles.
+            const auto h = .000244140625f / max(1.f, max(abs(delta.x), abs(delta.y)));
+            Var offset = h;
+            $if(k == 0u) { offset = 0.f; }
+            $elif((k & 1u) == 0u) { offset = -h; };
+            const auto w = max(0.f, cone.width + offset * dw) / max(abs(dot(surface.ng, d + dd * offset)), 1.e-6f);
+            Var ns = base;
+            $if(k != 0u) { ns = normalize_safe(base + dn * offset, 1.e-30f); };
+            Var tangent = cross(cross(ns, data.dpdu), ns);
+            $if(dot(tangent, tangent) < 1.e-20f) { tangent = Frame{ns}.tangent; };
+            const auto m = tangent_space_normal(materials.textures, program, data.uv + delta * offset,
+                                                w * length(data.grad_u), w * length(data.grad_v), ns, tangent);
+            $if(all(finite3(m), dot(m, m) > 1.e-20f)) {
+                ns = normalize_safe(m, 1.e-30f);
+                $if(dot(ns, surface.ng) < 0.f) { ns = -ns; };
+            };
+            $if(k == 0u) { surface.ns = ns; }
+            $elif((k & 1u) != 0u) { previous = ns; }
+            $elif(k == 2u) { nu = (previous - ns) * (.5f / h); }
+            $else { nv = (previous - ns) * (.5f / h); };
+        };
+    };
+}
+
 struct Root {
     Var<bool> valid = false, reversed = false;
     Var<unsigned> topology = 0u, reflections = 0u, last = 0u;
@@ -164,7 +255,7 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
     const auto &scene = env.scene;
     const auto &resources = env.resources;
     Root result;
-    Var direction = seed_direction(scene, r, target, config, key);
+    Var direction = seed_direction(scene, r, target, config, key, sample.spectral() != nullptr);
     Var best = clone(direction), step = runes::float3{};
     Var error = 3.4e38f;
     Var singular = false;
@@ -176,9 +267,11 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
         Var p = r.position, n = r.normal, pe = r.error, d = clone(direction);
         Var pu = runes::float3{}, pv = runes::float3{};
         Var du = clone(basis.tangent), dv = clone(basis.bitangent);
+        Cone cone{r};
         Var weight = runes::float3{1, 1, 1};
         Var topology = 0u, events = 0u, vertices = 0u, last = 0u;
         Var probability = 1.f;
+        Var glass_reflected = false;
         Var medium = r.medium;
         if (r.hit && scene.has_medium_interfaces) medium = medium_on_side(scene, *r.hit, n, d, medium);
         Var shadow_rng = sampling::pcg_hash(key ^ 0xbc718449u);
@@ -204,7 +297,15 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
             const auto tri = world_triangle(scene, id, hit.primitive_index);
             const auto uv = hit.barycentrics;
             const auto ns = triangle_normals(scene, id, tri, uv.x, uv.y);
-            Var surface = triangle_surface(scene, hit, -d, 0.f);
+            const auto distance = dot(tri.point(uv.x, uv.y) - p, d);
+            const auto cosine = dot(tri.normal(), d);
+            $if(abs(cosine) < 1.e-8f) { $break; };
+            const auto u = pu + du * distance, v = pv + dv * distance;
+            const auto tu = -dot(tri.normal(), u) / cosine, tv = -dot(tri.normal(), v) / cosine;
+            pu = u + d * tu;
+            pv = v + d * tv;
+            if (scene.has_mapped_casters) cone.advance(hit.t, make_float2(tu, tv));
+            Var surface = triangle_surface(scene, hit, -d, cone.width);
             const auto index = scene.instance_materials->read(id);
             Var material = material_parameters(resources.materials, index, surface, sample.spectral());
             const auto glass = material.kind == material_tag(MaterialKind::Dielectric);
@@ -216,12 +317,17 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
                     $if(glass) { material.eta = bitcast<float>(boundary.z); };
                 };
             }
+            const NormalGradient grad{tri, ns, uv, surface.ns};
+            Var nu = grad(pu), nv = grad(pv);
+            if (scene.has_mapped_casters)
+                mapped_frame(scene, resources.materials, index, hit, cone, d, pu, pv, du, dv, surface, nu, nv);
             const auto reflect = any(!glass, ((config.mask >> vertices) & 1u) != 0u);
             Var scatter = null_scatter();
             $if(glass) {
                 Var component = 1.f;
                 $if(reflect) {
                     component = 0.f;
+                    glass_reflected = true;
                     probability *= .25f;
                 }
                 $else { probability *= .75f; };
@@ -234,20 +340,20 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
                     segment(
                         area_shadow_ray(p, n, q, surface.ng, d, pe, surface.position_error, surface.traversal_error));
                 };
-            const auto distance = dot(q - p, d);
-            const auto cosine = dot(surface.ng, d);
-            $if(abs(cosine) < 1.e-8f) { $break; };
-            auto project = [&](Float3 delta) { return delta - d * (dot(surface.ng, delta) / cosine); };
-            pu = project(pu + du * distance);
-            pv = project(pv + dv * distance);
             Var face = clone(surface.ns);
-            $if(dot(d, face) > 0.f) { face = -face; };
-            const NormalGradient grad{tri, ns, uv, face};
+            $if(dot(d, face) > 0.f) {
+                face = -face;
+                nu = -nu;
+                nv = -nv;
+            };
             const auto ci = -dot(d, face);
             const auto ct = -dot(scatter.wi, face);
             $if(all(!reflect, !(ct > 0.f))) { $break; };
-            auto propagate = [&](Float3 dd, Float3 dp) -> Float3 {
-                const auto dn = grad(dp);
+            if (scene.has_mapped_casters) $if(all(!reflect, scatter.eta != 1.f)) {
+                    const auto dc = make_float2(-dot(nu, d) - dot(face, du), -dot(nv, d) - dot(face, dv));
+                    cone.refract(ci, ct, scatter.eta, dc);
+                };
+            auto propagate = [&](Float3 dd, Float3 dn) -> Float3 {
                 const auto dc = -dot(dn, d) - dot(face, dd);
                 Var result = dd + 2.f * (dn * ci + face * dc);
                 $if(!reflect) {
@@ -256,8 +362,8 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
                 };
                 return result;
             };
-            du = propagate(du, pu);
-            dv = propagate(dv, pv);
+            du = propagate(du, nu);
+            dv = propagate(dv, nv);
             weight *= scatter.weight * scatter.pdf.value;
             p = q;
             n = surface.ng;
@@ -315,6 +421,10 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
                     result.topology = topology;
                     result.reflections = events;
                     result.last = last;
+                    // Marginalize the mixture over glass events only. Conductors
+                    // always reflect, even in the all-transmission proposal.
+                    probability *= 1.f - config.transmission_mix;
+                    $if(!glass_reflected) { probability += config.transmission_mix; };
                     result.density = (1.f / abs(det)) / probability;
                     $break;
                 };
@@ -387,24 +497,25 @@ Float3 evaluate_light(const PathEnvironment &env, SampleContext &sample, const T
     return value;
 }
 
-// Half of the probability mass goes to a two-interface chain when
-// possible. A uniform component retains every depth through eight.
+// Favor two-interface chains while keeping support for every allowed length.
 struct LengthSample {
     Var<unsigned> length = 1u;
     Var<float> probability = 1.f;
-    LengthSample(UInt available, Var<unsigned> &rng) {
+    LengthSample(UInt available, Var<unsigned> &rng, float pair_mass) {
         const auto n = lesser(available, max_chain);
         $if(n > 1u) {
             length = lesser(cast<unsigned>(random(rng) * cast<float>(n)) + 1u, n);
-            $if(random(rng) < .5f) { length = 2u; };
-            probability = .5f / cast<float>(n);
-            $if(length == 2u) { probability += .5f; };
+            $if(random(rng) < pair_mass) { length = 2u; };
+            probability = (1.f - pair_mass) / cast<float>(n);
+            $if(length == 2u) { probability += pair_mass; };
         };
     }
 };
 } // namespace
 
-void History::begin(Float3 p, Float3 n, Float3 e, Float3 d) {
+void History::begin(Float3 p, Float3 n, Float3 e, Float3 d, Float cone_width, Float cone_spread) {
+    width = cone_width;
+    spread = cone_spread;
     active = true;
     position = p;
     normal = n;
@@ -437,10 +548,20 @@ Estimate connect(const PathEnvironment &env, SampleContext &sample, const Receiv
         $if(target.valid) {
             const auto nc = static_cast<unsigned>(env.manifold.casters.size());
             const auto caster = env.manifold.casters->read(lesser(cast<unsigned>(random(rng) * float(nc)), nc - 1u));
-            LengthSample length{env.settings.depth - bounce - 1u, rng};
+            LengthSample length{env.settings.depth - bounce - 1u, rng, sample.spectral() ? .75f : .5f};
             const auto a = sampling::pcg_step(rng);
-            const auto mask = a & (a >> 8u);
-            const Configuration config{caster.x, caster.y, length.length, mask};
+            // Keep the original independent bit pairs for short paths. The
+            // remaining events use disjoint bits from two further draws.
+            const auto b = sampling::pcg_step(rng);
+            const auto c = sampling::pcg_step(rng);
+            Var mask = (a & (a >> 8u) & 255u) | (b & c & 0xffffff00u);
+            Var transmission_mix = 0.f;
+            $if(length.length > 8u) { transmission_mix = .5f; };
+            if (sample.spectral()) $if(all(!target.area, length.length == 2u)) {
+                    transmission_mix = .75f;
+                };
+            $if(random(rng) < transmission_mix) { mask = 0u; };
+            const Configuration config{caster.x, caster.y, length.length, mask, transmission_mix};
             const auto initial = all(progress.low == 0u, progress.high == 0u);
             const auto root = solve(env, sample, receiver, target, config, sampling::pcg_hash(key ^ 0x5e6dba51u),
                                     invalid, true, initial);
@@ -543,8 +664,9 @@ Bool owns(const PathEnvironment &env, SampleContext &sample, const History &hist
             };
         };
         $if(triangles > 0u) {
-            const Configuration config{history.first, triangles, history.count, history.reflections};
-            const Receiver receiver{history.position, history.normal, history.error, 0u, nullptr};
+            const Configuration config{history.first, triangles, history.count, history.reflections, 0.f};
+            const Receiver receiver{history.position, history.normal, history.error, 0u,
+                                    nullptr,          history.width,  history.spread};
             Target target;
             target.p = endpoint;
             target.area = true;

@@ -184,7 +184,8 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
         }
         if (sample.progress) $if(!purely_specular_material(material)) {
                 const manifold::Receiver receiver{surface.position, surface.ng, surface.position_error, path.medium,
-                                                  &hit};
+                                                  &hit, path.cone_width,
+                                                  min(path.cone_spread + scattering_broadening(materials.features, material), 2.f)};
                 const auto estimate = manifold::connect(env, sample, receiver, path.bounce, path.invalid);
                 $if(sample.progress->pending) { $break; };
                 $if(absolute_max(estimate.radiance) > 0.f) {
@@ -265,10 +266,6 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
         path.finite_selection_reference = surface.position;
         path.previous_pdf = density;
         path.direction = scattered.wi * (1.f / sqrt(length_squared));
-        if (path.history) {
-            $if(is_delta(scattered)) { path.history->scatter(scene, hit.instance_index, !transmits(scattered)); }
-            $else { path.history->begin(surface.position, surface.ng, surface.position_error, path.direction); };
-        }
         if (volumes.has_emitters()) {
             path.emission_mis_weight = 1.f;
             $if (has_measure(density, PdfMeasure::SolidAngle)) {
@@ -283,6 +280,13 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
         path.origin = offset_ray_origin(surface.position, surface.ng, path.direction, surface.position_error);
         scatter_ray_cone(path.cone_width, path.cone_spread, surface, scattered,
                          scattering_broadening(materials.features, material));
+        if (path.history) {
+            $if (is_delta(scattered)) { path.history->scatter(scene, hit.instance_index, !transmits(scattered)); }
+            $else {
+                path.history->begin(surface.position, surface.ng, surface.position_error, path.direction,
+                                    path.cone_width, path.cone_spread);
+            };
+        }
         $if (SOWILO_NUMERICAL_FAILURE_IF(path.invalid, NumericalFailure::PathArithmetic,
                                          any(!finite3(path.origin), !finite3(path.direction)))) {
             $break;
