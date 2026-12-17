@@ -27,7 +27,7 @@ add_test(NAME sowilo.compiler_reuse.${backend} COMMAND sowilo_compiler_reuse_tes
 add_test(NAME sowilo.material_candidates.${backend} COMMAND sowilo_material_tests ${backend} candidates)
 foreach(suite IN ITEMS film_response numerical_diagnostics camera sampling matte bsdf conductor dielectric coated_diffuse
         coating diffuse_transmission checker environment area material texture_graph surface_mapping
-        shared_geometry aov mega_path alpha_visibility)
+        shared_geometry aov mega_path alpha_visibility manifold)
     add_test(NAME sowilo.${suite}.${backend} COMMAND sowilo_${suite}_tests ${backend})
 endforeach()
 set_tests_properties(sowilo.mega_path.${backend} PROPERTIES TIMEOUT 180)

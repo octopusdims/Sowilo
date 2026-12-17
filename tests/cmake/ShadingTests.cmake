@@ -73,7 +73,7 @@ if(SOWILO_ENABLE_VULKAN OR SOWILO_ENABLE_METAL OR SOWILO_ENABLE_CPU)
     target_link_libraries(sowilo_aov_tests PRIVATE sowilo_aov sowilo_scene sowilo_film_io Runes::Interpreter
         sowilo_device)
     target_compile_definitions(sowilo_aov_tests PRIVATE SOWILO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-    foreach(suite IN ITEMS mega_path alpha_visibility)
+    foreach(suite IN ITEMS mega_path alpha_visibility manifold)
         add_executable(sowilo_${suite}_tests ${suite}_tests.cpp)
         target_link_libraries(sowilo_${suite}_tests PRIVATE sowilo_path_renderer sowilo_scene Runes::Interpreter
             sowilo_device)
