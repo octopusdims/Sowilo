@@ -152,6 +152,9 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
                 weight = power_heuristic(path.previous_pdf, competing);
             };
 
+            if (path.history) $if(maximum_component(emitted) > 0.f) {
+                    $if(manifold::owns(env, sample, *path.history, hit, surface.position, path.bounce)) { weight = 0.f; };
+                };
             path.radiance += path.throughput * path_color<Color>(emitted) * weight;
         }
         $if (path.bounce == max_depth) {
@@ -179,6 +182,18 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
                                     volume_shadow_seed, outgoing_medium(scene, hit, surface, light.wi, path.medium));
             };
         }
+        if (sample.progress) $if(!purely_specular_material(material)) {
+                const manifold::Receiver receiver{surface.position, surface.ng, surface.position_error, path.medium,
+                                                  &hit};
+                const auto estimate = manifold::connect(env, sample, receiver, path.bounce, path.invalid);
+                $if(sample.progress->pending) { $break; };
+                $if(absolute_max(estimate.radiance) > 0.f) {
+                    const auto f = evaluate_material(materials, material_index, material, surface, estimate.direction,
+                                                     path.invalid, TransportMode::Radiance, spectral);
+                    sample.progress->prefix +=
+                        Float3{path.throughput} * f.f * abs(dot(surface.ns, estimate.direction)) * estimate.radiance;
+                };
+            };
         if (volumes.has_emitters()) {
             const auto purely_specular = purely_specular_material(material);
             $if (!purely_specular) {
@@ -250,6 +265,10 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
         path.finite_selection_reference = surface.position;
         path.previous_pdf = density;
         path.direction = scattered.wi * (1.f / sqrt(length_squared));
+        if (path.history) {
+            $if(is_delta(scattered)) { path.history->scatter(scene, hit.instance_index, !transmits(scattered)); }
+            $else { path.history->begin(surface.position, surface.ng, surface.position_error, path.direction); };
+        }
         if (volumes.has_emitters()) {
             path.emission_mis_weight = 1.f;
             $if (has_measure(density, PdfMeasure::SolidAngle)) {

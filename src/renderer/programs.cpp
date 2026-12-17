@@ -23,6 +23,8 @@ void RenderBindings::light_sampler(const PreparedLightSampler &s) {
 
 void RenderBindings::path(const PathResources &p, const RenderSettings &s) {
     specialize(s.depth, s.aovs, s.transmittance, s.volume_statistics, s.color_mode, s.volume_multiple_scattering);
+    specialize(s.mnee);
+    if (s.mnee) specialize(s.mnee_trial_batch, s.mnee_statistics);
     const auto &c = p.camera_settings;
     specialize(p.thin_lens, c.kind, c.clipping_range.has_value(), c.shutter_open < c.shutter_close,
                !is_zero(c.velocity), p.camera_medium);

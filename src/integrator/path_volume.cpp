@@ -97,6 +97,15 @@ void record_volume(const PathEnvironment &env, SampleContext &sample, PathState<
                             });
                     };
                 }
+                if (sample.progress && multiple_scattering) {
+                    const manifold::Receiver receiver{position, Float3{0.f}, Float3{0.f}, path.medium, nullptr};
+                    const auto estimate = manifold::connect(env, sample, receiver, path.bounce, path.invalid);
+                    $if(sample.progress->pending) { $break; };
+                    $if(absolute_max(estimate.radiance) > 0.f) {
+                        const auto evaluation = phase.evaluate(path.direction, estimate.direction);
+                        sample.progress->prefix += Float3{path.throughput} * evaluation.value * estimate.radiance;
+                    };
+                }
                 if (volumes.has_emitters()) {
                     connect_volume_emitters(volumes, position, sampler, path.invalid,
                                             [&](const auto &light, Var<std::uint32_t> &source_state) {
@@ -138,6 +147,7 @@ void record_volume(const PathEnvironment &env, SampleContext &sample, PathState<
                     $break;
                 };
                 apply_path_roulette(path, random);
+                if (path.history) path.history->begin(position, Float3{0.f}, Float3{0.f}, wi);
                 path.previous_position = position;
                 path.previous_light_links = 0u;
                 path.finite_selection_reference = position;

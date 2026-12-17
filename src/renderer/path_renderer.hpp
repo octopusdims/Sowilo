@@ -11,6 +11,7 @@
 #include <optional>
 #include <chrono>
 #include <array>
+#include <map>
 #include <runes/ir/passes/pipeline.hpp>
 
 namespace sowilo {
@@ -78,6 +79,7 @@ class PathRenderer {
     // Returns zero without a readback when numerical checks are compiled out.
     [[nodiscard]] std::uint32_t numerical_failure_pixels() const;
     [[nodiscard]] VolumeStatistics volume_statistics() const;
+    [[nodiscard]] std::map<std::string, std::uint64_t> manifold_statistics() const;
     [[nodiscard]] Film film() const;
     [[nodiscard]] DeviceFilmView film_view() const;
     [[nodiscard]] Film aov(Aov) const;

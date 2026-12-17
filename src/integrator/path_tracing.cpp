@@ -133,8 +133,13 @@ SampleContext begin_sample(const PathContext &context, const PathView &args, Pix
         wavelength.emplace(resources.spectral, sample_wavelength(sampler.next_1d()));
     }
     const auto id = dispatch_id(), size = dispatch_size();
-    const auto primary = camera_ray(camera.kind, args.camera, id.x, id.y, size.x, size.y, filter_x.offset,
-                                    filter_y.offset, resources.thin_lens, lens.x, lens.y);
+    const bool tiled = env.manifold.replay();
+    const UInt w = tiled ? UInt{args.tile.x} : UInt{size.x};
+    const UInt h = tiled ? UInt{args.tile.y} : UInt{size.y};
+    const UInt x = tiled ? pixel % w : UInt{id.x};
+    const UInt y = tiled ? pixel / w : UInt{id.y};
+    const auto primary = camera_ray(camera.kind, args.camera, x, y, w, h, filter_x.offset, filter_y.offset,
+                                    resources.thin_lens, lens.x, lens.y);
     const Float3 origin = is_zero(camera.velocity) ? primary.ray.origin : primary.ray.origin + args.velocity * time;
     const auto segment = camera.clipping_range ? clip_camera_ray(primary.ray, camera.kind, args.camera) : primary.ray;
     const Float3 clipped_origin = camera.clipping_range ? origin + primary.ray.direction * segment.t_min : origin;
@@ -178,10 +183,38 @@ template <class Color> void trace_paths_mode(const PathContext &context, const P
     const auto &materials = env.resources.materials;
     const auto &response = env.resources.film;
     const auto id = dispatch_id();
-    const auto pixel = id.y * dispatch_size().x + id.x;
+    const auto &work = env.manifold;
+    Var lane = id.y * dispatch_size().x + id.x;
+    Var pixel = clone(lane);
+    if (work.replay()) {
+        $if(args.tile.w != 0u) {
+            Var index = id.x + 0u;
+            $if((args.tile.w & 4u) != 0u) { index = id.x / (args.tile.w >> 3u); };
+            lane = work.queue->read(((args.tile.w & 3u) - 1u) * manifold::capacity + index);
+        };
+        pixel = args.tile.z + lane;
+    }
     PixelAccumulator film{args, context.outputs, pixel};
-    $for (offset, batch.y) {
+    std::optional<Var<bool>> incomplete;
+    if (work.replay()) incomplete.emplace(false);
+    $for(offset, batch.y) {
         auto sample = begin_sample<Color>(context, args, film, pixel, batch.x + offset);
+        if (env.settings.mnee) {
+            auto &state = sample.progress.emplace();
+            const auto seed = env.settings.seed;
+            state.key = sampling::sample_seed<UInt>(
+                unsigned(seed) ^ sampling::pcg_hash(unsigned(seed >> 32)) ^ 0xf7d2a93bu, pixel, batch.x + offset);
+            if (work.replay()) $if(args.tile.w != 0u) {
+                    const auto saved = work.checkpoint->read(lane);
+                    state.worker = (args.tile.w & 4u) != 0u;
+                    state.stride = args.tile.w >> 3u;
+                    state.slot = id.x;
+                    state.resume = saved.x;
+                    state.low = saved.y;
+                    state.high = saved.z;
+                    state.prefix = work.prefix->read(lane);
+                };
+        }
         PathState<Color> path{env, sample};
         // Depth counts real surface and volume scattering events. The terminal
         // ray still evaluates emission or environment, completing both MIS strategies.
@@ -215,6 +248,24 @@ template <class Color> void trace_paths_mode(const PathContext &context, const P
             record_region("path.surface", [&] { record_surface(env, sample, path, hit, random, volume_shadow_seed); });
             path.bounce += 1u;
         };
+        if (sample.progress) {
+            auto &state = *sample.progress;
+            if (work.replay()) {
+                $if(state.worker) {
+                    *incomplete = true;
+                    $break;
+                };
+                $if(state.pending) {
+                    *incomplete = true;
+                    work.checkpoint->write(lane, make_uint4(state.resume, state.low, state.high, 0u));
+                    work.prefix->write(lane, state.prefix);
+                    const auto slot = work.size->atomic_fetch_add(0u, 1u);
+                    work.queue->write((args.tile.w & 1u) * manifold::capacity + slot, lane);
+                    $break;
+                };
+            }
+            path.radiance += path_color<Color>(state.prefix);
+        }
         // Termination preserves all contributions accumulated before the break.
         const auto value = [&] {
             if constexpr (std::is_same_v<Color, float>)
@@ -225,7 +276,10 @@ template <class Color> void trace_paths_mode(const PathContext &context, const P
         }();
         film.accumulate(value, sample.filter_weight, path.debug, path.invalid);
     };
-    film.commit();
+    if (incomplete) {
+        $if(!*incomplete) { film.commit(); };
+    } else
+        film.commit();
 }
 } // namespace
 

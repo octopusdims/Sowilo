@@ -96,13 +96,68 @@ struct PathRenderer::Impl {
     double compile_ms{};
     runes::PreparationDiagnostics recording;
     runes::CompilationDiagnostics compilation;
+    path_tracing::manifold::Workspace work;
+    unsigned trial_batch{};
     struct Pending {
         runes::Submission submission;
         std::chrono::steady_clock::time_point start;
         std::uint32_t first{}, count{};
-        double submit_cpu_ms{};
+        double submit_cpu_ms{}, elapsed{};
+        std::optional<double> gpu{0.};
+        std::size_t dispatches{}, dependencies{};
+        std::uint32_t offset{}, sample{}, selector{}, rounds{};
     };
     std::optional<Pending> pending;
+    void dispatch(unsigned remaining = 0) {
+        auto &p = *pending;
+        runes::CommandEncoder commands;
+        auto size = runes::DispatchSize::two(outputs->width, outputs->height);
+        runes::uint2 batch{p.first, p.count};
+        if (work.replay()) {
+            check_runes(work.size.upload_at(0, 0u));
+            arguments.tile = {outputs->width, outputs->height, p.offset, p.selector};
+            const auto pixels = outputs->width * outputs->height;
+            const auto lanes = remaining ? remaining : std::min(pixels - p.offset, path_tracing::manifold::capacity);
+            size = runes::DispatchSize::two(lanes, 1);
+            batch = {p.first + p.sample, 1u};
+            // The tail is often a single difficult root. Launch contiguous
+            // ranges of the same stream, then reduce before publishing.
+            if (remaining && remaining <= 512u && p.rounds >= 2u && trial_batch <= 0xfffffu) {
+                const auto stride = std::min(4096u, 8192u / remaining);
+                arguments.tile[3] |= stride << 3u;
+                auto workers = arguments;
+                workers.tile[3] |= 4u;
+                check_runes(
+                    commands.dispatch(pipeline(workers, batch), runes::DispatchSize::two(remaining * stride, 1)));
+            }
+        }
+        check_runes(commands.dispatch(pipeline(arguments, batch), size));
+        const auto submit = std::chrono::steady_clock::now();
+        p.submission = check_runes(device.submit(std::move(commands)));
+        p.submit_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit).count();
+    }
+
+    bool resume() {
+        if (!work.replay()) return false;
+        auto &p = *pending;
+        const auto remaining = check_runes(work.size.download_at(0));
+        if (remaining) {
+            if (remaining > path_tracing::manifold::capacity) throw std::runtime_error("MNEE work queue overflow");
+            p.selector = (p.selector & 1u) + 1u;
+            ++p.rounds;
+        } else {
+            p.selector = 0;
+            p.rounds = 0;
+            const auto pixels = outputs->width * outputs->height;
+            p.offset += std::min(pixels - p.offset, path_tracing::manifold::capacity);
+            if (p.offset == pixels) {
+                p.offset = 0;
+                if (++p.sample == p.count) return false;
+            }
+        }
+        dispatch(remaining);
+        return true;
+    }
     ~Impl() {
         if (pending) (void)pending->submission.wait();
     }
@@ -124,28 +179,57 @@ PathRenderer::PathRenderer(const runes::Device &device, const GeometryResources 
     const auto &camera = resources.camera_settings;
     impl_->arguments = {output.sums, output.residuals, resources.camera, camera.velocity,
                         {camera.shutter_open, camera.shutter_close - camera.shutter_open}};
+    auto &work = impl_->work;
+    impl_->trial_batch = settings.mnee_trial_batch;
+    namespace m = path_tracing::manifold;
+    if (settings.mnee) {
+        if (scene.manifold_casters.empty())
+            throw std::invalid_argument("MNEE needs at least one instance with mnee_caster=true");
+        if (!settings.mnee_trial_batch || settings.depth < 2)
+            throw std::invalid_argument("MNEE requires depth >= 2 and a positive trial batch");
+        if (!resources.lights.area.count && !resources.lights.analytic_count)
+            throw std::invalid_argument("MNEE requires an area, point, spot or directional light");
+        work.casters = check_runes(device.create_buffer<runes::uint2>(scene.manifold_casters));
+        if (settings.mnee_statistics) work.counters = device.create_buffer<unsigned>(2 * m::Count);
+        if (resources.lights.analytic_count) {
+            work.size = device.create_buffer<unsigned>(1);
+            work.trials = device.create_buffer<unsigned>(8192);
+            work.queue = device.create_buffer<unsigned>(2 * m::capacity);
+            work.prefix = device.create_buffer<runes::float3>(m::capacity);
+            work.checkpoint = device.create_buffer<runes::uint4>(m::capacity);
+            group = {64, 1, 1};
+        }
+        impl_->scene_bindings.specialize(work.casters.size(), work.replay());
+        impl_->scene_bindings.resources(work.casters, work.counters, work.size, work.queue, work.prefix,
+                                        work.checkpoint, work.trials);
+    }
     upload.finish();
     impl_->scene_bindings.geometry(scene);
     impl_->scene_bindings.path(resources, settings);
     impl_->scene_bindings.specialize(group.x, group.y, group.z);
     auto bindings = impl_->scene_bindings;
     output.bind(bindings);
-    impl_->pipeline = bindings.shader(device, "path", [&] {
-        PreparationPhase record{observer, "record_kernel"};
-        auto kernel = path_tracing::record_path_kernel(
-            path_tracing::PathContext{scene, resources, settings, output.buffers}, group);
-        record.finish();
-        PreparationPhase compile{observer, "compile_kernel"};
-        const auto start = std::chrono::steady_clock::now();
-        auto pipeline = check_runes(device.compile(
-            kernel, {.fast_math = false, .immutable_fact_bytes = 0, .diagnostics = &impl_->compilation}));
-        impl_->compile_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        impl_->recording.recorded = impl_->compilation.preparation.recorded;
-        impl_->recording.recording_ms = kernel.recording().diagnostics.recording_ms;
-        impl_->recording.record_validation_ms = kernel.recording().diagnostics.validation_ms;
-        compile.finish();
-        return pipeline;
-    }, &impl_->compilation);
+    impl_->pipeline = bindings.shader(
+        device, "path",
+        [&] {
+            PreparationPhase record{observer, "record_kernel"};
+            path_tracing::PathContext context{scene, resources, settings, output.buffers};
+            context.environment.manifold = work;
+            auto kernel = path_tracing::record_path_kernel(context, group);
+            record.finish();
+            PreparationPhase compile{observer, "compile_kernel"};
+            const auto start = std::chrono::steady_clock::now();
+            auto pipeline = check_runes(device.compile(
+                kernel, {.fast_math = false, .immutable_fact_bytes = 0, .diagnostics = &impl_->compilation}));
+            impl_->compile_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            impl_->recording.recorded = impl_->compilation.preparation.recorded;
+            impl_->recording.recording_ms = kernel.recording().diagnostics.recording_ms;
+            impl_->recording.record_validation_ms = kernel.recording().diagnostics.validation_ms;
+            compile.finish();
+            return pipeline;
+        },
+        &impl_->compilation);
     impl_->program.emplace(bindings.resource_slots(), impl_->pipeline);
 }
 
@@ -169,6 +253,10 @@ std::optional<PathOutputs> PathRenderer::rebind_outputs(PathOutputs &&next) {
     auto bindings = state.scene_bindings;
     fresh.bind(bindings);
     auto pipeline = state.program->bind(bindings.resource_slots());
+    if (!state.work.counters.empty()) {
+        const std::array<unsigned, 2 * path_tracing::manifold::Count> zeros{};
+        check_runes(state.work.counters.upload(zeros));
+    }
     state.pipeline = std::move(pipeline);
     state.arguments.sums = fresh.sums;
     state.arguments.residuals = fresh.residuals;
@@ -179,6 +267,23 @@ std::optional<PathOutputs> PathRenderer::rebind_outputs(PathOutputs &&next) {
     state.compilation.program_cache_hit = true;
     if (!old.completed_spp()) return std::nullopt;
     return old;
+}
+
+std::map<std::string, std::uint64_t> PathRenderer::manifold_statistics() const {
+    const auto &s = active();
+    if (s.pending) throw std::logic_error("cannot read MNEE counters while a batch is pending");
+    if (s.work.counters.empty()) return {};
+    constexpr std::array labels{"candidates", "converged",       "projection_failed", "singular",
+                                "stalled",    "blocked_or_dark", "inverse_trials",    "over_16_trials",
+                                "resumes",    "connections",     "pt_owned"};
+    static_assert(labels.size() == path_tracing::manifold::Count);
+    auto counts = check_runes(s.work.counters.download());
+    std::map<std::string, std::uint64_t> stats;
+    for (unsigned i = 0; i < labels.size(); ++i)
+        stats[labels[i]] = counts[2 * i] + (std::uint64_t(counts[2 * i + 1]) << 32u);
+    stats["scratch_bytes"] = s.work.queue.size() * 4 + s.work.prefix.size() * 16 + s.work.checkpoint.size() * 16 +
+                             s.work.size.size() * 4 + s.work.trials.size() * 4;
+    return stats;
 }
 
 VolumeStatistics PathRenderer::volume_statistics() const {
@@ -226,13 +331,7 @@ void PathRenderer::submit_batch(std::uint32_t count) {
         pending.start = start;
         pending.first = impl_->outputs->completed;
         pending.count = count;
-        runes::CommandEncoder commands;
-        check_runes(commands.dispatch(impl_->pipeline(impl_->arguments, runes::uint2{pending.first, pending.count}),
-                                      runes::DispatchSize::two(impl_->outputs->width, impl_->outputs->height)));
-        const auto submit = std::chrono::steady_clock::now();
-        pending.submission = check_runes(impl_->device.submit(std::move(commands)));
-        pending.submit_cpu_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit).count();
+        impl_->dispatch();
     } catch (...) {
         impl_->pending.reset();
         impl_->failed = true;
@@ -251,6 +350,14 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
     try {
         check_runes(pending.submission.wait());
         const auto profile = check_runes(pending.submission.profile());
+        pending.elapsed += profile.elapsed_ms;
+        if (profile.gpu_ms && pending.gpu)
+            *pending.gpu += *profile.gpu_ms;
+        else
+            pending.gpu.reset();
+        pending.dispatches += profile.dispatch_count;
+        pending.dependencies += profile.dependency_count;
+        if (impl_->resume()) return {};
         impl_->outputs->publication.publish_completed(impl_->outputs->completed + pending.count);
         impl_->outputs->completed += pending.count;
         const BatchStatistics result{
@@ -258,8 +365,11 @@ std::optional<BatchStatistics> PathRenderer::wait_batch_for(std::chrono::nanosec
             pending.count,
             impl_->outputs->completed,
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pending.start).count(),
-            profile.gpu_ms,
-            profile.elapsed_ms, pending.submit_cpu_ms, profile.dispatch_count, profile.dependency_count};
+            pending.gpu,
+            pending.elapsed,
+            pending.submit_cpu_ms,
+            pending.dispatches,
+            pending.dependencies};
         impl_->pending.reset();
         return result;
     } catch (...) {
