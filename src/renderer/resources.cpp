@@ -31,6 +31,14 @@ RenderResources prepare_render_resources(const runes::Device &device, const Host
     StartupTimer lighting{metrics, "sampler_prepare"};
     result.light_sampler = prepare_light_sampler(device, scene.light_selection_input, settings.light_sampler);
 
+    if (settings.integrator == IntegratorKind::Sppm) {
+        result.scene_lower = scene.light_selection_input.scene_lower;
+        result.scene_upper = scene.light_selection_input.scene_upper;
+        result.emission_sampler =
+            settings.light_sampler == LightSamplerKind::Power
+                ? result.light_sampler
+                : prepare_light_sampler(device, scene.light_selection_input, LightSamplerKind::Power);
+    }
     result.sampler = prepare_sampler(device, settings.sampler, settings.seed);
     return result;
 }
