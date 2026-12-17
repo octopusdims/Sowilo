@@ -52,6 +52,18 @@ Options can appear before or after the scene path; repeated scalar options use t
 
 **Exit codes:** `0` success, `1` runtime/render error, `2` CLI argument error, `130` cancelled before completing any sample (no image written).
 
+### Manifold connections
+
+MNEE is an option on the path tracer. SPPM uses its own photon estimate. A command-line `--integrator sppm` overrides a path scene and leaves its MNEE settings inactive. Explicit `--mnee`, `--mnee-statistics` or `--mnee-trial-batch` with SPPM raises an error. Use `--validate` with `--mnee` or `--no-mnee` to check a scene before rendering.
+
+| Option | Effect |
+| --- | --- |
+| `--mnee` / `--no-mnee` | Override `integrator.mnee` for this render. Requires eligible objects marked with `mnee_caster` when enabled. |
+| `--mnee-trial-batch N` | Positive number of inverse-probability trials per worker per dispatch (default 4). Alters scheduling, with no total retry limit. |
+| `--mnee-statistics` | Record optional `mnee_statistics` for an enabled render. |
+
+See [Manifold next event estimation](manifold.md) for the path classes, depth convention, replay costs and verification commands.
+
 ## Backend selection
 
 With `--backend auto`, Sowilo tries Metal, Vulkan, then CPU, skipping backends omitted from the build. It selects the first device that supports ray tracing. If a backend reports `backend_unavailable` or `unsupported`, or its device lacks ray tracing, Sowilo tries the next backend. Any other device creation error stops selection immediately.
@@ -78,7 +90,7 @@ Requested AOVs write `<NAME>_<AOV>.<ext>` next to the beauty image, integrate ov
 - **SPPM** submits one full iteration at a time, including all photon blocks. A preview or a cancelled run shows only completed iterations.
 - **Adaptive batching:** The path tracer runs 1 SPP first, then adapts batch sizes between 1 and 64 SPP using an exponential moving average of backend submission time targeting **16 ms** with `--preview` or **100 ms** headless (at most 2× growth per step; immediate shrink). Sample streams depend only on `(seed, pixel, sample_index)`, so batching and preview never change pixel values.
 - **Preview & progress:** `--preview` displays the first 1 SPP image immediately and refreshes at up to 30 Hz (polling window events every ≤5 ms). Terminal progress/ETA refreshes at up to 10 Hz (`SOWILO_NO_PROGRESS=1` hides it).
-- **Cancellation:** press Ctrl+C, Escape, or close the preview window (Cmd+Q / Dock Quit on macOS) to finish the active submission cleanly and save all completed samples.
+- **Cancellation:** press Ctrl+C, Escape, or close the preview window (Cmd+Q / Dock Quit on macOS) to finish the active batch cleanly and save all completed samples. An MNEE batch can span many submissions, so a rare solution can delay cancellation.
 
 ## Render JSON record (`sowilo.render`)
 

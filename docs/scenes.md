@@ -26,7 +26,7 @@ A pure volume scene can omit `geometry`, `surfaces`, and `instances`.
 
 ## Integrator and spectral inputs
 
-`integrator.type` selects `path` or `sppm`. The path tracer accepts optional `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode` (`"rgb"` or `"spectral"`), `transmittance` (`"rrt"`, `"rt"`, `"dt"`), `volume_multiple_scattering` (default `true`; `false` ends paths after the first volume scatter), and `volume_statistics`. Any matching CLI flag overrides the scene value.
+`integrator.type` selects `path` or `sppm`. The path tracer accepts optional `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode` (`"rgb"` or `"spectral"`), `transmittance` (`"rrt"`, `"rt"`, `"dt"`), `volume_multiple_scattering` (default `true`; `false` ends paths after the first volume scatter), `volume_statistics`, and [`mnee`](manifold.md) (default `false`). Any matching CLI flag overrides the scene value.
 
 With `"type": "sppm"`, `spp` counts complete iterations. Optional `photons_per_iteration` is a positive integer, `initial_radius` is a positive length in scene units converted by `meters_per_unit`, and `sppm_alpha` must be strictly between zero and one. These three fields are only valid on an SPPM integrator. See [integrator selection](rendering.md#integrator-selection) for supported scenes and defaults.
 
@@ -88,6 +88,7 @@ Optional `film` settings:
 ### Instances and point batches
 
 Each entry in `instances` references `geometry` and `surface`, plus optional:
+- **Smooth caustics** — Set `mnee_caster: true` on each static, uncut triangle mesh with a smooth dielectric or conductor surface that should participate in [manifold connections](manifold.md). This defaults to false. The same field works on point-batch prototype parts. Tangent-space normal maps are supported. Height bump and coverage maps are excluded. The marker is validated even with the estimator disabled.
 - **Transform:** either row-major 16-element `matrix` OR TRS (`translate`, `rotate` degrees as `Rz*Ry*Rx`, `scale`)—mutually exclusive; must be finite and invertible.
 - **Orientation:** `orientation: "winding"` (default; flips shading normals to world winding) or `"source"` (orients geometric normals to authored normals), plus `reverse_orientation: true`.
 - **Visibility & lighting:** `camera_visible` (default `true`; `false` hides from primary rays while keeping shadows/indirect; medium boundaries must stay camera-visible), `light_links` (receiver group names), `alpha_texture` (overrides material cutout), `velocity` (translation motion blur), and `interior` / `exterior` medium IDs.

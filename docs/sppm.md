@@ -14,6 +14,8 @@ sowilo scenes/cornell_box/scene.json --validate --integrator sppm
 sowilo scenes/cornell_box/scene.json --integrator sppm --size 480 480 --spp 32 --photons-per-iteration 262144 --depth 6 --preview --film png --path out/cornell-sppm
 ```
 
+For [manifold connections](manifold.md), select `--integrator path --mnee` and mark eligible objects with `mnee_caster`. Selecting SPPM on a path scene disables its manifold estimator. Explicit MNEE controls cannot be combined with SPPM.
+
 For a glass or metal caustic, try the original Vow scene from Sowilo-scene. Its JSON already specifies SPPM. Each iteration samples the camera once per pixel and emits a new set of light paths when indirect illumination is possible. Use the same camera and exposure to compare the two integrators.
 
 ```sh

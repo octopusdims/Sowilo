@@ -1,6 +1,6 @@
 # Sowilo
 
-Sowilo is a personal toy renderer for surfaces and volumes. It supports RGB and spectral path tracing, plus stochastic progressive photon mapping (SPPM) for surface caustics. Both integrators run on [Runes](https://github.com/octopusdims/Runes) (a companion toy C++23 compute DSL) with hardware ray queries on Vulkan and Metal plus an optional LLVM/Embree CPU backend. Built for learning and experimenting with rendering algorithms, so APIs and scene formats may change freely.
+Sowilo is a personal toy renderer for surfaces and volumes. It supports RGB and spectral path tracing with optional manifold next event estimation (MNEE), plus stochastic progressive photon mapping (SPPM) for surface caustics. Both integrators run on [Runes](https://github.com/octopusdims/Runes) (a companion toy C++23 compute DSL) with hardware ray queries on Vulkan and Metal plus an optional LLVM/Embree CPU backend. Built for learning and experimenting with rendering algorithms, so APIs and scene formats may change freely.
 
 [Build](#build) · [Usage](#usage) · [Scenes](#scenes) · [Docs](#documentation) · [Contributing](CONTRIBUTING.md)
 
@@ -76,6 +76,7 @@ Extra scene packs live in the separate [Sowilo-scene repository](https://github.
 - [Rendering & CLI](docs/rendering.md) — every CLI flag, output naming, tone mapping, AOVs, preview, and `sowilo.render` records
 - [Progressive photon mapping](docs/sppm.md) — surface caustics, iteration settings and reproducible comparisons
 - [Scene format](docs/scenes.md) — complete `sowilo.scene` JSON schema (cameras, meshes, curves, materials, textures, lights, spectral inputs)
+- [Manifold next event estimation](docs/manifold.md) — opt-in smooth caustics, a white-light prism and energy checks
 - [Volume rendering](docs/volumes.md) — media, VDB/NanoVDB grids, spatial fields, mesh boundaries, emission, and transmittance
 
 **Internals & testing**
