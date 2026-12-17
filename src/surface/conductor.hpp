@@ -30,7 +30,8 @@ inline Evaluation evaluate_conductor(const BsdfParameters &m, const Surface &sur
     return {f, solid_angle_pdf(pdf)};
 }
 
-inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &surface) {
+inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &surface,
+                                       TransportMode mode = TransportMode::Radiance) {
     Var result = null_scatter();
     Var n = surface.ns;
     $if (dot(n, surface.wo) < 0.f) {
@@ -40,8 +41,8 @@ inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &s
     $if (cos_i > 0.f) {
         const auto wi = normalize_safe(n * (2.f * cos_i) - surface.wo, 1e-30f);
         $if (reflection_hemisphere(surface, wi)) {
-            result =
-                discrete_scatter(wi, conductor_fresnel(cos_i, m.color, m.absorption), 1.f, ScatterFlags::Reflection);
+            result = specular_scatter(surface, wi, conductor_fresnel(cos_i, m.color, m.absorption), 1.f,
+                                      ScatterFlags::Reflection, mode);
         };
     };
     return result;
@@ -51,7 +52,7 @@ inline Scatter sample_conductor(const BsdfParameters &m, const Surface &surface,
                                 TransportMode mode = TransportMode::Radiance) {
     Var result = null_scatter();
     $if (m.alpha == 0.f) {
-        result = sample_smooth_conductor(m, surface);
+        result = sample_smooth_conductor(m, surface, mode);
     } $else {
         const auto frame = microfacet_frame(surface, m);
         const auto wo = frame.local(surface.wo);

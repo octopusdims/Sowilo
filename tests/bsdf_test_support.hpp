@@ -78,11 +78,11 @@ struct Eval {
 };
 bool reflection_hemisphere(const Case &c, V wi) { return dot(c.ng, c.wo) * dot(c.ng, wi) > 0.; }
 double correction(const Case &c, V wi, bool importance = false) {
-    const auto a = std::abs(dot(wi, c.ns)), b = std::abs(dot(wi, c.ng));
-    const auto d = std::abs(dot(c.wo, c.ns)), e = std::abs(dot(c.wo, c.ng));
-    if (a <= 0 || b <= 0 || d <= 0 || e <= 0) return 0.;
-    const auto ratio = (a * e) / (b * d);
-    return importance ? ratio : 1. / ratio;
+    if (!importance) return 1.;
+    const auto si = std::abs(dot(wi, c.ns)), gi = std::abs(dot(wi, c.ng));
+    const auto so = std::abs(dot(c.wo, c.ns)), go = std::abs(dot(c.wo, c.ng));
+    if (si <= 0 || gi <= 0 || so <= 0 || go <= 0) return 0.;
+    return (so / go) / (si / gi);
 }
 template <typename Definition>
 std::vector<float4> run(Device &device, const Kernel1D<Definition> &kernel, const std::vector<float4> &data,

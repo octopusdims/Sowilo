@@ -68,22 +68,34 @@ void thin_glass_table(Device &device) {
         constexpr auto tag = sowilo::material_tag(sowilo::MaterialKind::ThinDielectric);
         const DispatchCandidates thin_only{std::array{tag}};
         const BsdfParameters material{sowilo::BsdfParameters{.kind = tag, .eta = 1.5f}};
-        const Surface surface{float3{}, float3{0, 0, 1}, float3{0, 0, 1}, float3{0, 0, 1}};
         const auto i = dispatch_id().x;
         const auto draw = in.read(i);
-        const auto scatter = sample_bsdf(material, surface, draw.x, draw.y, draw.z,
+        const Surface surface{Float3{float3{}}, Float3{float3{0, 0, 1}}, draw.xyz(), Float3{float3{0, 0, 1}}};
+        const auto scatter = sample_bsdf(material, surface, draw.w, draw.x, draw.y,
                                          TransportMode::Importance, thin_only);
         const auto eval = evaluate_bsdf(material, surface, scatter.wi, TransportMode::Importance, thin_only);
-        out.write(i, make_float4(scatter.wi.z, scatter.pdf.value, eval.f.x, eval.pdf.value));
+        out.write(i * 2u, make_float4(scatter.wi.z, scatter.pdf.value, eval.f.x, eval.pdf.value));
+        out.write(i * 2u + 1u, sowilo::dsl::pack(scatter.weight, scatter.eta));
     };
     check(!kernel.build_error() && kernel.ast_function().calls.size() == 1,
           "thin dielectric must only register a sampler");
-    const auto values = run(device, kernel, {{0, 1, 1, 0}, {.9f, 0, 0, 0}}, 2u, 1u);
+    const auto values = run(device, kernel, {{0, 0, 1, 0}, {0, 0, 1, .9f}, {.6f, 0, .8f, 0}, {.6f, 0, .8f, .9f}},
+                            4u, 2u);
     near(values[0][0], 1., "thin glass reflected direction");
-    near(values[1][0], -1., "thin glass transmitted direction");
-    near(values[0][1] + values[1][1], 1., "thin glass discrete probabilities");
-    for (const auto &v : values)
+    near(values[2][0], -1., "thin glass transmitted direction");
+    // At ns=(.6,0,.8) reflection preserves the shading cosine and
+    // changes the geometric cosine from 1 to 2*.8*.8 - 1 = .28.
+    near(values[4][0], .28, "tilted thin glass reflected direction");
+    near(values[5][0], .28, "tilted delta reflection importance weight");
+    near(values[6][0], -1., "tilted thin glass straight-through direction");
+    near(values[7][0], 1., "straight-through importance weight");
+    for (unsigned i : {0u, 4u})
+        near(values[i][1] + values[i + 2][1], 1., "thin glass discrete probabilities");
+    for (unsigned i = 0; i < values.size(); i += 2) {
+        const auto &v = values[i];
         check(v[2] == 0.f && v[3] == 0.f, "thin glass acquired a continuous evaluation");
+        near(values[i + 1][3], 1., "thin glass relative IOR");
+    }
 }
 
 // Independent FP64 reference for dielectric Fresnel, GGX VNDF and coated diffuse scattering.
@@ -123,7 +135,7 @@ Eval evaluate(const Case &c, V wi) {
     const Frame frame{c.ns, c.wo};
     const auto o = frame.local(c.wo), i = frame.local(wi);
     if (o.z <= 1e-8 || i.z <= 1e-8) return {};
-    if (c.kind == 0) return {c.color * (correction(c, wi) / pi), i.z / pi};
+    if (c.kind == 0) return {c.color * (1. / pi), i.z / pi};
     const auto wm = norm(o + i);
     const auto d = distribution(wm, c.alpha), go = 1. / (1. + lambda(o, c.alpha));
     const auto g = 1. / (1. + lambda(o, c.alpha) + lambda(i, c.alpha));
@@ -133,7 +145,7 @@ Eval evaluate(const Case &c, V wi) {
     auto channel = [&](unsigned k) {
         const auto substrate = c.color[k] / std::max(1e-4, 1. - c.color[k] * fdr) * std::exp(-c.absorption[k] * path) *
                                (1. - fi) * (1. - fo) / (c.eta * c.eta * pi);
-        return (coat + substrate) * correction(c, wi);
+        return coat + substrate;
     };
     const auto p = substrate_probability(c, o.z);
     return {{channel(0), channel(1), channel(2)}, (1. - p) * d * go / (4. * o.z) + p * i.z / pi};
@@ -235,16 +247,13 @@ void bsdf_values(Device &device) {
         check(extras[2] == (expected.pdf > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle)
                                              : float(sowilo::dsl::PdfMeasure::None)),
               label + " eval measure");
-        near(extras[0], correction(c, c.wi), label + " radiance correction");
+        near(extras[0], 1., label + " radiance correction");
         near(extras[1], correction(c, c.wi, true), label + " importance correction");
-        if (extras[0] > 0) near(extras[0] * extras[1], 1., label + " reciprocal correction");
         near(extras[3], fresnel_integral(c.eta), label + " diffuse Fresnel", 3e-4, 4e-7);
         near(helper[0], fresnel(std::abs(dot(c.wo, c.ns)), c.eta), label + " dielectric Fresnel");
         near(helper[1], substrate_probability(c, std::abs(dot(c.wo, c.ns))), label + " mixture probability");
         near(helper[2], expected.pdf, label + " mode-independent PDF");
-        const auto radiance_correction = correction(c, c.wi);
-        near(helper[3], radiance_correction > 0 ? expected.f.x * correction(c, c.wi, true) / radiance_correction : 0.,
-             label + " importance evaluation");
+        near(helper[3], expected.f.x * correction(c, c.wi, true), label + " importance evaluation");
         const auto reference_direction = sample(c);
         for (unsigned channel = 0; channel < 3; ++channel)
             near(sampled[channel], reference_direction[channel], label + " sampled direction", 1e-4, 2e-5);
@@ -428,7 +437,7 @@ struct DeltaSample {
     bool delta = false;
 };
 
-DeltaSample sample_conductor_ref(const Case &c) {
+DeltaSample sample_conductor_ref(const Case &c, bool radiance) {
     const auto n = dot(c.ns, c.wo) < 0. ? c.ns * -1. : c.ns;
     const auto cosine = std::clamp(dot(c.wo, n), 0., 1.);
     if (cosine <= 0.) return {};
@@ -437,7 +446,7 @@ DeltaSample sample_conductor_ref(const Case &c) {
     const V f{conductor_channel(cosine, c.color.x, c.absorption.x),
               conductor_channel(cosine, c.color.y, c.absorption.y),
               conductor_channel(cosine, c.color.z, c.absorption.z)};
-    return {wi, f, 1., 1., unsigned(sowilo::dsl::ScatterFlags::Reflection), true};
+    return {wi, f * correction(c, wi, !radiance), 1., 1., unsigned(sowilo::dsl::ScatterFlags::Reflection), true};
 }
 
 DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
@@ -452,13 +461,14 @@ DeltaSample sample_dielectric_ref(const Case &c, bool radiance) {
     if (c.component < r || r >= 1.) {
         const auto wi = norm(n * (2. * cosine) - c.wo);
         if (!reflection_hemisphere(c, wi)) return {};
-        return {wi, {1, 1, 1}, r, 1., unsigned(sowilo::dsl::ScatterFlags::Reflection), true};
+        const auto scale = correction(c, wi, !radiance);
+        return {wi, {scale, scale, scale}, r, 1., unsigned(sowilo::dsl::ScatterFlags::Reflection), true};
     }
     const auto sin2_t = std::max(0., 1. - cosine * cosine) / (eta * eta);
     if (sin2_t >= 1.) return {};
     const auto wi = norm(c.wo * (-1. / eta) + n * (cosine / eta - std::sqrt(1. - sin2_t)));
     if (dot(c.ng, c.wo) * dot(c.ng, wi) >= 0.) return {};
-    const auto scale = radiance ? 1. / (eta * eta) : 1.;
+    const auto scale = radiance ? 1. / (eta * eta) : correction(c, wi, true);
     return {wi, {scale, scale, scale}, 1. - r, eta, unsigned(sowilo::dsl::ScatterFlags::Transmission), true};
 }
 
@@ -513,6 +523,8 @@ void conductor_dielectric_values(Device &device) {
     glass.ns = rounded(norm({.25, -.1, 1}));
     glass.component = 1.;
     append(glass); // tilted ns transmission
+    glass.component = 0.;
+    append(glass); // tilted ns reflection
     glass.ns = norm({.99, 0, std::sqrt(.0199)});
     glass.wo = norm({-.9, 0, std::sqrt(.19)});
     glass.component = .99;
@@ -560,8 +572,8 @@ void conductor_dielectric_values(Device &device) {
     unsigned reflections = 0, transmissions = 0, inside_tir = 0;
     for (unsigned k = 0; k < inputs.size(); ++k) {
         const auto &c = inputs[k];
-        const auto expected = c.kind == 2 ? sample_conductor_ref(c) : sample_dielectric_ref(c, true);
-        const auto importance = c.kind == 2 ? sample_conductor_ref(c) : sample_dielectric_ref(c, false);
+        const auto expected = c.kind == 2 ? sample_conductor_ref(c, true) : sample_dielectric_ref(c, true);
+        const auto importance = c.kind == 2 ? sample_conductor_ref(c, false) : sample_dielectric_ref(c, false);
         const auto eval = values[k * 5], sampled = values[k * 5 + 1], weight = values[k * 5 + 2];
         const auto meta = values[k * 5 + 3], importance_weight = values[k * 5 + 4];
         const auto label = (c.kind == 2 ? "conductor " : "dielectric ") + std::to_string(k);

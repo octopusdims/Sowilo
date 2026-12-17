@@ -126,20 +126,27 @@ inline Float alpha_y(const BsdfParameters &m) {
     return result;
 }
 
+// Evaluation and sampling already use |ns.wi|. Only the adjoint needs a
+// change of projected measure (Veach, ch. 5). With Q(w) = |ns.w| / |ng.w|,
+// f_R(wo, wi) Q(wi) = f_I(wi, wo) Q(wo), apart from refraction's eta factor.
 inline Float shading_correction(const Surface &surface, Float3 wi, TransportMode mode = TransportMode::Radiance) {
+    if (mode == TransportMode::Radiance) return 1.f;
     auto wo_ng = abs(dot(surface.wo, surface.ng));
     auto wi_ng = abs(dot(wi, surface.ng));
     auto wo_ns = abs(dot(surface.wo, surface.ns));
     auto wi_ns = abs(dot(wi, surface.ns));
     Var result = 0.f;
     $if (all(wo_ng > 0.f, wi_ng > 0.f, wo_ns > 0.f, wi_ns > 0.f)) {
-        if (mode == TransportMode::Importance) {
-            result = (wi_ns * wo_ng) / (wi_ng * wo_ns);
-        } else {
-            result = (wo_ns * wi_ng) / (wi_ns * wo_ng);
-        }
+        result = (wo_ns * wi_ng) / (wi_ns * wo_ng);
     };
     return result;
+}
+
+// Delta lobes bypass evaluation. Apply the same adjoint factor to their
+// integrated coefficient, never to the probability of choosing the lobe.
+inline Scatter specular_scatter(const Surface &surface, Float3 wi, Float3 coefficient, Float probability,
+                                ScatterFlags flags, TransportMode mode, Float eta = 1.f) {
+    return discrete_scatter(wi, coefficient * shading_correction(surface, wi, mode), probability, flags, eta);
 }
 
 } // namespace sowilo::dsl

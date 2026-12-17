@@ -12,7 +12,8 @@ inline Float thin_dielectric_reflectance(Float cosine, Float eta) {
     };
     return 2.f * r / (1.f + r);
 }
-inline Scatter sample_thin_dielectric(const BsdfParameters &m, const Surface &surface, Float component) {
+inline Scatter sample_thin_dielectric(const BsdfParameters &m, const Surface &surface, Float component,
+                                      TransportMode mode = TransportMode::Radiance) {
     Var result = null_scatter();
     const auto frame = shading_frame(surface);
     const auto cosine = clamp(dot(surface.wo, frame.normal), 0.f, 1.f);
@@ -20,7 +21,7 @@ inline Scatter sample_thin_dielectric(const BsdfParameters &m, const Surface &su
     $if (component < r) {
         const auto wi = normalize_safe(frame.normal * (2.f * cosine) - surface.wo, 1e-30f);
         $if (reflection_hemisphere(surface, wi)) {
-            result = discrete_scatter(wi, Float3{r}, r, ScatterFlags::Reflection);
+            result = specular_scatter(surface, wi, Float3{r}, r, ScatterFlags::Reflection, mode);
         };
     } $else {
         $if (transmission_hemisphere(surface, -surface.wo)) {

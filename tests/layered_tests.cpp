@@ -144,6 +144,43 @@ void single_interfaces(Device &device) {
         }
 }
 
+void tilted_coat(Device &device) {
+    // A lossless, index-matched coat must leave a Lambertian substrate unchanged.
+    // Tilting only the triangle normal models a facet under a smooth paint finish.
+    HostScene scene;
+    append(scene, Material{.kind = MaterialKind::CoatedDiffuse,
+                           .color = {.5f, .5f, .5f},
+                           .thickness = 0.f,
+                           .roughness = 0.f,
+                           .ior = 1.f});
+    // At sin(theta) = .6 the second coat always reflects, independent of the random stream.
+    append(scene, Material{.kind = MaterialKind::CoatedDiffuse, .roughness = 0.f, .ior = .5f});
+    const auto resources = upload_scene_materials(device, scene);
+    Kernel1D kernel = [resources](BufferWrite<float4> out) {
+        using namespace sowilo::dsl;
+        const Float3 wo = float3{0, 0, 1}, wi = float3{.6f, 0, .8f};
+        Var<sowilo::Surface> s{float3{}, wi, wo, wo};
+        Var<std::uint32_t> invalid = 0u;
+        const auto f = layered::evaluate(resources, UInt{0u}, s.load(), wi, TransportMode::Radiance, invalid);
+        s.wo = wi;
+        const auto adjoint = layered::evaluate(resources, UInt{0u}, s.load(), wo, TransportMode::Importance, invalid);
+        const auto sample = layered::sample(resources, UInt{1u}, s.load(), TransportMode::Radiance, invalid);
+        out.write(0u, make_float4(extract<0>(sample.weight), extract<0>(f.f), extract<0>(adjoint.f),
+                                 cast<float>(invalid.load())));
+    };
+    auto output = device.create_buffer<float4>(1);
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto result = require(output.download()).front();
+    near(result[0], 1., "tilted coat preserves radiance under total internal reflection");
+    near(result[1], .5 / std::numbers::pi, "tilted coat preserves diffuse radiance");
+    // Convert both directions to the geometric projected measure, |ns.w| / |ng.w|.
+    near(result[2] / .8, result[1] * .8, "tilted coat reversed importance is the radiance adjoint");
+    check(result[3] == 0.f, "tilted coat numerical diagnostic");
+}
+
 void transport(Device &device, unsigned count) {
     check(count > 0, "layered sample count must be positive");
     HostScene scene;
@@ -434,6 +471,7 @@ int main(int argc, char **argv) {
         auto device = sowilo::test::device(backend);
         graph_contracts();
         single_interfaces(device);
+        tilted_coat(device);
         transport(device, argc > 2 ? unsigned(std::stoul(argv[2])) : backend == "interpreter" ? 512u : 8192u);
         std::cout << checks << " layered contracts passed\n";
     } catch (const std::exception &e) {

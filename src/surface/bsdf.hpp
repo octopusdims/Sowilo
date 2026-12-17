@@ -24,8 +24,8 @@ template <MaterialKind Kind, auto Evaluate, auto Sample> struct Implementation {
 inline Scatter matte(const BsdfParameters &m, const Surface &s, Float, Float u, Float v, TransportMode mode) {
     return sample_matte(m, s, u, v, mode);
 }
-inline Scatter thin(const BsdfParameters &m, const Surface &s, Float component, Float, Float, TransportMode) {
-    return sample_thin_dielectric(m, s, component);
+inline Scatter thin(const BsdfParameters &m, const Surface &s, Float component, Float, Float, TransportMode mode) {
+    return sample_thin_dielectric(m, s, component, mode);
 }
 
 // Thin glass has only a discrete sampler. The evaluation table omits its tag.

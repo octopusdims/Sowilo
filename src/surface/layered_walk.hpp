@@ -56,7 +56,6 @@ class Walk {
     const MaterialResources &materials;
     TransportMode mode;
     WalkPolicy policy;
-    bool adjoint_measure;
     const SpectralContext *spectral;
     Var<std::uint32_t> &invalid;
     Var<std::uint32_t> state{UInt{Descend}}, pending;
@@ -129,8 +128,9 @@ class Walk {
                     const auto cg = abs(dot(mapped.ng, w));
                     const auto cs = abs(dot(mapped.ns, w));
                     $if (all(cg > 0.f, cs > 0.f)) {
-                        beta *= (mode == TransportMode::Radiance ? cs / cg : cg / cs);
-                        if (adjoint_measure) beta *= (cs / cg);
+                        // The legacy coating uses ns as its internal plane.
+                        // Split the adjoint factor Q(wo)/Q(wi) across its ends.
+                        if (mode == TransportMode::Importance) beta *= cs / cg;
                     } $else {
                         kill();
                     };
@@ -185,8 +185,7 @@ class Walk {
                         const auto cg = abs(dot(frame.surface.ng, w));
                         const auto cs = abs(dot(frame.surface.ns, w));
                         $if (all(cg > 0.f, cs > 0.f)) {
-                            beta *= (mode == TransportMode::Radiance ? cg / cs : cs / cg);
-                            if (adjoint_measure) beta *= (cg / cs);
+                            if (mode == TransportMode::Importance) beta *= cg / cs;
                         } $else {
                             kill();
                         };
@@ -266,9 +265,8 @@ class Walk {
     Var<sowilo::BsdfParameters> parameters;
 
     Walk(const MaterialResources &resources, UInt root, const Surface &surface, UInt seed, TransportMode transport,
-         WalkPolicy strategy, Var<std::uint32_t> &failure, bool adjoint = false,
-         const SpectralContext *wavelength_context = nullptr)
-        : materials{resources}, mode{transport}, policy{strategy}, adjoint_measure{adjoint},
+         WalkPolicy strategy, Var<std::uint32_t> &failure, const SpectralContext *wavelength_context = nullptr)
+        : materials{resources}, mode{transport}, policy{strategy},
           spectral{wavelength_context}, invalid{failure}, pending{root}, context{surface},
           frames{resources.layer_stack_depth}, rng{seed}, w{-surface.wo} {}
 
@@ -309,21 +307,6 @@ class Walk {
                 policy == WalkPolicy::TransmissionSuffix ? all(supported, transmits(sample)) : supported;
             $if (accept) {
                 beta *= sample.weight;
-                // Leaf samplers integrate against their shading-normal
-                // cosine. A reverse prefix needs the adjoint with
-                // respect to the layer's geometric projected measure.
-                // This also supplies the Jacobian for tilted delta maps.
-                if (adjoint_measure) {
-                    const auto so = abs(dot(event_surface.ns, event_surface.wo));
-                    const auto go = abs(dot(event_surface.ng, event_surface.wo));
-                    const auto si = abs(dot(event_surface.ns, sample.wi));
-                    const auto gi = abs(dot(event_surface.ng, sample.wi));
-                    $if (all(go > 0.f, si > 0.f)) {
-                        beta *= ((so * gi) / (go * si));
-                    } $else {
-                        beta = runes::float3{};
-                    };
-                }
                 w = sample.wi;
                 eta *= sample.eta;
                 continuous = any(continuous, !delta);

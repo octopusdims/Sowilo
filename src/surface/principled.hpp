@@ -213,8 +213,8 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
             $if (m.alpha == 0.f) {
                 const auto wi = normalize_safe(basis.world(make_float3(-o.x, -o.y, co)), 1e-30f);
                 $if (reflection_hemisphere(surface, wi)) {
-                    result =
-                        discrete_scatter(wi, fresnel(m, co, eta), w.reflection / w.total, ScatterFlags::Reflection);
+                    result = specular_scatter(surface, wi, fresnel(m, co, eta), w.reflection / w.total,
+                                              ScatterFlags::Reflection, mode);
                 };
                 delta = true;
             } $else {
@@ -242,9 +242,9 @@ inline Scatter sample_principled(const BsdfParameters &m, const Surface &surface
                     $if (transmission_hemisphere(surface, wi)) {
                         const auto t = (1.f - m.principled.metallic) * m.principled.specular_transmission *
                                        (1.f - dielectric_fresnel(co, eta));
-                        result =
-                            discrete_scatter(wi, Float3{dielectric_detail::transport_weight(t, transport_eta, mode)},
-                                             w.transmission / w.total, ScatterFlags::Transmission, transport_eta);
+                        result = specular_scatter(
+                            surface, wi, Float3{dielectric_detail::transport_weight(t, transport_eta, mode)},
+                            w.transmission / w.total, ScatterFlags::Transmission, mode, transport_eta);
                     };
                 };
                 delta = true;

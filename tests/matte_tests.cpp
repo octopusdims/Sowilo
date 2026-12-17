@@ -1,14 +1,15 @@
 #include "surface/matte.hpp"
 #include "bsdf_test_support.hpp"
+#include <utility>
 
 namespace {
 // Lambert's closed-form BSDF and its cosine proposal provide an independent
-// throughput check: f * abs(cos(theta)) / p == color * normal_correction.
+// radiance throughput check: f * abs(cos(theta)) / p == color.
 Eval evaluate_matte(const Case &c, V wi) {
     const Frame frame{c.ns, c.wo};
     const auto co = dot(c.wo, frame.n), ci = dot(wi, frame.n);
     if (co <= 0 || ci <= 0 || !reflection_hemisphere(c, wi)) return {};
-    return {c.color * (correction(c, wi) / pi), ci / pi};
+    return {c.color * (1. / pi), ci / pi};
 }
 V sample_matte(const Case &c) {
     const auto wi = Frame{c.ns, c.wo}.world(
@@ -20,6 +21,17 @@ void matte_values(Device &device) {
     Case grazing;
     grazing.wi = rounded(norm({1, 0, 1e-9}));
     inputs.push_back(grazing); // Matte has no microfacet horizon cutoff.
+    // Same smooth surface over two triangle orientations. Both directions
+    // stay above both triangles. Only the adjoint depends on the triangle.
+    Case tilted;
+    tilted.ns = tilted.wi = rounded({.6, 0, .8});
+    const auto forward = inputs.size();
+    inputs.push_back(tilted);
+    auto aligned = tilted;
+    aligned.ng = aligned.ns;
+    inputs.push_back(aligned);
+    std::swap(tilted.wo, tilted.wi);
+    inputs.push_back(tilted);
     std::vector<float4> data;
     for (const auto &c : inputs) {
         data.insert(data.end(), {pack(c.color, 0), pack(c.ng, 0), pack(c.ns, 0), pack(c.wo, c.u), pack(c.wi, c.v)});
@@ -51,6 +63,12 @@ void matte_values(Device &device) {
         out.write(i * 5u + 4u, sowilo::dsl::pack(importance.f, cast<float>(sample.flags)));
     };
     const auto values = run(device, kernel, data, static_cast<std::uint32_t>(inputs.size()), 5);
+    // Forward si/gi = 1/.8, so/go = .8. Compare the two directions
+    // in the geometric projected measure, independently of correction().
+    const auto base = forward * 5;
+    near(values[base][0], values[base + 5][0], "tilting the triangle preserves Lambert radiance");
+    near(values[base + 4][0], values[base][0] * .64, "tilted Lambert importance factor");
+    near(values[base][0] / .8, values[base + 14][0] * .8, "reversed Lambert adjoint");
     for (unsigned k = 0; k < inputs.size(); ++k) {
         const auto &c = inputs[k];
         const auto expected = evaluate_matte(c, c.wi);
@@ -71,9 +89,8 @@ void matte_values(Device &device) {
         check(extras[2] == (expected.pdf > 0 ? float(sowilo::dsl::PdfMeasure::SolidAngle)
                                              : float(sowilo::dsl::PdfMeasure::None)),
               label + " eval measure");
-        near(extras[0], correction(c, c.wi), label + " radiance correction");
+        near(extras[0], 1., label + " radiance correction");
         near(extras[1], correction(c, c.wi, true), label + " importance correction");
-        if (extras[0] > 0) near(extras[0] * extras[1], 1., label + " reciprocal correction");
         const auto reference_direction = sample_matte(c);
         for (unsigned channel = 0; channel < 3; ++channel)
             near(sampled[channel], reference_direction[channel], label + " sampled direction", 1e-4, 2e-5);
@@ -104,8 +121,7 @@ void matte_values(Device &device) {
               label + " matte reflection event flags");
         if (sampled[3] > 0) {
             for (unsigned channel = 0; channel < 3; ++channel)
-                near(sampled_weight[channel], c.color[channel] * correction(c, direction),
-                     label + " Lambert throughput");
+                near(sampled_weight[channel], c.color[channel], label + " Lambert throughput");
         }
     }
 }

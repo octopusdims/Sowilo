@@ -111,7 +111,8 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
             $if (any(component < reflectance, reflectance >= 1.f)) {
                 auto wi = normalize_safe(n * (2.f * cos_i) - surface.wo, 1e-30f);
                 $if (reflection_hemisphere(surface, wi)) {
-                    result = discrete_scatter(wi, Float3{reflectance}, reflectance, ScatterFlags::Reflection);
+                    result =
+                        specular_scatter(surface, wi, Float3{reflectance}, reflectance, ScatterFlags::Reflection, mode);
                 };
             } $else {
                 auto sin2_t = max(1.f - cos_i * cos_i, 0.f) / (eta * eta);
@@ -121,8 +122,8 @@ inline Scatter sample_smooth_dielectric(const BsdfParameters &m, const Surface &
                     $if (transmission_hemisphere(surface, wi)) {
                         const auto transmittance = 1.f - reflectance;
                         const auto coefficient = dielectric_detail::transport_weight(transmittance, eta, mode);
-                        result =
-                            discrete_scatter(wi, Float3{coefficient}, transmittance, ScatterFlags::Transmission, eta);
+                        result = specular_scatter(surface, wi, Float3{coefficient}, transmittance,
+                                                  ScatterFlags::Transmission, mode, eta);
                     };
                 };
             };

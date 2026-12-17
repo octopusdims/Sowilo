@@ -12,7 +12,7 @@ inline Scatter sample(const MaterialResources &materials, UInt root, const Surfa
                       Var<std::uint32_t> &invalid, const SpectralContext *spectral = nullptr) {
     Walk path{
         materials, root,  surface, sampling::pcg_hash(surface.scattering_seed ^ 0x72b4913du), mode, WalkPolicy::Analog,
-        invalid,   false, spectral};
+        invalid, spectral};
     $while (path.alive()) {
         path.next_vertex();
         $if (path.alive()) {
@@ -59,7 +59,7 @@ inline Float3 value(const MaterialResources &materials, UInt root, const Surface
     Var result = runes::float3{};
     Walk forward{
         materials, root,  surface, sampling::pcg_hash(surface.scattering_seed ^ 0xb39418e7u), mode, WalkPolicy::Analog,
-        invalid,   false, spectral};
+        invalid, spectral};
     Var light_surface = surface;
     light_surface.wo = wi;
     const auto reverse_mode = mode == TransportMode::Radiance ? TransportMode::Importance : TransportMode::Radiance;
@@ -69,9 +69,10 @@ inline Float3 value(const MaterialResources &materials, UInt root, const Surface
             $break;
         };
         // The replay seed is independent of the forward path and of its depth.
-        Walk reverse{materials,    root,   light_surface, sampling::pcg_hash(surface.scattering_seed ^ 0x61c88647u),
-                     reverse_mode, Suffix, invalid,       true,
-                     spectral};
+        // The opposite mode already includes the adjoint shading-normal
+        // factor at each interface, including delta events.
+        Walk reverse{materials, root, light_surface, sampling::pcg_hash(surface.scattering_seed ^ 0x61c88647u),
+                     reverse_mode, Suffix, invalid, spectral};
         auto segment = [&](Walk &suffix, const Medium &medium, const StackFrame &, Float target, Float cosine) {
             const auto abs_cosine = abs(cosine);
             $if (all(forward.medium_vertex(), forward.slab == suffix.slab, abs_cosine > 0.f)) {
