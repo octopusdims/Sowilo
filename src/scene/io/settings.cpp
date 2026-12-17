@@ -48,7 +48,7 @@ void SceneParser::parse_integrator() {
     const auto where = root + "/integrator";
     fields(integrator,
            {"type", "spp", "depth", "seed", "sampler", "light_sampler", "transmittance", "volume_statistics",
-            "color_mode", "volume_multiple_scattering", "photons_per_iteration", "initial_radius", "sppm_alpha"},
+            "color_mode", "volume_multiple_scattering", "mnee", "photons_per_iteration", "initial_radius", "sppm_alpha"},
            where);
     auto &settings = scene.settings;
     settings.integrator = json_choice(integrator, "type", integrator_choices, where);
@@ -91,6 +91,9 @@ void SceneParser::parse_integrator() {
 
     if (integrator.contains("volume_statistics"))
         settings.volume_statistics = flag(integrator, "volume_statistics", false, where);
+    settings.mnee = flag(integrator, "mnee", false, where);
+    if (settings.mnee && settings.integrator != IntegratorKind::Path)
+        fail(where + "/mnee", "MNEE requires integrator type path");
     settings.volume_multiple_scattering = flag(integrator, "volume_multiple_scattering", true, where);
     if (integrator.contains("color_mode"))
         settings.color_mode = json_choice(integrator, "color_mode", color_mode_choices, where);

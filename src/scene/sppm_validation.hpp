@@ -6,6 +6,7 @@
 namespace sowilo {
 // Called after CLI overrides, before creating a rendering device.
 inline void validate_sppm_scene(const HostScene &scene, const RenderSettings &settings) {
+    if (settings.mnee || settings.mnee_statistics) throw std::invalid_argument("SPPM cannot use MNEE");
     if (settings.color_mode != ColorMode::Rgb) throw std::invalid_argument("SPPM requires RGB color mode");
     if (settings.aovs) throw std::invalid_argument("SPPM does not support AOVs");
     if (settings.volume_statistics) throw std::invalid_argument("SPPM does not support volume statistics");

@@ -5,7 +5,7 @@
 #include "core/runes.hpp"
 #include "scene/scene.hpp"
 #include "scene/spectral_validation.hpp"
-#include "scene/sppm_validation.hpp"
+#include "scene/integrator_validation.hpp"
 #include "sowilo_version.hpp"
 #include <chrono>
 #include <exception>
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
         case Command::Validate: {
             const auto scene = load_scene(cli.render.scene);
             adopt_scene_render(cli.render, scene);
-            if (cli.render.integrator == IntegratorKind::Sppm) validate_sppm_scene(scene, cli.render);
+            validate_integrator(scene, cli.render);
             validate_scene_color_mode(scene, cli.render.color_mode);
             std::size_t triangles = 0;
             for (const auto &mesh : scene.meshes) triangles += mesh.triangles.size();

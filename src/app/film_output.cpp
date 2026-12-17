@@ -56,7 +56,10 @@ OutputPlan resolve_output(const RenderOptions &o, const std::filesystem::path &d
 void adopt_scene_render(RenderOptions &o, const HostScene &scene) {
     const auto keep = [&](std::uint32_t bit) { return (o.specified & bit) == 0; };
     if (keep(cli_integrator)) o.integrator = scene.settings.integrator;
+    if (keep(cli_mnee)) o.mnee = o.integrator == IntegratorKind::Path && scene.settings.mnee;
     if (o.integrator == IntegratorKind::Sppm) {
+        if (o.mnee || !keep(cli_mnee_controls))
+            throw std::invalid_argument("MNEE options require integrator path");
         if (keep(cli_photons)) o.photons_per_iteration = scene.settings.photons_per_iteration;
         if (keep(cli_initial_radius)) o.initial_radius = scene.settings.initial_radius;
         if (keep(cli_sppm_alpha)) o.sppm_alpha = scene.settings.sppm_alpha;

@@ -829,8 +829,20 @@ void test_scene_render(const std::filesystem::path &temp) {
               scene.aovs == (aov_bit(Aov::Shadow) | aov_bit(Aov::Ns)),
           "film output settings parsed");
     const auto clean = document;
+    check(!scene.settings.mnee, "default path must not enable manifold estimation");
+    document["integrator"]["mnee"] = true;
+    document["geometry"] = Json::array({{{"id", "plate"}, {"type", "box"}, {"min", {-1, -1, 2}}, {"max", {1, 1, 3}}}});
+    document["surfaces"] = Json::array({{{"id", "glass"}, {"type", "dielectric"}, {"ior", 1.5}}});
+    document["instances"] =
+        Json::array({{{"id", "plate"}, {"geometry", "plate"}, {"surface", "glass"}, {"mnee_caster", true}}});
+    write_text(path, document.dump());
+    const auto enabled = load_scene(path);
+    check(enabled.settings.mnee && enabled.instances.front().mnee_caster, "explicit MNEE settings");
+    document["integrator"]["mnee"] = 1;
+    write_text(path, document.dump());
+    rejects([&] { (void)load_scene(path); }, "mnee");
     for (const auto key :
-         {"mnee", "manifold_seed_points", "manifold_method", "sms_trial_batch", "manifold_statistics", "ray_steps",
+         {"manifold_seed_points", "manifold_method", "sms_trial_batch", "manifold_statistics", "ray_steps",
           "series_order", "urm_capacity", "functional_guide", "volume_control_resolution", "volume_sampling",
           "volume_direct_sampling", "volume_direction_guide", "volume_control", "volume_control_grid"}) {
         document = clean;

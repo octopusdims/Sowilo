@@ -10,7 +10,7 @@
 #include "core/numerical_checks.hpp"
 #include "core/path.hpp"
 #include "core/runes.hpp"
-#include "scene/sppm_validation.hpp"
+#include "scene/integrator_validation.hpp"
 #include "scene/upload_geometry.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
@@ -192,7 +192,8 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                    std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") + "; Runes " +
                        SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
         log.record("INFO", "plan", output_manifest.dump());
-        if (o.integrator == IntegratorKind::Sppm) stage("validate_integrator", [&] { validate_sppm_scene(host, o); });
+        if (o.integrator == IntegratorKind::Sppm || o.mnee)
+            stage("validate_integrator", [&] { validate_integrator(host, o); });
         std::optional<runes::Device> device;
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {
@@ -325,6 +326,8 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         Json metadata = configuration;
         metadata["numerics"] = {{"enabled", numerical_checks}, {"failed_pixels", 0}};
 
+        if (o.mnee && o.mnee_statistics)
+            metadata["mnee_statistics"] = std::get<PathRenderer>(*renderer).manifold_statistics();
         if (o.volume_statistics) {
             const auto counts = std::get<PathRenderer>(*renderer).volume_statistics();
             metadata["volume_statistics"] = {{"coefficient_queries", counts.queries.coefficient_queries},

@@ -51,6 +51,8 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"light_sampler", light_sampler_name(o.light_sampler)},
                        {"transmittance", transmittance_name(o.transmittance)},
                        {"volume_multiple_scattering", o.volume_multiple_scattering}};
+    configuration["mnee"] = o.mnee;
+    if (o.mnee) configuration["mnee_trial_batch"] = o.mnee_trial_batch;
     if (o.color_mode == ColorMode::Spectral)
         configuration["spectral"] = {{"wavelength_range_nm", {spectral_lambda_min_nm, spectral_lambda_max_nm}},
                                      {"wavelength_sampler", "uniform"},
