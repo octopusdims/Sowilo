@@ -60,6 +60,7 @@ void configuration_tests() {
                           .aovs = {{Aov::Shadow, "out/shadow.exr"}, {Aov::NsRaw, "out/ns-raw.exr"}}};
     const auto config = render_configuration(options, scene, plan);
     check(config.at("color_mode") == "spectral", "record omits the effective color mode");
+    check(config.at("integrator") == "path" && !config.contains("sppm"), "path record has SPPM fields");
     const auto &spectral = config.at("spectral");
     check(spectral.at("wavelength_range_nm") == nlohmann::json::array({360, 830}) &&
               spectral.at("wavelength_sampler") == "uniform" &&
@@ -100,6 +101,13 @@ void configuration_tests() {
     check(headless.at("scene_film").at("max_component") == 8.f && !headless.at("scene_film").contains("resolution") &&
               headless.at("scheduling").at("target_ms") == render_batch_budget(false),
           "finite Film controls or headless scheduling changed");
+    options.color_mode = ColorMode::Rgb;
+    options.integrator = IntegratorKind::Sppm;
+    const auto sppm = render_configuration(options, {}, {});
+    check(sppm.at("integrator") == "sppm" && sppm.at("sppm").at("photons_per_iteration") == 320 * 240 &&
+              sppm.at("sppm").at("initial_radius").is_null() && sppm.at("sppm").at("sppm_alpha") == 2.f / 3.f &&
+              sppm.at("scheduling").at("max_spp") == 1 && !sppm.at("scheduling").contains("target_ms"),
+          "SPPM defaults must refer to the effective raster and complete iterations");
 }
 
 void diagnostics_tests() {

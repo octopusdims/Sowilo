@@ -38,6 +38,7 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
                        {"width", o.width},
                        {"height", o.height},
                        {"requested_spp", o.spp},
+                       {"integrator", integrator_name(o.integrator)},
                        {"depth", o.depth},
                        {"color_mode", color_mode_name(o.color_mode)},
                        {"seed", o.seed},
@@ -54,6 +55,11 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
         configuration["spectral"] = {{"wavelength_range_nm", {spectral_lambda_min_nm, spectral_lambda_max_nm}},
                                      {"wavelength_sampler", "uniform"},
                                      {"rgb_reconstruction", spectral_rgb_table_version}};
+    if (o.integrator == IntegratorKind::Sppm)
+        configuration["sppm"] = {
+            {"photons_per_iteration", o.photons_per_iteration ? o.photons_per_iteration : o.width * o.height},
+            {"initial_radius", o.initial_radius ? Json(o.initial_radius) : Json(nullptr)},
+            {"sppm_alpha", o.sppm_alpha}};
     configuration["cpu"] = {{"requested_threads", o.cpu_threads}};
     configuration["scene_film"] = {
         {"iso", host.film.iso}, {"white_balance", host.film.white_balance}, {"max_component", nullptr}};
@@ -74,15 +80,17 @@ Json render_configuration(const RenderOptions &o, const HostScene &host, const O
         {"velocity", {host.camera.velocity[0], host.camera.velocity[1], host.camera.velocity[2]}}};
     if (host.camera.clipping_range)
         configuration["camera"]["clipping_range_m"] = *host.camera.clipping_range;
-    configuration["scheduling"] = {{"mode", "automatic"},
+    const bool progressive = o.integrator == IntegratorKind::Sppm;
+    configuration["scheduling"] = {{"mode", progressive ? "iteration" : "automatic"},
                                    {"first_spp", 1},
-                                   {"max_spp", AutoBatchPolicy::max_samples},
-                                   {"target_ms", render_batch_budget(o.preview)},
-                                   {"smoothing", AutoBatchPolicy::smoothing},
-                                   {"max_growth", 2},
+                                   {"max_spp", progressive ? 1u : AutoBatchPolicy::max_samples},
                                    {"poll_ms", RenderLoop::poll_interval.count()},
                                    {"preview_hz", RenderLoop::preview_hz},
                                    {"progress_ms", RenderLoop::progress_interval.count()}};
+    if (!progressive)
+        configuration["scheduling"].update({{"target_ms", render_batch_budget(o.preview)},
+                                            {"smoothing", AutoBatchPolicy::smoothing},
+                                            {"max_growth", 2}});
     configuration["aov"] = Json::array();
     for (const auto &aov : plan.aovs) {
         const auto name = aov_name(aov.kind);

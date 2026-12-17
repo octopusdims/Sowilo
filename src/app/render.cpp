@@ -10,9 +10,11 @@
 #include "core/numerical_checks.hpp"
 #include "core/path.hpp"
 #include "core/runes.hpp"
+#include "scene/sppm_validation.hpp"
 #include "scene/upload_geometry.hpp"
 #include "renderer/path_renderer.hpp"
 #include "renderer/resources.hpp"
+#include "renderer/sppm_renderer.hpp"
 #include "sowilo_version.hpp"
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -22,13 +24,16 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <thread>
+#include <variant>
 #include <vector>
 
 namespace sowilo {
 namespace {
 using Clock = std::chrono::steady_clock;
 using Json = nlohmann::json;
+using Renderer = std::variant<PathRenderer, SppmRenderer>;
 volatile std::sig_atomic_t cancelled = 0;
 void cancel(int) { cancelled = 1; }
 double elapsed(Clock::time_point start) {
@@ -75,7 +80,7 @@ void print_timing_summary(const RenderOptions &options, Clock::time_point start,
 // output_target names the file in progress so a thrown write can report it.
 // written collects files that finished.
 void write_render_images(const RenderOptions &options, const OutputPlan &outputs, const Film &film,
-                         const PathRenderer &renderer, RunLog &log, std::string &output_target,
+                         const Renderer &renderer, RunLog &log, std::string &output_target,
                          std::vector<std::string> &written) {
     output_target = utf8_path(outputs.beauty);
     if (outputs.beauty.has_parent_path()) std::filesystem::create_directories(outputs.beauty.parent_path());
@@ -99,8 +104,31 @@ void write_render_images(const RenderOptions &options, const OutputPlan &outputs
         log.record("INFO", "output", "wrote " + written.back());
     };
     write_image(outputs.beauty, film, false);
-    for (const auto &aov : outputs.aovs) write_image(aov.path, renderer.aov(aov.kind), true);
+    for (const auto &aov : outputs.aovs) write_image(aov.path, std::get<PathRenderer>(renderer).aov(aov.kind), true);
     output_target.clear();
+}
+void record_integrator(Json &metadata, const Renderer &renderer) {
+    if (const auto *path = std::get_if<PathRenderer>(&renderer)) {
+        metadata["kernel_preparation"] =
+            kernel_diagnostics(path->recording_diagnostics(), path->compilation_diagnostics());
+        return;
+    }
+    const auto &sppm = std::get<SppmRenderer>(renderer);
+    Json kernels = Json::object();
+    for (const auto &kernel : sppm.diagnostics())
+        kernels[kernel.name] = kernel_diagnostics(kernel.recording, kernel.compilation);
+    metadata["kernel_preparation"] = {{"kernels", std::move(kernels)}};
+    const auto stats = sppm.statistics();
+    metadata["sppm"].update({{"initial_radius", stats.initial_radius},
+                             {"mean_radius", stats.mean_radius},
+                             {"photons_per_iteration", stats.photons_per_iteration},
+                             {"emitted_photons", stats.emitted_photons},
+                             {"photon_hits", stats.photon_hits},
+                             {"buffer_bytes", stats.buffer_bytes},
+                             {"submission_count", stats.submission_count},
+                             {"dispatch_count", stats.dispatch_count},
+                             {"dependency_count", stats.dependency_count},
+                             {"stage_ms", stats.stage_ms}});
 }
 } // namespace
 
@@ -152,10 +180,6 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             throw;
         }
         adopt_scene_render(o, host);
-        if (!o.size_set && host.film.resolution) {
-            o.width = (*host.film.resolution)[0];
-            o.height = (*host.film.resolution)[1];
-        }
         current = "plan_output";
         const auto outputs = plan_render_output(o, host, default_log);
         log.open(outputs.log);
@@ -168,6 +192,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                    std::string("Sowilo ") + SOWILO_REVISION + (SOWILO_REVISION_DIRTY ? " dirty" : "") + "; Runes " +
                        SOWILO_RUNES_REVISION + (SOWILO_RUNES_REVISION_DIRTY ? " dirty" : ""));
         log.record("INFO", "plan", output_manifest.dump());
+        if (o.integrator == IntegratorKind::Sppm) stage("validate_integrator", [&] { validate_sppm_scene(host, o); });
         std::optional<runes::Device> device;
         std::unique_ptr<Preview> preview;
         stage("prepare_device", [&] {
@@ -181,7 +206,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         std::cout << device->name() << " / " << o.backend << '\n';
         GeometryResources geometry;
         RenderResources resources;
-        std::unique_ptr<PathRenderer> renderer;
+        std::optional<Renderer> renderer;
         const PreparationObserver observe = [&](std::string_view name, std::optional<double> milliseconds,
                                                 bool failed) {
             const auto phase = std::string(name);
@@ -213,8 +238,12 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
                 }
                 if (!consume_geometry)
                     resources = prepare_render_resources(*device, host, settings, observe, &startup);
-                renderer = std::make_unique<PathRenderer>(*device, geometry, resources, o.width, o.height,
-                                                                settings, observe);
+                if (settings.integrator == IntegratorKind::Sppm)
+                    renderer.emplace(std::in_place_type<SppmRenderer>, *device, geometry, resources, o.width, o.height,
+                                     settings, observe);
+                else
+                    renderer.emplace(std::in_place_type<PathRenderer>, *device, geometry, resources, o.width, o.height,
+                                     settings, observe);
             };
             if (preview && o.backend == "cpu") {
                 auto pending = std::async(std::launch::async, prepare);
@@ -228,44 +257,54 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
         });
         log.record("INFO", "startup", startup_diagnostics(startup).dump());
         // These are nested details of prepare_renderer, not additional disjoint stages.
-        const Json preparation{{"scene_upload_build_cpu_ms", geometry.upload_build_ms},
-                               {"as_build_cpu_ms", geometry.as_build_ms},
-                               {"kernel_compile_cpu_ms", renderer->compile_ms()}};
+        const Json preparation{
+            {"scene_upload_build_cpu_ms", geometry.upload_build_ms},
+            {"as_build_cpu_ms", geometry.as_build_ms},
+            {"kernel_compile_cpu_ms", std::visit([](const auto &r) { return r.compile_ms(); }, *renderer)}};
         log.record("INFO", "prepare_details", preparation.dump());
         SessionResult session_result;
         stage("sample", [&] {
             bool progress_started = false;
-            SessionCallbacks callbacks{.submit = [&](std::uint32_t count) { renderer->submit_batch(count); },
-                                       .wait = [&](auto timeout) { return renderer->wait_batch_for(timeout); },
-                                       .cancelled = [&] { return bool(cancelled); },
-                                       .poll_events = [&] { return !preview || preview->poll(); },
-                                       .present = [&] { return preview->present(renderer->film_view(), o.tone); },
-                                       .completed =
-                                           [&](const BatchStatistics &batch) {
-                                               completed = batch.completed_spp;
-                                               if (submissions.empty()) first_image_ms = elapsed(start);
-                                               auto record = render_submission_record(batch);
-                                               log.record("INFO", "submission", record.dump());
-                                               submissions.push_back(std::move(record));
-                                           },
-                                       .progress =
-                                           [&](std::uint32_t samples, bool force) {
-                                               if (!progress_started) {
-                                                   progress.start(o.spp);
-                                                   progress_started = true;
-                                               } else
-                                                   progress.update(samples, force);
-                                           },
-                                       .presented =
-                                           [&](std::uint32_t samples, double session_ms) {
-                                               Json record{{"completed_spp", samples},
-                                                           {"sample_elapsed_ms", session_ms},
-                                                           {"from_start_ms", elapsed(start)}};
-                                               log.record("INFO", "preview", record.dump());
-                                               preview_updates.push_back(std::move(record));
-                                           },
-                                       .presentation_visible = [&] { return preview && preview->drawable_available(); },
-                                       .idle = [](auto delay) { std::this_thread::sleep_for(delay); }};
+            SessionCallbacks callbacks{
+                .submit = [&](std::uint32_t count) { std::visit([&](auto &r) { r.submit_batch(count); }, *renderer); },
+                .wait =
+                    [&](auto timeout) {
+                        return std::visit([&](auto &r) { return r.wait_batch_for(timeout); }, *renderer);
+                    },
+                .cancelled = [&] { return bool(cancelled); },
+                .poll_events = [&] { return !preview || preview->poll(); },
+                .present =
+                    [&] {
+                        return std::visit([&](const auto &r) { return preview->present(r.film_view(), o.tone); },
+                                          *renderer);
+                    },
+                .completed =
+                    [&](const BatchStatistics &batch) {
+                        completed = batch.completed_spp;
+                        if (submissions.empty()) first_image_ms = elapsed(start);
+                        auto record = render_submission_record(batch);
+                        log.record("INFO", "submission", record.dump());
+                        submissions.push_back(std::move(record));
+                    },
+                .progress =
+                    [&](std::uint32_t samples, bool force) {
+                        if (!progress_started) {
+                            progress.start(o.spp);
+                            progress_started = true;
+                        } else
+                            progress.update(samples, force);
+                    },
+                .presented =
+                    [&](std::uint32_t samples, double session_ms) {
+                        Json record{{"completed_spp", samples},
+                                    {"sample_elapsed_ms", session_ms},
+                                    {"from_start_ms", elapsed(start)}};
+                        log.record("INFO", "preview", record.dump());
+                        preview_updates.push_back(std::move(record));
+                    },
+                .presentation_visible = [&] { return preview && preview->drawable_available(); },
+                .idle = [](auto delay) { std::this_thread::sleep_for(delay); },
+                .max_batch_size = o.integrator == IntegratorKind::Sppm ? 1u : AutoBatchPolicy::max_samples};
             session_result = RenderLoop{o.spp, bool(preview), std::move(callbacks)}.run();
             // The final CPU frame is handed off at completion and has no next
             // session tick. Give event polling a chance to paint it before exit.
@@ -279,14 +318,15 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
             timing_summary();
             return 130;
         }
-        if constexpr (numerical_checks) stage("validate_result", [&] { renderer->validate(); });
-        const auto film = renderer->film();
+        if constexpr (numerical_checks)
+            stage("validate_result", [&] { std::visit([](const auto &r) { r.validate(); }, *renderer); });
+        const auto film = std::visit([](const auto &r) { return r.film(); }, *renderer);
         stage("write_images", [&] { write_render_images(o, outputs, film, *renderer, log, output_target, written); });
         Json metadata = configuration;
         metadata["numerics"] = {{"enabled", numerical_checks}, {"failed_pixels", 0}};
 
         if (o.volume_statistics) {
-            const auto counts = renderer->volume_statistics();
+            const auto counts = std::get<PathRenderer>(*renderer).volume_statistics();
             metadata["volume_statistics"] = {{"coefficient_queries", counts.queries.coefficient_queries},
                                              {"emission_queries", counts.queries.emission_queries},
                                              {"intervals", counts.queries.intervals},
@@ -321,8 +361,7 @@ int run_render(const runes::Context &context, RenderOptions o, const std::filesy
              {"stage_scope",
               "disjoint stages; prepare details are nested; JSON serialization/write excluded from this record"}});
         metadata["timing"] = timing;
-        metadata["kernel_preparation"] =
-            kernel_diagnostics(renderer->recording_diagnostics(), renderer->compilation_diagnostics());
+        record_integrator(metadata, *renderer);
         stage("write_record", [&] {
             output_target = utf8_path(outputs.record);
             std::ofstream file;
