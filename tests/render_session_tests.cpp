@@ -123,6 +123,14 @@ struct Fake {
     SessionResult run(unsigned target, bool preview) { return run(target, preview, callbacks()); }
 };
 void cadence_tests() {
+    Fake progressive;
+    auto callbacks = progressive.callbacks();
+    callbacks.max_batch_size = 1;
+    const auto iterations = progressive.run(5, false, callbacks);
+    check(iterations.completed_spp == 5 && progressive.counts == std::vector<unsigned>(5, 1),
+          "progressive submissions must contain exactly one complete iteration");
+    callbacks.max_batch_size = 0;
+    rejects([&] { (void)progressive.run(5, false, callbacks); });
     Fake visible;
     const auto result = visible.run(500, true);
     check(result.completed_spp == 500 && result.submitted_spp == 500 && result.displayed_spp == 500 &&

@@ -6,7 +6,8 @@
 namespace sowilo {
 RenderLoop::RenderLoop(std::uint32_t target, bool preview, SessionCallbacks callbacks, Now now)
     : target_{target}, preview_{preview}, callbacks_{std::move(callbacks)}, now_{std::move(now)} {
-    if (!target_ || !callbacks_.submit || !callbacks_.wait || !now_ || (preview_ && !callbacks_.present))
+    if (!target_ || !callbacks_.max_batch_size || !callbacks_.submit || !callbacks_.wait || !now_ ||
+        (preview_ && !callbacks_.present))
         throw std::invalid_argument("render session requires a target, renderer and optional preview presenter");
 }
 SessionResult RenderLoop::run() {
@@ -37,7 +38,7 @@ SessionResult RenderLoop::run() {
     while (state.completed_spp() < target_) {
         check_stop();
         if (state.cancelled()) break;
-        const auto count = state.next_batch_count();
+        const auto count = std::min(state.next_batch_count(), callbacks_.max_batch_size);
         callbacks_.submit(count);
         state.note_submitted(count);
         std::optional<BatchStatistics> batch;
