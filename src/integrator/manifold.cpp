@@ -8,6 +8,20 @@
 namespace sowilo::path_tracing::manifold {
 namespace {
 using namespace sowilo::dsl;
+// The same conditional budget must be used by both strategies. A tiny
+// source is hard for a BSDF to hit, even if the manifold basin is small.
+// Use its unprojected solid angle as a conservative size proxy.
+UInt area_probes(const PathEnvironment &env, const Hit &hit, Float3 delta) {
+    const auto &lights = env.resources.lights.area;
+    Var probes = 8u;
+    if (lights.count) {
+        const auto triangle = area_id(lights, hit);
+        $if(triangle < lights.count) {
+            $if(dot(delta, delta) * lights.inverse_area->read(triangle) > 1.e5f) { probes = 256u; };
+        };
+    }
+    return probes;
+}
 constexpr float root_angle = 1.e-4f;
 
 void count(const PathEnvironment &env, Counter which, UInt amount = 1u, UInt high = 0u) {
@@ -38,6 +52,45 @@ struct Target {
     Var<float> inv_pdf = 0.f;
     HitState hit;
 };
+
+Target endpoint(const PathEnvironment &env, const SampleContext &sample, Float3 position, Var<unsigned> &rng) {
+    const auto &lights = env.resources.lights;
+    Target target;
+    // A uniform component supports sources visible only by reflection.
+    target.id = lesser(cast<unsigned>(random(rng) * float(lights.count)), lights.count - 1u);
+    target.inv_pdf = float(lights.count);
+    if (lights.area.count && lights.count > 1) {
+        // Retain uniform support even if the receiver BVH culls a source.
+        $if(random(rng) < .875f) {
+            target.id = sample_light_source(env.resources.light_sampler, position, sampling::pcg_step(rng)).id;
+        };
+        const auto pmf = light_source_pmf(env.resources.light_sampler, target.id, position);
+        target.inv_pdf = 1.f / (.875f * pmf + .125f / float(lights.count));
+    }
+    const auto source = lights.references->read(target.id);
+    target.index = source.y;
+    if (lights.area.count) $if(source.x == static_cast<unsigned>(LightKind::Area)) {
+            const auto u = random(rng);
+            const auto v = random(rng);
+            const auto area = sample_area(lights.area, env.scene, source.y, u, v, sample.shutter());
+            target.p = area.position;
+            target.n = area.normal;
+            target.error = area.position_error;
+            target.traversal = area.traversal_error;
+            target.hit = area.hit;
+            target.area = true;
+            target.valid = area.pdf.value > 0.f;
+            target.inv_pdf = target.inv_pdf / area.pdf.value;
+        };
+    if (lights.analytic_count) $if(source.x == static_cast<unsigned>(LightKind::Analytic)) {
+            const auto p = lights.analytic_position->read(source.y);
+            target.distant = p.w == float(AnalyticLightKind::Directional);
+            target.p = p.xyz();
+            $if(target.distant) { target.p = -lights.analytic_direction->read(source.y).xyz(); };
+            target.valid = true;
+        };
+    return target;
+}
 
 // A configuration fixes the first instance, real bounce count and event
 // choices. Inside a solve, freeze the complete instance sequence as well.
@@ -291,6 +344,64 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
     return result;
 }
 
+Float3 evaluate_light(const PathEnvironment &env, SampleContext &sample, const Target &target, const Root &root) {
+    const auto &lights = env.resources.lights;
+    Var value = runes::float3{};
+    Var links = 0u;
+    if (!env.scene.instance_light_links.empty()) links = env.scene.instance_light_links->read(root.last);
+    if (lights.area.count) $if(target.area) {
+            const UInt mask = links;
+            value = area_emission(lights.area, env.scene, target.hit, -root.wo, sample.shutter(), sample.spectral(),
+                                  &mask) *
+                    abs(dot(target.n, root.wo));
+            if (has_feature(env.resources.materials.features, MaterialFeature::Cutouts)) {
+                const Ray incoming{target.p - root.wo, root.wo, 0.f, 1.f};
+                value *= cutout_coverage(env.scene, env.resources.materials, target.hit, 0.f, 0.f, incoming,
+                                         sample.shutter());
+            }
+        };
+    if (lights.analytic_count) $if(!target.area) {
+            const UInt id = target.index;
+            const auto p = lights.analytic_position->read(id);
+            const auto d = lights.analytic_direction->read(id);
+            const auto intensity = lights.analytic_intensity->read(id);
+            value = intensity.xyz();
+            if (sample.spectral())
+                value = Float3{emission_spectrum(lights.analytic_spectra, id, value, *sample.spectral())};
+            // The projected determinant already contains distance falloff.
+            $if(p.w == float(AnalyticLightKind::Spot)) {
+                const auto cosine = dot(-root.wo, d.xyz());
+                $if(intensity.w == d.w) {
+                    $if(cosine < d.w) { value = runes::float3{}; };
+                }
+                $else {
+                    const auto t = clamp((cosine - d.w) / (intensity.w - d.w), 0.f, 1.f);
+                    value *= t * t * t * t;
+                };
+            };
+            if (!lights.light_links.empty()) {
+                const auto group = lights.light_links->read(target.id);
+                $if(all(group != 0u, (group & links) == 0u)) { value = runes::float3{}; };
+            }
+        };
+    return value;
+}
+
+// Half of the probability mass goes to a two-interface chain when
+// possible. A uniform component retains every depth through eight.
+struct LengthSample {
+    Var<unsigned> length = 1u;
+    Var<float> probability = 1.f;
+    LengthSample(UInt available, Var<unsigned> &rng) {
+        const auto n = lesser(available, max_chain);
+        $if(n > 1u) {
+            length = lesser(cast<unsigned>(random(rng) * cast<float>(n)) + 1u, n);
+            $if(random(rng) < .5f) { length = 2u; };
+            probability = .5f / cast<float>(n);
+            $if(length == 2u) { probability += .5f; };
+        };
+    }
+};
 } // namespace
 
 void History::begin(Float3 p, Float3 n, Float3 e, Float3 d) {
@@ -313,5 +424,143 @@ void History::scatter(const GeometryResources &scene, UInt instance, Bool reflec
         count += 1u;
     }
     $else { active = false; };
+}
+
+Estimate connect(const PathEnvironment &env, SampleContext &sample, const Receiver &receiver, UInt bounce,
+                 Var<unsigned> &invalid) {
+    auto &progress = *sample.progress;
+    Estimate result;
+    $if(all(bounce >= progress.resume, bounce + 1u < env.settings.depth)) {
+        const auto key = sampling::pcg_hash(progress.key ^ bounce);
+        Var rng = sampling::pcg_hash(key ^ 0xb421ce63u);
+        const auto target = endpoint(env, sample, receiver.position, rng);
+        $if(target.valid) {
+            const auto nc = static_cast<unsigned>(env.manifold.casters.size());
+            const auto caster = env.manifold.casters->read(lesser(cast<unsigned>(random(rng) * float(nc)), nc - 1u));
+            LengthSample length{env.settings.depth - bounce - 1u, rng};
+            const auto a = sampling::pcg_step(rng);
+            const auto mask = a & (a >> 8u);
+            const Configuration config{caster.x, caster.y, length.length, mask};
+            const auto initial = all(progress.low == 0u, progress.high == 0u);
+            const auto root = solve(env, sample, receiver, target, config, sampling::pcg_hash(key ^ 0x5e6dba51u),
+                                    invalid, true, initial);
+            $if(root.valid) {
+                const auto source = evaluate_light(env, sample, target, root);
+                const auto throughput = root.weight * source;
+                $if(absolute_max(throughput) > 0.f) {
+                    Var inverse = 1.f;
+                    // A geometric waiting time estimates 1 / P(this root | configuration).
+                    // Every failure counts. The queue stores the trial ordinal, so the
+                    // independent trial stream is invariant to dispatch boundaries.
+                    {
+                        Var found = false;
+                        Var batch = env.settings.mnee_trial_batch;
+                        $if(target.area) { batch = area_probes(env, target.hit, target.p - receiver.position) - 1u; };
+                        if (env.manifold.replay()) {
+                            // Sparse queues can assign adjacent trial ranges to parallel
+                            // workers. Only the owner reduces results, in ordinal order.
+                            $if(all(!progress.worker, progress.stride > 0u)) {
+                                $for(i, progress.stride) {
+                                    const auto hit = env.manifold.trials->read(progress.slot * progress.stride + i);
+                                    $if(hit > 0u) {
+                                        progress.advance(hit);
+                                        found = true;
+                                        $break;
+                                    };
+                                    progress.advance(batch);
+                                };
+                                progress.stride = 0u;
+                            };
+                            $if(progress.worker) {
+                                progress.advance((progress.slot % progress.stride) * batch);
+                                env.manifold.trials->write(progress.slot, 0u);
+                            };
+                        }
+                        $if(!found) {
+                            $for(trial, batch) {
+                                progress.advance(1u);
+                                const auto retry =
+                                    sampling::sample_seed<UInt>(key ^ 0x86de2719u, progress.high, progress.low);
+                                const auto other =
+                                    solve(env, sample, receiver, target, config, retry, invalid, false, false);
+                                $if(all(other.valid, other.reversed == root.reversed, other.topology == root.topology,
+                                        other.reflections == root.reflections, near(other.wi, root.wi))) {
+                                    found = true;
+                                    if (env.manifold.replay()) $if(progress.worker) {
+                                            env.manifold.trials->write(progress.slot, trial + 1u);
+                                        };
+                                    $break;
+                                };
+                            };
+                        };
+                        $if(target.area) {
+                            // E[min(T,K)] = (1-(1-q)^K)/q. The complementary
+                            // PT probe bank below keeps a fraction (1-q)^K.
+                            inverse = cast<float>(progress.low);
+                            $if(!found) { inverse = cast<float>(batch + 1u); };
+                            progress.low = 0u;
+                        }
+                        $elif(progress.worker) { progress.pending = true; }
+                        $elif(found) {
+                            count(env, InverseTrials, progress.low, progress.high);
+                            inverse = cast<float>(progress.high) * 4294967296.f + cast<float>(progress.low);
+                            $if(inverse > 16.f) { count(env, LongChains); };
+                            progress.low = 0u;
+                            progress.high = 0u;
+                        }
+                        $else {
+                            progress.pending = true;
+                            progress.resume = bounce;
+                            count(env, Resumes);
+                        };
+                    };
+                    $if(!progress.pending) {
+                        result.direction = root.wi;
+                        result.radiance =
+                            throughput * (root.density * inverse * target.inv_pdf * float(nc) / length.probability);
+                        count(env, Deposits);
+                    };
+                }
+                $else { count(env, Blocked); };
+            };
+        };
+    };
+    return result;
+}
+
+// Evaluate independent copies of the same proposal at the BSDF endpoint.
+// Unreachable roots, unsupported chains and direct camera hits keep PT.
+Bool owns(const PathEnvironment &env, SampleContext &sample, const History &history, const Hit &hit, Float3 endpoint,
+          UInt bounce) {
+    Var owned = false;
+    $if(all(history.active, history.count > 0u)) {
+        Var triangles = 0u;
+        $for(i, static_cast<unsigned>(env.manifold.casters.size())) {
+            const auto caster = env.manifold.casters->read(i);
+            $if(caster.x == history.first) {
+                triangles = caster.y;
+                $break;
+            };
+        };
+        $if(triangles > 0u) {
+            const Configuration config{history.first, triangles, history.count, history.reflections};
+            const Receiver receiver{history.position, history.normal, history.error, 0u, nullptr};
+            Target target;
+            target.p = endpoint;
+            target.area = true;
+            Var unused = 0u;
+            $for(i, area_probes(env, hit, endpoint - history.position)) {
+                const auto key = sampling::sample_seed<UInt>(sample.progress->key ^ 0xadf21375u, bounce, i);
+                const auto probe = solve(env, sample, receiver, target, config, key, unused, false, false);
+                $if(all(probe.valid, probe.topology == history.topology, probe.reflections == history.reflections,
+                        near(probe.wi, history.direction))) {
+                    owned = true;
+                    $break;
+                };
+            };
+            $if(all(owned, bounce > sample.progress->resume)) { count(env, Owned); };
+        };
+    };
+    return owned;
 }
 } // namespace sowilo::path_tracing::manifold
