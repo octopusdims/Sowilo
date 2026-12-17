@@ -57,6 +57,9 @@ endif()
 if(cli_preview_argument)
     set_tests_properties(${cli_window_tests} PROPERTIES SOWILO_REQUIRES_WINDOW TRUE)
 endif()
+add_test(NAME sowilo.mnee.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/mnee_tests.py
+    $<TARGET_FILE:sowilo> ${backend})
+set_tests_properties(sowilo.mnee.${backend} PROPERTIES TIMEOUT 900)
 add_test(NAME sowilo.cli.contract.${backend} COMMAND ${python} ${CMAKE_CURRENT_SOURCE_DIR}/cli_contract_tests.py
     $<TARGET_FILE:sowilo> ${PROJECT_SOURCE_DIR}/scenes/cornell_box/scene.json ${backend} ${sowilo_test_backends_argument})
 set_tests_properties(sowilo.cli.contract.${backend} PROPERTIES TIMEOUT 180)
