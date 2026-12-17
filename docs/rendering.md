@@ -9,6 +9,12 @@ sowilo scenes/cornell_box/scene.json --size 640 640 --spp 256 --depth 8 --film e
 sowilo scenes/shaderball/scene.json --size 1280 720 --spp 256 --depth 8 --preview --film png --path out/shaderball
 ```
 
+## Integrator selection
+
+`--integrator path` selects the default path tracer. Use `--integrator sppm` for [stochastic progressive photon mapping](sppm.md). Both override the scene integrator. Switching an SPPM scene to path tracing ignores its photon settings. Supplying photon flags on the command line requires SPPM. The integrator, photon settings and color mode can also be overridden during `--validate`.
+
+SPPM supports static RGB scenes in vacuum with point lights and triangle area emitters. Supported surfaces are matte, plastic, conductor, dielectric and thin dielectric. The camera and photons can use normal maps. Environment maps, motion, medium interfaces, light links, alpha cutouts, per-sample clipping, AOVs, volume statistics and other surface types are rejected. Use path tracing for those cases.
+
 ## Command-line options
 
 Options can appear before or after the scene path; repeated scalar options use the last value; `--` stops option parsing.
@@ -18,7 +24,11 @@ Options can appear before or after the scene path; repeated scalar options use t
 | `--backend` | `auto` (default), `vulkan`, `metal`, `cpu` | [Try backends in order](#backend-selection) or select one explicitly without fallback |
 | `--cpu-threads` | `N` (`0` = automatic) | Worker threads for the LLVM CPU backend |
 | `--size` | `W H` (scene `film.resolution`, else `256 256`) | Override output resolution in pixels |
-| `--spp` | `N` (`64`) | Samples per pixel |
+| `--integrator` | `path` or `sppm` | Override the scene integrator |
+| `--spp` | `N` (`64`) | Samples per pixel for path tracing, complete iterations for SPPM |
+| `--photons-per-iteration` | Positive integer (pixel count) | Light paths per SPPM iteration |
+| `--initial-radius` | Positive length in metres (0.5% of the scene diagonal) | Initial SPPM search radius |
+| `--sppm-alpha` | Number in (0, 1), default 2/3 | SPPM effective count increment per match |
 | `--depth` | `N` (`4`, range `0..1024`) | Max surface/volume scattering events (`0` = camera-visible emission/environment only) |
 | `--color-mode` | `rgb` (default), `spectral` | Override scene `integrator.color_mode` (also accepted by `--validate`) |
 | `--film` | `ppm` (default), `pfm`, `exr`, `png` | Beauty output format |
@@ -65,16 +75,18 @@ Requested AOVs write `<NAME>_<AOV>.<ext>` next to the beauty image, integrate ov
 
 ## Scheduling, preview, and cancellation
 
-- **Adaptive batching:** Sowilo always runs 1 SPP first, then adapts batch sizes between 1 and 64 SPP using an exponential moving average of backend submission time targeting **16 ms** with `--preview` or **100 ms** headless (at most 2× growth per step; immediate shrink). Sample streams depend only on `(seed, pixel, sample_index)`, so batching and preview never change pixel values.
+- **SPPM** submits one full iteration at a time, including all photon blocks. A preview or a cancelled run shows only completed iterations.
+- **Adaptive batching:** The path tracer runs 1 SPP first, then adapts batch sizes between 1 and 64 SPP using an exponential moving average of backend submission time targeting **16 ms** with `--preview` or **100 ms** headless (at most 2× growth per step; immediate shrink). Sample streams depend only on `(seed, pixel, sample_index)`, so batching and preview never change pixel values.
 - **Preview & progress:** `--preview` displays the first 1 SPP image immediately and refreshes at up to 30 Hz (polling window events every ≤5 ms). Terminal progress/ETA refreshes at up to 10 Hz (`SOWILO_NO_PROGRESS=1` hides it).
 - **Cancellation:** press Ctrl+C, Escape, or close the preview window (Cmd+Q / Dock Quit on macOS) to finish the active submission cleanly and save all completed samples.
 
 ## Render JSON record (`sowilo.render`)
 
 Every completed render writes a `<NAME>.json` sidecar containing:
-- Effective resolution, `spp` / `submitted_spp` / `displayed_spp`, `depth`, `seed`, `color_mode`, `exposure_ev`, `tone_mapping`, `sampler`, `light_sampler`, `transmittance`, `scene_film.filter`, `camera`, `cancelled`, and `outputs`.
+- Effective `integrator`, resolution, `spp` / `submitted_spp` / `displayed_spp`, `depth`, `seed`, `color_mode`, `exposure_ev`, `tone_mapping`, `sampler`, `light_sampler`, `transmittance`, `scene_film.filter`, `camera`, `cancelled`, and `outputs`.
 - Backend/device name, `cpu_threads`, `sowilo` and `runes` Git commits + dirty flags, and `numerics` (`enabled`, `failed_pixels`).
 - `timing`: scene load, preparation phases, `startup` counters, `kernel_preparation` (recording regions `path.volume`/`path.surface`, call-policy decisions, `artifact_bytes`, `program_cache_hit`), `first_completed_submission_cpu_ms`, per-submission `timing.submissions` (`dispatch_count`, `dependency_count`, `submit_cpu_ms`, `cpu_ms`, optional `gpu_ms`, `elapsed_ms`), and `timing.preview_updates`.
+- For SPPM, the `sppm` object gives the photon budget, emitted paths, matches, initial and mean radius, buffer bytes, submission and dispatch counts, dependencies and optional GPU timings. Preparation diagnostics are grouped by kernel.
 - Optional `volume_statistics` when `--volume-statistics` is set.
 
 ## Current limitations

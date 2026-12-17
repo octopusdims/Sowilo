@@ -10,7 +10,7 @@ Sowilo scenes are standard JSON files with `"format": "sowilo.scene"`. Asset pat
 | --- | :---: | --- |
 | `format` | Yes | Must be `"sowilo.scene"` |
 | `meters_per_unit` | No | World scale applied once to cameras, instances, and volume placements (default `1`) |
-| `integrator` | Yes | Requires `"type": "path"`; optional defaults for `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode`, `transmittance`, `volume_multiple_scattering`, and `volume_statistics` |
+| `integrator` | Yes | Requires `"type": "path"` or [`"type": "sppm"`](sppm.md). The type controls which sampling and transport settings are available |
 | `camera` | Yes | Perspective, orthographic, or panorama camera + shutter/motion/clipping |
 | `film` | No | Resolution, reconstruction filter, CIE sensor response, and default output/display settings |
 | `textures` | No | Typed color/float texture graphs (image, checker, constant, scale, add, mix, power, sqrt, channel, linearize) |
@@ -26,7 +26,13 @@ A pure volume scene can omit `geometry`, `surfaces`, and `instances`.
 
 ## Integrator and spectral inputs
 
-`integrator` requires `"type": "path"` and accepts optional `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode` (`"rgb"` or `"spectral"`), `transmittance` (`"rrt"`, `"rt"`, `"dt"`), `volume_multiple_scattering` (default `true`; `false` ends paths after the first volume scatter), and `volume_statistics`. Any matching CLI flag overrides the scene value.
+`integrator.type` selects `path` or `sppm`. The path tracer accepts optional `spp`, `depth`, `seed`, `sampler`, `light_sampler`, `color_mode` (`"rgb"` or `"spectral"`), `transmittance` (`"rrt"`, `"rt"`, `"dt"`), `volume_multiple_scattering` (default `true`; `false` ends paths after the first volume scatter), and `volume_statistics`. Any matching CLI flag overrides the scene value.
+
+With `"type": "sppm"`, `spp` counts complete iterations. Optional `photons_per_iteration` is a positive integer, `initial_radius` is a positive length in scene units converted by `meters_per_unit`, and `sppm_alpha` must be strictly between zero and one. These three fields are only valid on an SPPM integrator. See [integrator selection](rendering.md#integrator-selection) for supported scenes and defaults.
+
+```json
+{"integrator": {"type": "sppm", "spp": 32, "depth": 6, "photons_per_iteration": 262144, "sppm_alpha": 0.6666667}}
+```
 
 ### Spectral mode (`"color_mode": "spectral"`)
 

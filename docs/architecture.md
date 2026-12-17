@@ -52,9 +52,9 @@ graph TD
 | `src/light`, `src/sampler` | Light set, HDR environment alias tables, Independent PCG & 128-D Sobol, Uniform/Power/BVH light samplers |
 | `src/scene` | `HostScene`, `scene/io/` JSON parsers, chunked geometry upload, compact `VolumeTables` & BVHs, `MediumRayQuery` |
 | `src/transport` | Interval traversal, `PreparedScatteringEvent`, delta/ratio/residual-ratio tracking |
-| `src/integrator` | Mega-kernel path tracing (`PathContext`, `PixelAccumulator`, `SampleContext`, `PathState`), light sampling |
+| `src/integrator` | Mega-kernel path tracing (`PathContext`, `PixelAccumulator`, `SampleContext`, `PathState`), light sampling, [SPPM camera paths, photon tracing and density estimation](sppm.md) |
 | `src/film` | Compensated TwoSum `Film`, `ToneMapper`, `Display` GPU/CPU kernel, blue-noise dither, `FilmStatistics` |
-| `src/renderer` | `prepare_render_resources`, `RenderPrograms` LRU cache, `PathRenderer`, `RenderSessionState`, `Preview` |
+| `src/renderer` | `prepare_render_resources`, `RenderPrograms` LRU cache, `PathRenderer`, `SppmRenderer`, `RenderSessionState`, `Preview` |
 | `src/app` | CLI parsing (`options.cpp`), output path resolution (`film_output.cpp`), render orchestration (`render.cpp`, `render_loop.cpp`), `sowilo.render` JSON (`render_record.cpp`) |
 
 ## Writing Runes 0.3 device code in Sowilo
