@@ -26,6 +26,8 @@ def fresnel(c):
 
 
 def reference(kind, n=80):
+    if kind == "stack":
+        return 0.8 / math.pi * 0.96**12
     if kind == "slab":
         return 0.8 / math.pi * 0.96**2
     if kind == "nested":
@@ -48,7 +50,7 @@ def reference(kind, n=80):
     return 0.8 / math.pi * total / (n * n) * (2 if kind == "pair" else 1)
 
 
-def curved_jacobian():
+def curved_jacobian(mapped=False):
     # Shoot perturbed unit rays at the explicit OBJ plane. Both tangent
     # vectors span one steradian locally. Project onto the final normal.
     from math import sqrt
@@ -58,7 +60,8 @@ def curved_jacobian():
     def trace(u, v):
         d = [(1 - v) / sqrt(2), u, (1 + v) / sqrt(2)]
         p = [x / d[0] for x in d]
-        n = [1, -0.3 * p[1], -0.2 * (p[2] - 1)]
+        slope = 103 / 510 if mapped else 0.2
+        n = [1, -0.3 * p[1], -slope * (p[2] - 1)]
         k = 2 * sum(x * y for x, y in zip(d, n)) / sum(x * x for x in n)
         w = [x - k * y for x, y in zip(d, n)]
         t = (2 + p[0] - p[2]) / (w[2] - w[0])
@@ -129,7 +132,9 @@ def main():
         scenes["slab"] = slab()
         extended(folder, scenes)
         for kind, scene in scenes.items():
-            spp = {"area": 128, "nested": 384}.get(kind, 48)
+            spp = {"area": 128, "mapped-area": 128, "nested": 384, "stack": 192}.get(
+                kind, 48
+            )
             a, counts = render(exe, backend, folder, kind, scene, spp)
             b, _ = render(exe, backend, folder, kind + "-pt", scene, spp, "--no-mnee")
             assert counts["candidates"] == sum(
@@ -137,11 +142,11 @@ def main():
                 for k in ["projection_failed", "converged", "singular", "stalled"]
             )
             extra = (sum(a) - sum(b)) / len(a)
-            if kind == "area":
+            if kind in ("area", "mapped-area"):
                 assert counts["pt_owned"] > 0 and counts["connections"] > 0
                 print(kind, sum(a) / len(a), sum(b) / len(b), flush=True)
                 assert abs(sum(a) / sum(b) - 1) < 0.02
-            elif kind == "curved":
+            elif kind in ("curved", "mapped"):
                 # All paths in this tiny footprint have effectively the same
                 # scattering factor. Divide out the realized inverse draws.
                 k = math.sqrt(0.5)
@@ -153,8 +158,9 @@ def main():
                     * counts["inverse_trials"]
                     / (56**2 * spp * extra)
                 )
-                print(kind, observed, curved_jacobian(), flush=True)
-                assert abs(observed / curved_jacobian() - 1) < 1e-3
+                expected = curved_jacobian(kind == "mapped")
+                print(kind, observed, expected, flush=True)
+                assert abs(observed / expected - 1) < 1e-3
             elif kind == "blocked":
                 assert counts["connections"] == 0 and a == b
             elif kind == "fog":

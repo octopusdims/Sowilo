@@ -3,6 +3,8 @@
 import argparse
 import json
 import math
+import struct
+import zlib
 from pathlib import Path
 
 
@@ -125,7 +127,76 @@ def slab():
     return s
 
 
-def extended(out, scenes):
+def mapped_mirror(out):
+    # Bilinear tangent normal with known slopes around the chief ray. UVs
+    # span eight world units so the 2x2 data stays at mip zero in this test.
+    scene = mirror("spot")
+    scene["camera"]["scale"] = 0.00002
+    scene["geometry"][1] = {"id": "mirror", "type": "obj", "filename": "mapped.obj"}
+    scene["surfaces"][3]["normal_texture"] = "slope"
+    scene["textures"] = [
+        {
+            "id": "slope",
+            "type": "image",
+            "filename": "slope.png",
+            "encoding": "linear",
+            "coordinates": {"type": "uv_mapping"},
+        }
+    ]
+    coords = [(-0.6, -0.6), (0.6, -0.6), (0.6, 0.6), (-0.6, 0.6)]
+    lines = [f"v 1 {y} {1 + z}" for y, z in coords]
+    lines += [f"vt {0.5 + y / 8} {0.5 + z / 8}" for y, z in coords]
+    lines += ["f 1/1 2/2 3/3", "f 3/3 4/4 1/1"]
+    (out / "mapped.obj").write_text("\n".join(lines) + "\n")
+
+    def chunk(tag, data):
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data))
+        )
+
+    rows = b"".join(bytes([0, 204, g, 255, 51, g, 255]) for g in (76, 179))
+    (out / "slope.png").write_bytes(
+        bytes.fromhex("89504e470d0a1a0a")
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+    return scene
+
+
+def stack(out, count=12):
+    # Alternate winding on parallel planes within one marked mesh. At the
+    # minimum depth only transmission at every interface reaches the sun.
+    scene = slab()
+    scene["integrator"]["depth"] = 1 + count
+    scene["geometry"][1] = {"type": "obj", "id": "plate", "filename": "stack.obj"}
+    scene["instances"][1].pop("reverse_orientation")
+    lines = []
+    for i in range(count):
+        lines.extend(
+            f"v {x} {y} {1 + i * 0.05}" for x, y in [(-3, -3), (3, -3), (3, 3), (-3, 3)]
+        )
+        a, b, c, d = range(1 + 4 * i, 5 + 4 * i)
+        if not i % 2:
+            a, d = d, a
+            b, c = c, b
+        lines.extend([f"f {a} {b} {c}", f"f {a} {c} {d}"])
+    (out / "stack.obj").write_text("\n".join(lines) + "\n")
+    return scene
+
+
+def extended(out, scenes, stack_interfaces=12):
+    mapped = mapped_mirror(out)
+    scenes["mapped"] = mapped
+    area = mirror("area")
+    area["geometry"][1] = mapped["geometry"][1]
+    area["textures"] = mapped["textures"]
+    area["surfaces"][3] = mapped["surfaces"][3]
+    scenes["mapped-area"] = area
+    scenes["stack"] = stack(out, stack_interfaces)
     curved = mirror("spot")
     curved["camera"]["scale"] = 0.00002
     curved["geometry"][1] = {"id": "mirror", "type": "obj", "filename": "curved.obj"}
@@ -271,7 +342,8 @@ def portfolio(folder, name):
     path, marked = {
         "dispersion": ("dispersion/slit.json", ["core", "wafer", "crown"]),
         "dew": ("dew/scene.json", ["droplets"]),
-        "vow": ("vow/scene.json", ["film", "pearls"]),
+        "vow": ("vow/scene.json", ["film", "pearls", "vow"]),
+        "vow-water": ("vow/scene.json", ["film", "pearls"]),
         "vow-smooth": ("vow/scene.json", ["film", "pearls", "vow"]),
     }[name]
     src = folder / path
@@ -289,7 +361,7 @@ def portfolio(folder, name):
                 resolve(v)
 
     resolve(s)
-    for key in ["initial_radius", "photons_per_iteration"]:
+    for key in ["initial_radius", "photons_per_iteration", "sppm_alpha"]:
         s["integrator"].pop(key, None)
     s["integrator"].update(type="path", mnee=True)
     for m in s["surfaces"]:
@@ -310,13 +382,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--portfolio", type=Path)
+    parser.add_argument(
+        "--stack-interfaces",
+        type=int,
+        default=12,
+        choices=range(2, 33, 2),
+        help="Even number of refracting surfaces for the slab stress test",
+    )
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     scenes = {kind: mirror(kind) for kind in ["point", "directional", "spot", "area"]}
     scenes.update(slab=slab(), prism=prism(args.out), mixed=mixed())
-    extended(args.out, scenes)
+    extended(args.out, scenes, args.stack_interfaces)
     if args.portfolio:
-        for name in ["dispersion", "dew", "vow", "vow-smooth"]:
+        for name in ["dispersion", "dew", "vow", "vow-smooth", "vow-water"]:
             scenes[name] = portfolio(args.portfolio, name)
     for name, scene in scenes.items():
         (args.out / (name + ".json")).write_text(json.dumps(scene, indent=2) + "\n")
