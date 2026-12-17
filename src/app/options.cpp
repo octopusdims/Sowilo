@@ -42,6 +42,10 @@ constexpr std::array options{
     Option{"--sampler", "NAME", "independent (default) or sobol", 1, true},
     Option{"--light-sampler", "NAME", "power (default), uniform or bvh", 1, true},
     Option{"--transmittance", "NAME", "rrt (default), dt or rt", 1, true},
+    Option{"--mnee", "", "Connect lights through marked smooth casters", 0},
+    Option{"--no-mnee", "", "Disable manifold connections", 0, true},
+    Option{"--mnee-statistics", "", "Record manifold solver and continuation counters", 0, true},
+    Option{"--mnee-trial-batch", "N", "Inverse probability trials per dispatch (4)", 1, true},
     Option{"--volume-statistics", "", "Record volume coefficient queries and traversal intervals", 0, true},
     Option{"--exposure", "EV", "Beauty display exposure in stops (0)", 1, true},
     Option{"--aov", "LIST", "shadow,ng,ns,ns-raw; repeats merge", 1, true},
@@ -128,6 +132,15 @@ void apply_render_option(RenderOptions &o, std::string_view arg, std::span<const
     } else if (arg == "--transmittance") {
         o.transmittance = parse_choice(take(), transmittance_choices, "--transmittance must be dt, rt or rrt");
         o.specified |= cli_transmittance;
+    } else if (arg == "--mnee" || arg == "--no-mnee") {
+        o.mnee = arg == "--mnee";
+        o.specified |= cli_mnee;
+    } else if (arg == "--mnee-statistics") {
+        o.mnee_statistics = true;
+        o.specified |= cli_mnee_controls;
+    } else if (arg == "--mnee-trial-batch") {
+        o.mnee_trial_batch = integer(take(), arg);
+        o.specified |= cli_mnee_controls;
     } else if (arg == "--volume-statistics") {
         o.volume_statistics = true;
         o.specified |= cli_volume_statistics;
@@ -222,7 +235,7 @@ CliOptions parse_cli(std::span<const std::string_view> args) {
             scene = true;
         }
     }
-    const auto permitted = cli.command == Command::Validate ? cli_color_mode | cli_integrator | cli_sppm_settings : 0u;
+    const auto permitted = cli.command == Command::Validate ? cli_color_mode | cli_integrator | cli_sppm_settings | cli_mnee : 0u;
     if (cli.command != Command::Render &&
         ((o.specified & ~permitted) || o.size_set || o.log || o.show_timing || o.preview))
         throw std::invalid_argument("render options cannot be used with a diagnostic command");

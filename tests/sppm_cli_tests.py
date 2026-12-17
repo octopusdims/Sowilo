@@ -37,6 +37,8 @@ def invoke(scene, *options, code=0):
     path = root / "input.json"
     path.write_text(json.dumps(scene), encoding="utf-8")
     cmd = [str(exe), str(path), "--backend", backend, *map(str, options)]
+    if "--validate" not in options and "--log" not in options:
+        cmd.extend(["--log", str(root / "render.log")])
     result = subprocess.run(cmd, cwd=root, text=True, encoding="utf-8", errors="replace", capture_output=True,
                             timeout=180)
     assert result.returncode == code, (cmd, result.returncode, result.stdout, result.stderr)
@@ -50,6 +52,7 @@ def render(name, scene, *options):
     assert record["backend"] == backend and record["spp"] == record["requested_spp"] == record["submitted_spp"]
     assert not record["cancelled"] and not record["numerics"]["failed_pixels"]
     assert record["integrator"] == "sppm" and record["kernel_preparation"]["kernels"]
+    assert not record["mnee"] and "mnee_statistics" not in record and "mnee_trial_batch" not in record
     assert record["scheduling"]["max_spp"] == 1
     assert [s["sample_count"] for s in record["timing"]["submissions"]] == [1] * record["spp"]
     stats = record["sppm"]
@@ -186,6 +189,29 @@ with tempfile.TemporaryDirectory(prefix="sowilo-sppm-") as directory:
     indirect, stats = render("area-mirror", area, "--spp", 4)
     assert stats["emitted_photons"] == 4 * photons and stats["photon_hits"] > 0
     np.testing.assert_allclose(indirect.mean(axis=(0, 1)), 0.8 * intensity * 9 / (math.pi * 13 ** 2), rtol=0.25)
+
+    # Use one marked mirror for both estimates. Explicitly selecting another
+    # integrator must neither inherit its competitor nor hide a CLI conflict.
+    shared = copy.deepcopy(reflected)
+    shared["instances"][-1]["mnee_caster"] = True
+    invoke(shared, "--validate", "--integrator", "path", "--mnee")
+    invoke(shared, "--integrator", "path", "--mnee", "--mnee-statistics",
+           "--path", root, "--out", "as-path", "--film", "pfm")
+    record = json.loads((root / "as-path.json").read_text(encoding="utf-8"))
+    assert record["integrator"] == "path" and record["mnee"] and "sppm" not in record
+    assert record["mnee_statistics"]["connections"] > 0
+    for flags in (("--mnee",), ("--mnee-statistics",), ("--mnee-trial-batch", 4)):
+        assert "MNEE" in invoke(shared, *flags, code=1).stderr
+    shared["integrator"]["mnee"] = True
+    assert "mnee" in invoke(shared, "--validate", code=1).stderr.lower()
+    shared["integrator"] = dict(type="path", mnee=True, depth=2, spp=2, seed=39)
+    invoke(shared, "--validate")
+    invoke(shared, "--validate", "--integrator", "sppm")
+    assert "MNEE" in invoke(shared, "--integrator", "sppm", "--mnee", code=1).stderr
+    _, switched = render("as-sppm", shared, "--integrator", "sppm",
+                         "--initial-radius", radius, "--photons-per-iteration", photons)
+    assert switched["photon_hits"] > 0
+    assert "mnee_caster" in invoke(direct, "--validate", "--integrator", "path", "--mnee", code=1).stderr
 
     invoke(reflected, "--validate", "--integrator", "path")
     invoke(reflected, "--validate", "--integrator", "sppm", "--sppm-alpha", 0.7)

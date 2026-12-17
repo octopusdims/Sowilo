@@ -193,6 +193,12 @@ int main() {
               "delta tracking option");
         check(parse({"a.json", "--transmittance", "rrt"}).transmittance == sowilo::TransmittanceKind::ResidualRatio,
               "residual ratio tracking option");
+        const auto manifold = parse({"a.json", "--mnee", "--mnee-statistics", "--mnee-trial-batch", "7"});
+        check(manifold.mnee && manifold.mnee_statistics && manifold.mnee_trial_batch == 7, "MNEE options");
+        check(!(manifold.specified & sowilo::cli_integrator), "MNEE must not select an integrator");
+        check(!(parse({"a.json", "--integrator", "path"}).specified & sowilo::cli_mnee),
+              "an explicit path selection must keep the scene MNEE setting");
+        check(!parse({"a.json", "--no-mnee"}).mnee && !parse({"a.json"}).mnee, "MNEE opt-in");
         check(parse({"a.json", "--volume-statistics"}).volume_statistics, "volume statistics option");
         for (const auto option : {"--volume-sampling", "--volume-direct-sampling", "--volume-direction-guide",
                                   "--volume-control", "--volume-control-grid"})
@@ -207,7 +213,9 @@ int main() {
         rejects({"a.json", "--volume-control", "trilinear-continuous"});
         rejects({"a.json", "--volume-control", "trilinear-discontinuous"});
         rejects({"a.json", "--volume-control-grid", "voxel8"});
-        for (const auto flag : {"--mnee", "--manifold-statistics"}) rejects({"a.json", flag});
+        rejects({"a.json", "--manifold-statistics"});
+        rejects({"a.json", "--mnee-trial-batch", "0"});
+        rejects({"a.json", "--mnee-trial-batch", "-1"});
         for (const auto option :
              {"--ray-steps", "--series-order", "--series-terms", "--series-probability", "--series-tau",
               "--urm-capacity", "--volume-guide", "--volume-guide-rate", "--volume-quadrature",

@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
         environment = os.environ.copy()
         if quiet:
             environment["SOWILO_NO_PROGRESS"] = "1"
+        else:
+            environment.pop("SOWILO_NO_PROGRESS", None)
         result = subprocess.run(args, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 env=environment, timeout=120)
         assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
@@ -86,8 +88,9 @@ with tempfile.TemporaryDirectory(prefix="sowilo-contract-") as temporary:
                           ("--volume-control", "trilinear-continuous")):
         rejected = invoke([option, value], 2)
         assert option in rejected.stderr
-    rejected = invoke(["--mnee"], 2)
-    assert "--mnee" in rejected.stderr
+    rejected = invoke(["--mnee-trial-batch", "0"], 2)
+    assert "--mnee-trial-batch" in rejected.stderr
+    assert not invoke(["--no-mnee"], 0).returncode
     # A constant visible emitter isolates display changes from transport noise.
     # View settings affect both LDR formats, but preserve linear beauty and AOVs.
     display_scene = json.loads(scene.read_text(encoding="utf-8"))
