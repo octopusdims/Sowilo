@@ -51,4 +51,42 @@ inline Float3 conductor_fresnel(Float cosine, Float3 eta, Float3 k) {
     return clamp(.5f * (rs + rp), 0.f, 1.f);
 }
 
+// Coherent Airy reflection for ambient / dielectric film / absorbing substrate.
+// q = n cos(theta) is the normal wavevector in units of the vacuum wavenumber.
+// Use n + i k and exp(+i phase) throughout. Average *intensities* over s,p.
+inline Float3 film_fresnel(Float cosine, Float3 eta, Float3 k, Float3 film) {
+    const auto c = clamp(cosine, 0.f, 1.f);
+    const auto s2 = max(1.f - c * c, 0.f);
+    const auto n2 = film.x * film.x;
+    const auto q = sqrt(max(n2 - s2, 0.f));
+    const auto er = eta * eta - k * k, ei = 2.f * eta * k;
+    const auto x = er - s2, magnitude = sqrt(x * x + ei * ei);
+    const auto qr = sqrt(max(.5f * (magnitude + x), 0.f));
+    const auto qi = sqrt(max(.5f * (magnitude - x), 0.f));
+    Var wavelength = runes::float3{610.f, 550.f, 460.f};
+    $if(film.z > 0.f) { wavelength = Float3{film.z}; };
+    const auto phase = (12.56637061435917f * film.y * q) / wavelength;
+    const auto cp = cos(phase), sp = sin(phase);
+    auto airy = [&](Float r01, Float3 ar, Float3 ai, Float3 br, Float3 bi) {
+        // r12 = (a-b)/(a+b). Keep the common denominator through the
+        // interference step so the two polarization calculations stay finite.
+        const auto dr = ar + br, di = ai + bi;
+        const auto rr = (ar - br) * cp - (ai - bi) * sp;
+        const auto ri = (ar - br) * sp + (ai - bi) * cp;
+        const auto nr = r01 * dr + rr, ni = r01 * di + ri;
+        const auto ur = dr + r01 * rr, ui = di + r01 * ri;
+        return (nr * nr + ni * ni) / max(ur * ur + ui * ui, 1e-30f);
+    };
+    const auto rs = airy((c - q) / max(c + q, 1e-20f), Float3{q}, Float3{0.f}, qr, qi);
+    const auto rp = airy((n2 * c - q) / max(n2 * c + q, 1e-20f), q * er, q * ei, n2 * qr, n2 * qi);
+    return clamp(.5f * (rs + rp), 0.f, 1.f);
+}
+
+inline Float3 conductor_reflection(Float cosine, const BsdfParameters &m) {
+    Var result = runes::float3{};
+    $if(all(m.film.y > 0.f, m.film.x > 1.f)) { result = film_fresnel(cosine, m.color, m.absorption, m.film); }
+    $else { result = conductor_fresnel(cosine, m.color, m.absorption); };
+    return result;
+}
+
 } // namespace sowilo::dsl

@@ -60,6 +60,9 @@ struct Material {
     PrincipledParameters principled;
     std::array<std::optional<FloatTextureRef>, principled_scalar_names.size()> principled_textures;
 
+    // Single lossless dielectric film on a conductor, relative to the incident medium.
+    float film_ior{1.5f}, film_thickness_nm{};
+
     [[nodiscard]] bool has_spectral_input() const {
         return color_spectrum || transmittance_spectrum || eta_spectrum || k_spectrum || abbe_number;
     }

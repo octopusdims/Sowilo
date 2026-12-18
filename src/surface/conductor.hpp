@@ -17,7 +17,7 @@ inline Evaluation evaluate_conductor(const BsdfParameters &m, const Surface &sur
     const auto ci = wi_l.z;
     $if (all(m.alpha > 0.f, co > 1e-8f, ci > 1e-8f, reflection_hemisphere(surface, wi))) {
         const auto wm = normalize_safe(wo_l + wi_l, 1e-30f);
-        const auto fresnel = conductor_fresnel(clamp(dot(wo_l, wm), 0.f, 1.f), m.color, m.absorption);
+        const auto fresnel = conductor_reflection(clamp(dot(wo_l, wm), 0.f, 1.f), m);
         const auto d = ggx_D(wm, m.alpha, alpha_y(m));
         const auto lambda_o = ggx_lambda(wo_l, m.alpha, alpha_y(m));
         const auto g = 1.f / (1.f + lambda_o + ggx_lambda(wi_l, m.alpha, alpha_y(m)));
@@ -41,8 +41,7 @@ inline Scatter sample_smooth_conductor(const BsdfParameters &m, const Surface &s
     $if (cos_i > 0.f) {
         const auto wi = normalize_safe(n * (2.f * cos_i) - surface.wo, 1e-30f);
         $if (reflection_hemisphere(surface, wi)) {
-            result = specular_scatter(surface, wi, conductor_fresnel(cos_i, m.color, m.absorption), 1.f,
-                                      ScatterFlags::Reflection, mode);
+            result = specular_scatter(surface, wi, conductor_reflection(cos_i, m), 1.f, ScatterFlags::Reflection, mode);
         };
     };
     return result;

@@ -52,9 +52,9 @@ MaterialKind parse_material_kind(const Json &surface, const std::string &where) 
         return MaterialKind::Plastic;
     } else if (type == "conductor") {
         fields(surface,
-               {"id", "type", "eta", "k", "roughness", "roughness_texture", "u_roughness", "v_roughness",
-                "u_roughness_texture", "v_roughness_texture", "remap_roughness", "alpha_texture", "normal_texture",
-                "bump_texture", "bump_space"},
+               {"id", "type", "eta", "k", "film_ior", "film_thickness_nm", "roughness", "roughness_texture",
+                "u_roughness", "v_roughness", "u_roughness_texture", "v_roughness_texture", "remap_roughness",
+                "alpha_texture", "normal_texture", "bump_texture", "bump_space"},
                where);
         return MaterialKind::Conductor;
     } else if (type == "dielectric") {
@@ -177,6 +177,10 @@ MaterialGraph SceneParser::parse_materials() {
                 read_color_parameter(surface, "reflectance", where, material.color, material.color_spectrum, true);
             if (surface.contains("reflectance_texture"))
                 material.color_texture = color_texture(surface, "reflectance_texture", where);
+        }
+        if (material.kind == MaterialKind::Conductor) {
+            material.film_ior = scalar(surface, "film_ior", 1.5f, where);
+            material.film_thickness_nm = scalar(surface, "film_thickness_nm", 0.f, where);
         }
         if (metal && !material.conductor_reflectance) {
             read_color_parameter(surface, "eta", where, material.eta, material.eta_spectrum, false);

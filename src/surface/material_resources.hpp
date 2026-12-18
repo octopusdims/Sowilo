@@ -132,6 +132,8 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
     }
     Var<sowilo::BsdfParameters> result{coefficients.kind,     color, coefficients.absorption, alpha, coefficients.eta,
                                        coefficients.thickness};
+    result.film =
+        make_float3(coefficients.film.x, coefficients.film.y, spectral ? spectral->wavelength.nm : Float{0.f});
     if (has_feature(materials.features, MaterialFeature::Anisotropic)) {
         const auto axes = materials.axes->read(index);
         auto axis = [&](Float constant, const TextureProgram &program) -> Float {

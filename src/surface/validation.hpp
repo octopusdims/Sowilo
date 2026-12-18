@@ -26,6 +26,12 @@ inline void validate_material(const Material &material) {
               material.kind == MaterialKind::Layered || material.kind == MaterialKind::DielectricDiffuseTransmission ||
               material.kind == MaterialKind::Principled,
           where, "unsupported material kind");
+    valid(std::isfinite(material.film_ior) && material.film_ior >= 1.f, where,
+          "film_ior must be finite and at least one");
+    valid(std::isfinite(material.film_thickness_nm) && material.film_thickness_nm >= 0.f, where,
+          "film_thickness_nm must be finite and nonnegative");
+    valid(material.kind == MaterialKind::Conductor || material.film_thickness_nm == 0.f, where,
+          "thin films require a conductor");
     for (const auto &slab : material.slabs) {
         valid(std::isfinite(slab.thickness) && slab.thickness >= 0.f, where,
               "slab thickness must be finite and nonnegative");

@@ -47,6 +47,8 @@ struct BsdfParameters {
     // Negative retains isotropic alpha semantics.
     float alpha_v{-1.f};
     PrincipledParameters principled{};
+    // Film index, physical thickness (nm), sampled wavelength (nm, zero for RGB).
+    runes::float3 film{};
 };
 
 struct Evaluation {
@@ -77,6 +79,7 @@ struct Scatter {
 RUNES_STRUCT(sowilo::Surface, position, ng, ns, wo, uv, footprint_u, footprint_v, position_error, traversal_error,
              raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch, uv_du, uv_dv,
              object_x, object_y, object_z, normal_interpolation_length);
-RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, alpha_v, principled);
+RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, alpha_v, principled,
+             film);
 RUNES_STRUCT(sowilo::Evaluation, f, pdf, mis_density);
 RUNES_STRUCT(sowilo::Scatter, wi, weight, pdf, flags, eta, mis_density, event_measure);

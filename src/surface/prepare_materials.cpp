@@ -169,6 +169,7 @@ struct MaterialPreparation::Impl {
             const auto roughness = smooth ? 0.f : std::max(material.roughness, .001f);
             prepared.alpha = material.remap_roughness ? roughness * roughness : roughness;
             prepared.eta = conductor ? 1.f : material.ior;
+            if (conductor) prepared.film = {material.film_ior, material.film_thickness_nm};
             coefficients.push_back(prepared);
             if (spectral) {
                 auto curve = [&](const std::optional<SpectralCurve> &input) {

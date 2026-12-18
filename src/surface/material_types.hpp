@@ -10,6 +10,7 @@ struct MaterialCoefficients {
     runes::float3 color{}, absorption{};
     float alpha{}, eta{}, thickness{};
     std::uint32_t kind{};
+    runes::float2 film{};
 };
 
 struct MaterialTextures {
@@ -63,7 +64,7 @@ inline constexpr std::array principled_program_members{
     &MaterialPrincipled::flatness};
 } // namespace sowilo
 
-RUNES_STRUCT(sowilo::MaterialCoefficients, color, absorption, alpha, eta, thickness, kind);
+RUNES_STRUCT(sowilo::MaterialCoefficients, color, absorption, alpha, eta, thickness, kind, film);
 RUNES_STRUCT(sowilo::MaterialTextures, color, roughness, checker, image, remap_roughness);
 RUNES_STRUCT(sowilo::MaterialAxes, roughness, u, v);
 RUNES_STRUCT(sowilo::MaterialMapping, normal, bump, object_space);
