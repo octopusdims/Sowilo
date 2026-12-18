@@ -397,7 +397,8 @@ void anisotropic_images(Device &device) {
         host.images.push_back(view);
     }
     const auto materials = upload_scene_materials(device, host);
-    auto output = device.create_buffer<float4>(6);
+    constexpr unsigned requests = 6 + 3 * 8;
+    auto output = device.create_buffer<float4>(requests);
     Kernel1D kernel = [materials](BufferWrite<float4> out) {
         const auto i = dispatch_id().x;
         Var view = 1u;
@@ -409,12 +410,18 @@ void anisotropic_images(Device &device) {
         $if(i == 4u) { wo = n; };
         Var metric = sowilo::dsl::projected_uv_metric(u, v, n, wo, .125f);
         $if(i == 5u) { metric = float3{.5f, .5f, .5f}; };
+        // Probe the left limit, exact value and right limit at each tap count.
+        $if(i >= 6u) {
+            const auto index = i - 6u;
+            const auto r = cast<float>(1u + index / 3u) + (cast<float>(index % 3u) - 1.f) * .0001f;
+            metric = sowilo::dsl::make_float3(r * r / 64.f, 0.f, 1.f / 64.f);
+        };
         out.write(i, sowilo::dsl::image_sample(materials.textures.images, view, Float2{float2{.0625f, .9375f}}, 1.f,
                                                1.f, metric));
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 6u));
+    require(commands.dispatch(pipeline(output), requests));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const std::array<float2, 5> expected{{{.5f, .5f}, {.5f, 1}, {1, .5f}, {.5f, .5f}, {1, 1}}};
@@ -432,6 +439,17 @@ void anisotropic_images(Device &device) {
     }
     near(values[5][0], diagonal, "rotated footprint U");
     near(values[5][1], diagonal, "rotated footprint V");
+    for (unsigned i = 6; i < requests; i += 3) {
+        const auto label = "anisotropic tap transition " + std::to_string(1 + (i - 6) / 3);
+        for (unsigned c = 0; c < 4; ++c) {
+            near(values[i][c], values[i + 1][c], label + " left limit", 0., .0003);
+            near(values[i + 2][c], values[i + 1][c], label + " right limit", 0., .0003);
+        }
+        for (unsigned j = i; j < i + 3; ++j) {
+            near(values[j][2], .25, label + " constant color");
+            near(values[j][3], 1., label + " coverage");
+        }
+    }
     host.images[1].max_anisotropy = 17;
     rejects([&] { (void)upload_scene_materials(device, host); }, "max_anisotropy");
 }

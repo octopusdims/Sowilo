@@ -89,8 +89,8 @@ inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, 
     const auto texel_u = max(footprint_u * abs(transform.x) * cast<float>(width), 1.f);
     const auto texel_v = max(footprint_v * abs(transform.y) * cast<float>(height), 1.f);
     Var diameter = max(texel_u, texel_v);
-    Var taps = 1u;
-    Var span = runes::float2{};
+    Var ratio = 1.f;
+    Var step_uv = runes::float2{};
     if (images.anisotropic) {
         const auto limit = (info.w >> 8u) + 1u;
         $if(limit > 1u) {
@@ -109,13 +109,13 @@ inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, 
             const auto minor2 = max((x * z - y * y) / max(major2, 1e-30f), 0.f);
             const auto major = sqrt(major2 * scale);
             diameter = max(1.f, max(sqrt(minor2 * scale), major / cast<float>(limit)));
-            $if(major > diameter * 1.00001f) {
+            $if(major > diameter) {
                 // Choose the longer eigenvector form to handle axis-aligned footprints.
                 Var axis = make_float2(major2 - z, y);
                 $if(z > x) { axis = make_float2(y, major2 - x); };
                 const auto dir = axis / sqrt(max(dot(axis, axis), 1e-30f));
-                span = make_float2(dir.x / cast<float>(width), dir.y / cast<float>(height)) * major;
-                taps = cast<std::uint32_t>(min(-floor(-major / diameter), cast<float>(limit)));
+                step_uv = make_float2(dir.x / cast<float>(width), dir.y / cast<float>(height)) * diameter;
+                ratio = min(major / diameter, cast<float>(limit));
             };
         };
     }
@@ -132,13 +132,20 @@ inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, 
         return sample0 * (1.f - (lod - lod0)) + sample1 * (lod - lod0);
     };
     if (!images.anisotropic) return trilinear(u, v);
+    // Keep the outer taps half a step inside the footprint. As the ratio
+    // grows from N-1 to N, fade in the center tap for odd N or split the
+    // previous center tap for even N. The weights sum to the ratio.
+    const auto count = -floor(-ratio);
+    const auto taps = cast<std::uint32_t>(count);
+    const auto slack = count - ratio;
     Var sum = runes::float4{};
-    const auto weight = 1.f / cast<float>(taps);
     $for(i, taps) {
-        const auto offset = (cast<float>(i) + .5f) * weight - .5f;
-        sum += trilinear(u + span.x * offset, v + span.y * offset);
+        const auto center = cast<float>(i) + .5f - .5f * count;
+        const auto offset = center - .5f * slack * clamp(2.f * center, -1.f, 1.f);
+        const auto weight = 1.f - slack * max(1.f - abs(center), 0.f);
+        sum += trilinear(u + step_uv.x * offset, v + step_uv.y * offset) * weight;
     };
-    return sum * weight;
+    return sum * (1.f / ratio);
 }
 inline Float3 image_color(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v,
                           Float3 metric = Float3{0.f}) {
