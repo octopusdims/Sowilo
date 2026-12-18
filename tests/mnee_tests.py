@@ -5,6 +5,7 @@ import json
 import math
 import os
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from array import array
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from mnee_scenes import extended, mirror, prism, slab
+from mnee_scenes import add, extended, mirror, prism, slab
 
 
 def fresnel(c):
@@ -26,6 +27,8 @@ def fresnel(c):
 
 
 def reference(kind, n=80):
+    if kind == "cutout":
+        return 0.5 * reference("point", n)
     if kind == "stack":
         return 0.8 / math.pi * 0.96**12
     if kind == "slab":
@@ -121,6 +124,49 @@ def render(exe, backend, folder, name, doc, spp, *opts):
     return rgb, meta.get("mnee_statistics", {})
 
 
+def cutout_mirror(folder, light="point"):
+    scene = mirror(light)
+    (folder / "mask.pfm").write_bytes(
+        b"PF\n4 1\n-1\n" + struct.pack("<12f", *([0.0] * 3 + [1.0] * 6 + [0.0] * 3))
+    )
+    scene["textures"].append(
+        dict(
+            id="mask",
+            type="image",
+            filename="mask.pfm",
+            value_type="float",
+            channel="r",
+            coordinates={"type": "uv_mapping"},
+        )
+    )
+    if light == "area":
+        # At mip zero the emitter samples only opaque texels. The large V
+        # gradient forces trilinear filtering to the 50% mip on every path.
+        (folder / "light.obj").write_text(
+            "v -0.7 -0.7 2\nv 0.7 -0.7 2\nv 0.7 0.7 2\nv -0.7 0.7 2\n"
+            "vt 0.45 0\nvt 0.55 0\nvt 0.55 64\nvt 0.45 64\n"
+            "f 1/1 2/2 3/3\nf 3/3 4/4 1/1\n"
+        )
+        scene["geometry"][2] = dict(id="light", type="obj", filename="light.obj")
+        scene["instances"][2]["alpha_texture"] = "mask"
+        return scene
+
+    # Just below the point source, reflected rays meet the opaque middle
+    # of the mask. Their footprints cover the whole pattern (50% coverage).
+    (folder / "baffle.obj").write_text(
+        "v 0.002 -0.002 1.996\nv 0.006 -0.002 1.996\n"
+        "v 0.006 0.002 1.996\nv 0.002 0.002 1.996\n"
+        "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3\nf 3/3 4/4 1/1\n"
+    )
+    add(
+        scene,
+        dict(id="baffle", type="obj", filename="baffle.obj"),
+        "black",
+        alpha_texture="mask",
+    )
+    return scene
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     backend = sys.argv[2]
@@ -130,11 +176,12 @@ def main():
             name: mirror(name) for name in ("point", "spot", "directional", "area")
         }
         scenes["slab"] = slab()
+        scenes["cutout"] = cutout_mirror(folder)
+        scenes["cutout-area"] = cutout_mirror(folder, "area")
         extended(folder, scenes)
+        area_cases = {"area", "mapped-area", "cutout-area"}
         for kind, scene in scenes.items():
-            spp = {"area": 128, "mapped-area": 128, "nested": 384, "stack": 192}.get(
-                kind, 48
-            )
+            spp = 128 if kind in area_cases else {"nested": 384, "stack": 192}.get(kind, 48)
             a, counts = render(exe, backend, folder, kind, scene, spp)
             b, _ = render(exe, backend, folder, kind + "-pt", scene, spp, "--no-mnee")
             assert counts["candidates"] == sum(
@@ -142,7 +189,7 @@ def main():
                 for k in ["projection_failed", "converged", "singular", "stalled"]
             )
             extra = (sum(a) - sum(b)) / len(a)
-            if kind in ("area", "mapped-area"):
+            if kind in area_cases:
                 assert counts["pt_owned"] > 0 and counts["connections"] > 0
                 print(kind, sum(a) / len(a), sum(b) / len(b), flush=True)
                 assert abs(sum(a) / sum(b) - 1) < 0.02

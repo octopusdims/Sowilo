@@ -257,6 +257,8 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
            const Configuration &config, UInt key, Var<unsigned> &invalid, bool visibility, Bool report) {
     const auto &scene = env.scene;
     const auto &resources = env.resources;
+    const bool cutouts = visibility && has_feature(resources.materials.features, MaterialFeature::Cutouts);
+    const bool track_cone = scene.has_mapped_casters || cutouts;
     Root result;
     Var direction = seed_direction(scene, r, target, config, key, sample.spectral() != nullptr);
     Var best = clone(direction), step = runes::float3{};
@@ -278,13 +280,13 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
         Var medium = r.medium;
         if (r.hit && scene.has_medium_interfaces) medium = medium_on_side(scene, *r.hit, n, d, medium);
         Var shadow_rng = sampling::pcg_hash(key ^ 0xbc718449u);
-        auto segment = [&](const Ray &ray) {
+        auto segment = [&](const Ray &ray, Float start_width) {
             if (visibility) {
                 const auto cutout = sampling::pcg_step(shadow_rng);
                 const auto volume = sampling::pcg_step(shadow_rng);
-                weight *= connection_transmittance(scene, resources.materials, resources.volumes, ray, 0.f, 0.f, cutout,
-                                                   volume, medium, invalid, env.settings.transmittance, {},
-                                                   sample.shutter(), sample.spectral(), &medium);
+                weight *= connection_transmittance(
+                    scene, resources.materials, resources.volumes, ray, start_width, cone.spread, cutout, volume,
+                    medium, invalid, env.settings.transmittance, {}, sample.shutter(), sample.spectral(), &medium);
             }
         };
         $while(vertices < config.length) {
@@ -307,7 +309,10 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
             const auto tu = -dot(tri.normal(), u) / cosine, tv = -dot(tri.normal(), v) / cosine;
             pu = u + d * tu;
             pv = v + d * tv;
-            if (scene.has_mapped_casters) cone.advance(hit.t, make_float2(tu, tv));
+            // Visibility measures cutout distances from the start of the
+            // segment. The caster's own textures need the footprint at its end.
+            const auto start_width = clone(cone.width);
+            if (track_cone) cone.advance(hit.t, make_float2(tu, tv));
             Var surface = triangle_surface(scene, hit, -d, cone.width);
             const auto index = scene.instance_materials->read(id);
             Var material = material_parameters(resources.materials, index, surface, sample.spectral());
@@ -341,7 +346,8 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
             const Float3 q = surface.position;
             if (visibility) $if(checking) {
                     segment(
-                        area_shadow_ray(p, n, q, surface.ng, d, pe, surface.position_error, surface.traversal_error));
+                        area_shadow_ray(p, n, q, surface.ng, d, pe, surface.position_error, surface.traversal_error),
+                        start_width);
                 };
             Var face = clone(surface.ns);
             $if(dot(d, face) > 0.f) {
@@ -352,7 +358,7 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
             const auto ci = -dot(d, face);
             const auto ct = -dot(scatter.wi, face);
             $if(all(!reflect, !(ct > 0.f))) { $break; };
-            if (scene.has_mapped_casters) $if(all(!reflect, scatter.eta != 1.f)) {
+            if (track_cone) $if(all(!reflect, scatter.eta != 1.f)) {
                     const auto dc = make_float2(-dot(nu, d) - dot(face, du), -dot(nv, d) - dot(face, dv));
                     cone.refract(ci, ct, scatter.eta, dc);
                 };
@@ -414,7 +420,15 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
                         $else {
                             shadow = area_shadow_ray(p, n, target.p, target.n, d, pe, target.error, target.traversal);
                         };
-                        segment(shadow);
+                        segment(shadow, cone.width);
+                        if (cutouts && resources.lights.area.count) $if(target.area) {
+                                // Sampled light hits have no traversal distance. Advance
+                                // the footprint explicitly to the emitter.
+                                const Ray incoming{p, d, 0.f, distance};
+                                const auto width = cone.width + distance * cone.spread;
+                                weight *= cutout_coverage(scene, resources.materials, target.hit, width, 0.f, incoming,
+                                                          sample.shutter());
+                            };
                     }
                     result.valid = true;
                     result.reversed = det < 0.f;
@@ -467,11 +481,6 @@ Float3 evaluate_light(const PathEnvironment &env, SampleContext &sample, const T
             value = area_emission(lights.area, env.scene, target.hit, -root.wo, sample.shutter(), sample.spectral(),
                                   &mask) *
                     abs(dot(target.n, root.wo));
-            if (has_feature(env.resources.materials.features, MaterialFeature::Cutouts)) {
-                const Ray incoming{target.p - root.wo, root.wo, 0.f, 1.f};
-                value *= cutout_coverage(env.scene, env.resources.materials, target.hit, 0.f, 0.f, incoming,
-                                         sample.shutter());
-            }
         };
     if (lights.analytic_count) $if(!target.area) {
             const UInt id = target.index;
