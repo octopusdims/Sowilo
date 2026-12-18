@@ -19,13 +19,10 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
         const auto extent = cone_width + hit.t * ray_length * cone_spread;
         if (scene.curve_spans.empty()) {
             const auto data = triangle_hit_data(scene, hit, false, shutter);
-            const auto cosine = abs(dot(data.ng, ray.direction)) / ray_length;
-            const auto width = extent / max(cosine, 1e-6f);
-            const auto footprint_u = width * length(data.grad_u);
-            const auto footprint_v = width * length(data.grad_v);
-            const auto metric =
-                projected_uv_metric(data.grad_u, data.grad_v, data.ng, ray.direction / ray_length, extent);
-            coverage = texture_value(materials.textures, program, data.uv, footprint_u, footprint_v, metric).x;
+            const auto footprint =
+                projected_uv_footprint(data.grad_u, data.grad_v, data.ng, ray.direction / ray_length, extent);
+            coverage =
+                texture_value(materials.textures, program, data.uv, footprint.u, footprint.v, footprint.metric).x;
         } else {
             const Ray unit_ray{ray.origin, ray.direction * (1.f / ray_length), ray.t_min, ray.t_max};
             const Hit scaled{hit.hit, hit.t * ray_length, hit.instance_index, hit.primitive_index, hit.barycentrics};

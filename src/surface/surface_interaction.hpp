@@ -5,14 +5,20 @@
 #include "surface/curve_geometry.hpp"
 
 namespace sowilo::dsl {
+struct UvFootprint {
+    Float u, v;
+    Float3 metric;
+};
+
 // Project a circular ray cross-section onto the geometric tangent plane.
 // Each UV gradient gains a component along the plane normal. Their Gram
 // matrix preserves the in-plane angle and the shearing of the UV mapping.
-inline Float3 projected_uv_metric(Float3 gu, Float3 gv, Float3 ng, Float3 wo, Float diameter) {
+inline UvFootprint projected_uv_footprint(Float3 gu, Float3 gv, Float3 ng, Float3 wo, Float diameter) {
     const auto scale = diameter / max(abs(dot(ng, wo)), 1e-6f);
     const auto u = dot(gu, wo) * scale, v = dot(gv, wo) * scale;
     const auto du = gu * diameter, dv = gv * diameter;
-    return make_float3(dot(du, du) + u * u, dot(du, dv) + u * v, dot(dv, dv) + v * v);
+    return {scale * length(gu), scale * length(gv),
+            make_float3(dot(du, du) + u * u, dot(du, dv) + u * v, dot(dv, dv) + v * v)};
 }
 
 // The cone width is a full world-space diameter at this vertex. UV gradients
@@ -23,18 +29,18 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
     const auto b1 = hit.barycentrics.x, b2 = hit.barycentrics.y;
     const auto normals = triangle_normals(scene, hit.instance_index, data.triangle, b1, b2);
     const auto ns = normals.ns;
-    const auto width = cone_width / max(abs(dot(normals.ng, wo)), 1e-6f);
+    const auto footprint = projected_uv_footprint(data.grad_u, data.grad_v, normals.ng, wo, cone_width);
     Var<sowilo::Surface> result{data.position,
                                 normals.ng,
                                 ns,
                                 wo,
                                 data.uv,
-                                width * length(data.grad_u),
-                                width * length(data.grad_v),
+                                footprint.u,
+                                footprint.v,
                                 triangle_position_error(scene, hit.instance_index, data.triangle, data.position),
                                 scene.traversal_error->read(hit.instance_index),
                                 normals.raw_ns};
-    result.uv_metric = projected_uv_metric(data.grad_u, data.grad_v, normals.ng, wo, cone_width);
+    result.uv_metric = footprint.metric;
     if (derivatives) {
         // Source normal maps use an orthogonal, right-handed shading frame.
         result.dpdv = cross(ns, data.dpdu);

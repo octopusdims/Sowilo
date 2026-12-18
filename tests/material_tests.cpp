@@ -408,7 +408,7 @@ void anisotropic_images(Device &device) {
         Var wo = Float3{float3{std::sqrt(63.f) / 8.f, 0, .125f}};
         $if(i == 2u) { wo = float3{0, std::sqrt(63.f) / 8.f, .125f}; };
         $if(i == 4u) { wo = n; };
-        Var metric = sowilo::dsl::projected_uv_metric(u, v, n, wo, .125f);
+        Var metric = sowilo::dsl::projected_uv_footprint(u, v, n, wo, .125f).metric;
         $if(i == 5u) { metric = float3{.5f, .5f, .5f}; };
         // Probe the left limit, exact value and right limit at each tap count.
         $if(i >= 6u) {
