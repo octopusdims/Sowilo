@@ -6,8 +6,9 @@
 namespace sowilo::dsl {
 
 inline Float3 tangent_space_normal(const TextureResources &textures, const TextureProgram &program, Float2 uv,
-                                   Float footprint_u, Float footprint_v, Float3 ns, Float3 dpdu) {
-    const auto local = texture_value(textures, program, uv, footprint_u, footprint_v) * 2.f - 1.f;
+                                   Float footprint_u, Float footprint_v, Float3 ns, Float3 dpdu,
+                                   Float3 metric = Float3{0.f}) {
+    const auto local = texture_value(textures, program, uv, footprint_u, footprint_v, metric) * 2.f - 1.f;
     const auto tangent = normalize_safe(dpdu, 1e-30f);
     const auto bitangent = normalize_safe(cross(ns, tangent), 1e-30f);
     return tangent * local.x + bitangent * local.y + ns * local.z;
@@ -23,11 +24,13 @@ inline void map_surface(const MaterialResources &materials, UInt index, Var<sowi
     Var normal = clone(surface.ns);
     $if (mapping.normal.count != 0u) {
         normal = tangent_space_normal(materials.textures, mapping.normal, surface.uv, surface.footprint_u,
-                                      surface.footprint_v, surface.ns, surface.dpdu);
+                                      surface.footprint_v, surface.ns, surface.dpdu, surface.uv_metric);
     };
     $if (mapping.bump.count != 0u) {
         auto height = [&](Float2 uv) {
-            return texture_value(materials.textures, mapping.bump, uv, surface.footprint_u, surface.footprint_v).x;
+            return texture_value(materials.textures, mapping.bump, uv, surface.footprint_u, surface.footprint_v,
+                                 surface.uv_metric)
+                .x;
         };
         // Ray-cone footprints supply finite-difference steps when differentials
         // are unavailable. Keep every evaluation at the same texture LOD.

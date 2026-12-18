@@ -51,6 +51,10 @@ ImageResources upload_validated_images(const runes::Device &device, const std::v
         const auto &texture = textures[i];
         valid(finite(texture.uv_scale) && finite(texture.uv_offset), "invalid image UV transform");
         info[i] = info[image_pixel_owner(textures, i)];
+        // Anisotropy belongs to the view, even if its pixels are shared.
+        valid(texture.max_anisotropy >= 1 && texture.max_anisotropy <= 16, "invalid image max_anisotropy");
+        info[i][3] = (info[i][3] & 255u) | ((texture.max_anisotropy - 1u) << 8u);
+        result.anisotropic |= texture.max_anisotropy > 1;
         transforms[i] = {texture.uv_scale[0], texture.uv_scale[1], texture.uv_offset[0], texture.uv_offset[1]};
     }
     TextureUploadBatch uploads{device, metrics, options};

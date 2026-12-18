@@ -5,6 +5,16 @@
 #include "surface/curve_geometry.hpp"
 
 namespace sowilo::dsl {
+// Project a circular ray cross-section onto the geometric tangent plane.
+// Each UV gradient gains a component along the plane normal. Their Gram
+// matrix preserves the in-plane angle and the shearing of the UV mapping.
+inline Float3 projected_uv_metric(Float3 gu, Float3 gv, Float3 ng, Float3 wo, Float diameter) {
+    const auto scale = diameter / max(abs(dot(ng, wo)), 1e-6f);
+    const auto u = dot(gu, wo) * scale, v = dot(gv, wo) * scale;
+    const auto du = gu * diameter, dv = gv * diameter;
+    return make_float3(dot(du, du) + u * u, dot(du, dv) + u * v, dot(dv, dv) + v * v);
+}
+
 // The cone width is a full world-space diameter at this vertex. UV gradients
 // turn its conservative tangent-plane footprint into the checker box widths.
 inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, Float3 wo, Float cone_width,
@@ -24,6 +34,7 @@ inline Surface triangle_surface(const GeometryResources &scene, const Hit &hit, 
                                 triangle_position_error(scene, hit.instance_index, data.triangle, data.position),
                                 scene.traversal_error->read(hit.instance_index),
                                 normals.raw_ns};
+    result.uv_metric = projected_uv_metric(data.grad_u, data.grad_v, normals.ng, wo, cone_width);
     if (derivatives) {
         // Source normal maps use an orthogonal, right-handed shading frame.
         result.dpdv = cross(ns, data.dpdu);

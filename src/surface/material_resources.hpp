@@ -41,7 +41,7 @@ struct MaterialResources {
 
 namespace sowilo::dsl {
 inline Float3 texture_value(const TextureResources &textures, const TextureProgram &program, const Surface &surface) {
-    return texture_value(textures, program, surface.uv, surface.footprint_u, surface.footprint_v);
+    return texture_value(textures, program, surface.uv, surface.footprint_u, surface.footprint_v, surface.uv_metric);
 }
 inline Float mix_amount(const MaterialResources &materials, const Value<sowilo::MaterialMix> &mix,
                         const Surface &surface) {
@@ -104,7 +104,7 @@ inline BsdfParameters material_parameters(const MaterialResources &materials, UI
         const auto image_index = bindings.image;
         $if (image_index != ~0u) {
             color = image_color(materials.textures.images, image_index, surface.uv, surface.footprint_u,
-                                surface.footprint_v);
+                                surface.footprint_v, surface.uv_metric);
         };
     }
     Var alpha = coefficients.alpha;

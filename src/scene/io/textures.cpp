@@ -99,7 +99,9 @@ void SceneParser::parse_textures() {
             node.operation = TextureOperation::Sqrt;
             node.first = reference(texture_names, word(texture, "input", where), where + "/input");
         } else if (type == "image") {
-            fields(texture, {"id", "type", "value_type", "filename", "coordinates", "channel", "encoding"}, where);
+            fields(texture,
+                   {"id", "type", "value_type", "filename", "coordinates", "channel", "encoding", "max_anisotropy"},
+                   where);
             ImageTexture image;
             image.name = node.name;
             const auto filename = asset_path(source, required(texture, "filename", where), where);
@@ -146,6 +148,12 @@ void SceneParser::parse_textures() {
                     fail(where, "channel must be r, g, b, luminance, alpha or average");
             }
             const auto mapping = parse_uv_mapping(required(texture, "coordinates", where), where + "/coordinates");
+            if (texture.contains("max_anisotropy")) {
+                const auto &limit = texture.at("max_anisotropy");
+                if (!limit.is_number_integer() || limit < 1 || limit > 16)
+                    fail(where + "/max_anisotropy", "expected an integer in [1,16]");
+                image.max_anisotropy = limit.get<std::uint32_t>();
+            }
             image.uv_scale = mapping.scale;
             image.uv_offset = mapping.offset;
             node.operation = TextureOperation::Image;

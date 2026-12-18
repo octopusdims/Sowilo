@@ -8,7 +8,8 @@
 namespace sowilo {
 
 struct ImageResources {
-    // Views: {base width, base height, first level, level count}.
+    bool anisotropic{};
+    // Views: {width, height, first level, level count | ((tap limit - 1) << 8)}.
     // Levels: {width, height, first texel, encoding: 0=float, 1=linear8, 2=sRGB8;
     // bit 2 marks a packed alpha plane, otherwise coverage is one}.
     runes::ImmutableBuffer<runes::uint4> info, levels;
@@ -75,28 +76,73 @@ inline Float4 image_level_sample(const ImageResources &images, UInt offset, UInt
     const auto d = image_texel(images, offset + y1 * width + x1, encoding);
     return (a * (1.f - fx) + b * fx) * (1.f - fy) + (c * (1.f - fx) + d * fx) * fy;
 }
-inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v) {
+// Approximate the projected ellipse with a line of trilinear samples along
+// its major axis. Widen the minor diameter when capped to prevent undersampling.
+inline Float4 image_sample(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v,
+                           Float3 metric = Float3{0.f}) {
     const auto info = images.info->read(index);
     const auto transform = images.transforms->read(index);
     const auto width = info.x, height = info.y;
-    const auto mip_count = info.w;
+    const auto mip_count = info.w & 255u;
     const auto u = uv.x * transform.x + transform.z;
     const auto v = 1.f - (uv.y * transform.y + transform.w);
     const auto texel_u = max(footprint_u * abs(transform.x) * cast<float>(width), 1.f);
     const auto texel_v = max(footprint_v * abs(transform.y) * cast<float>(height), 1.f);
-    const auto lod = clamp(log2(max(texel_u, texel_v)), 0.f, cast<float>(mip_count - 1u));
+    Var diameter = max(texel_u, texel_v);
+    Var taps = 1u;
+    Var span = runes::float2{};
+    if (images.anisotropic) {
+        const auto limit = (info.w >> 8u) + 1u;
+        $if(limit > 1u) {
+            const auto sx = transform.x * cast<float>(width);
+            const auto sy = -transform.y * cast<float>(height);
+            // Curves and standalone UV queries have only axis-aligned widths.
+            Var gram = metric;
+            $if(metric.x + metric.z <= 0.f) {
+                gram = make_float3(footprint_u * footprint_u, 0.f, footprint_v * footprint_v);
+            };
+            const auto a = gram.x * sx * sx, b = gram.y * sx * sy, d = gram.z * sy * sy;
+            const auto scale = max(1.f, max(a, d));
+            const auto x = a / scale, y = b / scale, z = d / scale;
+            const auto root = sqrt((x - z) * (x - z) + 4.f * y * y);
+            const auto major2 = .5f * (x + z + root);
+            const auto minor2 = max((x * z - y * y) / max(major2, 1e-30f), 0.f);
+            const auto major = sqrt(major2 * scale);
+            diameter = max(1.f, max(sqrt(minor2 * scale), major / cast<float>(limit)));
+            $if(major > diameter * 1.00001f) {
+                // Choose the longer eigenvector form to handle axis-aligned footprints.
+                Var axis = make_float2(major2 - z, y);
+                $if(z > x) { axis = make_float2(y, major2 - x); };
+                const auto dir = axis / sqrt(max(dot(axis, axis), 1e-30f));
+                span = make_float2(dir.x / cast<float>(width), dir.y / cast<float>(height)) * major;
+                taps = cast<std::uint32_t>(min(-floor(-major / diameter), cast<float>(limit)));
+            };
+        };
+    }
+    const auto lod = clamp(log2(diameter), 0.f, cast<float>(mip_count - 1u));
     const auto lod0 = floor(lod);
     const auto level0 = cast<std::uint32_t>(lod0);
     const auto level1 = cast<std::uint32_t>(min(lod0 + 1.f, cast<float>(mip_count - 1u)));
     const auto first = info.z;
     const auto a = images.levels->read(first + level0);
     const auto b = images.levels->read(first + level1);
-    const auto sample0 = image_level_sample(images, a.z, a.x, a.y, a.w, u, v);
-    const auto sample1 = image_level_sample(images, b.z, b.x, b.y, b.w, u, v);
-    return sample0 * (1.f - (lod - lod0)) + sample1 * (lod - lod0);
+    auto trilinear = [&](Float s, Float t) {
+        const auto sample0 = image_level_sample(images, a.z, a.x, a.y, a.w, s, t);
+        const auto sample1 = image_level_sample(images, b.z, b.x, b.y, b.w, s, t);
+        return sample0 * (1.f - (lod - lod0)) + sample1 * (lod - lod0);
+    };
+    if (!images.anisotropic) return trilinear(u, v);
+    Var sum = runes::float4{};
+    const auto weight = 1.f / cast<float>(taps);
+    $for(i, taps) {
+        const auto offset = (cast<float>(i) + .5f) * weight - .5f;
+        sum += trilinear(u + span.x * offset, v + span.y * offset);
+    };
+    return sum * weight;
 }
-inline Float3 image_color(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v) {
-    return image_sample(images, index, uv, footprint_u, footprint_v).xyz();
+inline Float3 image_color(const ImageResources &images, UInt index, Float2 uv, Float footprint_u, Float footprint_v,
+                          Float3 metric = Float3{0.f}) {
+    return image_sample(images, index, uv, footprint_u, footprint_v, metric).xyz();
 }
 
 } // namespace sowilo::dsl

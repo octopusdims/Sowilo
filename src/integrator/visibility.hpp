@@ -23,12 +23,16 @@ inline Float cutout_coverage(const GeometryResources &scene, const MaterialResou
             const auto width = extent / max(cosine, 1e-6f);
             const auto footprint_u = width * length(data.grad_u);
             const auto footprint_v = width * length(data.grad_v);
-            coverage = texture_value(materials.textures, program, data.uv, footprint_u, footprint_v).x;
+            const auto metric =
+                projected_uv_metric(data.grad_u, data.grad_v, data.ng, ray.direction / ray_length, extent);
+            coverage = texture_value(materials.textures, program, data.uv, footprint_u, footprint_v, metric).x;
         } else {
             const Ray unit_ray{ray.origin, ray.direction * (1.f / ray_length), ray.t_min, ray.t_max};
             const Hit scaled{hit.hit, hit.t * ray_length, hit.instance_index, hit.primitive_index, hit.barycentrics};
             const auto data = surface_interaction(scene, scaled, unit_ray, extent, false, shutter);
-            coverage = texture_value(materials.textures, program, data.uv, data.footprint_u, data.footprint_v).x;
+            coverage =
+                texture_value(materials.textures, program, data.uv, data.footprint_u, data.footprint_v, data.uv_metric)
+                    .x;
         }
     };
     return coverage;

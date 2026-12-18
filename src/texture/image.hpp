@@ -24,6 +24,7 @@ struct ImageTexture {
     std::vector<std::uint32_t> rgba8;
     bool srgb{}, packed_alpha{};
     std::shared_ptr<const ImageAsset> asset;
+    std::uint32_t max_anisotropy{1};
 
     [[nodiscard]] std::span<const std::uint32_t> packed_pixels() const {
         return asset ? asset->packed() : std::span<const std::uint32_t>{rgba8};

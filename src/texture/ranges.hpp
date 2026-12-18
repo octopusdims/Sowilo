@@ -26,6 +26,8 @@ inline std::vector<ImageStatistics> prepare_image_statistics(const std::vector<I
     StartupTimer timer{metrics, "texture_range_scan"};
     std::vector<ImageStatistics> result(images.size());
     for (std::uint32_t i = 0; i < images.size(); ++i) {
+        if (images[i].max_anisotropy < 1 || images[i].max_anisotropy > 16)
+            throw std::invalid_argument("image max_anisotropy must be in [1,16]");
         if (image_pixel_owner(images, i) != i) continue;
         result[i] = image_statistics(images[i]);
         if (metrics) metrics->count(images[i].asset ? "image_statistics_reused" : "image_statistics_scanned");

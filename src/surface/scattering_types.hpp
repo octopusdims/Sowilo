@@ -32,6 +32,8 @@ struct Surface {
     runes::float3 uv_du{}, uv_dv{};
     runes::float3 object_x{1, 0, 0}, object_y{0, 1, 0}, object_z{0, 0, 1};
     float normal_interpolation_length{1.f};
+    // Symmetric projected cone metric (uu, uv, vv), in squared UV diameters.
+    runes::float3 uv_metric{};
 };
 
 struct BsdfParameters {
@@ -77,8 +79,8 @@ struct Scatter {
 } // namespace sowilo
 
 RUNES_STRUCT(sowilo::Surface, position, ng, ns, wo, uv, footprint_u, footprint_v, position_error, traversal_error,
-             raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch, uv_du, uv_dv,
-             object_x, object_y, object_z, normal_interpolation_length);
+             raw_ns, scattering_seed, dpdu, dpdv, dndu, dndv, mapping_branch, uv_du, uv_dv, object_x, object_y,
+             object_z, normal_interpolation_length, uv_metric);
 RUNES_STRUCT(sowilo::BsdfParameters, kind, color, absorption, alpha, eta, thickness, transmittance, alpha_v, principled,
              film);
 RUNES_STRUCT(sowilo::Evaluation, f, pdf, mis_density);

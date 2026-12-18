@@ -24,7 +24,7 @@ inline Float3 checker_color(const TextureResources &textures, UInt index, Float2
     return checker(mapped, footprint_u * scale.x, footprint_v * scale.y, parameters.even, parameters.odd);
 }
 inline Float3 texture_value(const TextureResources &textures, const TextureProgram &program, Float2 uv,
-                            Float footprint_u, Float footprint_v) {
+                            Float footprint_u, Float footprint_v, Float3 metric = Float3{0.f}) {
     runes::Array<runes::float3, texture_program_capacity> values;
     $for (slot, program.count) {
         const auto instruction = textures.instructions->read(program.offset + slot);
@@ -34,7 +34,7 @@ inline Float3 texture_value(const TextureResources &textures, const TextureProgr
         auto constant = [&] { value = instruction.constant; };
         auto image = [&] {
             if (!textures.images.info.empty()) {
-                const auto sample = image_sample(textures.images, a, uv, footprint_u, footprint_v);
+                const auto sample = image_sample(textures.images, a, uv, footprint_u, footprint_v, metric);
                 value = sample.xyz();
                 $if ((meta & (1u << texture_meta_scalar_bit)) != 0u) {
                     Var scalar = sample.x;

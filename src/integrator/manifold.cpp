@@ -224,8 +224,11 @@ void mapped_frame(const GeometryResources &scene, const MaterialResources &mater
             $if(k != 0u) { ns = normalize_safe(base + dn * offset, 1.e-30f); };
             Var tangent = cross(cross(ns, data.dpdu), ns);
             $if(dot(tangent, tangent) < 1.e-20f) { tangent = Frame{ns}.tangent; };
-            const auto m = tangent_space_normal(materials.textures, program, data.uv + delta * offset,
-                                                w * length(data.grad_u), w * length(data.grad_v), ns, tangent);
+            const auto m =
+                tangent_space_normal(materials.textures, program, data.uv + delta * offset, w * length(data.grad_u),
+                                     w * length(data.grad_v), ns, tangent,
+                                     projected_uv_metric(data.grad_u, data.grad_v, surface.ng, d + dd * offset,
+                                                         max(0.f, cone.width + offset * dw)));
             $if(all(finite3(m), dot(m, m) > 1.e-20f)) {
                 ns = normalize_safe(m, 1.e-30f);
                 $if(dot(ns, surface.ng) < 0.f) { ns = -ns; };
