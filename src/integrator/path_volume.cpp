@@ -77,12 +77,8 @@ void record_volume(const PathEnvironment &env, SampleContext &sample, PathState<
                     $if (all(light.valid, any(has_measure(light.pdf, PdfMeasure::SolidAngle),
                                               has_measure(light.pdf, PdfMeasure::Discrete)))) {
                         const auto evaluation = phase.evaluate(path.direction, light.wi);
-                        if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
-                            $if (light.endpoint.hit) {
-                                const Ray connection{position, light.wi, 0.f, ray_max};
-                                light.radiance *= cutout_coverage(scene, materials, light.endpoint, path.cone_width,
-                                                                  path.cone_spread, connection, shutter);
-                            };
+                        apply_emitter_coverage(scene, env.resources, light, position, path.cone_width, path.cone_spread,
+                                               shutter);
                         if (stats)
                             $if (light.finite) {
                                 stats->connections.direct_connections += 1u;

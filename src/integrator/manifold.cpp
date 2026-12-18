@@ -1,5 +1,5 @@
 #include "integrator/path_tracing.hpp"
-#include "integrator/medium_boundary.hpp"
+#include "integrator/direct_lighting.hpp"
 #include "integrator/ray_cone.hpp"
 #include "core/warp.hpp"
 #include "surface/conductor.hpp"
@@ -418,14 +418,10 @@ Root solve(const PathEnvironment &env, const SampleContext &sample, const Receiv
                             shadow = area_shadow_ray(p, n, target.p, target.n, d, pe, target.error, target.traversal);
                         };
                         segment(shadow, cone.width);
-                        if (cutouts && resources.lights.area.count) $if(target.area) {
-                                // Sampled light hits have no traversal distance. Advance
-                                // the footprint explicitly to the emitter.
-                                const Ray incoming{p, d, 0.f, distance};
-                                const auto width = cone.width + distance * cone.spread;
-                                weight *= cutout_coverage(scene, resources.materials, target.hit, width, 0.f, incoming,
-                                                          sample.shutter());
-                            };
+                        const Hit endpoint{target.area, distance, target.hit.instance_index, target.hit.primitive_index,
+                                           target.hit.barycentrics};
+                        apply_emitter_coverage(scene, resources, endpoint, p, d, cone.width, cone.spread,
+                                               sample.shutter(), weight);
                     }
                     result.valid = true;
                     result.reversed = det < 0.f;

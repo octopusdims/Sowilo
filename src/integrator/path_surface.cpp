@@ -163,15 +163,7 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
             $if (light.valid) {
                 const auto bsdf = evaluate_material(materials, material_index, material, surface, light.wi,
                                                     path.invalid, TransportMode::Radiance, spectral);
-                if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
-                    $if (light.endpoint.hit) {
-                        const Ray connection{surface.position, light.wi, 0.f, ray_max};
-                        const auto coverage = cutout_coverage(scene, materials, light.endpoint, path.cone_width,
-                                                              spread, connection, shutter);
-                        light.radiance *= coverage;
-                        if (light.source_support) *light.source_support = all(*light.source_support, coverage > 0.f);
-                    };
-
+                apply_emitter_coverage(scene, env.resources, light, surface.position, path.cone_width, spread, shutter);
                 direct_contribution(env, sample, path, surface, bsdf, light, spread, random.shadow_cutout_raw,
                                     volume_shadow_seed, outgoing_medium(scene, hit, surface, light.wi, path.medium));
             };
