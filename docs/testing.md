@@ -70,7 +70,7 @@ When enabled, shaders record per-pixel failure bits (NaN/Inf, invalid proposals,
 | Geometry | OBJ/PLY triangles, `quad`/`box`, cubic B-spline curves (`.sowcv`), instances, `.sowpt` batches | Subdivision surfaces, displacement |
 | Motion blur | Continuous translation (`velocity`) on cameras & instances | Rotation/deformation blur, animated media/lights |
 | Cameras & film | Perspective/thin-lens, ortho, panorama, near/far clipping, Box/Tent/Gaussian/Mitchell filters, CIE response, TwoSum FP32 film, dithered display | Rolling shutter, OCIO/AgX |
-| Surfaces | `matte`, `plastic`, `conductor`, `dielectric`, `thindielectric`, `diffusetransmission`, `dielectricdiffusetransmission`, `principled`, `coateddiffuse`, `coatedconductor`, `layered`, `mix`, `interface`, UV texture graphs, normal/bump/alpha | Subsurface scattering (BSSRDF), anisotropic image filtering |
+| Surfaces | `matte`, `plastic`, `conductor`, `dielectric`, `thindielectric`, `diffusetransmission`, `dielectricdiffusetransmission`, `principled`, `coateddiffuse`, `coatedconductor`, `layered`, `mix`, `interface`, UV texture graphs, normal/bump/alpha | Subsurface scattering (BSSRDF) |
 | Lighting | Point, spot, directional, mesh area emitters, light linking (≤32 groups), lat-long & equal-area HDR environments + `camera_environment` | Textured area lights with emission MIS |
 | Volumes | Homogeneous & OpenVDB/NanoVDB grids, spatial fields, HG/dual-HG/Rayleigh, mesh boundaries, grid/thermal emission, spectral volumes, RRT/RT/DT | Animated grids, unbounded non-vacuum `environment_medium`, Blosc-compressed `.nvdb` |
 | Post / scheduling | Progressive preview, adaptive batching, diagnostic AOVs | Denoising, wavefront scheduling, neural rendering |

@@ -116,7 +116,7 @@ Every surface entry has an `id` and `type`. Unless noted otherwise, colors/refle
 | --- | --- | --- |
 | `matte` | `color` / `color_texture` | Lambertian diffuse |
 | `plastic` | `color`, `roughness`, `u_roughness`/`v_roughness`, `remap_roughness`, `ior`, `absorption`, `thickness` | Dielectric-coated diffuse; supports anisotropic GGX |
-| `conductor` | `eta`, `k` (RGB or spectral curves), `roughness` (`0`), `u_roughness`/`v_roughness`, `remap_roughness` | Smooth delta or anisotropic GGX metal |
+| `conductor` | `eta`, `k` (RGB or spectral curves), `roughness` (`0`), `u_roughness`/`v_roughness`, `remap_roughness` | Smooth delta or anisotropic GGX metal. Optional `film_ior` and `film_thickness_nm` |
 | `dielectric` | `ior` (`1.5`), `roughness` (`0`), `u_roughness`/`v_roughness`, `remap_roughness`, optional `abbe_number` | Smooth delta or anisotropic GGX glass; uses medium IOR ratio at explicit boundaries |
 | `thindielectric` | `ior` (`1.5`) | Infinitesimally thin lossless glass sheet (internal reflections, straight-through transmission, no IOR change) |
 | `diffusetransmission` | `color` (`0.25`), `transmittance` (`0.25`), `scale` (`1`), `_texture` variants | Two-sided Lambertian reflection + transmission (no IOR change) |
@@ -131,7 +131,18 @@ Every surface entry has an `id` and `type`. Unless noted otherwise, colors/refle
 - `roughness_texture` is supported on `plastic`, `conductor`, `dielectric`, `dielectricdiffusetransmission`, `coateddiffuse`, `coatedconductor`, and `principled`. `u_roughness_texture` / `v_roughness_texture` work on `plastic`, `conductor`, and `dielectric`.
 - For PBRT v4 imports, set `remap_roughness: false` (or insert a `sqrt` texture node) so roughness isn't remapped twice.
 
+### Thin-film interference
+
+An optional single transparent film on a `conductor` changes its Fresnel reflectance. Specify the **bare** substrate's optical constants. The film index is relative to the incident medium (default 1.5, minimum 1). Thickness is in nanometers (default 0, disabled), independent of scene units. Both smooth and rough conductors use the same polarized Airy calculation, with the local microfacet incidence angle for rough reflection. RGB uses representative wavelengths of 610, 550 and 460 nm. Spectral mode uses the path wavelength. The coating is lossless and has a constant index. Thick films can alias under three-wavelength RGB sampling.
+
+```json
+{"id":"oxide","type":"conductor","eta":[1,1,1],"k":[2.21,2,1.81],
+ "roughness":0.2,"film_ior":1.13,"film_thickness_nm":300}
+```
+
 ## Textures
+
+Image nodes accept `max_anisotropy`, an integer from 1 to 16. The default 1 keeps the original trilinear filter. Try 8 on oblique surfaces. Each image view has its own limit, even when it shares pixels. For triangles the renderer projects the ray cone onto the tangent plane and transforms the resulting ellipse into texel space. It averages trilinear samples along the major axis, increasing the mip width if the tap limit would otherwise undersample the footprint. Curves and standalone queries fall back to axis-aligned UV widths. The setting applies to data maps, normals and alpha as well as color. This is independent of GGX roughness anisotropy.
 
 Nodes in `textures` have `value_type: "color"` (default) or `"float"` and form an acyclic graph (max 64 reachable nodes per root, forward references allowed):
 
