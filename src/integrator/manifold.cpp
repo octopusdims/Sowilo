@@ -1,5 +1,6 @@
 #include "integrator/path_tracing.hpp"
 #include "integrator/medium_boundary.hpp"
+#include "integrator/ray_cone.hpp"
 #include "core/warp.hpp"
 #include "surface/conductor.hpp"
 #include "surface/mapping.hpp"
@@ -179,17 +180,15 @@ struct Cone {
     }
     void refract(Float ci, Float ct, Float eta, Float2 dci) {
         const auto mu = 1.f / eta;
-        const auto a = max(ci, 1.e-6f), b = max(ct, 1.e-6f);
+        const auto scale = refracted_cone_scale(ci, ct, eta);
+        // Differentiate log(ct / ci) only on the active, unclamped terms.
         Var slope = 0.f;
-        $if(ct > 1.e-6f) { slope += mu * mu * ci / (ct * ct); };
-        $if(ci > 1.e-6f) { slope -= 1.f / ci; };
-        $if(b > a) { dw += dci * (width * slope); };
-        $if(a > b) { ds -= dci * (spread * slope); };
-        const auto w = max(1.f, b / a), s = max(mu, mu * a / b);
-        width *= w;
-        spread *= s;
-        dw *= w;
-        ds *= s;
+        $if(ct > cone_min_cosine) { slope += mu * mu * ci / (ct * ct); };
+        $if(ci > cone_min_cosine) { slope -= 1.f / ci; };
+        $if(scale.width > 1.f) { dw += dci * (width * slope); };
+        $if(scale.spread > mu) { ds -= dci * (spread * slope); };
+        scale.apply(width, spread);
+        scale.apply(dw, ds);
     }
 };
 

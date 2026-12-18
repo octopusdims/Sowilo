@@ -80,7 +80,8 @@ void scatter_path(const Transport &c, Path &path, const Vertex &vertex, Float co
     };
     path.direction = sample.wi * (1.f / sqrt(length2));
     path.origin = offset_ray_origin(surface.position, surface.ng, path.direction, surface.position_error);
-    scatter_ray_cone(path.width, path.spread, surface, sample, scattering_broadening(materials.features, vertex.bsdf));
+    scatter_ray_cone(path.width, path.spread, surface, sample,
+                     scattered_cone_spread(materials.features, vertex.bsdf, path.spread));
 }
 
 void direct_lighting(const Transport &c, Path &path, const Vertex &vertex, const path_sampling::BounceSamples &random,

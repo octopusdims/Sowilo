@@ -10,14 +10,6 @@
 
 namespace sowilo::path_tracing {
 namespace {
-Float broadened_spread(std::uint32_t features, const dsl::BsdfParameters &material, Float cone_spread) {
-    // Opaque visibility does not evaluate coverage and needs no cone broadening.
-    Var result = cone_spread;
-    if (has_feature(features, MaterialFeature::Cutouts))
-        result = min(cone_spread + scattering_broadening(features, material), 2.f);
-    return result;
-}
-
 auto purely_specular_material(const dsl::BsdfParameters &material) {
     return all(any(material.kind == material_tag(MaterialKind::Conductor),
                    material.kind == material_tag(MaterialKind::Dielectric)),
@@ -160,6 +152,9 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
         $if (path.bounce == max_depth) {
             $break;
         };
+        // Direct connections and a continuous BSDF continuation leave the
+        // receiver with the same cone, including when only the caster is mapped.
+        const auto spread = scattered_cone_spread(materials.features, material, path.cone_spread);
         if (lights.count) {
             auto light =
                 sample_light(lights, light_sampler, scene, surface, random.selection_raw,
@@ -168,24 +163,22 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
             $if (light.valid) {
                 const auto bsdf = evaluate_material(materials, material_index, material, surface, light.wi,
                                                     path.invalid, TransportMode::Radiance, spectral);
-                const auto shadow_spread = broadened_spread(materials.features, material, path.cone_spread);
                 if (lights.area.count && has_feature(materials.features, MaterialFeature::Cutouts))
                     $if (light.endpoint.hit) {
                         const Ray connection{surface.position, light.wi, 0.f, ray_max};
                         const auto coverage = cutout_coverage(scene, materials, light.endpoint, path.cone_width,
-                                                              shadow_spread, connection, shutter);
+                                                              spread, connection, shutter);
                         light.radiance *= coverage;
                         if (light.source_support) *light.source_support = all(*light.source_support, coverage > 0.f);
                     };
 
-                direct_contribution(env, sample, path, surface, bsdf, light, shadow_spread, random.shadow_cutout_raw,
+                direct_contribution(env, sample, path, surface, bsdf, light, spread, random.shadow_cutout_raw,
                                     volume_shadow_seed, outgoing_medium(scene, hit, surface, light.wi, path.medium));
             };
         }
         if (sample.progress) $if(!purely_specular_material(material)) {
-                const manifold::Receiver receiver{surface.position, surface.ng, surface.position_error, path.medium,
-                                                  &hit, path.cone_width,
-                                                  min(path.cone_spread + scattering_broadening(materials.features, material), 2.f)};
+                const manifold::Receiver receiver{
+                    surface.position, surface.ng, surface.position_error, path.medium, &hit, path.cone_width, spread};
                 const auto estimate = manifold::connect(env, sample, receiver, path.bounce, path.invalid);
                 $if(sample.progress->pending) { $break; };
                 $if(absolute_max(estimate.radiance) > 0.f) {
@@ -207,9 +200,8 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
                         $if (all(has_measure(density, PdfMeasure::SolidAngle), maximum_component(bsdf.f) > 0.f)) {
                             const auto shadow_origin =
                                 offset_ray_origin(surface.position, surface.ng, light.wi, surface.position_error);
-                            const auto shadow_spread = broadened_spread(materials.features, material, path.cone_spread);
                             connect_emission_radiance(
-                                scene, materials, volumes, shadow_origin, light.wi, path.cone_width, shadow_spread,
+                                scene, materials, volumes, shadow_origin, light.wi, path.cone_width, spread,
                                 outgoing_medium(scene, hit, surface, light.wi, path.medium), source_state, path.invalid,
                                 options.statistics, shutter, spectral, [&](const auto &emitted) {
                                     path.radiance += path.throughput * path_color<Color>(bsdf.f) *
@@ -278,8 +270,7 @@ void record_surface(const PathEnvironment &env, SampleContext &sample, PathState
                 path.medium = outgoing_medium(scene, hit, surface, path.direction, path.medium);
             };
         path.origin = offset_ray_origin(surface.position, surface.ng, path.direction, surface.position_error);
-        scatter_ray_cone(path.cone_width, path.cone_spread, surface, scattered,
-                         scattering_broadening(materials.features, material));
+        scatter_ray_cone(path.cone_width, path.cone_spread, surface, scattered, spread);
         if (path.history) {
             $if (is_delta(scattered)) { path.history->scatter(scene, hit.instance_index, !transmits(scattered)); }
             $else {
