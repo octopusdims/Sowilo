@@ -148,6 +148,23 @@ int main() {
                 check(length(film.average(i) - alternate.environment->image.pixels[0]) < 1e-5f,
                       "a reused program retained stale resources or dispatch dimensions");
         }
+        // Trilinear and anisotropic sampling record different shader bodies.
+        // The per-view tap limit within the anisotropic variant is a buffer value.
+        auto textured = host;
+        ImageTexture stripes;
+        stripes.name = "stripes";
+        stripes.image = {2, 1, {{1.f, 1.f, 1.f}, {0.f, 0.f, 0.f}}};
+        textured.images.push_back(stripes);
+        auto filter_cache_hit = [&](unsigned limit) {
+            textured.images[0].max_anisotropy = limit;
+            PathRenderer filtered(device, geometry, prepare_render_resources(device, textured, {}), 2, 2, {});
+            (void)filtered.render_batch(1);
+            return filtered.compilation_diagnostics().program_cache_hit;
+        };
+        check(filter_cache_hit(1) == false, "image resources reused the untextured program");
+        check(filter_cache_hit(8) == false, "anisotropic filtering reused the trilinear program");
+        check(filter_cache_hit(4) == true, "per-view tap limit caused unnecessary recompilation");
+        check(filter_cache_hit(1) == true, "trilinear program was lost after changing filter modes");
         auto background = environment;
         background.image.pixels[0] = {.125f, .375f, .75f};
         host.camera_environment = background;

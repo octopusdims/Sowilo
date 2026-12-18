@@ -44,7 +44,7 @@ void RenderBindings::path(const PathResources &p, const RenderSettings &s) {
     resources(m.coefficients, m.bindings, m.mappings, m.transmission, m.alpha_programs, m.stack_nodes,
               m.stack_interfaces, m.stack_media, m.axes, m.mixes, m.spectra, m.principled, m.spectral_knots);
     const auto &i = m.textures.images;
-    specialize(i.bank_size, i.packed.size());
+    specialize(i.bank_size, i.packed.size(), i.anisotropic);
     resources(m.textures.checkers, m.textures.instructions, i.info, i.levels, i.transforms, i.pixels, i.srgb);
     for (const auto &bank : i.packed) resources(bank);
 
