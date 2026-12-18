@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -636,7 +637,10 @@ void spectral_material_values(Device &device) {
                   .ior = 2.f,
                   .conductor_reflectance = true,
                   .color_spectrum = SpectralCurve{{{360.f, .36f}, {830.f, .64f}}}};
-    host.materials = {matte, layered, metal, glass, rough, sheet, coat};
+    auto filmed = metal;
+    filmed.film_ior = 1.13f;
+    filmed.film_thickness_nm = 300.f;
+    host.materials = {matte, layered, metal, glass, rough, sheet, coat, filmed};
     rejects([&] { (void)upload_scene_materials(device, host); }, "requires spectral mode");
     auto invalid_scene = host;
     invalid_scene.materials[1].interfaces = {3u};
@@ -650,7 +654,7 @@ void spectral_material_values(Device &device) {
     const auto spectral_resources = prepare_spectral_resources(device);
     constexpr std::array wavelengths{450.f, 486.13f, 587.56f, 650.f, 656.27f};
     const auto input = require(device.create_buffer<float>(std::span{wavelengths}));
-    constexpr unsigned rows = 5;
+    constexpr unsigned rows = 6;
     auto output = device.create_buffer<float4>(wavelengths.size() * rows);
     Kernel1D kernel = [&](BufferRead<float> wavelengths, BufferWrite<float4> out) {
         using namespace sowilo::dsl;
@@ -685,6 +689,9 @@ void spectral_material_values(Device &device) {
         out.write(i * rows + 3u, make_float4(rough_sample.pdf.value, rough_eval.pdf.value,
                                              cast<float>(transmits(rough_sample)), cast<float>(invalid.load())));
 
+        const auto film = parameters(7, normal);
+        const auto reflection = sample_conductor(film, normal, Float{0.f}, Float{0.f}, Float{0.f});
+        out.write(i * rows + 5u, sowilo::dsl::pack(reflection.weight, film.film.z));
         const auto sheet = parameters(5, normal);
         const auto node = materials.stack_nodes->read(6u);
         const auto leaf = materials.stack_nodes->read(materials.stack_interfaces->read(node.offset + 1u));
@@ -712,6 +719,14 @@ void spectral_material_values(Device &device) {
         near(value[1][1], k, "conductor samples k independently from reflectance");
         near(value[1][2], ((eta - 1) * (eta - 1) + k * k) / ((eta + 1) * (eta + 1) + k * k),
              "normal-incidence monochromatic complex Fresnel");
+        const double film_index = 1.13;
+        const double r01 = (1. - film_index) / (1. + film_index);
+        const std::complex<double> substrate_index{eta, k};
+        const auto r12 = (film_index - substrate_index) / (film_index + substrate_index);
+        const auto wave = r12 * std::polar(1., 4. * std::numbers::pi * film_index * 300. / nm);
+        const double target = std::norm((r01 + wave) / (1. + r01 * wave));
+        near(value[5][3], nm, "film uses path wavelength");
+        for (unsigned j = 0; j < 3; ++j) near(value[5][j], target, "smooth film spectral weight");
         near(value[1][3], 1., "smooth conductor retains discrete unit probability");
 
         const double b = .5 / (30. * (1. / (486.13 * 486.13) - 1. / (656.27 * 656.27)));

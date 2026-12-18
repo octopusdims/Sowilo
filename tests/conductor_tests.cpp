@@ -45,6 +45,49 @@ Case metal() {
     return c;
 }
 
+// Double precision reference using complex Snell angles and an explicit
+// sum of the two polarized interface amplitudes.
+double film_reference(double c, double n, double t, double lambda) {
+    const std::complex<double> substrate{1., 2.};
+    const double s2 = 1. - c * c;
+    const double cf = std::sqrt(1. - s2 / (n * n));
+    const auto cs = std::sqrt(1. - s2 / (substrate * substrate));
+    const auto phase = std::polar(1., 4. * std::numbers::pi * t * n * cf / lambda);
+    auto combine = [&](double top, std::complex<double> bottom) {
+        return std::norm((top + bottom * phase) / (1. + top * bottom * phase));
+    };
+    const auto s = combine((c - n * cf) / (c + n * cf), (n * cf - substrate * cs) / (n * cf + substrate * cs));
+    const auto p = combine((n * c - cf) / (n * c + cf), (substrate * cf - n * cs) / (substrate * cf + n * cs));
+    return .5 * (s + p);
+}
+
+void interference(Device &device) {
+    std::vector<float4> inputs;
+    for (float c : {.002f, .15f, .5f, .77f, 1.f})
+        for (float n : {1.f, 1.13f, 1.5f})
+            for (float t : {0.f, 93.f, 300.f, 850.f})
+                for (float nm : {0.f, 410.f, 532.f, 673.f}) inputs.push_back({c, n, t, nm});
+    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        const auto v = in.read(i);
+        Var<sowilo::BsdfParameters> m;
+        m.color = float3{1, 1, 1};
+        m.absorption = float3{2, 2, 2};
+        m.film = sowilo::dsl::make_float3(v.y, v.z, v.w);
+        out.write(i, sowilo::dsl::pack(sowilo::dsl::conductor_reflection(v.x, m), 1.f));
+    };
+    const auto values = run(device, kernel, inputs, static_cast<unsigned>(inputs.size()), 1);
+    constexpr double rgb[] = {610., 550., 460.};
+    for (unsigned i = 0; i < inputs.size(); ++i) {
+        const auto &v = inputs[i];
+        for (unsigned j = 0; j < 3; ++j) {
+            const auto reference = film_reference(v[0], v[1], v[2], v[3] > 0 ? v[3] : rgb[j]);
+            near(values[i][j], reference, "film vs complex Fresnel", 1e-4, 1e-5);
+            check(values[i][j] >= 0 && values[i][j] <= 1, "passive film");
+        }
+    }
+}
+
 void numerical_values(Device &device) {
     std::vector<Case> inputs;
     auto append = [&](Case c) {
@@ -264,6 +307,7 @@ void integrated_energy_and_density(Device &device) {
 int main(int argc, char **argv) {
     try {
         auto device = sowilo::test::device(argc > 1 ? argv[1] : "interpreter");
+        interference(device);
         numerical_values(device);
         integrated_energy_and_density(device);
         std::cout << checks << " rough conductor numeric, PDF and energy checks passed\n";
