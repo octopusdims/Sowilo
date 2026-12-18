@@ -461,6 +461,16 @@ void test_image_texture(const std::filesystem::path &source, const std::filesyst
     check(near(scene.images[0].pixel(0), {.4f, .5f, .6f}), "image loader preserves linear RGB and orientation");
     check(near(scene.images[0].uv_scale[1], -3) && near(scene.images[0].uv_offset[0], .1f),
           "image UV mapping preserved");
+    check(scene.images[0].max_anisotropy == 1, "existing scenes default to trilinear");
+    document["textures"][0]["max_anisotropy"] = 8;
+    write_text(path, document.dump());
+    check(load_scene(path).images[0].max_anisotropy == 8, "filter limit survives decoding");
+    for (const Json &bad : Json::array({0, 17, 2.5})) {
+        document["textures"][0]["max_anisotropy"] = bad;
+        write_text(path, document.dump());
+        rejects([&] { (void)load_scene(path); }, "max_anisotropy");
+    }
+    document["textures"][0].erase("max_anisotropy");
     document["textures"].push_back(document["textures"][0]);
     write_text(path, document.dump());
     rejects([&] { (void)load_scene(path); }, "duplicate id");

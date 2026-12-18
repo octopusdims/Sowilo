@@ -380,6 +380,62 @@ void image_values(Device &device) {
     scene.images[0].image.pixels[0][0] = 2.f;
     rejects([&] { (void)upload_scene_materials(device, scene); }, "texture root must stay in [0,1]");
 }
+void anisotropic_images(Device &device) {
+    HostScene host;
+    host.materials.push_back(Material{});
+    ImageTexture image;
+    image.name = "orthogonal stripes";
+    image.image = {8, 8, {}};
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x) image.image.pixels.push_back({float(1 - x % 2), float(1 - y % 2), .25f});
+    host.images.push_back(image);
+    for (unsigned limit : {8u, 2u}) {
+        ImageTexture view;
+        view.name = "filtered";
+        view.shared_pixels = 0;
+        view.max_anisotropy = limit;
+        host.images.push_back(view);
+    }
+    const auto materials = upload_scene_materials(device, host);
+    auto output = device.create_buffer<float4>(6);
+    Kernel1D kernel = [materials](BufferWrite<float4> out) {
+        const auto i = dispatch_id().x;
+        Var view = 1u;
+        $if(i == 0u) { view = 0u; };
+        $if(i == 3u) { view = 2u; };
+        const auto u = Float3{float3{1, 0, 0}}, v = Float3{float3{0, 1, 0}}, n = Float3{float3{0, 0, 1}};
+        Var wo = Float3{float3{std::sqrt(63.f) / 8.f, 0, .125f}};
+        $if(i == 2u) { wo = float3{0, std::sqrt(63.f) / 8.f, .125f}; };
+        $if(i == 4u) { wo = n; };
+        Var metric = sowilo::dsl::projected_uv_metric(u, v, n, wo, .125f);
+        $if(i == 5u) { metric = float3{.5f, .5f, .5f}; };
+        out.write(i, sowilo::dsl::image_sample(materials.textures.images, view, Float2{float2{.0625f, .9375f}}, 1.f,
+                                               1.f, metric));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 6u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    const std::array<float2, 5> expected{{{.5f, .5f}, {.5f, 1}, {1, .5f}, {.5f, .5f}, {1, 1}}};
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        near(values[i][0], expected[i][0], "anisotropic footprint U");
+        near(values[i][1], expected[i][1], "anisotropic footprint V");
+        near(values[i][2], .25, "constant color");
+        near(values[i][3], 1., "constant coverage");
+    }
+    // A rank-one footprint rotated by 45 degrees crosses the repeat seam.
+    double diagonal = 0.;
+    for (int tap = 0; tap < 8; ++tap) {
+        const double coordinate = (tap - 3.5) / std::sqrt(2.);
+        diagonal += std::abs(std::fmod(coordinate + 8., 2.) - 1.) / 8.;
+    }
+    near(values[5][0], diagonal, "rotated footprint U");
+    near(values[5][1], diagonal, "rotated footprint V");
+    host.images[1].max_anisotropy = 17;
+    rejects([&] { (void)upload_scene_materials(device, host); }, "max_anisotropy");
+}
+
 void mip_values(Device &device) {
     RgbaPixels odd{3, 5, std::vector<float>(3 * 5 * 4)};
     odd.pixels[odd.pixels.size() - 4] = 1.f;
@@ -1226,6 +1282,7 @@ int main(int argc, char **argv) {
         device_values(device);
         image_values(device);
         mip_values(device);
+        anisotropic_images(device);
         transmission_values(device);
         glass_diffuse_values(device);
         layered_values(device);
