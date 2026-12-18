@@ -6,7 +6,7 @@
 #include "scene/upload_geometry.hpp"
 #include "surface/material_resources.hpp"
 #include "geometry/mesh.hpp"
-#include "integrator/light_sampling.hpp"
+#include "integrator/direct_lighting.hpp"
 #include "test_device.hpp"
 #include "core/runes.hpp"
 
@@ -246,6 +246,59 @@ void shadow_footprints(runes::Device &device) {
     for (const auto value : actual)
         check(std::abs(value - .109375f) <= 5e-6f, "coverage footprint must be invariant to ray parameterization");
 }
+void oblique_coverage(runes::Device &device) {
+    auto host = base_scene();
+    host.meshes[0] = quad_with_uvs({-.5f, -.5f, 0}, {.5f, -.5f, 0}, {.5f, .5f, 0}, {-.5f, .5f, 0});
+    host.emitters.push_back({"striped emitter", {1, 1, 1}, true});
+    host.instances[0].emitter_index = 0;
+    ImageTexture image;
+    image.name = "horizontal bands";
+    image.image = {8, 8, std::vector<Vec3>(64)};
+    image.max_anisotropy = 8;
+    for (unsigned row = 0; row < 8; ++row) image.alpha.insert(image.alpha.end(), 8, row % 2 ? .25f : .75f);
+    host.images.push_back(image);
+    host.textures.push_back(TextureNode{.name = "coverage",
+                                        .value_type = TextureValue::Float,
+                                        .operation = TextureOperation::Image,
+                                        .first = 0,
+                                        .channel = 4});
+    host.instances[0].alpha_texture = FloatTextureRef{0};
+    const auto scene = upload_scene(device, host);
+    const auto resources = prepare_render_resources(device, host, {});
+    auto output = device.create_buffer<float3>(4);
+    Kernel1D kernel = [=](BufferWrite<float3> out) {
+        const auto id = dispatch_id().x;
+        // One texel across, two along the projected ray. Rotate that axis
+        // and vary the parameterization of the shadow ray independently.
+        Var wi = float3{.8660254f, 0.f, -.5f};
+        $if((id & 1u) != 0u) { wi = float3{0.f, .8660254f, -.5f}; };
+        const auto origin = Float3{float3{-.1875f, .1875f, 0}} - wi * 2.f;
+        const Ray ray{origin, wi * (1.f + cast<float>(id / 2u) * 6.f), 0.f, 10.f};
+        const auto hit = scene.accel->trace_closest(ray);
+        const auto surface = triangle_surface(scene, hit, -wi, .125f);
+        const auto shaded = image_sample(resources.materials.textures.images, 0u, surface.uv, surface.footprint_u,
+                                         surface.footprint_v, surface.uv_metric)
+                                .w;
+        const auto shadow = cutout_coverage(scene, resources.materials, hit, .025f, .05f, ray);
+        DirectLightSample light;
+        light.endpoint = hit;
+        light.endpoint.t = 2.f;
+        light.wi = wi;
+        light.radiance = float3{1, 1, 1};
+        apply_emitter_coverage(scene, resources, light, origin, .025f, .05f, nullptr);
+        out.write(id, make_float3(shaded, shadow, light.radiance.x));
+    };
+    const auto pipeline = check_runes(device.compile(kernel));
+    CommandEncoder commands;
+    check_runes(commands.dispatch(pipeline(output), 4u));
+    check_runes(check_runes(device.submit(std::move(commands))).wait());
+    const auto actual = check_runes(output.download());
+    for (unsigned i = 0; i < 4; ++i) {
+        const float expected = i % 2 ? .5f : .75f;
+        near(actual[i], {expected, expected, expected}, 2e-5f, "shading, shadow and emitter footprints");
+    }
+}
+
 void cutout_emitters(runes::Device &device) {
     auto host = base_scene();
     host.environment.reset();
@@ -319,6 +372,7 @@ int main(int argc, char **argv) {
         shadow_cutouts(device);
         visibility_edges(device);
         shadow_footprints(device);
+        oblique_coverage(device);
         cutout_emitters(device);
         std::cout << "alpha visibility tests passed\n";
         return 0;
